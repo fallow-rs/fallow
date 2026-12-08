@@ -90,16 +90,49 @@ pub fn remove_orphaned_audit_caches(temp: &Path) -> usize {
     remove_orphaned_audit_caches_in(temp, temp)
 }
 
+/// Remove each audit base worktree in the checked snapshot directories whose
+/// owner repository is `owner_root` (or below it) and lives below the system
+/// temp directory. Returns the number of removed entries.
+pub fn remove_audit_caches_owned_by(owner_root: &Path) -> usize {
+    let temp = std::env::temp_dir();
+    let canonical_temp = dunce::canonicalize(&temp).unwrap_or_else(|_| temp.clone());
+    let canonical_owner =
+        dunce::canonicalize(owner_root).unwrap_or_else(|_| owner_root.to_path_buf());
+    let mut removed = 0;
+    for dir in fallow_engine::audit_snapshot_dir::audit_snapshot_scan_dirs() {
+        removed += remove_audit_caches_matching_in(&dir, |owner| {
+            let below_temp = owner.starts_with(&canonical_temp) || owner.starts_with(&temp);
+            below_temp
+                && (owner == owner_root
+                    || owner.starts_with(owner_root)
+                    || owner == canonical_owner
+                    || owner.starts_with(&canonical_owner))
+        });
+    }
+    removed
+}
+
 /// [`remove_orphaned_audit_caches`] for the entries in `dir`, which can be
 /// the snapshot directory of the user inside `temp`.
 fn remove_orphaned_audit_caches_in(dir: &Path, temp: &Path) -> usize {
+    let canonical_temp = dunce::canonicalize(temp).unwrap_or_else(|_| temp.to_path_buf());
+    remove_audit_caches_matching_in(dir, |owner| {
+        let below_temp = owner.starts_with(&canonical_temp) || owner.starts_with(temp);
+        let gone = matches!(
+            std::fs::symlink_metadata(owner),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
+        below_temp && gone
+    })
+}
+
+fn remove_audit_caches_matching_in(dir: &Path, should_remove: impl Fn(&Path) -> bool) -> usize {
     const PREFIX: &str = "fallow-audit-base-cache-";
     const OWNER_SUFFIX: &str = ".last-used";
 
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
-    let canonical_temp = dunce::canonicalize(temp).unwrap_or_else(|_| temp.to_path_buf());
     let mut removed = 0;
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -112,21 +145,26 @@ fn remove_orphaned_audit_caches_in(dir: &Path, temp: &Path) -> usize {
         if !entry_name.starts_with(PREFIX) {
             continue;
         }
-        let Ok(owner) = std::fs::read_to_string(entry.path()) else {
+        let marker_path = entry.path();
+        #[expect(
+            clippy::filetype_is_file,
+            reason = "refuse symlinks, FIFOs and special files before reading a snapshot marker"
+        )]
+        let is_regular = std::fs::symlink_metadata(&marker_path)
+            .is_ok_and(|metadata| metadata.file_type().is_file());
+        if !is_regular {
+            continue;
+        }
+        let Ok(owner) = std::fs::read_to_string(&marker_path) else {
             continue;
         };
         let owner = Path::new(owner.trim());
-        let below_temp = owner.starts_with(&canonical_temp) || owner.starts_with(temp);
-        let gone = matches!(
-            std::fs::symlink_metadata(owner),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound
-        );
-        if !below_temp || !gone {
+        if !should_remove(owner) {
             continue;
         }
         let _ = std::fs::remove_dir_all(dir.join(entry_name));
         let _ = std::fs::remove_dir_all(dir.join(format!("{entry_name}.cache")));
-        for suffix in [OWNER_SUFFIX, ".sha", ".lock", ".overlays"] {
+        for suffix in [OWNER_SUFFIX, ".sha", ".lock", ".overlays", ".size"] {
             let _ = std::fs::remove_file(dir.join(format!("{entry_name}{suffix}")));
         }
         removed += 1;

@@ -63,8 +63,12 @@ impl Analysis {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scope {
     pub changed_since: Option<String>,
+    pub diff_file: Option<PathBuf>,
     pub workspace: Option<String>,
+    pub changed_workspaces: Option<String>,
     pub production: bool,
+    pub no_baseline: bool,
+    pub no_package_baselines: bool,
 }
 
 impl Scope {
@@ -73,11 +77,26 @@ impl Scope {
         if let Some(reference) = &self.changed_since {
             args.extend(["--changed-since".to_string(), reference.clone()]);
         }
+        if let Some(diff_file) = &self.diff_file {
+            args.extend(["--diff-file".to_string(), diff_file.display().to_string()]);
+        }
         if let Some(workspace) = &self.workspace {
             args.extend(["--workspace".to_string(), workspace.clone()]);
         }
+        if let Some(changed_workspaces) = &self.changed_workspaces {
+            args.extend([
+                "--changed-workspaces".to_string(),
+                changed_workspaces.clone(),
+            ]);
+        }
         if self.production {
             args.push("--production".to_string());
+        }
+        if self.no_baseline {
+            args.push("--no-baseline".to_string());
+        }
+        if self.no_package_baselines {
+            args.push("--no-package-baselines".to_string());
         }
         args
     }
@@ -484,7 +503,19 @@ pub enum McpPath {
 
 /// Whether the MCP tool for `analysis` accepts every flag in `scope`.
 pub const fn mcp_supports(analysis: Analysis, scope: &Scope) -> bool {
-    !(matches!(analysis, Analysis::Dupes) && scope.production)
+    if scope.diff_file.is_some() || scope.changed_workspaces.is_some() {
+        return false;
+    }
+    if matches!(analysis, Analysis::Dupes) && scope.production {
+        return false;
+    }
+    if scope.no_package_baselines
+        && (matches!(analysis, Analysis::Health)
+            || (matches!(analysis, Analysis::DeadCode) && scope.changed_since.is_some()))
+    {
+        return false;
+    }
+    true
 }
 
 /// Run one analysis through the MCP server and return its envelope.
@@ -522,6 +553,12 @@ pub fn mcp_envelope(
     }
     if scope.production {
         arguments["production"] = json!(true);
+    }
+    if scope.no_baseline {
+        arguments["no_baseline"] = json!(true);
+    }
+    if scope.no_package_baselines {
+        arguments["no_package_baselines"] = json!(true);
     }
     let proof = scratch.join(format!("mcp-fallback-{tool}.json"));
     let _ = std::fs::remove_file(&proof);
@@ -615,7 +652,11 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
         production: scope.production,
         production_override: scope.production.then_some(true),
         changed_since: scope.changed_since.clone(),
+        diff_file: scope.diff_file.clone(),
         workspace: scope.workspace.clone().map(|workspace| vec![workspace]),
+        changed_workspaces: scope.changed_workspaces.clone(),
+        no_baseline: scope.no_baseline,
+        no_package_baselines: scope.no_package_baselines,
         explain: true,
         ..fallow_api::AnalysisOptions::default()
     };
@@ -858,6 +899,133 @@ pub fn api_audit_with_health(root: &Path, health: Option<bool>) -> Value {
         ..fallow_api::AuditOptions::default()
     };
     fallow_api::run_audit(&options)
+        .and_then(fallow_api::serialize_audit_programmatic_json)
+        .unwrap_or_else(|err| panic!("fallow_api audit failed: {err:?}"))
+}
+
+/// Run `fallow_api::run_combined` in this process and return its programmatic
+/// JSON envelope.
+///
+/// # Panics
+///
+/// Panics when the programmatic run fails.
+pub fn api_combined(root: &Path) -> Value {
+    let options = fallow_api::CombinedOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            explain: true,
+            ..fallow_api::AnalysisOptions::default()
+        },
+        ..fallow_api::CombinedOptions::default()
+    };
+    fallow_api::run_combined(&options)
+        .and_then(fallow_api::serialize_combined_programmatic_json)
+        .unwrap_or_else(|err| panic!("fallow_api combined failed: {err:?}"))
+}
+
+/// Run `fallow_api::run_feature_flags` in this process and return its JSON
+/// envelope.
+///
+/// # Panics
+///
+/// Panics when the programmatic run fails.
+pub fn api_feature_flags(root: &Path) -> Value {
+    let options = fallow_api::FeatureFlagsOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            ..fallow_api::AnalysisOptions::default()
+        },
+        ..fallow_api::FeatureFlagsOptions::default()
+    };
+    fallow_api::run_feature_flags(&options)
+        .and_then(fallow_api::serialize_feature_flags_programmatic_json)
+        .unwrap_or_else(|err| panic!("fallow_api feature_flags failed: {err:?}"))
+}
+
+/// Run `fallow_api::run_decision_surface` in this process against the base
+/// commit and return its JSON envelope.
+///
+/// # Panics
+///
+/// Panics when the programmatic run fails.
+pub fn api_decision_surface(root: &Path) -> Value {
+    let options = fallow_api::DecisionSurfaceOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            ..fallow_api::AnalysisOptions::default()
+        },
+        base: Some(AUDIT_BASE_REF.to_string()),
+        max_decisions: None,
+    };
+    fallow_api::run_decision_surface(&options)
+        .and_then(fallow_api::serialize_decision_surface_programmatic_json)
+        .unwrap_or_else(|err| panic!("fallow_api decision_surface failed: {err:?}"))
+}
+
+/// Run `fallow audit` against the base commit with an isolated temporary
+/// directory and fresh cache directory (without `--no-cache`). When the CLI
+/// takes the in-memory base replay path it creates no reusable worktree under
+/// `temp_dir`; when it falls back to a worktree, `BaseWorktree::reuse_or_create`
+/// writes a `fallow-audit-base-cache-*` entry under `temp_dir`.
+pub fn cli_audit_with_isolated_env(root: &Path, temp_dir: &Path, cache_dir: &Path) -> Value {
+    let mut command = Command::new(fallow_bin());
+    scrub_environment(&mut command);
+    command
+        .env("TMPDIR", temp_dir)
+        .env("TEMP", temp_dir)
+        .env("TMP", temp_dir)
+        .env("FALLOW_CACHE_DIR", cache_dir)
+        .args([
+            "audit",
+            "--base",
+            AUDIT_BASE_REF,
+            "--format",
+            "json",
+            "--quiet",
+        ])
+        .arg("--root")
+        .arg(root);
+    let output = CommandOutput::from_process(command.output().expect("run the fallow binary"));
+    cli_envelope(&output)
+}
+
+/// Run `fallow audit` against the base commit with additional CLI arguments.
+pub fn cli_audit_with_args(root: &Path, extra: &[&str]) -> Value {
+    let mut args = vec![
+        "audit".to_string(),
+        "--base".to_string(),
+        AUDIT_BASE_REF.to_string(),
+    ];
+    args.extend(extra.iter().map(|arg| (*arg).to_string()));
+    cli_envelope(&run_cli(root, &args))
+}
+
+/// Run the MCP `audit` tool against the base commit with extra JSON parameters
+/// merged into the call arguments.
+pub fn mcp_audit_with_args(server: &mut McpServer, root: &Path, extra: &Value) -> Value {
+    let mut args = json!({
+        "root": root.display().to_string(),
+        "base": AUDIT_BASE_REF,
+        "no_cache": true,
+    });
+    if let (Some(target), Some(source)) = (args.as_object_mut(), extra.as_object()) {
+        for (key, value) in source {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    server.call_tool("audit", &args)
+}
+
+/// Run `fallow_api::run_audit` with explicit options.
+///
+/// # Panics
+///
+/// Panics when the programmatic run fails.
+pub fn api_audit_with_options(options: &fallow_api::AuditOptions) -> Value {
+    fallow_api::run_audit(options)
         .and_then(fallow_api::serialize_audit_programmatic_json)
         .unwrap_or_else(|err| panic!("fallow_api audit failed: {err:?}"))
 }
