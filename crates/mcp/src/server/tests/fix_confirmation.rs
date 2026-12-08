@@ -131,7 +131,7 @@ impl Drop for Client {
 }
 
 /// A project whose `src/lib.ts` is `library`.
-pub(super) fn project_with(library: &str) -> (tempfile::TempDir, PathBuf) {
+fn project_with(library: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path().join("project");
     std::fs::create_dir_all(root.join("src")).expect("create project");
