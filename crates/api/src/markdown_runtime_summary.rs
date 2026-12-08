@@ -35,10 +35,14 @@ pub(super) fn write_runtime_coverage_summary(
         && quality.lazy_parse_warning
     {
         let window = format_window(quality.window_seconds);
+        let source = quality.instances_observed.map_or_else(
+            || window.clone(),
+            |instances| format!("{window} from {instances} instance(s)"),
+        );
         let _ = writeln!(
             out,
-            "- Capture quality: short window ({} from {} instance(s), {:.1}% of functions untracked); lazy-parsed scripts may not appear.\n",
-            window, quality.instances_observed, quality.untracked_ratio_percent,
+            "- Capture quality: short window ({source}, {:.1}% of functions untracked); lazy-parsed scripts may not appear.\n",
+            quality.untracked_ratio_percent,
         );
     }
 }

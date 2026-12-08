@@ -17592,7 +17592,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Filter cloud runtime coverage to a specific environment",
+              "help": "Not supported: the command refuses this flag. Fallow Cloud stores no environment label, and its runtime-context read covers every origin except test and ci",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

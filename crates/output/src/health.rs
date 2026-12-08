@@ -11,10 +11,11 @@ use crate::{GroupByMode, attach_telemetry_meta, strip_root_prefix};
 
 /// Current schema version for the standalone health JSON envelope.
 ///
-/// Version 13 makes the runtime coverage summary fields
-/// `functions_tracked`, `functions_unhit` and `coverage_percent` are nullable
-/// (null for a positive-only capture), and `capture_policy` is new.
-pub const HEALTH_SCHEMA_VERSION: u32 = 13;
+/// Version 14 makes the runtime coverage `capture_quality.instances_observed`
+/// optional (absent for Fallow Cloud), adds the value `unknown` to
+/// `evidence.test_coverage`, and adds the optional
+/// `summary.deployments_in_period`.
+pub const HEALTH_SCHEMA_VERSION: u32 = 14;
 
 /// Exact schema version for [`HealthOutput`].
 #[cfg(feature = "schema")]

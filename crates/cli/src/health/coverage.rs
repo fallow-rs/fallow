@@ -1937,7 +1937,7 @@ fn map_watermark(watermark: &Watermark) -> RuntimeCoverageWatermark {
 fn map_capture_quality(quality: &CaptureQuality) -> fallow_output::RuntimeCoverageCaptureQuality {
     fallow_output::RuntimeCoverageCaptureQuality {
         window_seconds: quality.window_seconds,
-        instances_observed: quality.instances_observed,
+        instances_observed: Some(quality.instances_observed),
         lazy_parse_warning: quality.lazy_parse_warning,
         untracked_ratio_percent: quality.untracked_ratio_percent,
     }

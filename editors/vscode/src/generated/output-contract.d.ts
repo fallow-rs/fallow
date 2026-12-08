@@ -1142,7 +1142,7 @@ export type CloneRegionGrade = ("introduced" | "inherited" | "inherited-edited")
 /**
  * Exact schema version for [`HealthOutput`].
  */
-export type HealthSchemaVersion = 13
+export type HealthSchemaVersion = 14
 /**
  * Which complexity threshold was exceeded.
  */
@@ -1675,7 +1675,7 @@ export type CoverageSetupWaitOutcome = ("complete" | "timeout" | "error")
 /**
  * Schema-version discriminator for [`CoverageAnalyzeOutput`].
  */
-export type CoverageAnalyzeSchemaVersion = ("1" | "2" | "3")
+export type CoverageAnalyzeSchemaVersion = ("1" | "2" | "3" | "4")
 /**
  * Discovery outcome for a [`LogicalGroup`].
  */
@@ -1873,7 +1873,7 @@ export type VendorFlagState = ("on" | "off" | "rolled_out" | "archived" | "exper
  * Independently-versioned wire-version newtype for the brief envelope.
  * Serializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`.
  */
-export type ReviewBriefSchemaVersion = 15
+export type ReviewBriefSchemaVersion = 16
 /**
  * The exactly-three shippable decision categories (the SOLID-3). No cut category
  * (abstraction / deletion / convention / irreversibility) is representable: this
@@ -11391,10 +11391,16 @@ trace_count: number
  */
 period_days: number
 /**
- * Distinct deployments contributing to the supplied dump (Phase 2 local
- * analysis emits 0).
+ * Distinct deployments in the coverage window. For Fallow Cloud this is
+ * the deployment that the coverage state comes from, usually 1. Local
+ * analysis emits 0.
  */
 deployments_seen: number
+/**
+ * Deployments with production runtime in the whole requested period.
+ * Fallow Cloud only; absent for local analysis and for an older cloud.
+ */
+deployments_in_period?: (number | null)
 /**
  * Capture-quality telemetry. An add-on of protocol 0.2 omits it; protocol
  * 0.3 and later always fill it. Fuels the human-output short-window warning
@@ -11421,8 +11427,9 @@ export interface RuntimeCoverageCaptureQuality {
 window_seconds: number
 /**
  * Number of distinct production instances that contributed to the dump.
+ * Absent when the source has no instance count (Fallow Cloud).
  */
-instances_observed: number
+instances_observed?: (number | null)
 /**
  * True when the untracked-function ratio exceeds the lazy-parse
  * threshold (30%). Signals that many untracked functions likely reflect
@@ -11521,8 +11528,9 @@ export interface RuntimeCoverageEvidence {
  */
 static_status: string
 /**
- * `covered` when the project's test suite hits this function,
- * `not_covered` otherwise.
+ * `covered` when a test hits this function, `not_covered` when test
+ * evidence shows that no test hits it, `unknown` when there is no test
+ * evidence (for example a Fallow Cloud report without test coverage).
  */
 test_coverage: string
 /**
@@ -11550,7 +11558,9 @@ untracked_reason?: (string | null)
  */
 observation_days: number
 /**
- * Distinct deployments backing this finding.
+ * Distinct deployments that observed this function. For Fallow Cloud:
+ * the deployments of the coverage window plus the earlier deployments in
+ * the cloud deployment history.
  */
 deployments_observed: number
 }

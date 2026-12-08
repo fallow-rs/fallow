@@ -174,18 +174,29 @@ pub struct CloudRuntimeWindow {
 }
 
 /// The real evidence span of the current deployment, next to the nominal
-/// `window`. The cloud also sends `first_observed_at`, `last_observed_at` and
-/// `deployments_in_period`; the CLI reads only the field it uses.
+/// `window`. The cloud also sends `first_observed_at` and `last_observed_at`;
+/// the CLI reads only the fields it uses.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct CloudEvidenceWindow {
     #[serde(default)]
     pub observed_hours: f64,
+    /// Deployment SHAs with production runtime inside the nominal `window`.
+    /// `None` for an older cloud that does not send it.
+    #[serde(default)]
+    pub deployments_in_period: Option<u32>,
 }
+
+/// Fallow Cloud stores no environment label on runtime coverage, so it
+/// refuses an environment filter. Local runtime coverage is one capture from
+/// one environment. The flag has nothing to narrow on either source.
+pub(super) const ENVIRONMENT_UNSUPPORTED: &str = "--environment is not supported: Fallow Cloud stores no environment label on runtime coverage, and the runtime-context read already covers every origin except test and ci. Remove --environment.";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CloudRuntimeSummary {
     #[serde(default)]
     pub trace_count: u64,
+    /// Deployment SHAs of the coverage window: the deployment that the
+    /// coverage state comes from, usually 1. Not an instance count.
     #[serde(default)]
     pub deployments_seen: u32,
     #[serde(default)]

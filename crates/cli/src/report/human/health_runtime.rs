@@ -175,17 +175,11 @@ fn render_capture_quality_warning(
     if !quality.lazy_parse_warning {
         return;
     }
-    let instances = quality.instances_observed;
-    let instance_label = if instances == 1 {
-        "instance"
-    } else {
-        "instances"
-    };
-    let window = format_window(quality.window_seconds);
+    let source = capture_source(quality);
     lines.push(format!(
         "  {}",
         format!(
-            "note: short capture ({window} from {instances} {instance_label}); {:.1}% of functions untracked, lazy-parsed scripts may not appear.",
+            "note: short capture ({source}); {:.1}% of functions untracked, lazy-parsed scripts may not appear.",
             quality.untracked_ratio_percent,
         )
         .yellow()
@@ -206,16 +200,7 @@ fn render_upgrade_prompt(
     if !quality.lazy_parse_warning {
         return;
     }
-    let window = format_window(quality.window_seconds);
-    let instances = quality.instances_observed;
-    let instance_label = if instances == 1 {
-        "instance"
-    } else {
-        "instances"
-    };
-    lines.push(format!(
-        "  captured {window} from {instances} {instance_label}."
-    ));
+    lines.push(format!("  captured {}.", capture_source(quality)));
     lines.push(
         "  continuous monitoring over 30 days evaluates more paths and surfaces additional candidates the local capture missed."
             .to_owned(),
@@ -223,6 +208,17 @@ fn render_upgrade_prompt(
     lines.push(
         "  start a trial: `fallow license activate --trial --email you@company.com`".to_owned(),
     );
+}
+
+/// The capture window and, when the source counts them, the instances:
+/// `6 h from 2 instances`, or `6 h` without an instance count.
+fn capture_source(quality: &fallow_output::RuntimeCoverageCaptureQuality) -> String {
+    let window = format_window(quality.window_seconds);
+    match quality.instances_observed {
+        Some(1) => format!("{window} from 1 instance"),
+        Some(instances) => format!("{window} from {instances} instances"),
+        None => window,
+    }
 }
 
 /// Format `seconds` as a human-readable window label like "12 min" or "6 h".

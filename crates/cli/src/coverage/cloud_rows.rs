@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use fallow_output::{RuntimeCoverageCloudContext, RuntimeCoverageRiskBand};
 use rustc_hash::FxHashMap;
 
-use super::cloud_client::{CloudRuntimeContext, CloudRuntimeRiskBand};
+use super::cloud_client::{CloudRuntimeContext, CloudRuntimeFunction, CloudRuntimeRiskBand};
 use super::risk_band::risk_band;
 
 /// The local AST structure of one called cloud function. It fills the
@@ -167,6 +167,47 @@ pub(super) fn cloud_context(
     extra: &RuntimeCoverageCloudContext,
 ) -> Option<RuntimeCoverageCloudContext> {
     (!extra.is_empty()).then(|| extra.clone())
+}
+
+/// The test coverage of a cloud function. The cloud `covered_by_test` is
+/// three-state: `true` when a test called the function, `false` when a test
+/// tracked it with zero calls, `null` when there is no test evidence. No
+/// evidence is `unknown`, never `not_covered`.
+pub(super) fn test_coverage(
+    function: &CloudRuntimeFunction,
+    local_test_covered: bool,
+) -> &'static str {
+    if local_test_covered {
+        return "covered";
+    }
+    match function
+        .extra
+        .get("covered_by_test")
+        .and_then(serde_json::Value::as_bool)
+    {
+        Some(true) => "covered",
+        Some(false) => "not_covered",
+        None => "unknown",
+    }
+}
+
+/// The deployments that observed a cloud function. `deployments_observed`
+/// on the row counts the deployments of the coverage window (the current
+/// one); `previous_deployment_history.deployments_observed` counts the
+/// earlier deployments. The window can hold an earlier deployment too, so
+/// the sum counts the current deployment once and never goes below the
+/// window count.
+pub(super) fn deployments_observed(function: &CloudRuntimeFunction) -> u32 {
+    let earlier = function
+        .extra
+        .get("previous_deployment_history")
+        .and_then(|history| history.get("deployments_observed"))
+        .and_then(serde_json::Value::as_u64)
+        .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+    let window = function.deployments_observed;
+    earlier.map_or(window, |earlier| {
+        earlier.saturating_add(window.min(1)).max(window)
+    })
 }
 
 const fn map_cloud_risk_band(risk_band: CloudRuntimeRiskBand) -> RuntimeCoverageRiskBand {

@@ -371,7 +371,10 @@ fn coverage_analyze_meta_documents_data_source_and_action_vocabulary() {
     assert!(fields.contains_key("runtime_coverage.findings[].actions[].type"));
     let enums = meta["enums"].as_object().unwrap();
     assert_eq!(enums["data_source"], json!(["local", "cloud"]));
-    assert_eq!(enums["test_coverage"], json!(["covered", "not_covered"]));
+    assert_eq!(
+        enums["test_coverage"],
+        json!(["covered", "not_covered", "unknown"])
+    );
     assert_eq!(enums["v8_tracking"], json!(["tracked", "untracked"]));
     assert_eq!(
         enums["action_type"],

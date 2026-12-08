@@ -106,6 +106,9 @@ pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
         );
     }
 
+    if args.environment.is_some() {
+        return emit_input_error(super::cloud_client::ENVIRONMENT_UNSUPPORTED, ctx.output);
+    }
     if cloud {
         return run_cloud(args, ctx);
     }
@@ -979,17 +982,12 @@ pub(super) fn cloud_finding(
         confidence,
         evidence: RuntimeCoverageEvidence {
             static_status: if local.static_used { "used" } else { "unused" }.to_owned(),
-            test_coverage: if local.test_covered {
-                "covered"
-            } else {
-                "not_covered"
-            }
-            .to_owned(),
+            test_coverage: cloud_rows::test_coverage(function, local.test_covered).to_owned(),
             test_only_reference: local.test_only_reference,
             v8_tracking: cloud_v8_tracking(function.tracking_state).to_owned(),
             untracked_reason: function.untracked_reason.clone(),
             observation_days,
-            deployments_observed: function.deployments_observed,
+            deployments_observed: cloud_rows::deployments_observed(function),
         },
         actions: runtime_actions(
             verdict,
@@ -1208,7 +1206,8 @@ fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCovera
     };
     Some(RuntimeCoverageCaptureQuality {
         window_seconds: u64::from(snapshot.window.period_days).saturating_mul(86_400),
-        instances_observed: snapshot.summary.deployments_seen,
+        // The cloud counts deployments, not instances.
+        instances_observed: None,
         lazy_parse_warning: untracked_ratio_percent > 30.0,
         untracked_ratio_percent,
     })
@@ -1630,8 +1629,8 @@ fn print_runtime_human(
     let display_limit = args.top.unwrap_or(HUMAN_DEFAULT_DISPLAY_LIMIT);
     super::partial_capture::print_runtime_summary(report);
     println!(
-        "  based on {} traces over {} days ({} deployments)",
-        report.summary.trace_count, report.summary.period_days, report.summary.deployments_seen
+        "  {}",
+        super::partial_capture::evidence_basis_line(&report.summary)
     );
     for finding in report.findings.iter().take(display_limit) {
         println!("{}", human_finding_line(finding));
@@ -1918,9 +1917,9 @@ pub(super) mod tests {
                 .capture_quality
                 .as_ref()
                 .map(|quality| quality.instances_observed),
-            Some(2)
+            Some(None)
         );
-        assert_eq!(report.findings[0].evidence.test_coverage, "not_covered");
+        assert_eq!(report.findings[0].evidence.test_coverage, "unknown");
         assert_eq!(report.findings[0].evidence.v8_tracking, "tracked");
         assert_eq!(
             report.findings[0].actions.first().map(|a| a.kind.as_str()),
@@ -2719,7 +2718,7 @@ export const createStore = (rows: string[]) => {
         let quality = cloud_capture_quality(&snapshot).expect("data should emit quality");
 
         assert_eq!(quality.window_seconds, 604_800);
-        assert_eq!(quality.instances_observed, 2);
+        assert_eq!(quality.instances_observed, None);
         assert!((quality.untracked_ratio_percent - 75.0).abs() < f64::EPSILON);
         assert!(quality.lazy_parse_warning);
     }
@@ -3137,6 +3136,7 @@ export const createStore = (rows: string[]) => {
 
         snapshot.evidence_window = Some(crate::coverage::cloud_client::CloudEvidenceWindow {
             observed_hours: 2.9,
+            deployments_in_period: None,
         });
         assert_eq!(cloud_observation_days(&snapshot, &function), 1);
 

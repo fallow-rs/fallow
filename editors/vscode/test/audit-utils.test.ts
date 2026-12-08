@@ -115,7 +115,7 @@ const stylingHealth = (
   effectiveSeverity: "warn" | "error",
   introduced?: boolean,
 ): NonNullable<AuditOutput["complexity"]> => ({
-  schema_version: 13,
+  schema_version: 14,
   findings: [],
   summary: {
     files_analyzed: 1,
