@@ -1,3 +1,0 @@
-### Performance
-
-- **The first run of `fallow mutation --reach-selection on` now costs less extra time.** In cold runs on a public monorepo, the extra time over `off` dropped from 12.9 % to 5.5 % for a change with 495 test files. For a change with 673 test files, it dropped from 12.7 % to 8.1 %. The baseline is the build of `1b6673a`. The Vitest overlay now stores probe-only copies in the transform cache, and the prelude calls the runtime once per function body and test epoch. Mutant statuses do not change. The companion `init` request has a new optional field `options.probe_only_files`. (Refs [#5893](https://github.com/fallow-rs/fallow/issues/5893))

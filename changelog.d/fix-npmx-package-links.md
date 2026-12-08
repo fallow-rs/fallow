@@ -1,3 +1,0 @@
-### Changed
-
-- **Package links now point to npmx.dev.** The README of the repository, the README of the `fallow` npm package, and the READMEs of the platform packages now link each package to its npmx.dev page. The two shipped skills, `fallow` and `fallow-setup`, now have the `compatibility` front matter field of the Agent Skills specification. The field names the shell, the Node.js version, and the fallow CLI that each skill needs. Thanks [@VariableVince](https://github.com/VariableVince) for the report in [#5897](https://github.com/fallow-rs/fallow/issues/5897). (Closes [#5897](https://github.com/fallow-rs/fallow/issues/5897))
