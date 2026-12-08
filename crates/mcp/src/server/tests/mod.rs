@@ -7,6 +7,7 @@ mod fix_confirmation;
 mod manifest_sync;
 mod params;
 mod resources;
+mod root_scope;
 mod run;
 #[cfg(unix)]
 mod rust_route;

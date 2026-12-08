@@ -8240,6 +8240,7 @@
     "FALLOW_BIN": "Path to the fallow binary that fallow-mcp runs. If unset, fallow-mcp runs the fallow binary next to its own executable, or falls back to fallow on PATH.",
     "FALLOW_TIMEOUT_SECS": "MCP server: per-tool-call CLI subprocess timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps.",
     "FALLOW_MCP_MAX_OUTPUT_BYTES": "MCP server: maximum response size in bytes per tool call (default 1000000, maximum 16777216). Larger responses fail with FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT and suggest parameters to narrow the output. A tool's max_output_bytes parameter can only lower this limit.",
+    "FALLOW_MCP_ALLOW_ANY_ROOT": "MCP server: set to 1 or true to accept a tool-call root outside the roots that the MCP client declares (or outside the server working directory when the client declares no roots). Use it only to analyze a sibling directory on purpose.",
     "FALLOW_DIFF_FILE": "MCP server: path to a unified diff file that scopes all findings to changed lines.",
     "FALLOW_CHANGED_SINCE": "MCP server: git ref that scopes file discovery for analysis tools.",
     "FALLOW_MCP_WARM_SESSION": "MCP server: set to 0, false, off, or no to disable keeping parsed modules in memory between in-process tool calls (default on).",

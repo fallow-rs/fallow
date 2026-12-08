@@ -20,7 +20,7 @@ const UNUSED_EXPORT: &str = "export const unusedHelper";
 const LIBRARY: &str =
     "export const used = (): number => 1;\n\nexport const unusedHelper = (): number => 2;\n";
 
-struct Client {
+pub(super) struct Client {
     reader: BufReader<ReadHalf<tokio::io::DuplexStream>>,
     writer: WriteHalf<tokio::io::DuplexStream>,
     server: tokio::task::JoinHandle<()>,
@@ -32,6 +32,16 @@ impl Client {
     }
 
     fn start_with_timeout(confirm_timeout: Duration) -> Self {
+        Self::start_with(confirm_timeout, true)
+    }
+
+    /// A server that checks the root of each call, as a server without
+    /// `FALLOW_MCP_ALLOW_ANY_ROOT` does.
+    pub(super) fn start_confined() -> Self {
+        Self::start_with(CONFIRM_TIMEOUT, false)
+    }
+
+    fn start_with(confirm_timeout: Duration, allow_any_root: bool) -> Self {
         let server = FallowMcp {
             binary: fallow_binary(),
             cargo_fallow: "cargo-fallow".to_string(),
@@ -39,6 +49,7 @@ impl Client {
             confirm_timeout,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
+            roots: crate::root_scope::RootGuard::with_allow_any(allow_any_root),
         };
         let (client, server_io) = tokio::io::duplex(1024 * 1024);
         let (server_read, server_write) = tokio::io::split(server_io);
@@ -57,7 +68,7 @@ impl Client {
         }
     }
 
-    async fn send(&mut self, message: Value) {
+    pub(super) async fn send(&mut self, message: Value) {
         let mut line = message.to_string();
         line.push('\n');
         self.writer
@@ -67,7 +78,7 @@ impl Client {
     }
 
     /// Read server messages until one matches `wanted`.
-    async fn read_until(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
+    pub(super) async fn read_until(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
         let mut line = String::new();
         loop {
             line.clear();
@@ -84,7 +95,7 @@ impl Client {
     }
 
     /// The next server request, or the response with `id`.
-    async fn next(&mut self, id: u64) -> Value {
+    pub(super) async fn next(&mut self, id: u64) -> Value {
         self.read_until(|message| {
             let request = message.get("method").is_some() && message["id"].is_number();
             let response = message.get("method").is_none() && message["id"] == id;
@@ -94,7 +105,7 @@ impl Client {
     }
 
     /// Open a session on protocol 2025-11-25 with `capabilities`.
-    async fn initialize(&mut self, capabilities: Value) {
+    pub(super) async fn initialize(&mut self, capabilities: Value) {
         self.send(json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -139,11 +150,11 @@ fn project_with(library: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 /// A project with one unused export in `src/lib.ts`.
-fn project() -> (tempfile::TempDir, PathBuf) {
+pub(super) fn project() -> (tempfile::TempDir, PathBuf) {
     project_with(LIBRARY)
 }
 
-fn library(root: &Path) -> String {
+pub(super) fn library(root: &Path) -> String {
     std::fs::read_to_string(root.join("src/lib.ts")).expect("read library")
 }
 
@@ -164,7 +175,7 @@ fn call(id: u64, root: &Path) -> Value {
     })
 }
 
-fn body(response: &Value) -> Value {
+pub(super) fn body(response: &Value) -> Value {
     let text = response["result"]["content"][0]["text"]
         .as_str()
         .unwrap_or_else(|| panic!("a text result: {response}"));

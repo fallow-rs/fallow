@@ -494,7 +494,9 @@ impl McpServer {
         cache_dir: Option<&Path>,
     ) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
-        command.env("FALLOW_BIN", crate::fallow_binary());
+        command
+            .env("FALLOW_BIN", crate::fallow_binary())
+            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1");
         command.env_remove("FALLOW_PACKAGE_BASELINES");
         if with_type_aware_sidecar {
             configure_type_aware_sidecar(&mut command);

@@ -126,6 +126,7 @@ impl Server {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
         command.env("FALLOW_BIN", crate::fallow_binary());
         clean_env(&mut command, home);
+        command.env("FALLOW_MCP_ALLOW_ANY_ROOT", "1");
         for (key, value) in env {
             command.env(key, value);
         }

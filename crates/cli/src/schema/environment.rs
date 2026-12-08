@@ -393,6 +393,12 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "MCP server: maximum response size in bytes per tool call (default 1000000, maximum 16777216). Larger responses fail with FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT and suggest parameters to narrow the output. A tool's max_output_bytes parameter can only lower this limit.",
     ),
     var(
+        "FALLOW_MCP_ALLOW_ANY_ROOT",
+        MCP,
+        None,
+        "MCP server: set to 1 or true to accept a tool-call root outside the roots that the MCP client declares (or outside the server working directory when the client declares no roots). Use it only to analyze a sibling directory on purpose.",
+    ),
+    var(
         "FALLOW_DIFF_FILE",
         MCP,
         None,

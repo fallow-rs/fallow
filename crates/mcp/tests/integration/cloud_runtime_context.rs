@@ -436,6 +436,7 @@ impl McpServer {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
         command
             .env("FALLOW_BIN", crate::fallow_binary())
+            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1")
             .env("FALLOW_TELEMETRY_DISABLED", "1")
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "")

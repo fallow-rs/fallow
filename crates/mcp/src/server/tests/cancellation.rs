@@ -111,6 +111,7 @@ async fn cancel_tool_call(name: &str, arguments: serde_json::Value) -> (u32, boo
         confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
         tasks: crate::tasks::TaskStore::new(),
         code_mode_worker: Some(code_mode_worker()),
+        roots: crate::root_scope::RootGuard::with_allow_any(true),
     };
     let (client, server_io) = tokio::io::duplex(64 * 1024);
     let (server_read, server_write) = tokio::io::split(server_io);
