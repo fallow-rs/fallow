@@ -85,7 +85,7 @@ pub(super) fn is_runtime_protocol_method(name: &str) -> bool {
 /// Callers must gate this on classes that define an instance `then` method or
 /// extend `Promise`, so ordinary classes with an unused `catch` or `finally`
 /// method still report.
-pub(super) fn is_thenable_protocol_method(name: &str) -> bool {
+fn is_thenable_protocol_method(name: &str) -> bool {
     matches!(name, "then" | "catch" | "finally")
 }
 
