@@ -56,6 +56,7 @@ export const MUTATION_COMPANION_FILES = Object.freeze([
   "runtime/node-subprocess-preload.mjs",
   "runtime/node-test-preload.mjs",
   "runtime/overlay-hook.mjs",
+  "runtime/overlay-payload.mjs",
   "runtime/records.mjs",
   "runtime/replay-value.mjs",
   "runtime/replay.mjs",

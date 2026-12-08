@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { CompanionError, expectRequest, isPlainObject } from "../protocol.mjs";
 import { overlayErrorsPath } from "../runtime/child.mjs";
 import { LOOP_TIMEOUT_NAME, WALL_LOOP_TIMEOUT_NAME } from "../runtime/global.mjs";
+import { encodeOverlay } from "../runtime/overlay-payload.mjs";
 import { recordEntries } from "../runtime/records.mjs";
 import { SIDES } from "../runtime/replay.mjs";
 import { createWorkDir } from "./child-process.mjs";
@@ -543,16 +544,14 @@ const provideActiveMutant = (vitest, mutantId, loopBudgetMs) => {
 };
 
 /**
- * Gives each project the overlay as a plain object, keyed by the real path
- * of each source file. The setup file serves it to a native `require`, which
- * the Vite overlay plugin never sees.
+ * Gives each project the overlay, keyed by the real path of each source
+ * file, as the payload of `overlay-payload.mjs`. The setup file serves it to
+ * a native `require`, which the Vite overlay plugin never sees.
  */
 const provideOverlay = (vitest, overlay) => {
-  const entries = Object.fromEntries(
-    [...overlay].map(([path, { source, target }]) => [path, { source, target }]),
-  );
+  const payload = encodeOverlay(overlay);
   for (const project of vitest.projects) {
-    project.provide(OVERLAY_KEY, entries);
+    project.provide(OVERLAY_KEY, payload);
   }
 };
 
