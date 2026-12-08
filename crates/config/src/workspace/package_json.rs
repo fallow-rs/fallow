@@ -280,6 +280,10 @@ pub struct PackageJson {
     /// packages and match `public_packages` config entries.
     #[serde(default)]
     pub name: Option<String>,
+    /// The `version` field. Non-string or blank values become `None` rather
+    /// than failing manifest parsing.
+    #[serde(default, deserialize_with = "deserialize_optional_string_lenient")]
+    pub version: Option<String>,
     /// The `private` field. Non-boolean values become `None` rather than
     /// failing manifest parsing.
     #[serde(default, deserialize_with = "deserialize_optional_bool_lenient")]
@@ -591,6 +595,36 @@ impl PackageJson {
                 .optional_dependencies
                 .as_ref()
                 .is_some_and(|d| d.contains_key(name))
+    }
+
+    /// The version specifiers declared for `name` in `dependencies`,
+    /// `devDependencies`, and `optionalDependencies`.
+    pub fn concrete_dependency_specs(&self, name: &str) -> impl Iterator<Item = &str> {
+        [
+            self.dependencies
+                .as_ref()
+                .and_then(|deps| deps.get(name))
+                .map(String::as_str),
+            self.dev_dependencies
+                .as_ref()
+                .and_then(|deps| deps.get(name))
+                .map(String::as_str),
+            self.optional_dependencies
+                .as_ref()
+                .and_then(|deps| deps.get(name))
+                .map(String::as_str),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// The version specifier declared for `name` in `peerDependencies`.
+    #[must_use]
+    pub fn peer_dependency_spec(&self, name: &str) -> Option<&str> {
+        self.peer_dependencies
+            .as_ref()
+            .and_then(|deps| deps.get(name))
+            .map(String::as_str)
     }
 
     /// Get all dependency names (production + dev + peer + optional).

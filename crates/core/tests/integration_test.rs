@@ -987,6 +987,8 @@ mod vitest_script_config_arg;
 mod webpack_alias_replacement;
 #[path = "integration_test/webpack_inline_loaders.rs"]
 mod webpack_inline_loaders;
+#[path = "integration_test/workspace_name_registry_shadowing.rs"]
+mod workspace_name_registry_shadowing;
 #[path = "integration_test/workspace_resolution_without_install.rs"]
 mod workspace_resolution_without_install;
 #[path = "integration_test/yarn_run_top_level_jest.rs"]
