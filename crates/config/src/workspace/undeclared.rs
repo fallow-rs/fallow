@@ -57,10 +57,12 @@ pub fn find_undeclared_workspaces_with_ignores(
     };
 
     for entry in top_entries.filter_map(Result::ok) {
-        let path = entry.path();
-        if !path.is_dir() || is_undeclared_scan_skip_dir(&entry.file_name().to_string_lossy()) {
+        if is_undeclared_scan_skip_dir(&entry.file_name().to_string_lossy())
+            || !super::parsers::entry_is_dir(&entry)
+        {
             continue;
         }
+        let path = entry.path();
 
         let mut input = UndeclaredScanInput {
             root,
@@ -101,11 +103,12 @@ fn scan_child_dirs_for_undeclared(parent: &Path, input: &mut UndeclaredScanInput
         return;
     };
     for child in child_entries.filter_map(Result::ok) {
-        let child_path = child.path();
-        if !child_path.is_dir() || is_undeclared_scan_skip_dir(&child.file_name().to_string_lossy())
+        if is_undeclared_scan_skip_dir(&child.file_name().to_string_lossy())
+            || !super::parsers::entry_is_dir(&child)
         {
             continue;
         }
+        let child_path = child.path();
         check_undeclared(&child_path, input);
     }
 }

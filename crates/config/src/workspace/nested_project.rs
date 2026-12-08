@@ -147,9 +147,11 @@ fn scan_dirs(parent: &Path) -> Vec<PathBuf> {
     };
     entries
         .filter_map(Result::ok)
-        .filter(|entry| !is_undeclared_scan_skip_dir(&entry.file_name().to_string_lossy()))
+        .filter(|entry| {
+            !is_undeclared_scan_skip_dir(&entry.file_name().to_string_lossy())
+                && super::parsers::entry_is_dir(entry)
+        })
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
         .collect()
 }
 

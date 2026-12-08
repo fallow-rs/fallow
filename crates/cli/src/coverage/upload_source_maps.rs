@@ -381,7 +381,7 @@ fn collect_source_maps(
         strip_path,
         maps: &mut maps,
     };
-    collect_source_maps_inner(&mut input, dir)?;
+    collect_source_maps_inner(&mut input, dir, &canonical_root)?;
     maps.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     if strip_path {
         key_colliding_file_names_by_path(&mut maps);
@@ -439,17 +439,162 @@ struct SourceMapWalkInput<'a> {
     maps: &'a mut Vec<SourceMapCandidate>,
 }
 
+fn read_dir_err(path: &Path, err: impl std::fmt::Display) -> UploadSourceMapsError {
+    UploadSourceMapsError::Validation(format!("failed to read {}: {err}", path.display()))
+}
+
+#[cfg(unix)]
 fn collect_source_maps_inner(
     input: &mut SourceMapWalkInput<'_>,
     dir: &Path,
+    canonical_dir: &Path,
 ) -> Result<(), UploadSourceMapsError> {
-    let entries = std::fs::read_dir(dir).map_err(|err| {
-        UploadSourceMapsError::Validation(format!("failed to read {}: {err}", dir.display()))
+    use rustix::fs::{Mode, OFlags, open};
+
+    let root_fd = open(
+        canonical_dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )
+    .map_err(|err| read_dir_err(dir, err))?;
+    collect_source_maps_fd(input, dir, canonical_dir, root_fd)
+}
+
+fn resolve_symlink_source_map(
+    path: &Path,
+    canonical_root: &Path,
+) -> Result<Option<(PathBuf, u64)>, UploadSourceMapsError> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let resolved_path = std::fs::canonicalize(path).map_err(|err| {
+        UploadSourceMapsError::Validation(format!(
+            "failed to resolve source map {}: {err}",
+            path.display()
+        ))
     })?;
+    if !resolved_path.starts_with(canonical_root) {
+        return Err(UploadSourceMapsError::Validation(format!(
+            "source map {} resolves outside selected build directory",
+            path.display()
+        )));
+    }
+    let bytes = std::fs::metadata(&resolved_path).map_or(0, |metadata| metadata.len());
+    Ok(Some((resolved_path, bytes)))
+}
+
+fn push_source_map_candidate(
+    input: &mut SourceMapWalkInput<'_>,
+    path: PathBuf,
+    rel_path: PathBuf,
+    resolved_path: PathBuf,
+    bytes: u64,
+) -> Result<(), UploadSourceMapsError> {
+    let file_name = map_file_name(&rel_path, input.strip_path)?;
+    let map_path = repo_relative_map_path(input.repo_root, &path);
+    input.maps.push(SourceMapCandidate {
+        path,
+        canonical_root: input.canonical_root.to_path_buf(),
+        resolved_path,
+        rel_path,
+        file_name,
+        map_path,
+        bytes,
+    });
+    Ok(())
+}
+
+#[cfg(unix)]
+fn collect_source_maps_fd(
+    input: &mut SourceMapWalkInput<'_>,
+    dir: &Path,
+    canonical_dir: &Path,
+    dir_fd: rustix::fd::OwnedFd,
+) -> Result<(), UploadSourceMapsError> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat};
+
+    let mut entries = Dir::new(dir_fd).map_err(|err| read_dir_err(dir, err))?;
+    let mut subdirs = Vec::new();
+    while let Some(entry_result) = entries.next() {
+        let entry = entry_result.map_err(|err| read_dir_err(dir, err))?;
+        let raw_name = entry.file_name();
+        if raw_name.to_bytes() == b"." || raw_name.to_bytes() == b".." {
+            continue;
+        }
+        let name = OsStr::from_bytes(raw_name.to_bytes());
+        let path = dir.join(name);
+        let rel_path = path.strip_prefix(input.root).unwrap_or(&path).to_path_buf();
+        if input.exclude.is_match(&rel_path) {
+            continue;
+        }
+        let file_type = match entry.file_type() {
+            FileType::Unknown => {
+                let borrowed_fd = entries.fd().map_err(|err| read_dir_err(dir, err))?;
+                statat(borrowed_fd, raw_name, AtFlags::SYMLINK_NOFOLLOW)
+                    .map(|stat| FileType::from_raw_mode(stat.st_mode))
+                    .map_err(|err| {
+                        UploadSourceMapsError::Validation(format!(
+                            "failed to stat {}: {err}",
+                            path.display()
+                        ))
+                    })?
+            }
+            known => known,
+        };
+        if file_type == FileType::Directory {
+            subdirs.push((raw_name.to_owned(), path, canonical_dir.join(name)));
+            continue;
+        }
+        if !input.include.is_match(&rel_path) {
+            continue;
+        }
+        let (resolved_path, bytes) = if file_type == FileType::RegularFile {
+            let resolved_path = canonical_dir.join(name);
+            let bytes = entries
+                .fd()
+                .ok()
+                .and_then(|fd| statat(fd, raw_name, AtFlags::SYMLINK_NOFOLLOW).ok())
+                .and_then(|stat| u64::try_from(stat.st_size).ok())
+                .unwrap_or(0);
+            (resolved_path, bytes)
+        } else {
+            let Some(resolved) = resolve_symlink_source_map(&path, input.canonical_root)? else {
+                continue;
+            };
+            resolved
+        };
+        push_source_map_candidate(input, path, rel_path, resolved_path, bytes)?;
+    }
+    let borrowed_fd = entries.fd().map_err(|err| read_dir_err(dir, err))?;
+    for (child_name, child_path, child_canonical) in subdirs {
+        let child_fd = openat(
+            borrowed_fd,
+            &child_name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(|err| read_dir_err(&child_path, err))?;
+        collect_source_maps_fd(input, &child_path, &child_canonical, child_fd)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+#[expect(
+    clippy::filetype_is_file,
+    reason = "regular-file fast path avoids canonicalize; symlinks take the else branch"
+)]
+fn collect_source_maps_inner(
+    input: &mut SourceMapWalkInput<'_>,
+    dir: &Path,
+    canonical_dir: &Path,
+) -> Result<(), UploadSourceMapsError> {
+    let entries = std::fs::read_dir(dir).map_err(|err| read_dir_err(dir, err))?;
     for entry in entries {
-        let entry = entry.map_err(|err| {
-            UploadSourceMapsError::Validation(format!("failed to read {}: {err}", dir.display()))
-        })?;
+        let entry = entry.map_err(|err| read_dir_err(dir, err))?;
         let path = entry.path();
         let file_type = entry.file_type().map_err(|err| {
             UploadSourceMapsError::Validation(format!("failed to stat {}: {err}", path.display()))
@@ -459,36 +604,37 @@ fn collect_source_maps_inner(
             continue;
         }
         if file_type.is_dir() {
-            collect_source_maps_inner(input, &path)?;
+            let child_canonical = std::fs::canonicalize(&path).map_err(|err| {
+                UploadSourceMapsError::Validation(format!(
+                    "failed to resolve build directory {}: {err}",
+                    path.display()
+                ))
+            })?;
+            if !child_canonical.starts_with(input.canonical_root) {
+                return Err(UploadSourceMapsError::Validation(format!(
+                    "build subdirectory {} resolves outside selected build directory",
+                    path.display()
+                )));
+            }
+            collect_source_maps_inner(input, &path, &child_canonical)?;
             continue;
         }
-        if !input.include.is_match(&rel_path) || !path.is_file() {
+        if !input.include.is_match(&rel_path) {
             continue;
         }
-        let resolved_path = std::fs::canonicalize(&path).map_err(|err| {
-            UploadSourceMapsError::Validation(format!(
-                "failed to resolve source map {}: {err}",
-                path.display()
-            ))
-        })?;
-        if !resolved_path.starts_with(input.canonical_root) {
-            return Err(UploadSourceMapsError::Validation(format!(
-                "source map {} resolves outside selected build directory",
-                path.display()
-            )));
-        }
-        let bytes = std::fs::metadata(&resolved_path).map_or(0, |metadata| metadata.len());
-        let file_name = map_file_name(&rel_path, input.strip_path)?;
-        let map_path = repo_relative_map_path(input.repo_root, &path);
-        input.maps.push(SourceMapCandidate {
-            path,
-            canonical_root: input.canonical_root.to_path_buf(),
-            resolved_path,
-            rel_path,
-            file_name,
-            map_path,
-            bytes,
-        });
+        // Regular files under a verified non-symlink directory already have a
+        // known canonical path, so skip redundant `stat` and `canonicalize` calls.
+        let (resolved_path, bytes) = if file_type.is_file() {
+            let resolved_path = canonical_dir.join(entry.file_name());
+            let bytes = entry.metadata().map_or(0, |metadata| metadata.len());
+            (resolved_path, bytes)
+        } else {
+            let Some(resolved) = resolve_symlink_source_map(&path, input.canonical_root)? else {
+                continue;
+            };
+            resolved
+        };
+        push_source_map_candidate(input, path, rel_path, resolved_path, bytes)?;
     }
     Ok(())
 }
@@ -700,135 +846,11 @@ fn map_too_large(candidate: &SourceMapCandidate, bytes: u64, max_bytes: u64) -> 
     )
 }
 
-#[cfg(unix)]
 fn securely_open_source_map(candidate: &SourceMapCandidate) -> std::io::Result<std::fs::File> {
-    use rustix::fs::{Mode, OFlags, open, openat};
-
-    let relative = candidate
-        .resolved_path
-        .strip_prefix(&candidate.canonical_root)
-        .map_err(|_| {
-            std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "source map target is outside selected build directory",
-            )
-        })?;
-    let mut components = relative.components().peekable();
-    let mut directory = open(
+    fallow_types::read_guard::open_file_inside_resolved(
         &candidate.canonical_root,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::empty(),
-    )?;
-
-    while let Some(component) = components.next() {
-        let std::path::Component::Normal(name) = component else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "source map target contains an invalid path component",
-            ));
-        };
-        if components.peek().is_some() {
-            directory = openat(
-                &directory,
-                name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-                Mode::empty(),
-            )?;
-        } else {
-            let file = openat(
-                &directory,
-                name,
-                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-                Mode::empty(),
-            )?;
-            return Ok(file.into());
-        }
-    }
-
-    Err(std::io::Error::new(
-        std::io::ErrorKind::InvalidInput,
-        "source map target must name a file below the selected build directory",
-    ))
-}
-
-#[cfg(windows)]
-#[expect(
-    unsafe_code,
-    reason = "final-path canonicalization requires Win32 FFI calls"
-)]
-fn securely_open_source_map(candidate: &SourceMapCandidate) -> std::io::Result<std::fs::File> {
-    use std::os::windows::ffi::OsStrExt as _;
-    use std::os::windows::io::AsRawHandle as _;
-    use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
-    };
-
-    let file = std::fs::File::open(&candidate.resolved_path)?;
-    let handle = file.as_raw_handle().cast();
-    let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
-    // SAFETY: the handle stays valid for both calls. The first call requests
-    // the required UTF-16 buffer length and writes no bytes through a null pointer.
-    let required = unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, flags) };
-    if required == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let capacity = required.checked_add(1).ok_or_else(|| {
-        std::io::Error::other("opened source map final path is too long to validate")
-    })?;
-    let mut buffer = vec![
-        0_u16;
-        usize::try_from(capacity).map_err(|_| {
-            std::io::Error::other("opened source map final path exceeds platform limits")
-        })?
-    ];
-    // SAFETY: `buffer` is writable for the advertised length and `handle`
-    // remains owned by `file` for the duration of the call.
-    let written =
-        unsafe { GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), capacity, flags) };
-    if written == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if written >= capacity {
-        return Err(std::io::Error::other(
-            "opened source map final path changed while it was being validated",
-        ));
-    }
-    buffer.truncate(usize::try_from(written).map_err(|_| {
-        std::io::Error::other("opened source map final path exceeds platform limits")
-    })?);
-    let expected: Vec<u16> = candidate.resolved_path.as_os_str().encode_wide().collect();
-    let expected_len = i32::try_from(expected.len())
-        .map_err(|_| std::io::Error::other("expected source map path exceeds platform limits"))?;
-    let final_len = i32::try_from(buffer.len()).map_err(|_| {
-        std::io::Error::other("opened source map final path exceeds platform limits")
-    })?;
-    // SAFETY: both UTF-16 buffers remain alive for the duration of the call,
-    // and their checked lengths describe the initialized contents exactly.
-    let comparison = unsafe {
-        CompareStringOrdinal(
-            buffer.as_ptr(),
-            final_len,
-            expected.as_ptr(),
-            expected_len,
-            1,
-        )
-    };
-    if comparison == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if comparison != CSTR_EQUAL {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "opened source map target changed or escaped the selected build directory",
-        ));
-    }
-    Ok(file)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn securely_open_source_map(candidate: &SourceMapCandidate) -> std::io::Result<std::fs::File> {
-    std::fs::File::open(&candidate.resolved_path)
+        &candidate.resolved_path,
+    )
 }
 
 fn upload_maps(

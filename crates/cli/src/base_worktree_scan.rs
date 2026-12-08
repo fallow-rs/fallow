@@ -321,7 +321,157 @@ fn strip_cache_sidecar_suffix(name: &str) -> &str {
     name
 }
 
+/// Recursive byte count of the regular files under `root`.
+///
+/// A plain walk that does not honor `.gitignore` inside the snapshot so
+/// `node_modules` is included. On Unix, each directory is opened with
+/// `O_DIRECTORY | O_NOFOLLOW` and file sizes are read with `statat`, so open
+/// file descriptors stay bounded by tree depth instead of breadth and symlink
+/// swaps cannot redirect the walk. Returns `None` when `root` itself is
+/// absent, a symlink, or unreadable, or when descriptor exhaustion makes the
+/// scan incomplete.
+#[cfg(unix)]
+pub(super) fn directory_size_bytes(root: &Path) -> Option<u64> {
+    use std::ffi::CString;
+
+    use rustix::fs::{Dir, Mode, OFlags, open, openat};
+    use rustix::io::Errno;
+
+    let root_fd = open(
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )
+    .ok()?;
+    let mut root_dir = Dir::new(root_fd).ok()?;
+    let mut total: u64 = 0;
+    let mut stack: Vec<(Dir, Vec<CString>)> = Vec::new();
+    let root_subdirs = scan_dir_size(&mut root_dir, &mut total)?;
+    if !root_subdirs.is_empty() {
+        stack.push((root_dir, root_subdirs));
+    }
+    while let Some(frame) = stack.last_mut() {
+        let Some(name) = frame.1.pop() else {
+            stack.pop();
+            continue;
+        };
+        let parent_fd = frame.0.fd().ok()?;
+        let child_fd = match openat(
+            parent_fd,
+            &name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        ) {
+            Ok(fd) => fd,
+            Err(Errno::MFILE | Errno::NFILE) => return None,
+            Err(_) => continue,
+        };
+        let mut child_dir = match Dir::new(child_fd) {
+            Ok(dir) => dir,
+            Err(Errno::MFILE | Errno::NFILE) => return None,
+            Err(_) => continue,
+        };
+        let child_subdirs = scan_dir_size(&mut child_dir, &mut total)?;
+        if !child_subdirs.is_empty() {
+            stack.push((child_dir, child_subdirs));
+        }
+    }
+    Some(total)
+}
+
+#[cfg(unix)]
+fn scan_dir_size(dir: &mut rustix::fs::Dir, total: &mut u64) -> Option<Vec<std::ffi::CString>> {
+    use rustix::fs::{AtFlags, FileType, statat};
+
+    let mut subdirs = Vec::new();
+    while let Some(entry_result) = dir.next() {
+        let Ok(entry) = entry_result else {
+            continue;
+        };
+        let name = entry.file_name();
+        if name.to_bytes() == b"." || name.to_bytes() == b".." {
+            continue;
+        }
+        match entry.file_type() {
+            FileType::Directory => {
+                subdirs.push(name.to_owned());
+            }
+            FileType::RegularFile => {
+                let dir_fd = dir.fd().ok()?;
+                if let Ok(stat) = statat(dir_fd, name, AtFlags::SYMLINK_NOFOLLOW)
+                    && FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+                {
+                    *total = total.saturating_add(u64::try_from(stat.st_size).unwrap_or(0));
+                }
+            }
+            FileType::Unknown => {
+                let dir_fd = dir.fd().ok()?;
+                if let Ok(stat) = statat(dir_fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+                    match FileType::from_raw_mode(stat.st_mode) {
+                        FileType::Directory => subdirs.push(name.to_owned()),
+                        FileType::RegularFile => {
+                            *total = total.saturating_add(u64::try_from(stat.st_size).unwrap_or(0));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(subdirs)
+}
+
+/// Recursive byte count of the regular files under `root`.
+///
+/// Uses an explicit path stack so at most one `ReadDir` handle stays open at
+/// a time, and skips symlinks and Windows reparse points. Returns `None` when
+/// `root` itself is absent, a reparse point, or unreadable.
+#[cfg(not(unix))]
+pub(super) fn directory_size_bytes(root: &Path) -> Option<u64> {
+    if !is_real_dir(root) {
+        return None;
+    }
+    let root_entries = std::fs::read_dir(root).ok()?;
+    let mut total: u64 = 0;
+    let mut stack: Vec<PathBuf> = Vec::new();
+    collect_dir_size_entries(root_entries, &mut stack, &mut total);
+    while let Some(dir) = stack.pop() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            collect_dir_size_entries(entries, &mut stack, &mut total);
+        }
+    }
+    Some(total)
+}
+
+#[cfg(not(unix))]
+#[expect(
+    clippy::filetype_is_file,
+    reason = "regular-file sizing intentionally skips symlinks, directories, and special files"
+)]
+fn collect_dir_size_entries(entries: std::fs::ReadDir, stack: &mut Vec<PathBuf>, total: &mut u64) {
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            let child = entry.path();
+            if is_real_dir(&child) {
+                stack.push(child);
+            }
+        } else if file_type.is_file()
+            && let Ok(metadata) = entry.metadata()
+        {
+            *total = total.saturating_add(metadata.len());
+        }
+    }
+}
+
 /// True when `path` is a real directory, not a symlink or Windows reparse point.
+#[cfg(not(unix))]
 fn is_real_dir(path: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
@@ -338,8 +488,214 @@ fn is_real_dir(path: &Path) -> bool {
     }
 }
 
+/// Maximum number of top-level subdirectories kept open simultaneously while
+/// sharding second-level entries for parallel removal.
+#[cfg(unix)]
+const MAX_SHARDED_LEVEL1_DIRS: usize = 32;
+
+#[cfg(unix)]
+type RemovalWorkItem = (std::sync::Arc<rustix::fd::OwnedFd>, std::ffi::CString, bool);
+
+/// Queue second-level children of a top-level subdirectory onto `work`.
+#[cfg(unix)]
+fn collect_level2_removal_work(
+    child_fd: &std::sync::Arc<rustix::fd::OwnedFd>,
+    work: &mut Vec<RemovalWorkItem>,
+) {
+    use rustix::fs::Dir;
+
+    let Ok(sub) = Dir::read_from(&**child_fd) else {
+        return;
+    };
+    for sub_entry in sub.flatten() {
+        let sub_name = sub_entry.file_name();
+        if sub_name.to_bytes() == b"." || sub_name.to_bytes() == b".." {
+            continue;
+        }
+        let sub_name_owned = sub_name.to_owned();
+        let sub_is_dir = entry_is_dir_at(&**child_fd, &sub_name_owned, sub_entry.file_type());
+        work.push((std::sync::Arc::clone(child_fd), sub_name_owned, sub_is_dir));
+    }
+}
+
 /// Remove a temporary worktree directory in parallel across its top-level and
 /// second-level entries without following symlinks or directory junctions.
+#[cfg(unix)]
+pub(super) fn remove_dir_all_parallel(path: &Path) {
+    use std::ffi::CString;
+    use std::sync::Arc;
+
+    use rayon::prelude::*;
+    use rustix::fs::{AtFlags, Dir, Mode, OFlags, open, openat, unlinkat};
+
+    let Ok(root_fd) = open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) else {
+        let _ = std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path));
+        return;
+    };
+    let root_fd = Arc::new(root_fd);
+    let mut work: Vec<RemovalWorkItem> = Vec::new();
+    let mut level1_dirs: Vec<(CString, Arc<rustix::fd::OwnedFd>)> = Vec::new();
+
+    if let Ok(dir) = Dir::read_from(&*root_fd) {
+        for entry in dir.flatten() {
+            let name = entry.file_name();
+            if name.to_bytes() == b"." || name.to_bytes() == b".." {
+                continue;
+            }
+            let name_owned = name.to_owned();
+            let is_dir = entry_is_dir_at(&root_fd, &name_owned, entry.file_type());
+            if is_dir
+                && level1_dirs.len() < MAX_SHARDED_LEVEL1_DIRS
+                && let Ok(child_fd) = openat(
+                    &*root_fd,
+                    &name_owned,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                    Mode::empty(),
+                )
+            {
+                let child_fd = Arc::new(child_fd);
+                collect_level2_removal_work(&child_fd, &mut work);
+                level1_dirs.push((name_owned, child_fd));
+            } else {
+                work.push((Arc::clone(&root_fd), name_owned, is_dir));
+            }
+        }
+    }
+
+    if work.len() > 1 {
+        work.into_par_iter().for_each(|(parent_fd, name, is_dir)| {
+            remove_entry_at(&parent_fd, &name, is_dir);
+        });
+    } else {
+        for (parent_fd, name, is_dir) in work {
+            remove_entry_at(&parent_fd, &name, is_dir);
+        }
+    }
+    for (name, child_fd) in level1_dirs {
+        drop(child_fd);
+        let _ = unlinkat(&*root_fd, &name, AtFlags::REMOVEDIR);
+    }
+    drop(root_fd);
+    if std::fs::remove_dir(path).is_err()
+        && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+    {
+        // Backstop for entries left behind by descriptor pressure or concurrent
+        // writes. `std::fs::remove_dir_all` does not follow symlinks on Unix.
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+#[cfg(unix)]
+fn entry_is_dir_at<Fd: rustix::fd::AsFd>(
+    parent_fd: Fd,
+    name: &std::ffi::CStr,
+    file_type: rustix::fs::FileType,
+) -> bool {
+    use rustix::fs::{AtFlags, FileType, statat};
+
+    match file_type {
+        FileType::Directory => true,
+        FileType::Unknown => statat(parent_fd, name, AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Directory),
+        _ => false,
+    }
+}
+
+#[cfg(unix)]
+fn remove_entry_at(parent_fd: &rustix::fd::OwnedFd, name: &std::ffi::CStr, is_dir: bool) {
+    use std::ffi::CString;
+
+    use rustix::fs::{AtFlags, Dir, Mode, OFlags, openat, unlinkat};
+
+    if !is_dir {
+        let _ = unlinkat(parent_fd, name, AtFlags::empty());
+        return;
+    }
+    let Ok(dir_fd) = openat(
+        parent_fd,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) else {
+        // The entry is no longer a real directory (for example a symlink swap
+        // or a file): unlink the entry itself without following symlinks.
+        let _ = unlinkat(parent_fd, name, AtFlags::empty());
+        return;
+    };
+    let Ok(mut root_dir) = Dir::new(dir_fd) else {
+        return;
+    };
+
+    // Depth-first removal with openat and unlinkat keeps open file descriptors
+    // bounded by depth and never follows symlinks inside the tree.
+    let mut stack: Vec<(Dir, Vec<CString>, Option<CString>)> = Vec::new();
+    let subdirs = unlink_files_and_collect_subdirs(&mut root_dir);
+    stack.push((root_dir, subdirs, None));
+
+    while let Some((current_dir, subdirs, dir_name)) = stack.last_mut() {
+        if let Some(child_name) = subdirs.pop() {
+            let Ok(current_fd) = current_dir.fd() else {
+                stack.pop();
+                continue;
+            };
+            if let Ok(child_fd) = openat(
+                current_fd,
+                &child_name,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                Mode::empty(),
+            ) && let Ok(mut child_dir) = Dir::new(child_fd)
+            {
+                let child_subdirs = unlink_files_and_collect_subdirs(&mut child_dir);
+                stack.push((child_dir, child_subdirs, Some(child_name)));
+            } else {
+                let _ = unlinkat(current_fd, &child_name, AtFlags::empty());
+            }
+            continue;
+        }
+        let finished_name = dir_name.take();
+        stack.pop();
+        if let (Some(finished_name), Some((parent_dir, _, _))) = (finished_name, stack.last())
+            && let Ok(parent_fd) = parent_dir.fd()
+        {
+            let _ = unlinkat(parent_fd, &finished_name, AtFlags::REMOVEDIR);
+        }
+    }
+    let _ = unlinkat(parent_fd, name, AtFlags::REMOVEDIR);
+}
+
+#[cfg(unix)]
+fn unlink_files_and_collect_subdirs(dir: &mut rustix::fs::Dir) -> Vec<std::ffi::CString> {
+    use rustix::fs::{AtFlags, unlinkat};
+
+    let mut subdirs = Vec::new();
+    while let Some(entry_result) = dir.next() {
+        let Ok(entry) = entry_result else {
+            continue;
+        };
+        let name = entry.file_name();
+        if name.to_bytes() == b"." || name.to_bytes() == b".." {
+            continue;
+        }
+        let name_owned = name.to_owned();
+        let Ok(dir_fd) = dir.fd() else {
+            return subdirs;
+        };
+        if entry_is_dir_at(dir_fd, &name_owned, entry.file_type()) {
+            subdirs.push(name_owned);
+        } else {
+            let _ = unlinkat(dir_fd, &name_owned, AtFlags::empty());
+        }
+    }
+    subdirs
+}
+
+/// Remove a temporary worktree directory in parallel across its top-level and
+/// second-level entries without following symlinks or directory junctions.
+#[cfg(not(unix))]
 pub(super) fn remove_dir_all_parallel(path: &Path) {
     use rayon::prelude::*;
 
@@ -426,6 +782,24 @@ mod parallel_remove_tests {
         assert!(
             sentinel.exists(),
             "target of symlinked root must remain intact"
+        );
+    }
+
+    #[test]
+    fn remove_dir_all_parallel_handles_more_than_sharded_level1_limit() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let worktree = tmp.path().join("wide-worktree");
+        for i in 0..(MAX_SHARDED_LEVEL1_DIRS + 8) {
+            let dir = worktree.join(format!("dir-{i:02}/nested"));
+            std::fs::create_dir_all(&dir).expect("create nested dir");
+            std::fs::write(dir.join("file.txt"), "payload").expect("write file");
+        }
+
+        remove_dir_all_parallel(&worktree);
+
+        assert!(
+            !worktree.exists(),
+            "wide worktree exceeding level-1 shard cap must be removed completely"
         );
     }
 }

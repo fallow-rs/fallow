@@ -137,6 +137,36 @@ fn directory_size_bytes_never_follows_symlinks() {
         Some(0),
         "symlinked directories and files must not be traversed or counted",
     );
+
+    let root_link = temp.path().join("link-root");
+    std::os::unix::fs::symlink(&outside, &root_link).expect("root symlink should be created");
+    assert_eq!(
+        directory_size_bytes(&root_link),
+        None,
+        "a symlinked root directory must not be traversed",
+    );
+}
+
+/// Coverage for wide sibling trees such as `node_modules`. Under a tight
+/// descriptor limit (`ulimit -n 64`), holding one `ReadDir` per sibling fails
+/// this test by dropping subtrees.
+#[test]
+fn directory_size_bytes_counts_wide_directory_trees() {
+    let temp = tempfile::TempDir::new().expect("temp dir should be created");
+    let root = temp.path().join("cache");
+    let node_modules = root.join("node_modules");
+    std::fs::create_dir_all(&node_modules).expect("node_modules should be created");
+    for i in 0..200_u64 {
+        let pkg = node_modules.join(format!("pkg-{i:03}"));
+        std::fs::create_dir(&pkg).expect("package dir should be created");
+        std::fs::write(pkg.join("index.js"), vec![b'x'; 10]).expect("file should be written");
+    }
+
+    assert_eq!(
+        directory_size_bytes(&root),
+        Some(200 * 10),
+        "all 200 sibling subdirectories must be counted",
+    );
 }
 
 #[cfg(unix)]
