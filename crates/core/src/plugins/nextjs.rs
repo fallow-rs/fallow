@@ -12,10 +12,10 @@ use super::{Plugin, PluginResult, UsedExportRule};
 
 const REACT_COMPILER_BABEL_PLUGIN: &str = "babel-plugin-react-compiler";
 
-// Canonical route-segment exports shared by every App Router segment
-// (pages, layouts, route handlers, and metadata routes). Next.js matches
-// `robots` and `manifest` only at the app root, so `generateStaticParams`
-// has no effect there, but crediting it stays safe.
+// Base route-segment exports shared by every App Router segment, including
+// metadata routes. Metadata routes use this macro directly because Next.js
+// does not accept `dynamicParams` on metadata routes, and re-exports
+// `generateStaticParams` into the generated metadata route handler.
 macro_rules! app_route_segment_exports {
     ($($export:literal),* $(,)?) => {
         &[
@@ -91,6 +91,8 @@ const OG_IMAGE_EXPORTS: &[&str] = app_route_segment_exports!(
     "generateImageMetadata",
     "alt",
 );
+// Next.js matches `manifest` and `robots` only at the app root, so
+// `generateStaticParams` has no effect there, but crediting it stays safe.
 const MANIFEST_EXPORTS: &[&str] = app_route_segment_exports!("default");
 const SITEMAP_EXPORTS: &[&str] = app_route_segment_exports!("default", "generateSitemaps");
 const ROBOTS_EXPORTS: &[&str] = app_route_segment_exports!("default");
