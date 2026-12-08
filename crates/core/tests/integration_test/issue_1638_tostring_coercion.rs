@@ -1,11 +1,11 @@
 use crate::common::{create_config, fixture_path};
 
-/// `toString` is an `Object.prototype` runtime protocol method that string
+/// `toString` is an `Object.prototype` runtime protocol member that string
 /// coercion, logging, and formatting invoke implicitly. Every class `toString`
-/// method is credited as used, while genuine dead members on those classes keep
+/// member is credited as used, while genuine dead members on those classes keep
 /// reporting.
 #[test]
-fn coerced_to_string_is_not_flagged() {
+fn class_to_string_is_runtime_protocol() {
     let root = fixture_path("issue-1638-tostring-coercion");
     let config = create_config(root);
     let results = fallow_core::analyze(&config).expect("analysis should succeed");

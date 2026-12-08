@@ -1,7 +1,6 @@
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::extract::{MemberInfo, MemberKind};
-use crate::graph::ModuleGraph;
 
 use super::ExportKey;
 
@@ -70,81 +69,38 @@ pub(super) fn is_react_class_static_property(name: &str) -> bool {
     )
 }
 
-/// Methods that the JavaScript runtime calls by protocol on any object.
+/// Members that the JavaScript runtime calls by protocol on any object.
 ///
 /// `JSON.stringify` calls `toJSON`, string conversion calls `toString`,
 /// primitive coercion calls `valueOf`, and locale formatting calls
-/// `toLocaleString`. Callers must gate this on `MemberKind::ClassMethod` so
-/// plain properties with these names still report.
+/// `toLocaleString`. Both class methods and function-valued class properties
+/// satisfy these protocols.
 pub(super) fn is_runtime_protocol_method(name: &str) -> bool {
     matches!(name, "toJSON" | "toString" | "valueOf" | "toLocaleString")
 }
 
-/// Instance methods of the ECMAScript `PromiseLike` thenable protocol.
+/// Instance members of the ECMAScript `PromiseLike` thenable protocol.
 ///
-/// Callers must gate this on classes that define an instance `then` method or
+/// Callers must gate this on classes that define an instance `then` member or
 /// extend `Promise`, so ordinary classes with an unused `catch` or `finally`
-/// method still report.
+/// member still report.
 fn is_thenable_protocol_method(name: &str) -> bool {
     matches!(name, "then" | "catch" | "finally")
 }
 
-/// A thenable protocol method is runtime-used when its declaring class defines
-/// an instance `then` method or inherits from a thenable or `Promise`.
+/// A thenable protocol member is runtime-used when its declaring class defines
+/// an instance `then` member or inherits from a thenable or `Promise`.
 pub(super) fn is_thenable_class_protocol_member(
     member: &MemberInfo,
     export_key: &ExportKey,
     thenable_class_keys: &FxHashSet<ExportKey>,
 ) -> bool {
-    member.kind == MemberKind::ClassMethod
-        && !member.is_static
+    matches!(
+        member.kind,
+        MemberKind::ClassMethod | MemberKind::ClassProperty
+    ) && !member.is_static
         && is_thenable_protocol_method(&member.name)
         && thenable_class_keys.contains(export_key)
-}
-
-/// Build the set of exported class `ExportKey`s that implement the
-/// `PromiseLike` thenable protocol: classes with an instance `then` method,
-/// classes whose heritage chain reaches `Promise`, and subclasses of either.
-pub(super) fn build_thenable_class_export_keys(
-    graph: &ModuleGraph,
-    parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
-    class_heritage_by_export: &FxHashMap<ExportKey, (Option<String>, Vec<String>)>,
-) -> FxHashSet<ExportKey> {
-    let mut thenable_keys: FxHashSet<ExportKey> = FxHashSet::default();
-
-    for module in graph.modules() {
-        for export in &module.exports {
-            let declares_instance_then = export.members.iter().any(|member| {
-                member.kind == MemberKind::ClassMethod && !member.is_static && member.name == "then"
-            });
-            if declares_instance_then {
-                thenable_keys.insert(ExportKey::new(module.file_id, export.name.to_string()));
-            }
-        }
-    }
-
-    for (key, (super_class, _)) in class_heritage_by_export {
-        if super_class.as_deref() == Some("Promise") {
-            thenable_keys.insert(key.clone());
-        }
-    }
-
-    if thenable_keys.is_empty() {
-        return thenable_keys;
-    }
-
-    let mut stack: Vec<ExportKey> = thenable_keys.iter().cloned().collect();
-    while let Some(parent_key) = stack.pop() {
-        if let Some(children) = parent_to_children.get(&parent_key) {
-            for child in children {
-                if thenable_keys.insert(child.clone()) {
-                    stack.push(child.clone());
-                }
-            }
-        }
-    }
-
-    thenable_keys
 }
 
 #[cfg(test)]

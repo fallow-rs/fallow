@@ -39,8 +39,8 @@ mod typed_property;
 
 use ancestor_heritage::{AncestorHeritage, build_ancestor_heritage, rule_matches_class_heritage};
 use lifecycle::{
-    build_thenable_class_export_keys, is_angular_lifecycle_method, is_react_class_static_property,
-    is_react_lifecycle_method, is_runtime_protocol_method, is_thenable_class_protocol_member,
+    is_angular_lifecycle_method, is_react_class_static_property, is_react_lifecycle_method,
+    is_runtime_protocol_method, is_thenable_class_protocol_member,
 };
 
 use cloudflare_runtime::{
@@ -569,6 +569,28 @@ fn export_is_class_with_members_or_parent(module: &ResolvedModule, name: &str) -
 
 /// Build the set of exported class `ExportKey`s whose heritage chain reaches a
 /// native JavaScript `Error` constructor.
+/// Expand `keys` in place with every transitive subclass reachable through
+/// `parent_to_children`.
+fn propagate_to_descendants(
+    keys: &mut FxHashSet<ExportKey>,
+    parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
+) {
+    if keys.is_empty() {
+        return;
+    }
+
+    let mut stack: Vec<ExportKey> = keys.iter().cloned().collect();
+    while let Some(parent_key) = stack.pop() {
+        if let Some(children) = parent_to_children.get(&parent_key) {
+            for child in children {
+                if keys.insert(child.clone()) {
+                    stack.push(child.clone());
+                }
+            }
+        }
+    }
+}
+
 fn build_error_subclass_export_keys(
     parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
     class_heritage_by_export: &FxHashMap<ExportKey, (Option<String>, Vec<String>)>,
@@ -583,22 +605,39 @@ fn build_error_subclass_export_keys(
         .map(|(key, _)| key.clone())
         .collect();
 
-    if error_keys.is_empty() {
-        return error_keys;
-    }
+    propagate_to_descendants(&mut error_keys, parent_to_children);
+    error_keys
+}
 
-    let mut stack: Vec<ExportKey> = error_keys.iter().cloned().collect();
-    while let Some(parent_key) = stack.pop() {
-        if let Some(children) = parent_to_children.get(&parent_key) {
-            for child in children {
-                if error_keys.insert(child.clone()) {
-                    stack.push(child.clone());
-                }
+/// Build the set of exported class `ExportKey`s that implement the
+/// `PromiseLike` thenable protocol: classes with an instance `then` member,
+/// classes whose heritage chain reaches `Promise`, and subclasses of either.
+fn build_thenable_class_export_keys(
+    graph: &ModuleGraph,
+    parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
+    class_heritage_by_export: &FxHashMap<ExportKey, (Option<String>, Vec<String>)>,
+) -> FxHashSet<ExportKey> {
+    let mut thenable_keys: FxHashSet<ExportKey> = FxHashSet::default();
+
+    for module in graph.modules() {
+        for export in &module.exports {
+            let declares_instance_then = export.members.iter().any(|member| {
+                is_class_member_kind(member.kind) && !member.is_static && member.name == "then"
+            });
+            if declares_instance_then {
+                thenable_keys.insert(ExportKey::new(module.file_id, export.name.to_string()));
             }
         }
     }
 
-    error_keys
+    for (key, (super_class, _)) in class_heritage_by_export {
+        if super_class.as_deref() == Some("Promise") {
+            thenable_keys.insert(key.clone());
+        }
+    }
+
+    propagate_to_descendants(&mut thenable_keys, parent_to_children);
+    thenable_keys
 }
 
 /// Cross-file member-usage detection results, split by member kind. Store
@@ -1233,21 +1272,7 @@ fn build_ol_interaction_subclass_keys(
         }
     }
 
-    if ol_keys.is_empty() {
-        return ol_keys;
-    }
-
-    let mut stack: Vec<ExportKey> = ol_keys.iter().cloned().collect();
-    while let Some(parent_key) = stack.pop() {
-        if let Some(children) = parent_to_children.get(&parent_key) {
-            for child in children {
-                if ol_keys.insert(child.clone()) {
-                    stack.push(child.clone());
-                }
-            }
-        }
-    }
-
+    propagate_to_descendants(&mut ol_keys, parent_to_children);
     ol_keys
 }
 
@@ -1720,7 +1745,7 @@ fn class_member_runtime_credit_applies(member: &MemberInfo, ctx: &MemberSkipCont
             || is_angular_lifecycle_method(&member.name)
             || (member.is_static && is_react_class_static_property(&member.name)))
             && !semantic_framework_candidate)
-            || (member.kind == MemberKind::ClassMethod && is_runtime_protocol_method(&member.name))
+            || is_runtime_protocol_method(&member.name)
             || is_thenable_class_protocol_member(member, ctx.export_key, ctx.thenable_class_keys)
             || member.pairs_with_symbol_dispose
             || is_native_custom_element_lifecycle_method(&member.name, ctx.super_class)

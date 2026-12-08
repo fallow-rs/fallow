@@ -3329,7 +3329,7 @@ fn unmatched_implements_pattern_warning_has_no_extends_hint() {
 }
 
 #[test]
-fn runtime_protocol_methods_credited_on_methods_not_properties() {
+fn runtime_protocol_members_credited_on_methods_and_properties() {
     let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/value.ts", false)]);
     graph.set_reachable(1);
     set_exports(
@@ -3348,10 +3348,13 @@ fn runtime_protocol_methods_credited_on_methods_not_properties() {
                 Some(0),
             ),
             make_export_with_members(
-                "PlainFields",
+                "ArrowProtocolFields",
                 vec![
+                    make_member("toJSON", MemberKind::ClassProperty),
                     make_member("toString", MemberKind::ClassProperty),
                     make_member("valueOf", MemberKind::ClassProperty),
+                    make_member("toLocaleString", MemberKind::ClassProperty),
+                    make_member("unusedField", MemberKind::ClassProperty),
                 ],
                 Some(0),
             ),
@@ -3376,8 +3379,7 @@ fn runtime_protocol_methods_credited_on_methods_not_properties() {
         reported,
         vec![
             ("AstNode", "unusedHelper"),
-            ("PlainFields", "toString"),
-            ("PlainFields", "valueOf"),
+            ("ArrowProtocolFields", "unusedField"),
         ]
     );
 }
@@ -3391,17 +3393,29 @@ fn thenable_protocol_methods_credited_on_class_with_then_method() {
     set_exports(
         &mut graph,
         1,
-        &[make_export_with_members(
-            "QueryBuilder",
-            vec![
-                make_member("then", MemberKind::ClassMethod),
-                make_member("catch", MemberKind::ClassMethod),
-                make_member("finally", MemberKind::ClassMethod),
-                static_catch,
-                make_member("unusedHelper", MemberKind::ClassMethod),
-            ],
-            Some(0),
-        )],
+        &[
+            make_export_with_members(
+                "QueryBuilder",
+                vec![
+                    make_member("then", MemberKind::ClassMethod),
+                    make_member("catch", MemberKind::ClassMethod),
+                    make_member("finally", MemberKind::ClassMethod),
+                    static_catch,
+                    make_member("unusedHelper", MemberKind::ClassMethod),
+                ],
+                Some(0),
+            ),
+            make_export_with_members(
+                "ArrowThenable",
+                vec![
+                    make_member("then", MemberKind::ClassProperty),
+                    make_member("catch", MemberKind::ClassProperty),
+                    make_member("finally", MemberKind::ClassMethod),
+                    make_member("unusedArrowHelper", MemberKind::ClassMethod),
+                ],
+                Some(0),
+            ),
+        ],
     );
 
     let (_, class_members) = find_unused_members(
@@ -3414,11 +3428,18 @@ fn thenable_protocol_methods_credited_on_class_with_then_method() {
         &[],
     );
 
-    let reported: Vec<&str> = class_members
+    let reported: Vec<(&str, &str)> = class_members
         .iter()
-        .map(|m| m.member_name.as_str())
+        .map(|m| (m.parent_name.as_str(), m.member_name.as_str()))
         .collect();
-    assert_eq!(reported, vec!["catch", "unusedHelper"]);
+    assert_eq!(
+        reported,
+        vec![
+            ("QueryBuilder", "catch"),
+            ("QueryBuilder", "unusedHelper"),
+            ("ArrowThenable", "unusedArrowHelper"),
+        ]
+    );
 }
 
 #[test]
