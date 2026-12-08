@@ -993,7 +993,7 @@ impl ProvidedDependencyRule {
     }
 
     #[must_use]
-    pub(super) fn from_path_rule(
+    fn from_path_rule(
         path: PathRule,
         exact_specifiers: impl IntoIterator<Item = impl Into<String>>,
         specifier_prefixes: impl IntoIterator<Item = impl Into<String>>,
