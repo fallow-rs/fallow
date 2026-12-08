@@ -748,4 +748,43 @@ mod tests {
         assert!(!npm_semver_range_matches("1.0.0", "next"));
         assert!(!npm_semver_range_matches("not-a-version", "^1.0.0"));
     }
+
+    #[test]
+    fn node_semver_edge_case_table() {
+        for (version, range, expected) in [
+            ("0.0.0", "~0", true),
+            ("0.9.9", "~0", true),
+            ("1.0.0", "~0", false),
+            ("0.0.0", "^0.0.x", true),
+            ("0.0.9", "^0.0.x", true),
+            ("0.1.0", "^0.0.x", false),
+            ("1.2.0", "<=1.2", true),
+            ("1.2.9", "<=1.2", true),
+            ("1.3.0", "<=1.2", false),
+            ("1.9.9", ">1.x", false),
+            ("2.0.0", ">1.x", true),
+            ("1.2.3", "1.2.3 - 2.3.4-beta", true),
+            ("2.3.4-alpha", "1.2.3 - 2.3.4-beta", true),
+            ("2.3.4-beta", "1.2.3 - 2.3.4-beta", true),
+            ("2.3.4", "1.2.3 - 2.3.4-beta", false),
+            ("1.2.3-beta.3", "^1.2.3-beta.2 || ^2.0.0-0", true),
+            ("2.0.0-alpha.1", "^1.2.3-beta.2 || ^2.0.0-0", true),
+            ("1.2.3-beta.1", "^1.2.3-beta.2 || ^2.0.0-0", false),
+            ("0.1.0", "* - 2.0.0", true),
+            ("2.0.0", "* - 2.0.0", true),
+            ("2.0.1", "* - 2.0.0", false),
+            ("1.0.0", "1.0.0 - *", true),
+            ("99.0.0", "1.0.0 - *", true),
+            ("0.9.9", "1.0.0 - *", false),
+            ("1.0.0", "1.x - 2.x", true),
+            ("2.9.9", "1.x - 2.x", true),
+            ("3.0.0", "1.x - 2.x", false),
+        ] {
+            assert_eq!(
+                npm_semver_range_matches(version, range),
+                expected,
+                "version={version} range={range}"
+            );
+        }
+    }
 }

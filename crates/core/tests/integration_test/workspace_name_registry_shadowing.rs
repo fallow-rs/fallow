@@ -403,3 +403,64 @@ fn root_registry_dependency_is_not_shadowed_by_sibling_workspace() {
         );
     }
 }
+
+/// Installed `node_modules` path: when `storybook` is installed in `node_modules`
+/// and `apps/storybook` also contains `test.ts`, a registry dependency in
+/// `apps/web` resolves to the installed npm package rather than the sibling
+/// workspace file, leaving `apps/storybook/test.ts` unused.
+#[test]
+fn installed_node_modules_registry_package_is_not_shadowed_by_workspace() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"root","private":true,"workspaces":["apps/*"]}"#,
+            ),
+            (
+                "apps/storybook/package.json",
+                r#"{"name":"storybook","private":true,"version":"0.0.0"}"#,
+            ),
+            ("apps/storybook/test.ts", "export const wrong = 1;\n"),
+            (
+                "apps/web/package.json",
+                r#"{"name":"web","private":true,"main":"src/helper.ts","devDependencies":{"storybook":"^9.0.0"}}"#,
+            ),
+            (
+                "apps/web/src/helper.ts",
+                "import { fn } from 'storybook/test';\nexport const run = fn;\n",
+            ),
+            (
+                "node_modules/storybook/package.json",
+                r#"{"name":"storybook","version":"9.0.0","exports":{"./test":"./dist/test.js"}}"#,
+            ),
+            (
+                "node_modules/storybook/dist/test.js",
+                "export const fn = () => 1;\n",
+            ),
+        ],
+    );
+
+    let results = fallow_core::analyze(&create_config(root.to_path_buf())).expect("analysis");
+
+    assert!(
+        unresolved_specifiers(&results).is_empty(),
+        "installed registry package must resolve cleanly: {:?}",
+        unresolved_specifiers(&results)
+    );
+    assert!(
+        !unused_dev_dependency_names(&results).contains(&"storybook".to_string()),
+        "storybook devDependency must receive npm package credit: {:?}",
+        unused_dev_dependency_names(&results)
+    );
+    assert!(
+        results
+            .unused_files
+            .iter()
+            .any(|file| file.file.path.ends_with("apps/storybook/test.ts")),
+        "sibling workspace file apps/storybook/test.ts must stay unused: {:?}",
+        results.unused_files
+    );
+}

@@ -21,7 +21,7 @@ use super::fallbacks::{
 };
 use super::path_info::extract_package_name;
 use super::semver_range::{is_wildcard_range, npm_semver_range_matches};
-use super::types::{PackageManifestInfo, ResolveContext, ResolveResult};
+use super::types::{ResolveContext, ResolveResult};
 
 /// How a bare package import relates to a project package with the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,10 +149,19 @@ pub(super) fn resolve_failed_bare_package_specifier(
 ) -> ResolveResult {
     let aliased = aliased_specifier(ctx, from_file, specifier);
     let pkg_name = extract_package_name(specifier);
-    let target_kind = if aliased.is_some() {
-        PackageTargetKind::Workspace
+    let (is_project, target_kind) = if let Some(aliased) = aliased.as_deref() {
+        let target_name = extract_package_name(aliased);
+        (
+            is_project_package(ctx, target_name.as_str()),
+            PackageTargetKind::Workspace,
+        )
+    } else if is_project_package(ctx, &pkg_name) {
+        (
+            true,
+            classify_project_package_target(ctx, from_file, &pkg_name),
+        )
     } else {
-        classify_package_target(ctx, from_file, &pkg_name)
+        (false, PackageTargetKind::Workspace)
     };
     if let Some(result) = workspace_fallback_through_alias(
         ctx,
@@ -171,11 +180,7 @@ pub(super) fn resolve_failed_bare_package_specifier(
     if target_kind != PackageTargetKind::Workspace {
         return ResolveResult::NpmPackage(pkg_name);
     }
-    let lookup = aliased.map_or_else(
-        || pkg_name.clone(),
-        |aliased| extract_package_name(&aliased),
-    );
-    if is_project_package(ctx, lookup.as_str()) {
+    if is_project {
         ResolveResult::Unresolvable(specifier.to_string())
     } else {
         ResolveResult::NpmPackage(pkg_name)
@@ -183,15 +188,7 @@ pub(super) fn resolve_failed_bare_package_specifier(
 }
 
 fn is_project_package(ctx: &ResolveContext<'_>, package_name: &str) -> bool {
-    ctx.workspace_roots.contains_key(package_name)
-        || ctx
-            .package_manifests
-            .iter()
-            .any(|manifest| manifest.name.as_deref() == Some(package_name))
-}
-
-fn same_manifest(left: &PackageManifestInfo, right: &PackageManifestInfo) -> bool {
-    left.root == right.root || left.canonical_root == right.canonical_root
+    ctx.workspace_roots.contains_key(package_name) || ctx.package_manifests.has_name(package_name)
 }
 
 fn classify_package_target(
@@ -202,47 +199,42 @@ fn classify_package_target(
     if !is_project_package(ctx, pkg_name) {
         return PackageTargetKind::Workspace;
     }
+    classify_project_package_target(ctx, from_file, pkg_name)
+}
+
+fn classify_project_package_target(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    pkg_name: &str,
+) -> PackageTargetKind {
     let Some(declaring) = ctx
         .package_manifests
         .nearest_declaring_dependency(from_file, pkg_name)
     else {
         return PackageTargetKind::Workspace;
     };
-    let target_manifests: Vec<&PackageManifestInfo> = ctx
-        .package_manifests
+    if declaring
+        .specs
         .iter()
-        .filter(|manifest| manifest.name.as_deref() == Some(pkg_name))
-        .collect();
+        .any(|spec| is_workspace_or_local_protocol(spec))
+    {
+        return PackageTargetKind::Workspace;
+    }
 
-    let is_self_manifest = target_manifests
-        .iter()
-        .any(|target| same_manifest(declaring.manifest, target));
-    if is_self_manifest {
-        return if declaring
-            .specs
-            .iter()
-            .any(|spec| is_workspace_or_local_protocol(spec))
-        {
-            PackageTargetKind::Workspace
-        } else {
-            PackageTargetKind::SelfShadowedRegistry
-        };
+    if declaring.manifest.name.as_deref() == Some(pkg_name) {
+        return PackageTargetKind::SelfShadowedRegistry;
     }
 
     if declaring
         .specs
         .iter()
-        .any(|spec| spec_links_to_workspace(spec, &target_manifests))
+        .any(|spec| spec_links_to_workspace(ctx, pkg_name, spec))
     {
         return PackageTargetKind::Workspace;
     }
 
     let importer_is_target = nearest_package_manifest(ctx.package_manifests, from_file)
-        .is_some_and(|nearest| {
-            target_manifests
-                .iter()
-                .any(|target| same_manifest(nearest, target))
-        });
+        .is_some_and(|nearest| nearest.name.as_deref() == Some(pkg_name));
     if importer_is_target {
         PackageTargetKind::SelfShadowedRegistry
     } else {
@@ -272,7 +264,7 @@ fn is_explicit_external_protocol(spec: &str) -> bool {
         || trimmed.starts_with("bitbucket:")
 }
 
-fn spec_links_to_workspace(spec: &str, target_manifests: &[&PackageManifestInfo]) -> bool {
+fn spec_links_to_workspace(ctx: &ResolveContext<'_>, pkg_name: &str, spec: &str) -> bool {
     let trimmed = spec.trim();
     if is_workspace_or_local_protocol(trimmed) {
         return true;
@@ -286,16 +278,19 @@ fn spec_links_to_workspace(spec: &str, target_manifests: &[&PackageManifestInfo]
     if is_wildcard_range(trimmed) {
         return true;
     }
-    if target_manifests.is_empty() {
-        return true;
-    }
-    target_manifests.iter().any(|target| {
-        target
+    let mut has_manifest = false;
+    for target in ctx.package_manifests.manifests_named(pkg_name) {
+        has_manifest = true;
+        if target
             .package_json
             .version
             .as_deref()
             .is_some_and(|version| npm_semver_range_matches(version, trimmed))
-    })
+        {
+            return true;
+        }
+    }
+    !has_manifest
 }
 
 #[cfg(test)]
@@ -307,7 +302,7 @@ mod tests {
 
     use super::*;
     use crate::resolve::package_manifests::PackageManifests;
-    use crate::resolve::types::{CanonicalizeCache, TsconfigCache};
+    use crate::resolve::types::{CanonicalizeCache, PackageManifestInfo, TsconfigCache};
 
     fn make_manifest(root: &str, json: &str) -> PackageManifestInfo {
         let package_json =

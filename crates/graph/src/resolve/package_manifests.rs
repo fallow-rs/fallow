@@ -26,6 +26,8 @@ pub(super) struct PackageManifests {
     list: Vec<PackageManifestInfo>,
     /// Positions in `list`, by `root` and by `canonical_root`.
     by_root: FxHashMap<PathBuf, Vec<usize>>,
+    /// Positions in `list`, by declared package `name`.
+    by_name: FxHashMap<String, Vec<usize>>,
     /// Positions of the manifests with an empty root, which holds every path.
     empty_roots: Vec<usize>,
 }
@@ -33,8 +35,12 @@ pub(super) struct PackageManifests {
 impl PackageManifests {
     pub(super) fn new(list: Vec<PackageManifestInfo>) -> Self {
         let mut by_root: FxHashMap<PathBuf, Vec<usize>> = FxHashMap::default();
+        let mut by_name: FxHashMap<String, Vec<usize>> = FxHashMap::default();
         let mut empty_roots = Vec::new();
         for (position, manifest) in list.iter().enumerate() {
+            if let Some(name) = &manifest.name {
+                by_name.entry(name.clone()).or_default().push(position);
+            }
             for root in [&manifest.root, &manifest.canonical_root] {
                 if root.as_os_str().is_empty() {
                     if empty_roots.last() != Some(&position) {
@@ -51,8 +57,25 @@ impl PackageManifests {
         Self {
             list,
             by_root,
+            by_name,
             empty_roots,
         }
+    }
+
+    /// Whether any project manifest declares `package_name` as its own name.
+    pub(super) fn has_name(&self, package_name: &str) -> bool {
+        self.by_name.contains_key(package_name)
+    }
+
+    /// Iterate over every project manifest whose `name` equals `package_name`.
+    pub(super) fn manifests_named<'a>(
+        &'a self,
+        package_name: &str,
+    ) -> impl Iterator<Item = &'a PackageManifestInfo> {
+        self.by_name
+            .get(package_name)
+            .into_iter()
+            .flat_map(|positions| positions.iter().map(|&pos| &self.list[pos]))
     }
 
     /// The manifest whose `root` or `canonical_root` holds `from_file`, with
