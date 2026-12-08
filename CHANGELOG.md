@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.56.0] - 2026-12-08
+
+### Added
+
+- **`fallow audit --brief` reports new workspace packages and new internal workspace dependencies.** The brief now lists a dependency on another workspace package in `deltas.workspace_dependency_added`, not as a third-party dependency. Its decision then asks if you intended this dependency. A dependency is internal when its range uses the `workspace:` protocol. It is also internal when a workspace manifest or the root manifest names a discovered workspace package. The brief lists a new workspace `package.json` in `deltas.workspace_package_added`, and the human brief shows both lists.
+
+  The opt-in `added-dependency` rule gives an internal dependency its own message. These lists and messages do not change the exit code. Thanks [@brixtonpham](https://github.com/brixtonpham) for the patch in [#5985](https://github.com/fallow-rs/fallow/pull/5985). (Closes [#5974](https://github.com/fallow-rs/fallow/issues/5974))
+
+- **`fallow coverage upload-inventory --include-paths <glob>` limits the upload to matching files.** You can give the flag more than one time. It applies to the functions, the caller edges and the entry routes. A file that matches `--exclude-paths` stays out of the upload, also when it matches an `--include-paths` glob. A monorepo can now upload one service with one include glob. Before, it needed one exclude glob for each other folder.
+
+### Changed
+
+- **The MCP server now limits `root` to directories that the client declares.** The server checks `root` on every tool that has a `root` parameter. When a call omits `root`, the server checks its working directory. The server accepts `root` only inside a `file://` root from `roots/list`. When the client declares no roots, the server accepts `root` only inside its working directory.
+
+  On protocol `2026-07-28`, the server requests roots through `input_required` with the key `fallow_client_roots`. Fallow caches the roots for 30 seconds, or until it receives `notifications/roots/list_changed`.
+
+  A tool call or a `code_execute` host call outside that scope returns `FALLOW_MCP_ROOT_OUTSIDE_SCOPE`. A failed roots read returns `FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE`. To disable the root check, set `FALLOW_MCP_ALLOW_ANY_ROOT=1` (or `true`) in the server `env`. (Closes [#5967](https://github.com/fallow-rs/fallow/issues/5967))
+
+- **The MCP save tools do not overwrite a file that is not a Fallow file.** `save_baseline`, `save_regression_baseline` and `save_snapshot` return `FALLOW_MCP_SAVE_TARGET_NOT_FALLOW` for an existing file that is not a Fallow file, is empty, is binary, or cannot be read. This check also applies with `FALLOW_MCP_ALLOW_ANY_ROOT=1`.
+
+- **The JSON schema versions go up for runtime coverage.** The JSON output of `fallow health`, the review brief and `fallow coverage analyze` contains the runtime coverage block, which has new cloud fields. `HEALTH_SCHEMA_VERSION` goes from 13 to 14, `REVIEW_BRIEF_SCHEMA_VERSION` goes from 15 to 16, and the `fallow coverage analyze` schema version goes from 3 to 4.
+
+### Fixed
+
+- **`fallow dead-code` no longer reports SvelteKit route options as unused exports.** In server endpoints (`+server.ts` and `+server.js`), fallow now credits `prerender`, `trailingSlash`, `entries` and `config`. In page and layout modules (`+page`, `+page.server`, `+layout` and `+layout.server`), fallow now credits `config`.
+
+- **Fallow no longer reports an external npm package as an unresolved import when a monorepo workspace has the same package name.** Before, a workspace named `storybook` made bare `storybook/*` imports in other packages resolve to that workspace, and the imports then failed as unresolved. The resolver now reads the dependency declaration in the nearest `package.json`, and also in the root manifest, before it treats a matching name as a workspace. A dependency with `catalog:`, `npm:`, `jsr:` or a semver range that the workspace version does not match resolves as an external npm package.
+
+  A workspace that shadows itself keeps its `exports` self-references, and its other subpaths resolve as npm packages. An explicit `workspace:` link, a wildcard range, a matching semver range and an undeclared workspace import still resolve to the workspace.
+
+- **`fallow dead-code` no longer reports platform-specific native binary packages in `optionalDependencies` as unused.** Fallow now skips an `optionalDependencies` package whose name ends in a platform target tuple: `<os>-<arch>`, `<os>-<arch>-<abi>` or `wasm32-wasi`. A package in `dependencies` or `devDependencies` is still reported, and so is an optional package without a platform suffix. Fallow now reports an `ignoreDependencies` entry for such an optional platform package as redundant.
+
+- **`fallow dead-code` no longer reports `Object.prototype` and `PromiseLike` runtime protocol class members as unused.** Fallow now credits `toString`, `valueOf` and `toLocaleString` on every class, as it already did for `toJSON`. Fallow also credits the instance methods `then`, `catch` and `finally` on a class that defines an instance `then`, or that extends `Promise` or a thenable class. Fallow credits a class `toString` also when the code has no direct coercion site.
+
+- **`fallow dead-code` no longer reports Storybook 9 `storybook/*` runtime subpath imports as unresolved or unlisted.** This applies to imports in `.storybook/**`, `.rnstorybook/**`, the default story files, and the custom `stories` globs that fallow reads from `.storybook/main.*`. Plugin `provided_dependencies` now also suppress unresolved imports.
+
+- **`fallow dead-code` no longer reports `generateStaticParams` as unused in Next.js App Router route handlers.** The `route.ts` and `route.tsx` handlers now use the route segment exports of the other App Router segments, so fallow credits `generateStaticParams` and the route segment config exports. This also applies to dotted directory segments and to catch-all segments. The Pages Router `config` export stays excluded from App Router route handlers.
+
+- **`fallow mutation`, `fallow audit` and `fallow security --gate new` now ignore custom diff prefixes in the git config.** The git config keys `diff.mnemonicPrefix`, `diff.noprefix`, `diff.srcPrefix` and `diff.dstPrefix` changed the `+++ b/<path>` diff header. The diff reader then found no files. `fallow mutation` planned 0 mutants and reported a complete run. Fallow now passes `--src-prefix=a/ --dst-prefix=b/` to the tracked and the untracked `git diff` commands. These options override all four config keys.
+
+  Thanks [@ismoiliy98](https://github.com/ismoiliy98) for the report. (Closes [#5983](https://github.com/fallow-rs/fallow/issues/5983))
+
+- **`fallow coverage upload-inventory --with-callers` now applies `--exclude-paths` to caller edges and routes.** Before, an excluded file could show in three places:
+
+  - as an importer in `callerEdges`
+  - as a route in `routes`
+  - as a route id in `routeIds` of a function in scope
+
+  The upload now names only files in scope. The route walk still goes through excluded files, so it still finds the functions that a route in scope calls through an excluded file.
+
+- **`fallow coverage upload-inventory` now reads the global `--production` and `--no-production` flags.** Before, the command ignored the flags and read the production mode from the config file only. With `--production`, the inventory, the caller edges and the routes contain no test files.
+
+- **`fallow coverage analyze --cloud` no longer reports the deployments of the coverage window as instances.** Fallow Cloud has no instance count, so a cloud report now has no `summary.capture_quality.instances_observed`. Before, this field copied `summary.deployments_seen`, which counts only the deployments of the coverage window (usually 1). The new `summary.deployments_in_period` field gives the deployments with production runtime in the full requested period, when the cloud sends it. The human output names both counts: `1 deployment in the coverage window, 19 deployments in the period`.
+
+- **`evidence.deployments_observed` of a cloud finding now includes the earlier deployments.** The count is the current deployment plus the deployments in the cloud deployment history. Before, the count showed only the coverage window. When more than one deployment is in the coverage window, the window can overlap the history. The count is then a lower bound.
+
+- **`evidence.test_coverage` of a cloud finding is now `unknown` when there is no test evidence.** The value follows the cloud `covered_by_test` field: `covered`, `not_covered` or `unknown`. Before, every cloud finding said `not_covered`. Untested cold code then looked safer to delete than the evidence shows. Local analysis keeps `covered` and `not_covered`.
+
+- **A cloud cold finding that ran in an earlier deployment no longer has high confidence.** When a repository deploys frequently, the newest deployment can be minutes old. It then has not yet run a function that earlier deployments ran. `fallow coverage analyze --cloud` gave such a function `review_required` with `confidence: high`. In two cases, the confidence is now `low` and the `verdict` is never `safe_to_delete`:
+
+  - The cloud sends `period_tracking_state: called`.
+  - The cloud sends no period state, and `previous_deployment_history.deployments_called` is above zero.
+
+  The `review-runtime` action names the reason.
+
+- **`fallow coverage analyze --environment` now stops at once and gives the reason.** Fallow Cloud stores no environment label on runtime coverage. When Fallow Cloud reads the runtime context, it includes every origin except `test` and `ci`. A local `--runtime-coverage` capture comes from one environment. Before, the CLI sent the filter to the cloud, and the cloud refused it with a short message. A local run ignored the flag.
+
+- **The runtime coverage headline names the untracked functions.** When functions are untracked, the coverage percent covers only the tracked functions. The human headline of `fallow coverage analyze` and `fallow health --runtime-coverage` now reads `98.0% of tracked; 52.7% of 186 total, 46.2% untracked`. Before, it read `98.0% covered`.
+
+- **A high untracked share now gives a warning in every output.** When more than 30% of the functions are untracked, fallow adds the `high_untracked_ratio` warning to a full capture in JSON and in the human output. Before, only `capture_quality` in JSON showed it. The warning names no cause.
+
+- **A cloud Istanbul capture no longer gets the V8 lazy parsing warning.** Istanbul instruments every function when the module loads. `capture_quality.lazy_parse_warning` is now `false` for a cloud capture whose `provenance.coverage_source` is `istanbul`. The JSON `provenance` gives the cloud coverage source. For a V8 capture, a mixed capture, or a cloud that does not send `provenance.coverage_source`, `lazy_parse_warning` does not change. For a local capture, the coverage sidecar sets `lazy_parse_warning`.
+
+  An Istanbul file from c8 or from the Vitest V8 provider comes from V8 coverage. Fallow cannot see this difference in the file.
+
+- **Audit cache sizing no longer opens too many file descriptors on wide `node_modules` trees.** On Unix, `directory_size_bytes` now opens no more descriptors than the depth of the tree, with `openat` and `statat`. On other platforms, it opens one handle at a time. Before, it opened every sibling directory at the same time.
+
+### Performance
+
+- **Fallow makes fewer `stat` and `canonicalize` calls when it scans workspace directories and source map directories.** A workspace scan checks the names of the skip list and `DirEntry::file_type` first, and calls `is_dir` only as a fallback. The source map collection uses the path of the verified parent directory again for regular files.
+
+### Security
+
+- **Guarded file reads and source map walks now pin the intermediate directories against symlink swaps.** On Unix, the shared `open_file_inside_resolved` opens each directory component with `openat` and `O_NOFOLLOW`, with search-only flags where the platform has them. On Windows, it verifies the normalized handle path. On Unix, the parallel removal of cache worktrees uses `openat` and `unlinkat`.
+
 ## [3.55.0] - 2026-12-08
 
 ### Added
@@ -20268,7 +20353,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--changed-since` and `--fail-on-issues` for CI
 - Cross-workspace resolution for npm/yarn/pnpm workspaces
 
-[unreleased]: https://github.com/fallow-rs/fallow/compare/v3.55.0...HEAD
+[unreleased]: https://github.com/fallow-rs/fallow/compare/v3.56.0...HEAD
+[3.56.0]: https://github.com/fallow-rs/fallow/compare/v3.55.0...v3.56.0
 [3.55.0]: https://github.com/fallow-rs/fallow/compare/v3.54.0...v3.55.0
 [3.54.0]: https://github.com/fallow-rs/fallow/compare/v3.53.0...v3.54.0
 [3.53.0]: https://github.com/fallow-rs/fallow/compare/v3.52.0...v3.53.0

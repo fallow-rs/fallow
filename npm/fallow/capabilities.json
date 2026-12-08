@@ -1,6 +1,6 @@
 {
   "name": "fallow",
-  "version": "3.55.0",
+  "version": "3.56.0",
   "manifest_version": "1",
   "description": "Keep TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity hotspots, styling drift, and PR gates",
   "global_flags": [
