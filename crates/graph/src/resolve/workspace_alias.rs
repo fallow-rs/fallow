@@ -371,6 +371,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "filesystem metadata is blocked by Miri isolation")]
     fn explicit_registry_protocols_do_not_match_sibling_workspace_files() {
         let sb_index = PathBuf::from("/repo/apps/storybook/src/index.ts");
         for spec in [
@@ -418,6 +419,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "filesystem metadata is blocked by Miri isolation")]
     fn workspace_protocols_and_matching_semver_remain_workspace_targets() {
         let ui_index = PathBuf::from("/repo/packages/ui/src/index.ts");
         for spec in [
@@ -471,6 +473,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "filesystem metadata is blocked by Miri isolation")]
     fn self_shadowed_package_only_resolves_explicit_exports_internally() {
         let local_file = PathBuf::from("/repo/apps/storybook/src/local.ts");
         let root_index = PathBuf::from("/repo/apps/storybook/src/index.ts");
@@ -516,6 +519,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "filesystem metadata is blocked by Miri isolation")]
     fn self_shadowed_package_without_exports_does_not_resolve_main_for_root_import() {
         let root_index = PathBuf::from("/repo/apps/storybook/src/index.ts");
         let manifests = vec![
