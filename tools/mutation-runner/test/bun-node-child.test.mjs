@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
@@ -11,8 +11,9 @@ const CHILD_TEST = "child/node-child.test.ts";
 const id = (name) => `${CHILD_TEST}::${name}`;
 const SPAWN_ID = id("adds in a Bun.spawn Node child");
 const EXEC_ID = id("adds in a node:child_process Node child");
+const ENV_ID = id("adds in a Node child with its own env");
 const PLAIN_ID = id("starts no child");
-const CHILD_IDS = [SPAWN_ID, EXEC_ID];
+const CHILD_IDS = [SPAWN_ID, EXEC_ID, ENV_ID];
 
 // Each child is a Node process that imports `src/math.ts` and prints
 // `add(2, 2)`. A child that loads the original file prints 4 also when the
@@ -35,6 +36,12 @@ test("adds in a Bun.spawn Node child", async () => {
 
 test("adds in a node:child_process Node child", () => {
   const output = execFileSync("node", args, { cwd, encoding: "utf8" });
+  expect(output.trim()).toBe("4");
+});
+
+test("adds in a Node child with its own env", () => {
+  const env = { PATH: process.env.PATH, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  const output = Bun.spawnSync(["node", ...args], { cwd, env }).stdout.toString();
   expect(output.trim()).toBe("4");
 });
 
@@ -134,5 +141,55 @@ describe("bun-test adapter with Node children of a test", { skip: SKIP }, () => 
   test("the Node child of the next run gets the next mutant", async () => {
     const result = await run("m3", SPAWN_ID);
     assert.equal(result.status, "survived", JSON.stringify(result));
+  });
+});
+
+// The Node child imports an unplanned copy of `src/math.ts`. The planned file
+// `src/unused.ts` has the same bytes, so the overlay hook cannot tell which
+// planned file the copy is.
+const AMBIGUOUS_TEST = "child/ambiguous.test.ts";
+const AMBIGUOUS_TEST_FILE = `import { expect, test } from "bun:test";
+
+test("adds in a Node child of a copy", () => {
+  const script = 'import { add } from "./copy.ts"; console.log(add(2, 2));';
+  const cwd = \`\${import.meta.dir}/..\`;
+  Bun.spawnSync(["node", "--input-type=module", "-e", script], { cwd });
+  expect(true).toBe(true);
+});
+`;
+
+describe("bun-test adapter with an ambiguous copy in a Node child", { skip: SKIP }, () => {
+  let project;
+  let companion;
+  let nextId = 1;
+  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+
+  after(async () => {
+    await request({ type: "shutdown" }).catch(() => {});
+    companion?.stop();
+    project?.cleanup();
+  });
+
+  test("the dry run fails with overlay-incomplete", async () => {
+    project = createFixtureProject({ fixture: "bun-basic" });
+    mkdirSync(join(project.root, "child"), { recursive: true });
+    writeFileSync(join(project.root, AMBIGUOUS_TEST), AMBIGUOUS_TEST_FILE);
+    copyFileSync(join(project.root, "src/math.ts"), join(project.root, "src/unused.ts"));
+    copyFileSync(join(project.root, "src/math.ts"), join(project.root, "copy.ts"));
+    companion = startCompanion({ runtime: "bun" });
+    const ready = await request({
+      type: "init",
+      root: project.root,
+      runner: "bun-test",
+      config_path: null,
+      run_dir: project.runDir,
+      path_map: project.pathMap,
+      options: {},
+    });
+    assert.equal(ready.type, "ready", JSON.stringify(ready));
+    const dryRun = await request({ type: "dry_run", test_files: [AMBIGUOUS_TEST] });
+    assert.equal(dryRun.type, "error", JSON.stringify(dryRun));
+    assert.equal(dryRun.error.code, "overlay-incomplete");
+    assert.match(dryRun.error.message, /ambiguous.*src\/math\.ts.*src\/unused\.ts/iu);
   });
 });

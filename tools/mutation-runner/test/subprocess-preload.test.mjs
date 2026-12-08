@@ -120,6 +120,33 @@ describe("subprocess preload flag", () => {
     assert.equal(child.stdout, "ORIGINAL", child.stderr);
   });
 
+  test("a quoted loader flag of the project makes the preload an --import flag", () => {
+    for (const current of ['"--import" ./async-loader.mjs', "'--loader=./async-loader.mjs'"]) {
+      assert.match(
+        subprocessPreloadFlag(PRELOAD, { overlay: workspace.overlay }, current),
+        /^--import=/u,
+      );
+    }
+  });
+
+  test("a mutant run ignores a test token that the environment keeps from a dry run", () => {
+    const hitsDir = `${workspace.overlay}.hits`;
+    rmSync(hitsDir, { recursive: true, force: true });
+    const flag = subprocessPreloadFlag(PRELOAD, { overlay: workspace.overlay, active: "m1" }, "");
+    const child = spawnSync(process.execPath, ["src.js"], {
+      cwd: workspace.dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        NODE_OPTIONS: flag,
+        FALLOW_MUTATION_CHILD_TOKEN: "00000000-0000-4000-8000-000000000000",
+      },
+    });
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout.trim(), "MUTANT");
+    assert.equal(existsSync(hitsDir), false);
+  });
+
   test("a child whose command starts async loader hooks gets the served copy or original file", () => {
     const flag = subprocessPreloadFlag(PRELOAD, { overlay: workspace.overlay }, "");
     for (const file of ["src.mjs", "src.js", "src.cjs", "requires-src.js"]) {

@@ -2226,6 +2226,9 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
   `afterAll` hooks of the test file.
 - A call with its own `env` option that leaves out `BUN_OPTIONS` starts a
   child without the preload, as a Node child without `NODE_OPTIONS` does.
+  A `Bun.spawn` or `Bun.spawnSync` call with its own `env` that forwards a
+  Fallow preload in `BUN_OPTIONS` or `NODE_OPTIONS` gets the token of the
+  running test. A `node:child_process` call with its own `env` gets no token.
 - The `bun test` adapter also adds the Node subprocess preload to
   `NODE_OPTIONS` of each test process, after the project value (issue
   #6031). Bun does not read `NODE_OPTIONS`, so only a Node child loads it.
@@ -2235,9 +2238,19 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
 - The start file of the Node subprocess preload does nothing in a Node
   version without `module.registerHooks` (Node 20, or Node 22 before 22.15).
   A Node child of a `bun test` test can run such a version. That child loads
-  the original files and gives no hits. With an `--import` or loader flag of
-  the project in `NODE_OPTIONS`, the preload is an `--import` flag, so such a
-  child ends with an error.
+  the original files and gives no hits. In Bun, the start file of the Bun
+  subprocess preload runs, because that preload uses a Bun plugin.
+- With an `--import` or loader flag of the project in `NODE_OPTIONS`, the
+  preload is an `--import` flag, and the start file cannot check the version.
+  The adapter then asks the `node` on `PATH` once. Without
+  `module.registerHooks`, the adapter adds no preload. A Node child that runs
+  another old Node version ends with an error.
+- A project `--import` that loads a source file before the preload runs
+  gives the original file to the Node child, as in the Vitest and `node:test`
+  adapters.
+- A Node child writes a copy that its overlay hook cannot serve for certain
+  to the error file of the overlay. The adapter reads that file after each
+  test process, and reports `overlay-incomplete`.
 
 ### Type tests
 
