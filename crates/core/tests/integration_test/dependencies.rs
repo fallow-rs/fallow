@@ -385,16 +385,18 @@ fn napi_rs_optional_prebuild_credits_are_workspace_scoped() {
 }"#,
     )
     .expect("write root package.json");
+    // Use a napi-rs-only suffix outside the general platform-binary matcher.
+    // This keeps the test focused on `NapiRsPlugin` workspace scoping.
     fs::write(
         native_root.join("package.json"),
         r#"{
   "name": "native",
   "main": "src/index.ts",
   "optionalDependencies": {
-    "native-linux-x64-gnu": "1.0.0"
+    "native-wasm32-wasi-singlethreaded": "1.0.0"
   },
   "napi": {
-    "targets": ["x86_64-unknown-linux-gnu"]
+    "targets": ["wasm32-wasip1-threads"]
   }
 }"#,
     )
@@ -410,7 +412,7 @@ fn napi_rs_optional_prebuild_credits_are_workspace_scoped() {
   "name": "other",
   "main": "src/index.ts",
   "optionalDependencies": {
-    "native-linux-x64-gnu": "1.0.0"
+    "native-wasm32-wasi-singlethreaded": "1.0.0"
   }
 }"#,
     )
@@ -423,7 +425,7 @@ fn napi_rs_optional_prebuild_credits_are_workspace_scoped() {
 
     assert!(
         results.unused_optional_dependencies.iter().any(|dep| {
-            dep.dep.package_name == "native-linux-x64-gnu"
+            dep.dep.package_name == "native-wasm32-wasi-singlethreaded"
                 && dep.dep.path.ends_with("packages/other/package.json")
         }),
         "same-named optional dependency in a non-napi workspace should still be reported, found: {:?}",
@@ -431,7 +433,7 @@ fn napi_rs_optional_prebuild_credits_are_workspace_scoped() {
     );
     assert!(
         !results.unused_optional_dependencies.iter().any(|dep| {
-            dep.dep.package_name == "native-linux-x64-gnu"
+            dep.dep.package_name == "native-wasm32-wasi-singlethreaded"
                 && dep.dep.path.ends_with("packages/native/package.json")
         }),
         "napi-generated optional dependency should be credited only in its declaring workspace, found: {:?}",
