@@ -467,6 +467,22 @@ mod tests {
     }
 
     #[test]
+    fn this_rooted_chains_are_listed_as_unresolved_members() {
+        let info = ModuleInfo {
+            callee_uses: vec![fallow_types::extract::CalleeUse {
+                callee_path: "this.db.booking.update".to_string(),
+                span_starts: vec![0],
+                is_new: false,
+            }],
+            ..ModuleInfo::empty(FileId(1))
+        };
+        let unresolved = collect_unresolved_callees(&info, &FxHashSet::default());
+        assert_eq!(unresolved.len(), 1);
+        assert_eq!(unresolved[0].callee, "this.db.booking.update");
+        assert_eq!(unresolved[0].reason, UnresolvedReason::MemberOrDynamic);
+    }
+
+    #[test]
     fn new_expressions_are_not_listed_as_unresolved() {
         let info = ModuleInfo {
             callee_uses: vec![

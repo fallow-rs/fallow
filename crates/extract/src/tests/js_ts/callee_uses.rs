@@ -192,3 +192,74 @@ fn captures_parenthesized_call_and_member_callees() {
         vec![("foo".to_owned(), false, 0), ("a.b".to_owned(), false, 8)]
     );
 }
+
+#[test]
+fn captures_this_rooted_field_chains() {
+    let info = parse_source(
+        "class S {\n  run() {\n    this.prismaClient.booking.update({});\n    (this.dbWrite).prisma.booking.update({});\n    new this.factory.Client();\n  }\n}",
+    );
+    let paths: Vec<_> = info
+        .callee_uses
+        .iter()
+        .map(|u| (u.callee_path.as_str(), u.is_new))
+        .collect();
+    assert!(
+        paths.contains(&("this.prismaClient.booking.update", false)),
+        "{paths:?}"
+    );
+    assert!(
+        paths.contains(&("this.dbWrite.prisma.booking.update", false)),
+        "{paths:?}"
+    );
+    assert!(paths.contains(&("this.factory.Client", true)), "{paths:?}");
+}
+
+#[test]
+fn skips_direct_this_member_call() {
+    // `this.update()` runs a method of the class itself, not a call on an
+    // injected receiver, so a `*.update` pattern must not reach it.
+    let info = parse_source("class S {\n  run() {\n    this.update({});\n  }\n}");
+    assert!(
+        !info
+            .callee_uses
+            .iter()
+            .any(|u| u.callee_path.starts_with("this")),
+        "{:?}",
+        info.callee_uses
+    );
+}
+
+#[test]
+fn captures_identifier_rooted_injected_chain() {
+    let info = parse_source("export const run = (deps) => deps.prismaClient.booking.update({});");
+    assert!(
+        info.callee_uses
+            .iter()
+            .any(|u| u.callee_path == "deps.prismaClient.booking.update")
+    );
+}
+
+#[test]
+fn looks_through_typescript_wrappers_in_a_callee_chain() {
+    let info = parse_source(
+        "class S {\n  run() {\n    this.db!.booking.update({});\n    (this.db as Db).booking.create({});\n    (deps.db satisfies Db).booking.delete({});\n    deps!.booking.upsert({});\n    (<Db>deps).booking.findMany({});\n    this.update!();\n  }\n}",
+    );
+    let paths: Vec<_> = info
+        .callee_uses
+        .iter()
+        .map(|u| u.callee_path.as_str())
+        .collect();
+    for expected in [
+        "this.db.booking.update",
+        "this.db.booking.create",
+        "deps.db.booking.delete",
+        "deps.booking.upsert",
+        "deps.booking.findMany",
+    ] {
+        assert!(
+            paths.contains(&expected),
+            "{expected} missing from {paths:?}"
+        );
+    }
+    assert!(!paths.contains(&"this.update"), "{paths:?}");
+}
