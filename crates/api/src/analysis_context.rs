@@ -407,7 +407,52 @@ impl ProgrammaticAnalysisContext {
         if self.is_cancelled() {
             return Err(cancelled_error(stage));
         }
+        #[cfg(test)]
+        cancel_after_boundary::passed(self.cancellation.as_ref(), stage);
         Ok(())
+    }
+}
+
+/// Test hook that sets a cancellation token once a run passes a named
+/// boundary.
+///
+/// A test that cancels a running analysis must know that the run got past its
+/// entry guard. A timer cannot give that guarantee: on a slow host the run can
+/// reach the entry guard after the timer fires.
+#[cfg(test)]
+pub mod cancel_after_boundary {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    static ARMED: Mutex<Vec<(Arc<AtomicBool>, &'static str)>> = Mutex::new(Vec::new());
+
+    /// Set `token` when a run that holds it passes the `stage` boundary.
+    ///
+    /// The hook matches the token by identity, so tests that run in parallel
+    /// in one process do not cancel each other.
+    pub fn arm(token: &Arc<AtomicBool>, stage: &'static str) {
+        ARMED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((Arc::clone(token), stage));
+    }
+
+    pub(super) fn passed(token: Option<&Arc<AtomicBool>>, stage: &str) {
+        let Some(token) = token else {
+            return;
+        };
+        let fired = {
+            let mut armed = ARMED.lock().unwrap_or_else(PoisonError::into_inner);
+            armed
+                .iter()
+                .position(|(armed_token, armed_stage)| {
+                    Arc::ptr_eq(armed_token, token) && *armed_stage == stage
+                })
+                .map(|index| armed.swap_remove(index))
+        };
+        if fired.is_some() {
+            token.store(true, Ordering::SeqCst);
+        }
     }
 }
 
