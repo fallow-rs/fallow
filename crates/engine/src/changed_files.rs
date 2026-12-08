@@ -640,6 +640,17 @@ pub fn try_get_mutation_diff(root: &Path, git_ref: &str) -> Result<String, Chang
     changed_diff(root, git_ref, true)
 }
 
+/// Options of each patch diff that Fallow parses. The diff reader keys a file
+/// on its `b/` head path, so the prefixes are explicit: `diff.mnemonicPrefix`,
+/// `diff.noprefix`, `diff.srcPrefix` and `diff.dstPrefix` in a user config
+/// otherwise change them and every file of the diff drops out (#5983).
+const PATCH_DIFF_ARGS: [&str; 4] = [
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
+
 fn changed_diff(
     root: &Path,
     git_ref: &str,
@@ -661,13 +672,9 @@ fn changed_diff(
         ));
     }
 
-    let mut args = vec![
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--relative",
-        "--unified=0",
-    ];
+    let mut args = vec!["diff"];
+    args.extend(PATCH_DIFF_ARGS);
+    args.extend(["--relative", "--unified=0"]);
     if detect_copies {
         args.extend(["-M", "-C"]);
     }
@@ -726,6 +733,8 @@ fn append_untracked_diffs(
                 "--no-index",
                 "--no-ext-diff",
                 "--no-textconv",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
                 "--unified=0",
                 "--",
             ],
@@ -1290,6 +1299,48 @@ mod tests {
             assert!(diff.contains("b/untracked.ts"), "{diff}");
             assert_eq!(index.hunk_count(), 4);
             assert_eq!(index.net_lines(), 2);
+        }
+    }
+
+    /// The diff parser keys files on the `b/` head prefix. A repository
+    /// config that sets a diff prefix key must not change
+    /// the prefixes of the diff that Fallow reads (#5983).
+    #[test]
+    fn changed_diff_ignores_diff_prefix_config() {
+        for (key, value) in [
+            ("diff.mnemonicPrefix", "true"),
+            ("diff.noprefix", "true"),
+            ("diff.srcPrefix", "x/"),
+            ("diff.dstPrefix", "y/"),
+        ] {
+            let repo = tempfile::tempdir().expect("tempdir");
+            for args in [
+                &["init", "--quiet"][..],
+                &["config", "user.email", "test@example.com"][..],
+                &["config", "user.name", "Test User"][..],
+                &["config", "commit.gpgsign", "false"][..],
+                &["config", "tag.gpgsign", "false"][..],
+            ] {
+                run_git(repo.path(), args);
+            }
+            std::fs::write(repo.path().join("a.ts"), "old\n").expect("fixture");
+            run_git(repo.path(), &["add", "."]);
+            run_git(repo.path(), &["commit", "--quiet", "-m", "initial"]);
+            run_git(repo.path(), &["tag", "base"]);
+            std::fs::write(repo.path().join("a.ts"), "new\n").expect("edit");
+            std::fs::write(repo.path().join("untracked.ts"), "u\n").expect("untracked");
+            run_git(repo.path(), &["config", key, value]);
+
+            for diff in [
+                try_get_changed_diff(repo.path(), "base"),
+                try_get_mutation_diff(repo.path(), "base"),
+            ] {
+                let diff = diff.expect("diff");
+                assert!(diff.contains("+++ b/a.ts"), "{key}: {diff}");
+                assert!(diff.contains("+++ b/untracked.ts"), "{key}: {diff}");
+                let index = fallow_output::DiffIndex::from_unified_diff(&diff);
+                assert_eq!(index.hunk_count(), 2, "{key}: {diff}");
+            }
         }
     }
 
