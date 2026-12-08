@@ -2193,18 +2193,27 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
 - The `bun test` adapter starts each test process with `BUN_OPTIONS` that
   preload a start file of `bun-subprocess-preload.mjs`. Bun reads
   `BUN_OPTIONS` in each `bun` process, so each Bun child and grandchild
-  serves the instrumented files with the active mutant. The test process
-  also reads `BUN_OPTIONS`. Its parent is the companion, so the subprocess
-  preload does nothing there.
-- `Bun.spawn` gives a child the environment of the process start, not the
-  current `process.env`. A Bun child therefore cannot get its token from the
-  environment. In a dry run, the test process writes its child token to
-  `<overlay file>.tokens/<process id>`. A Bun child reads the file of its
-  parent process id and writes the same token for its own process id, so a
-  grandchild finds it too.
-- Bun splits `BUN_OPTIONS` at each space and keeps quotes in a path. When the
-  path of the start file has a space, the adapter adds no preload, and a Bun
-  child loads the original files.
+  serves the instrumented files with the active mutant. The preload comes
+  before the project value of `BUN_OPTIONS`, and Bun runs the preloads in
+  order, so a project preload that imports a source file gets the
+  instrumented file. The value is quoted, so a path with a space works. The
+  test process also reads `BUN_OPTIONS`. Its parent is the companion, so the
+  subprocess preload does nothing there.
+- In a dry run, a Bun child gets the token of its test in the
+  `FALLOW_MUTATION_CHILD_TOKEN` variable. `Bun.spawn` and `Bun.spawnSync`
+  without an `env` option give a child the environment of the process start,
+  not the current `process.env`. The test process wraps both functions: a
+  call without `env` gets that start environment with the token of the
+  running test. A `node:child_process` child and a shell get the token from
+  `process.env`. A grandchild keeps the variable of its parent.
+- The wrapper also tracks each Bun child that `Bun.spawn` or `Bun.spawnSync`
+  starts. A child that a signal ends makes the record of the test file
+  incomplete, also when the signal comes before its run marker.
+- `bun test` emits no `exit` event, so the `bun test` preload takes the
+  files of the file token in an `afterAll` hook. Bun runs that hook after the
+  `afterAll` hooks of the test file.
+- A call with its own `env` option that leaves out `BUN_OPTIONS` starts a
+  child without the preload, as a Node child without `NODE_OPTIONS` does.
 - A Node child of a `bun test` test gets no subprocess preload, so it loads
   the original files and gives no hits.
 

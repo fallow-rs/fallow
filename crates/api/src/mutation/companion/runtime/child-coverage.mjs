@@ -159,6 +159,16 @@ const trackNodeChildren = () => {
   return {
     lost: () => running > 0 || signalled,
     stop: () => listeners.delete(listener),
+    /** Tracks a child that the runtime starts outside `node:child_process`. */
+    watch: (exited, signal) => {
+      running += 1;
+      exited
+        .catch(() => null)
+        .finally(() => {
+          running -= 1;
+          signalled ||= signal() !== null;
+        });
+    },
   };
 };
 
@@ -173,6 +183,9 @@ const trackNodeChildren = () => {
  * the token for a child that starts now: the token of the running tests, or
  * the file token outside each test. `finishFile()` takes the reports of the
  * file token and the late reports of each test token (see `takeReports`).
+ * `watchChild(exited, signal)` tracks a child that the runtime starts outside
+ * `node:child_process`, such as `Bun.spawn`: `exited` settles at its exit,
+ * and `signal()` then gives the signal that ended it, or null.
  */
 export const createChildCoverage = (overlayPath) => {
   const dir = childHitsPath(overlayPath);
@@ -201,6 +214,7 @@ export const createChildCoverage = (overlayPath) => {
       };
     },
     childToken: () => (running > 0 ? token : fileToken),
+    watchChild: children.watch,
     finishFile: () => {
       children.stop();
       const taken = takeReports(dir, tokens);
@@ -212,16 +226,23 @@ export const createChildCoverage = (overlayPath) => {
 /**
  * Gives the child coverage of a dry run to the test hooks of one test file
  * process. `share(token)` gives the token to the children that start next:
- * the token of the running test, or the file token outside each test. At exit, after the `after` hooks, the process
- * writes the reports of the file token and the late reports of its test
- * tokens to one file, and the adapter reads it. The paths that a child loads
- * join `loaded`.
+ * the token of the running test, or the file token outside each test. At
+ * the end of the file, after the `after` hooks, the process writes the
+ * reports of the file token and the late reports of its test tokens to one
+ * file, and the adapter reads it. `onFileEnd(finish)` registers that step;
+ * the default is the `exit` event, which `bun test` does not emit. The paths
+ * that a child loads join `loaded`.
  */
-export const createChildHooks = (overlayPath, loaded, share) => {
+export const createChildHooks = (
+  overlayPath,
+  loaded,
+  share,
+  onFileEnd = (finish) => process.on("exit", finish),
+) => {
   const coverage = createChildCoverage(overlayPath);
   const shareToken = () => share(coverage.childToken());
   shareToken();
-  process.on("exit", () => {
+  onFileEnd(() => {
     const children = coverage.finishFile();
     if (children.hits.length === 0 && children.loaded.length === 0 && !children.lost) return;
     try {
@@ -231,6 +252,7 @@ export const createChildHooks = (overlayPath, loaded, share) => {
     }
   });
   return {
+    watchChild: coverage.watchChild,
     startTest: () => {
       coverage.startTest();
       shareToken();

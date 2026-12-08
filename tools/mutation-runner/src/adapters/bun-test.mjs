@@ -3,7 +3,7 @@ import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
-import { CHILD_ENV, childTokensPath } from "../runtime/child.mjs";
+import { CHILD_ENV } from "../runtime/child.mjs";
 import { writeStartFile } from "../runtime/subprocess-options.mjs";
 import {
   childProcessAdapter,
@@ -249,12 +249,21 @@ const bunArgs = (file, junit, { timeoutMs = DRY_RUN_TIMEOUT_MS, pattern, bail })
 ];
 
 /**
- * The BUN_OPTIONS of a `bun test` process: the project value and a preload
- * of the start file of the subprocess preload. Each Bun process that a test
- * starts reads BUN_OPTIONS, so it serves the instrumented files with the
- * active mutant. Bun splits BUN_OPTIONS at each space and keeps a quote as a
- * part of the path, so a start file path with a space gets no preload; a Bun
- * child then loads the original files.
+ * Quotes one BUN_OPTIONS argument. Bun splits BUN_OPTIONS at each space
+ * outside quotes, so a path with a space needs quotes. Gives null for a value
+ * that holds both quote characters.
+ */
+const quoteBunOption = (value) => {
+  if (!value.includes('"')) return `"${value}"`;
+  return value.includes("'") ? null : `'${value}'`;
+};
+
+/**
+ * The BUN_OPTIONS of a `bun test` process: a preload of the start file of
+ * the subprocess preload, and then the project value. Each Bun process that a
+ * test starts reads BUN_OPTIONS, so it serves the instrumented files with the
+ * active mutant. Bun runs the preloads in order, so the overlay is ready
+ * before a project preload imports a source file.
  */
 const bunOptions = (overlayPath, mutantId) => {
   const current = process.env.BUN_OPTIONS ?? "";
@@ -262,10 +271,14 @@ const bunOptions = (overlayPath, mutantId) => {
   url.searchParams.set("overlay", overlayPath);
   url.searchParams.set("parent", String(process.pid));
   if (mutantId !== null) url.searchParams.set("active", mutantId);
-  const path = writeStartFile(url);
-  if (/\s/u.test(path)) return current;
-  const flag = `--preload=${path}`;
-  return current.trim().length > 0 ? `${current} ${flag}` : flag;
+  const flag = quoteBunOption(`--preload=${writeStartFile(url)}`);
+  if (flag === null) {
+    throw new CompanionError(
+      "overlay-incomplete",
+      `the run directory path holds both quote characters, so Bun cannot preload from it: ${overlayPath}`,
+    );
+  }
+  return current.trim().length > 0 ? `${flag} ${current}` : flag;
 };
 
 const childEnv = (workDir, hits, mutantId) => {
@@ -376,7 +389,6 @@ export const createAdapter = async (init) => {
     } finally {
       rmSync(junit, { force: true });
       rmSync(hits, { force: true });
-      rmSync(childTokensPath(workDir.overlayPath), { recursive: true, force: true });
     }
   };
 
