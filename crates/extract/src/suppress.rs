@@ -627,6 +627,11 @@ pub fn parse_suppressions_from_source(source: &str) -> ParsedSuppressions {
     reason = "line count is bounded by file size"
 )]
 pub fn scan_suppressions_from_source(source: &str) -> ParsedSuppressions {
+    // Both `MARKER_PREFIX` (`fallow-ignore-`) and `INLINE_THRESHOLD_MARKER`
+    // (`fallow-override-threshold-next-line`) start with `fallow-`.
+    if memchr::memmem::find(source.as_bytes(), b"fallow-").is_none() {
+        return ParsedSuppressions::default();
+    }
     let mut parsed = ParsedSuppressions::default();
     let lines: Vec<&str> = source.lines().collect();
     // Each scanned marker starts its line, and a block comment or HTML

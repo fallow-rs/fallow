@@ -454,6 +454,25 @@ pub(crate) fn tokenize_js_ts_program(
     type_stripping: TypeStripping,
     skip_imports: bool,
 ) -> FileTokens {
+    tokenize_js_ts_program_inner(parsed, type_stripping, skip_imports, true)
+}
+
+/// Like [`tokenize_js_ts_program`], leaving [`FileTokens::source`] empty when
+/// the caller only needs token hashes and line counts.
+pub(crate) fn tokenize_js_ts_program_without_source(
+    parsed: &ParsedScript<'_, '_>,
+    type_stripping: TypeStripping,
+    skip_imports: bool,
+) -> FileTokens {
+    tokenize_js_ts_program_inner(parsed, type_stripping, skip_imports, false)
+}
+
+fn tokenize_js_ts_program_inner(
+    parsed: &ParsedScript<'_, '_>,
+    type_stripping: TypeStripping,
+    skip_imports: bool,
+    keep_source: bool,
+) -> FileTokens {
     let ParsedScript {
         source,
         parser_source,
@@ -487,9 +506,28 @@ pub(crate) fn tokenize_js_ts_program(
         function_spans: extracted.function_spans,
         atomic_invocation_spans: extracted.atomic_invocation_spans,
         literal_argument_spans: extracted.literal_argument_spans,
-        source: source.to_string(),
-        line_count: source.lines().count().max(1),
+        source: if keep_source {
+            source.to_string()
+        } else {
+            String::new()
+        },
+        line_count: count_lines(source),
     }
+}
+
+/// Count lines matching `source.lines().count().max(1)` without splitting slices.
+fn count_lines(source: &str) -> usize {
+    let bytes = source.as_bytes();
+    if bytes.is_empty() {
+        return 1;
+    }
+    let newlines = memchr::memchr_iter(b'\n', bytes).count();
+    let lines = if bytes.last() == Some(&b'\n') {
+        newlines
+    } else {
+        newlines + 1
+    };
+    lines.max(1)
 }
 
 struct ExtractedProgramTokens {

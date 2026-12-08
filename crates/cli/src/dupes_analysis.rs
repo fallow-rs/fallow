@@ -103,15 +103,28 @@ pub fn execute_dupes_sharing_parse_with_delta(
     super::execute_dupes_inner(opts, Some(pre))
 }
 
-/// An empty token store for a duplication run with `opts`. The parse of the
-/// dead-code analysis fills it.
+/// An empty token store for a duplication run with `opts`.
+///
+/// Defers non-focus tokenization when the run is uncached, exact, focused, and
+/// `file_count` reaches the shingle filter threshold.
 #[must_use]
-pub fn shared_parse_tokens(opts: &DupesOptions<'_>) -> SharedParseTokens {
+pub fn shared_parse_tokens(
+    opts: &DupesOptions<'_>,
+    file_count: Option<usize>,
+) -> SharedParseTokens {
     let config = opts.run.config();
-    SharedParseTokens::new(
-        &config.root,
-        &super::build_dupes_config(opts, &config.duplicates),
-    )
+    let dupes_config = super::build_dupes_config(opts, &config.duplicates);
+    let large_enough =
+        file_count.is_some_and(|count| count >= dupes_config.min_corpus_size_for_shingle_filter);
+    if opts.no_cache
+        && !dupes_config.near
+        && large_enough
+        && let Some(focus_files) = opts.changed_files
+    {
+        SharedParseTokens::new_focused(&config.root, &dupes_config, focus_files)
+    } else {
+        SharedParseTokens::new(&config.root, &dupes_config)
+    }
 }
 
 pub(super) fn run_duplication_analysis(

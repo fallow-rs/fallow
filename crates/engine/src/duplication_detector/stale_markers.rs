@@ -313,11 +313,20 @@ fn check_pass_corpus(
 /// the markers that they use.
 fn run_check_pass(
     usage: &mut MarkerUsage,
-    corpus: Vec<TokenizedFile>,
+    mut corpus: Vec<TokenizedFile>,
     focus: &FxHashSet<PathBuf>,
     detector: &CloneDetector,
     config: &DuplicatesConfig,
 ) {
+    let normalization = super::normalize::NormalizationPlan::from(
+        fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization),
+    );
+    super::shared_parse::hydrate_deferred_files(
+        &mut corpus,
+        super::tokenize::TypeStripping::from_cross_language(config.cross_language),
+        config.ignore_imports,
+        normalization,
+    );
     if config.near {
         let near_groups = near::detect_near_clones(&near::NearDetectionInput {
             files: &corpus,

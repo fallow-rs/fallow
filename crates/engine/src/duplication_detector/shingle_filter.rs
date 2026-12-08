@@ -293,6 +293,7 @@ mod tests {
             suppressions: Vec::new(),
             range_problems: Vec::new(),
             file_suppressed: false,
+            deferred_tokens: false,
         }
     }
 
