@@ -2040,6 +2040,18 @@ itself, so the next mutant run gets the same process.
   synchronous module hook (`module.registerHooks`), so `import` and
   `require` both get the instrumented file. Node strips the types of a
   TypeScript file. `bun test` uses a `Bun.plugin` load hook.
+- `bun test` runs the `[test] preload` entries of `bunfig.toml` first, then
+  the preloads of `BUN_OPTIONS`, and then `--preload` of the command line
+  (measured on Bun 1.4.3). A load hook does not change a module that Bun
+  loaded before the hook existed. So the `bun test` adapter writes a config
+  file for each working folder: a copy of the project `bunfig.toml` with the
+  adapter preload first in `[test] preload`. It passes the file with
+  `--config`, and Bun then does not read the project file. Bun resolves the
+  relative paths of a config file from the working folder, so the copy keeps
+  their meaning. A `--config=<path>` option in `BUN_OPTIONS` names the
+  project file in place of `bunfig.toml`; Bun 1.4.3 reads no other form of
+  that option from `BUN_OPTIONS`. When the project file does not parse, the
+  adapter uses `--preload` instead (`writeBunConfig`, issue #6030).
 - The `node:test` adapter loads its preload with `--require`, not with
   `--import`. An `--import` flag makes Node load the test file through the
   ESM loader. That loader does not call a require hook such as
