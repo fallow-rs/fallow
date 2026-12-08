@@ -223,3 +223,43 @@ fn a_fix_that_writes_edits_turns_the_cache_off() {
         Some(flag(true, "--no-cache"))
     );
 }
+
+/// `upload-inventory` reads the global production flags, so the inventory, the
+/// caller edges and the routes leave out test files under `--production`.
+#[test]
+fn upload_inventory_reads_the_production_flags() {
+    let on = inputs(&["fallow", "coverage", "upload-inventory", "--production"]);
+    assert_eq!(on.command, fallow_config::CommandKind::CoverageUpload);
+    assert_eq!(on.production, Some(flag(true, "--production")));
+    let off = inputs(&["fallow", "--no-production", "coverage", "upload-inventory"]);
+    assert_eq!(off.production, Some(flag(false, "--no-production")));
+}
+
+/// The production flag of `upload-inventory` overrides the config in the
+/// resolved dead-code config, which the upload walks.
+#[test]
+fn upload_inventory_production_flag_overrides_the_config() {
+    for (config, flag_arg, expected) in [
+        (r#"{"production": false}"#, "--production", true),
+        (r#"{"production": true}"#, "--no-production", false),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("package.json"), "{}").expect("package.json");
+        std::fs::write(dir.path().join(".fallowrc.json"), config).expect("config");
+        let root = dir.path().to_string_lossy().into_owned();
+        let argv = [
+            "fallow",
+            flag_arg,
+            "--root",
+            &root,
+            "coverage",
+            "upload-inventory",
+        ];
+        let mut inputs = inputs(&argv);
+        inputs.threads = Some(flag(1, "--threads"));
+        let run = fallow_engine::resolved_run::resolve_run(&inputs).expect("run resolves");
+        let runnable =
+            crate::cli_production::runnable(&run, PlannedAnalysis::DeadCode).expect("dead code");
+        assert_eq!(runnable.config().production, expected, "{flag_arg}");
+    }
+}
