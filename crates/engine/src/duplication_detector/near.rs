@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{DetectionMode, NormalizationConfig, ResolvedNormalization};
 use oxc_span::Span;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::TokenizedFile;
-use super::normalize::normalize_and_hash_resolved;
-use super::tokenize::{FragmentTokenizationStrategy, tokenize_fragment};
+use super::normalize::{HashedToken, normalize_and_hash_resolved};
+use super::tokenize::{FragmentTokenizationStrategy, TokenStream, tokenize_fragment};
 use super::types::{CloneGroup, CloneGroupKind, CloneInstance};
 
 const SHINGLE_TOKENS: usize = 7;
@@ -24,6 +25,15 @@ const MAX_CLUSTER_MEMBERS: usize = 64;
 const MIN_SIMILARITY: f64 = 0.80;
 const MINHASH_SEED_BASE: u64 = 0x243f_6a88_85a3_08d3;
 const MINHASH_SEED_STEP: u64 = 0x9e37_79b9_7f4a_7c15;
+const MINHASH_SEEDS: [u64; MINHASH_VALUES] = {
+    let mut seeds = [0_u64; MINHASH_VALUES];
+    let mut i = 0;
+    while i < MINHASH_VALUES {
+        seeds[i] = MINHASH_SEED_BASE.wrapping_add((i as u64).wrapping_mul(MINHASH_SEED_STEP));
+        i += 1;
+    }
+    seeds
+};
 
 /// Inputs for one near-miss detection run.
 pub(super) struct NearDetectionInput<'a> {
@@ -62,17 +72,17 @@ impl NearCloneGroup {
 }
 
 #[derive(Debug)]
-struct FunctionCandidate {
-    file: PathBuf,
+struct FunctionCandidate<'a> {
+    file: &'a Path,
+    source: &'a str,
     span: Span,
-    semantic_tokens: Vec<u64>,
+    token_count: usize,
     shingles: Vec<u64>,
     signature: [u64; MINHASH_VALUES],
     start_line: usize,
     end_line: usize,
     start_col: usize,
     end_col: usize,
-    fragment: String,
     focused: bool,
 }
 
@@ -188,74 +198,263 @@ pub(super) fn detect_near_clones(input: &NearDetectionInput<'_>) -> NearDetectio
     }
 }
 
-fn build_candidates(input: &NearDetectionInput<'_>) -> Vec<FunctionCandidate> {
-    let semantic =
-        ResolvedNormalization::resolve(DetectionMode::Semantic, &NormalizationConfig::default());
+/// Span-order classification for a file's token stream during near-clone extraction.
+enum TokenSpanOrder {
+    /// Every token has `start <= end` and `start` is non-decreasing.
+    Sorted,
+    /// Every token has `start <= end`, but `start` is not monotonic.
+    /// Entries hold `(start, end, original_index, hash)` sorted by `(start, original_index)`.
+    Reordered(Vec<(u32, u32, usize, u64)>),
+    /// At least one token has `start > end`; fall back to a linear span check.
+    Unsorted,
+}
+
+fn classify_token_spans(tokens: &TokenStream, hashes: &[HashedToken]) -> TokenSpanOrder {
+    let len = tokens.len().min(hashes.len());
+    let mut all_valid = true;
+    let mut non_decreasing = true;
+    let mut prev_start = 0_u32;
+    for (i, span) in tokens.spans().take(len).enumerate() {
+        if span.start > span.end {
+            all_valid = false;
+            break;
+        }
+        if i > 0 && span.start < prev_start {
+            non_decreasing = false;
+        }
+        prev_start = span.start;
+    }
+    if !all_valid {
+        return TokenSpanOrder::Unsorted;
+    }
+    if non_decreasing {
+        return TokenSpanOrder::Sorted;
+    }
+    let mut entries: Vec<(u32, u32, usize, u64)> = tokens
+        .spans()
+        .take(len)
+        .zip(&hashes[..len])
+        .enumerate()
+        .map(|(index, (span, token))| (span.start, span.end, index, token.hash))
+        .collect();
+    entries.sort_unstable_by_key(|&(start, _, index, _)| (start, index));
+    TokenSpanOrder::Reordered(entries)
+}
+
+fn collect_hashes_in_span(
+    order: &TokenSpanOrder,
+    tokens: &TokenStream,
+    semantic_hashes: &[HashedToken],
+    span: Span,
+    out: &mut Vec<u64>,
+    reordered_scratch: &mut Vec<(usize, u64)>,
+) {
+    out.clear();
+    let len = tokens.len().min(semantic_hashes.len());
+    match order {
+        TokenSpanOrder::Sorted => {
+            collect_sorted_hashes(tokens, &semantic_hashes[..len], span, out);
+        }
+        TokenSpanOrder::Reordered(entries) => {
+            collect_reordered_hashes(entries, span, out, reordered_scratch);
+        }
+        TokenSpanOrder::Unsorted => {
+            collect_unsorted_hashes(tokens, &semantic_hashes[..len], span, out);
+        }
+    }
+}
+
+fn collect_sorted_hashes(
+    tokens: &TokenStream,
+    semantic_hashes: &[HashedToken],
+    span: Span,
+    out: &mut Vec<u64>,
+) {
+    let start_idx = tokens.partition_point_start_in(semantic_hashes.len(), span.start);
+    for (index, token) in semantic_hashes.iter().enumerate().skip(start_idx) {
+        let Some(t) = tokens.span_at(index) else {
+            break;
+        };
+        if t.start > span.end {
+            break;
+        }
+        if t.end <= span.end {
+            out.push(token.hash);
+        }
+    }
+}
+
+fn collect_reordered_hashes(
+    entries: &[(u32, u32, usize, u64)],
+    span: Span,
+    out: &mut Vec<u64>,
+    reordered_scratch: &mut Vec<(usize, u64)>,
+) {
+    reordered_scratch.clear();
+    let start_idx = entries.partition_point(|&(start, _, _, _)| start < span.start);
+    for &(start, end, orig_idx, hash) in &entries[start_idx..] {
+        if start > span.end {
+            break;
+        }
+        if end <= span.end {
+            reordered_scratch.push((orig_idx, hash));
+        }
+    }
+    reordered_scratch.sort_unstable_by_key(|&(orig_idx, _)| orig_idx);
+    out.extend(reordered_scratch.iter().map(|&(_, hash)| hash));
+}
+
+fn collect_unsorted_hashes(
+    tokens: &TokenStream,
+    semantic_hashes: &[HashedToken],
+    span: Span,
+    out: &mut Vec<u64>,
+) {
+    for (t, token) in tokens
+        .spans()
+        .take(semantic_hashes.len())
+        .zip(semantic_hashes)
+    {
+        if span.start <= t.start && t.end <= span.end {
+            out.push(token.hash);
+        }
+    }
+}
+
+#[derive(Default)]
+struct FileCandidateScratch {
+    spans: Vec<Span>,
+    hashes: Vec<u64>,
+    reordered: Vec<(usize, u64)>,
+}
+
+struct CandidateBuildConfig<'a> {
+    semantic: ResolvedNormalization,
+    min_tokens: usize,
+    min_lines: usize,
+    normalized_focus: Option<&'a FxHashSet<PathBuf>>,
+}
+
+fn build_candidates<'a>(input: &'a NearDetectionInput<'a>) -> Vec<FunctionCandidate<'a>> {
     let normalized_focus = input.focus_files.map(|files| {
         files
             .iter()
             .map(|path| dunce::simplified(path).to_path_buf())
             .collect::<FxHashSet<_>>()
     });
-    let mut candidates = Vec::new();
+    let build_config = CandidateBuildConfig {
+        semantic: ResolvedNormalization::resolve(
+            DetectionMode::Semantic,
+            &NormalizationConfig::default(),
+        ),
+        min_tokens: input.min_tokens,
+        min_lines: input.min_lines,
+        normalized_focus: normalized_focus.as_ref(),
+    };
 
-    for file in input.files {
-        let semantic_tokens = normalize_and_hash_resolved(&file.file_tokens.tokens, semantic);
-        let mut spans = file.file_tokens.function_spans.clone();
-        spans.sort_by_key(|span| (span.start, span.end));
-        spans.dedup();
-        let line_table = line_table(&file.file_tokens.source);
-        let focused = normalized_focus
-            .as_ref()
-            .is_some_and(|focus| focus.contains(dunce::simplified(&file.path)));
+    let mut indexed_candidates: Vec<(usize, FunctionCandidate<'a>)> = input
+        .files
+        .par_iter()
+        .enumerate()
+        .fold(
+            || (Vec::new(), FileCandidateScratch::default()),
+            |(mut out, mut scratch), (file_index, file)| {
+                append_file_candidates(file_index, file, &build_config, &mut scratch, &mut out);
+                (out, scratch)
+            },
+        )
+        .map(|(out, _)| out)
+        .reduce(Vec::new, |mut left, mut right| {
+            if left.len() < right.len() {
+                std::mem::swap(&mut left, &mut right);
+            }
+            left.append(&mut right);
+            left
+        });
 
-        for span in spans {
-            let hashes = semantic_tokens
-                .iter()
-                .enumerate()
-                .filter_map(|(index, token)| {
-                    let source = file.file_tokens.tokens.get(index)?;
-                    (span.start <= source.span.start && source.span.end <= span.end)
-                        .then_some(token.hash)
-                })
-                .collect::<Vec<_>>();
-            if hashes.len() < input.min_tokens {
-                continue;
-            }
-            let Some(location) = function_location(&file.file_tokens.source, span, &line_table)
-            else {
-                continue;
-            };
-            if location.end_line.saturating_sub(location.start_line) + 1 < input.min_lines {
-                continue;
-            }
-            let shingles = rolling_shingles(&hashes);
-            if shingles.is_empty() {
-                continue;
-            }
-            candidates.push(FunctionCandidate {
-                file: file.path.clone(),
+    indexed_candidates.sort_unstable_by(|(left_idx, left), (right_idx, right)| {
+        left.file
+            .cmp(right.file)
+            .then(left.span.start.cmp(&right.span.start))
+            .then(left.span.end.cmp(&right.span.end))
+            .then(left_idx.cmp(right_idx))
+    });
+    indexed_candidates
+        .into_iter()
+        .map(|(_, candidate)| candidate)
+        .collect()
+}
+
+fn append_file_candidates<'a>(
+    file_index: usize,
+    file: &'a TokenizedFile,
+    cfg: &CandidateBuildConfig<'_>,
+    scratch: &mut FileCandidateScratch,
+    out: &mut Vec<(usize, FunctionCandidate<'a>)>,
+) {
+    if file.file_tokens.function_spans.is_empty() || file.file_tokens.tokens.len() < cfg.min_tokens
+    {
+        return;
+    }
+
+    let semantic_hashes = normalize_and_hash_resolved(&file.file_tokens.tokens, cfg.semantic);
+    let order = classify_token_spans(&file.file_tokens.tokens, &semantic_hashes);
+
+    scratch.spans.clear();
+    scratch
+        .spans
+        .extend_from_slice(&file.file_tokens.function_spans);
+    scratch
+        .spans
+        .sort_unstable_by_key(|span| (span.start, span.end));
+    scratch.spans.dedup();
+
+    let focused = cfg
+        .normalized_focus
+        .is_some_and(|focus| focus.contains(dunce::simplified(&file.path)));
+    let mut lines: Option<Vec<usize>> = None;
+
+    for i in 0..scratch.spans.len() {
+        let span = scratch.spans[i];
+        collect_hashes_in_span(
+            &order,
+            &file.file_tokens.tokens,
+            &semantic_hashes,
+            span,
+            &mut scratch.hashes,
+            &mut scratch.reordered,
+        );
+        if scratch.hashes.len() < cfg.min_tokens {
+            continue;
+        }
+        let line_offsets = lines.get_or_insert_with(|| line_table(&file.file_tokens.source));
+        let Some(location) = function_location(&file.file_tokens.source, span, line_offsets) else {
+            continue;
+        };
+        if location.end_line.saturating_sub(location.start_line) + 1 < cfg.min_lines {
+            continue;
+        }
+        let shingles = rolling_shingles(&scratch.hashes);
+        if shingles.is_empty() {
+            continue;
+        }
+        out.push((
+            file_index,
+            FunctionCandidate {
+                file: file.path.as_path(),
+                source: file.file_tokens.source.as_str(),
                 span,
+                token_count: scratch.hashes.len(),
                 signature: minhash_signature(&shingles),
                 shingles,
-                semantic_tokens: hashes,
                 start_line: location.start_line,
                 end_line: location.end_line,
                 start_col: location.start_col,
                 end_col: location.end_col,
-                fragment: location.fragment,
                 focused,
-            });
-        }
+            },
+        ));
     }
-
-    candidates.sort_by(|left, right| {
-        left.file
-            .cmp(&right.file)
-            .then(left.span.start.cmp(&right.span.start))
-            .then(left.span.end.cmp(&right.span.end))
-    });
-    candidates
 }
 
 struct FunctionLocation {
@@ -263,7 +462,6 @@ struct FunctionLocation {
     end_line: usize,
     start_col: usize,
     end_col: usize,
-    fragment: String,
 }
 
 fn function_location(source: &str, span: Span, lines: &[usize]) -> Option<FunctionLocation> {
@@ -283,16 +481,11 @@ fn function_location(source: &str, span: Span, lines: &[usize]) -> Option<Functi
         end_line,
         start_col,
         end_col,
-        fragment: source[start..end].to_string(),
     })
 }
 
 fn line_table(source: &str) -> Vec<usize> {
-    source
-        .bytes()
-        .enumerate()
-        .filter_map(|(index, byte)| (byte == b'\n').then_some(index))
-        .collect()
+    memchr::memchr_iter(b'\n', source.as_bytes()).collect()
 }
 
 fn byte_offset_to_line_col(offset: usize, lines: &[usize]) -> (usize, usize) {
@@ -316,7 +509,8 @@ fn rolling_shingles(tokens: &[u64]) -> Vec<u64> {
     for token in &tokens[..window] {
         hash = hash.wrapping_mul(SHINGLE_BASE).wrapping_add(*token);
     }
-    let mut shingles = vec![hash];
+    let mut shingles = Vec::with_capacity(tokens.len() - window + 1);
+    shingles.push(hash);
     for index in window..tokens.len() {
         let outgoing = tokens[index - window].wrapping_mul(power);
         hash = hash
@@ -331,18 +525,16 @@ fn rolling_shingles(tokens: &[u64]) -> Vec<u64> {
 }
 
 fn minhash_signature(shingles: &[u64]) -> [u64; MINHASH_VALUES] {
-    std::array::from_fn(|index| {
-        let seed = MINHASH_SEED_BASE.wrapping_add(
-            u64::try_from(index)
-                .unwrap_or(u64::MAX)
-                .wrapping_mul(MINHASH_SEED_STEP),
-        );
-        shingles
-            .iter()
-            .map(|shingle| mix64(*shingle ^ seed))
-            .min()
-            .unwrap_or(u64::MAX)
-    })
+    let mut signature = [u64::MAX; MINHASH_VALUES];
+    for &shingle in shingles {
+        for (slot, &seed) in signature.iter_mut().zip(&MINHASH_SEEDS) {
+            let mixed = mix64(shingle ^ seed);
+            if mixed < *slot {
+                *slot = mixed;
+            }
+        }
+    }
+    signature
 }
 
 fn mix64(mut value: u64) -> u64 {
@@ -354,16 +546,18 @@ fn mix64(mut value: u64) -> u64 {
 }
 
 fn candidate_components(
-    candidates: &[FunctionCandidate],
+    candidates: &[FunctionCandidate<'_>],
     similarities: &mut FxHashMap<(usize, usize), f64>,
     budget: &mut CheckBudget,
 ) -> UnionFind {
     let mut buckets: FxHashMap<BandKey, BandBucket> = FxHashMap::default();
     let mut union_find = UnionFind::new(candidates.len());
+    let mut collisions: FxHashMap<usize, usize> = FxHashMap::default();
+    let mut ranked: Vec<(usize, usize)> = Vec::new();
 
     for candidate_id in 0..candidates.len() {
         let candidate = &candidates[candidate_id];
-        let mut collisions: FxHashMap<usize, usize> = FxHashMap::default();
+        collisions.clear();
         let keys = band_keys(&candidate.signature);
         for key in &keys {
             if let Some(bucket) = buckets.get(key) {
@@ -373,14 +567,19 @@ fn candidate_components(
                 }
             }
         }
-        let mut ranked = collisions.into_iter().collect::<Vec<_>>();
-        ranked.sort_by_key(|(other_id, bands)| (Reverse(*bands), *other_id));
+        ranked.clear();
+        ranked.extend(
+            collisions
+                .iter()
+                .map(|(&other_id, &bands)| (other_id, bands)),
+        );
+        ranked.sort_unstable_by_key(|&(other_id, bands)| (Reverse(bands), other_id));
         if ranked.len() > MAX_CANDIDATES_PER_FUNCTION {
             budget.skip(ranked.len() - MAX_CANDIDATES_PER_FUNCTION);
             ranked.truncate(MAX_CANDIDATES_PER_FUNCTION);
         }
 
-        for (other_id, _) in ranked {
+        for &(other_id, _) in &ranked {
             if spans_overlap(candidate, &candidates[other_id]) {
                 continue;
             }
@@ -418,7 +617,7 @@ fn band_keys(signature: &[u64; MINHASH_VALUES]) -> [BandKey; MINHASH_BANDS] {
     })
 }
 
-fn spans_overlap(left: &FunctionCandidate, right: &FunctionCandidate) -> bool {
+fn spans_overlap(left: &FunctionCandidate<'_>, right: &FunctionCandidate<'_>) -> bool {
     left.file == right.file
         && left.span.start.max(right.span.start) < left.span.end.min(right.span.end)
 }
@@ -426,7 +625,7 @@ fn spans_overlap(left: &FunctionCandidate, right: &FunctionCandidate) -> bool {
 fn checked_similarity(
     left: usize,
     right: usize,
-    candidates: &[FunctionCandidate],
+    candidates: &[FunctionCandidate<'_>],
     similarities: &mut FxHashMap<(usize, usize), f64>,
     budget: &mut CheckBudget,
 ) -> Option<f64> {
@@ -491,7 +690,7 @@ fn collect_components(union_find: &mut UnionFind, len: usize) -> Vec<Vec<usize>>
 
 fn complete_link_clusters(
     components: Vec<Vec<usize>>,
-    candidates: &[FunctionCandidate],
+    candidates: &[FunctionCandidate<'_>],
     similarities: &mut FxHashMap<(usize, usize), f64>,
     budget: &mut CheckBudget,
 ) -> Vec<Vec<usize>> {
@@ -576,8 +775,11 @@ pub(super) fn refresh_near_group_metrics(group: &mut CloneGroup) {
         .reduce(f64::min);
 }
 
-fn remove_nested_members(mut members: Vec<usize>, candidates: &[FunctionCandidate]) -> Vec<usize> {
-    members.sort_by_key(|&id| (Reverse(candidates[id].semantic_tokens.len()), id));
+fn remove_nested_members(
+    mut members: Vec<usize>,
+    candidates: &[FunctionCandidate<'_>],
+) -> Vec<usize> {
+    members.sort_by_key(|&id| (Reverse(candidates[id].token_count), id));
     let mut kept = Vec::new();
     for member in members {
         if kept
@@ -593,7 +795,7 @@ fn remove_nested_members(mut members: Vec<usize>, candidates: &[FunctionCandidat
 
 fn build_clone_group(
     cluster: &[usize],
-    candidates: &[FunctionCandidate],
+    candidates: &[FunctionCandidate<'_>],
     similarities: &FxHashMap<(usize, usize), f64>,
     skip_local: bool,
 ) -> Option<NearCloneGroup> {
@@ -601,7 +803,6 @@ fn build_clone_group(
         let directories = cluster
             .iter()
             .filter_map(|&id| candidates[id].file.parent())
-            .map(Path::to_path_buf)
             .collect::<FxHashSet<_>>();
         if directories.len() < 2 {
             return None;
@@ -619,10 +820,7 @@ fn build_clone_group(
     if similarity < MIN_SIMILARITY {
         return None;
     }
-    let token_count = cluster
-        .iter()
-        .map(|&id| candidates[id].semantic_tokens.len())
-        .min()?;
+    let token_count = cluster.iter().map(|&id| candidates[id].token_count).min()?;
     let line_count = cluster
         .iter()
         .map(|&id| {
@@ -636,14 +834,20 @@ fn build_clone_group(
         .iter()
         .map(|&id| {
             let candidate = &candidates[id];
+            let start = candidate.span.start as usize;
+            let end = candidate.span.end as usize;
             CloneInstance {
                 is_symlink: false,
-                file: candidate.file.clone(),
+                file: candidate.file.to_path_buf(),
                 start_line: candidate.start_line,
                 end_line: candidate.end_line,
                 start_col: candidate.start_col,
                 end_col: candidate.end_col,
-                fragment: candidate.fragment.clone(),
+                fragment: candidate
+                    .source
+                    .get(start..end)
+                    .unwrap_or_default()
+                    .to_owned(),
                 added: None,
             }
         })
@@ -812,17 +1016,17 @@ mod tests {
 
     #[test]
     fn complete_link_splits_transitive_similarity() {
-        let candidate = |file: &str, values: &[u64]| FunctionCandidate {
-            file: PathBuf::from(file),
+        let candidate = |file: &'static str, values: &[u64]| FunctionCandidate {
+            file: Path::new(file),
+            source: "",
             span: Span::new(0, 10),
-            semantic_tokens: values.to_vec(),
+            token_count: values.len(),
             shingles: values.to_vec(),
             signature: minhash_signature(values),
             start_line: 1,
             end_line: 5,
             start_col: 0,
             end_col: 1,
-            fragment: String::new(),
             focused: false,
         };
         let candidates = vec![
@@ -847,20 +1051,24 @@ mod tests {
 
     #[test]
     fn cluster_member_cap_reports_skipped_pair_work() {
-        let candidates = (0..=MAX_CLUSTER_MEMBERS)
-            .map(|index| {
+        let paths: Vec<PathBuf> = (0..=MAX_CLUSTER_MEMBERS)
+            .map(|index| PathBuf::from(format!("src/{index}.ts")))
+            .collect();
+        let candidates = paths
+            .iter()
+            .map(|path| {
                 let shingles = vec![1, 2, 3, 4, 5, 6, 7];
                 FunctionCandidate {
-                    file: PathBuf::from(format!("src/{index}.ts")),
+                    file: path.as_path(),
+                    source: "",
                     span: Span::new(0, 10),
-                    semantic_tokens: shingles.clone(),
+                    token_count: shingles.len(),
                     signature: minhash_signature(&shingles),
                     shingles,
                     start_line: 1,
                     end_line: 5,
                     start_col: 0,
                     end_col: 1,
-                    fragment: String::new(),
                     focused: false,
                 }
             })
@@ -1003,6 +1211,116 @@ mod tests {
                 .clone_groups
                 .iter()
                 .all(|group| group.instances.len() <= MAX_CLUSTER_MEMBERS)
+        );
+    }
+
+    #[test]
+    fn token_span_index_matches_linear_scan_across_span_orders() {
+        use crate::duplicates::tokenize::{PunctuationType, TokenKindRef};
+
+        let cases: &[(&str, Vec<Span>)] = &[
+            (
+                "sorted",
+                vec![
+                    Span::new(0, 4),
+                    Span::new(5, 9),
+                    Span::new(10, 15),
+                    Span::new(16, 20),
+                    Span::new(25, 30),
+                ],
+            ),
+            (
+                "reordered",
+                vec![
+                    Span::new(10, 15),
+                    Span::new(5, 9),
+                    Span::new(10, 12),
+                    Span::new(0, 4),
+                    Span::new(16, 20),
+                    Span::new(12, 18),
+                ],
+            ),
+            (
+                "inverted",
+                vec![Span::new(0, 4), Span::new(18, 12), Span::new(10, 15)],
+            ),
+        ];
+
+        for (label, spans) in cases {
+            let mut stream = TokenStream::with_capacity(spans.len());
+            for &span in spans {
+                stream.push_kind(TokenKindRef::Punctuation(PunctuationType::Semicolon), span);
+            }
+            let hashes: Vec<HashedToken> = (100..100 + spans.len() as u64)
+                .map(|hash| HashedToken { hash })
+                .collect();
+            let order = classify_token_spans(&stream, &hashes);
+            let mut out = Vec::new();
+            let mut scratch = Vec::new();
+            for query in [
+                Span::new(0, 20),
+                Span::new(5, 15),
+                Span::new(10, 18),
+                Span::new(11, 14),
+                Span::new(21, 24),
+            ] {
+                let expected: Vec<u64> = spans
+                    .iter()
+                    .zip(&hashes)
+                    .filter_map(|(&t, token)| {
+                        (query.start <= t.start && t.end <= query.end).then_some(token.hash)
+                    })
+                    .collect();
+                collect_hashes_in_span(&order, &stream, &hashes, query, &mut out, &mut scratch);
+                assert_eq!(out, expected, "{label} query {query:?}");
+            }
+        }
+
+        // Prefix classification must also bound the binary search when the
+        // stream holds extra trailing spans beyond `hashes.len()`.
+        let mut prefix_stream = TokenStream::with_capacity(3);
+        for span in [Span::new(10, 10), Span::new(0, 0), Span::new(0, 0)] {
+            prefix_stream.push_kind(TokenKindRef::Punctuation(PunctuationType::Semicolon), span);
+        }
+        let short_hashes = vec![HashedToken { hash: 42 }];
+        let order = classify_token_spans(&prefix_stream, &short_hashes);
+        let mut out = Vec::new();
+        let mut scratch = Vec::new();
+        collect_hashes_in_span(
+            &order,
+            &prefix_stream,
+            &short_hashes,
+            Span::new(10, 10),
+            &mut out,
+            &mut scratch,
+        );
+        assert_eq!(out, vec![42]);
+    }
+
+    #[test]
+    fn parallel_candidate_sort_preserves_input_order_for_equal_paths() {
+        let source = function("same", false);
+        let files = vec![
+            tokenized("src/a.ts", &source, false),
+            tokenized("src/./a.ts", &source, false),
+            tokenized("src/z.ts", &source, false),
+        ];
+        let input = NearDetectionInput {
+            files: &files,
+            min_tokens: 20,
+            min_lines: 3,
+            skip_local: false,
+            focus_files: None,
+        };
+        let candidates = build_candidates(&input);
+        let paths: Vec<&Path> = candidates.iter().map(|c| c.file).collect();
+        assert_eq!(
+            paths,
+            vec![
+                Path::new("src/a.ts"),
+                Path::new("src/./a.ts"),
+                Path::new("src/z.ts"),
+            ]
         );
     }
 }
