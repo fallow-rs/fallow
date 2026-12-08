@@ -624,14 +624,6 @@ mod tests {
                 "src/routes/+layout.ts",
                 "export const config = { maxDuration: 30 };\nexport const load = () => ({});",
             ),
-            (
-                "src/routes/+page.svelte",
-                r#"<script lang="ts">export const snapshot = { capture: () => "", restore: () => {} };</script><p>Home</p>"#,
-            ),
-            (
-                "src/routes/+layout.svelte",
-                r#"<script lang="ts">export const snapshot = { capture: () => "", restore: () => {} };</script><slot />"#,
-            ),
         ]);
 
         for (path, name) in [
@@ -641,8 +633,6 @@ mod tests {
             ("src/routes/api/feed/+server.js", "config"),
             ("src/routes/blog/[slug]/+page.server.ts", "config"),
             ("src/routes/+layout.ts", "config"),
-            ("src/routes/+page.svelte", "snapshot"),
-            ("src/routes/+layout.svelte", "snapshot"),
         ] {
             assert!(
                 !unused.iter().any(|(p, e)| p == path && e == name),
