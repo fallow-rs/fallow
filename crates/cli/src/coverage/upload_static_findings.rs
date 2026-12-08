@@ -26,19 +26,17 @@
 use std::fmt;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use fallow_config::ResolvedConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::report::colorize::Colorize as _;
 
-use crate::api::{
-    ResponseBodyReader, SendCompactJson, parse_error_envelope, sanitize_network_error,
-    try_api_agent_with_timeout,
-};
+use crate::api::{SendCompactJson, try_api_agent_with_timeout};
+use crate::api_retry::{Replay, RetryPolicy, UploadRetry, retry_upload};
 use crate::coverage::upload_common::{
-    self, UploadError, display_endpoint_url, format_count, format_upload_error_message,
-    to_posix_string,
+    self, UploadError, display_endpoint_url, format_count, to_posix_string,
 };
 
 /// Log prefix used on every human-facing line from this subcommand.
@@ -282,45 +280,51 @@ fn upload(
 
     let agent = try_api_agent_with_timeout(UPLOAD_CONNECT_TIMEOUT_SECS, UPLOAD_TOTAL_TIMEOUT_SECS)
         .map_err(|err| UploadError::Network(err.to_string()))?;
-    let mut response = agent
-        .post(&url)
-        .header("Authorization", &format!("Bearer {api_key}"))
-        .send_compact_json(payload)
-        .map_err(|err| {
-            UploadError::Network(sanitize_network_error(&format!("network error: {err}")))
+    let data: StaticFindingsResponseEnvelope =
+        retry_upload(&upload_retry(Replay::Safe), |timeout| {
+            upload_common::send_upload_attempt(
+                "upload-static-findings",
+                || {
+                    agent
+                        .post(&url)
+                        .config()
+                        .timeout_global(Some(timeout))
+                        .build()
+                        .header("Authorization", &format!("Bearer {api_key}"))
+                        .send_compact_json(payload)
+                },
+                classify_upload_error,
+            )
         })?;
 
-    let status = response.status().as_u16();
-    if matches!(status, 200 | 201) {
-        let data: StaticFindingsResponseEnvelope = response
-            .read_json()
-            .map_err(|err| UploadError::ServerError(format!("malformed response body: {err}")))?;
-        let count = usize::try_from(data.data.count).unwrap_or(usize::MAX);
-        println!(
-            "{LOG_PREFIX}: {} · {} findings stored @ {}",
-            "ok".green().bold(),
-            format_count(count),
-            data.data.git_sha,
-        );
-        println!(
-            "  -> Static findings stored. View them on the source-evidence viewer: {}",
-            upload_common::dashboard_repo_url(project_id)
-        );
-        return Ok(());
-    }
-
-    let body = response.read_to_string().unwrap_or_default();
-    let envelope = parse_error_envelope(&body);
-    let code = envelope.code();
-    let message =
-        format_upload_error_message("upload-static-findings", status, &body, code, &envelope);
-    classify_upload_error(status, code, message)
+    let count = usize::try_from(data.data.count).unwrap_or(usize::MAX);
+    println!(
+        "{LOG_PREFIX}: {} · {} findings stored @ {}",
+        "ok".green().bold(),
+        format_count(count),
+        data.data.git_sha,
+    );
+    println!(
+        "  -> Static findings stored. View them on the source-evidence viewer: {}",
+        upload_common::dashboard_repo_url(project_id)
+    );
+    Ok(())
 }
 
 /// Classify an error response into an [`UploadError`] variant.
 ///
 /// Unlike `upload-inventory`, this endpoint returns **413** (not 400) for the
 /// finding-count cap, so the cap maps off the status code, not a body code.
+fn upload_retry(replay: Replay) -> UploadRetry<'static> {
+    UploadRetry {
+        policy: RetryPolicy::from_env(),
+        replay,
+        attempt_timeout: Duration::from_secs(UPLOAD_TOTAL_TIMEOUT_SECS),
+        log_prefix: LOG_PREFIX,
+        subject: None,
+    }
+}
+
 fn classify_upload_error(
     status: u16,
     _code: Option<&str>,

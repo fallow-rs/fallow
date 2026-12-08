@@ -17847,7 +17847,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Upload a static function inventory to Fallow Cloud",
-          "long_about": "Upload a static function inventory to Fallow Cloud.\n\nRequires a Fallow Cloud API key. Enables the `untracked` filter in the dashboard by pairing runtime coverage with the list of all functions in the repository. Makes network calls to Fallow Cloud (`fallow dead-code` remains offline). See `https://fallow.tools/docs/analysis/runtime-coverage/`.\n\nExit codes: 0 ok, 7 network error, 10 validation error, 11 payload too large, 12 auth rejected, 13 server error.",
+          "long_about": "Upload a static function inventory to Fallow Cloud.\n\nRequires a Fallow Cloud API key. Enables the `untracked` filter in the dashboard by pairing runtime coverage with the list of all functions in the repository. Makes network calls to Fallow Cloud (`fallow dead-code` remains offline). See `https://fallow.tools/docs/analysis/runtime-coverage/`.\n\nRetries a request that did not reach the server (a DNS, connect or connect timeout error, or HTTP 429 or 503) up to 3 attempts in total, after 2 s and then 4 s, or after the `Retry-After` delay of the server. An inventory upload also registers a deployment, so a failure after the request possibly reached the server gets no retry. `FALLOW_API_RETRIES` and `FALLOW_API_RETRY_DELAY` change the attempts and the first delay.\n\nExit codes: 0 ok, 7 network error, 10 validation error, 11 payload too large, 12 auth rejected, 13 server error.",
           "hidden": false,
           "usage": "fallow coverage upload-inventory [OPTIONS]",
           "always_json": false,
@@ -18179,7 +18179,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Upload JavaScript source maps to Fallow Cloud for bundled runtime coverage",
-          "long_about": "Upload JavaScript source maps to Fallow Cloud for bundled runtime coverage.\n\nUploads `.map` files under the repository and git SHA so Fallow Cloud can map bundled runtime paths back to original source files. Run from the repository root to preserve repo-relative paths.",
+          "long_about": "Upload JavaScript source maps to Fallow Cloud for bundled runtime coverage.\n\nUploads `.map` files under the repository and git SHA so Fallow Cloud can map bundled runtime paths back to original source files. Run from the repository root to preserve repo-relative paths.\n\nRetries a transient failure (a DNS, connect, timeout or reset error, a response that breaks off, or HTTP 429, 502, 503 or 504) up to 3 attempts in total, after 2 s and then 4 s, or after the `Retry-After` delay of the server. `FALLOW_API_RETRIES` and `FALLOW_API_RETRY_DELAY` change the attempts and the first delay.",
           "hidden": false,
           "usage": "fallow coverage upload-source-maps [OPTIONS]",
           "always_json": false,
@@ -18507,7 +18507,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Upload static dead-code findings to Fallow Cloud for the source viewer",
-          "long_about": "Upload static dead-code findings to Fallow Cloud for the source viewer.\n\nRuns static analysis and uploads unused export and unused file findings under the repository and git SHA so Fallow Cloud can display them alongside runtime coverage. Each upload replaces any previous findings for the same SHA.",
+          "long_about": "Upload static dead-code findings to Fallow Cloud for the source viewer.\n\nRuns static analysis and uploads unused export and unused file findings under the repository and git SHA so Fallow Cloud can display them alongside runtime coverage. Each upload replaces any previous findings for the same SHA.\n\nRetries a transient failure (a DNS, connect, timeout or reset error, a response that breaks off, or HTTP 429, 502, 503 or 504) up to 3 attempts in total, after 2 s and then 4 s, or after the `Retry-After` delay of the server. `FALLOW_API_RETRIES` and `FALLOW_API_RETRY_DELAY` change the attempts and the first delay.",
           "hidden": false,
           "usage": "fallow coverage upload-static-findings [OPTIONS]",
           "always_json": false,
@@ -20339,13 +20339,13 @@
       "name": "FALLOW_API_RETRIES",
       "group": "ci",
       "default": "3",
-      "description": "Maximum HTTP attempts for review-comment reconciliation API calls (default 3)."
+      "description": "Maximum HTTP attempts for review-comment reconciliation API calls and for each Fallow Cloud upload (coverage upload-inventory, upload-static-findings, and upload-source-maps). 1 turns off the retry (default 3)."
     },
     {
       "name": "FALLOW_API_RETRY_DELAY",
       "group": "ci",
       "default": "2",
-      "description": "Minimum delay in seconds between HTTP retry attempts (default 2). On 429 responses, a server-supplied Retry-After header overrides this delay."
+      "description": "Delay in seconds before the first HTTP retry (default 2). Review-comment calls use it as a floor, and a Retry-After header on a 429 response overrides it. A Fallow Cloud upload doubles it for each later retry and uses a valid Retry-After value in its place. Each delay is capped at 60 seconds."
     },
     {
       "name": "FALLOW_CACHE_DIR",

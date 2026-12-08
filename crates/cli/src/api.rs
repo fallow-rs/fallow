@@ -807,8 +807,10 @@ mod tests {
     fn token_leak_authenticated_ureq_paths_stay_sanitized() {
         const CLOUD_CLIENT: &str = include_str!("coverage/cloud_client.rs");
         const CLOUD_TRANSPORT: &str = include_str!("coverage/cloud_transport.rs");
+        const UPLOAD_COMMON: &str = include_str!("coverage/upload_common.rs");
         const UPLOAD_INVENTORY: &str = include_str!("coverage/upload_inventory/mod.rs");
         const UPLOAD_SOURCE_MAPS: &str = include_str!("coverage/upload_source_maps.rs");
+        const UPLOAD_STATIC_FINDINGS: &str = include_str!("coverage/upload_static_findings.rs");
         const LICENSE: &str = include_str!("license/mod.rs");
         const CI: &str = include_str!("ci.rs");
 
@@ -833,10 +835,15 @@ mod tests {
             1,
             "update this guard when inventory upload auth paths change"
         );
+        assert_eq!(
+            count_occurrences(UPLOAD_STATIC_FINDINGS, ".header(\"Authorization\""),
+            1,
+            "update this guard when static-findings upload auth paths change"
+        );
         assert_contains(
-            UPLOAD_INVENTORY,
-            "UploadError::Network(sanitize_network_error(&format!(\"network error: {err}\")))",
-            "inventory upload transport errors must be sanitized",
+            UPLOAD_COMMON,
+            "let message = sanitize_network_error(&format!(\"network error: {err}\"));\n            let error = UploadError::Network(message.clone());",
+            "inventory and static-findings upload transport errors must be sanitized",
         );
 
         assert_eq!(
@@ -846,7 +853,7 @@ mod tests {
         );
         assert_contains(
             UPLOAD_SOURCE_MAPS,
-            "message: sanitize_network_error(&format!(\"network error: {err}\"))",
+            "let message = sanitize_network_error(&format!(\"network error: {err}\"));",
             "source-map upload transport errors must be sanitized",
         );
 

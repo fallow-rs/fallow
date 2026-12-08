@@ -9,7 +9,12 @@ use fallow_config::{OutputFormat, ProductionAnalysis, ResolvedConfig};
 use fallow_engine::project_config::{self, ProductionFlags};
 
 use crate::api::{
-    NETWORK_EXIT_CODE, ParsedErrorEnvelope, actionable_error_hint, api_url, response_message_suffix,
+    NETWORK_EXIT_CODE, ParsedErrorEnvelope, ResponseBodyReader as _, actionable_error_hint,
+    api_url, parse_error_envelope, response_message_suffix, sanitize_network_error,
+};
+use crate::api_retry::{
+    AttemptFailure, body_error_delivery, retry_after_header, status_delivery,
+    transport_error_delivery,
 };
 use crate::coverage::{
     COVERAGE_UPLOAD_AUTH_REJECTED_EXIT_CODE as EXIT_AUTH_REJECTED,
@@ -139,6 +144,73 @@ pub(super) fn format_upload_error_message(
     }
     let body_suffix = response_message_suffix(body, envelope);
     format!("{command} request failed with HTTP {status}{body_suffix}")
+}
+
+/// Maps an error status of an upload endpoint to an [`UploadError`].
+pub(super) type ClassifyUploadError = fn(u16, Option<&str>, String) -> Result<(), UploadError>;
+
+/// Send one attempt of a git-SHA keyed upload and read its success envelope.
+///
+/// A transient transport error, a status that [`status_delivery`] accepts,
+/// and a success body that breaks off become [`AttemptFailure::Transient`].
+/// Every other failure is permanent. `classify` keeps the exit code class of
+/// each status.
+pub(super) fn send_upload_attempt<T: serde::de::DeserializeOwned>(
+    command: &str,
+    send: impl FnOnce() -> Result<http::Response<ureq::Body>, ureq::Error>,
+    classify: ClassifyUploadError,
+) -> Result<T, AttemptFailure<UploadError>> {
+    let mut response = match send() {
+        Ok(response) => response,
+        Err(err) => {
+            let message = sanitize_network_error(&format!("network error: {err}"));
+            let error = UploadError::Network(message.clone());
+            return Err(match transport_error_delivery(&err) {
+                Some(delivery) => AttemptFailure::Transient {
+                    reason: message,
+                    delivery,
+                    retry_after: None,
+                    error,
+                },
+                None => AttemptFailure::Permanent(error),
+            });
+        }
+    };
+
+    let status = response.status().as_u16();
+    if matches!(status, 200 | 201) {
+        return response.read_json().map_err(|err| {
+            let message = sanitize_network_error(&format!("malformed response body: {err}"));
+            let error = UploadError::ServerError(message.clone());
+            match body_error_delivery(&err) {
+                Some(delivery) => AttemptFailure::Transient {
+                    reason: message,
+                    delivery,
+                    retry_after: None,
+                    error,
+                },
+                None => AttemptFailure::Permanent(error),
+            }
+        });
+    }
+
+    let retry_after = retry_after_header(&response);
+    let body = response.read_to_string().unwrap_or_default();
+    let envelope = parse_error_envelope(&body);
+    let code = envelope.code();
+    let message = format_upload_error_message(command, status, &body, code, &envelope);
+    let error = classify(status, code, message).err().unwrap_or_else(|| {
+        UploadError::ServerError(format!("{command} received unexpected HTTP {status}"))
+    });
+    Err(match status_delivery(status) {
+        Some(delivery) => AttemptFailure::Transient {
+            reason: format!("HTTP {status}"),
+            delivery,
+            retry_after,
+            error,
+        },
+        None => AttemptFailure::Permanent(error),
+    })
 }
 
 pub(super) fn format_count(n: usize) -> String {
