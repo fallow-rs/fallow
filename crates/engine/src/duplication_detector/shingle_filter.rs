@@ -44,14 +44,14 @@ pub(super) fn filter_to_focus_candidates(
     files.retain(|_| keep.next().unwrap_or(false));
 }
 
-fn normalized_focus_set(focus_files: &FxHashSet<PathBuf>) -> FxHashSet<PathBuf> {
+pub(super) fn normalized_focus_set(focus_files: &FxHashSet<PathBuf>) -> FxHashSet<PathBuf> {
     focus_files
         .iter()
         .map(|p| dunce::simplified(p).to_path_buf())
         .collect()
 }
 
-fn is_focus_path(
+pub(super) fn is_focus_path(
     path: &Path,
     focus_files: &FxHashSet<PathBuf>,
     normalized_focus: &FxHashSet<PathBuf>,
@@ -201,7 +201,7 @@ const fn shingle_count(tokens: usize, window: usize) -> usize {
     }
 }
 
-fn for_each_rolling_shingle_hash(
+pub(super) fn for_each_rolling_shingle_hash(
     tokens: &[HashedToken],
     window: usize,
     mut visit: impl FnMut(u64),
@@ -233,7 +233,7 @@ fn for_each_rolling_shingle_hash(
     }
 }
 
-fn has_matching_rolling_shingle(
+pub(super) fn has_matching_rolling_shingle(
     tokens: &[HashedToken],
     window: usize,
     target_shingles: &FxHashSet<u64>,

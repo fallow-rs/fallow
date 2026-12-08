@@ -75,6 +75,36 @@ pub fn tokenize_file_with_options(
     type_stripping: TypeStripping,
     skip_imports: bool,
 ) -> FileTokens {
+    let mut file_tokens = tokenize_file_without_source(path, source, type_stripping, skip_imports);
+    file_tokens.source = source.to_string();
+    file_tokens
+}
+
+/// Tokenize an owned source string without copying it into [`FileTokens::source`].
+///
+/// Strips a single leading UTF-8 byte order mark in place so spans, lines, and
+/// columns match [`tokenize_file_with_options`] on BOM-stripped slices.
+#[must_use]
+pub(crate) fn tokenize_owned_with_options(
+    path: &Path,
+    mut source: String,
+    type_stripping: TypeStripping,
+    skip_imports: bool,
+) -> FileTokens {
+    if source.starts_with('\u{feff}') {
+        source.drain(..'\u{feff}'.len_utf8());
+    }
+    let mut file_tokens = tokenize_file_without_source(path, &source, type_stripping, skip_imports);
+    file_tokens.source = source;
+    file_tokens
+}
+
+fn tokenize_file_without_source(
+    path: &Path,
+    source: &str,
+    type_stripping: TypeStripping,
+    skip_imports: bool,
+) -> FileTokens {
     use fallow_extract::{extract_astro_frontmatter, is_sfc_file};
 
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -97,15 +127,15 @@ pub fn tokenize_file_with_options(
         if matches!(ext, "css" | "scss" | "sass" | "less") {
             return tokenize_style_source(source);
         }
-        tokenize_js_ts(path, source, type_stripping, skip_imports)
+        tokenize_js_ts_without_source(path, source, type_stripping, skip_imports)
     })
     .unwrap_or_else(|| FileTokens {
         tokens: TokenStream::default(),
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
-        source: source.to_string(),
-        line_count: source.lines().count().max(1),
+        source: String::new(),
+        line_count: count_lines(source),
     })
 }
 
@@ -157,8 +187,8 @@ fn tokenize_sfc(source: &str, type_stripping: TypeStripping, skip_imports: bool)
         function_spans,
         atomic_invocation_spans,
         literal_argument_spans,
-        source: source.to_string(),
-        line_count: source.lines().count().max(1),
+        source: String::new(),
+        line_count: count_lines(source),
     }
 }
 
@@ -199,8 +229,8 @@ fn tokenize_astro(
             function_spans,
             atomic_invocation_spans,
             literal_argument_spans,
-            source: source.to_string(),
-            line_count: source.lines().count().max(1),
+            source: String::new(),
+            line_count: count_lines(source),
         };
     }
     let mut sections = Vec::new();
@@ -225,8 +255,8 @@ fn tokenize_astro(
         function_spans,
         atomic_invocation_spans,
         literal_argument_spans,
-        source: source.to_string(),
-        line_count: source.lines().count().max(1),
+        source: String::new(),
+        line_count: count_lines(source),
     }
 }
 
@@ -257,8 +287,8 @@ fn tokenize_mdx(source: &str, type_stripping: TypeStripping, skip_imports: bool)
             function_spans: extractor.function_spans,
             atomic_invocation_spans: extractor.atomic_invocation_spans,
             literal_argument_spans: extractor.literal_argument_spans,
-            source: source.to_string(),
-            line_count: source.lines().count().max(1),
+            source: String::new(),
+            line_count: count_lines(source),
         };
     }
     empty_tokens(source)
@@ -271,8 +301,8 @@ fn empty_tokens(source: &str) -> FileTokens {
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
-        source: source.to_string(),
-        line_count: source.lines().count().max(1),
+        source: String::new(),
+        line_count: count_lines(source),
     }
 }
 
@@ -285,8 +315,8 @@ fn tokenize_style_source(source: &str) -> FileTokens {
         function_spans: Vec::new(),
         atomic_invocation_spans: Vec::new(),
         literal_argument_spans: Vec::new(),
-        source: source.to_string(),
-        line_count: source.lines().count().max(1),
+        source: String::new(),
+        line_count: count_lines(source),
     }
 }
 
@@ -407,8 +437,9 @@ fn js_ts_source_type(path: &Path) -> SourceType {
     }
 }
 
-/// Tokenize a standard JS/TS file, with JSX fallback for parse errors.
-fn tokenize_js_ts(
+/// Tokenize a standard JS/TS file, with JSX fallback for parse errors, leaving
+/// [`FileTokens::source`] empty for the caller to populate.
+fn tokenize_js_ts_without_source(
     path: &Path,
     source: &str,
     type_stripping: TypeStripping,
@@ -421,7 +452,7 @@ fn tokenize_js_ts(
     let parser_source = stripped_glimmer_source.as_deref().unwrap_or(source);
     let allocator = Allocator::default();
     let parser_return = Parser::new(&allocator, parser_source, source_type).parse();
-    tokenize_js_ts_program(
+    tokenize_js_ts_program_without_source(
         &ParsedScript {
             source,
             parser_source,
