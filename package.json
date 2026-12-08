@@ -13,6 +13,8 @@
     "generate:vex": "node scripts/generate-vex.mjs",
     "generate:agent-adapters": "node scripts/generate-agent-adapters.mjs",
     "check:agent-adapters": "node scripts/generate-agent-adapters.mjs --check",
+    "eval:skills": "node scripts/skill-eval.mjs",
+    "check:skill-evals": "cargo build -p fallow-cli --bin fallow && node scripts/skill-eval.mjs --verify-cases",
     "check:knowledge-architecture": "node scripts/check-knowledge-architecture.mjs",
     "check:contract-surfaces": "node scripts/check-contract-surfaces.mjs --github-actions .github/workflows/ci.yml",
     "scaffold:analyzer": "node scripts/scaffold-analyzer-plan.mjs",

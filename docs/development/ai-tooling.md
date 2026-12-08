@@ -107,6 +107,23 @@ skill tree, so the gate never modifies the published skills.
 A drifted seed is a prompt to review, not an automatic rewrite. Read the
 published cell, correct the prose when it no longer holds, then re-record.
 
+## Released skill behavioral evals
+
+`scripts/skill-eval.mjs` evaluates the released `fallow` and `fallow-setup`
+skills in isolated temporary TypeScript and Git workspaces. A `PATH` shim
+records every `fallow` invocation as JSONL and blocks interactive or
+host-mutating calls (`watch`, `telemetry enable`, `feedback --yes`, and
+unplanned `mutation`; `mutation --plan` and `mutation inspect` stay allowed).
+Deterministic graders verify runner exit status, command traces, valid JSON
+payloads, read-only workspace snapshots, and output-derived facts.
+
+- `npm run check:skill-evals` verifies every case's reference sequence and
+  negative controls offline against the built `fallow` binary.
+- `node scripts/skill-eval.mjs --runner codex --compare --format markdown`
+  (or `--runner claude`, or `--runner command --runner-cmd <cmd>`) runs each
+  case without the skill (`baseline`) and with an isolated copy of the released
+  skill (`treatment`), then reports pass-rate and safety deltas.
+
 ## Fresh-clone contract
 
 A clean checkout must provide:

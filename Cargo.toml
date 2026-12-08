@@ -478,6 +478,51 @@ deny = [
 ]
 owner = "fallow-process"
 
+# Disk glob expansion goes through `fallow_config::glob_validation::expand_disk_glob`,
+# which escapes `[` in root paths and rejects `..` matches against `.*`.
+# Clippy `disallowed_methods` is allowed workspace-wide and re-denied in
+# config, core, extract, graph, and engine. This token-pattern rule adds a
+# pre-commit check across the remaining crates.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "disk-globs-through-expand-disk-glob"
+paths = ["crates"]
+deny = ["glob::glob(", "glob::glob_with("]
+scope = "production"
+message = "{path} calls raw glob::glob. Use fallow_config::glob_validation::expand_disk_glob instead"
+allow = [
+    { path = "crates/config/src/config/glob_validation.rs", max = 1 },
+]
+
+# `is_typescript_syntax` returns true for TS namespaces and enums, which run code
+# on load. Matching the bare token catches method calls and qualified paths
+# (such as `Statement::is_typescript_syntax`) across crates that allow Clippy
+# `disallowed_methods`.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-is-typescript-syntax"
+paths = ["crates"]
+deny = ["is_typescript_syntax"]
+scope = "production"
+message = "{path} uses is_typescript_syntax, which treats TS namespaces and enums as type-only. Match TSTypeAliasDeclaration and TSInterfaceDeclaration instead"
+
+# `env!("CARGO_MANIFEST_DIR")` writes the checkout path into the compiled crate
+# and breaks build-cache reuse across worktrees. Read `CARGO_MANIFEST_DIR` at
+# run time with `std::env::var_os`.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-compile-time-manifest-dir"
+paths = ["crates"]
+deny = ["env!(\"CARGO_MANIFEST_DIR\")"]
+message = "{path} embeds CARGO_MANIFEST_DIR at compile time. Read it at run time with std::env::var_os"
+
+# Process-global environment mutation races under parallel Cargo tests.
+# This pre-commit token check catches qualified `env::set_var` and
+# `env::remove_var` calls; `architecture_boundaries.rs` also guards bare
+# imported calls during test runs.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-process-env-mutation"
+paths = ["crates"]
+deny = ["env::set_var", "env::remove_var"]
+message = "{path} mutates the process environment. Pass values as arguments or use Command::env for child processes"
+
 # Cargo resolves features for each build. When another member turns on a
 # feature of a crate that fallow-cli also uses, `cargo build -p fallow-cli`
 # and `cargo build --workspace` compile two variants of that crate. The fix is
