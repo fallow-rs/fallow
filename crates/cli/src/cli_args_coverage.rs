@@ -143,8 +143,18 @@ pub enum CoverageCli {
         #[arg(long, value_name = "DEPLOYMENT_ID", help_heading = "Fallow Cloud")]
         vercel_deployment_id: Option<String>,
 
-        /// Additional glob patterns to exclude from the inventory (repeatable).
-        /// Applied after standard Fallow ignore rules.
+        /// Upload only files that match these glob patterns (repeatable).
+        /// Applies to the inventory, caller edges, and routes. Applied after
+        /// standard Fallow ignore rules; `--exclude-paths` wins over it.
+        ///
+        /// Globs match project-relative paths with the rules of config globs:
+        /// `*` stays inside one folder, and `**` crosses folders.
+        #[arg(long, value_name = "GLOB", num_args = 1.., help_heading = "Input")]
+        include_paths: Vec<String>,
+
+        /// Additional glob patterns to exclude from the upload (repeatable).
+        /// Applies to the inventory, caller edges, and routes. Applied after
+        /// standard Fallow ignore rules.
         #[arg(long, value_name = "GLOB", num_args = 0.., help_heading = "Input")]
         exclude_paths: Vec<String>,
 

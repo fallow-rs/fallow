@@ -17990,6 +17990,33 @@
               "negated_by": null
             },
             {
+              "id": "include_paths",
+              "long": "--include-paths",
+              "short": null,
+              "aliases": [],
+              "value_name": "GLOB",
+              "value_names": [
+                "GLOB"
+              ],
+              "value_optional": false,
+              "action": "append",
+              "takes_value": true,
+              "multiple": true,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Upload only files that match these glob patterns (repeatable). Applies to the inventory, caller edges, and routes. Applied after standard Fallow ignore rules; `--exclude-paths` wins over it",
+              "long_help": "Upload only files that match these glob patterns (repeatable). Applies to the inventory, caller edges, and routes. Applied after standard Fallow ignore rules; `--exclude-paths` wins over it.\n\nGlobs match project-relative paths with the rules of config globs: `*` stays inside one folder, and `**` crosses folders.",
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": "Input",
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
               "id": "exclude_paths",
               "long": "--exclude-paths",
               "short": null,
@@ -18005,7 +18032,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Additional glob patterns to exclude from the inventory (repeatable). Applied after standard Fallow ignore rules",
+              "help": "Additional glob patterns to exclude from the upload (repeatable). Applies to the inventory, caller edges, and routes. Applied after standard Fallow ignore rules",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,
