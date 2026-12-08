@@ -1176,3 +1176,125 @@ test("fallow skill includes pre-edit graph orientation and anti-split-gaming rul
     assert.ok(complexityRule.includes(required), `complexity rule 20 is missing: ${required}`);
   }
 });
+
+const INTEGRATION_HUB_CRATES = ["cli", "api", "mcp", "engine", "multicall"];
+const STANDALONE_INTEGRATION_ALLOWLIST = new Set([
+  "crates/api/tests/finding_id_filter.rs",
+  "crates/api/tests/mutation_corpus.rs",
+  "crates/cli/tests/drift/main.rs",
+]);
+
+const featureGatedTestPaths = (manifestText) => {
+  const paths = new Set();
+  for (const block of manifestText.split(/^\[\[test\]\]\r?$/mu).slice(1)) {
+    const body = block.split(/^\[/mu)[0];
+    const featuresMatch = /^\s*required-features\s*=\s*\[([^\]]*)\]/mu.exec(body);
+    if (!featuresMatch || !/["'][^"']+["']/u.test(featuresMatch[1])) continue;
+    const pathMatch = /^\s*path\s*=\s*["']([^"']+)["']/mu.exec(body);
+    if (pathMatch) {
+      paths.add(pathMatch[1]);
+      continue;
+    }
+    const nameMatch = /^\s*name\s*=\s*["']([^"']+)["']/mu.exec(body);
+    if (nameMatch) {
+      paths.add(`tests/${nameMatch[1]}.rs`);
+      paths.add(`tests/${nameMatch[1]}/main.rs`);
+    }
+  }
+  return paths;
+};
+
+const discoveredIntegrationBinaries = (crateDir, entries) => {
+  const binaries = [];
+  for (const entry of entries) {
+    if (entry.isFile && entry.name.endsWith(".rs")) {
+      binaries.push({
+        relativeToCrate: `tests/${entry.name}`,
+        repoPath: `crates/${crateDir}/tests/${entry.name}`,
+      });
+    } else if (entry.isDirectory && entry.name !== "integration" && entry.hasMainRs) {
+      binaries.push({
+        relativeToCrate: `tests/${entry.name}/main.rs`,
+        repoPath: `crates/${crateDir}/tests/${entry.name}/main.rs`,
+      });
+    }
+  }
+  return binaries;
+};
+
+const unexpectedStandaloneIntegrationTests = (crateDir, entries, manifestText) => {
+  const featureGated = featureGatedTestPaths(manifestText);
+  return discoveredIntegrationBinaries(crateDir, entries)
+    .filter(
+      ({ relativeToCrate, repoPath }) =>
+        !featureGated.has(relativeToCrate) && !STANDALONE_INTEGRATION_ALLOWLIST.has(repoPath),
+    )
+    .map(({ repoPath }) => repoPath);
+};
+
+test("integration-hub crates keep new suites inside tests/integration/main.rs", () => {
+  const unexpected = [];
+  const seenAllowlisted = new Set();
+
+  for (const crateDir of INTEGRATION_HUB_CRATES) {
+    const testsDir = join("crates", crateDir, "tests");
+    const entries = readdirSync(testsDir, { withFileTypes: true }).map((entry) => ({
+      name: entry.name,
+      isFile: entry.isFile(),
+      isDirectory: entry.isDirectory(),
+      hasMainRs: entry.isDirectory() && readdirSync(join(testsDir, entry.name)).includes("main.rs"),
+    }));
+    const manifestText = readFileSync(join("crates", crateDir, "Cargo.toml"), "utf8");
+    for (const { repoPath } of discoveredIntegrationBinaries(crateDir, entries)) {
+      if (STANDALONE_INTEGRATION_ALLOWLIST.has(repoPath)) {
+        seenAllowlisted.add(repoPath);
+      }
+    }
+    unexpected.push(...unexpectedStandaloneIntegrationTests(crateDir, entries, manifestText));
+  }
+
+  assert.deepEqual(
+    unexpected,
+    [],
+    `add new integration suites as modules in tests/integration/main.rs instead of standalone binaries: ${unexpected.join(", ")}`,
+  );
+  assert.deepEqual(
+    [...seenAllowlisted].toSorted(),
+    [...STANDALONE_INTEGRATION_ALLOWLIST].toSorted(),
+    "remove deleted files from STANDALONE_INTEGRATION_ALLOWLIST",
+  );
+
+  // Mutation controls: unapproved .rs files, subdirectory main.rs binaries, and empty
+  // required-features all fail; non-empty feature-gated name-only and explicit paths pass.
+  assert.deepEqual(
+    unexpectedStandaloneIntegrationTests(
+      "cli",
+      [
+        { name: "stray_suite.rs", isFile: true, isDirectory: false, hasMainRs: false },
+        { name: "new_dir", isFile: false, isDirectory: true, hasMainRs: true },
+        { name: "integration", isFile: false, isDirectory: true, hasMainRs: true },
+      ],
+      "",
+    ),
+    ["crates/cli/tests/stray_suite.rs", "crates/cli/tests/new_dir/main.rs"],
+  );
+  assert.deepEqual(
+    unexpectedStandaloneIntegrationTests(
+      "cli",
+      [{ name: "empty_gate.rs", isFile: true, isDirectory: false, hasMainRs: false }],
+      '[[test]]\nname = "empty_gate"\npath = "tests/empty_gate.rs"\nrequired-features = []\n',
+    ),
+    ["crates/cli/tests/empty_gate.rs"],
+  );
+  assert.deepEqual(
+    unexpectedStandaloneIntegrationTests(
+      "cli",
+      [
+        { name: "gated_suite.rs", isFile: true, isDirectory: false, hasMainRs: false },
+        { name: "inferred_suite.rs", isFile: true, isDirectory: false, hasMainRs: false },
+      ],
+      '[[test]]\r\nname = "gated_suite"\r\npath = \'tests/gated_suite.rs\'\r\nrequired-features = ["test-sidecar-key"]\r\n\r\n[[test]]\r\nname = "inferred_suite"\r\nrequired-features = ["test-sidecar-key"]\r\n',
+    ),
+    [],
+  );
+});

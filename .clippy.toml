@@ -9,10 +9,11 @@ disallowed-types = [
 # CLI and MCP legitimately spawn worktrees, sidecars, and subprocesses outside
 # the analysis core, so they keep the workspace-level allow.
 #
-# The same list bans raw `glob::glob` expansion. The config crate denies it
-# too, and `expand_disk_glob` in that crate is the one allowed caller. The
-# CLI keeps the workspace-level allow, so a CLI call site must use the
-# wrapper by review.
+# The same list bans raw `glob::glob` expansion and `is_typescript_syntax`.
+# The config crate denies `disallowed_methods` too, and `expand_disk_glob` in
+# that crate is the one allowed caller. The `disk-globs-through-expand-disk-glob`
+# and `no-is-typescript-syntax` rules in `Cargo.toml` guard the remaining crates
+# at the token level.
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "Analysis crates forbid process spawning except narrowly expected engine-owned Git wrappers; the deny is scoped by crate-root attributes" },
     { path = "glob::glob", reason = "glob 0.3 matches `..` against a segment such as `.*`, and an unescaped root breaks on `[`; use fallow_config::glob_validation::expand_disk_glob" },
