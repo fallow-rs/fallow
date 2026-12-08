@@ -42,7 +42,7 @@ pub struct AuditDeadCodeDeltaState {
 /// Output of an in-memory base dead-code delta pass, matching the artifacts
 /// needed for base key extraction and base health analysis.
 pub struct BaseDeadCodeDeltaOutput {
-    /// Unscoped base dead-code findings (after ID stamping and configured ignores).
+    /// Unscoped base dead-code findings (after configured ignores).
     pub results: AnalysisResults,
     /// Config used by the base pass (same as head config, with `AnalysisSnapshot::Base`).
     pub config: ResolvedConfig,
@@ -68,6 +68,10 @@ impl AuditDeadCodeDeltaState {
     /// Re-run dead-code analysis for the base snapshot in memory using
     /// `base_sources` for the modified files.
     ///
+    /// When `head_results` is `Some`, this function turns off each base rule
+    /// whose scoped HEAD collection is empty. Rules that
+    /// `prune_base_rules_for_head` does not name stay on.
+    ///
     /// Returns `None` when any modified file is absent from discovery, is a
     /// plugin config file, exceeds discovery size/minification filters, is a
     /// symlink (or the project has discovered symlinks), fails to parse
@@ -79,6 +83,7 @@ impl AuditDeadCodeDeltaState {
         base_sources: &FxHashMap<PathBuf, String>,
         added_docs: &[PathBuf],
         need_complexity: bool,
+        head_results: Option<&AnalysisResults>,
     ) -> Option<BaseDeadCodeDeltaOutput> {
         if self.config.production {
             return None;
@@ -136,10 +141,18 @@ impl AuditDeadCodeDeltaState {
         base_config.no_cache = true;
         // Manifest and lockfile detectors only report findings anchored to
         // package.json / pnpm-workspace.yaml, which cannot be in `base_sources`
-        // (and are dropped by `scope_dependency_findings`). Skip them here
-        // and restore `rules` immediately after detection.
+        // (and are dropped by `scope_dependency_findings`). For uncached audits
+        // without overrides or head stale suppressions, also skip rules whose
+        // scoped HEAD collections are empty. Restore `rules` immediately after
+        // detection.
         let saved_rules = base_config.rules.clone();
         disable_manifest_anchored_rules(&mut base_config.rules);
+        if let Some(head) = head_results
+            && base_config.overrides.is_empty()
+            && head.stale_suppressions.is_empty()
+        {
+            prune_base_rules_for_head(&mut base_config.rules, head);
+        }
         let prelude = core_backend::prelude_from_owned_parts(&base_config, self.prelude_parts);
         let mut resolved = match self.delta_resolve {
             Some(delta) => core_backend::resolve_dead_code_delta_imports(
@@ -167,8 +180,8 @@ impl AuditDeadCodeDeltaState {
         let script_used_packages = prelude.script_used_packages();
         prelude.finish();
         base_config.rules = saved_rules;
-        crate::dead_code::stamp_finding_ids(&mut detector.results, &base_config.root);
-        crate::security::stamp_security_finding_ids(&mut detector.results, &base_config.root);
+        // Base audit snapshots compare stable finding keys and never read
+        // stamped finding IDs.
         crate::dead_code::filter_configured_ignored_findings(&mut detector.results, &base_config);
 
         Some(BaseDeadCodeDeltaOutput {
@@ -196,6 +209,204 @@ fn disable_manifest_anchored_rules(rules: &mut fallow_config::RulesConfig) {
     rules.unresolved_catalog_references = Off;
     rules.unused_dependency_overrides = Off;
     rules.misconfigured_dependency_overrides = Off;
+}
+
+const fn off_if_empty(rule: &mut fallow_config::Severity, empty: bool) {
+    if empty {
+        *rule = fallow_config::Severity::Off;
+    }
+}
+
+/// Disable base-side dead-code rules whose corresponding scoped HEAD finding
+/// collection is empty.
+///
+/// Always keeps `unused_files`, `unused_exports`, and `unused_server_actions`
+/// (which reclassifies findings out of `unused_exports`). Callers must ensure
+/// `head.stale_suppressions.is_empty()` and `config.overrides.is_empty()` so
+/// suppression accounting and per-path rule overrides cannot diverge.
+fn prune_base_rules_for_head(rules: &mut fallow_config::RulesConfig, head: &AnalysisResults) {
+    prune_base_core_rules_for_head(rules, head);
+    prune_base_framework_rules_for_head(rules, head);
+}
+
+fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: &AnalysisResults) {
+    // `namespace_escapes` inspects hidden unused types, and `unused_types`
+    // checks `private_type_leaks` to protect types used in live same-file
+    // signatures, so keep each prerequisite whenever its dependent rule runs.
+    let need_unused_types = !head.unused_types.is_empty() || !head.namespace_escapes.is_empty();
+    off_if_empty(&mut rules.unused_types, !need_unused_types);
+    off_if_empty(
+        &mut rules.private_type_leaks,
+        head.private_type_leaks.is_empty() && !need_unused_types,
+    );
+    off_if_empty(
+        &mut rules.deprecated_exports_in_use,
+        head.deprecated_exports_in_use.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_enum_members,
+        head.unused_enum_members.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_class_members,
+        head.unused_class_members.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_namespace_members,
+        head.unused_namespace_members.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_protected_class_members,
+        head.unused_protected_class_members.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.namespace_escapes,
+        head.namespace_escapes.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.test_only_exports,
+        head.test_only_exports.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_store_members,
+        head.unused_store_members.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unresolved_imports,
+        head.unresolved_imports.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unlisted_dependencies,
+        head.unlisted_dependencies.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unlisted_binaries,
+        head.unlisted_binaries.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.duplicate_exports,
+        head.duplicate_exports.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.duplicate_export_aliases,
+        head.duplicate_export_aliases.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.circular_dependencies,
+        head.circular_dependencies.is_empty(),
+    );
+    off_if_empty(&mut rules.re_export_cycle, head.re_export_cycles.is_empty());
+    off_if_empty(&mut rules.package_cycle, head.package_cycles.is_empty());
+    off_if_empty(
+        &mut rules.boundary_violation,
+        head.boundary_violations.is_empty()
+            && head.boundary_coverage_violations.is_empty()
+            && head.boundary_call_violations.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.policy_violation,
+        head.policy_violations.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.stale_suppressions,
+        head.stale_suppressions.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.require_suppression_reason,
+        head.stale_suppressions.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.security_client_server_leak,
+        head.security_findings.is_empty(),
+    );
+    off_if_empty(&mut rules.security_sink, head.security_findings.is_empty());
+}
+
+fn prune_base_framework_rules_for_head(
+    rules: &mut fallow_config::RulesConfig,
+    head: &AnalysisResults,
+) {
+    off_if_empty(
+        &mut rules.unprovided_injects,
+        head.unprovided_injects.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unrendered_components,
+        head.unrendered_components.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_component_props,
+        head.unused_component_props.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.absent_component_props,
+        head.absent_component_props.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.constant_parameters,
+        head.constant_parameters.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_component_emits,
+        head.unused_component_emits.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_component_inputs,
+        head.unused_component_inputs.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_component_outputs,
+        head.unused_component_outputs.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_svelte_events,
+        head.unused_svelte_events.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_effect_layers,
+        head.unused_effect_layers.is_empty(),
+    );
+    // `unproduced_catch_tags` skips handlers already covered by an active
+    // `unused_tagged_errors` finding, so keep `unused_tagged_errors` when
+    // catch-tag findings are present on HEAD.
+    off_if_empty(
+        &mut rules.unused_tagged_errors,
+        head.unused_tagged_errors.is_empty() && head.unproduced_catch_tags.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unproduced_catch_tags,
+        head.unproduced_catch_tags.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_load_data_keys,
+        head.unused_load_data_keys.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.prop_drilling,
+        head.prop_drilling_chains.is_empty(),
+    );
+    off_if_empty(&mut rules.thin_wrapper, head.thin_wrappers.is_empty());
+    off_if_empty(
+        &mut rules.duplicate_prop_shape,
+        head.duplicate_prop_shapes.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.invalid_client_export,
+        head.invalid_client_exports.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.mixed_client_server_barrel,
+        head.mixed_client_server_barrels.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.misplaced_directive,
+        head.misplaced_directives.is_empty(),
+    );
+    off_if_empty(&mut rules.route_collision, head.route_collisions.is_empty());
+    off_if_empty(
+        &mut rules.dynamic_segment_name_conflict,
+        head.dynamic_segment_name_conflicts.is_empty(),
+    );
 }
 
 fn collect_modified_base_files<'a>(
@@ -582,4 +793,116 @@ fn finalize_head_detector_results(
     crate::dead_code::stamp_finding_ids(results, &config.root);
     crate::security::stamp_security_finding_ids(results, &config.root);
     crate::dead_code::filter_configured_ignored_findings(results, config);
+}
+
+#[cfg(test)]
+mod prune_base_rules_tests {
+    use super::*;
+    use fallow_config::{RulesConfig, Severity};
+    use fallow_types::output_dead_code::{
+        NamespaceEscapeFinding, UnproducedCatchTagFinding, UnusedTypeFinding,
+    };
+    use fallow_types::results::{
+        NamespaceEscape, NamespaceEscapeReason, UnproducedCatchTag, UnusedExport,
+    };
+
+    fn all_error_rules() -> RulesConfig {
+        RulesConfig {
+            unused_files: Severity::Error,
+            unused_exports: Severity::Error,
+            unused_server_actions: Severity::Error,
+            unused_types: Severity::Error,
+            private_type_leaks: Severity::Error,
+            namespace_escapes: Severity::Error,
+            unused_tagged_errors: Severity::Error,
+            unproduced_catch_tags: Severity::Error,
+            unused_class_members: Severity::Error,
+            circular_dependencies: Severity::Error,
+            ..RulesConfig::default()
+        }
+    }
+
+    #[test]
+    fn empty_head_prunes_non_global_rules_and_keeps_global_rules() {
+        let mut rules = all_error_rules();
+        let head = AnalysisResults::default();
+        prune_base_rules_for_head(&mut rules, &head);
+
+        assert_eq!(rules.unused_files, Severity::Error);
+        assert_eq!(rules.unused_exports, Severity::Error);
+        assert_eq!(rules.unused_server_actions, Severity::Error);
+        assert_eq!(rules.unused_types, Severity::Off);
+        assert_eq!(rules.private_type_leaks, Severity::Off);
+        assert_eq!(rules.namespace_escapes, Severity::Off);
+        assert_eq!(rules.unused_tagged_errors, Severity::Off);
+        assert_eq!(rules.unproduced_catch_tags, Severity::Off);
+        assert_eq!(rules.unused_class_members, Severity::Off);
+        assert_eq!(rules.circular_dependencies, Severity::Off);
+    }
+
+    #[test]
+    fn namespace_escape_on_head_keeps_unused_types_and_private_type_leaks() {
+        let mut rules = all_error_rules();
+        let mut head = AnalysisResults::default();
+        head.namespace_escapes
+            .push(NamespaceEscapeFinding::with_actions(NamespaceEscape {
+                path: PathBuf::from("src/index.ts"),
+                line: 1,
+                col: 0,
+                local_name: "Ns".to_string(),
+                module: PathBuf::from("src/types.ts"),
+                hidden_exports: 1,
+                reason: NamespaceEscapeReason::WholeObjectUse,
+            }));
+        prune_base_rules_for_head(&mut rules, &head);
+
+        assert_eq!(rules.namespace_escapes, Severity::Error);
+        assert_eq!(rules.unused_types, Severity::Error);
+        assert_eq!(rules.private_type_leaks, Severity::Error);
+        assert_eq!(rules.unused_class_members, Severity::Off);
+    }
+
+    #[test]
+    fn unused_types_on_head_keeps_private_type_leaks() {
+        let mut rules = all_error_rules();
+        let mut head = AnalysisResults::default();
+        head.unused_types
+            .push(UnusedTypeFinding::with_actions(UnusedExport {
+                path: PathBuf::from("src/types.ts"),
+                export_name: "Dead".to_string(),
+                is_type_only: true,
+                line: 1,
+                col: 0,
+                span_start: 0,
+                is_re_export: false,
+                deprecated: false,
+                deprecated_reason: None,
+            }));
+        prune_base_rules_for_head(&mut rules, &head);
+
+        assert_eq!(rules.unused_types, Severity::Error);
+        assert_eq!(rules.private_type_leaks, Severity::Error);
+        assert_eq!(rules.namespace_escapes, Severity::Off);
+    }
+
+    #[test]
+    fn unproduced_catch_tags_on_head_keeps_unused_tagged_errors() {
+        let mut rules = all_error_rules();
+        let mut head = AnalysisResults::default();
+        head.unproduced_catch_tags
+            .push(UnproducedCatchTagFinding::with_actions(
+                UnproducedCatchTag {
+                    path: PathBuf::from("src/handler.ts"),
+                    tag: "MissingError".to_string(),
+                    line: 1,
+                    col: 0,
+                    candidate_classes: Vec::new(),
+                },
+            ));
+        prune_base_rules_for_head(&mut rules, &head);
+
+        assert_eq!(rules.unproduced_catch_tags, Severity::Error);
+        assert_eq!(rules.unused_tagged_errors, Severity::Error);
+        assert_eq!(rules.unused_effect_layers, Severity::Off);
+    }
 }

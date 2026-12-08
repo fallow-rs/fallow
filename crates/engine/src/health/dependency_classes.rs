@@ -193,14 +193,27 @@ pub(super) struct DependencyClasses {
 }
 
 impl DependencyClasses {
-    /// Read the root `package.json` and the `package.json` of each workspace.
-    pub(super) fn load(config: &ResolvedConfig) -> Self {
+    /// Read the root `package.json` and the `package.json` of each workspace,
+    /// reusing pre-discovered `workspaces` when no user `ignorePatterns` could
+    /// have narrowed the session workspace inventory.
+    pub(super) fn load_with_workspaces(
+        config: &ResolvedConfig,
+        workspaces: Option<&[fallow_config::WorkspaceInfo]>,
+    ) -> Self {
         let mut scopes = Vec::new();
         scopes.extend(DependencyScope::read(&config.root, String::new()));
-        let workspaces = fallow_config::discover_workspaces_with_patterns(
-            &config.root,
-            &config.workspace_patterns,
-        );
+        let owned_workspaces;
+        let workspaces =
+            match workspaces.filter(|_| config.ignore_patterns.user_pattern_count() == 0) {
+                Some(ws) => ws,
+                None => {
+                    owned_workspaces = fallow_config::discover_workspaces_with_patterns(
+                        &config.root,
+                        &config.workspace_patterns,
+                    );
+                    &owned_workspaces
+                }
+            };
         for workspace in workspaces {
             let Ok(folder) = workspace.root.strip_prefix(&config.root) else {
                 continue;

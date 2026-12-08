@@ -46,7 +46,10 @@ const TSCONFIG_FILES: &[&str] = &["tsconfig.json", "tsconfig.app.json", "jsconfi
 /// actions of a generated file again, and adds a config action only when the
 /// finding has none.
 pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &ResolvedConfig) {
-    if results.unused_exports.is_empty() && results.unused_types.is_empty() {
+    // Base audit snapshots compare finding keys and do not read fix actions.
+    if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base
+        || (results.unused_exports.is_empty() && results.unused_types.is_empty())
+    {
         return;
     }
     let mut files = FileFacts {
@@ -428,5 +431,65 @@ mod tests {
             "a second run adds no second config action"
         );
         assert!(!actions.iter().any(IssueAction::is_auto_fixable));
+    }
+
+    #[test]
+    fn base_snapshot_skips_unused_export_config_actions() {
+        use fallow_types::output_dead_code::UnusedExportFinding;
+        use fallow_types::results::UnusedExport;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("src/generated.ts");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create src");
+        std::fs::write(&path, "// @generated\nexport const a = 1;\n").expect("write generated");
+
+        let mut config = fallow_config::FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        config.analysis_snapshot = fallow_config::AnalysisSnapshot::Base;
+
+        let mut results = AnalysisResults {
+            unused_exports: vec![UnusedExportFinding::with_actions(UnusedExport {
+                path,
+                export_name: "a".to_string(),
+                is_type_only: false,
+                line: 2,
+                col: 13,
+                span_start: 14,
+                is_re_export: false,
+                deprecated: false,
+                deprecated_reason: None,
+            })],
+            ..AnalysisResults::default()
+        };
+        let initial_len = results.unused_exports[0].actions.len();
+        add_unused_export_config_actions(&mut results, &config);
+        assert_eq!(
+            results.unused_exports[0].actions.len(),
+            initial_len,
+            "base snapshot should not add config actions"
+        );
+        assert!(
+            results.unused_exports[0]
+                .actions
+                .iter()
+                .all(|action| !matches!(action, IssueAction::AddToConfig(_))),
+            "base snapshot should leave add-to-config actions empty"
+        );
+
+        config.analysis_snapshot = fallow_config::AnalysisSnapshot::Current;
+        add_unused_export_config_actions(&mut results, &config);
+        assert!(
+            results.unused_exports[0]
+                .actions
+                .iter()
+                .any(|action| matches!(action, IssueAction::AddToConfig(_))),
+            "current snapshot should still add the generated-file config action"
+        );
     }
 }

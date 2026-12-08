@@ -714,10 +714,14 @@ pub(super) fn finalize_unreferenced_css_classes(
     class_inventory: &CssClassInventory,
     published: &rustc_hash::FxHashSet<String>,
     config: &ResolvedConfig,
+    workspaces: Option<&[fallow_config::WorkspaceInfo]>,
     reference_surface: &CssReferenceSurface,
     summary: &mut fallow_output::CssAnalyticsSummary,
 ) -> Vec<fallow_output::UnreferencedCssClass> {
-    let dependency_classes = DependencyClasses::load(config);
+    if class_inventory.defined_classes.is_empty() {
+        return Vec::new();
+    }
+    let dependency_classes = DependencyClasses::load_with_workspaces(config, workspaces);
     let mut out: Vec<fallow_output::UnreferencedCssClass> = Vec::new();
     for (rel, classes) in &class_inventory.defined_classes {
         push_unreferenced_css_class_candidates(

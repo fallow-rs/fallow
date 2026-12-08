@@ -54,8 +54,11 @@ pub(super) fn run_audit_check_and_dupes<'a>(
         let walked_slot = WalkedFilesSlot::new(Some(walked));
         let dupes_opts =
             build_audit_dupes_options(opts, pass.changed_since, pass.changed_files, dupes_runnable);
-        let dupes_on_parse = CombinedDupesOnParse::with_delta_slot(dupes_opts, pass.delta_dupes);
-        dupes_on_parse.set_files(Some(files));
+        let dupes_on_parse = CombinedDupesOnParse::with_files_and_delta_slot(
+            dupes_opts,
+            Some(files),
+            pass.delta_dupes,
+        );
         let shared_pass = CheckPass {
             handover: RunHandover {
                 walked_files: Some(&walked_slot),

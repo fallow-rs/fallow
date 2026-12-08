@@ -97,6 +97,9 @@ pub(super) struct TokenizedFile {
     /// A `fallow-ignore-file` marker hides the file from clone detection.
     /// The file stays in the token data for the stale-marker check.
     file_suppressed: bool,
+    /// True when full tokens and source text were deferred until shingle
+    /// prefiltering selects this file as a clone candidate.
+    deferred_tokens: bool,
 }
 
 /// The result of tokenizing one file for clone detection.
@@ -160,6 +163,7 @@ struct TokenizeCorpusInput<'a> {
     default_skip_counts: &'a [AtomicUsize],
     cache_root: Option<&'a Path>,
     shared_parse: Option<&'a SharedParseTokens>,
+    has_focus: bool,
     symlinks: &'a SymlinkMemo<'a>,
 }
 
@@ -207,6 +211,7 @@ fn find_duplicates_with_plan(
             default_skip_counts: &default_skip_counts,
             cache_root: None,
             shared_parse: None,
+            has_focus: false,
             symlinks: &symlinks,
         },
         normalization,
@@ -255,7 +260,9 @@ fn tokenize_corpus_for_duplicates_with_plan(
         )
     });
 
-    let shared_parse = input.shared_parse.filter(|shared| shared.serves(config));
+    let shared_parse = input
+        .shared_parse
+        .filter(|shared| shared.serves(config, cache_root.is_some(), input.has_focus));
     let read_started_ns = shared_parse.map_or_else(
         fallow_types::source_fingerprint::now_ns,
         SharedParseTokens::read_started_ns,
@@ -325,6 +332,18 @@ fn detect_and_postprocess(
     detect_and_postprocess_with_plan(root, config, corpus, focus_files, symlinks, normalization)
 }
 
+struct PreparedDetectionInput<'a> {
+    root: &'a Path,
+    config: &'a DuplicatesConfig,
+    file_data: Vec<TokenizedFile>,
+    corpus_totals: crate::duplicates::CorpusTotals,
+    stale_check: stale_markers::StaleMarkerCheck,
+    focus_files: Option<&'a FxHashSet<PathBuf>>,
+    symlinks: &'a SymlinkMemo<'a>,
+    normalization: NormalizationPlan,
+    already_focus_filtered: bool,
+}
+
 fn detect_and_postprocess_with_plan(
     root: &Path,
     config: &DuplicatesConfig,
@@ -342,6 +361,33 @@ fn detect_and_postprocess_with_plan(
     let stale_check =
         stale_markers::StaleMarkerCheck::prepare(&file_data, &small_files, focus_files, config);
     file_data.retain(|file| !file.file_suppressed);
+    detect_and_postprocess_prepared(PreparedDetectionInput {
+        root,
+        config,
+        file_data,
+        corpus_totals,
+        stale_check,
+        focus_files,
+        symlinks,
+        normalization,
+        already_focus_filtered: false,
+    })
+}
+
+fn detect_and_postprocess_prepared(
+    input: PreparedDetectionInput<'_>,
+) -> (DuplicationReport, Vec<crate::duplicates::IgnoredCloneGroup>) {
+    let PreparedDetectionInput {
+        root,
+        config,
+        mut file_data,
+        corpus_totals,
+        stale_check,
+        focus_files,
+        symlinks,
+        normalization,
+        already_focus_filtered,
+    } = input;
     let suppressions_by_file: FxHashMap<PathBuf, Vec<Suppression>> = file_data
         .iter()
         .filter(|file| !file.suppressions.is_empty())
@@ -356,6 +402,14 @@ fn detect_and_postprocess_with_plan(
             .range_marker_problems
             .retain(|finding| focus_files.contains(&finding.path));
     }
+    if config.near {
+        shared_parse::hydrate_deferred_files(
+            &mut file_data,
+            TypeStripping::from_cross_language(config.cross_language),
+            config.ignore_imports,
+            normalization,
+        );
+    }
     let mut near_result = config.near.then(|| {
         near::detect_near_clones(&near::NearDetectionInput {
             files: &file_data,
@@ -368,21 +422,19 @@ fn detect_and_postprocess_with_plan(
 
     if file_data.len() >= config.min_corpus_size_for_shingle_filter {
         if let Some(focus_files) = focus_files {
-            shingle_filter::filter_to_focus_candidates(
-                &mut file_data,
-                focus_files,
-                config.min_tokens,
-            );
+            if !already_focus_filtered || !ranges_by_file.is_empty() {
+                shingle_filter::filter_to_focus_candidates(
+                    &mut file_data,
+                    focus_files,
+                    config.min_tokens,
+                );
+            }
         } else {
             shingle_filter::filter_to_duplicate_candidates(&mut file_data, config.min_tokens);
         }
     }
 
-    let detector_data: Vec<(PathBuf, Vec<normalize::HashedToken>, tokenize::FileTokens)> =
-        file_data
-            .into_iter()
-            .map(|file| (file.path, file.hashed_tokens, file.file_tokens))
-            .collect();
+    let detector_data = shared_parse::into_detector_data(file_data, config, normalization);
 
     let consistency_scope = consistency_scope_for_plan(normalization);
     let detector = CloneDetector::new(config.min_tokens, config.min_lines, config.skip_local)
@@ -565,20 +617,29 @@ pub fn detect_duplicates_sharing_parse_with_delta(
         default_skip_counts: &default_skip_counts,
         cache_root,
         shared_parse,
+        has_focus: focus_files.is_some(),
         symlinks: &symlinks,
     });
-    if let Some(slot) = delta_slot
-        && let Ok(mut guard) = slot.lock()
-    {
-        let mut captured = corpus.clone();
-        for file in &mut captured.files {
-            file.metadata = None;
-        }
-        *guard = Some(AuditDupeDeltaState { corpus: captured });
-    }
-
-    let (report, ignored_clone_groups) =
-        detect_and_postprocess(root, config, corpus, focus_files, &symlinks);
+    let (report, ignored_clone_groups) = if let Some(slot) = delta_slot {
+        let captured = delta::capture_corpus_for_delta(corpus, slot, focus_files, config);
+        let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
+            config.mode,
+            &config.normalization,
+        ));
+        detect_and_postprocess_prepared(PreparedDetectionInput {
+            root,
+            config,
+            file_data: captured.file_data,
+            corpus_totals: captured.corpus_totals,
+            stale_check: captured.stale_check,
+            focus_files,
+            symlinks: &symlinks,
+            normalization,
+            already_focus_filtered: captured.already_focus_filtered,
+        })
+    } else {
+        detect_and_postprocess(root, config, corpus, focus_files, &symlinks)
+    };
 
     let default_ignore_skips =
         build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);
@@ -619,31 +680,33 @@ fn tokenize_duplication_file(
         return None;
     }
 
-    let metadata = std::fs::metadata(&file.path).ok()?;
+    let metadata = if ctx.token_cache.is_some() {
+        Some(std::fs::metadata(&file.path).ok()?)
+    } else {
+        None
+    };
     let cached_entry = ctx
         .token_cache
-        .and_then(|cache| cache.get(&file.path, &metadata, ctx.token_cache_mode));
+        .and_then(|cache| cache.get(&file.path, metadata.as_ref()?, ctx.token_cache_mode));
     let cache_hit = cached_entry.is_some();
-    let cached_entry = cached_entry.or_else(|| ctx.shared_parse?.take(&file.path));
-    let (mut entry, suppressions) = duplication_token_cache_entry(file, ctx, cached_entry)?;
-    let range_problems = std::mem::take(&mut entry.range_problems);
-    if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < ctx.config.min_tokens {
-        let markers = stale_markers::stale_check_markers(&suppressions);
-        return (!markers.is_empty())
-            .then(|| TokenizeOutcome::TooSmall(file.path.clone(), markers));
+    if cached_entry.is_none()
+        && let Some(shared) = ctx.shared_parse.and_then(|s| s.take(&file.path))
+    {
+        return shared_parse::tokenized_file_from_shared(
+            &file.path,
+            shared,
+            metadata,
+            ctx.config.min_tokens,
+        );
     }
-
-    let file_suppressed = suppress::is_file_suppressed(&suppressions, IssueKind::CodeDuplication);
-    Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
-        path: file.path.clone(),
-        hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
-        file_tokens: entry.file_tokens,
-        metadata: Some(metadata),
+    let entry = duplication_token_cache_entry(file, ctx, cached_entry)?;
+    shared_parse::tokenized_file_from_entry(
+        &file.path,
+        entry,
+        metadata,
         cache_hit,
-        suppressions,
-        range_problems,
-        file_suppressed,
-    })))
+        ctx.config.min_tokens,
+    )
 }
 
 fn should_skip_duplicate_file(file: &DiscoveredFile, ctx: &DuplicationTokenizeContext<'_>) -> bool {
@@ -669,18 +732,15 @@ fn duplication_token_cache_entry(
     file: &DiscoveredFile,
     ctx: &DuplicationTokenizeContext<'_>,
     cached_entry: Option<TokenCacheEntry>,
-) -> Option<(TokenCacheEntry, Vec<Suppression>)> {
+) -> Option<TokenCacheEntry> {
     if let Some(entry) = cached_entry {
-        let suppressions = entry.suppressions.clone();
-        return Some((entry, suppressions));
+        return Some(entry);
     }
 
     let raw = std::fs::read_to_string(&file.path).ok()?;
     let source = without_byte_order_mark(&raw);
     let file_tokens = tokenize_duplication_source(file, ctx, source);
-    let entry = token_cache_entry(source, file_tokens, ctx.normalization);
-    let suppressions = entry.suppressions.clone();
-    Some((entry, suppressions))
+    Some(token_cache_entry(source, file_tokens, ctx.normalization))
 }
 
 /// The token cache entry of `source`: the tokens, their hashes, and the

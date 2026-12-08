@@ -27,6 +27,14 @@ pub(super) fn parse_files_with_config(
 }
 
 impl AnalysisSession {
+    /// Drop cached parsed modules so an in-memory base replay can mutate its
+    /// `Arc<[ModuleInfo]>` in place without waiting for background session drop.
+    pub fn clear_parsed_cache(&self) {
+        if let Ok(mut guard) = self.parsed_cache.lock() {
+            *guard = None;
+        }
+    }
+
     /// Run the dead-code analysis, and give the tokens of the duplication
     /// analysis to `tokens` from the same parse.
     ///
