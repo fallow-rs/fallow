@@ -383,6 +383,22 @@ fn collect_globbed_workspace_dir(
     }
 }
 
+/// True when `entry` is a directory, or a symlink whose target is a directory.
+/// Checks `entry.file_type()` first so regular files need no `stat` call.
+pub(super) fn entry_is_dir(entry: &std::fs::DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(ft) if ft.is_dir() => true,
+        Ok(ft) if ft.is_symlink() => entry.path().is_dir(),
+        Ok(_) => false,
+        Err(_) => entry.path().is_dir(),
+    }
+}
+
+/// True when `entry` is a non-skip-listed directory (or symlink to one).
+pub(super) fn entry_is_unskipped_dir(entry: &std::fs::DirEntry) -> bool {
+    !is_skip_listed_dir(&entry.file_name().to_string_lossy()) && entry_is_dir(entry)
+}
+
 /// Descend one level into a glob-matched directory that has no `package.json`
 /// of its own and recover any immediate child that is a real, named package.
 ///
@@ -414,15 +430,12 @@ fn recover_nested_packages(
     };
     let mut recovered = Vec::new();
     for entry in entries.filter_map(Result::ok) {
-        let child = entry.path();
-        if !child.is_dir() {
-            continue;
-        }
         let leaf = entry.file_name();
         let leaf = leaf.to_string_lossy();
-        if leaf == "node_modules" || is_skip_listed_dir(&leaf) {
+        if leaf == "node_modules" || is_skip_listed_dir(&leaf) || !entry_is_dir(&entry) {
             continue;
         }
+        let child = entry.path();
         let Some(cp) = dunce::canonicalize(&child)
             .ok()
             .filter(|cp| cp.starts_with(canonical_root))
@@ -578,6 +591,22 @@ struct WorkspaceDirWalk<'a> {
     visited: FxHashSet<PathBuf>,
 }
 
+/// Classify `entry` for recursive workspace traversal.
+/// Returns `Some(true)` for a symlink pointing to a directory, `Some(false)`
+/// for a real directory, and `None` for non-directories or unreadable entries.
+fn classify_workspace_dir_entry(entry: &std::fs::DirEntry, path: &Path) -> Option<bool> {
+    match entry.file_type() {
+        Ok(kind) if kind.is_dir() => Some(false),
+        Ok(kind) if kind.is_symlink() => path.is_dir().then_some(true),
+        Ok(_) => None,
+        Err(_) => match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => path.is_dir().then_some(true),
+            Ok(meta) if meta.file_type().is_dir() => Some(false),
+            _ => None,
+        },
+    }
+}
+
 /// Recursively walk directories, skipping `node_modules` and `.git`, collecting
 /// directories that match the glob pattern and contain a package manifest.
 ///
@@ -599,16 +628,15 @@ fn walk_workspace_dirs(
     let mut entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
         let name = entry.file_name();
         if name == "node_modules" || name == ".git" {
             continue;
         }
+        let path = entry.path();
+        let Some(is_link) = classify_workspace_dir_entry(&entry, &path) else {
+            continue;
+        };
         collect_matched_workspace_dir(&path, input);
-        let is_link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
         let canonical_child = if is_link {
             match dunce::canonicalize(&path) {
                 Ok(target)

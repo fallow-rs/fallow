@@ -635,11 +635,11 @@ fn collect_shallow_package_workspaces(
         return workspaces;
     };
 
-    for entry in top_entries.filter_map(Result::ok) {
+    for entry in top_entries
+        .filter_map(Result::ok)
+        .filter(parsers::entry_is_unskipped_dir)
+    {
         let path = entry.path();
-        if !path.is_dir() || is_skip_listed_dir(&entry.file_name().to_string_lossy()) {
-            continue;
-        }
 
         collect_shallow_workspace_candidate(&path, canonical_root, &mut workspaces, manifest_cache);
         collect_shallow_child_workspaces(&path, canonical_root, &mut workspaces, manifest_cache);
@@ -657,11 +657,11 @@ fn collect_shallow_child_workspaces(
     let Ok(child_entries) = std::fs::read_dir(parent) else {
         return;
     };
-    for child in child_entries.filter_map(Result::ok) {
+    for child in child_entries
+        .filter_map(Result::ok)
+        .filter(parsers::entry_is_unskipped_dir)
+    {
         let child_path = child.path();
-        if !child_path.is_dir() || is_skip_listed_dir(&child.file_name().to_string_lossy()) {
-            continue;
-        }
 
         collect_shallow_workspace_candidate(
             &child_path,

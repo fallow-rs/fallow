@@ -31,8 +31,8 @@ pub use scan::SweepScope;
 #[cfg(test)]
 pub use scan::full_sweep_marker_path;
 use scan::{
-    SameRepoScopeMatcher, claim_full_sweep, remove_dir_all_parallel, scan_all_reusable_cache_paths,
-    scan_cache_paths_with_hex_suffix,
+    SameRepoScopeMatcher, claim_full_sweep, directory_size_bytes, remove_dir_all_parallel,
+    scan_all_reusable_cache_paths, scan_cache_paths_with_hex_suffix,
 };
 
 #[path = "base_worktree_limits.rs"]
@@ -1443,35 +1443,6 @@ fn remove_cache_entry_for_sweep(
             CacheRemovalOutcome::NothingLeft
         }
     })
-}
-
-/// Recursive byte count of the regular files under `root`.
-///
-/// A deliberate plain `read_dir` walk: an `ignore`-crate walk would honor the
-/// `.gitignore` checked out INSIDE the cache snapshot and skip `node_modules`,
-/// the bulk of the mass being measured. Symlinks are never followed
-/// (`DirEntry::metadata` does not traverse them), so pnpm stores and
-/// cross-volume links cannot inflate or loop the walk; per-entry errors are
-/// tolerated. Returns `None` when `root` itself is absent or unreadable.
-fn directory_size_bytes(root: &Path) -> Option<u64> {
-    let root_entries = std::fs::read_dir(root).ok()?;
-    let mut total: u64 = 0;
-    let mut stack = vec![root_entries];
-    while let Some(entries) = stack.pop() {
-        for entry in entries.flatten() {
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            if metadata.is_dir() {
-                if let Ok(child) = std::fs::read_dir(entry.path()) {
-                    stack.push(child);
-                }
-            } else if metadata_is_regular_file(&metadata) {
-                total = total.saturating_add(metadata.len());
-            }
-        }
-    }
-    Some(total)
 }
 
 fn cache_entry_size_bytes(path: &Path) -> Option<u64> {

@@ -302,7 +302,7 @@ fn read_bytes_in(
         }
         Err(Stop::Unreadable(source)) => return Err(io(source)),
     };
-    read_resolved(path, &resolved, max_bytes)
+    read_resolved_inside(path, canonical_root, &resolved, max_bytes)
 }
 
 /// The `NotFound` error of `joined` when no entry, not even a link, has that
@@ -413,7 +413,7 @@ pub fn read_bytes_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRe
 ///
 /// Returns a [`ReadRefusal`] when a check fails or the read fails.
 pub fn read_bytes_bounded_prechecked(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRefusal> {
-    read_resolved_inner(path, path, max_bytes, false)
+    read_resolved_inner(path, None, path, max_bytes, false)
 }
 
 /// Whether `path` is a regular file with at most `max_bytes` bytes, after a
@@ -424,12 +424,299 @@ pub fn is_bounded_regular_file(path: &Path, max_bytes: u64) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= max_bytes)
 }
 
+/// Open `resolved_path` for reading without following symlinks below
+/// `canonical_root`.
+///
+/// `canonical_root` is the resolved base directory and `resolved_path` is a
+/// resolved file path below it. On Unix, this walks each path component from
+/// `canonical_root` with `openat` (`O_DIRECTORY | O_NOFOLLOW`) and opens the
+/// final entry with `O_NOFOLLOW | O_NONBLOCK`. On Windows, this opens
+/// `resolved_path` and verifies that `GetFinalPathNameByHandleW` still matches
+/// `resolved_path`.
+///
+/// # Errors
+///
+/// Returns [`std::io::ErrorKind::PermissionDenied`] when `resolved_path` is
+/// outside `canonical_root` or its opened target changed,
+/// [`std::io::ErrorKind::InvalidInput`] when `resolved_path` does not name a
+/// normal file path below `canonical_root`, or the underlying OS error.
+pub fn open_file_inside_resolved(
+    canonical_root: &Path,
+    resolved_path: &Path,
+) -> std::io::Result<std::fs::File> {
+    let relative = resolved_path.strip_prefix(canonical_root).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "target path is outside the resolved root directory",
+        )
+    })?;
+    open_relative_inside_resolved(canonical_root, relative, resolved_path)
+}
+
+#[cfg(unix)]
+const fn dir_traversal_flags() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+    {
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // macOS `O_SEARCH` is `O_EXEC (0x4000_0000) | O_DIRECTORY`: allows
+        // traversing execute-only (mode 0111/0711) directories with `openat`.
+        const O_EXEC: u32 = 0x4000_0000;
+        OFlags::from_bits_retain(O_EXEC)
+            .union(OFlags::DIRECTORY)
+            .union(OFlags::CLOEXEC)
+            .union(OFlags::NOFOLLOW)
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "macos"
+    )))]
+    {
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW
+    }
+}
+
+#[cfg(unix)]
+fn open_relative_inside_resolved(
+    canonical_root: &Path,
+    relative: &Path,
+    _resolved_path: &Path,
+) -> std::io::Result<std::fs::File> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+
+    let dir_flags = dir_traversal_flags();
+    let mut components = relative.components().peekable();
+    let mut directory = open(canonical_root, dir_flags, Mode::empty())?;
+
+    while let Some(component) = components.next() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "target path contains an invalid path component",
+            ));
+        };
+        if components.peek().is_some() {
+            directory = openat(&directory, name, dir_flags, Mode::empty())?;
+        } else {
+            let file = openat(
+                &directory,
+                name,
+                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                Mode::empty(),
+            )?;
+            return Ok(file.into());
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "target path must name a file below the resolved root directory",
+    ))
+}
+
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "final-path canonicalization requires Win32 FFI calls"
+)]
+fn compare_windows_final_path(
+    final_path: &[u16],
+    expected: &[u16],
+    ignore_case: bool,
+) -> std::io::Result<bool> {
+    use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+
+    // `GetFinalPathNameByHandleW` always returns a verbatim `\\?\` or `\\?\UNC\`
+    // prefix. Normalize when `expected` is a non-verbatim drive or UNC path.
+    const VERBATIM_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    const VERBATIM_UNC_PREFIX: [u16; 8] = [
+        b'\\' as u16,
+        b'\\' as u16,
+        b'?' as u16,
+        b'\\' as u16,
+        b'U' as u16,
+        b'N' as u16,
+        b'C' as u16,
+        b'\\' as u16,
+    ];
+    const PLAIN_UNC_PREFIX: [u16; 2] = [b'\\' as u16, b'\\' as u16];
+
+    let (final_slice, expected_slice): (&[u16], &[u16]) = if !expected.starts_with(&VERBATIM_PREFIX)
+        && final_path.starts_with(&VERBATIM_UNC_PREFIX)
+    {
+        if expected.starts_with(&PLAIN_UNC_PREFIX) {
+            (
+                &final_path[VERBATIM_UNC_PREFIX.len()..],
+                &expected[PLAIN_UNC_PREFIX.len()..],
+            )
+        } else {
+            (final_path, expected)
+        }
+    } else if !expected.starts_with(&VERBATIM_PREFIX) && final_path.starts_with(&VERBATIM_PREFIX) {
+        (&final_path[VERBATIM_PREFIX.len()..], expected)
+    } else {
+        (final_path, expected)
+    };
+
+    let expected_len = i32::try_from(expected_slice.len())
+        .map_err(|_| std::io::Error::other("expected file path exceeds platform limits"))?;
+    let final_len = i32::try_from(final_slice.len())
+        .map_err(|_| std::io::Error::other("opened file final path exceeds platform limits"))?;
+    // SAFETY: both UTF-16 slices remain alive for the duration of the call,
+    // and their checked lengths describe the initialized contents exactly.
+    let comparison = unsafe {
+        CompareStringOrdinal(
+            final_slice.as_ptr(),
+            final_len,
+            expected_slice.as_ptr(),
+            expected_len,
+            i32::from(ignore_case),
+        )
+    };
+    if comparison == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(comparison == CSTR_EQUAL)
+}
+
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "final-path canonicalization requires Win32 FFI calls"
+)]
+fn open_relative_inside_resolved(
+    _canonical_root: &Path,
+    relative: &Path,
+    resolved_path: &Path,
+) -> std::io::Result<std::fs::File> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+    };
+
+    let mut has_component = false;
+    for component in relative.components() {
+        let std::path::Component::Normal(_) = component else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "target path contains an invalid path component",
+            ));
+        };
+        has_component = true;
+    }
+    if !has_component {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "target path must name a file below the resolved root directory",
+        ));
+    }
+
+    let file = std::fs::File::open(resolved_path)?;
+    let handle = file.as_raw_handle().cast();
+    let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+    // SAFETY: the handle stays valid for both calls. The first call requests
+    // the required UTF-16 buffer length and writes no bytes through a null pointer.
+    let required = unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, flags) };
+    if required == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let capacity = required
+        .checked_add(1)
+        .ok_or_else(|| std::io::Error::other("opened file final path is too long to validate"))?;
+    let mut buffer = vec![
+        0_u16;
+        usize::try_from(capacity).map_err(|_| {
+            std::io::Error::other("opened file final path exceeds platform limits")
+        })?
+    ];
+    // SAFETY: `buffer` is writable for the advertised length and `handle`
+    // remains owned by `file` for the duration of the call.
+    let written =
+        unsafe { GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), capacity, flags) };
+    if written == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if written >= capacity {
+        return Err(std::io::Error::other(
+            "opened file final path changed while it was being validated",
+        ));
+    }
+    buffer
+        .truncate(usize::try_from(written).map_err(|_| {
+            std::io::Error::other("opened file final path exceeds platform limits")
+        })?);
+    let expected: Vec<u16> = resolved_path.as_os_str().encode_wide().collect();
+    // Compare case-sensitively first so case-sensitive NTFS directories cannot
+    // alias distinct objects or sibling roots. If only the case differs, verify
+    // against the canonical on-disk spelling of `resolved_path` case-sensitively.
+    let matches = if compare_windows_final_path(&buffer, &expected, false)? {
+        true
+    } else if compare_windows_final_path(&buffer, &expected, true)? {
+        let canonical_expected: Vec<u16> = std::fs::canonicalize(resolved_path)?
+            .as_os_str()
+            .encode_wide()
+            .collect();
+        compare_windows_final_path(&buffer, &canonical_expected, false)?
+    } else {
+        false
+    };
+    if !matches {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "opened target changed or escaped the resolved root directory",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_relative_inside_resolved(
+    _canonical_root: &Path,
+    relative: &Path,
+    resolved_path: &Path,
+) -> std::io::Result<std::fs::File> {
+    let mut has_component = false;
+    for component in relative.components() {
+        let std::path::Component::Normal(_) = component else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "target path contains an invalid path component",
+            ));
+        };
+        has_component = true;
+    }
+    if !has_component {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "target path must name a file below the resolved root directory",
+        ));
+    }
+    std::fs::File::open(resolved_path)
+}
+
 fn read_resolved(path: &Path, resolved: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRefusal> {
-    read_resolved_inner(path, resolved, max_bytes, true)
+    read_resolved_inner(path, None, resolved, max_bytes, true)
+}
+
+fn read_resolved_inside(
+    path: &Path,
+    canonical_root: &Path,
+    resolved: &Path,
+    max_bytes: u64,
+) -> Result<Vec<u8>, ReadRefusal> {
+    read_resolved_inner(path, Some(canonical_root), resolved, max_bytes, true)
 }
 
 fn read_resolved_inner(
     path: &Path,
+    canonical_root: Option<&Path>,
     resolved: &Path,
     max_bytes: u64,
     check_metadata_before_open: bool,
@@ -457,7 +744,11 @@ fn read_resolved_inner(
             return Err(too_large());
         }
     }
-    let file = open_without_blocking(resolved, !check_metadata_before_open).map_err(io)?;
+    let file = match canonical_root {
+        Some(root) => open_file_inside_resolved(root, resolved),
+        None => open_without_blocking(resolved, !check_metadata_before_open),
+    }
+    .map_err(io)?;
     let meta = file.metadata().map_err(io)?;
     if !meta.is_file() {
         return Err(not_regular());
@@ -930,5 +1221,90 @@ mod tests {
             std::os::unix::fs::symlink(&file, &link).unwrap();
             assert!(read_bytes_bounded_prechecked(&link, 8192).is_err());
         }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn open_file_inside_resolved_rejects_outside_and_root_paths() {
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("project");
+        let sub = root.join("nested");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("config.json");
+        let outside = outer.path().join("secret.json");
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::write(&outside, "secret").unwrap();
+
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let resolved_file = std::fs::canonicalize(&file).unwrap();
+        let resolved_outside = std::fs::canonicalize(&outside).unwrap();
+
+        let mut opened = open_file_inside_resolved(&canonical_root, &resolved_file).unwrap();
+        let mut text = String::new();
+        opened.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "{}");
+
+        let outside_err =
+            open_file_inside_resolved(&canonical_root, &resolved_outside).unwrap_err();
+        assert_eq!(outside_err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let root_err = open_file_inside_resolved(&canonical_root, &canonical_root).unwrap_err();
+        assert_eq!(root_err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn open_file_inside_resolved_rejects_swapped_intermediate_and_final_symlinks() {
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("project");
+        let nested = root.join("nested");
+        let outside_dir = outer.path().join("outside");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let target = nested.join("data.json");
+        let outside_file = outside_dir.join("data.json");
+        std::fs::write(&target, "inside").unwrap();
+        std::fs::write(&outside_file, "outside").unwrap();
+
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let resolved_target = std::fs::canonicalize(&target).unwrap();
+
+        // Final component replaced by a symlink after resolution.
+        std::fs::remove_file(&target).unwrap();
+        std::os::unix::fs::symlink(&outside_file, &target).unwrap();
+        assert!(open_file_inside_resolved(&canonical_root, &resolved_target).is_err());
+
+        // Intermediate directory replaced by a symlink after resolution.
+        std::fs::remove_file(&target).unwrap();
+        std::fs::remove_dir(&nested).unwrap();
+        std::os::unix::fs::symlink(&outside_dir, &nested).unwrap();
+        assert!(open_file_inside_resolved(&canonical_root, &resolved_target).is_err());
+    }
+
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "macos"
+    ))]
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn guarded_read_traverses_search_only_intermediate_directory() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let outer = tempfile::tempdir().unwrap();
+        let root = outer.path().join("project");
+        let hidden = root.join("exec-only");
+        std::fs::create_dir_all(&hidden).unwrap();
+        let file = hidden.join("config.json");
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o111)).unwrap();
+
+        let result = read_to_string_inside(&root, Path::new("exec-only/config.json"), 64);
+
+        // Restore mode before asserting so tempdir cleanup always removes it.
+        let _ = std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o755));
+        assert_eq!(result.unwrap(), "{}");
     }
 }
