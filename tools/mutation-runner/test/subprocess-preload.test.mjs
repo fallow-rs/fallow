@@ -111,6 +111,15 @@ describe("subprocess preload flag", () => {
     assert.equal(child.stdout, "MUTANT", child.stderr);
   });
 
+  test("a child of a Node version without registerHooks skips the preload and runs", () => {
+    // The shim runs first and removes the API, as in Node 20 or Node 22.14.
+    const shim = join(workspace.dir, "no-register-hooks.cjs");
+    writeFileSync(shim, 'require("node:module").registerHooks = undefined;\n');
+    const flag = subprocessPreloadFlag(PRELOAD, { overlay: workspace.overlay }, "");
+    const child = runChild(workspace.dir, `--require="${shim}" ${flag}`, []);
+    assert.equal(child.stdout, "ORIGINAL", child.stderr);
+  });
+
   test("a child whose command starts async loader hooks gets the served copy or original file", () => {
     const flag = subprocessPreloadFlag(PRELOAD, { overlay: workspace.overlay }, "");
     for (const file of ["src.mjs", "src.js", "src.cjs", "requires-src.js"]) {

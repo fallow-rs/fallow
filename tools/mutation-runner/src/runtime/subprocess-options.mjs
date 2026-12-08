@@ -28,6 +28,11 @@ const builtin = (name) => process.getBuiltinModule(name);
  * On Node 22, a `--require` preload also runs in the internal thread of the
  * async loader hooks that `module.register` starts. `registerHooks` throws
  * there, so the start file does nothing in that thread.
+ *
+ * The start file also does nothing in a Node version without
+ * `registerHooks`. The bun-test adapter sets the preload for each Node child
+ * of a test, and that child can run an older Node than the companion. The
+ * preload imports `registerHooks`, so it would end the child with an error.
  */
 export const writeStartFile = (url) => {
   const { createHash } = builtin("node:crypto");
@@ -40,7 +45,7 @@ export const writeStartFile = (url) => {
   const preload = fileURLToPath(base);
   const params = Object.fromEntries(url.searchParams);
   const content = [
-    'if (!require("node:worker_threads").isInternalThread) {',
+    'if (typeof require("node:module").registerHooks === "function" && !require("node:worker_threads").isInternalThread) {',
     `  globalThis[Symbol.for("fallow.mutation.subprocessParams")] = ${JSON.stringify(params)};`,
     `  require(${JSON.stringify(preload)});`,
     "}",

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
 import { CHILD_ENV } from "../runtime/child.mjs";
-import { writeStartFile } from "../runtime/subprocess-options.mjs";
+import { subprocessPreloadFlag, writeStartFile } from "../runtime/subprocess-options.mjs";
 import {
   childProcessAdapter,
   createWorkDir,
@@ -25,6 +25,7 @@ import {
 const RUNNER_NAME = "bun-test";
 const PRELOAD = fileURLToPath(new URL("../runtime/bun-test-preload.mjs", import.meta.url));
 const SUBPROCESS_PRELOAD = new URL("../runtime/bun-subprocess-preload.mjs", import.meta.url);
+const NODE_SUBPROCESS_PRELOAD = new URL("../runtime/node-subprocess-preload.mjs", import.meta.url);
 const STDERR_TAIL_BYTES = 4000;
 const NO_MATCH = /matched 0 tests/u;
 /** The first line of an error in the Bun output, such as `error: load failure`. */
@@ -291,12 +292,28 @@ const bunOptions = (overlayPath, mutantId) => {
   return current.trim().length > 0 ? `${flag} ${current}` : flag;
 };
 
+/**
+ * The NODE_OPTIONS of a `bun test` process: the project value and then the
+ * Node subprocess preload with the active mutant. Bun does not read
+ * NODE_OPTIONS, so only a Node process that a test starts loads the preload
+ * (issue #6031). In a dry run, that process takes the token of its test from
+ * the environment (see `bun-test-preload.mjs`).
+ */
+const nodeOptions = (overlayPath, mutantId) => {
+  const current = process.env.NODE_OPTIONS ?? "";
+  const params = { overlay: overlayPath, active: mutantId };
+  return [current, subprocessPreloadFlag(NODE_SUBPROCESS_PRELOAD.href, params, current)]
+    .filter(Boolean)
+    .join(" ");
+};
+
 const childEnv = (workDir, hits, mutantId) => {
   const env = {
     ...process.env,
     [CHILD_ENV.overlay]: workDir.overlayPath,
     [CHILD_ENV.hits]: hits,
     BUN_OPTIONS: bunOptions(workDir.overlayPath, mutantId),
+    NODE_OPTIONS: nodeOptions(workDir.overlayPath, mutantId),
   };
   if (mutantId !== null) env[CHILD_ENV.active] = mutantId;
   return env;

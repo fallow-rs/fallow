@@ -2164,7 +2164,7 @@ itself, so the next mutant run gets the same process.
 A test can assert only on the output of a child process, for example a CLI
 test. The Vitest and `node:test` adapters count the hits of a Node child for
 the test that started it. The `bun test` adapter counts the hits of a Bun
-child. The scheduler then selects that test for the mutants that the child
+child and of a Node child. The scheduler then selects that test for the mutants that the child
 reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
 
 - The dry run runs only the static test files of the plan: the test files
@@ -2218,16 +2218,26 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
   call without `env` gets that start environment with the token of the
   running test. A `node:child_process` child and a shell get the token from
   `process.env`. A grandchild keeps the variable of its parent.
-- The wrapper also tracks each Bun child that `Bun.spawn` or `Bun.spawnSync`
-  starts. A child that a signal ends makes the record of the test file
+- The wrapper also tracks each Bun or Node child that `Bun.spawn` or
+  `Bun.spawnSync` starts. A child that a signal ends makes the record of the test file
   incomplete, also when the signal comes before its run marker.
 - `bun test` emits no `exit` event, so the `bun test` preload takes the
   files of the file token in an `afterAll` hook. Bun runs that hook after the
   `afterAll` hooks of the test file.
 - A call with its own `env` option that leaves out `BUN_OPTIONS` starts a
   child without the preload, as a Node child without `NODE_OPTIONS` does.
-- A Node child of a `bun test` test gets no subprocess preload, so it loads
-  the original files and gives no hits.
+- The `bun test` adapter also adds the Node subprocess preload to
+  `NODE_OPTIONS` of each test process, after the project value (issue
+  #6031). Bun does not read `NODE_OPTIONS`, so only a Node child loads it.
+  The preload has no test token, because one test process runs many tests.
+  In a dry run, a Node child takes the token of its test from
+  `FALLOW_MUTATION_CHILD_TOKEN`, as a Bun child does.
+- The start file of the Node subprocess preload does nothing in a Node
+  version without `module.registerHooks` (Node 20, or Node 22 before 22.15).
+  A Node child of a `bun test` test can run such a version. That child loads
+  the original files and gives no hits. With an `--import` or loader flag of
+  the project in `NODE_OPTIONS`, the preload is an `--import` flag, so such a
+  child ends with an error.
 
 ### Type tests
 
