@@ -7,7 +7,11 @@ use fallow_output::ReviewId;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::api::{ResponseBodyReader, SendCompactJson, sanitize_network_error, try_api_agent};
+use crate::api::{
+    RETRY_MAX_WAIT_SECONDS, ResponseBodyReader, SendCompactJson, sanitize_network_error,
+    should_retry_status, try_api_agent,
+};
+use crate::api_retry::RetryPolicy;
 use crate::coverage::upload_common::url_encode_path_segment;
 use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
 use crate::exit_codes::NETWORK_FAILURE;
@@ -2031,22 +2035,6 @@ fn gitlab_put_json(
     })
 }
 
-/// Maximum per-attempt sleep, even when the server's `Retry-After` is larger.
-///
-/// A misbehaving server (or a malicious upstream proxy) sending
-/// `Retry-After: 86400` would otherwise stall the runner for a whole day.
-/// 60s is enough headroom for genuine GitHub / GitLab rate-limit recovery
-/// while bounding worst-case workflow latency at `RETRY_MAX_WAIT_SECONDS *
-/// FALLOW_API_RETRIES = 180s` for the default retry count.
-const RETRY_MAX_WAIT_SECONDS: u64 = 60;
-
-/// Return `true` for HTTP statuses worth retrying (rate-limit + transient
-/// 5xx). Persistent server faults (`500`, `501`) and all 4xx other than `429`
-/// surface immediately so a real bug doesn't burn the full retry budget.
-const fn should_retry_status(status: u16) -> bool {
-    status == 429 || matches!(status, 502..=504)
-}
-
 /// Wrap an HTTP request closure with rate-limit + transient-5xx retry.
 ///
 /// Mirrors the bash `gh_api_retry` / `curl_retry` helpers in the action and
@@ -2090,8 +2078,9 @@ where
     P: Fn(u16) -> bool,
     R: FnOnce(&mut http::Response<ureq::Body>) -> Result<T, String>,
 {
-    let max_attempts = retries_from_env();
-    let floor_delay = retry_delay_from_env();
+    let policy = RetryPolicy::from_env();
+    let max_attempts = policy.max_attempts;
+    let floor_delay = policy.first_delay.as_secs();
     let mut attempt: u32 = 0;
     loop {
         attempt += 1;
@@ -2144,21 +2133,6 @@ fn compute_retry_wait(headers: &http::HeaderMap, floor_delay: u64, provider: &st
         );
     }
     floor_delay.clamp(1, RETRY_MAX_WAIT_SECONDS)
-}
-
-fn retries_from_env() -> u32 {
-    std::env::var("FALLOW_API_RETRIES")
-        .ok()
-        .and_then(|value| value.parse::<u32>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(3)
-}
-
-fn retry_delay_from_env() -> u64 {
-    std::env::var("FALLOW_API_RETRY_DELAY")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(2)
 }
 
 fn parse_retry_after(headers: &http::HeaderMap) -> Option<u64> {
