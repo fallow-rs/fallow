@@ -7,7 +7,7 @@ use rmcp::model::{
     PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities,
     ServerConfig, UpdateTaskParams,
 };
-use rmcp::service::{RequestContext, RoleServer};
+use rmcp::service::{NotificationContext, RequestContext, RoleServer};
 use rmcp::{ErrorData as McpError, ServerHandler, tool, tool_router};
 
 use crate::params::{
@@ -83,6 +83,8 @@ pub struct FallowMcp {
     tasks: crate::tasks::TaskStore,
     /// The process that runs each Code Mode snippet: this server binary.
     code_mode_worker: Option<crate::tools::CodeModeWorker>,
+    /// Where a tool call may name its `root`.
+    roots: crate::root_scope::RootGuard,
 }
 
 impl FallowMcp {
@@ -95,6 +97,7 @@ impl FallowMcp {
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: crate::tools::CodeModeWorker::current(),
+            roots: crate::root_scope::RootGuard::from_env(),
         }
     }
 
@@ -109,6 +112,7 @@ impl FallowMcp {
         pace: crate::tasks::TaskPace,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
+        scope: crate::root_scope::RootScope,
     ) -> CallToolResponse {
         let tool = request.name.to_string();
         let options = crate::tasks::task_options(&tool, pace);
@@ -118,11 +122,65 @@ impl FallowMcp {
                 let call = ToolCallContext::new(&server, request, context);
                 let work =
                     with_request_cancellation(cancellation.clone(), server.tool_router.call(call));
+                let work = crate::root_scope::with_call_scope(scope, work);
                 let work = track_call(&server.binary, &tool, work);
                 crate::tasks::drive_task(task, &tool, cancellation, work).await
             })
         });
         CallToolResponse::Task(CreateTaskResult::new(task))
+    }
+}
+
+impl FallowMcp {
+    /// Check the root and the save paths of a call to a tool that takes a
+    /// `root`, before the call runs on either route. The error is the
+    /// response: a refusal, or the roots request of protocol `2026-07-28`.
+    async fn check_project_paths(
+        &self,
+        request: &CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<crate::root_scope::RootScope, Box<CallToolResponse>> {
+        let takes_root = self.tool_router.get(&request.name).is_some_and(|tool| {
+            tool.input_schema
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|properties| properties.contains_key("root"))
+        });
+        if !takes_root {
+            return Ok(crate::root_scope::RootScope::Any);
+        }
+        let refuse = |refusal: crate::root_scope::Refusal| {
+            Box::new(CallToolResponse::Complete(CallToolResult::error(vec![
+                ContentBlock::text(refusal.body()),
+            ])))
+        };
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let scope = match self
+            .roots
+            .lookup(context, request.input_responses.as_ref(), &cwd)
+            .await
+        {
+            crate::root_scope::Lookup::Scope(scope) => scope,
+            crate::root_scope::Lookup::Ask(input) => {
+                return Err(Box::new(CallToolResponse::InputRequired(input)));
+            }
+            crate::root_scope::Lookup::Refuse(refusal) => return Err(refuse(refusal)),
+        };
+        let arguments = request.arguments.clone().unwrap_or_default();
+        let checked_scope = scope.clone();
+        // The save check reads an existing target file from disk.
+        let checked =
+            tokio::task::spawn_blocking(move || checked_scope.check_arguments(&arguments, &cwd))
+                .await
+                .map_err(|error| {
+                    CallToolResponse::Complete(CallToolResult::error(vec![ContentBlock::text(
+                        crate::tools::validation_error_body(format!(
+                            "the root check failed: {error}"
+                        )),
+                    )]))
+                })?;
+        checked.map_err(refuse)?;
+        Ok(scope)
     }
 }
 
@@ -169,12 +227,13 @@ impl FallowMcp {
     ) -> Result<CallToolResult, McpError> {
         let binary = self.binary.clone();
         let params = params.0;
+        let scope = crate::root_scope::call_scope();
         // The blocking thread is outside the task-local request scope, so the
         // token goes to the snippet as an argument.
         let request = request_cancellation();
         let worker = self.code_mode_worker.clone();
         tokio::task::spawn_blocking(move || {
-            execute_code_mode_isolated(worker.as_ref(), binary, params, request.as_ref())
+            execute_code_mode_isolated(worker.as_ref(), binary, params, request.as_ref(), &scope)
         })
         .await
         .map_err(|err| McpError::internal_error(format!("code mode task failed: {err}"), None))
@@ -764,10 +823,14 @@ impl ServerHandler for FallowMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        let scope = match self.check_project_paths(&request, &context).await {
+            Ok(scope) => scope,
+            Err(response) => return Ok(*response),
+        };
         if crate::tasks::request_declares_tasks(&context)
             && let Some(pace) = crate::tasks::task_pace(&request).await
         {
-            return Ok(self.start_task(pace, request, context));
+            return Ok(self.start_task(pace, request, context, scope));
         }
         let cancellation = context.ct.clone();
         let tool = request.name.clone();
@@ -778,9 +841,14 @@ impl ServerHandler for FallowMcp {
         let peer = context.peer.clone();
         let call = ToolCallContext::new(self, request, context);
         let work = with_request_cancellation(cancellation, self.tool_router.call(call));
+        let work = crate::root_scope::with_call_scope(scope, work);
         let result = track_call(&self.binary, &tool, work).await;
         crate::tools::offer_telemetry_consent(&self.binary, peer, route);
         result
+    }
+
+    async fn on_roots_list_changed(&self, _context: NotificationContext<RoleServer>) {
+        self.roots.forget_client_roots().await;
     }
 
     async fn list_resources(

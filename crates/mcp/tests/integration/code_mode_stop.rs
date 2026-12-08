@@ -138,6 +138,7 @@ impl McpServer {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"))
             .current_dir(cwd.path())
             .env("FALLOW_BIN", crate::fallow_binary())
+            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

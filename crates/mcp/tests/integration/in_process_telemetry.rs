@@ -321,7 +321,9 @@ impl McpServer {
         extra_env: &[(&str, &str)],
     ) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
-        command.env("FALLOW_BIN", binary);
+        command
+            .env("FALLOW_BIN", binary)
+            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1");
         for name in [
             "CI",
             "GITHUB_ACTIONS",

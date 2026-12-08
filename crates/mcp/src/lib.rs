@@ -25,6 +25,7 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 mod nearest;
 mod params;
 mod resources;
+mod root_scope;
 mod server;
 mod skills;
 mod tasks;

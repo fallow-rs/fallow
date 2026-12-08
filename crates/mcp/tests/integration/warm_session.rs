@@ -162,7 +162,9 @@ struct McpServer {
 impl McpServer {
     fn start(warm_session: Option<&str>) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
-        command.env("FALLOW_BIN", crate::fallow_binary());
+        command
+            .env("FALLOW_BIN", crate::fallow_binary())
+            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1");
         for name in [
             "FALLOW_COVERAGE",
             "FALLOW_COVERAGE_ROOT",

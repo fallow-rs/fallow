@@ -58,6 +58,7 @@ impl Fixture {
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
+            roots: crate::root_scope::RootGuard::with_allow_any(true),
         };
         Self { dir, server }
     }

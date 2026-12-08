@@ -33,6 +33,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
+
+use crate::root_scope::RootScope;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -212,14 +214,16 @@ impl From<WireOutcome> for BatchOutcome {
 /// grace time passes, or when the client cancels `request`, also while the
 /// snippet is inside a native builtin call. Host calls run in this process,
 /// under the deadline of the snippet and the cancel of `request`. Without a
-/// `worker`, the snippet does not run.
+/// `worker`, the snippet does not run. A host call that names a `root`
+/// outside `scope` fails, and the snippet gets the error.
 pub fn execute_code_mode_isolated(
     worker: Option<&CodeModeWorker>,
     binary: String,
     params: CodeExecuteParams,
     request: Option<&CancellationToken>,
+    scope: &RootScope,
 ) -> Result<String, String> {
-    execute_isolated_in(worker, binary, params, request, Path::new("."))
+    execute_isolated_in(worker, binary, params, request, Path::new("."), scope)
 }
 
 fn execute_isolated_in(
@@ -228,6 +232,7 @@ fn execute_isolated_in(
     params: CodeExecuteParams,
     request: Option<&CancellationToken>,
     cwd: &Path,
+    scope: &RootScope,
 ) -> Result<String, String> {
     let started = Instant::now();
     let limits = SnippetLimits::new(&params);
@@ -256,6 +261,8 @@ fn execute_isolated_in(
         request,
         max_output_bytes: limits.max_output_bytes,
         dispatched: 0,
+        scope,
+        cwd,
     };
     match run_snippet(&mut process, &start, &mut host, deadlines) {
         Ok(done) => {
@@ -399,6 +406,10 @@ struct ServerHost<'a> {
     request: Option<&'a CancellationToken>,
     max_output_bytes: usize,
     dispatched: usize,
+    /// Where a host call may name its `root`. The snippet chooses the root
+    /// of each host call, so the check of the tool call does not cover it.
+    scope: &'a RootScope,
+    cwd: &'a Path,
 }
 
 impl ServerHost<'_> {
@@ -409,6 +420,7 @@ impl ServerHost<'_> {
         max_output_bytes: usize,
     ) -> Result<String, String> {
         let tool = CodeModeTool::from_name(tool)?;
+        self.check_root(tool, &params)?;
         self.spend(1)?;
         dispatch_host_call(
             &self.binary,
@@ -430,7 +442,9 @@ impl ServerHost<'_> {
         let mut outcomes: Vec<Option<WireOutcome>> = Vec::with_capacity(calls.len());
         let mut pending = Vec::with_capacity(calls.len());
         for (index, call) in calls.into_iter().enumerate() {
-            match CodeModeTool::from_name(&call.tool) {
+            match CodeModeTool::from_name(&call.tool)
+                .and_then(|tool| self.check_root(tool, &call.params).map(|()| tool))
+            {
                 Ok(tool) => {
                     pending.push(PendingHostCall {
                         key: index.to_string(),
@@ -460,6 +474,22 @@ impl ServerHost<'_> {
                     })
             })
             .collect()
+    }
+
+    /// Check the root of one host call. A call without a root runs in the
+    /// server directory, so that directory is checked. `explain` reads no
+    /// project.
+    fn check_root(&self, tool: CodeModeTool, params: &serde_json::Value) -> Result<(), String> {
+        if matches!(tool, CodeModeTool::FallowExplain) {
+            return Ok(());
+        }
+        let root = params
+            .get("root")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(".");
+        self.scope
+            .check_root(root, self.cwd)
+            .map_err(|refusal| refusal.host_call_error())
     }
 
     fn spend(&mut self, calls: usize) -> Result<(), String> {
@@ -757,6 +787,7 @@ mod tests {
             params(code, timeout_ms),
             None,
             cwd,
+            &RootScope::Any,
         )
     }
 
@@ -788,6 +819,8 @@ mod tests {
             request: None,
             max_output_bytes: 1_000_000,
             dispatched: MAX_HOST_CALLS,
+            scope: &RootScope::Any,
+            cwd: Path::new("."),
         }
     }
 
@@ -812,6 +845,34 @@ mod tests {
     }
 
     #[test]
+    fn the_server_refuses_a_host_call_root_outside_the_call_scope() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let allowed = dir.path().join("allowed");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&allowed).expect("allowed");
+        std::fs::create_dir_all(&other).expect("other");
+        let scope = RootScope::for_listed(Some(std::slice::from_ref(&allowed)), dir.path());
+        let mut host = host_with_spent_budget();
+        host.dispatched = 0;
+        host.scope = &scope;
+        let params = serde_json::json!({ "root": other.to_string_lossy() });
+        let error = host
+            .call("project_info", params.clone(), 1_000)
+            .expect_err("a root outside the scope must not run");
+        assert!(error.contains("outside the directories"), "{error}");
+        assert_eq!(host.dispatched, 0, "a refused root must spend no slot");
+        let outcomes = host.batch(
+            vec![WireCall {
+                tool: "project_info".to_string(),
+                params,
+            }],
+            1_000,
+        );
+        let error = outcomes[0].result.as_ref().expect_err("refused in a batch");
+        assert!(error.contains("outside the directories"), "{error}");
+    }
+
+    #[test]
     fn the_server_refuses_an_unknown_tool_from_the_snippet_process() {
         let mut host = host_with_spent_budget();
         host.dispatched = 0;
@@ -831,6 +892,7 @@ mod tests {
             params("return 1;", 1_000),
             None,
             cwd.path(),
+            &RootScope::Any,
         )
         .expect_err("no snippet process means no run");
         assert!(error_of(&output).contains("could not start the snippet process"));
@@ -1109,6 +1171,7 @@ mod tests {
             params("return 1;", 30_000),
             Some(&request),
             cwd.path(),
+            &RootScope::Any,
         )
         .expect_err("the cancel must stop the snippet");
         canceller.join().expect("canceller");
@@ -1169,6 +1232,7 @@ mod tests {
                 params("return 1;", 30_000),
                 Some(&request),
                 dir.path(),
+                &RootScope::Any,
             )
             .expect_err("the cancel must stop the snippet");
             let pid = canceller

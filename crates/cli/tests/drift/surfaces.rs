@@ -381,6 +381,7 @@ impl McpServer {
         scrub_environment(&mut command);
         let mut child = command
             .env("FALLOW_BIN", cli)
+            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

@@ -153,6 +153,7 @@ impl Mcp {
     pub fn start(cwd: &Path, env: Env<'_>) -> Self {
         let mut child = command(Path::new(env!("CARGO_BIN_EXE_fallow-mcp")), env)
             .env("FALLOW_BIN", crate::fallow_binary())
+            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1")
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

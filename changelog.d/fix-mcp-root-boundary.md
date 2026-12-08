@@ -1,0 +1,6 @@
+### Changed
+
+- **The MCP server now restricts `root` to client-declared directories and protects non-Fallow files from baseline overwrites.** Before, the server passed any `root` value to the CLI as `--root`, and `save_baseline` could replace a source file or manifest. Now the server checks `root` on every tool with a `root` parameter, and it checks omitted `root` values as the server working directory. It accepts `root` only inside a `file://` root from `roots/list`, or inside its working directory when the client declares no roots. On protocol `2026-07-28`, the server requests roots through `input_required` with key `fallow_client_roots`, and it caches roots until `notifications/roots/list_changed` or for 30 seconds.
+
+  Any tool call or `code_execute` host call outside that scope returns `FALLOW_MCP_ROOT_OUTSIDE_SCOPE`, and a failed roots read returns `FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE`. Set `FALLOW_MCP_ALLOW_ANY_ROOT=1` (or `true`) in the server `env` to disable the root check. Calls to `save_baseline`, `save_regression_baseline`, and `save_snapshot` return `FALLOW_MCP_SAVE_TARGET_NOT_FALLOW` for an existing non-Fallow, empty, binary, or unreadable file, even with `FALLOW_MCP_ALLOW_ANY_ROOT=1`.
+  (Closes [#5967](https://github.com/fallow-rs/fallow/issues/5967))

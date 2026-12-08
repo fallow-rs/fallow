@@ -29,6 +29,7 @@ impl Client {
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
+            roots: crate::root_scope::RootGuard::with_allow_any(true),
         };
         let (client, server_io) = tokio::io::duplex(64 * 1024);
         let (server_read, server_write) = tokio::io::split(server_io);

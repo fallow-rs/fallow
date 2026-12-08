@@ -21,6 +21,40 @@ subprocess safety.
 Do not hand-copy the complete tool list into durable prose. Read
 `MCP_TOOLS` or generated user documentation for the current inventory.
 
+## Root scope
+
+`crates/mcp/src/root_scope.rs` checks each call to a tool whose input schema
+has a `root` property, in `call_tool` before the router dispatches it, on the
+task route too. A tool without `root`, such as `explain`, needs no roots.
+
+- The effective root must resolve inside a `file://` root of the client
+  (`roots/list`). A missing, `null` or empty `root` is the server working
+  directory, as for the CLI. A client without the roots capability, or with
+  an empty list, gets the server working directory as its only root.
+- When the client declares roots but the request fails, times out or gives a
+  result that does not parse, the call is refused with
+  `FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE`.
+- Before protocol `2026-07-28`, the server sends `roots/list`. From
+  `2026-07-28`, it returns `InputRequiredResult` with the
+  `fallow_client_roots` request and reads the answer from `inputResponses`
+  on the retry.
+- The answer is cached until `notifications/roots/list_changed` when the
+  client declares `roots.listChanged`, and for 30 seconds otherwise.
+- `code_execute` reads the scope of its call from a task-local value. The
+  server host of the snippet process checks the root of each host call,
+  with the same missing-root rule.
+- An existing regular file at `save_baseline`, `save_regression_baseline` or
+  `save_snapshot`, also behind a symlink, must be a file that fallow saves:
+  `fallow_api::is_saved_baseline`, a `VitalSignsSnapshot`, or a regression
+  baseline. An empty or unreadable file is refused.
+- `FALLOW_MCP_ALLOW_ANY_ROOT=1` turns the root check off. The save-target
+  check stays on.
+
+The check confines the root. The CLI write guard
+(`crates/cli/src/write_scope.rs`) then confines each write to that root, its
+Git work tree, the CI workspace and the temp directories. A save path in one
+of those shared directories can therefore lie outside the client roots.
+
 ## Resources
 
 Resources provide read-only, cacheable references compiled into the server.
