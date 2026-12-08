@@ -63,18 +63,17 @@ pub fn run_decision_surface(
         &head.config,
     )?;
     let manifest_pairs = manifest_pairs(&resolved.root, &manifests, &base);
-    let workspace_names = crate::dependency_deltas::workspace_name_set(&head.workspaces);
-    let workspace_manifests =
-        crate::dependency_deltas::workspace_manifest_map(&head.workspaces, &resolved.root);
+    let workspaces =
+        crate::dependency_deltas::WorkspaceLookup::new(&head.workspaces, &resolved.root);
     let dependency_anchors =
         crate::dependency_deltas::dependency_anchors_from_manifests_with_workspaces(
             &manifest_pairs,
             head.package_importers.as_ref(),
-            Some(&workspace_names),
+            Some(&workspaces),
         );
     let workspace_packages = crate::dependency_deltas::workspace_package_deltas_from_manifests(
         &manifest_pairs,
-        Some(&workspace_manifests),
+        Some(&workspaces),
     );
     let deltas = build_decision_deltas(&head, &base, &dependency_anchors, workspace_packages);
     let surface = build_surface(options, &head, &deltas, &dependency_anchors, &old_paths);

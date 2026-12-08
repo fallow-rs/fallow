@@ -66,10 +66,6 @@ pub struct AuditResult {
     /// computed from the head sets vs the base snapshot; weakening + routing are
     /// computed from git over the changed files. `None` off the brief path.
     pub review_deltas: Option<crate::audit_brief::ReviewDeltas>,
-    /// Advisory workspace governance changes (new workspace packages and new
-    /// workspace-to-workspace dependency edges). Computed on both `audit` and
-    /// `audit --brief` whenever a `package.json` changed; never affects gates.
-    pub workspace_changes: fallow_output::WorkspaceChangesReport,
     pub weakening_signals: Vec<weakening::WeakeningSignal>,
     /// Diff-risk findings of the audit rules (`weakened-tests`,
     /// `added-suppression`, `test-only-branch`, `diverged-clone-sibling`,
@@ -702,7 +698,6 @@ struct AuditResultParts {
     health: Option<HealthResult>,
     elapsed: Duration,
     review_deltas: Option<crate::audit_brief::ReviewDeltas>,
-    workspace_changes: fallow_output::WorkspaceChangesReport,
     weakening_signals: Vec<weakening::WeakeningSignal>,
     diff_risk: fallow_output::DiffRiskReport,
     routing: Option<routing::RoutingFacts>,
@@ -1281,20 +1276,6 @@ fn finish_audit_result(
         diff_risk: &outcome.diff_risk,
     });
 
-    let workspace_changes = if let Some(ref deltas) = brief.review_deltas {
-        fallow_output::WorkspaceChangesReport {
-            workspace_package_added: deltas.workspace_package_added.clone(),
-            workspace_dependency_added: deltas.workspace_dependency_added.clone(),
-        }
-    } else {
-        manifest_deltas::compute_audit_workspace_changes(
-            opts.root,
-            &input.base_ref,
-            &changed_files,
-            check.as_ref(),
-        )
-    };
-
     build_audit_result(AuditResultParts {
         verdict: outcome.verdict,
         failed_on_warnings: outcome
@@ -1320,7 +1301,6 @@ fn finish_audit_result(
         health,
         elapsed: input.start.elapsed(),
         review_deltas: brief.review_deltas,
-        workspace_changes,
         weakening_signals: brief.weakening_signals,
         diff_risk: outcome.diff_risk,
         routing: brief.routing,
@@ -2069,7 +2049,6 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         health: parts.health,
         elapsed: parts.elapsed,
         review_deltas: parts.review_deltas,
-        workspace_changes: parts.workspace_changes,
         weakening_signals: parts.weakening_signals,
         diff_risk: parts.diff_risk,
         routing: parts.routing,

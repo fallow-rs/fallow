@@ -245,11 +245,6 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// complexity finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared_complexity: Option<crate::ClearedComplexityReport>,
-    /// Advisory workspace changes (newly added workspace packages and newly
-    /// introduced workspace-to-workspace dependency edges). Advisory only;
-    /// never changes the verdict or exit code. Absent when none were added.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace_changes: Option<crate::WorkspaceChangesReport>,
     /// The run notices of the audit, such as a flag without effect or an
     /// environment variable whose value the run ignores. The sub-analysis
     /// sections carry the other workspace diagnostics. Absent when the run
@@ -696,7 +691,6 @@ mod tests {
                 complexity: None::<serde_json::Value>,
                 diff_risk: None,
                 cleared_complexity: None,
-                workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
             },

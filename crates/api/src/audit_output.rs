@@ -139,8 +139,6 @@ pub struct AuditJsonOutputInput<DeadCode, Duplication, Complexity> {
     pub diff_risk: fallow_output::DiffRiskReport,
     /// Facts about the cleared complexity findings; `None` omits the member.
     pub cleared_complexity: Option<fallow_output::ClearedComplexityReport>,
-    /// Advisory workspace changes; `None` or empty omits the member.
-    pub workspace_changes: Option<fallow_output::WorkspaceChangesReport>,
     /// The run notices of the audit; an empty list omits the root member.
     /// See [`audit_run_notices`].
     pub workspace_diagnostics: Vec<fallow_types::workspace::WorkspaceDiagnostic>,
@@ -337,7 +335,6 @@ where
         complexity,
         diff_risk: (!input.diff_risk.is_empty()).then_some(input.diff_risk),
         cleared_complexity: input.cleared_complexity,
-        workspace_changes: input.workspace_changes.filter(|report| !report.is_empty()),
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: input.next_steps,
     };
@@ -685,7 +682,6 @@ mod tests {
                 complexity: None::<serde_json::Value>,
                 diff_risk: fallow_output::DiffRiskReport::default(),
                 cleared_complexity: None,
-                workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
             },
@@ -710,7 +706,6 @@ mod tests {
                 complexity: Some(serde_json::json!({"findings": []})),
                 diff_risk: fallow_output::DiffRiskReport::default(),
                 cleared_complexity: None,
-                workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
             },

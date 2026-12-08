@@ -274,17 +274,6 @@
           ],
           "description": "Facts about each complexity finding that the change cleared: the\ncognitive total of the function with its single-use helpers read\ninline, on base and on head, and the data coupling of each new helper.\nFacts only: no entry is a finding, and none changes the verdict or the\nexit code. Absent when no base comparison ran or the change cleared no\ncomplexity finding."
         },
-        "workspace_changes": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/WorkspaceChangesReport"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Advisory workspace changes (newly added workspace packages and newly\nintroduced workspace-to-workspace dependency edges). Advisory only;\nnever changes the verdict or exit code. Absent when none were added."
-        },
         "workspace_diagnostics": {
           "type": "array",
           "items": {
@@ -42124,26 +42113,6 @@
         }
       ],
       "description": "Where the path of a loaded baseline came from.\n\nSerialized as snake_case in `baseline_staleness.source`. The value set is\nopen: a later release can add a source."
-    },
-    "WorkspaceChangesReport": {
-      "type": "object",
-      "properties": {
-        "workspace_package_added": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Newly added workspace packages whose `package.json` did not exist at\nbase, as `<manifest>::<name>` keys. Omitted when empty."
-        },
-        "workspace_dependency_added": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Internal workspace dependencies a changed `package.json` declares that\nthe base manifest did not (`workspace:` protocol or a discovered\nworkspace package name), as `<manifest>::<name>` keys. Omitted when empty."
-        }
-      },
-      "description": "Advisory workspace governance changes detected between base and head:\nnewly added workspace packages and newly introduced workspace-to-workspace\ndependency edges. Advisory only; never changes the verdict or exit code."
     }
   }
 }

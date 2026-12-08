@@ -161,15 +161,15 @@ pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
     };
     let files = read_files(input, &mut base);
 
-    let mut workspace_names: Option<FxHashSet<String>> = None;
+    let mut workspaces: Option<crate::dependency_deltas::WorkspaceLookup> = None;
     let mut raw = Vec::new();
     for file in &files {
         let rules = input.rules.for_path(&file.abs);
         if rules.added_dependency != Severity::Off
             && crate::dependency_deltas::is_manifest_path(&file.rel)
-            && workspace_names.is_none()
+            && workspaces.is_none()
         {
-            let workspaces = match input.rules {
+            let discovered = match input.rules {
                 DiffRiskRules::Config(config) => {
                     fallow_engine::discover::discover_workspace_packages_with_patterns(
                         input.root,
@@ -180,9 +180,12 @@ pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
                     fallow_engine::discover::discover_workspace_packages(input.root)
                 }
             };
-            workspace_names = Some(crate::dependency_deltas::workspace_name_set(&workspaces));
+            workspaces = Some(crate::dependency_deltas::WorkspaceLookup::new(
+                &discovered,
+                input.root,
+            ));
         }
-        detect_file(input.root, file, &rules, workspace_names.as_ref(), &mut raw);
+        detect_file(input.root, file, &rules, workspaces.as_ref(), &mut raw);
     }
     detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
@@ -441,7 +444,7 @@ fn detect_file(
     root: &Path,
     file: &FileTexts,
     rules: &RulesConfig,
-    workspace_names: Option<&FxHashSet<String>>,
+    workspaces: Option<&crate::dependency_deltas::WorkspaceLookup>,
     raw: &mut Vec<RawFinding>,
 ) {
     let base = file.base.as_deref().unwrap_or("");
@@ -534,7 +537,7 @@ fn detect_file(
     }
 
     if rules.added_dependency != Severity::Off && crate::dependency_deltas::is_manifest_path(rel) {
-        detect_added_dependencies(rel, base, head, workspace_names, raw);
+        detect_added_dependencies(rel, base, head, workspaces, raw);
     }
 }
 
@@ -542,13 +545,13 @@ fn detect_added_dependencies(
     rel: &str,
     base: &str,
     head: &str,
-    workspace_names: Option<&FxHashSet<String>>,
+    workspaces: Option<&crate::dependency_deltas::WorkspaceLookup>,
     raw: &mut Vec<RawFinding>,
 ) {
     let deltas = crate::dependency_deltas::manifest_dependency_deltas_with_workspaces(
         base,
         head,
-        workspace_names,
+        workspaces.and_then(|lookup| lookup.names_for(rel)),
     );
     for added in deltas.added {
         let evidence = format!("{}@{} ({})", added.name, added.to, added.section);

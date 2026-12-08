@@ -213,7 +213,6 @@ pub fn serialize_audit_programmatic_json(
             complexity,
             diff_risk: output.diff_risk,
             cleared_complexity: output.cleared_complexity,
-            workspace_changes: None,
             workspace_diagnostics: crate::audit_run_notices(
                 [
                     output

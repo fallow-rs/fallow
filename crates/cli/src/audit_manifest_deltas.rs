@@ -1,11 +1,11 @@
-//! Manifest deltas of an audit: dependency anchors, newly added workspace
-//! packages, and the advisory workspace changes of `fallow audit`.
+//! Manifest deltas of `fallow audit --brief`: dependency anchors, newly
+//! added workspace packages, and their human lines.
 
 use std::path::{Path, PathBuf};
 
 use crate::check::CheckResult;
 use fallow_api::audit_run::{BaseFileReader, BaseRead};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::base_worktree::git_toplevel;
 
@@ -27,8 +27,8 @@ pub(super) fn compute_manifest_deltas(
     Vec<String>,
 ) {
     use fallow_api::dependency_deltas::{
-        ManifestPair, dependency_anchors_from_manifests_with_workspaces, is_manifest_path,
-        workspace_manifest_map, workspace_name_set, workspace_package_deltas_from_manifests,
+        ManifestPair, WorkspaceLookup, dependency_anchors_from_manifests_with_workspaces,
+        is_manifest_path, workspace_package_deltas_from_manifests,
     };
 
     let Some(git_root) = git_toplevel(root) else {
@@ -70,8 +70,10 @@ pub(super) fn compute_manifest_deltas(
         // A manifest that moved with its package (`git mv packages/a
         // packages/b`) is not new: read it at its pre-rename path so its
         // dependency list is diffed, not reported wholesale as added.
+        // Git also pairs a new manifest with any file of similar text, such
+        // as a template JSON. Only a manifest source keeps the package old.
         if base.is_none()
-            && let Some(old) = rename_old_path(&manifest)
+            && let Some(old) = rename_old_path(&manifest).filter(|old| is_manifest_path(old))
         {
             base = match reader.read(base_ref, &root_prefix.join(old)) {
                 BaseRead::Content(base) => Some(base),
@@ -86,70 +88,14 @@ pub(super) fn compute_manifest_deltas(
         });
     }
     let package_importers = check.and_then(|c| c.package_importers.as_ref());
-    let workspace_names = check.map(|c| workspace_name_set(&c.workspaces));
-    let workspace_manifests = check.map(|c| workspace_manifest_map(&c.workspaces, root));
+    let workspaces = check.map(|c| WorkspaceLookup::new(&c.workspaces, root));
     let anchors = dependency_anchors_from_manifests_with_workspaces(
         &pairs,
         package_importers,
-        workspace_names.as_ref(),
+        workspaces.as_ref(),
     );
-    let workspace_packages =
-        workspace_package_deltas_from_manifests(&pairs, workspace_manifests.as_ref());
+    let workspace_packages = workspace_package_deltas_from_manifests(&pairs, workspaces.as_ref());
     (anchors, workspace_packages)
-}
-
-/// Compute advisory workspace changes on the non-brief `fallow audit` path.
-/// Returns immediately with zero git calls when no `package.json` changed.
-pub(super) fn compute_audit_workspace_changes(
-    root: &Path,
-    base_ref: &str,
-    changed_files: &FxHashSet<PathBuf>,
-    check: Option<&CheckResult>,
-) -> fallow_output::WorkspaceChangesReport {
-    let has_manifest = changed_files.iter().any(|abs| {
-        abs.strip_prefix(root).is_ok_and(|rel| {
-            fallow_api::dependency_deltas::is_manifest_path(
-                &rel.to_string_lossy().replace('\\', "/"),
-            )
-        })
-    });
-    if !has_manifest {
-        return fallow_output::WorkspaceChangesReport::default();
-    }
-    let renames: FxHashMap<String, String> =
-        fallow_engine::changed_files::try_get_renamed_files(root, base_ref)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|rename| {
-                let to = rename
-                    .to
-                    .strip_prefix(root)
-                    .ok()?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let from = rename
-                    .from
-                    .strip_prefix(root)
-                    .ok()?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                Some((to, from))
-            })
-            .collect();
-    let (anchors, workspace_packages) =
-        compute_manifest_deltas(root, base_ref, changed_files, check, &|rel| {
-            renames.get(rel).cloned()
-        });
-    let mut deltas = crate::audit_brief::ReviewDeltas::default();
-    fallow_api::dependency_deltas::fill_dependency_delta_keys(&mut deltas, &anchors);
-    fallow_api::dependency_deltas::fill_workspace_package_delta_keys(
-        &mut deltas,
-        workspace_packages,
-    );
-    fallow_output::WorkspaceChangesReport {
-        workspace_package_added: deltas.workspace_package_added,
-        workspace_dependency_added: deltas.workspace_dependency_added,
-    }
 }
 
 /// The human lines of the advisory workspace changes: new workspace packages

@@ -95,32 +95,42 @@ pub fn is_workspace_dependency(
         || workspace_names.is_some_and(|names| names.contains(name))
 }
 
-/// Build the set of discovered workspace package names for internal dependency
+/// The discovered workspaces of a project, keyed for manifest delta
 /// classification.
-#[must_use]
-pub fn workspace_name_set(workspaces: &[WorkspaceInfo]) -> FxHashSet<String> {
-    workspaces
-        .iter()
-        .filter(|ws| !ws.name.is_empty())
-        .map(|ws| ws.name.clone())
-        .collect()
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceLookup {
+    names: FxHashSet<String>,
+    manifests: FxHashMap<String, String>,
 }
 
-/// Map each discovered workspace's root-relative `package.json` path to its
-/// package name, excluding the repository root manifest.
-#[must_use]
-pub fn workspace_manifest_map(
-    workspaces: &[WorkspaceInfo],
-    root: &Path,
-) -> FxHashMap<String, String> {
-    let mut map = FxHashMap::default();
-    for ws in workspaces {
-        let rel = relative_key_path(&ws.root.join("package.json"), root);
-        if rel != "package.json" && !ws.name.is_empty() {
-            map.insert(rel, ws.name.clone());
+impl WorkspaceLookup {
+    /// Index `workspaces` by package name and by root-relative manifest path.
+    /// The repository root manifest is not a workspace package.
+    #[must_use]
+    pub fn new(workspaces: &[WorkspaceInfo], root: &Path) -> Self {
+        let mut lookup = Self::default();
+        for ws in workspaces.iter().filter(|ws| !ws.name.is_empty()) {
+            lookup.names.insert(ws.name.clone());
+            let rel = relative_key_path(&ws.root.join("package.json"), root);
+            if rel != "package.json" {
+                lookup.manifests.insert(rel, ws.name.clone());
+            }
         }
+        lookup
     }
-    map
+
+    /// The workspace names that classify the entries of `manifest`. Only the
+    /// root manifest and workspace manifests get them: a package outside the
+    /// workspace list that depends on a workspace name is not an internal
+    /// edge.
+    #[must_use]
+    pub fn names_for(&self, manifest: &str) -> Option<&FxHashSet<String>> {
+        (manifest == "package.json" || self.manifests.contains_key(manifest)).then_some(&self.names)
+    }
+
+    fn package_name(&self, manifest: &str) -> Option<&String> {
+        self.manifests.get(manifest)
+    }
 }
 
 /// Diff the dependency sections of a manifest between `base` and `head` text.
@@ -168,6 +178,12 @@ pub fn manifest_dependency_deltas_with_workspaces(
                 deltas.workspace_added.push(change(None));
             }
             None => deltas.added.push(change(None)),
+            Some((_, from))
+                if is_workspace_dependency(name, to, workspace_names)
+                    && !is_workspace_dependency(name, from, workspace_names) =>
+            {
+                deltas.workspace_added.push(change(Some(from.clone())));
+            }
             Some((_, from)) if is_major_bump(from, to) => {
                 deltas.major_bumped.push(change(Some(from.clone())));
             }
@@ -221,14 +237,14 @@ pub fn dependency_anchors_from_manifests(
 pub fn dependency_anchors_from_manifests_with_workspaces(
     manifests: &[ManifestPair],
     package_importers: Option<&FxHashMap<String, PackageImporters>>,
-    workspace_names: Option<&FxHashSet<String>>,
+    workspaces: Option<&WorkspaceLookup>,
 ) -> Vec<DependencyAnchor> {
     let mut anchors = Vec::new();
     for pair in manifests {
         let deltas = manifest_dependency_deltas_with_workspaces(
             pair.base.as_deref().unwrap_or(""),
             &pair.head,
-            workspace_names,
+            workspaces.and_then(|lookup| lookup.names_for(&pair.manifest)),
         );
         if !deltas.added.is_empty() {
             anchors.push(to_anchor(
@@ -263,20 +279,16 @@ pub fn dependency_anchors_from_manifests_with_workspaces(
 /// `base` and are not reported as new. Without a discovered workspace list
 /// no manifest is reported: a new `package.json` can also be a test fixture.
 #[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashMap for workspace manifest lookups"
-)]
 pub fn workspace_package_deltas_from_manifests(
     manifests: &[ManifestPair],
-    workspace_manifests: Option<&FxHashMap<String, String>>,
+    workspaces: Option<&WorkspaceLookup>,
 ) -> Vec<String> {
     let mut keys = Vec::new();
     for pair in manifests {
         if pair.base.is_some() || pair.manifest == "package.json" {
             continue;
         }
-        if let Some(name) = workspace_manifests.and_then(|known| known.get(&pair.manifest)) {
+        if let Some(name) = workspaces.and_then(|lookup| lookup.package_name(&pair.manifest)) {
             keys.push(format!("{}::{name}", pair.manifest));
         }
     }
@@ -678,6 +690,63 @@ mod tests {
         );
     }
 
+    fn lookup_with_manifests(manifests: FxHashMap<String, String>) -> WorkspaceLookup {
+        WorkspaceLookup {
+            names: manifests.values().cloned().collect(),
+            manifests,
+        }
+    }
+
+    #[test]
+    fn a_workspace_name_outside_the_workspace_list_is_not_an_internal_edge() {
+        let mut known = FxHashMap::default();
+        known.insert(
+            "packages/shared/package.json".to_string(),
+            "shared".to_string(),
+        );
+        let lookup = lookup_with_manifests(known);
+        let pairs = vec![ManifestPair {
+            manifest: "examples/sample/package.json".to_string(),
+            base: Some(r#"{ "dependencies": {} }"#.to_string()),
+            head: r#"{ "dependencies": { "shared": "^1.0.0" } }"#.to_string(),
+        }];
+        let anchors =
+            dependency_anchors_from_manifests_with_workspaces(&pairs, None, Some(&lookup));
+        assert_eq!(anchors.len(), 1);
+        assert_eq!(anchors[0].kind, DependencyChangeKind::Added);
+
+        let in_workspace = vec![ManifestPair {
+            manifest: "packages/shared/package.json".to_string(),
+            ..pairs[0].clone()
+        }];
+        let mut other = FxHashMap::default();
+        other.insert(
+            "packages/shared/package.json".to_string(),
+            "shared".to_string(),
+        );
+        other.insert("packages/app/package.json".to_string(), "app".to_string());
+        let anchors = dependency_anchors_from_manifests_with_workspaces(
+            &in_workspace,
+            None,
+            Some(&lookup_with_manifests(other)),
+        );
+        assert_eq!(anchors[0].kind, DependencyChangeKind::WorkspaceAdded);
+    }
+
+    #[test]
+    fn switching_an_entry_to_the_workspace_protocol_adds_a_workspace_edge() {
+        let base = r#"{ "dependencies": { "client": "npm:external-client@^1.0.0" } }"#;
+        let head = r#"{ "dependencies": { "client": "workspace:shared@*" } }"#;
+        let deltas = manifest_dependency_deltas(base, head);
+        assert!(deltas.added.is_empty());
+        assert_eq!(deltas.workspace_added.len(), 1);
+        assert_eq!(deltas.workspace_added[0].name, "client");
+        assert_eq!(
+            deltas.workspace_added[0].from.as_deref(),
+            Some("npm:external-client@^1.0.0")
+        );
+    }
+
     #[test]
     fn discovered_workspace_package_name_separates_non_protocol_workspace_edge() {
         let mut ws_names = FxHashSet::default();
@@ -735,7 +804,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            workspace_package_deltas_from_manifests(&pairs, Some(&known)),
+            workspace_package_deltas_from_manifests(&pairs, Some(&lookup_with_manifests(known))),
             vec!["packages/billing/package.json::@acme/billing"]
         );
     }

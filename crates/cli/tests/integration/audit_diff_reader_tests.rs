@@ -242,7 +242,7 @@ fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
         "brief human must not report third-party dependency:\n{brief_stderr}"
     );
 
-    // 3. fallow audit --format json (non-brief, default gate exit code unchanged)
+    // 3. fallow audit --format json: the brief owns the workspace advisories.
     let audit_json_out = Command::new(fallow_bin())
         .args(["audit", "--base", "main", "--format", "json"])
         .current_dir(dir)
@@ -250,36 +250,59 @@ fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
         .expect("audit json runs");
     assert!(
         audit_json_out.status.success(),
-        "default audit exit code must stay 0 for advisory workspace changes: stderr={}",
+        "advisory workspace changes must not fail the default gate: stderr={}",
         String::from_utf8_lossy(&audit_json_out.stderr)
     );
-    let audit: Value = serde_json::from_slice(&audit_json_out.stdout).expect("audit JSON");
-    assert_eq!(
-        audit["workspace_changes"]["workspace_package_added"],
-        serde_json::json!(["packages/billing/package.json::@acme/billing"]),
-        "audit JSON must surface advisory workspace_package_added: {audit}"
+}
+
+/// Git pairs a new manifest with any base file of similar text. A template
+/// JSON file that becomes a workspace manifest still adds a new package.
+#[test]
+fn a_manifest_renamed_from_a_template_file_is_a_new_workspace_package() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    let manifest = r#"{"name":"@acme/billing","main":"src/index.ts"}"#;
+    fs::create_dir_all(dir.join("fixtures")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("fixtures/template.json"), manifest).unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-b", "head"]);
+    fs::create_dir_all(dir.join("packages/billing/src")).unwrap();
+    git(
+        dir,
+        &[
+            "mv",
+            "fixtures/template.json",
+            "packages/billing/package.json",
+        ],
     );
-    assert_eq!(
-        audit["workspace_changes"]["workspace_dependency_added"],
-        serde_json::json!(["packages/app/package.json::@acme/shared"]),
-        "audit JSON must surface advisory workspace_dependency_added: {audit}"
+    fs::write(
+        dir.join("packages/billing/src/index.ts"),
+        "export const invoice = () => 100;\n",
+    )
+    .unwrap();
+    commit_all(dir, "add billing package");
+
+    let renames = git_capture(dir, &["diff", "--name-status", "main"]);
+    assert!(
+        renames.contains("fixtures/template.json\tpackages/billing/package.json"),
+        "fixture: git must report the template as a rename, got:\n{renames}"
     );
 
-    // 4. fallow audit (non-brief human output)
-    let audit_human_out = Command::new(fallow_bin())
-        .args(["audit", "--base", "main"])
+    let output = Command::new(fallow_bin())
+        .args(["audit", "--brief", "--base", "main", "--format", "json"])
         .current_dir(dir)
         .output()
-        .expect("audit human runs");
-    assert!(audit_human_out.status.success());
-    let audit_stdout = String::from_utf8_lossy(&audit_human_out.stdout);
-    assert!(
-        audit_stdout
-            .contains("new workspace package: @acme/billing (packages/billing/package.json)"),
-        "audit human must report new workspace package:\n{audit_stdout}"
-    );
-    assert!(
-        audit_stdout.contains("new workspace dependency: @acme/shared (packages/app/package.json)"),
-        "audit human must report new workspace edge:\n{audit_stdout}"
+        .expect("audit --brief runs");
+    let brief: Value = serde_json::from_slice(&output.stdout).expect("brief JSON");
+    assert_eq!(
+        brief["deltas"]["workspace_package_added"],
+        serde_json::json!(["packages/billing/package.json::@acme/billing"]),
+        "a manifest renamed from a template is a new workspace package: {brief}"
     );
 }

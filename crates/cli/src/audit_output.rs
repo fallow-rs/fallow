@@ -454,7 +454,6 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
     // cleared its only finding, which leaves no section to print.
     if !quiet {
         super::cleared_complexity::print_section(result, show_headers);
-        print_audit_workspace_changes_section(result, show_headers);
     }
 
     if !has_dupe_groups && let Some(ref dupes) = result.dupes {
@@ -503,23 +502,6 @@ pub fn print_audit_findings(result: &AuditResult, quiet: bool, explain: bool, sh
 
     print_audit_styling_summary(result, show_headers);
     print_audit_diff_risk_section(result, show_headers);
-}
-
-fn print_audit_workspace_changes_section(result: &AuditResult, show_headers: bool) {
-    let changes = &result.workspace_changes;
-    if changes.is_empty() {
-        return;
-    }
-    print_audit_section_header(
-        show_headers,
-        "── Workspace changes (advisory) ───────────────────",
-    );
-    for line in super::manifest_deltas::workspace_change_lines(
-        &changes.workspace_package_added,
-        &changes.workspace_dependency_added,
-    ) {
-        outln!("{line}");
-    }
 }
 
 /// Diff-risk section: one line for each finding, with its rule, location and
@@ -1267,8 +1249,6 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
             complexity,
             diff_risk: result.diff_risk.clone(),
             cleared_complexity: super::cleared_complexity::report(result),
-            workspace_changes: (!result.workspace_changes.is_empty())
-                .then(|| result.workspace_changes.clone()),
             workspace_diagnostics: crate::report::notices::audit_run_notices(result),
             next_steps: audit_next_steps(result),
         },
