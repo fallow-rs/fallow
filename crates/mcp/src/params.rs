@@ -1453,7 +1453,9 @@ pub struct CloudRuntimeContextParams {
     /// (30) when omitted.
     pub period_days: Option<u16>,
 
-    /// Runtime environment filter, for example `production`.
+    /// Not supported: the CLI refuses it with exit code 2. Fallow Cloud stores
+    /// no environment label, and the read covers every origin except test and
+    /// ci.
     pub environment: Option<String>,
 
     /// Commit SHA filter for the runtime facts the cloud returns.

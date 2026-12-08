@@ -2588,9 +2588,10 @@ fn saved_section_bumped_after_decoupling_is_legacy() {
 fn saved_section_older_than_decoupling_is_not_legacy() {
     // No Fallow version wrote this section version inside a decoupled
     // parent, so the parent stays strict.
+    // Health 13 is the first health version inside a decoupled parent.
     let mut envelope = current_audit_envelope(&current_dead_code_section());
     envelope["complexity"] = serde_json::json!({
-        "schema_version": fallow_output::HEALTH_SCHEMA_VERSION - 1,
+        "schema_version": 12,
         "findings": [],
         "summary": {}
     });

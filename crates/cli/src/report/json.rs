@@ -1367,7 +1367,7 @@ mod tests {
                     deployments_seen: 14,
                     capture_quality: Some(fallow_output::RuntimeCoverageCaptureQuality {
                         window_seconds: 720,
-                        instances_observed: 1,
+                        instances_observed: Some(1),
                         lazy_parse_warning: true,
                         untracked_ratio_percent: 42.5,
                     }),

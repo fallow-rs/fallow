@@ -103,7 +103,7 @@ fn coverage_analyze_cloud_fetches_percent_encoded_runtime_context() {
     assert_eq!(
         json.pointer("/runtime_coverage/findings/0/evidence/test_coverage")
             .and_then(serde_json::Value::as_str),
-        Some("not_covered")
+        Some("unknown")
     );
     assert_eq!(
         json.pointer("/runtime_coverage/findings/0/evidence/v8_tracking")
@@ -126,9 +126,8 @@ fn coverage_analyze_cloud_fetches_percent_encoded_runtime_context() {
         Some("2026-04-30T10:00:00.000Z")
     );
     assert_eq!(
-        json.pointer("/runtime_coverage/summary/capture_quality/instances_observed")
-            .and_then(serde_json::Value::as_u64),
-        Some(2)
+        json.pointer("/runtime_coverage/summary/capture_quality/instances_observed"),
+        None
     );
     let request = request.lock().expect("request lock").clone();
     assert!(
@@ -215,6 +214,49 @@ fn coverage_analyze_cloud_keeps_inventory_backfill_candidates_conservative() {
         json.pointer("/runtime_coverage/findings/0/actions/0/type")
             .and_then(serde_json::Value::as_str),
         Some("review-runtime")
+    );
+}
+
+/// Fallow Cloud stores no environment label, so an environment filter
+/// cannot narrow the cloud read. The CLI refuses the flag before it sends a
+/// request, with the reason.
+#[test]
+fn coverage_analyze_cloud_refuses_environment_before_the_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind unused port");
+    let endpoint = format!("http://{}", listener.local_addr().expect("addr"));
+    drop(listener);
+    let output = std::process::Command::new(fallow_bin())
+        .args([
+            "coverage",
+            "analyze",
+            "--cloud",
+            "--environment",
+            "production",
+            "--repo",
+            "acme/web",
+            "--api-endpoint",
+            &endpoint,
+            "--format",
+            "json",
+            "--root",
+        ])
+        .arg(fixture_path("coverage-gaps"))
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "")
+        .env("FALLOW_API_KEY", "fallow_live_test")
+        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+        .output()
+        .expect("run fallow");
+    let command_output = crate::common::CommandOutput::from_process(output);
+    assert_eq!(command_output.code, 2, "stderr={}", command_output.stderr);
+    let json = parse_json(&command_output);
+    let message = json
+        .pointer("/message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    assert!(
+        message.contains("--environment") && message.contains("no environment label"),
+        "message did not explain the refusal: {message}"
     );
 }
 

@@ -296,9 +296,15 @@ pub struct RuntimeCoverageSummary {
     /// Days of observation covered by the supplied dump (Phase 2 local analysis
     /// emits 0, set by the beacon/cloud in Phase 3+).
     pub period_days: u32,
-    /// Distinct deployments contributing to the supplied dump (Phase 2 local
-    /// analysis emits 0).
+    /// Distinct deployments in the coverage window. For Fallow Cloud this is
+    /// the deployment that the coverage state comes from, usually 1. Local
+    /// analysis emits 0.
     pub deployments_seen: u32,
+    /// Deployments with production runtime in the whole requested period.
+    /// Fallow Cloud only; absent for local analysis and for an older cloud.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(default))]
+    pub deployments_in_period: Option<u32>,
     /// Capture-quality telemetry. An add-on of protocol 0.2 omits it; protocol
     /// 0.3 and later always fill it. Fuels the human-output short-window warning
     /// and the quantified trial CTA, and is passed through to JSON consumers so
@@ -330,7 +336,10 @@ pub struct RuntimeCoverageCaptureQuality {
     /// (which rounds up to whole days).
     pub window_seconds: u64,
     /// Number of distinct production instances that contributed to the dump.
-    pub instances_observed: u32,
+    /// Absent when the source has no instance count (Fallow Cloud).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(default))]
+    pub instances_observed: Option<u32>,
     /// True when the untracked-function ratio exceeds the lazy-parse
     /// threshold (30%). Signals that many untracked functions likely reflect
     /// lazy-parsed code rather than unreachable code.
@@ -347,8 +356,10 @@ pub struct RuntimeCoverageEvidence {
     /// `used` when the function is reachable in the module graph, `unused`
     /// otherwise.
     pub static_status: String,
-    /// `covered` when the project's test suite hits this function,
-    /// `not_covered` otherwise.
+    /// Local analysis: `covered` when the local test signal hits this
+    /// function, `not_covered` otherwise. Fallow Cloud: `covered` when a test
+    /// called it, `not_covered` when a test tracked it with zero calls,
+    /// `unknown` when the cloud has no test evidence for it.
     pub test_coverage: String,
     /// `true` when the function is unreachable in the production module graph
     /// but still referenced from a file that production mode excludes (test,
@@ -369,7 +380,9 @@ pub struct RuntimeCoverageEvidence {
     pub untracked_reason: Option<String>,
     /// Days of observation backing this finding.
     pub observation_days: u32,
-    /// Distinct deployments backing this finding.
+    /// Distinct deployments that observed this function. For Fallow Cloud:
+    /// the deployments of the coverage window plus the earlier deployments in
+    /// the cloud deployment history.
     pub deployments_observed: u32,
 }
 

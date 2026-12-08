@@ -1319,7 +1319,7 @@ const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "coverage-analyze",
         &["CoverageAnalyzeOutput"],
-        "`fallow coverage analyze --format json`. Required current\n`schema_version: \"2\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
+        "`fallow coverage analyze --format json`. Required current\n`schema_version: \"4\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
     ),
     (
         "list-boundaries",
@@ -1820,7 +1820,7 @@ mod drift_tests {
             "DupesSchemaVersion must cover its CLI and programmatic lineages"
         );
         let current_string_versions = [
-            ("CoverageAnalyzeSchemaVersion", "3"),
+            ("CoverageAnalyzeSchemaVersion", "4"),
             ("CrossRepoImpactSchemaVersion", "2"),
             ("ImpactReportSchemaVersion", "2"),
             ("SecuritySchemaVersion", "8"),

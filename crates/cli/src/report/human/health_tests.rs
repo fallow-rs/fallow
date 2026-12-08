@@ -1065,6 +1065,7 @@ fn runtime_coverage_report_with_quality(
             trace_count: 1_000,
             period_days: 1,
             deployments_seen: 1,
+            deployments_in_period: None,
             capture_quality: quality,
             capture_policy: None,
         },
@@ -1088,7 +1089,7 @@ fn health_runtime_coverage_short_capture_shows_warning_and_prompt() {
     report.runtime_coverage = Some(runtime_coverage_report_with_quality(Some(
         fallow_output::RuntimeCoverageCaptureQuality {
             window_seconds: 720, // 12 min
-            instances_observed: 1,
+            instances_observed: Some(1),
             lazy_parse_warning: true,
             untracked_ratio_percent: 42.5,
         },
@@ -1125,7 +1126,7 @@ fn health_runtime_coverage_long_capture_shows_neither_warning_nor_prompt() {
     report.runtime_coverage = Some(runtime_coverage_report_with_quality(Some(
         fallow_output::RuntimeCoverageCaptureQuality {
             window_seconds: 7 * 24 * 3600, // 7 days
-            instances_observed: 4,
+            instances_observed: Some(4),
             lazy_parse_warning: false,
             untracked_ratio_percent: 3.1,
         },

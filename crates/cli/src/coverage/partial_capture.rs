@@ -97,7 +97,33 @@ pub(super) fn cloud_report_summary(
         trace_count: snapshot.summary.trace_count,
         period_days: snapshot.window.period_days,
         deployments_seen: snapshot.summary.deployments_seen,
+        deployments_in_period: snapshot
+            .evidence_window
+            .as_ref()
+            .and_then(|window| window.deployments_in_period),
         capture_quality,
         capture_policy: positive_only.then_some(RuntimeCoverageCapturePolicy::PositiveOnly),
     }
+}
+
+/// The human line that names the evidence behind the report. The coverage
+/// window of a cloud report is one deployment, so the line names it as such
+/// and adds the deployments of the whole period when the cloud sends them.
+pub(super) fn evidence_basis_line(summary: &fallow_output::RuntimeCoverageSummary) -> String {
+    let window = plural(summary.deployments_seen, "deployment", "deployments");
+    let deployments = summary.deployments_in_period.map_or_else(
+        || format!("{window} in the coverage window"),
+        |period| {
+            let period = plural(period, "deployment", "deployments");
+            format!("{window} in the coverage window, {period} in the period")
+        },
+    );
+    format!(
+        "based on {} traces over {} days ({deployments})",
+        summary.trace_count, summary.period_days
+    )
+}
+
+fn plural(count: u32, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
 }

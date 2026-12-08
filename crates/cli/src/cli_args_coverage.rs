@@ -58,7 +58,9 @@ pub enum CoverageCli {
         )]
         coverage_period: u16,
 
-        /// Filter cloud runtime coverage to a specific environment.
+        /// Not supported: the command refuses this flag. Fallow Cloud stores no
+        /// environment label, and its runtime-context read covers every origin
+        /// except test and ci.
         #[arg(long, value_name = "ENV", help_heading = "Fallow Cloud")]
         environment: Option<String>,
 

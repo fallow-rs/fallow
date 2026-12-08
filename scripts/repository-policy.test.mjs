@@ -824,9 +824,11 @@ test("fallow audit holds the file-length rule for .mjs and .ts files", () => {
  * The envelope named `name` and every envelope embedding it, mapped to the numeric
  * `schema_version` it publishes. An envelope is a definition whose
  * `schema_version` property carries a `const` (or an `enum` of the closed
- * numeric set a shared CLI/programmatic shape uses).
+ * numeric set a shared CLI/programmatic shape uses). The walk does not go
+ * past an envelope in `stopAt`: an envelope that embeds it is reached only
+ * through other paths.
  */
-const envelopesEmbedding = (definitions, name) => {
+const envelopesEmbedding = (definitions, name, stopAt = new Set()) => {
   const parents = new Map();
   const collect = (node, owner) => {
     if (Array.isArray(node)) {
@@ -847,7 +849,9 @@ const envelopesEmbedding = (definitions, name) => {
   const reached = new Set([name]);
   const stack = [name];
   while (stack.length > 0) {
-    for (const parent of parents.get(stack.pop()) ?? []) {
+    const node = stack.pop();
+    if (node !== name && stopAt.has(node)) continue;
+    for (const parent of parents.get(node) ?? []) {
       if (!reached.has(parent)) {
         reached.add(parent);
         stack.push(parent);
@@ -867,6 +871,64 @@ const envelopesEmbedding = (definitions, name) => {
   }
   return versions;
 };
+
+/**
+ * Each envelope that keeps its `schema_version` while a contract that it
+ * embeds dropped a required field. An embedded envelope that bumped its own
+ * version carries the change: docs/backwards-compatibility.md (#5767) keeps
+ * the root version of audit and combined for a section change.
+ */
+const droppedRequiredBreaks = (before, after) => {
+  const breaks = [];
+  for (const [name, schema] of Object.entries(before)) {
+    if (!(name in after)) continue;
+    const lost = (schema.required ?? []).filter(
+      (field) => !(after[name].required ?? []).includes(field),
+    );
+    if (lost.length === 0) continue;
+
+    const oldVersions = envelopesEmbedding(before, name);
+    const bumped = new Set(
+      [...envelopesEmbedding(after, name)]
+        .filter(([envelope, version]) => oldVersions.get(envelope) !== version)
+        .map(([envelope]) => envelope),
+    );
+    for (const [envelope, version] of envelopesEmbedding(after, name, bumped)) {
+      if (oldVersions.get(envelope) === version) {
+        breaks.push(
+          `${envelope} still publishes schema_version ${version} while ${name} dropped required ${lost.join(", ")}`,
+        );
+      }
+    }
+  }
+  return breaks;
+};
+
+test("schema policy stops at an embedded envelope that bumped its own version", () => {
+  // docs/backwards-compatibility.md (#5767): an audit or combined section
+  // carries its own schema_version, so a change inside the section bumps
+  // the section and not the root.
+  const definitions = (sectionVersion, required) => ({
+    Root: {
+      properties: { schema_version: { const: 5 }, section: { $ref: "#/definitions/Section" } },
+    },
+    Section: {
+      properties: {
+        schema_version: { const: sectionVersion },
+        body: { $ref: "#/definitions/Body" },
+      },
+    },
+    Body: { required },
+  });
+  const before = definitions(1, ["count"]);
+  const bumped = definitions(2, []);
+  const frozen = definitions(1, []);
+  assert.deepEqual(droppedRequiredBreaks(before, bumped), []);
+  assert.deepEqual(droppedRequiredBreaks(before, frozen), [
+    "Section still publishes schema_version 1 while Body dropped required count",
+    "Root still publishes schema_version 5 while Body dropped required count",
+  ]);
+});
 
 test("schema policy includes a standalone envelope when its own fields change", () => {
   const definitions = {
@@ -893,25 +955,7 @@ test("a required output field cannot be dropped at a frozen schema_version", (t)
 
   const before = JSON.parse(previous.stdout).definitions;
   const after = readJson("docs/output-schema.json").definitions;
-
-  const breaks = [];
-  for (const [name, schema] of Object.entries(before)) {
-    if (!(name in after)) continue;
-    const lost = (schema.required ?? []).filter(
-      (field) => !(after[name].required ?? []).includes(field),
-    );
-    if (lost.length === 0) continue;
-
-    const oldVersions = envelopesEmbedding(before, name);
-    const newVersions = envelopesEmbedding(after, name);
-    for (const [envelope, version] of newVersions) {
-      if (oldVersions.get(envelope) === version) {
-        breaks.push(
-          `${envelope} still publishes schema_version ${version} while ${name} dropped required ${lost.join(", ")}`,
-        );
-      }
-    }
-  }
+  const breaks = droppedRequiredBreaks(before, after);
 
   assert.deepEqual(
     breaks,

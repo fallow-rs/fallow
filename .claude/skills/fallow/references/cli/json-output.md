@@ -250,7 +250,7 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
     "clone_groups": []
   },
   "health": {
-    "schema_version": 13,
+    "schema_version": 14,
     "summary": {},
     "findings": [],
     "vital_signs": {}

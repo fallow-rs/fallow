@@ -2442,7 +2442,7 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "description": "Analyze output schema version; currently serialized as the string `\"2\"`.",
+          "description": "Analyze output schema version; currently serialized as the string `\"4\"`.",
           "$ref": "#/definitions/CoverageAnalyzeSchemaVersion"
         },
         "version": {
@@ -2536,7 +2536,14 @@
         },
         "deployments_seen": {
           "type": "integer",
-          "description": "Distinct deployments contributing to the supplied dump (Phase 2 local\nanalysis emits 0)."
+          "description": "Distinct deployments in the coverage window. For Fallow Cloud this is\nthe deployment that the coverage state comes from, usually 1. Local\nanalysis emits 0."
+        },
+        "deployments_in_period": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Deployments with production runtime in the whole requested period.\nFallow Cloud only; absent for local analysis and for an older cloud."
         },
         "capture_quality": {
           "anyOf": [
@@ -2579,8 +2586,11 @@
           "description": "Total observation window in seconds. Finer-grained than period_days\n(which rounds up to whole days)."
         },
         "instances_observed": {
-          "type": "integer",
-          "description": "Number of distinct production instances that contributed to the dump."
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of distinct production instances that contributed to the dump.\nAbsent when the source has no instance count (Fallow Cloud)."
         },
         "lazy_parse_warning": {
           "type": "boolean",
@@ -2593,7 +2603,6 @@
       },
       "required": [
         "window_seconds",
-        "instances_observed",
         "lazy_parse_warning",
         "untracked_ratio_percent"
       ],
@@ -2728,7 +2737,7 @@
         },
         "test_coverage": {
           "type": "string",
-          "description": "`covered` when the project's test suite hits this function,\n`not_covered` otherwise."
+          "description": "Local analysis: `covered` when the local test signal hits this\nfunction, `not_covered` otherwise. Fallow Cloud: `covered` when a test\ncalled it, `not_covered` when a test tracked it with zero calls,\n`unknown` when the cloud has no test evidence for it."
         },
         "test_only_reference": {
           "type": [
@@ -2754,7 +2763,7 @@
         },
         "deployments_observed": {
           "type": "integer",
-          "description": "Distinct deployments backing this finding."
+          "description": "Distinct deployments that observed this function. For Fallow Cloud:\nthe deployments of the coverage window plus the earlier deployments in\nthe cloud deployment history."
         }
       },
       "required": [
@@ -10340,7 +10349,7 @@
           ]
         },
         {
-          "description": "`fallow coverage analyze --format json`. Required current\n`schema_version: \"2\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
+          "description": "`fallow coverage analyze --format json`. Required current\n`schema_version: \"4\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
           "allOf": [
             {
               "$ref": "#/definitions/CoverageAnalyzeOutput"
@@ -13572,6 +13581,11 @@
           "type": "string",
           "const": "3",
           "description": "Makes the runtime summary totals `functions_tracked`, `functions_unhit`\nand `coverage_percent` nullable (null for a positive-only capture) and\nadds `summary.capture_policy`."
+        },
+        {
+          "type": "string",
+          "const": "4",
+          "description": "Makes `summary.capture_quality.instances_observed` optional (absent\nfor Fallow Cloud), adds the value `unknown` to\n`evidence.test_coverage`, and adds the optional\n`summary.deployments_in_period`."
         }
       ],
       "description": "Schema-version discriminator for [`CoverageAnalyzeOutput`]."
@@ -21593,7 +21607,7 @@
     },
     "ReviewBriefSchemaVersion": {
       "type": "integer",
-      "const": 15,
+      "const": 16,
       "description": "Independently-versioned wire-version newtype for the brief envelope.\nSerializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`."
     },
     "RiskClass": {
@@ -27130,7 +27144,7 @@
     },
     "HealthSchemaVersion": {
       "type": "integer",
-      "const": 13,
+      "const": 14,
       "description": "Exact schema version for [`HealthOutput`]."
     },
     "AuditSchemaVersion": {

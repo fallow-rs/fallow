@@ -270,6 +270,12 @@ pub enum CoverageAnalyzeSchemaVersion {
     /// adds `summary.capture_policy`.
     #[serde(rename = "3")]
     V3,
+    /// Makes `summary.capture_quality.instances_observed` optional (absent
+    /// for Fallow Cloud), adds the value `unknown` to
+    /// `evidence.test_coverage`, and adds the optional
+    /// `summary.deployments_in_period`.
+    #[serde(rename = "4")]
+    V4,
 }
 
 /// Envelope emitted by `fallow coverage analyze --format json`.
@@ -280,7 +286,7 @@ pub enum CoverageAnalyzeSchemaVersion {
     schemars(title = "fallow coverage analyze --format json")
 )]
 pub struct CoverageAnalyzeOutput {
-    /// Analyze output schema version; currently serialized as the string `"2"`.
+    /// Analyze output schema version; currently serialized as the string `"4"`.
     pub schema_version: CoverageAnalyzeSchemaVersion,
     /// Fallow CLI version that produced this output.
     pub version: ToolVersion,
@@ -317,7 +323,7 @@ pub fn build_coverage_analyze_output(
     version: impl Into<String>,
 ) -> CoverageAnalyzeOutput {
     CoverageAnalyzeOutput {
-        schema_version: CoverageAnalyzeSchemaVersion::V3,
+        schema_version: CoverageAnalyzeSchemaVersion::V4,
         version: ToolVersion(version.into()),
         elapsed_ms: ElapsedMs(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)),
         runtime_coverage: report.clone(),
@@ -393,7 +399,7 @@ mod tests {
         .expect("coverage analyze should serialize");
 
         assert_eq!(value["kind"], "coverage-analyze");
-        assert_eq!(value["schema_version"], "3");
+        assert_eq!(value["schema_version"], "4");
         assert_eq!(value["elapsed_ms"], 7);
         assert_eq!(value["_meta"]["docs"], "coverage");
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-2");

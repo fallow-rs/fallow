@@ -106,6 +106,9 @@ pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
         );
     }
 
+    if args.environment.is_some() {
+        return emit_input_error(super::cloud_client::ENVIRONMENT_UNSUPPORTED, ctx.output);
+    }
     if cloud {
         return run_cloud(args, ctx);
     }
@@ -383,7 +386,6 @@ pub(super) struct StaticFunctionInfo {
     /// `Some(false)` when both graphs were built and no such reference exists,
     /// `None` when the run was not filtered and there is no second answer.
     pub(super) test_only_reference: Option<bool>,
-    pub(super) test_covered: bool,
     pub(super) cyclomatic: u32,
     /// Static cost inputs for the hot-path optimization target. `None` when
     /// the source inventory carried no complexity for the function.
@@ -617,7 +619,6 @@ fn instrumenter_function_info(
         end_line: entry.end_line,
         static_used,
         test_only_reference,
-        test_covered: false,
         cyclomatic: metrics.map_or(0, |metrics| u32::from(metrics.cyclomatic)),
         cost: metrics.map(|metrics| StaticCost {
             cognitive: metrics.cognitive,
@@ -714,7 +715,6 @@ fn static_function_info(
         test_only_reference: reachability.full_tree.map(|full| {
             !static_used && full.function_is_used(path, function.identity_name(), function.line)
         }),
-        test_covered: false,
         cyclomatic: u32::from(function.cyclomatic),
         cost: Some(StaticCost {
             cognitive: function.cognitive,
@@ -979,22 +979,20 @@ pub(super) fn cloud_finding(
         confidence,
         evidence: RuntimeCoverageEvidence {
             static_status: if local.static_used { "used" } else { "unused" }.to_owned(),
-            test_coverage: if local.test_covered {
-                "covered"
-            } else {
-                "not_covered"
-            }
-            .to_owned(),
+            test_coverage: cloud_rows::test_coverage(function).to_owned(),
             test_only_reference: local.test_only_reference,
             v8_tracking: cloud_v8_tracking(function.tracking_state).to_owned(),
             untracked_reason: function.untracked_reason.clone(),
             observation_days,
-            deployments_observed: function.deployments_observed,
+            deployments_observed: cloud_rows::deployments_observed(function),
         },
-        actions: runtime_actions(
-            verdict,
-            local.test_only_reference == Some(true),
-            local.is_callback.then_some(local.name.as_str()),
+        actions: cloud_rows::with_period_reason(
+            function,
+            runtime_actions(
+                verdict,
+                local.test_only_reference == Some(true),
+                local.is_callback.then_some(local.name.as_str()),
+            ),
         ),
         // The cloud-join path (analyze --cloud) does not carry the window
         // trace_count + thresholds here, so it omits the #321 discriminator
@@ -1081,24 +1079,11 @@ pub(super) fn cloud_finding_decision(
 ) {
     match function.tracking_state {
         CloudTrackingState::NeverCalled => match function.never_called_source {
-            CloudNeverCalledSource::RuntimeObserved => (
-                // A function that only a test file reaches is statically
-                // unused in the production graph, but deleting it breaks that
-                // test, so it is never safe to delete on runtime evidence
-                // alone. A function that ran in an earlier deployment of the
-                // period (boot code that a new deployment has not run yet) is
-                // not dead either.
-                if local.static_used
-                    || local.test_only_reference == Some(true)
-                    || function.period_tracking_state == Some(CloudTrackingState::Called)
-                {
-                    RuntimeCoverageVerdict::ReviewRequired
-                } else {
-                    RuntimeCoverageVerdict::SafeToDelete
-                },
-                RuntimeCoverageConfidence::High,
-                Some(0),
-            ),
+            CloudNeverCalledSource::RuntimeObserved => {
+                let review = local.static_used || local.test_only_reference == Some(true);
+                let (verdict, confidence) = cloud_rows::runtime_observed_decision(function, review);
+                (verdict, confidence, Some(0))
+            }
             CloudNeverCalledSource::InventoryBackfill | CloudNeverCalledSource::Unknown => (
                 RuntimeCoverageVerdict::ReviewRequired,
                 RuntimeCoverageConfidence::Low,
@@ -1208,7 +1193,8 @@ fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCovera
     };
     Some(RuntimeCoverageCaptureQuality {
         window_seconds: u64::from(snapshot.window.period_days).saturating_mul(86_400),
-        instances_observed: snapshot.summary.deployments_seen,
+        // The cloud counts deployments, not instances.
+        instances_observed: None,
         lazy_parse_warning: untracked_ratio_percent > 30.0,
         untracked_ratio_percent,
     })
@@ -1630,8 +1616,8 @@ fn print_runtime_human(
     let display_limit = args.top.unwrap_or(HUMAN_DEFAULT_DISPLAY_LIMIT);
     super::partial_capture::print_runtime_summary(report);
     println!(
-        "  based on {} traces over {} days ({} deployments)",
-        report.summary.trace_count, report.summary.period_days, report.summary.deployments_seen
+        "  {}",
+        super::partial_capture::evidence_basis_line(&report.summary)
     );
     for finding in report.findings.iter().take(display_limit) {
         println!("{}", human_finding_line(finding));
@@ -1880,7 +1866,6 @@ pub(super) mod tests {
             end_line: 20,
             static_used: false,
             test_only_reference: None,
-            test_covered: false,
             cyclomatic: 4,
             cost: None,
             caller_count: 0,
@@ -1918,9 +1903,9 @@ pub(super) mod tests {
                 .capture_quality
                 .as_ref()
                 .map(|quality| quality.instances_observed),
-            Some(2)
+            Some(None)
         );
-        assert_eq!(report.findings[0].evidence.test_coverage, "not_covered");
+        assert_eq!(report.findings[0].evidence.test_coverage, "unknown");
         assert_eq!(report.findings[0].evidence.v8_tracking, "tracked");
         assert_eq!(
             report.findings[0].actions.first().map(|a| a.kind.as_str()),
@@ -2719,7 +2704,7 @@ export const createStore = (rows: string[]) => {
         let quality = cloud_capture_quality(&snapshot).expect("data should emit quality");
 
         assert_eq!(quality.window_seconds, 604_800);
-        assert_eq!(quality.instances_observed, 2);
+        assert_eq!(quality.instances_observed, None);
         assert!((quality.untracked_ratio_percent - 75.0).abs() < f64::EPSILON);
         assert!(quality.lazy_parse_warning);
     }
@@ -2932,7 +2917,6 @@ export const createStore = (rows: string[]) => {
             end_line,
             static_used: false,
             test_only_reference: None,
-            test_covered: false,
             cyclomatic: 1,
             cost: None,
             caller_count: 0,
@@ -3117,7 +3101,7 @@ export const createStore = (rows: string[]) => {
             cloud_finding_decision(&function, &unused),
             (
                 RuntimeCoverageVerdict::ReviewRequired,
-                RuntimeCoverageConfidence::High,
+                RuntimeCoverageConfidence::Low,
                 Some(0)
             )
         );
@@ -3137,6 +3121,7 @@ export const createStore = (rows: string[]) => {
 
         snapshot.evidence_window = Some(crate::coverage::cloud_client::CloudEvidenceWindow {
             observed_hours: 2.9,
+            deployments_in_period: None,
         });
         assert_eq!(cloud_observation_days(&snapshot, &function), 1);
 

@@ -300,3 +300,7 @@ fn cloud_importance(
 #[cfg(test)]
 #[path = "cloud_join_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cloud_report_tests.rs"]
+mod report_tests;
