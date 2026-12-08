@@ -12,57 +12,53 @@ use super::{Plugin, PluginResult, UsedExportRule};
 
 const REACT_COMPILER_BABEL_PLUGIN: &str = "babel-plugin-react-compiler";
 
-const PAGE_EXPORTS: &[&str] = &[
-    "default",
-    "metadata",
-    "generateMetadata",
-    "viewport",
-    "generateViewport",
-    "generateStaticParams",
-    "dynamic",
-    "dynamicParams",
-    "revalidate",
-    "fetchCache",
-    "runtime",
-    "preferredRegion",
-    "maxDuration",
-    "instant",
-    "prefetch",
-    "unstable_dynamicStaleTime",
-];
-const LAYOUT_EXPORTS: &[&str] = &[
-    "default",
-    "metadata",
-    "generateMetadata",
-    "viewport",
-    "generateViewport",
-    "generateStaticParams",
-    "dynamic",
-    "dynamicParams",
-    "revalidate",
-    "fetchCache",
-    "runtime",
-    "preferredRegion",
-    "maxDuration",
-    "instant",
-    "prefetch",
-];
-const ROUTE_EXPORTS: &[&str] = &[
-    "GET",
-    "POST",
-    "PUT",
-    "PATCH",
-    "DELETE",
-    "HEAD",
-    "OPTIONS",
-    "dynamic",
-    "dynamicParams",
-    "revalidate",
-    "fetchCache",
-    "runtime",
-    "preferredRegion",
-    "maxDuration",
-];
+// Base route-segment exports shared by every App Router segment, including
+// metadata routes. Metadata routes use this macro directly because Next.js
+// does not accept `dynamicParams` on metadata routes, and re-exports
+// `generateStaticParams` into the generated metadata route handler.
+macro_rules! app_route_segment_exports {
+    ($($export:literal),* $(,)?) => {
+        &[
+            $($export,)*
+            "generateStaticParams",
+            "dynamic",
+            "revalidate",
+            "fetchCache",
+            "runtime",
+            "preferredRegion",
+            "maxDuration",
+        ]
+    };
+}
+
+// Route-segment exports for App Router pages, layouts, and route handlers.
+// These segments accept `dynamicParams` in addition to the base segment config.
+macro_rules! dynamic_route_segment_exports {
+    ($($export:literal),* $(,)?) => {
+        app_route_segment_exports!($($export,)* "dynamicParams")
+    };
+}
+
+// UI route-segment exports shared by App Router `page` and `layout` files.
+macro_rules! ui_route_segment_exports {
+    ($($export:literal),* $(,)?) => {
+        dynamic_route_segment_exports!(
+            "default",
+            "metadata",
+            "generateMetadata",
+            "viewport",
+            "generateViewport",
+            "instant",
+            "prefetch",
+            $($export,)*
+        )
+    };
+}
+
+const PAGE_EXPORTS: &[&str] = ui_route_segment_exports!("unstable_dynamicStaleTime");
+const LAYOUT_EXPORTS: &[&str] = ui_route_segment_exports!();
+const ROUTE_EXPORTS: &[&str] =
+    dynamic_route_segment_exports!("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
 const PAGES_ROUTER_EXPORTS: &[&str] = &[
     "default",
     "getStaticProps",
@@ -86,38 +82,20 @@ const INSTRUMENTATION_EXPORTS: &[&str] = &["register", "onRequestError"];
 const INSTRUMENTATION_CLIENT_EXPORTS: &[&str] = &["onRouterTransitionStart"];
 const MDX_COMPONENT_EXPORTS: &[&str] = &["useMDXComponents"];
 
-// Exports Next.js re-exports from every metadata route into the generated route
-// handler. `generateStaticParams` prerenders a route under a dynamic segment,
-// such as `app/blog/[slug]/opengraph-image.tsx`. Next.js matches `robots` and
-// `manifest` only at the app root, so there the export has no effect, but
-// crediting it is still safe. The rest is route segment config.
-macro_rules! metadata_route_exports {
-    ($($export:literal),* $(,)?) => {
-        &[
-            $($export,)*
-            "generateStaticParams",
-            "dynamic",
-            "revalidate",
-            "fetchCache",
-            "runtime",
-            "preferredRegion",
-            "maxDuration",
-        ]
-    };
-}
-
 const ICON_EXPORTS: &[&str] =
-    metadata_route_exports!("default", "size", "contentType", "generateImageMetadata",);
-const OG_IMAGE_EXPORTS: &[&str] = metadata_route_exports!(
+    app_route_segment_exports!("default", "size", "contentType", "generateImageMetadata");
+const OG_IMAGE_EXPORTS: &[&str] = app_route_segment_exports!(
     "default",
     "size",
     "contentType",
     "generateImageMetadata",
     "alt",
 );
-const MANIFEST_EXPORTS: &[&str] = metadata_route_exports!("default");
-const SITEMAP_EXPORTS: &[&str] = metadata_route_exports!("default", "generateSitemaps");
-const ROBOTS_EXPORTS: &[&str] = metadata_route_exports!("default");
+// Next.js matches `manifest` and `robots` only at the app root, so
+// `generateStaticParams` has no effect there, but crediting it stays safe.
+const MANIFEST_EXPORTS: &[&str] = app_route_segment_exports!("default");
+const SITEMAP_EXPORTS: &[&str] = app_route_segment_exports!("default", "generateSitemaps");
+const ROBOTS_EXPORTS: &[&str] = app_route_segment_exports!("default");
 
 const PAGE_EXTENSION_BASE_PATTERNS: &[&str] = &[
     "app/**/page",
@@ -530,6 +508,69 @@ mod tests {
     }
 
     #[test]
+    fn route_handlers_credit_generate_static_params_and_segment_config() {
+        let plugin = NextJsPlugin;
+        let rules = plugin.used_export_rules();
+
+        let route_paths = [
+            "app/route.ts",
+            "app/[lang]/agents.md/route.ts",
+            "app/[lang]/cookbook-llms.mdx/[[...slug]]/route.ts",
+            "app/(app)/llm/[[...slug]]/route.ts",
+            "app/og.png/route.tsx",
+            "src/app/llms.mdx/docs/[[...slug]]/route.ts",
+            "src/app/og/docs/[...slug]/route.tsx",
+        ];
+
+        for path in route_paths {
+            let matched: Vec<&UsedExportRule> = rules
+                .iter()
+                .filter(|rule| {
+                    super::super::CompiledPathRule::for_used_export_rule(&rule.path, "test")
+                        .is_some_and(|compiled| compiled.matches(path))
+                })
+                .collect();
+            assert!(
+                !matched.is_empty(),
+                "{path} should match a route handler used-export rule"
+            );
+
+            for expected in [
+                "GET",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE",
+                "HEAD",
+                "OPTIONS",
+                "generateStaticParams",
+                "dynamic",
+                "dynamicParams",
+                "revalidate",
+                "fetchCache",
+                "runtime",
+                "preferredRegion",
+                "maxDuration",
+            ] {
+                assert!(
+                    matched
+                        .iter()
+                        .any(|rule| rule.exports.iter().any(|e| e == expected)),
+                    "{path} should credit {expected}"
+                );
+            }
+
+            // `config` is a Pages Router and middleware export, not an App Router route export.
+            assert!(
+                matched
+                    .iter()
+                    .all(|rule| rule.exports.iter().all(|e| e != "config")),
+                "{path} should not credit Pages Router `config`"
+            );
+        }
+    }
+
+    #[test]
     fn used_exports_include_segment_config_and_special_files() {
         let plugin = NextJsPlugin;
         let exports = plugin.used_exports();
@@ -828,6 +869,7 @@ mod tests {
         for (pattern, export) in [
             ("pages/**/*.{page.tsx,mdx}", "getStaticProps"),
             ("src/app/**/page.{page.tsx,mdx}", "generateMetadata"),
+            ("app/**/route.{page.tsx,mdx}", "generateStaticParams"),
             ("middleware.{page.tsx,mdx}", "middleware"),
             ("mdx-components.{ts,tsx,js,jsx}", "useMDXComponents"),
         ] {
