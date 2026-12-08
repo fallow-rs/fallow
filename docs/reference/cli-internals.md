@@ -196,7 +196,8 @@ run:
    `baselines prune` and `plugin-check` resolve in the dispatch. `inspect`
    resolves for its churn cache directory and for the type-aware evidence of a
    symbol, and passes `--allow-remote-extends` to each child process.
-   `coverage analyze` and the uploads resolve through `coverage::RunContext`,
+   `coverage analyze`, `coverage upload-inventory` and
+   `coverage upload-static-findings` resolve through `coverage::RunContext`,
    which clones the run inputs of the command line. Without `--production`,
    `coverage analyze` reads the production mode from the config.
    `coverage upload-inventory` and `coverage upload-static-findings` read the

@@ -641,4 +641,67 @@ mod tests {
         });
         assert_eq!(code, ExitCode::SUCCESS);
     }
+
+    /// The files of the findings that a parsed command line uploads.
+    fn finding_files(root: &Path, global_flags: &[&str]) -> Vec<String> {
+        use clap::Parser as _;
+        let root_arg = root.to_string_lossy().into_owned();
+        let mut argv = vec!["fallow"];
+        argv.extend_from_slice(global_flags);
+        argv.extend(["--root", &root_arg, "coverage", "upload-static-findings"]);
+        let cli = crate::cli_args::Cli::try_parse_from(argv).expect("argv parses");
+        let mut inputs =
+            crate::run_inputs::command_run_inputs(&cli, fallow_config::EnvSnapshot::none())
+                .expect("the command loads a config");
+        inputs.threads = Some(fallow_types::sourced::Given {
+            value: 1,
+            origin: fallow_types::sourced::Origin::Flag("--threads"),
+        });
+        let run = fallow_engine::resolved_run::resolve_run(&inputs).expect("run resolves");
+        let mut files: Vec<String> = analyze_findings(&run)
+            .expect("analysis runs")
+            .into_iter()
+            .map(|finding| finding.file_path)
+            .collect();
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// `--production` drops the test file that keeps `src/helper.ts` alive, so
+    /// the upload then reports the helper.
+    #[test]
+    fn production_flag_changes_the_uploaded_findings() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let files = [
+            (
+                "package.json",
+                r#"{"name":"inv","main":"src/index.ts","devDependencies":{"vitest":"3.0.0"}}"#,
+            ),
+            ("src/index.ts", "export const main = 1;\n"),
+            (
+                "src/helper.ts",
+                "export function helper() {\n  return 1;\n}\n",
+            ),
+            (
+                "src/helper.test.ts",
+                "import { helper } from './helper';\nhelper();\n",
+            ),
+        ];
+        for (path, content) in files {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            std::fs::write(path, content).expect("write fixture file");
+        }
+
+        assert!(
+            !finding_files(root, &[]).contains(&"src/helper.ts".to_owned()),
+            "the test file keeps the helper alive"
+        );
+        assert!(
+            finding_files(root, &["--production"]).contains(&"src/helper.ts".to_owned()),
+            "--production reports the helper"
+        );
+    }
 }

@@ -224,8 +224,9 @@ fn a_fix_that_writes_edits_turns_the_cache_off() {
     );
 }
 
-/// The uploads that run the dead-code analysis read the global production
-/// flags, so `--production` drops test files from what they upload.
+/// The uploads that send files or findings of the dead-code production scope
+/// read the global production flags, so `--production` drops test files from
+/// what they upload.
 const PRODUCTION_UPLOADS: [&str; 2] = ["upload-inventory", "upload-static-findings"];
 
 #[test]

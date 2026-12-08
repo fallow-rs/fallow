@@ -172,8 +172,8 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             };
             CommandRoute::single(kind, DeadCode, production)
         }
-        // These uploads run the dead-code analysis and send what it covers,
-        // so `--production` and `--no-production` apply.
+        // These uploads send files or findings of the dead-code production
+        // scope, so `--production` and `--no-production` apply.
         Command::Coverage {
             subcommand:
                 CoverageCli::UploadInventory { .. } | CoverageCli::UploadStaticFindings { .. },
