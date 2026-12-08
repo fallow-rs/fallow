@@ -239,6 +239,25 @@ impl TokenStream {
         self.tokens.iter().map(|token| self.token_ref(*token))
     }
 
+    /// The byte spans of all tokens in order, without decoding token text.
+    pub(super) fn spans(&self) -> impl ExactSizeIterator<Item = Span> + '_ {
+        self.tokens.iter().map(|token| token.span)
+    }
+
+    /// The byte span of the token at `index`, without decoding token text.
+    #[must_use]
+    pub(super) fn span_at(&self, index: usize) -> Option<Span> {
+        self.tokens.get(index).map(|token| token.span)
+    }
+
+    /// First token index in `0..len` whose `span.start` is at least
+    /// `target_start`, assuming the prefix is sorted by `start`.
+    #[must_use]
+    pub(super) fn partition_point_start_in(&self, len: usize, target_start: u32) -> usize {
+        let prefix_len = len.min(self.tokens.len());
+        self.tokens[..prefix_len].partition_point(|token| token.span.start < target_start)
+    }
+
     fn token_ref(&self, token: PackedToken) -> TokenRef<'_> {
         let kind = match token.kind {
             PackedKind::Keyword(keyword) => TokenKindRef::Keyword(keyword),
