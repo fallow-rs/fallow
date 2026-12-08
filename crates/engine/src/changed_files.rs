@@ -640,10 +640,12 @@ pub fn try_get_mutation_diff(root: &Path, git_ref: &str) -> Result<String, Chang
     changed_diff(root, git_ref, true)
 }
 
-/// Options of each patch diff that Fallow parses. The diff reader keys a file
-/// on its `b/` head path, so the prefixes are explicit: `diff.mnemonicPrefix`,
-/// `diff.noprefix`, `diff.srcPrefix` and `diff.dstPrefix` in a user config
-/// otherwise change them and every file of the diff drops out (#5983).
+/// Options of each patch diff that Fallow parses. The diff reader takes the
+/// head path after `b/` and the base path after `a/`, so the prefixes are
+/// explicit. `diff.mnemonicPrefix`, `diff.noprefix`, `diff.srcPrefix` and
+/// `diff.dstPrefix` in a user config otherwise change them. A changed head
+/// prefix drops each file of the diff, and a changed base prefix drops the
+/// base path of a deleted file (#5983).
 const PATCH_DIFF_ARGS: [&str; 4] = [
     "--no-ext-diff",
     "--no-textconv",
@@ -1336,6 +1338,7 @@ mod tests {
                 try_get_mutation_diff(repo.path(), "base"),
             ] {
                 let diff = diff.expect("diff");
+                assert!(diff.contains("--- a/a.ts"), "{key}: {diff}");
                 assert!(diff.contains("+++ b/a.ts"), "{key}: {diff}");
                 assert!(diff.contains("+++ b/untracked.ts"), "{key}: {diff}");
                 let index = fallow_output::DiffIndex::from_unified_diff(&diff);
