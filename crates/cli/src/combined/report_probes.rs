@@ -35,12 +35,23 @@ struct Probes {
 
 static ACTIVE: Mutex<Option<Arc<Probes>>> = Mutex::new(None);
 
+/// Which next-step repository facts the background probe collects.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NextStepsProbes {
+    /// Do not run next-step probes.
+    None,
+    /// Probe all facts used by dead-code and combined next steps.
+    Full,
+    /// Probe only facts used by standalone `fallow dupes` next steps
+    /// (config file presence, git repo check, and impact identity warming).
+    Dupes,
+}
+
 /// What the run will read. Only these facts start a `git` process.
 pub struct ProbeRequest<'a> {
     pub root: &'a Path,
-    /// The JSON report builds next steps: the workspace ref, the git check,
-    /// config/plugin probes, and the project identity of the impact store.
-    pub next_steps: bool,
+    /// Which next-step facts the JSON report reads.
+    pub next_steps: NextStepsProbes,
     /// The run records an impact entry: the short HEAD SHA.
     pub head: bool,
     /// Whether this run is read-only with respect to the impact store, so
@@ -67,7 +78,7 @@ impl Drop for ProbeScope {
 
 /// Start the probes of `request` on a helper thread.
 pub fn begin(request: &ProbeRequest<'_>) -> ProbeScope {
-    if !request.next_steps && !request.head {
+    if request.next_steps == NextStepsProbes::None && !request.head {
         return ProbeScope(None);
     }
     let raw_root = request.root.to_path_buf();
@@ -98,19 +109,21 @@ pub fn begin(request: &ProbeRequest<'_>) -> ProbeScope {
                     .short_head
                     .get_or_init(|| compute_short_head(&probes.root));
             }
-            if next_steps {
-                run_next_step_probes(&probes, snapshot_impact);
+            if next_steps != NextStepsProbes::None {
+                run_next_step_probes(&probes, next_steps, snapshot_impact);
             }
         });
     scope
 }
 
-fn run_next_step_probes(probes: &Probes, snapshot_impact: bool) {
+fn run_next_step_probes(probes: &Probes, scope: NextStepsProbes, snapshot_impact: bool) {
     // Run cheap filesystem probes first so they finish well before analysis ends.
     let has_config = fallow_engine::project_config::find_config_file(&probes.root).is_some();
     let _ = probes.has_config_file.set(has_config);
-    let has_plugins = !fallow_config::discover_external_plugins(&probes.root, &[]).is_empty();
-    let _ = probes.has_external_plugins.set(has_plugins);
+    if scope == NextStepsProbes::Full {
+        let has_plugins = !fallow_config::discover_external_plugins(&probes.root, &[]).is_empty();
+        let _ = probes.has_external_plugins.set(has_plugins);
+    }
 
     let git_paths = fallow_engine::changed_files::resolve_git_common_dir_and_toplevel(&probes.root);
     let common_dir = git_paths.as_ref().ok().map(|(common, _)| common.clone());
@@ -143,7 +156,9 @@ fn run_next_step_probes(probes: &Probes, snapshot_impact: bool) {
     };
     let _ = probes.impact_snapshot.set(snapshot);
 
-    if crate::output_runtime::has_workspaces_for(&probes.root) != Some(false) {
+    if scope == NextStepsProbes::Full
+        && crate::output_runtime::has_workspaces_for(&probes.root) != Some(false)
+    {
         let remote_ref = if is_git {
             match common_dir.as_deref() {
                 Some(dir) => fallow_engine::repo_refs::default_workspace_ref_with_common_dir(
@@ -279,7 +294,7 @@ mod tests {
         let root = std::env::current_dir().expect("current dir");
         let scope = begin(&ProbeRequest {
             root: &root,
-            next_steps: true,
+            next_steps: NextStepsProbes::Full,
             head: true,
             snapshot_impact: false,
         });
@@ -303,7 +318,7 @@ mod tests {
         let canonical = dunce::canonicalize(".").expect("canonical cwd");
         let scope = begin(&ProbeRequest {
             root: Path::new("."),
-            next_steps: true,
+            next_steps: NextStepsProbes::Full,
             head: false,
             snapshot_impact: true,
         });
@@ -320,10 +335,43 @@ mod tests {
         let root = dir.path().to_path_buf();
         let _scope = begin(&ProbeRequest {
             root: &root,
-            next_steps: false,
+            next_steps: NextStepsProbes::None,
             head: false,
             snapshot_impact: false,
         });
         assert!(active_for(&root).is_none());
+    }
+
+    #[test]
+    fn dupes_scope_skips_external_plugin_discovery_and_workspace_ref() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical tempdir");
+        std::fs::write(root.join("fallow-plugin-invalid.toml"), "[").expect("write invalid plugin");
+        let probes = Probes {
+            raw_root: root.clone(),
+            root,
+            is_git_repo: OnceLock::new(),
+            remote_default_ref: OnceLock::new(),
+            short_head: OnceLock::new(),
+            has_config_file: OnceLock::new(),
+            has_external_plugins: OnceLock::new(),
+            impact_snapshot: OnceLock::new(),
+        };
+        run_next_step_probes(&probes, NextStepsProbes::Dupes, false);
+        assert!(probes.has_config_file.get().is_some());
+        assert!(probes.is_git_repo.get().is_some());
+        assert!(
+            probes.has_external_plugins.get().is_none(),
+            "dupes scope must not parse external plugin files"
+        );
+        assert!(
+            probes.remote_default_ref.get().is_none(),
+            "dupes scope must not compute remote workspace ref"
+        );
+        assert!(
+            probes.impact_snapshot.get().copied().flatten().is_none(),
+            "dupes scope must not snapshot impact digest eligibility early"
+        );
     }
 }

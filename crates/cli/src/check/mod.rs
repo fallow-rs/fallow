@@ -1703,9 +1703,14 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
         crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
             root: opts.root,
             // A trace view ends the run before the report; --performance still prints it.
-            next_steps: matches!(opts.output, OutputFormat::Json)
+            next_steps: if matches!(opts.output, OutputFormat::Json)
                 && crate::report::suggestions::suggestions_enabled()
-                && !opts.trace_opts.exits_before_report(),
+                && !opts.trace_opts.exits_before_report()
+            {
+                crate::combined::report_probes::NextStepsProbes::Full
+            } else {
+                crate::combined::report_probes::NextStepsProbes::None
+            },
             head: false,
             snapshot_impact: true,
         });

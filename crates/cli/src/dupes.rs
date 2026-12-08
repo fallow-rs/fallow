@@ -424,7 +424,8 @@ fn execute_dupes_inner(
 
     let dupes_config = build_dupes_config(opts, &config.duplicates);
 
-    let changed_files_from_since = resolve_changed_since(opts);
+    let (changed_files_from_since, opened_session) =
+        analysis::resolve_changed_since_and_session(opts, &config, pre_discovered.is_some());
     let effective_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>> =
         opts.changed_files.or(changed_files_from_since.as_ref());
     let change_scope_request = change_scope_request(opts, effective_changed_files);
@@ -445,15 +446,9 @@ fn execute_dupes_inner(
             (analysis, change_scope)
         }
         None => {
-            let session = match crate::cli_production::open_session(opts.run, &config) {
-                Ok(session) => session,
-                Err(err) => {
-                    return Err(emit_input_error(
-                        &format!("Analysis error: {err}"),
-                        opts.output,
-                    ));
-                }
-            };
+            let session = opened_session
+                .unwrap_or_else(|| crate::cli_production::open_session(opts.run, &config))
+                .map_err(|err| emit_input_error(&format!("Analysis error: {err}"), opts.output))?;
             crate::requests::measure_changed_since_scope(session.files());
             let change_scope =
                 resolve_change_scope(opts, &config, change_scope_request, session.workspaces())?;
@@ -594,23 +589,6 @@ fn serialize_duplication_baseline(
     })
 }
 
-/// Resolve `--changed-since` to a concrete file set up front so the focused
-/// fast path engages (shingle prefilter + extraction-time interval pruning)
-/// instead of a full-corpus scan followed by a redundant post-filter.
-///
-/// `opts.changed_files` is set by the audit driver; the standalone dupes CLI
-/// only sets `opts.changed_since`. Returns `None` when neither apply or when
-/// the git lookup fails (caller falls back to the full-corpus path).
-fn resolve_changed_since(
-    opts: &DupesOptions<'_>,
-) -> Option<rustc_hash::FxHashSet<std::path::PathBuf>> {
-    if opts.changed_files.is_some() {
-        return None;
-    }
-    let git_ref = opts.changed_since?;
-    crate::requests::resolve_changed_since(opts.root, git_ref)
-}
-
 #[path = "dupes_analysis.rs"]
 pub mod analysis;
 #[path = "dupes_baseline_file.rs"]
@@ -701,6 +679,20 @@ pub fn run_dupes(opts: &DupesOptions<'_>) -> ExitCode {
     ) {
         return code;
     }
+    let _probes =
+        crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
+            root: opts.root,
+            next_steps: if matches!(opts.output, OutputFormat::Json)
+                && crate::report::suggestions::suggestions_enabled()
+                && opts.trace.is_none()
+            {
+                crate::combined::report_probes::NextStepsProbes::Dupes
+            } else {
+                crate::combined::report_probes::NextStepsProbes::None
+            },
+            head: false,
+            snapshot_impact: false,
+        });
     let result = match execute_dupes(opts) {
         Ok(r) => r,
         Err(code) => return code,

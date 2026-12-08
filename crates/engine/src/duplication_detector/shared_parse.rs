@@ -243,7 +243,7 @@ pub(super) fn tokenized_file_from_entry(
     cache_hit: bool,
     min_tokens: usize,
 ) -> Option<TokenizeOutcome> {
-    let suppressions = entry.suppressions.clone();
+    let suppressions = std::mem::take(&mut entry.suppressions);
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < min_tokens {
         let markers = stale_markers::stale_check_markers(&suppressions);

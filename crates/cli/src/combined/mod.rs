@@ -329,8 +329,13 @@ fn report_probe_request<'a>(opts: &'a CombinedOptions<'a>) -> report_probes::Pro
         .off_by(ConfigKey::DuplicatesEnabled);
     report_probes::ProbeRequest {
         root: opts.root,
-        next_steps: matches!(opts.output, OutputFormat::Json)
-            && crate::report::suggestions::suggestions_enabled(),
+        next_steps: if matches!(opts.output, OutputFormat::Json)
+            && crate::report::suggestions::suggestions_enabled()
+        {
+            report_probes::NextStepsProbes::Full
+        } else {
+            report_probes::NextStepsProbes::None
+        },
         head: opts.run_check
             && opts.run_health
             && impact::is_whole_project_run(opts, duplicates_off),
