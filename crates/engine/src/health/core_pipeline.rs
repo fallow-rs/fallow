@@ -185,6 +185,22 @@ fn prepare_health_analysis_prelude<R>(
         enforce_coverage_gaps,
         input.scope.enforce_crap,
     );
+    let changed_crap_only = input.scope.changed_files.is_some()
+        && !input.opts.file_scores
+        && !input.opts.hotspots
+        && !input.opts.targets
+        && !report_coverage_gaps
+        && !enforce_coverage_gaps
+        && !input.opts.shallow_directories
+        && !input.opts.force_full
+        && !input.opts.score
+        && !input.opts.trend
+        && input.opts.trend_from.is_none()
+        && input.opts.save_snapshot.is_none()
+        && istanbul_coverage.is_none()
+        && input.opts.group_by.is_none()
+        && input.opts.group_filter.is_none()
+        && input.opts.runtime_coverage.is_none();
     let analysis_data = prepare_health_analysis_data(HealthAnalysisDataInput {
         opts: input.opts,
         config: input.config,
@@ -199,6 +215,7 @@ fn prepare_health_analysis_prelude<R>(
         seams: input.seams,
         threshold_resolver: input.threshold_resolver,
         enforce_crap: input.scope.enforce_crap,
+        changed_crap_only,
     })?;
 
     Ok(HealthAnalysisPrelude {

@@ -1,3 +1,7 @@
+#[path = "scoring_changed.rs"]
+mod changed;
+pub(super) use changed::compute_changed_crap_file_scores;
+
 use fallow_output::{DirectCallerEvidence, DirectCallerSymbolEvidence, FileHealthScore};
 
 use crate::module_graph::StaticTestCoverage;
@@ -2563,8 +2567,7 @@ fn compare_file_score_triage(
         .then_with(|| a.path.cmp(&b.path))
 }
 
-/// Inputs for [`compute_file_scores`], bundled so the analysis artifacts stay
-/// a separate owned argument.
+/// Inputs for [`compute_file_scores`].
 #[derive(Clone, Copy)]
 pub(super) struct FileScoreComputeInput<'a> {
     pub(super) modules: &'a [crate::source::ModuleInfo],
@@ -2574,35 +2577,19 @@ pub(super) struct FileScoreComputeInput<'a> {
     pub(super) istanbul_coverage: Option<&'a IstanbulCoverage>,
     pub(super) root: &'a std::path::Path,
     pub(super) crap_thresholds: CrapScoreThresholds<'a>,
-    /// Build the static edge index for change coupling. Only a run that reads
-    /// the commit history needs it, so other runs skip the graph walk.
+    /// Build the static edge index for change coupling when commit history runs.
     pub(super) with_static_links: bool,
-    /// Graph of the full project that supplies test reachability when the
-    /// analysis graph has no test files (production mode).
+    /// Full-project graph for test reachability in production mode.
     pub(super) test_reach: Option<&'a super::test_reach::TestReachGraph>,
 }
 
-/// Compute per-file health scores using a pre-computed analysis output.
-///
-/// The caller provides an `AnalysisOutput` (with graph and dead code results)
-/// so this function does not need to re-run the analysis pipeline. Complexity
-/// density is derived from the already-parsed modules.
+/// Compute per-file health scores from a pre-computed dead-code analysis output.
 pub(super) fn compute_file_scores(
     input: FileScoreComputeInput<'_>,
     analysis_output: crate::results::DeadCodeAnalysisArtifacts,
 ) -> Result<FileScoreOutput, String> {
-    let FileScoreComputeInput {
-        modules,
-        file_paths,
-        changed_files,
-        istanbul_coverage,
-        root,
-        crap_thresholds,
-        with_static_links,
-        test_reach,
-    } = input;
     let retained_graph = analysis_output.graph.ok_or("graph not available")?;
-    let test_coverage = test_reach.map_or_else(
+    let test_coverage = input.test_reach.map_or_else(
         || retained_graph.static_test_coverage(),
         super::test_reach::TestReachGraph::static_test_coverage,
     );
@@ -2610,9 +2597,9 @@ pub(super) fn compute_file_scores(
     let results = &analysis_output.results;
 
     let circular_files = super::cycle_files::collect_circular_files(results);
-    let top_complex_fns = collect_top_complex_fns(modules, file_paths);
+    let top_complex_fns = collect_top_complex_fns(input.modules, input.file_paths);
     let cycle_members = super::cycle_files::collect_cycle_members(results);
-    let direct_callers = collect_direct_callers(graph, file_paths);
+    let direct_callers = collect_direct_callers(graph, input.file_paths);
     let unused_export_names = collect_unused_export_names(results);
 
     let unused_files: rustc_hash::FxHashSet<&std::path::Path> = results
@@ -2626,36 +2613,43 @@ pub(super) fn compute_file_scores(
     let FileScoreCoverageSetup {
         module_by_id,
         coverage,
-    } = prepare_file_score_coverage_setup(modules, file_paths, results, graph, test_coverage, root);
+    } = prepare_file_score_coverage_setup(
+        input.modules,
+        input.file_paths,
+        results,
+        graph,
+        test_coverage,
+        input.root,
+    );
 
     let template_inherit =
-        build_template_inherit_contexts(graph, test_coverage, &module_by_id, file_paths);
+        build_template_inherit_contexts(graph, test_coverage, &module_by_id, input.file_paths);
 
     let mut acc = accumulate_file_scores(
         unused_export_names,
         &FileScoreLoopCtx {
             graph,
             test_coverage,
-            file_paths,
+            file_paths: input.file_paths,
             module_by_id: &module_by_id,
             unused_files: &unused_files,
             unused_exports_by_path: &unused_exports_by_path,
             template_inherit: &template_inherit,
-            istanbul_coverage,
-            root,
-            crap_thresholds,
+            istanbul_coverage: input.istanbul_coverage,
+            root: input.root,
+            crap_thresholds: input.crap_thresholds,
         },
     );
     acc.scores = finalize_file_score_list(
         acc.scores,
-        changed_files,
-        crap_thresholds.resolver.global.crap,
+        input.changed_files,
+        input.crap_thresholds.resolver.global.crap,
     );
 
     Ok(build_file_score_output(FileScoreOutputParts {
         graph,
-        with_static_links,
-        file_paths,
+        with_static_links: input.with_static_links,
+        file_paths: input.file_paths,
         results,
         scores: acc.scores,
         coverage,
@@ -2671,7 +2665,7 @@ pub(super) fn compute_file_scores(
         istanbul_total: acc.istanbul_total,
         istanbul_files_joined: acc.istanbul_files_joined,
         istanbul_files_total: acc.istanbul_files_total,
-        coverage_input_format: istanbul_coverage.map(IstanbulCoverage::format),
+        coverage_input_format: input.istanbul_coverage.map(IstanbulCoverage::format),
         per_function_crap: acc.per_function_crap,
         template_inherit,
     }))

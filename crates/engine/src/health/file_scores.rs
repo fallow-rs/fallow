@@ -36,6 +36,8 @@ pub struct FileScoresAndChurnInput<'a> {
     pub(crate) enforce_crap: bool,
     /// Full-project graph for test reachability in production mode.
     pub(crate) test_reach: &'a SharedTestReach<'a>,
+    /// True when only changed-file CRAP scoring and scoped vital signs are needed.
+    pub(crate) changed_crap_only: bool,
 }
 
 /// Compute file scores while git churn loads on a second thread.
@@ -71,6 +73,7 @@ pub fn compute_file_scores_and_churn<T>(
                 with_static_links: needs_churn,
                 test_reach: input.test_reach,
                 shallow_directories: input.opts.shallow_directories,
+                changed_crap_only: input.changed_crap_only,
             })?
         } else {
             (None, None, None)
@@ -127,6 +130,7 @@ struct FileScoreInput<'a> {
     with_static_links: bool,
     test_reach: &'a SharedTestReach<'a>,
     shallow_directories: bool,
+    changed_crap_only: bool,
 }
 
 fn compute_filtered_file_scores(input: FileScoreInput<'_>) -> Result<FileScoreResult, HealthError> {
@@ -166,19 +170,24 @@ fn compute_filtered_file_scores(input: FileScoreInput<'_>) -> Result<FileScoreRe
             );
             report
         });
-    match compute_file_scores(
-        scoring::FileScoreComputeInput {
-            modules: input.modules,
-            file_paths: input.file_paths,
-            changed_files: input.changed_files,
-            istanbul_coverage: input.istanbul_coverage,
-            root: &input.config.root,
-            crap_thresholds: input.crap_thresholds,
-            with_static_links: input.with_static_links,
-            test_reach: input.test_reach.get(),
-        },
-        analysis_output,
-    ) {
+    let score_input = scoring::FileScoreComputeInput {
+        modules: input.modules,
+        file_paths: input.file_paths,
+        changed_files: input.changed_files,
+        istanbul_coverage: input.istanbul_coverage,
+        root: &input.config.root,
+        crap_thresholds: input.crap_thresholds,
+        with_static_links: input.with_static_links,
+        test_reach: input.test_reach.get(),
+    };
+    let score_result = if input.changed_crap_only
+        && let Some(changed) = input.changed_files
+    {
+        scoring::compute_changed_crap_file_scores(score_input, analysis_output, changed)
+    } else {
+        compute_file_scores(score_input, analysis_output)
+    };
+    match score_result {
         Ok(mut output) => {
             output.shallow_directories = shallow_directories;
             if let Some(ws) = input.ws_roots {

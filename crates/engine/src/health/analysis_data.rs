@@ -39,6 +39,7 @@ pub(super) struct HealthAnalysisDataInput<'a> {
     pub(super) seams: &'a HealthSeams<'a>,
     pub(super) threshold_resolver: &'a super::threshold_overrides::ThresholdOverrideResolver,
     pub(super) enforce_crap: bool,
+    pub(super) changed_crap_only: bool,
 }
 
 pub(super) fn prepare_health_analysis_data(
@@ -82,6 +83,7 @@ pub(super) fn prepare_health_analysis_data(
                 threshold_resolver: input.threshold_resolver,
                 enforce_crap: input.enforce_crap,
                 test_reach: &test_reach,
+                changed_crap_only: input.changed_crap_only,
             },
             || {
                 let runtime_coverage = analyze_runtime_coverage(
