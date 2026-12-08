@@ -459,7 +459,10 @@ const fn dir_traversal_flags() -> rustix::fs::OFlags {
 
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
     {
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW
+        OFlags::PATH
+            .union(OFlags::DIRECTORY)
+            .union(OFlags::CLOEXEC)
+            .union(OFlags::NOFOLLOW)
     }
     #[cfg(target_os = "macos")]
     {
@@ -478,7 +481,10 @@ const fn dir_traversal_flags() -> rustix::fs::OFlags {
         target_os = "macos"
     )))]
     {
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW
+        OFlags::RDONLY
+            .union(OFlags::DIRECTORY)
+            .union(OFlags::CLOEXEC)
+            .union(OFlags::NOFOLLOW)
     }
 }
 
