@@ -12,8 +12,8 @@ use crate::dupes::{DupesOptions, DupesResult};
 
 /// The duplication pass that the dead-code pass runs after its parse, beside
 /// its module graph. The parse gives the duplication tokens of each
-/// JavaScript or TypeScript file, so the duplication pass does not read or
-/// parse these files again.
+/// JavaScript or TypeScript file. Uncached focused runs keep only token hashes
+/// for non-focus files and hydrate surviving clone candidates from disk.
 pub struct CombinedDupesOnParse<'a> {
     dupes_opts: DupesOptions<'a>,
     tokens: SharedParseTokens,
@@ -24,19 +24,20 @@ pub struct CombinedDupesOnParse<'a> {
 
 impl<'a> CombinedDupesOnParse<'a> {
     pub fn new(dupes_opts: DupesOptions<'a>) -> Self {
-        Self::with_delta_slot(dupes_opts, None)
+        Self::with_files_and_delta_slot(dupes_opts, None, None)
     }
 
-    pub fn with_delta_slot(
+    pub fn with_files_and_delta_slot(
         dupes_opts: DupesOptions<'a>,
+        files: Option<Vec<DiscoveredFile>>,
         delta_slot: Option<&'a AuditDupeDeltaSlot>,
     ) -> Self {
-        let tokens = crate::dupes::shared_parse_tokens(&dupes_opts);
+        let tokens = crate::dupes::shared_parse_tokens(&dupes_opts, files.as_ref().map(Vec::len));
         Self {
             dupes_opts,
             tokens,
             delta_slot,
-            files: Mutex::new(None),
+            files: Mutex::new(files),
             result: Mutex::new(None),
         }
     }
