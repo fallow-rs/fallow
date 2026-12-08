@@ -134,14 +134,7 @@ fn run_inner(
     )?;
 
     let run = resolve().map_err(UploadError::Validation)?;
-    let dead_code = upload_common::dead_code(&run)?;
-    let config = dead_code.config().clone();
-    let results = dead_code
-        .open_session()
-        .analyze_dead_code_with_artifacts(false, false)
-        .map(|analysis| analysis.results)
-        .map_err(|err| UploadError::Validation(format!("analysis failed: {err}")))?;
-    let findings = collect_findings(&config, &results);
+    let findings = analyze_findings(&run)?;
 
     if findings.len() > STATIC_FINDINGS_MAX {
         return Err(UploadError::PayloadTooLarge(format!(
@@ -176,6 +169,21 @@ fn run_inner(
         &api_key,
         &payload,
     )
+}
+
+/// Run the dead-code analysis of the resolved run and map its results to the
+/// findings of the upload.
+fn analyze_findings(
+    run: &fallow_engine::resolved_run::ResolvedRun,
+) -> Result<Vec<StaticFinding>, UploadError> {
+    let dead_code = upload_common::dead_code(run)?;
+    let config = dead_code.config().clone();
+    let results = dead_code
+        .open_session()
+        .analyze_dead_code_with_artifacts(false, false)
+        .map(|analysis| analysis.results)
+        .map_err(|err| UploadError::Validation(format!("analysis failed: {err}")))?;
+    Ok(collect_findings(&config, &results))
 }
 
 /// Map the static analysis results into the cloud finding wire shape.
