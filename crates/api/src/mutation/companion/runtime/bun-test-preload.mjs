@@ -9,8 +9,9 @@ import { CHILD_ENV, CHILD_TOKEN_ENV, readOverlay, takeChildEnv } from "./child.m
 import { createChildHooks } from "./child-coverage.mjs";
 import { installChildHooks } from "./child-hooks.mjs";
 
-// The bun-test adapter starts one `bun test` process for each test file with
-// `--preload` of this file. It runs before the test file loads.
+// The bun-test adapter starts one `bun test` process for each test file. A
+// generated config file lists this file as the first `[test] preload`, so it
+// runs before the project preloads and the test file (issue #6030).
 const overlayPath = takeChildEnv(CHILD_ENV.overlay);
 const active = takeChildEnv(CHILD_ENV.active);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
