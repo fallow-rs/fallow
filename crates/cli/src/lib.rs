@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod api;
+mod api_retry;
 #[cfg(test)]
 mod architecture_boundaries;
 mod audit;

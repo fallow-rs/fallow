@@ -33,13 +33,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::report::colorize::Colorize as _;
 
-use crate::api::{
-    ResponseBodyReader, SendCompactJson, parse_error_envelope, sanitize_network_error,
-    try_api_agent_with_timeout,
-};
+use crate::api::{SendCompactJson, try_api_agent_with_timeout};
+use crate::api_retry::{RetryPolicy, retry_upload};
 use crate::coverage::upload_common::{
-    self, UploadError, display_endpoint_url, format_count, format_upload_error_message,
-    to_posix_string,
+    self, UploadError, display_endpoint_url, format_count, to_posix_string,
 };
 use crate::report::format_bytes;
 
@@ -1108,44 +1105,39 @@ fn upload(
 
     let agent = try_api_agent_with_timeout(UPLOAD_CONNECT_TIMEOUT_SECS, UPLOAD_TOTAL_TIMEOUT_SECS)
         .map_err(|err| UploadError::Network(err.to_string()))?;
-    let mut request = agent
-        .post(&url)
-        .header("Authorization", &format!("Bearer {api_key}"));
-    if let Some(id) = deployment_id {
-        request = request.header(super::vercel_upload::DEPLOYMENT_ID_HEADER, id);
-    }
-    let mut response = request.send_compact_json(payload).map_err(|err| {
-        UploadError::Network(sanitize_network_error(&format!("network error: {err}")))
-    })?;
+    let data: InventoryResponseEnvelope =
+        retry_upload(RetryPolicy::from_env(), LOG_PREFIX, None, || {
+            upload_common::send_upload_attempt(
+                "upload-inventory",
+                || {
+                    let mut request = agent
+                        .post(&url)
+                        .header("Authorization", &format!("Bearer {api_key}"));
+                    if let Some(id) = deployment_id {
+                        request = request.header(super::vercel_upload::DEPLOYMENT_ID_HEADER, id);
+                    }
+                    request.send_compact_json(payload)
+                },
+                classify_upload_error,
+            )
+        })?;
 
-    let status = response.status().as_u16();
-    if matches!(status, 200 | 201) {
-        let data: InventoryResponseEnvelope = response
-            .read_json()
-            .map_err(|err| UploadError::ServerError(format!("malformed response body: {err}")))?;
-        let func_count = usize::try_from(data.data.function_count).unwrap_or(usize::MAX);
-        println!(
-            "{LOG_PREFIX}: {} ({}) · {} functions · {} stored",
-            "ok".green().bold(),
-            data.data.id,
-            format_count(func_count),
-            format_bytes(data.data.blob_size),
-        );
-        println!(
-            "  -> Inventory stored. The Untracked filter lights up once runtime coverage arrives for this SHA. Dashboard: {}",
-            upload_common::dashboard_repo_url(project_id)
-        );
-        if let Some(overlap) = data.data.path_overlap.as_ref() {
-            print_overlap_warning_if_needed(overlap);
-        }
-        return Ok(());
+    let func_count = usize::try_from(data.data.function_count).unwrap_or(usize::MAX);
+    println!(
+        "{LOG_PREFIX}: {} ({}) · {} functions · {} stored",
+        "ok".green().bold(),
+        data.data.id,
+        format_count(func_count),
+        format_bytes(data.data.blob_size),
+    );
+    println!(
+        "  -> Inventory stored. The Untracked filter lights up once runtime coverage arrives for this SHA. Dashboard: {}",
+        upload_common::dashboard_repo_url(project_id)
+    );
+    if let Some(overlap) = data.data.path_overlap.as_ref() {
+        print_overlap_warning_if_needed(overlap);
     }
-
-    let body = response.read_to_string().unwrap_or_default();
-    let envelope = parse_error_envelope(&body);
-    let code = envelope.code();
-    let message = format_upload_error_message("upload-inventory", status, &body, code, &envelope);
-    classify_upload_error(status, code, message)
+    Ok(())
 }
 
 fn classify_upload_error(

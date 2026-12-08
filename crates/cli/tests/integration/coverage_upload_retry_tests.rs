@@ -1,0 +1,288 @@
+//! Retry behavior of the Fallow Cloud upload commands: a transient failure
+//! gets a retry, and a permanent failure does not.
+
+use std::io::Write;
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+
+use crate::common::{commit_all, fallow_bin, git};
+use crate::http_stub::{accept_within, read_request};
+
+const TEST_TOKEN: &str = "test-upload-retry-secret";
+const INVENTORY_OK: &str = r#"{"data":{"id":"finv_test","functionCount":1,"blobSize":1}}"#;
+const STATIC_FINDINGS_OK: &str = r#"{"data":{"gitSha":"abcdef123456","count":1}}"#;
+
+fn project() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"upload-retry","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/index.ts"),
+        "export const main = (): number => 1;\nexport const unused = (): number => 2;\n",
+    )
+    .unwrap();
+    git(dir.path(), &["init", "-b", "main"]);
+    commit_all(dir.path(), "initial");
+    dir
+}
+
+fn upload_command(root: &Path, subcommand: &str, endpoint: &str) -> Command {
+    let mut command = Command::new(fallow_bin());
+    command
+        .current_dir(root)
+        .args([
+            "coverage",
+            subcommand,
+            "--project-id",
+            "owner/repo",
+            "--git-sha",
+            "abcdef123456",
+            "--api-endpoint",
+            endpoint,
+        ])
+        .env("FALLOW_API_KEY", TEST_TOKEN)
+        .env_remove("FALLOW_API_RETRIES")
+        .env_remove("FALLOW_API_RETRY_DELAY")
+        .env_remove("VERCEL")
+        .env_remove("VERCEL_DEPLOYMENT_ID");
+    command
+}
+
+fn reply(status_line: &str, extra_headers: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\n{extra_headers}\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn source_map_command(root: &Path, endpoint: &str) -> Command {
+    std::fs::create_dir_all(root.join("dist")).unwrap();
+    std::fs::write(root.join("dist/app.js"), "main();\n").unwrap();
+    std::fs::write(
+        root.join("dist/app.js.map"),
+        r#"{"version":3,"file":"app.js","sources":["../src/index.ts"],"names":[],"mappings":"AAAA"}"#,
+    )
+    .unwrap();
+    let mut command = Command::new(fallow_bin());
+    command
+        .current_dir(root)
+        .args([
+            "coverage",
+            "upload-source-maps",
+            "--repo",
+            "owner/repo",
+            "--git-sha",
+            "abcdef123456",
+            "--endpoint",
+            endpoint,
+        ])
+        .env("FALLOW_API_KEY", TEST_TOKEN)
+        .env_remove("FALLOW_API_RETRIES")
+        .env_remove("FALLOW_API_RETRY_DELAY")
+        .env_remove("VERCEL")
+        .env_remove("VERCEL_DEPLOYMENT_ID");
+    command
+}
+
+/// Serve the scripted replies in order, then report how many requests
+/// arrived. One request past the script gets no reply and counts as extra.
+fn run_against_script(
+    script: Vec<String>,
+    command_for: impl FnOnce(&str) -> Command,
+) -> (Output, usize) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let mut command = command_for(&endpoint);
+    let server = thread::spawn(move || {
+        let mut served = 0;
+        for response in &script {
+            let Some(mut stream) = accept_within(&listener, Duration::from_secs(30)) else {
+                return served;
+            };
+            let _ = read_request(&mut stream);
+            stream.write_all(response.as_bytes()).unwrap();
+            served += 1;
+        }
+        if accept_within(&listener, Duration::from_millis(500)).is_some() {
+            served += 1;
+        }
+        served
+    });
+    let output = command.output().unwrap();
+    let served = server.join().unwrap();
+    (output, served)
+}
+
+fn stderr_of(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn transient_then_ok(ok_body: &str) -> Vec<String> {
+    vec![
+        reply(
+            "503 Service Unavailable",
+            "Retry-After: 0\r\n",
+            r#"{"error":{"code":"unavailable","message":"try again"}}"#,
+        ),
+        reply(
+            "429 Too Many Requests",
+            "Retry-After: 0\r\n",
+            r#"{"error":{"code":"rate_limited","message":"slow down"}}"#,
+        ),
+        reply("201 Created", "", ok_body),
+    ]
+}
+
+#[test]
+fn inventory_upload_retries_transient_statuses_and_reports_the_successful_attempt() {
+    let project = project();
+    let started = Instant::now();
+    let (output, served) = run_against_script(transient_then_ok(INVENTORY_OK), |endpoint| {
+        upload_command(project.path(), "upload-inventory", endpoint)
+    });
+    let stderr = stderr_of(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(served, 3, "{stderr}");
+    // `Retry-After: 0` replaces the default backoff of several seconds.
+    assert!(started.elapsed() < Duration::from_secs(5), "{stderr}");
+    assert!(stderr.contains("attempt 1/3 failed (HTTP 503)"), "{stderr}");
+    assert!(stderr.contains("attempt 2/3 failed (HTTP 429)"), "{stderr}");
+    assert!(stderr.contains("succeeded on attempt 3/3"), "{stderr}");
+    assert!(!stderr.contains(TEST_TOKEN));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("attempt"),
+        "retry notes go to stderr: {stdout}"
+    );
+}
+
+#[test]
+fn static_findings_upload_retries_transient_statuses() {
+    let project = project();
+    let (output, served) = run_against_script(transient_then_ok(STATIC_FINDINGS_OK), |endpoint| {
+        upload_command(project.path(), "upload-static-findings", endpoint)
+    });
+    let stderr = stderr_of(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(served, 3, "{stderr}");
+    assert!(stderr.contains("succeeded on attempt 3/3"), "{stderr}");
+}
+
+#[test]
+fn inventory_upload_to_a_closed_port_exits_7_after_every_attempt() {
+    let project = project();
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let output = upload_command(project.path(), "upload-inventory", &closed)
+        .env("FALLOW_API_RETRY_DELAY", "0")
+        .output()
+        .unwrap();
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(7), "{stderr}");
+    assert!(
+        stderr.contains("attempt 1/3 failed (network error"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("attempt 2/3 failed (network error"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("attempt 3/3 failed"), "{stderr}");
+}
+
+#[test]
+fn upload_retries_respect_fallow_api_retries() {
+    let project = project();
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let output = upload_command(project.path(), "upload-static-findings", &closed)
+        .env("FALLOW_API_RETRY_DELAY", "0")
+        .env("FALLOW_API_RETRIES", "1")
+        .output()
+        .unwrap();
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(7), "{stderr}");
+    assert!(!stderr.contains("retrying"), "{stderr}");
+}
+
+/// A permanent failure gets one request. The zero retry delay makes a wrong
+/// retry arrive at once, inside the window of the extra-request check.
+fn assert_no_retry(subcommand: &str, status_line: &str, body: &str, exit_code: i32) {
+    let project = project();
+    let (output, served) = run_against_script(vec![reply(status_line, "", body)], |endpoint| {
+        let mut command = upload_command(project.path(), subcommand, endpoint);
+        command.env("FALLOW_API_RETRY_DELAY", "0");
+        command
+    });
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(exit_code), "{stderr}");
+    assert_eq!(served, 1, "{stderr}");
+    assert!(!stderr.contains("retrying"), "{stderr}");
+}
+
+#[test]
+fn inventory_upload_does_not_retry_a_validation_error() {
+    assert_no_retry(
+        "upload-inventory",
+        "400 Bad Request",
+        r#"{"error":{"code":"invalid_request","message":"bad payload"}}"#,
+        10,
+    );
+}
+
+#[test]
+fn static_findings_upload_does_not_retry_an_auth_error() {
+    assert_no_retry(
+        "upload-static-findings",
+        "401 Unauthorized",
+        r#"{"error":{"code":"unauthorized","message":"bad key"}}"#,
+        12,
+    );
+}
+
+#[test]
+fn inventory_upload_does_not_retry_a_500() {
+    assert_no_retry(
+        "upload-inventory",
+        "500 Internal Server Error",
+        r#"{"error":{"code":"internal","message":"broken"}}"#,
+        13,
+    );
+}
+
+#[test]
+fn source_map_upload_uses_the_shared_retry_policy() {
+    let project = project();
+    let script = vec![
+        reply("503 Service Unavailable", "Retry-After: 0\r\n", "{}"),
+        reply("201 Created", "", r#"{"data":{"fileSize":1}}"#),
+    ];
+    let (output, served) = run_against_script(script, |endpoint| {
+        source_map_command(project.path(), endpoint)
+    });
+    let stderr = stderr_of(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(served, 2, "{stderr}");
+    assert!(
+        stderr.contains("app.js.map: attempt 1/3 failed (HTTP 503)"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("app.js.map: upload succeeded on attempt 2/3"),
+        "{stderr}"
+    );
+}

@@ -8,7 +8,6 @@ use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::SystemTime;
 
 use crate::report::colorize::Colorize as _;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -18,8 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{
     NETWORK_EXIT_CODE, ResponseBodyReader, SendCompactJson, parse_error_envelope,
-    response_message_suffix, retry_delay_for_status, sanitize_network_error, should_retry_status,
+    response_message_suffix, sanitize_network_error, should_retry_status,
     try_api_agent_with_timeout,
+};
+use crate::api_retry::{
+    AttemptFailure, RetryPolicy, is_transient_transport_error, retry_after_header, retry_upload,
 };
 use crate::coverage::generated_line_starts;
 use crate::coverage::source_map_sources::{
@@ -35,7 +37,6 @@ const LOG_PREFIX: &str = "fallow coverage upload-source-maps";
 const DEFAULT_ENDPOINT: &str = "https://api.fallow.cloud";
 const CONNECT_TIMEOUT_SECS: u64 = 5;
 const TOTAL_TIMEOUT_SECS: u64 = 60;
-const MAX_ATTEMPTS: u8 = 3;
 const WARN_MAP_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_MAP_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -1013,43 +1014,26 @@ fn upload_one(
     auth: UploadAuth<'_>,
     map: &PreparedSourceMap,
 ) -> MapOutcome {
-    for attempt in 1..=MAX_ATTEMPTS {
-        match send_source_map(agent, endpoint_override, repo, git_sha, auth, map) {
-            Ok(response) => {
-                println!(
-                    "  {} {} ({})",
-                    "ok".green(),
-                    map.candidate.file_name,
-                    format_bytes(response.data.file_size),
-                );
-                return MapOutcome::Success;
-            }
-            Err(err) if err.retryable && attempt < MAX_ATTEMPTS => {
-                let retry_delay = retry_delay_for_status(
-                    err.status.unwrap_or(502),
-                    err.retry_after.as_deref(),
-                    attempt,
-                    SystemTime::now(),
-                );
-                eprintln!(
-                    "{LOG_PREFIX}: {} retrying {} in {}ms (attempt {}/{MAX_ATTEMPTS})",
-                    "warning".yellow().bold(),
-                    map.candidate.file_name,
-                    retry_delay.as_millis(),
-                    attempt + 1,
-                );
-                std::thread::sleep(retry_delay);
-            }
-            Err(err) => {
-                return MapOutcome::failed(&map.candidate, err.kind, err.message);
-            }
+    let sent = retry_upload(
+        RetryPolicy::from_env(),
+        LOG_PREFIX,
+        Some(&map.candidate.file_name),
+        || send_source_map(agent, endpoint_override, repo, git_sha, auth, map),
+    );
+    match sent {
+        Ok(response) => {
+            println!(
+                "  {} {} ({})",
+                "ok".green(),
+                map.candidate.file_name,
+                format_bytes(response.data.file_size),
+            );
+            MapOutcome::Success
+        }
+        Err(SourceMapFailure { kind, message }) => {
+            MapOutcome::failed(&map.candidate, kind, message)
         }
     }
-    MapOutcome::failed(
-        &map.candidate,
-        FailureKind::Network,
-        "upload failed after retries".to_owned(),
-    )
 }
 
 #[derive(Debug, Serialize)]
@@ -1079,12 +1063,9 @@ struct SourceMapUploadData {
 }
 
 #[derive(Debug)]
-struct UploadAttemptError {
-    message: String,
-    retryable: bool,
-    status: Option<u16>,
-    retry_after: Option<String>,
+struct SourceMapFailure {
     kind: FailureKind,
+    message: String,
 }
 
 fn send_source_map(
@@ -1094,7 +1075,7 @@ fn send_source_map(
     git_sha: &str,
     auth: UploadAuth<'_>,
     map: &PreparedSourceMap,
-) -> Result<SourceMapUploadEnvelope, UploadAttemptError> {
+) -> Result<SourceMapUploadEnvelope, AttemptFailure<SourceMapFailure>> {
     let url = upload_common::endpoint_url(endpoint_override, repo, "source-maps");
     let payload = SourceMapRequest {
         git_sha,
@@ -1108,42 +1089,50 @@ fn send_source_map(
     if let Some(id) = auth.deployment_id {
         request = request.header(super::vercel_upload::DEPLOYMENT_ID_HEADER, id);
     }
-    let mut response = request
-        .send_compact_json(&payload)
-        .map_err(|err| UploadAttemptError {
-            message: sanitize_network_error(&format!("network error: {err}")),
-            retryable: true,
-            status: Some(502),
-            retry_after: None,
+    let mut response = request.send_compact_json(&payload).map_err(|err| {
+        let message = sanitize_network_error(&format!("network error: {err}"));
+        let failure = SourceMapFailure {
             kind: FailureKind::Network,
-        })?;
+            message: message.clone(),
+        };
+        if is_transient_transport_error(&err) {
+            AttemptFailure::Transient {
+                reason: message,
+                retry_after: None,
+                error: failure,
+            }
+        } else {
+            AttemptFailure::Permanent(failure)
+        }
+    })?;
 
     let status = response.status().as_u16();
     if matches!(status, 200 | 201) {
         return response
             .read_json::<SourceMapUploadEnvelope>()
-            .map_err(|err| UploadAttemptError {
-                message: format!("malformed response body: {err}"),
-                retryable: false,
-                status: None,
-                retry_after: None,
-                kind: FailureKind::Http,
+            .map_err(|err| {
+                AttemptFailure::Permanent(SourceMapFailure {
+                    kind: FailureKind::Http,
+                    message: format!("malformed response body: {err}"),
+                })
             });
     }
 
-    let retry_after = response
-        .headers()
-        .get("Retry-After")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
+    let retry_after = retry_after_header(&response);
     let body = response.body_mut().read_to_string().unwrap_or_default();
-    Err(UploadAttemptError {
-        message: classify_http_error(status, &body),
-        retryable: should_retry_status(status),
-        status: Some(status),
-        retry_after,
+    let failure = SourceMapFailure {
         kind: FailureKind::Http,
-    })
+        message: classify_http_error(status, &body),
+    };
+    if should_retry_status(status) {
+        Err(AttemptFailure::Transient {
+            reason: format!("HTTP {status}"),
+            retry_after,
+            error: failure,
+        })
+    } else {
+        Err(AttemptFailure::Permanent(failure))
+    }
 }
 
 fn display_endpoint_url(override_endpoint: Option<&str>, repo: &str) -> String {

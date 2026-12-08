@@ -108,6 +108,12 @@ pub enum CoverageCli {
     /// remains offline). See
     /// `https://fallow.tools/docs/analysis/runtime-coverage/`.
     ///
+    /// Retries a transient failure (a connect, DNS, timeout or reset error, or
+    /// HTTP 429, 502, 503 or 504) up to 3 attempts in total, after 2 s and
+    /// then 4 s, or after the `Retry-After` delay of the server.
+    /// `FALLOW_API_RETRIES` and `FALLOW_API_RETRY_DELAY` change the attempts
+    /// and the first delay.
+    ///
     /// Exit codes: 0 ok, 7 network error, 10 validation error, 11 payload too
     /// large, 12 auth rejected, 13 server error.
     UploadInventory {
@@ -195,6 +201,12 @@ pub enum CoverageCli {
     /// Uploads `.map` files under the repository and git SHA so Fallow Cloud
     /// can map bundled runtime paths back to original source files. Run from
     /// the repository root to preserve repo-relative paths.
+    ///
+    /// Retries a transient failure (a connect, DNS, timeout or reset error, or
+    /// HTTP 429, 502, 503 or 504) up to 3 attempts in total, after 2 s and
+    /// then 4 s, or after the `Retry-After` delay of the server.
+    /// `FALLOW_API_RETRIES` and `FALLOW_API_RETRY_DELAY` change the attempts
+    /// and the first delay.
     UploadSourceMaps {
         /// Directory to scan recursively for source maps.
         #[arg(
@@ -272,6 +284,12 @@ pub enum CoverageCli {
     /// under the repository and git SHA so Fallow Cloud can display them
     /// alongside runtime coverage. Each upload replaces any previous findings
     /// for the same SHA.
+    ///
+    /// Retries a transient failure (a connect, DNS, timeout or reset error, or
+    /// HTTP 429, 502, 503 or 504) up to 3 attempts in total, after 2 s and
+    /// then 4 s, or after the `Retry-After` delay of the server.
+    /// `FALLOW_API_RETRIES` and `FALLOW_API_RETRY_DELAY` change the attempts
+    /// and the first delay.
     UploadStaticFindings {
         /// Fallow Cloud live API key (not a publishable ingest key). Overrides
         /// `$FALLOW_API_KEY`.
