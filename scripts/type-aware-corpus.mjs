@@ -1166,6 +1166,7 @@ const runSupplementalMode = async (options, rawDir, iteration, mode) => {
 
 const collectSupplementalRuns = async (options) => {
   const rawDir = resolve(DEFAULT_OUT_DIR, "supplemental");
+  mkdirSync(rawDir, { recursive: true });
   const runs = [];
   for (let iteration = 0; iteration < 2; iteration += 1) {
     for (const mode of runOrderForIteration(iteration)) {

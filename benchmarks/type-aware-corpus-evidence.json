@@ -2,14 +2,14 @@
   "schema_version": 1,
   "generated_from": {
     "discovery_provenance": {
-      "generated_at": "2026-12-05T18:03:02.828Z",
+      "generated_at": "2026-12-08T17:30:18.851Z",
       "manifest_sha256": "e9ed2fcfb3f872f258bff97ebfe888e61d35487b7aec88301cd26655581bafdc",
       "fallow": {
-        "version": "fallow 3.53.0",
-        "sha256": "2a0c8192d436aa22ce07369b60b7692493b99ee65dbdf912196bb66b7be214d0"
+        "version": "fallow 3.55.0",
+        "sha256": "56fcf65a743f495aece6a360effccbb68d711dc9bf71541d5460bb2de59d1fd6"
       },
       "sidecar": {
-        "sha256": "441a525c3c9af44d0422f47aeb471dc287bf2a6c3a1efc396dbc7bd434f05e4f"
+        "sha256": "0de4cfc749c86e68ca4831dbb6c8662e911aceaec7cf4d728aedab95a6dea697"
       },
       "runtime": {
         "platform": "darwin",
@@ -18,84 +18,84 @@
       },
       "dependency_environments": {
         "svelte": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "vue-core": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "astro": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "typescript": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "next.js": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "preact": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "query": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "vite": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "fastify": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         },
         "zod": {
-          "dependency_installation": "ancestor-workspace",
-          "path_base": "fallow-workspace-root",
-          "dependency_root": ".",
-          "lockfile": "pnpm-lock.yaml",
-          "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-          "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+          "dependency_installation": "pinned-corpus-set",
+          "path_base": "corpus-dependency-install",
+          "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+          "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+          "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+          "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
         }
       },
       "fixtures": [
@@ -162,14 +162,14 @@
       ]
     },
     "evidence_producer": {
-      "protocol_version": 13,
-      "sidecar_sha256": "441a525c3c9af44d0422f47aeb471dc287bf2a6c3a1efc396dbc7bd434f05e4f",
-      "request_set_sha256": "11f02850fa5583c86660e462edc7d2b22a18a46dc573538953f80d0d8207a22f",
-      "response_set_sha256": "fedceb06f5de95f992a78edd8c45db1367967234f151283618d98af2d4cf9a06"
+      "protocol_version": 14,
+      "sidecar_sha256": "0de4cfc749c86e68ca4831dbb6c8662e911aceaec7cf4d728aedab95a6dea697",
+      "request_set_sha256": "9d8751c8b33b1f29508fe5dd99627e05ddb6b407eca0d030201a9a5917770c02",
+      "response_set_sha256": "7e183e258ef5ac9b52a74210342f9ecebf5319d518527251f434874de909cc23"
     },
     "adjudication": {
-      "decisions_sha256": "ea8dd03864924c6c93f578745ab49ba34f9aaf0455a7ffcf4b51cb4307e929bc",
-      "reviewed_on": "2026-12-05",
+      "decisions_sha256": "e0e32e9160ddba82284da91ddf489e7d81b563b7cbefded2e23c84846aa77966",
+      "reviewed_on": "2026-12-08",
       "reviewer": "primary-source-adjudication",
       "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
       "independent_signoff": {
@@ -177,9 +177,9 @@
         "reviews": [
           {
             "project_id": "svelte",
-            "candidate_count": 62,
-            "candidate_set_sha256": "52f7b9918dc0dd24dd3701d2571da91182997767ccfea1299f1e3a08ac7ebe76",
-            "evidence_sha256": "fcad5e093626ff8e0660594209c4ab5f253e022aee82115f5fe124b1c6e37ef0",
+            "candidate_count": 61,
+            "candidate_set_sha256": "435556bf63e921ebe0ef0dcb70436ed0b16e754a7db3da17e2f5361aa6de2c0c",
+            "evidence_sha256": "5cefe993ae4aaf88179706e95bf3564c40836ec3a65b80e9341267a740a83866",
             "reviewer": "independent-source-review-svelte",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -268,25 +268,25 @@
       "multiple_feature_buckets": true
     },
     "accuracy": {
-      "candidate_count": 429,
+      "candidate_count": 428,
       "confirmed_used_count": 169,
-      "contract_preserved_count": 73,
+      "contract_preserved_count": 72,
       "retained_count": 187,
       "truth_counts": {
         "used": 169,
-        "preserved": 73,
+        "preserved": 72,
         "unused": 2,
         "indeterminate": 185
       },
       "confirmation_precision": 1,
       "correct_confirmed_count": 169,
-      "confirmation_yield": 0.393939,
-      "checked_candidate_count": 419,
-      "checked_confirmation_yield": 0.403341,
+      "confirmation_yield": 0.39486,
+      "checked_candidate_count": 418,
+      "checked_confirmation_yield": 0.404306,
       "blocking_diagnostics_count": 10,
-      "blocking_diagnostics_share": 0.02331,
+      "blocking_diagnostics_share": 0.023364,
       "no_type_evidence_count": 187,
-      "no_type_evidence_share": 0.435897,
+      "no_type_evidence_share": 0.436916,
       "blocked_projects": [
         {
           "project_id": "astro",
@@ -327,15 +327,15 @@
           ]
         }
       ],
-      "safe_resolution_yield": 0.564103,
-      "adjudicated_truth_count": 244,
-      "adjudicated_truth_coverage": 0.568765,
+      "safe_resolution_yield": 0.563084,
+      "adjudicated_truth_count": 243,
+      "adjudicated_truth_coverage": 0.567757,
       "adjudication_scope": "Baseline class members only: confirmed uses, required contracts, and reviewed declaration-only negatives. Semantic-only promotions and indeterminate candidates are excluded; corpus-wide recall is not claimed.",
       "correct_unused_retention": 1,
       "abstained_count": 153,
-      "abstention": 0.356643,
+      "abstention": 0.357477,
       "unresolved_count": 34,
-      "unresolved": 0.079254
+      "unresolved": 0.079439
     },
     "ignored_paths": [
       {
@@ -373,30 +373,31 @@
       "confirmed_feature_buckets": [
         "callback-inference",
         "exact-cross-file-symbol-use",
-        "generics"
+        "generics",
+        "plugin-api"
       ]
     },
     "performance": {
       "baseline_wall_ms": {
-        "median": 415.699,
-        "p95": 2774.104
+        "median": 237.617,
+        "p95": 1979.62
       },
       "refined_wall_ms": {
-        "median": 921.283,
-        "p95": 6119.153
+        "median": 519.73,
+        "p95": 4392.505
       },
       "marginal_overhead_ms": {
         "clock": "process-tree-cpu",
-        "median": 905,
-        "p95": 6039
+        "median": 585,
+        "p95": 5287.5
       },
       "marginal_wall_overhead_ms": {
-        "median": 435.464,
-        "p95": 3393.919
+        "median": 241.246,
+        "p95": 2550.088
       },
       "process_tree_peak_rss_kb": {
-        "baseline_p95": 600596,
-        "refined_p95": 1834598.4
+        "baseline_p95": 622258.4,
+        "refined_p95": 1823820
       },
       "program_counts": [
         1,
@@ -433,26 +434,26 @@
         3502,
         3502,
         3502,
-        843,
-        1266,
+        842,
+        1265,
         237,
         210,
         227,
         221,
-        843,
-        1266,
+        842,
+        1265,
         237,
         210,
         227,
         221,
-        843,
-        1266,
+        842,
+        1265,
         237,
         210,
         227,
         221,
-        843,
-        1266,
+        842,
+        1265,
         237,
         210,
         227,
@@ -475,20 +476,20 @@
         261,
         136,
         69,
-        2111,
-        2732,
+        2110,
+        2684,
         136,
         69,
-        2111,
-        2732,
+        2110,
+        2684,
         136,
         69,
-        2111,
-        2732,
+        2110,
+        2684,
         136,
         69,
-        2111,
-        2732,
+        2110,
+        2684,
         84,
         40,
         84,
@@ -524,16 +525,16 @@
       ],
       "phase_timings_ms": {
         "diagnostics": {
-          "median": 40.5,
-          "p95": 324.3
+          "median": 24.5,
+          "p95": 271.9
         },
         "project_setup": {
-          "median": 70.5,
-          "p95": 1599.15
+          "median": 46.5,
+          "p95": 1089.95
         },
         "symbol_scan": {
-          "median": 183,
-          "p95": 1938.45
+          "median": 149.5,
+          "p95": 1462.15
         }
       },
       "reason_counts": {
@@ -984,7 +985,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "plugin-api"
       ]
     },
     {
@@ -2197,7 +2198,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "plugin-api"
       ]
     },
     {
@@ -2466,7 +2467,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "generics"
       ]
     },
     {
@@ -2561,7 +2562,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "generics"
       ]
     },
     {
@@ -3389,7 +3390,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "callback-inference"
       ]
     },
     {
@@ -3561,7 +3562,7 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3599,8 +3600,7 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference",
-        "generics"
+        "callback-inference"
       ]
     },
     {
@@ -4326,7 +4326,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "generics"
       ]
     },
     {
@@ -4484,7 +4484,7 @@
         }
       ],
       "feature_buckets": [
-        "callback-inference"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4787,7 +4787,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "plugin-api"
       ]
     }
   ],
@@ -5416,25 +5416,6 @@
           "line": 37326,
           "col": 4,
           "excerpt": "host: string;"
-        }
-      }
-    },
-    {
-      "key": "tac_7fbcc5d7d6779b11cdfa",
-      "project_id": "svelte",
-      "declaration": {
-        "path": "packages/svelte/src/reactivity/url.js",
-        "line": 200,
-        "col": 1
-      },
-      "contract": {
-        "relation": "override",
-        "optional": false,
-        "declaration": {
-          "path": "node_modules/@typescript/typescript-darwin-arm64/lib/lib.dom.d.ts",
-          "line": 37339,
-          "col": 4,
-          "excerpt": "toString(): string;"
         }
       }
     },

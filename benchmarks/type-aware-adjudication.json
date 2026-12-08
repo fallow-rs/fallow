@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-12-05",
+  "reviewed_on": "2026-12-08",
   "reviewer": "primary-source-adjudication",
   "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
   "default_confirmed_bucket": "exact-cross-file-symbol-use",
@@ -10,6 +10,15 @@
     "tac_32088e6c4f7a2034f692": "TypeScript Project.getPackageJsonCache occurs only at its internal declaration and has no source consumer in the pinned repository."
   },
   "feature_overrides": {
+    "tac_8e87454cd715cb5bf37c": [
+      "generics"
+    ],
+    "tac_e412c90f6a524fce6e7e": [
+      "generics"
+    ],
+    "tac_9bc83d5e63dc5e3f0a1f": [
+      "generics"
+    ],
     "tac_71d52168787dffda875a": [
       "callback-inference"
     ],
@@ -17,28 +26,33 @@
       "callback-inference"
     ],
     "tac_c4399132fb54506ebf8d": [
-      "callback-inference",
-      "generics"
+      "callback-inference"
+    ],
+    "tac_18e2dacb242082000600": [
+      "plugin-api"
+    ],
+    "tac_7a1f86ad7f82aa7bccdf": [
+      "plugin-api"
     ],
     "tac_b0978104a1568709a4db": [
       "callback-inference"
     ],
-    "tac_c228c46686939fbf7dc5": [
+    "tac_b98088a6e1cd144871eb": [
       "callback-inference"
     ],
     "tac_cb573da83a058bd610e6": [
       "callback-inference"
     ],
-    "tac_ed9172eea61047d43104": [
-      "callback-inference"
+    "tac_ff2014ee73489b71dae1": [
+      "plugin-api"
     ]
   },
   "independent_reviews": [
     {
       "project_id": "svelte",
-      "candidate_count": 62,
-      "candidate_set_sha256": "52f7b9918dc0dd24dd3701d2571da91182997767ccfea1299f1e3a08ac7ebe76",
-      "evidence_sha256": "fcad5e093626ff8e0660594209c4ab5f253e022aee82115f5fe124b1c6e37ef0",
+      "candidate_count": 61,
+      "candidate_set_sha256": "435556bf63e921ebe0ef0dcb70436ed0b16e754a7db3da17e2f5361aa6de2c0c",
+      "evidence_sha256": "5cefe993ae4aaf88179706e95bf3564c40836ec3a65b80e9341267a740a83866",
       "reviewer": "independent-source-review-svelte",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"
@@ -173,5 +187,13 @@
       "method": "Every removed declaration and at least one exact type-resolved use were checked against the pinned public Vitest source.",
       "verdict": "approved"
     }
-  ]
+  ],
+  "overruled_rejections": {
+    "tac_322bc4e69dcc33869f36": {
+      "reason": "The Environment type in packages/vite/src/node/environment.ts is a union that includes UnknownEnvironment. Each listed read of environment.mode type-checks only because UnknownEnvironment declares mode, so the read uses this member. A missing construction site does not remove the type-level use.",
+      "rejected_by": [
+        "reviewer-b"
+      ]
+    }
+  }
 }
