@@ -238,3 +238,28 @@ fn captures_identifier_rooted_injected_chain() {
             .any(|u| u.callee_path == "deps.prismaClient.booking.update")
     );
 }
+
+#[test]
+fn looks_through_typescript_wrappers_in_a_callee_chain() {
+    let info = parse_source(
+        "class S {\n  run() {\n    this.db!.booking.update({});\n    (this.db as Db).booking.create({});\n    (deps.db satisfies Db).booking.delete({});\n    deps!.booking.upsert({});\n    (<Db>deps).booking.findMany({});\n    this.update!();\n  }\n}",
+    );
+    let paths: Vec<_> = info
+        .callee_uses
+        .iter()
+        .map(|u| u.callee_path.as_str())
+        .collect();
+    for expected in [
+        "this.db.booking.update",
+        "this.db.booking.create",
+        "deps.db.booking.delete",
+        "deps.booking.upsert",
+        "deps.booking.findMany",
+    ] {
+        assert!(
+            paths.contains(&expected),
+            "{expected} missing from {paths:?}"
+        );
+    }
+    assert!(!paths.contains(&"this.update"), "{paths:?}");
+}

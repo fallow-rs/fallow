@@ -342,9 +342,7 @@ fn collect_unresolved_callees(
     for callee in info.callee_uses.iter().filter(|callee| !callee.is_new) {
         let path = callee.callee_path.as_str();
         let leading = path.split('.').next().unwrap_or(path);
-        // A chain on a field of `this` has no leading identifier that an import can
-        // bind, so the list leaves it out.
-        if leading == "this" || resolved_locals.contains(leading) || !seen.insert(path) {
+        if resolved_locals.contains(leading) || !seen.insert(path) {
             continue;
         }
         let reason = if path.contains('.') {
@@ -469,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn this_rooted_chains_are_not_listed_as_unresolved() {
+    fn this_rooted_chains_are_listed_as_unresolved_members() {
         let info = ModuleInfo {
             callee_uses: vec![fallow_types::extract::CalleeUse {
                 callee_path: "this.db.booking.update".to_string(),
@@ -478,7 +476,10 @@ mod tests {
             }],
             ..ModuleInfo::empty(FileId(1))
         };
-        assert!(collect_unresolved_callees(&info, &FxHashSet::default()).is_empty());
+        let unresolved = collect_unresolved_callees(&info, &FxHashSet::default());
+        assert_eq!(unresolved.len(), 1);
+        assert_eq!(unresolved[0].callee, "this.db.booking.update");
+        assert_eq!(unresolved[0].reason, UnresolvedReason::MemberOrDynamic);
     }
 
     #[test]

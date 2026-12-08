@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 
 use fallow_config::{EffectKind, ResolvedConfig, RulePackRule, RulePackRuleKind, Severity};
-use fallow_types::extract::{CalleeUse, ImportedName, ModuleInfo};
+use fallow_types::extract::{CalleeUse, ImportedName, ModuleInfo, SinkShape};
 use fallow_types::output::IssueAction;
 use fallow_types::output_dead_code::PolicyViolationFinding;
 use fallow_types::results::{PolicyRuleKind, PolicyViolation, PolicyViolationSeverity};
@@ -814,6 +814,13 @@ fn node_binding_callee_path(module: &ModuleInfo, callee_path: &str) -> Option<St
     })
 }
 
+fn is_call_row(matcher: &super::security::Matcher) -> bool {
+    matches!(
+        matcher.sink_shape,
+        SinkShape::Call | SinkShape::MemberCall | SinkShape::NewExpression
+    )
+}
+
 fn matcher_matches_callee(
     matcher: &super::security::Matcher,
     module: &ModuleInfo,
@@ -821,11 +828,14 @@ fn matcher_matches_callee(
     alias: Option<&fallow_security::AliasedCallee<'_>>,
     declared_deps: &FxHashSet<String>,
 ) -> bool {
+    // `banned-effect` reads calls only, so a row for another operation on the
+    // same path (`el.innerHTML = x`) does not classify `el.innerHTML()`.
     // The pattern check is the cheapest, and the provenance check scans the
     // imports of the module, so the checks run in that order.
-    matcher
-        .first_matching_pattern(matcher.pattern_callee_path(callee_path, alias))
-        .is_some()
+    is_call_row(matcher)
+        && matcher
+            .first_matching_pattern(matcher.pattern_callee_path(callee_path, alias))
+            .is_some()
         && matcher.enabler_satisfied(declared_deps)
         && matcher.provenance_satisfied(
             module,

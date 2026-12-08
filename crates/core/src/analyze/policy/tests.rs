@@ -443,6 +443,62 @@ fn banned_effect_matches_catalogue_effect() {
 }
 
 #[test]
+fn banned_effect_ignores_a_call_of_an_assignment_sink_path() {
+    let root = PathBuf::from("/tmp/policy-test");
+    let config = make_config(
+        root.clone(),
+        vec![pack(vec![banned_effect("no-dom", &[EffectKind::Dom])])],
+        Severity::Warn,
+    );
+    let graph = build_graph(&root, &["src/app.ts"]);
+    // The catalogue knows `*.innerHTML` only as an assignment target, so a call of a
+    // method with that name has no DOM effect.
+    let modules = vec![module(
+        0,
+        vec![
+            callee("view.innerHTML", 0),
+            callee("this.view.innerHTML", 10),
+        ],
+        Vec::new(),
+    )];
+    let suppressions = SuppressionContext::empty();
+    let line_offsets = FxHashMap::default();
+
+    let violations =
+        find_policy_violations(&graph, &modules, &config, &suppressions, &line_offsets);
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[test]
+fn banned_effect_classifies_a_this_rooted_field_chain() {
+    let root = PathBuf::from("/tmp/policy-test");
+    let config = make_config(
+        root.clone(),
+        vec![pack(vec![banned_effect(
+            "no-network",
+            &[EffectKind::Network],
+        )])],
+        Severity::Warn,
+    );
+    let graph = build_graph(&root, &["src/app.ts"]);
+    let modules = vec![module(
+        0,
+        vec![callee("this.res.setHeader", 0), callee("res.setHeader", 10)],
+        Vec::new(),
+    )];
+    let suppressions = SuppressionContext::empty();
+    let line_offsets = FxHashMap::default();
+
+    let violations =
+        find_policy_violations(&graph, &modules, &config, &suppressions, &line_offsets);
+    let matched: Vec<&str> = violations.iter().map(|v| v.matched.as_str()).collect();
+    assert_eq!(
+        matched,
+        vec!["network: this.res.setHeader", "network: res.setHeader"]
+    );
+}
+
+#[test]
 fn banned_effect_matches_the_exported_name_of_an_aliased_import() {
     // A provenance row matches the exported name of an aliased named import
     // (#5597). `load` calls `unserialize`; the local `unserialize` calls
@@ -1584,7 +1640,12 @@ fn effect_by_full_scan(
     let matches = |matcher: &fallow_security::Matcher,
                    path: &str,
                    alias: Option<&fallow_security::AliasedCallee<'_>>| {
-        matcher.enabler_satisfied(declared_deps)
+        matches!(
+            matcher.sink_shape,
+            fallow_types::extract::SinkShape::Call
+                | fallow_types::extract::SinkShape::MemberCall
+                | fallow_types::extract::SinkShape::NewExpression
+        ) && matcher.enabler_satisfied(declared_deps)
             && matcher.provenance_satisfied(
                 module,
                 path,
