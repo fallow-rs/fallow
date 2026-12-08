@@ -2,22 +2,22 @@
 
 Gate: GO
 
-- Candidates: 429
+- Candidates: 428
 - Confirmation precision: 1
-- Confirmed as used: 169 of 429 candidates (confirmation yield 0.393939)
-- Checked confirmation yield (gate): 0.403341 over 419 checked candidates
-- Contract-preserved false positives: 73
-- Combined safe-resolution yield: 0.564103
-- Independently adjudicated truth coverage: 0.568765
+- Confirmed as used: 169 of 428 candidates (confirmation yield 0.39486)
+- Checked confirmation yield (gate): 0.404306 over 418 checked candidates
+- Contract-preserved false positives: 72
+- Combined safe-resolution yield: 0.563084
+- Independently adjudicated truth coverage: 0.567757
 - Correct-unused retention: 1
-- Abstention: 0.356643
-- Candidates behind blocking diagnostics: 10 (share 0.02331)
-- Candidates without type evidence (abstained or unresolved): 187 (share 0.435897)
-- Median marginal CPU overhead: 905 ms
-- P95 marginal CPU overhead (information, not a gate): 6039 ms
-- P95 marginal wall overhead: 3393.919 ms
+- Abstention: 0.357477
+- Candidates behind blocking diagnostics: 10 (share 0.023364)
+- Candidates without type evidence (abstained or unresolved): 187 (share 0.436916)
+- Median marginal CPU overhead: 585 ms
+- P95 marginal CPU overhead (information, not a gate): 5287.5 ms
+- P95 marginal wall overhead: 2550.088 ms
 - Independent repositories with confirmed value: 7
-- Semantic buckets with confirmed value: callback-inference, exact-cross-file-symbol-use, generics
+- Semantic buckets with confirmed value: callback-inference, exact-cross-file-symbol-use, generics, plugin-api
 
 No corpus-wide recall is claimed. Indeterminate candidates are excluded from adjudicated accuracy metrics.
 

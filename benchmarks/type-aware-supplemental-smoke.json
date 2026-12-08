@@ -20,41 +20,41 @@
     "commit": "8fbfcb054a07410e03bd37e6682d15ef5b240ad8",
     "tracked_source_clean": true,
     "dependency_environment": {
-      "dependency_installation": "ancestor-workspace",
-      "path_base": "fallow-workspace-root",
-      "dependency_root": ".",
-      "lockfile": "pnpm-lock.yaml",
-      "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-      "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+      "dependency_installation": "pinned-corpus-set",
+      "path_base": "corpus-dependency-install",
+      "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+      "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+      "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+      "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
     }
   },
   "artifacts": {
-    "fallow_sha256": "2a0c8192d436aa22ce07369b60b7692493b99ee65dbdf912196bb66b7be214d0",
-    "sidecar_sha256": "441a525c3c9af44d0422f47aeb471dc287bf2a6c3a1efc396dbc7bd434f05e4f",
+    "fallow_sha256": "56fcf65a743f495aece6a360effccbb68d711dc9bf71541d5460bb2de59d1fd6",
+    "sidecar_sha256": "0de4cfc749c86e68ca4831dbb6c8662e911aceaec7cf4d728aedab95a6dea697",
     "source_runs": [
       {
         "mode": "baseline",
         "iteration": 0,
         "path": "target/type-aware-corpus/supplemental/vitest-baseline.json",
-        "normalized_sha256": "f1d4a941a2080c76ef0c57d6b9853742d95ebc70b1605d766ca2f65303226f9e"
+        "normalized_sha256": "7369695f735858aec582c0ab67ddaf9ea7332a94cd036184a922641a7bc5a3e3"
       },
       {
         "mode": "baseline",
         "iteration": 1,
         "path": "target/type-aware-corpus/supplemental/vitest-baseline-2.json",
-        "normalized_sha256": "f1d4a941a2080c76ef0c57d6b9853742d95ebc70b1605d766ca2f65303226f9e"
+        "normalized_sha256": "7369695f735858aec582c0ab67ddaf9ea7332a94cd036184a922641a7bc5a3e3"
       },
       {
         "mode": "refined",
         "iteration": 0,
         "path": "target/type-aware-corpus/supplemental/vitest-refined.json",
-        "normalized_sha256": "76f4e6d03ce9954678c2a549939211a3baa172333373e4e4bb9c0d97ba25e1cb"
+        "normalized_sha256": "32398f07d751a017f24bc988a46afae08df68b0dea1f3875256dff8361821f51"
       },
       {
         "mode": "refined",
         "iteration": 1,
         "path": "target/type-aware-corpus/supplemental/vitest-refined-2.json",
-        "normalized_sha256": "76f4e6d03ce9954678c2a549939211a3baa172333373e4e4bb9c0d97ba25e1cb"
+        "normalized_sha256": "32398f07d751a017f24bc988a46afae08df68b0dea1f3875256dff8361821f51"
       }
     ]
   },

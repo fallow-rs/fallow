@@ -6,8 +6,8 @@
     "syntax-and-style-lint-rules"
   ],
   "artifacts": {
-    "fallow_sha256": "2a0c8192d436aa22ce07369b60b7692493b99ee65dbdf912196bb66b7be214d0",
-    "sidecar_sha256": "441a525c3c9af44d0422f47aeb471dc287bf2a6c3a1efc396dbc7bd434f05e4f"
+    "fallow_sha256": "56fcf65a743f495aece6a360effccbb68d711dc9bf71541d5460bb2de59d1fd6",
+    "sidecar_sha256": "0de4cfc749c86e68ca4831dbb6c8662e911aceaec7cf4d728aedab95a6dea697"
   },
   "coverage": {
     "capability_ids": [
@@ -27,12 +27,12 @@
       "commit": "868892ba788369128a09ba7640f0364678190431",
       "tracked_source_clean": true,
       "dependency_environment": {
-        "dependency_installation": "ancestor-workspace",
-        "path_base": "fallow-workspace-root",
-        "dependency_root": ".",
-        "lockfile": "pnpm-lock.yaml",
-        "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-        "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+        "dependency_installation": "pinned-corpus-set",
+        "path_base": "corpus-dependency-install",
+        "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+        "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+        "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+        "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
       },
       "programs": {
         "inspect": [
@@ -56,7 +56,7 @@
             "config": "packages/astro/tsconfig.build.json",
             "source": "explicit",
             "status": "complete",
-            "source_file_count": 843,
+            "source_file_count": 842,
             "program_reused": false
           }
         ]
@@ -10275,12 +10275,12 @@
       "commit": "8fbfcb054a07410e03bd37e6682d15ef5b240ad8",
       "tracked_source_clean": true,
       "dependency_environment": {
-        "dependency_installation": "ancestor-workspace",
-        "path_base": "fallow-workspace-root",
-        "dependency_root": ".",
-        "lockfile": "pnpm-lock.yaml",
-        "lockfile_sha256": "642b24b6fde376911402e809b650b2f980da9bd6a4e750ab3aceca4b7cd15adf",
-        "type_declaration_tree_sha256": "03af6770e1456fbfe928ec62c127d4bcfe25e9c3912d47f328282fb55e18ed7d"
+        "dependency_installation": "pinned-corpus-set",
+        "path_base": "corpus-dependency-install",
+        "dependency_root": "benchmarks/type-aware-corpus-dependencies",
+        "lockfile": "benchmarks/type-aware-corpus-dependencies/pnpm-lock.yaml",
+        "lockfile_sha256": "f8135824342225d4de95343b65a44508f374cd99df935531d1e2dfd6b81fccb9",
+        "type_declaration_tree_sha256": "d225a11b2efb202bb17a6a88ed5ab9e00033c0df44cb4c1bc39ac75c552c1057"
       },
       "programs": {
         "inspect": [
@@ -10288,14 +10288,14 @@
             "config": "packages/vitest/tsconfig.json",
             "source": "explicit",
             "status": "complete",
-            "source_file_count": 438,
+            "source_file_count": 437,
             "program_reused": true
           },
           {
             "config": "test/tsconfig.json",
             "source": "explicit",
             "status": "complete",
-            "source_file_count": 1918,
+            "source_file_count": 1917,
             "program_reused": true
           }
         ],
@@ -10304,7 +10304,7 @@
             "config": "packages/vitest/tsconfig.json",
             "source": "explicit",
             "status": "complete",
-            "source_file_count": 438,
+            "source_file_count": 437,
             "program_reused": false
           }
         ]
