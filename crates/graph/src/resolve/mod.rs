@@ -36,6 +36,7 @@ mod re_exports;
 mod react_native;
 mod require_imports;
 mod root_relative;
+mod semver_range;
 mod specifier;
 mod static_imports;
 #[cfg(test)]

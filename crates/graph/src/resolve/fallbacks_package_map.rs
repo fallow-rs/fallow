@@ -2,14 +2,28 @@
 //! the active conditions.
 
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use super::super::path_info::{extract_package_name, is_bare_specifier};
-use super::super::types::ResolveContext;
-use super::{find_package_manifest, package_map_target_path};
+use super::super::types::{PackageManifestInfo, ResolveContext, ResolveResult};
+use super::{
+    exports_target_asset, find_package_manifest, package_map_target_path,
+    resolve_package_map_targets,
+};
 use crate::read_trace::TracedPath;
+
+/// Outcome of attempting workspace resolution through a matching package
+/// manifest's `exports` map or source layout.
+pub(super) enum ManifestWorkspaceResolution {
+    /// A target was resolved.
+    Resolved(ResolveResult),
+    /// An `exports` map exists but the subpath is unmatched or null-blocked.
+    Blocked,
+    /// No manifest matched, or it had no usable resolution; keep trying.
+    Continue,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::resolve) enum PackageMapTarget {
@@ -127,7 +141,7 @@ fn package_map_pattern_specificity(pattern: &str) -> (usize, usize) {
     (star, pattern.len())
 }
 
-pub(super) fn workspace_export_conditions(
+fn workspace_export_conditions(
     condition_names: &[String],
     style_context: bool,
 ) -> Cow<'_, [String]> {
@@ -143,7 +157,7 @@ pub(super) fn workspace_export_conditions(
 
 /// The `exports` key that a package subpath matches: `.` for the package
 /// root, else `./<subpath>`.
-pub(super) fn export_key(subpath: &str) -> String {
+fn export_key(subpath: &str) -> String {
     if subpath.is_empty() {
         ".".to_string()
     } else {
@@ -187,6 +201,83 @@ pub(in crate::resolve) fn missing_package_export_paths(
         .filter(|path| !path.traced_exists())
         .collect();
     (!paths.is_empty()).then_some(paths)
+}
+
+/// Resolve a bare specifier through the `exports` map of `manifest` only.
+pub(super) fn try_manifest_exports_resolution(
+    ctx: &ResolveContext<'_>,
+    manifest: &PackageManifestInfo,
+    pkg_name: &str,
+    subpath: &str,
+    source_subpath: &Path,
+    style_context: bool,
+) -> ManifestWorkspaceResolution {
+    let Some(exports) = manifest.package_json.exports.as_ref() else {
+        return ManifestWorkspaceResolution::Continue;
+    };
+    let mut conditions = workspace_export_conditions(ctx.condition_names, style_context);
+    // `svelte-package` libraries publish their entry under the `svelte`
+    // condition, which a bundler with the Svelte plugin always matches.
+    if manifest.package_json.has_svelte_export_condition()
+        && !conditions.iter().any(|name| name == "svelte")
+    {
+        conditions.to_mut().push("svelte".to_string());
+    }
+    match package_map_target(exports, &export_key(subpath), &conditions) {
+        PackageMapTarget::Targets(targets) => {
+            if let Some(file_id) =
+                resolve_package_map_targets(ctx, manifest, &targets, Some(source_subpath))
+            {
+                return ManifestWorkspaceResolution::Resolved(
+                    ResolveResult::InternalPackageModule {
+                        file_id,
+                        package_name: pkg_name.to_string(),
+                    },
+                );
+            }
+            exports_target_asset(manifest, &targets, pkg_name).map_or(
+                ManifestWorkspaceResolution::Continue,
+                ManifestWorkspaceResolution::Resolved,
+            )
+        }
+        PackageMapTarget::NoMatch | PackageMapTarget::Blocked => {
+            ManifestWorkspaceResolution::Blocked
+        }
+    }
+}
+
+/// Resolve a bare specifier strictly through the `exports` map of `manifest`.
+///
+/// Self-shadowed packages (a workspace named `"storybook"` that declares
+/// `"storybook"` in its own `devDependencies`) use this helper so explicit
+/// Node.js `exports` self-references still resolve internally without falling
+/// back to local files when the subpath belongs to the external registry.
+pub(in crate::resolve) fn try_workspace_package_exports_fallback(
+    ctx: &ResolveContext<'_>,
+    manifest: &PackageManifestInfo,
+    specifier: &str,
+    style_context: bool,
+) -> Option<ResolveResult> {
+    if !is_bare_specifier(specifier) || manifest.package_json.exports.is_none() {
+        return None;
+    }
+    let pkg_name = extract_package_name(specifier);
+    let subpath = specifier
+        .strip_prefix(pkg_name.as_str())
+        .and_then(|s| s.strip_prefix('/'))
+        .unwrap_or("");
+    let source_subpath = PathBuf::from(subpath);
+    match try_manifest_exports_resolution(
+        ctx,
+        manifest,
+        &pkg_name,
+        subpath,
+        &source_subpath,
+        style_context,
+    ) {
+        ManifestWorkspaceResolution::Resolved(result) => Some(result),
+        ManifestWorkspaceResolution::Blocked | ManifestWorkspaceResolution::Continue => None,
+    }
 }
 
 #[cfg(test)]

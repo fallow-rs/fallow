@@ -31,8 +31,11 @@ mod tsconfig_output;
 #[path = "fallbacks_workspace_package_asset.rs"]
 mod workspace_package_asset;
 
-pub(super) use package_map::{PackageMapTarget, missing_package_export_paths, package_map_target};
-use package_map::{export_key, workspace_export_conditions};
+use package_map::{ManifestWorkspaceResolution, try_manifest_exports_resolution};
+pub(super) use package_map::{
+    PackageMapTarget, missing_package_export_paths, package_map_target,
+    try_workspace_package_exports_fallback,
+};
 pub(super) use path_aliases::{
     alias_match_remainder, applicable_path_aliases, matches_plugin_path_alias,
     missing_path_alias_targets, try_path_alias_fallback,
@@ -911,17 +914,6 @@ pub(super) fn try_workspace_package_fallback(
     resolve_workspace_self_reference(ctx, ws_root, subpath, pkg_name, style_context)
 }
 
-/// Outcome of attempting workspace resolution through a matching package
-/// manifest's `exports` map or source layout.
-enum ManifestWorkspaceResolution {
-    /// A target was resolved.
-    Resolved(ResolveResult),
-    /// An `exports` map exists but the subpath is unmatched or null-blocked.
-    Blocked,
-    /// No manifest matched, or it had no usable resolution; keep trying.
-    Continue,
-}
-
 /// Try resolving via the package manifest: `exports` map first, then the source
 /// layout for manifests without an `exports` map.
 fn try_manifest_workspace_resolution(
@@ -935,36 +927,15 @@ fn try_manifest_workspace_resolution(
         return ManifestWorkspaceResolution::Continue;
     };
 
-    if let Some(exports) = manifest.package_json.exports.as_ref() {
-        let mut conditions = workspace_export_conditions(ctx.condition_names, style_context);
-        // `svelte-package` libraries publish their entry under the `svelte`
-        // condition, which a bundler with the Svelte plugin always matches.
-        if manifest.package_json.has_svelte_export_condition()
-            && !conditions.iter().any(|name| name == "svelte")
-        {
-            conditions.to_mut().push("svelte".to_string());
-        }
-        return match package_map_target(exports, &export_key(subpath), &conditions) {
-            PackageMapTarget::Targets(targets) => {
-                if let Some(file_id) =
-                    resolve_package_map_targets(ctx, manifest, &targets, Some(source_subpath))
-                {
-                    return ManifestWorkspaceResolution::Resolved(
-                        ResolveResult::InternalPackageModule {
-                            file_id,
-                            package_name: pkg_name.to_string(),
-                        },
-                    );
-                }
-                exports_target_asset(manifest, &targets, pkg_name).map_or(
-                    ManifestWorkspaceResolution::Continue,
-                    ManifestWorkspaceResolution::Resolved,
-                )
-            }
-            PackageMapTarget::NoMatch | PackageMapTarget::Blocked => {
-                ManifestWorkspaceResolution::Blocked
-            }
-        };
+    if manifest.package_json.exports.is_some() {
+        return try_manifest_exports_resolution(
+            ctx,
+            manifest,
+            pkg_name,
+            subpath,
+            source_subpath,
+            style_context,
+        );
     }
 
     if !super::specifier::is_style_file(source_subpath)

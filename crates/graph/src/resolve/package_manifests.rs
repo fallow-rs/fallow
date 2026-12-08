@@ -7,6 +7,13 @@ use rustc_hash::FxHashMap;
 
 use super::types::PackageManifestInfo;
 
+/// The enclosing manifest that declares a dependency on a package, together
+/// with its declared version specifiers.
+pub(super) struct DeclaredDependency<'a> {
+    pub manifest: &'a PackageManifestInfo,
+    pub specs: Vec<&'a str>,
+}
+
 /// The package manifests of a project, with an index from each package root
 /// to its manifests.
 ///
@@ -19,6 +26,8 @@ pub(super) struct PackageManifests {
     list: Vec<PackageManifestInfo>,
     /// Positions in `list`, by `root` and by `canonical_root`.
     by_root: FxHashMap<PathBuf, Vec<usize>>,
+    /// Positions in `list`, by declared package `name`.
+    by_name: FxHashMap<String, Vec<usize>>,
     /// Positions of the manifests with an empty root, which holds every path.
     empty_roots: Vec<usize>,
 }
@@ -26,8 +35,12 @@ pub(super) struct PackageManifests {
 impl PackageManifests {
     pub(super) fn new(list: Vec<PackageManifestInfo>) -> Self {
         let mut by_root: FxHashMap<PathBuf, Vec<usize>> = FxHashMap::default();
+        let mut by_name: FxHashMap<String, Vec<usize>> = FxHashMap::default();
         let mut empty_roots = Vec::new();
         for (position, manifest) in list.iter().enumerate() {
+            if let Some(name) = &manifest.name {
+                by_name.entry(name.clone()).or_default().push(position);
+            }
             for root in [&manifest.root, &manifest.canonical_root] {
                 if root.as_os_str().is_empty() {
                     if empty_roots.last() != Some(&position) {
@@ -44,8 +57,25 @@ impl PackageManifests {
         Self {
             list,
             by_root,
+            by_name,
             empty_roots,
         }
+    }
+
+    /// Whether any project manifest declares `package_name` as its own name.
+    pub(super) fn has_name(&self, package_name: &str) -> bool {
+        self.by_name.contains_key(package_name)
+    }
+
+    /// Iterate over every project manifest whose `name` equals `package_name`.
+    pub(super) fn manifests_named<'a>(
+        &'a self,
+        package_name: &str,
+    ) -> impl Iterator<Item = &'a PackageManifestInfo> {
+        self.by_name
+            .get(package_name)
+            .into_iter()
+            .flat_map(|positions| positions.iter().map(|&pos| &self.list[pos]))
     }
 
     /// The manifest whose `root` or `canonical_root` holds `from_file`, with
@@ -76,6 +106,65 @@ impl PackageManifests {
                     .get(dir)
                     .is_some_and(|positions| positions.iter().any(declares))
             })
+    }
+
+    /// Find the nearest enclosing manifest of `from_file` that declares
+    /// `package_name`.
+    ///
+    /// Concrete dependency sections (`dependencies`, `devDependencies`,
+    /// `optionalDependencies`) take precedence over `peerDependencies`,
+    /// because an ancestor's concrete installation satisfies a child's peer
+    /// constraint in a monorepo.
+    pub(super) fn nearest_declaring_dependency(
+        &self,
+        from_file: &Path,
+        package_name: &str,
+    ) -> Option<DeclaredDependency<'_>> {
+        let mut peer_match: Option<DeclaredDependency<'_>> = None;
+        for dir in from_file.ancestors() {
+            if let Some(positions) = self.by_root.get(dir) {
+                for &pos in positions.iter().rev() {
+                    if let Some(found) =
+                        self.match_declared_dependency(pos, package_name, &mut peer_match)
+                    {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        for &pos in self.empty_roots.iter().rev() {
+            if let Some(found) = self.match_declared_dependency(pos, package_name, &mut peer_match)
+            {
+                return Some(found);
+            }
+        }
+        peer_match
+    }
+
+    fn match_declared_dependency<'a>(
+        &'a self,
+        pos: usize,
+        package_name: &str,
+        peer_match: &mut Option<DeclaredDependency<'a>>,
+    ) -> Option<DeclaredDependency<'a>> {
+        let manifest = &self.list[pos];
+        let mut concrete = manifest
+            .package_json
+            .concrete_dependency_specs(package_name);
+        if let Some(first) = concrete.next() {
+            let mut specs = vec![first];
+            specs.extend(concrete);
+            return Some(DeclaredDependency { manifest, specs });
+        }
+        if peer_match.is_none()
+            && let Some(spec) = manifest.package_json.peer_dependency_spec(package_name)
+        {
+            *peer_match = Some(DeclaredDependency {
+                manifest,
+                specs: vec![spec],
+            });
+        }
+        None
     }
 }
 
@@ -212,5 +301,53 @@ mod tests {
         assert!(manifests.declares_dependency(web_file, "web-dep"));
         assert!(manifests.declares_dependency(web_file, "root-dep"));
         assert!(!manifests.declares_dependency(web_file, "sibling-dep"));
+    }
+
+    #[test]
+    fn nearest_declaring_dependency_prefers_nearest_concrete_then_ancestor_then_peer() {
+        let make = |name: &str, root: &str, json: &str| PackageManifestInfo {
+            root: PathBuf::from(root),
+            canonical_root: PathBuf::from(root),
+            name: Some(name.to_string()),
+            package_json: fallow_config::PackageJson::parse(json).expect("valid package.json"),
+            deno_import_map: Vec::new(),
+        };
+        let manifests = PackageManifests::new(vec![
+            make(
+                "root",
+                "/repo",
+                r#"{"devDependencies":{"storybook":"^9.0.0","shared":"^1.0.0"}}"#,
+            ),
+            make(
+                "lib",
+                "/repo/packages/lib",
+                r#"{"dependencies":{"shared":"workspace:*"},"peerDependencies":{"storybook":"*","peer-only":">=2.0.0"}}"#,
+            ),
+        ]);
+        let lib_file = Path::new("/repo/packages/lib/src/index.ts");
+
+        let shared = manifests
+            .nearest_declaring_dependency(lib_file, "shared")
+            .expect("shared declared");
+        assert_eq!(shared.manifest.name.as_deref(), Some("lib"));
+        assert_eq!(shared.specs, vec!["workspace:*"]);
+
+        let storybook = manifests
+            .nearest_declaring_dependency(lib_file, "storybook")
+            .expect("storybook declared");
+        assert_eq!(storybook.manifest.name.as_deref(), Some("root"));
+        assert_eq!(storybook.specs, vec!["^9.0.0"]);
+
+        let peer_only = manifests
+            .nearest_declaring_dependency(lib_file, "peer-only")
+            .expect("peer-only declared");
+        assert_eq!(peer_only.manifest.name.as_deref(), Some("lib"));
+        assert_eq!(peer_only.specs, vec![">=2.0.0"]);
+
+        assert!(
+            manifests
+                .nearest_declaring_dependency(lib_file, "missing")
+                .is_none()
+        );
     }
 }
