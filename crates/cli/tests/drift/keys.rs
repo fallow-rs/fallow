@@ -30,7 +30,8 @@ impl fmt::Display for FindingKey {
 pub type KeySet = BTreeSet<FindingKey>;
 
 /// Top-level arrays of a dead-code envelope that do not hold findings.
-const DEAD_CODE_NON_FINDING_ARRAYS: &[&str] = &["workspace_diagnostics", "next_steps"];
+const DEAD_CODE_NON_FINDING_ARRAYS: &[&str] =
+    &["workspace_diagnostics", "next_steps", "package_baselines"];
 
 /// Fields tried in order for the symbol of a dead-code finding.
 const SYMBOL_FIELDS: &[&str] = &[
@@ -42,6 +43,8 @@ const SYMBOL_FIELDS: &[&str] = &[
     "entry_name",
     "catalog_name",
     "parameter_name",
+    "callee",
+    "rule_id",
 ];
 
 /// The issue kind the harness uses for every clone group.
@@ -129,6 +132,18 @@ fn dead_code_key(kind: &str, item: &Value) -> FindingKey {
     if let Some(key) = package_cycle_key(kind, item) {
         return key;
     }
+    if let Some(key) = boundary_violation_key(kind, item) {
+        return key;
+    }
+    if let Some(key) = boundary_call_violation_key(kind, item) {
+        return key;
+    }
+    if let Some(key) = duplicate_export_key(kind, item) {
+        return key;
+    }
+    if let Some(key) = policy_violation_key(kind, item) {
+        return key;
+    }
     let path = item["path"]
         .as_str()
         .map_or_else(|| joined_strings(&item["files"]), str::to_string);
@@ -147,6 +162,83 @@ fn dead_code_key(kind: &str, item: &Value) -> FindingKey {
         symbol,
         line: item["line"].as_u64().unwrap_or(0),
     }
+}
+
+/// The key of a boundary violation, `None` for other findings. A boundary
+/// violation carries `from_path`, `to_path` and `import_specifier` instead of
+/// `path` and `specifier`.
+fn boundary_violation_key(kind: &str, item: &Value) -> Option<FindingKey> {
+    let from = item["from_path"].as_str()?;
+    let to = item["to_path"].as_str()?;
+    let specifier = item["import_specifier"].as_str().unwrap_or_default();
+    let from_zone = item["from_zone"].as_str().unwrap_or_default();
+    let to_zone = item["to_zone"].as_str().unwrap_or_default();
+    Some(FindingKey {
+        kind: kind.to_string(),
+        path: format!("{from} -> {to}"),
+        symbol: format!("{from_zone} -> {to_zone} {specifier}"),
+        line: item["line"].as_u64().unwrap_or(0),
+    })
+}
+
+/// The key of a boundary call violation, `None` for other findings. Includes
+/// both the written callee and the matched forbidden pattern so pattern drift
+/// across surfaces cannot pass undetected.
+fn boundary_call_violation_key(kind: &str, item: &Value) -> Option<FindingKey> {
+    if kind != "boundary_call_violations" {
+        return None;
+    }
+    let callee = item["callee"].as_str()?;
+    let pattern = item["pattern"].as_str().unwrap_or_default();
+    Some(FindingKey {
+        kind: kind.to_string(),
+        path: item["path"].as_str().unwrap_or_default().to_string(),
+        symbol: format!("{callee} ({pattern})"),
+        line: item["line"].as_u64().unwrap_or(0),
+    })
+}
+
+/// The key of a duplicate export, `None` for other findings. A duplicate
+/// export carries `locations` instead of `path` and `line`.
+fn duplicate_export_key(kind: &str, item: &Value) -> Option<FindingKey> {
+    if kind != "duplicate_exports" {
+        return None;
+    }
+    let locations = item["locations"].as_array()?;
+    let mut files: Vec<&str> = locations
+        .iter()
+        .filter_map(|loc| loc["path"].as_str())
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    let line = locations
+        .iter()
+        .filter_map(|loc| loc["line"].as_u64())
+        .min()
+        .unwrap_or(0);
+    Some(FindingKey {
+        kind: kind.to_string(),
+        path: files.join(" -> "),
+        symbol: item["export_name"].as_str().unwrap_or_default().to_string(),
+        line,
+    })
+}
+
+/// The key of a policy violation, `None` for other findings. A policy
+/// violation is identified by its pack, rule id and matched token.
+fn policy_violation_key(kind: &str, item: &Value) -> Option<FindingKey> {
+    if kind != "policy_violations" {
+        return None;
+    }
+    let pack = item["pack"].as_str()?;
+    let rule_id = item["rule_id"].as_str()?;
+    let matched = item["matched"].as_str().unwrap_or_default();
+    Some(FindingKey {
+        kind: kind.to_string(),
+        path: item["path"].as_str().unwrap_or_default().to_string(),
+        symbol: format!("{pack}/{rule_id}:{matched}"),
+        line: item["line"].as_u64().unwrap_or(0),
+    })
 }
 
 /// The key of a package cycle, `None` for every other finding. A package
@@ -420,4 +512,100 @@ pub fn render(keys: &KeySet) -> String {
         .map(|key| format!("    {key}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn dead_code_normalizer_skips_package_baselines_and_keys_architecture_and_duplicate_shapes() {
+        let envelope = json!({
+            "kind": "dead-code",
+            "package_baselines": [
+                { "workspace": "pkg-a", "git_ref": "HEAD~1", "changed_files": 1 }
+            ],
+            "boundary_violations": [
+                {
+                    "from_path": "src/domain/a.ts",
+                    "to_path": "src/app/b.ts",
+                    "from_zone": "domain",
+                    "to_zone": "app",
+                    "import_specifier": "src/app/b.ts",
+                    "line": 2,
+                    "finding_id": "dc1:boundary-violation:0000000000000001"
+                }
+            ],
+            "boundary_call_violations": [
+                {
+                    "path": "src/domain/a.ts",
+                    "line": 5,
+                    "zone": "domain",
+                    "callee": "cp.exec",
+                    "pattern": "child_process.*",
+                    "finding_id": "dc1:boundary-call-violation:0000000000000002"
+                }
+            ],
+            "policy_violations": [
+                {
+                    "path": "package.json",
+                    "line": 4,
+                    "pack": "banned-dependencies",
+                    "rule_id": "moment",
+                    "matched": "moment",
+                    "finding_id": "dc1:policy-violation:0000000000000003"
+                }
+            ],
+            "duplicate_exports": [
+                {
+                    "export_name": "dup",
+                    "locations": [
+                        { "path": "src/b.ts", "line": 7 },
+                        { "path": "src/a.ts", "line": 3 }
+                    ],
+                    "finding_id": "dc1:duplicate-export:0000000000000004"
+                }
+            ]
+        });
+
+        let keys = dead_code_keys(&envelope);
+        assert_eq!(
+            keys.len(),
+            4,
+            "package_baselines must not become a key: {keys:?}"
+        );
+        assert!(keys.contains(&FindingKey {
+            kind: "boundary_violations".to_string(),
+            path: "src/domain/a.ts -> src/app/b.ts".to_string(),
+            symbol: "domain -> app src/app/b.ts".to_string(),
+            line: 2,
+        }));
+        assert!(keys.contains(&FindingKey {
+            kind: "boundary_call_violations".to_string(),
+            path: "src/domain/a.ts".to_string(),
+            symbol: "cp.exec (child_process.*)".to_string(),
+            line: 5,
+        }));
+        let mut alt_pattern = envelope;
+        alt_pattern["boundary_call_violations"][0]["pattern"] = Value::from("node:child_process.*");
+        assert_ne!(
+            dead_code_keys(&alt_pattern),
+            keys,
+            "changing only the matched pattern of a boundary call violation must change its key"
+        );
+        assert!(keys.contains(&FindingKey {
+            kind: "policy_violations".to_string(),
+            path: "package.json".to_string(),
+            symbol: "banned-dependencies/moment:moment".to_string(),
+            line: 4,
+        }));
+        assert!(keys.contains(&FindingKey {
+            kind: "duplicate_exports".to_string(),
+            path: "src/a.ts -> src/b.ts".to_string(),
+            symbol: "dup".to_string(),
+            line: 3,
+        }));
+    }
 }

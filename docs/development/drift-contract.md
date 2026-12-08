@@ -39,7 +39,7 @@ The harness builds keys with one normalizer per envelope shape
 
 | Envelope | Issue kind | Path | Symbol | Line |
 |---|---|---|---|---|
-| Dead code | The array name, for example `unused_exports` | `path`, or the `files` joined with ` -> `. A package cycle joins the sorted `path` values of its `edges` | The first field that is present, in this order: `export_name`, `package_name`, `member_name`, `name`, `specifier`, `entry_name`, `catalog_name`. When the finding has a `parent_name`, the key is `parent_name.symbol`. A package cycle joins its `packages` with ` -> ` | `line`, or 0 |
+| Dead code | The array name, for example `unused_exports` | `path`, or `files` joined with ` -> `. A package cycle joins the sorted `path` values of its `edges`. A boundary violation joins `from_path` and `to_path`. A duplicate export joins the sorted `path` values of its `locations` | The first present field from `export_name`, `package_name`, `member_name`, `name`, `specifier`, `entry_name`, `catalog_name`, `parameter_name`, `callee`, `rule_id`. With `parent_name`, the key is `parent_name.symbol`. A package cycle joins `packages`, a boundary violation joins `from_zone`, `to_zone` and `import_specifier`, and a policy violation joins `pack`, `rule_id` and `matched` | `line`, min `locations[].line`, or 0 |
 | Dupes | `code-duplication`, one key for each clone group | The instance files joined with ` -> ` | Each instance as `file:start-end` | The first start line |
 | Health | `complexity`, one key for each entry in `findings` | `path` | Function `name` | `line` |
 | Combined | The three sections above | | | |
@@ -77,6 +77,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 | I13 | A `--group` selector and a `--trend-from` baseline give the same groups and group trend status on every surface | Checked by the harness |
 | I14 | `architecture` reports the findings of `dead-code` with the five structure flags, under its own `kind` | Checked by the harness |
 | I15 | The language server counts each category as the CLI run of the VS Code sidebar does | Checked by the harness |
+| I16 | Edit-only in-memory audit base replay equals worktree audit | Checked by the harness |
 
 ### I1: `check` is an alias of `dead-code`
 
@@ -97,7 +98,9 @@ tests are in `crates/engine/src/changed_files.rs`,
   `run_duplication` and `run_health`. A separate case compares CLI
   `architecture`, MCP `check_architecture` (typed path, and the CLI path
   through a `baseline` with no entries) and `fallow_api::run_architecture`,
-  and also compares their finding ids.
+  and also compares their finding ids. Fixed controls also compare `flags`,
+  `suppressions`, `decision-surface` and `fix --dry-run` across their
+  available surfaces.
 - **Comparison**: finding keys.
 - **Designed exceptions**: health compares only `findings`. The other health
   sections (file scores, hotspots, targets) are not finding sets.
@@ -107,7 +110,8 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: each section of bare `fallow` equals the standalone command
   with the same flags and baselines.
-- **Surfaces**: CLI bare `fallow` against `dead-code`, `dupes` and `health`.
+- **Surfaces**: CLI bare `fallow` against `dead-code`, `dupes`, `health` and
+  `fallow_api::run_combined`.
   Bare `fallow` loads the baselines with `--baseline`, `--dupes-baseline` and
   `--health-baseline`, the names `audit` uses.
 - **Comparison**: finding keys for each section. The harness compares each
@@ -294,32 +298,39 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 ### I8: scope flags
 
-- **Statement**: `--changed-since`, `--workspace` and `--production` narrow
-  the same way on every command and every surface.
+- **Statement**: `--changed-since`, `--diff-file`, `--workspace`,
+  `--changed-workspaces`, `--production`, combined scopes and
+  `workspaces.changedSince` narrow the same way on every command and every
+  surface.
 - **Surfaces**: the surfaces of I2. MCP `check_changed` takes the place of
-  `analyze` when the run has `--changed-since`.
+  `analyze` when the run has `--changed-since`. `--diff-file` and
+  `--changed-workspaces` compare the CLI and `fallow_api`.
 - **Comparison**: for each scope flag and each analysis:
   - the finding keys are equal on every surface,
   - the scoped run holds no key that the run without the flag lacks
-    (`--changed-since` and `--workspace` only),
+    (`--changed-since`, `--diff-file`, `--workspace` and
+    `--changed-workspaces`),
   - every key touches the scope: a changed file, or a path in the selected
-    workspace package (`--changed-since` and `--workspace` only).
+    workspace package.
   - for dead code, every surface gives the same findings with the same
     `finding_id` (I10), and a finding of the scoped run has the id of the same
-    finding in the run without the flag (`--changed-since` and `--workspace`
-    only).
+    finding in the run without the flag (for narrowing scopes).
 - **Designed exceptions**:
-  - `--changed-since` keeps dependency-level findings (for example
-    `unused_dependencies`) whatever changed. Whether a dependency is unused is
-    a fact about the whole graph, not about one file.
+  - `--changed-since` and `--diff-file` keep dependency-level findings (for
+    example `unused_dependencies`) whatever changed. Whether a dependency is
+    unused is a fact about the whole graph, not about one file.
   - A clone group is in scope when one of its instances is in scope.
   - MCP `find_dupes` has no `production` parameter, so the harness does not
     compare MCP for dupes with `--production`.
   - `--production` can add findings, so it has only the equality check.
-- **Positive control**: on a fixed workspace project, one clone group has an
-  instance in `pkg-a` and an instance in `pkg-b`. With `--workspace pkg-a`,
-  every surface keeps the whole group. Without this control, a generator that
-  never puts a clone in two packages passes I8 without a real check.
+- **Positive controls**:
+  - On a fixed workspace project, one clone group has an instance in `pkg-a`
+    and an instance in `pkg-b`. With `--workspace pkg-a`, every surface keeps
+    the whole group.
+  - On a fixed workspace project with `workspaces.changedSince` on `pkg-a`,
+    every surface hides unchanged findings in `pkg-a`, keeps changed findings
+    and `pkg-b` findings, matches LSP counts (I15), and restores all findings
+    with `--no-package-baselines`.
 - **Status**: checked by the harness. The scope filters have one
   implementation each in `fallow-engine`: `dead_code::apply_scope`,
   `duplicates::apply_scope` and the diff filters in `diff_scope`. The CLI and
@@ -368,9 +379,11 @@ tests are in `crates/engine/src/changed_files.rs`,
   I6, I8 and I9 compare ids only for the findings that both runs report.
   Each run of such a pair must first pass the I10 run check, so two runs
   without ids do not agree.
-- **Status**: checked by the harness. `run_engine_owned_dead_code_pipeline` in
-  `crates/engine/src/session.rs` stamps the ids once, before the filters. Every
-  surface reaches dead-code results through that pipeline.
+- **Status**: checked by the harness inside
+  `i2_finding_sets_agree_across_surfaces`, plus the fixed controls.
+  `run_engine_owned_dead_code_pipeline` in `crates/engine/src/session.rs`
+  stamps the ids once, before the filters. Every surface reaches dead-code
+  results through that pipeline.
 
 ### I11: finding-id queries
 
@@ -472,6 +485,28 @@ tests are in `crates/engine/src/changed_files.rs`,
   `error` and at `warn` severity.
 - **Status**: checked by the harness.
 
+### I16: edit-only in-memory audit base replay
+
+- **Statement**: on edit-only diffs of JS/TS source files, CLI `audit`
+  (which replays modified base files in memory without checking out a git
+  worktree) reports the same introduced findings, inherited findings and
+  verdict as `fallow_api::run_audit` and MCP `audit` (which check out the
+  base commit in a worktree).
+- **Surfaces**: CLI `audit`, MCP `audit` (typed path) and
+  `fallow_api::run_audit`.
+- **Comparison**: finding keys, split by attribution, and the verdict
+  (`crates/cli/tests/drift/in_memory_audit.rs`). The harness isolates the
+  CLI temporary directory for each case and verifies that CLI `audit` creates
+  no reusable base worktree snapshot, proving the in-memory replay ran.
+- **Positive control**: a fixed edit-only diff that toggles an import,
+  appends an unused export, edits a duplicated block and raises function
+  complexity yields both introduced and inherited findings across dead code,
+  duplication and complexity. All three surfaces agree, CLI `audit` creates no
+  worktree snapshot, and a companion diff with an added file proves the
+  snapshot detector catches worktree fallback.
+- **Designed exceptions**: none.
+- **Status**: checked by the harness.
+
 ## How the harness works
 
 The generator (`crates/cli/tests/drift/model.rs`) is a proptest strategy for a
@@ -488,9 +523,19 @@ small project:
 - a base commit and a head commit. The diff adds, edits, renames (`git mv`)
   and deletes files, and can add an unused dependency to a manifest.
 
+Invariants that never inspect git history materialize only the head commit
+files with an empty `.git` boundary marker instead of running git. Projects
+that run git remove their own reusable audit snapshot entries on drop. I7 runs
+as three parallel test shards (standalone and MCP, combined and regression,
+and git gates), and I8 runs as two parallel test shards (static scopes and
+git-changed scopes), so multi-core runners finish without a long single-core
+tail.
+
 The generator writes no config file. The fixed projects of the positive
-controls in `crates/cli/tests/drift/main.rs` cover config: `overrides`,
-`ignoreFindings` and baselines.
+controls in `crates/cli/tests/drift/controls.rs` and
+`crates/cli/tests/drift/main.rs` cover config: `overrides`, `ignoreFindings`,
+`baselines`, `workspaces.changedSince`, `boundaries`, `bannedDependencies`
+and `audit` options.
 
 The runners are in `crates/cli/tests/drift/surfaces.rs`. The MCP runner starts
 the `fallow-mcp` binary next to the `fallow` binary, with `FALLOW_BIN` set to
@@ -516,8 +561,8 @@ shell cannot change one surface and not the others.
 - The `drift` job in `.github/workflows/ci.yml` runs the harness with the fixed
   seed on each pull request that changes `crates/**`. It blocks the merge.
 - The `drift-full` job in `.github/workflows/release-validation.yml` runs a
-  large case count with a random seed. Release validation gates publication and
-  also runs every week.
+  large case count with a random seed. Release validation gates publication
+  and also runs every week.
 
 The harness needs the `fallow-mcp` and `fallow-lsp` binaries. When a binary
 is missing, the harness fails with the build command. It never skips the MCP

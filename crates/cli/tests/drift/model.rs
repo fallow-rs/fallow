@@ -546,7 +546,7 @@ pub fn write_repository(root: &Path, materialized: &Materialized) {
     git(root, &["commit", "-q", "--allow-empty", "-m", "head"]);
 }
 
-fn write_files(root: &Path, files: &BTreeMap<String, String>) {
+pub fn write_files(root: &Path, files: &BTreeMap<String, String>) {
     for (path, content) in files {
         let target = root.join(path);
         if let Some(parent) = target.parent() {

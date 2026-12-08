@@ -21,6 +21,8 @@ mod clone_controls;
 mod clones;
 #[path = "../common/mod.rs"]
 mod common;
+mod controls;
+mod in_memory_audit;
 mod invariants;
 mod keys;
 mod lsp;
@@ -44,13 +46,13 @@ use crate::clones::{
 use crate::invariants::{ExitRule, Verdict, VerdictRuns};
 use crate::keys::{
     AuditKeys, FindingKey, IdentifiedFinding, KeySet, audit_keys, combined_keys,
-    dead_code_finding_ids, envelope_keys, security_finding_ids,
+    dead_code_finding_ids, security_finding_ids,
 };
 use crate::model::{Materialized, ProjectModel, SELECTED_WORKSPACE, project_strategy};
 use crate::surfaces::{
     Analysis, McpPath, McpServer, Scope, api_audit, api_audit_with_health,
-    api_dead_code_envelope_with_baseline, api_envelope, api_finding_id_query, api_keys,
-    api_security, architecture_envelopes, architecture_keys, cli_analysis_envelope, cli_audit,
+    api_dead_code_envelope_with_baseline, api_envelope, api_finding_id_query, api_security,
+    architecture_envelopes, architecture_keys, cli_analysis_envelope, cli_audit,
     cli_audit_skipping, cli_combined, cli_envelope, cli_finding_id_query, cli_human_verdict_code,
     cli_keys, cli_save_baseline, cli_security, cli_verdict_envelope, mcp_audit, mcp_audit_skipping,
     mcp_bin, mcp_envelope, mcp_finding_id_query, mcp_security, mcp_supports, run_cli,
@@ -132,6 +134,7 @@ struct Project {
     root: PathBuf,
     scratch: PathBuf,
     files: Materialized,
+    uses_git: bool,
 }
 
 impl Project {
@@ -139,27 +142,54 @@ impl Project {
         Self::from_files(model.materialize(suppressions))
     }
 
-    /// A project from rendered files, for a fixed case that needs a file the
-    /// generator does not write, such as a config file.
+    /// Materialize only the head commit files without initializing a git
+    /// repository. Used by invariants that never read git history.
+    fn new_without_git(model: &ProjectModel, suppressions: bool) -> Self {
+        Self::from_head_files(model.materialize(suppressions))
+    }
+
+    /// A project from rendered files, initialized as a two-commit git repo,
+    /// for a fixed case that needs git history or a custom config file.
     fn from_files(files: Materialized) -> Self {
+        Self::materialize_dir(files, true)
+    }
+
+    /// A project from rendered head files without git initialization.
+    fn from_head_files(files: Materialized) -> Self {
+        Self::materialize_dir(files, false)
+    }
+
+    fn materialize_dir(files: Materialized, uses_git: bool) -> Self {
         let dir = tempfile::tempdir().expect("create case dir");
         let base = dunce::canonicalize(dir.path()).expect("canonicalize case dir");
         let root = base.join("project");
         let scratch = base.join("scratch");
         std::fs::create_dir_all(&root).expect("create project dir");
         std::fs::create_dir_all(&scratch).expect("create scratch dir");
-        model::write_repository(&root, &files);
+        if uses_git {
+            model::write_repository(&root, &files);
+        } else {
+            // An empty `.git` directory stops upward `.gitignore` and
+            // repository discovery without spawning git.
+            std::fs::create_dir(root.join(".git")).expect("create .git boundary marker");
+            model::write_files(&root, &files.head);
+        }
         Self {
             _dir: dir,
             root,
             scratch,
             files,
+            uses_git,
         }
     }
 
     /// The files that changed between the base and the head commit, as git
     /// reports them for `--changed-since`, relative to the project root.
     fn changed_files(&self) -> Vec<String> {
+        assert!(
+            self.uses_git,
+            "changed_files requires a git-initialized Project"
+        );
         model::git(
             &self.root,
             &["diff", "--name-only", &format!("{BASE_REF}...HEAD")],
@@ -175,6 +205,10 @@ impl Project {
     /// model rename with an edit that drops the similarity below the
     /// threshold is a delete plus an add here, as it is for audit.
     fn git_renames(&self) -> Vec<(String, String)> {
+        assert!(
+            self.uses_git,
+            "git_renames requires a git-initialized Project"
+        );
         let output = model::git(
             &self.root,
             &[
@@ -253,6 +287,15 @@ impl Project {
                 model::describe(&self.files)
             )
         })
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        if !self.uses_git {
+            return;
+        }
+        common::remove_audit_caches_owned_by(&self.root);
     }
 }
 
@@ -359,7 +402,7 @@ fn a_failed_fixture_git_command_reports_the_missing_directory() {
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i1_check_output_equals_dead_code_output() {
     run_invariant("I1", |model| {
-        let project = Project::new(model, true);
+        let project = Project::new_without_git(model, true);
         let check = run_cli(&project.root, &["check".to_string()]);
         let dead_code = run_cli(&project.root, &["dead-code".to_string()]);
         cli_envelope(&dead_code);
@@ -371,7 +414,7 @@ fn i1_check_output_equals_dead_code_output() {
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i14_architecture_findings_equal_dead_code_structure_filters() {
     run_invariant("I14", |model| {
-        let project = Project::new(model, true);
+        let project = Project::new_without_git(model, true);
         for grouped in [false, true] {
             let group_by: &[&str] = if grouped {
                 &["--group-by", "directory"]
@@ -407,14 +450,18 @@ fn i14_architecture_findings_equal_dead_code_structure_filters() {
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i2_finding_sets_agree_across_surfaces() {
-    run_invariant("I2", |model| {
-        let project = Project::new(model, true);
+    run_invariant("I2/I10", |model| {
+        let project = Project::new_without_git(model, true);
         for analysis in Analysis::ALL {
-            let results = all_surfaces(analysis, &project, &Scope::default());
+            let envelopes = surface_envelopes(analysis, &project, &Scope::default());
+            let results = surface_keys(analysis, &envelopes);
             project.explain(invariants::surfaces_agree(
                 &format!("{analysis:?} finding sets differ"),
                 &results,
             ))?;
+            if analysis == Analysis::DeadCode {
+                project.explain(ids_sound_and_equal("dead-code", &surface_ids(&envelopes)))?;
+            }
         }
         Ok(())
     });
@@ -427,8 +474,8 @@ fn i2_finding_sets_agree_across_surfaces() {
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i2_architecture_finding_sets_agree_across_surfaces() {
     run_invariant("I2", |model| {
-        let project = Project::new(model, true);
-        let empty_baseline = empty_dead_code_baseline(&project);
+        let project = Project::new_without_git(model, true);
+        let empty_baseline = write_empty_dead_code_baseline(&project.scratch);
         let envelopes =
             with_server(|server| architecture_envelopes(server, &project.root, &empty_baseline));
         project.explain(invariants::surfaces_agree(
@@ -442,19 +489,25 @@ fn i2_architecture_finding_sets_agree_across_surfaces() {
     });
 }
 
-/// A dead-code baseline with no entries, saved from an empty project in the
-/// scratch directory. It hides nothing, so a run that loads it reports the
-/// same findings as a run without it.
-fn empty_dead_code_baseline(project: &Project) -> PathBuf {
-    let target = project.scratch.join("empty-dead-code-baseline.json");
-    if target.is_file() {
-        return target;
-    }
-    let empty = project.scratch.join("empty-project");
-    std::fs::create_dir_all(&empty).expect("create empty project");
-    std::fs::write(empty.join("package.json"), r#"{"name":"empty"}"#)
-        .expect("write empty manifest");
-    cli_save_baseline(Analysis::DeadCode, &empty, &target);
+/// Write a dead-code baseline with no entries into `scratch`. The baseline JSON
+/// is produced once per test process from an empty project whose temporary
+/// directory is dropped immediately, avoiding both repeated CLI spawns and a
+/// leaked static `TempDir`.
+fn write_empty_dead_code_baseline(scratch: &std::path::Path) -> PathBuf {
+    static BASELINE_JSON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let contents = BASELINE_JSON.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("create empty baseline dir");
+        let empty = dir.path().join("empty-project");
+        let target = dir.path().join("empty-dead-code-baseline.json");
+        std::fs::create_dir_all(&empty).expect("create empty project");
+        std::fs::create_dir(empty.join(".git")).expect("create .git boundary marker");
+        std::fs::write(empty.join("package.json"), r#"{"name":"empty"}"#)
+            .expect("write empty manifest");
+        cli_save_baseline(Analysis::DeadCode, &empty, &target);
+        std::fs::read_to_string(&target).expect("read empty dead-code baseline")
+    });
+    let target = scratch.join("empty-dead-code-baseline.json");
+    std::fs::write(&target, contents).expect("write empty dead-code baseline");
     target
 }
 
@@ -491,7 +544,7 @@ fn grouped_health_view(envelope: &Value) -> Value {
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i13_group_selector_and_trend_baseline_agree_across_surfaces() {
     run_invariant("I13", |model| {
-        let project = Project::new(model, true);
+        let project = Project::new_without_git(model, true);
         let root = &project.root;
         let snapshot = project.scratch.join("group-baseline.json");
         let _ = std::fs::remove_file(&snapshot);
@@ -564,7 +617,7 @@ const UNKNOWN_FINDING_ID: &str = "dc1:unused-export:0000000000000000";
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i11_finding_id_queries_agree_across_surfaces() {
     run_invariant("I11", |model| {
-        let project = Project::new(model, true);
+        let project = Project::new_without_git(model, true);
         let root = &project.root;
         let full = cli_envelope(&run_cli(root, &["dead-code".to_string()]));
         // Every other id, so the query drops findings as well as keeps them.
@@ -592,16 +645,6 @@ fn i11_finding_id_queries_agree_across_surfaces() {
     });
 }
 
-#[test]
-#[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
-fn i10_finding_ids_are_unique_and_agree_across_surfaces() {
-    run_invariant("I10", |model| {
-        let project = Project::new(model, true);
-        let envelopes = surface_envelopes(Analysis::DeadCode, &project, &Scope::default());
-        project.explain(ids_sound_and_equal("dead-code", &surface_ids(&envelopes)))
-    });
-}
-
 /// The workspace package that holds the first import of the package cycle
 /// control.
 const CYCLE_WORKSPACE: &str = "@drift/a";
@@ -616,7 +659,7 @@ const CYCLE_WORKSPACE: &str = "@drift/a";
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i10_control_covers_package_cycles() {
     mcp_bin();
-    let project = Project::from_files(package_cycle_files());
+    let project = Project::from_head_files(package_cycle_files());
     let unscoped = Scope::default();
     let scoped = Scope {
         workspace: Some(CYCLE_WORKSPACE.to_string()),
@@ -706,7 +749,7 @@ fn package_cycle_files() -> Materialized {
 /// dead-code finding passes I10 without a real check.
 #[test]
 fn i10_control_sees_an_id_on_every_finding() {
-    let project = Project::new(&fixed_model(false), true);
+    let project = Project::new_without_git(&fixed_model(false), true);
     let scope = Scope::default();
     let results = vec![
         (
@@ -803,7 +846,7 @@ fn security_ids_agree(project: &Project, with_mcp: bool) {
 /// I12 on the CLI and `fallow_api`, without the MCP binary.
 #[test]
 fn i12_control_security_ids_agree_on_cli_and_api() {
-    security_ids_agree(&Project::from_files(security_files()), false);
+    security_ids_agree(&Project::from_head_files(security_files()), false);
 }
 
 /// I12: every security finding has the same `finding_id` on the CLI, MCP and
@@ -812,7 +855,7 @@ fn i12_control_security_ids_agree_on_cli_and_api() {
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i12_security_ids_agree_across_surfaces() {
     mcp_bin();
-    security_ids_agree(&Project::from_files(security_files()), true);
+    security_ids_agree(&Project::from_head_files(security_files()), true);
 }
 
 #[test]
@@ -950,11 +993,21 @@ fn lsp_counts_agree(
     type_aware: bool,
     cli_args: &[&str],
 ) -> Result<BTreeMap<String, u64>, String> {
+    lsp_counts_agree_with_options(context, project, &editor_options(type_aware), cli_args)
+}
+
+/// Check I15 on `project` with explicit LSP `initializationOptions` against
+/// the bare CLI run with `cli_args`. Returns the counts of the LSP.
+fn lsp_counts_agree_with_options(
+    context: &str,
+    project: &Project,
+    options: &Value,
+    cli_args: &[&str],
+) -> Result<BTreeMap<String, u64>, String> {
     let mut args = vec!["--skip".to_string(), "health".to_string()];
     args.extend(cli_args.iter().map(ToString::to_string));
     let cli = cli_envelope(&run_cli(&project.root, &args));
-    let params =
-        lsp::lsp_analysis_complete(&project.root, &project.scratch, &editor_options(type_aware));
+    let params = lsp::lsp_analysis_complete(&project.root, &project.scratch, options);
     let counts = lsp::lsp_category_counts(&params);
     invariants::i15_lsp_counts_agree(context, &counts, lsp::cli_category_counts(&cli, &counts))?;
     Ok(counts)
@@ -965,7 +1018,7 @@ fn lsp_counts_agree(
 fn i15_lsp_counts_agree_with_the_cli() {
     lsp::lsp_bin();
     run_invariant("I15", |model| {
-        let project = Project::new(model, true);
+        let project = Project::new_without_git(model, true);
         project.explain(lsp_counts_agree("generated project", &project, false, &[]).map(drop))
     });
 }
@@ -985,7 +1038,7 @@ fn private_type_leak_project(config: Option<&str>) -> Project {
     if let Some(config) = config {
         files.insert(".fallowrc.json".to_string(), config.to_string());
     }
-    Project::from_files(Materialized {
+    Project::from_head_files(Materialized {
         base: files.clone(),
         head: files,
         renames: Vec::new(),
@@ -1094,7 +1147,7 @@ fn i15_control_enforced_component_health_agrees() {
             ".fallowrc.json".to_string(),
             format!(r#"{{ "rules": {{ "thin-wrapper": "{severity}" }} }}"#),
         );
-        let project = Project::from_files(Materialized {
+        let project = Project::from_head_files(Materialized {
             base: files.clone(),
             head: files,
             renames: Vec::new(),
@@ -1205,7 +1258,7 @@ fn i9_work_counters_do_not_depend_on_threads_or_the_alias() {
             .to_vec()
     };
     run_invariant("I9", |model| {
-        let project = Project::new(model, true);
+        let project = Project::new_without_git(model, true);
         let one = run_cli(&project.root, &args("dead-code", "1"));
         let many = run_cli(&project.root, &args("dead-code", "4"));
         let check = run_cli(&project.root, &args("check", "4"));
@@ -1226,84 +1279,171 @@ fn i9_work_counters_do_not_depend_on_threads_or_the_alias() {
     });
 }
 
-/// A location rule of one I8 scope: whether a finding path is in the scope.
-type InScope = Box<dyn Fn(&str) -> bool>;
+/// A location rule of one I8 scope: `(exempt_kinds, in_scope)`. Each active
+/// narrowing dimension (for example `--workspace` and `--changed-since`) has
+/// its own rule, so a multi-file finding such as a clone group satisfies a
+/// combined scope when one instance touches each dimension.
+type ScopeRule = (&'static [&'static str], Box<dyn Fn(&str) -> bool>);
 
-/// The scopes I8 checks for one project, each with its location rule.
-fn scopes(model: &ProjectModel, project: &Project) -> Vec<(Scope, Option<InScope>)> {
-    let changed = project.changed_files();
-    let mut scopes: Vec<(Scope, Option<InScope>)> = vec![
-        (
-            Scope {
-                changed_since: Some(BASE_REF.to_string()),
-                ..Scope::default()
-            },
-            Some(Box::new(move |path: &str| {
-                changed.iter().any(|file| file == path)
-            })),
-        ),
-        (
-            Scope {
-                production: true,
-                ..Scope::default()
-            },
-            None,
-        ),
-    ];
-    if model.has_workspaces() {
-        scopes.push((
-            Scope {
-                workspace: Some(SELECTED_WORKSPACE.to_string()),
-                ..Scope::default()
-            },
-            Some(Box::new(|path: &str| path.starts_with("packages/a/"))),
-        ));
-    }
-    scopes
-}
-
-#[test]
-#[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
-fn i8_scope_flags_narrow_the_same_way_on_every_surface() {
-    run_invariant("I8", |model| {
-        let project = Project::new(model, true);
-        for analysis in Analysis::ALL {
-            let unscoped_envelope =
-                cli_analysis_envelope(analysis, &project.root, &Scope::default(), None);
-            let unscoped = analysis.keys(&unscoped_envelope);
-            for (scope, in_scope) in scopes(model, &project) {
-                let context = format!("{analysis:?} with {scope:?}");
-                let envelopes = surface_envelopes(analysis, &project, &scope);
-                let results = surface_keys(analysis, &envelopes);
-                project.explain(invariants::surfaces_agree(&context, &results))?;
-                if analysis == Analysis::DeadCode {
-                    let ids = surface_ids(&envelopes);
-                    project.explain(ids_sound_and_equal(&context, &ids))?;
-                    if in_scope.is_some() {
-                        project.explain(invariants::ids_kept(
-                            &context,
-                            "scoped run",
-                            &ids[0].1,
-                            "unscoped run",
-                            &dead_code_finding_ids(&unscoped_envelope),
-                        ))?;
-                    }
+/// Check one set of scopes across all analyses and surfaces.
+fn check_scopes(project: &Project, scopes: impl Fn() -> Vec<(Scope, Vec<ScopeRule>)>) -> Verdict {
+    for analysis in Analysis::ALL {
+        let unscoped_envelope =
+            cli_analysis_envelope(analysis, &project.root, &Scope::default(), None);
+        let unscoped = analysis.keys(&unscoped_envelope);
+        for (scope, rules) in scopes() {
+            let context = format!("{analysis:?} with {scope:?}");
+            let envelopes = surface_envelopes(analysis, project, &scope);
+            let results = surface_keys(analysis, &envelopes);
+            project.explain(invariants::surfaces_agree(&context, &results))?;
+            if analysis == Analysis::DeadCode {
+                let ids = surface_ids(&envelopes);
+                project.explain(ids_sound_and_equal(&context, &ids))?;
+                if !rules.is_empty() {
+                    project.explain(invariants::ids_kept(
+                        &context,
+                        "scoped run",
+                        &ids[0].1,
+                        "unscoped run",
+                        &dead_code_finding_ids(&unscoped_envelope),
+                    ))?;
                 }
-                if let Some(in_scope) = in_scope {
-                    let scoped = &results[0].1;
-                    project.explain(invariants::i8_narrows(&context, scoped, &unscoped))?;
-                    let exempt = if scope.changed_since.is_some() {
-                        invariants::CHANGED_SINCE_UNFILTERED_KINDS
-                    } else {
-                        &[]
-                    };
+            }
+            if !rules.is_empty() {
+                let scoped = &results[0].1;
+                project.explain(invariants::i8_narrows(&context, scoped, &unscoped))?;
+                for (exempt, in_scope) in rules {
                     project.explain(invariants::i8_inside_scope(
                         &context, scoped, exempt, in_scope,
                     ))?;
                 }
             }
         }
-        Ok(())
+    }
+    Ok(())
+}
+
+/// Write `git diff HEAD~1` of `project` to a patch file in `project.scratch`.
+fn write_case_diff_file(project: &Project) -> PathBuf {
+    let diff = model::git(&project.root, &["diff", BASE_REF, "HEAD"]);
+    let path = project.scratch.join("case.diff");
+    std::fs::write(&path, diff).expect("write case diff file");
+    path
+}
+
+#[test]
+#[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
+fn i8_changed_and_workspace_scopes_agree_across_surfaces() {
+    run_invariant("I8 (changed/workspace)", |model| {
+        let project = Project::new(model, true);
+        let changed = project.changed_files();
+        let diff_file = write_case_diff_file(&project);
+        check_scopes(&project, || {
+            let changed_for_since = changed.clone();
+            let changed_for_diff = changed.clone();
+            let mut list: Vec<(Scope, Vec<ScopeRule>)> = vec![
+                (
+                    Scope {
+                        changed_since: Some(BASE_REF.to_string()),
+                        ..Scope::default()
+                    },
+                    vec![(
+                        invariants::CHANGED_SINCE_UNFILTERED_KINDS,
+                        Box::new(move |path: &str| {
+                            changed_for_since.iter().any(|file| file == path)
+                        }),
+                    )],
+                ),
+                (
+                    Scope {
+                        diff_file: Some(diff_file.clone()),
+                        ..Scope::default()
+                    },
+                    vec![(
+                        invariants::CHANGED_SINCE_UNFILTERED_KINDS,
+                        Box::new(move |path: &str| {
+                            changed_for_diff.iter().any(|file| file == path)
+                        }),
+                    )],
+                ),
+            ];
+            if model.has_workspaces() {
+                let changed_for_combined = changed.clone();
+                // The generator never modifies the root `package.json`, so an
+                // empty `touched_workspaces` matches `resolve_changed_workspaces`
+                // returning an empty scope and rejecting every finding.
+                let touched_workspaces: Vec<&'static str> = ["packages/a/", "packages/b/"]
+                    .into_iter()
+                    .filter(|prefix| changed.iter().any(|file| file.starts_with(prefix)))
+                    .collect();
+                list.push((
+                    Scope {
+                        workspace: Some(SELECTED_WORKSPACE.to_string()),
+                        changed_since: Some(BASE_REF.to_string()),
+                        ..Scope::default()
+                    },
+                    vec![
+                        (&[], Box::new(|path: &str| path.starts_with("packages/a/"))),
+                        (
+                            invariants::CHANGED_SINCE_UNFILTERED_KINDS,
+                            Box::new(move |path: &str| {
+                                changed_for_combined.iter().any(|file| file == path)
+                            }),
+                        ),
+                    ],
+                ));
+                list.push((
+                    Scope {
+                        changed_workspaces: Some(BASE_REF.to_string()),
+                        ..Scope::default()
+                    },
+                    vec![(
+                        &[],
+                        Box::new(move |path: &str| {
+                            touched_workspaces
+                                .iter()
+                                .any(|prefix| path.starts_with(prefix))
+                        }),
+                    )],
+                ));
+            }
+            list
+        })
+    });
+}
+
+#[test]
+#[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
+fn i8_static_scopes_agree_across_surfaces() {
+    run_invariant("I8 (static)", |model| {
+        let project = Project::new_without_git(model, true);
+        check_scopes(&project, || {
+            let mut list: Vec<(Scope, Vec<ScopeRule>)> = vec![(
+                Scope {
+                    production: true,
+                    ..Scope::default()
+                },
+                Vec::new(),
+            )];
+            if model.has_workspaces() {
+                list.push((
+                    Scope {
+                        workspace: Some(SELECTED_WORKSPACE.to_string()),
+                        ..Scope::default()
+                    },
+                    vec![(&[], Box::new(|path: &str| path.starts_with("packages/a/")))],
+                ));
+                list.push((
+                    Scope {
+                        workspace: Some(SELECTED_WORKSPACE.to_string()),
+                        production: true,
+                        ..Scope::default()
+                    },
+                    vec![(&[], Box::new(|path: &str| path.starts_with("packages/a/")))],
+                ));
+            }
+            list
+        })
     });
 }
 
@@ -1336,7 +1476,7 @@ fn i8_control_keeps_a_clone_group_across_workspaces() {
         changes: Vec::new(),
         baseline_mask: vec![true],
     };
-    let project = Project::new(&model, true);
+    let project = Project::new_without_git(&model, true);
     let scope = Scope {
         workspace: Some(SELECTED_WORKSPACE.to_string()),
         ..Scope::default()
@@ -1521,8 +1661,8 @@ fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
 ///
 /// - Gate and styling keys: every surface takes its typed or CLI path and
 ///   reports the gate of the config.
-/// - Baseline key: `fallow_api` refuses it with a stable code, and the MCP
-///   tool falls back to the CLI, so MCP and CLI give the same result.
+/// - Baseline key: the CLI, MCP (both paths) and `fallow_api` all apply the
+///   configured `audit.deadCodeBaseline` and report the same split.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i5_audit_config_section_agrees_across_surfaces() {
@@ -1569,8 +1709,14 @@ fn i5_audit_config_section_agrees_across_surfaces() {
     let results = vec![
         ("CLI".to_string(), cli),
         (
-            "MCP".to_string(),
-            audit_keys(&with_server(|server| mcp_audit(server, &project.root))),
+            "MCP CliFallback".to_string(),
+            audit_keys(&with_server(|server| {
+                surfaces::mcp_audit_with_args(
+                    server,
+                    &project.root,
+                    &serde_json::json!({ "explain_skipped": true }),
+                )
+            })),
         ),
         (
             "MCP Typed".to_string(),
@@ -1916,8 +2062,8 @@ fn identity(
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i6_suppressions_and_baselines_never_add_findings() {
     run_invariant("I6", |model| {
-        let with = Project::new(model, true);
-        let without = Project::new(model, false);
+        let with = Project::new_without_git(model, true);
+        let without = Project::new_without_git(model, false);
         let unscoped = Scope::default();
         for analysis in Analysis::ALL {
             let context = format!("{analysis:?}");
@@ -1937,7 +2083,7 @@ fn i6_suppressions_and_baselines_never_add_findings() {
                     &dead_code_finding_ids(&without_envelope),
                 ))?;
             }
-            check_baseline_monotonic(analysis, &without, &model.baseline_mask)?;
+            check_baseline_monotonic(analysis, &without, &without_envelope, &model.baseline_mask)?;
         }
         let combined =
             |project: &Project| combined_keys(&cli_envelope(&run_cli(&project.root, &[]))).all();
@@ -1949,16 +2095,20 @@ fn i6_suppressions_and_baselines_never_add_findings() {
     });
 }
 
-fn check_baseline_monotonic(analysis: Analysis, project: &Project, mask: &[bool]) -> Verdict {
+fn check_baseline_monotonic(
+    analysis: Analysis,
+    project: &Project,
+    none: &Value,
+    mask: &[bool],
+) -> Verdict {
     let (full, partial) = save_baselines(analysis, project, mask);
     let unscoped = Scope::default();
     let context = format!("{analysis:?} baseline");
-    let none = cli_analysis_envelope(analysis, &project.root, &unscoped, None);
     let with_partial = cli_analysis_envelope(analysis, &project.root, &unscoped, Some(&partial));
     let with_full = cli_analysis_envelope(analysis, &project.root, &unscoped, Some(&full));
     project.explain(invariants::i6_baseline_never_adds(
         &context,
-        &analysis.keys(&none),
+        &analysis.keys(none),
         &analysis.keys(&with_partial),
         &analysis.keys(&with_full),
     ))?;
@@ -1969,7 +2119,7 @@ fn check_baseline_monotonic(analysis: Analysis, project: &Project, mask: &[bool]
             "partial baseline",
             &partial_ids,
             "no baseline",
-            &dead_code_finding_ids(&none),
+            &dead_code_finding_ids(none),
         ))?;
         project.explain(invariants::ids_kept(
             &context,
@@ -2020,7 +2170,7 @@ fn save_baselines(analysis: Analysis, project: &Project, mask: &[bool]) -> (Path
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i3_combined_sections_equal_standalone_commands() {
     run_invariant("I3", |model| {
-        let project = Project::new(model, true);
+        let project = Project::new_without_git(model, true);
         project.explain(combined_sections_agree(&project, None))?;
         let partial = Analysis::ALL
             .map(|analysis| save_baselines(analysis, &project, &model.baseline_mask).1);
@@ -2029,13 +2179,19 @@ fn i3_combined_sections_equal_standalone_commands() {
 }
 
 /// Compare each section of bare `fallow` with its standalone command, both
-/// with the same baseline of each analysis.
+/// with the same baseline of each analysis. Without baselines, also compare
+/// `fallow_api::run_combined` against bare `fallow`.
 fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) -> Verdict {
-    let sections = combined_keys(&cli_combined(&project.root, baselines));
+    let cli_envelope = cli_combined(&project.root, baselines);
+    let sections = combined_keys(&cli_envelope);
     let unscoped = Scope::default();
     let rows: Vec<(String, KeySet, KeySet)> = Analysis::ALL
         .into_iter()
-        .zip([sections.dead_code, sections.dupes, sections.health])
+        .zip([
+            sections.dead_code.clone(),
+            sections.dupes.clone(),
+            sections.health.clone(),
+        ])
         .enumerate()
         .map(|(index, (analysis, section))| {
             let baseline = baselines.map(|paths| paths[index].as_path());
@@ -2053,7 +2209,23 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
             "without baselines"
         },
         &rows,
-    )
+    )?;
+    if baselines.is_none() {
+        let api = combined_keys(&surfaces::api_combined(&project.root));
+        for (label, cli_keys, api_keys) in [
+            ("combined dead-code", &sections.dead_code, &api.dead_code),
+            ("combined dupes", &sections.dupes, &api.dupes),
+            ("combined health", &sections.health, &api.health),
+        ] {
+            invariants::keys_equal(
+                &format!("CLI {label}"),
+                cli_keys,
+                &format!("fallow_api {label}"),
+                api_keys,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Positive control of I3 and I7. On the fixed project, full baselines empty
@@ -2063,7 +2235,7 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
 /// verdict that never fails, passes I3 and I7 without a real check.
 #[test]
 fn combined_controls_see_baselines_and_verdicts() {
-    let project = Project::new(&fixed_model(false), true);
+    let project = Project::new_without_git(&fixed_model(false), true);
     let full = Analysis::ALL.map(|analysis| save_baselines(analysis, &project, &[true]).0);
     let without = combined_keys(&cli_combined(&project.root, None));
     let with = combined_keys(&cli_combined(&project.root, Some(&full)));
@@ -2116,6 +2288,19 @@ enum Arm {
     Regression,
 }
 
+/// Which parallel I7 shard owns a [`VerdictCommand`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerdictShard {
+    /// Standalone analysis commands that need no git history; their CLI JSON
+    /// envelopes are reused by [`mcp_verdicts_agree`].
+    Standalone,
+    /// Combined, security (unscoped) and regression-gate commands that need no
+    /// git history.
+    CombinedAndRegression,
+    /// Commands that read git history (`audit --base` and `security --gate`).
+    GitGates,
+}
+
 /// One command of the I7 comparison.
 struct VerdictCommand {
     args: &'static [&'static str],
@@ -2125,6 +2310,7 @@ struct VerdictCommand {
     /// Also compare the `--group-by directory` envelope.
     grouped: bool,
     arm: Arm,
+    shard: VerdictShard,
 }
 
 const VERDICT_COMMANDS: &[VerdictCommand] = &[
@@ -2134,6 +2320,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
+        shard: VerdictShard::Standalone,
     },
     VerdictCommand {
         args: &["architecture"],
@@ -2141,6 +2328,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
+        shard: VerdictShard::Standalone,
     },
     VerdictCommand {
         args: &["dupes"],
@@ -2148,6 +2336,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: false,
         grouped: true,
         arm: Arm::Default,
+        shard: VerdictShard::Standalone,
     },
     VerdictCommand {
         args: &["health"],
@@ -2155,6 +2344,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
+        shard: VerdictShard::Standalone,
     },
     VerdictCommand {
         args: &["security"],
@@ -2162,6 +2352,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: false,
         arm: Arm::Default,
+        shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
         args: &["audit", "--base", BASE_REF],
@@ -2169,6 +2360,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: false,
         arm: Arm::Default,
+        shard: VerdictShard::GitGates,
     },
     VerdictCommand {
         args: &[],
@@ -2176,6 +2368,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
+        shard: VerdictShard::CombinedAndRegression,
     },
     // `--fail-on-issues` enforces every failing entry of bare `fallow`, so the
     // machine runs and the human run exit on the same verdict.
@@ -2185,6 +2378,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
+        shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
         args: &["security", "--gate", "new", "--changed-since", BASE_REF],
@@ -2192,6 +2386,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: false,
         arm: Arm::Default,
+        shard: VerdictShard::GitGates,
     },
     VerdictCommand {
         args: &["dead-code"],
@@ -2199,6 +2394,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: false,
         arm: Arm::Regression,
+        shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
         args: &[],
@@ -2206,6 +2402,7 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
         requires_object: true,
         grouped: false,
         arm: Arm::Regression,
+        shard: VerdictShard::CombinedAndRegression,
     },
 ];
 
@@ -2228,16 +2425,43 @@ fn every_verdict_command_row_has_an_i7_case() {
     }
 }
 
+/// First parallel I7 shard: standalone analysis commands and MCP CLI-fallback
+/// verdict parity, reusing the CLI JSON envelopes without initializing git.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
-fn i7_every_envelope_states_the_verdict_of_the_human_run() {
-    run_invariant("I7", |model| {
-        let project = Project::new(model, true);
+fn i7_standalone_and_mcp_verdicts_agree() {
+    run_invariant("I7 (standalone/MCP)", |model| {
+        let project = Project::new_without_git(model, true);
+        let mut cli_envelopes: BTreeMap<&str, Value> = BTreeMap::new();
+        for command in VERDICT_COMMANDS
+            .iter()
+            .filter(|command| command.shard == VerdictShard::Standalone)
+        {
+            let runs = verdict_runs(&project, command, &[]);
+            if let Some(cmd) = command.args.first().copied() {
+                cli_envelopes.insert(cmd, runs.machine[0].1.clone());
+            }
+            project.explain(invariants::i7_verdicts_agree(&runs))?;
+        }
+        project.explain(mcp_verdicts_agree(&project, &cli_envelopes))
+    });
+}
+
+/// Second parallel I7 shard: combined, unscoped security and regression-gate
+/// verdicts without initializing git.
+#[test]
+#[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
+fn i7_combined_and_regression_verdicts_agree() {
+    run_invariant("I7 (combined/regression)", |model| {
+        let project = Project::new_without_git(model, true);
         // The first mask bit keeps the counts of the head commit, so the
         // regression gate passes, or sets them to zero, so a finding fails it.
         let keep_counts = model.baseline_mask.first().copied().unwrap_or(true);
         let regression = regression_args(&project, keep_counts);
-        for command in VERDICT_COMMANDS {
+        for command in VERDICT_COMMANDS
+            .iter()
+            .filter(|command| command.shard == VerdictShard::CombinedAndRegression)
+        {
             let extra = match command.arm {
                 Arm::Default => &[][..],
                 Arm::Regression => &*regression,
@@ -2246,7 +2470,28 @@ fn i7_every_envelope_states_the_verdict_of_the_human_run() {
                 &project, command, extra,
             )))?;
         }
-        project.explain(mcp_verdicts_agree(&project))
+        Ok(())
+    });
+}
+
+/// Third parallel I7 shard: git-backed verdicts (`audit --base` and
+/// `security --gate new --changed-since`).
+#[test]
+#[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
+fn i7_git_gate_verdicts_agree() {
+    run_invariant("I7 (git gates)", |model| {
+        let project = Project::new(model, true);
+        for command in VERDICT_COMMANDS
+            .iter()
+            .filter(|command| command.shard == VerdictShard::GitGates)
+        {
+            project.explain(invariants::i7_verdicts_agree(&verdict_runs(
+                &project,
+                command,
+                &[],
+            )))?;
+        }
+        Ok(())
     });
 }
 
@@ -2322,14 +2567,13 @@ fn verdict_runs(
 /// The MCP tools that wrap the CLI envelope state the verdict of the CLI run.
 /// The typed path runs `fallow_api`, which runs no CLI gate and publishes no
 /// `gate_outcomes`, so only the CLI-fallback path is compared.
-fn mcp_verdicts_agree(project: &Project) -> Verdict {
+fn mcp_verdicts_agree(project: &Project, cli_envelopes: &BTreeMap<&str, Value>) -> Verdict {
     let unscoped = Scope::default();
     let mut problems = Vec::new();
     for analysis in Analysis::ALL {
-        let cli = cli_envelope(&run_cli(
-            &project.root,
-            &[analysis.cli_command().to_string()],
-        ));
+        let cli = cli_envelopes
+            .get(analysis.cli_command())
+            .expect("standalone shard ran every analysis CLI command");
         let mcp = with_server(|server| {
             mcp_envelope(
                 server,
@@ -2341,7 +2585,7 @@ fn mcp_verdicts_agree(project: &Project) -> Verdict {
             )
         });
         let (cli_verdict, mcp_verdict) = (
-            invariants::stated_verdict(&cli),
+            invariants::stated_verdict(cli),
             invariants::stated_verdict(&mcp),
         );
         if cli_verdict != mcp_verdict {
@@ -2369,7 +2613,7 @@ fn mcp_verdicts_agree(project: &Project) -> Verdict {
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i7_controls_see_every_armed_gate_fail() {
-    let project = Project::new(&fixed_model(false), true);
+    let project = Project::new_without_git(&fixed_model(false), true);
     let regression = regression_args(&project, false);
     for command in VERDICT_COMMANDS
         .iter()
@@ -2381,9 +2625,9 @@ fn i7_controls_see_every_armed_gate_fail() {
     // The same marked findings, once as plain comments and once suppressed:
     // a baseline of the plain copy has entries that the suppressed copy
     // does not match.
-    let plain = Project::new(&fixed_model(true), false);
+    let plain = Project::new_without_git(&fixed_model(true), false);
     let (baseline, _) = save_baselines(Analysis::DeadCode, &plain, &[true]);
-    let suppressed = Project::new(&fixed_model(true), true);
+    let suppressed = Project::new_without_git(&fixed_model(true), true);
     let stale = [
         "--baseline".to_string(),
         baseline.display().to_string(),
@@ -2432,7 +2676,7 @@ fn i7_controls_see_complexity_rules_decide_the_health_gate() {
             .base
             .insert(".fallowrc.json".to_string(), config.clone());
         files.head.insert(".fallowrc.json".to_string(), config);
-        let project = Project::from_files(files);
+        let project = Project::from_head_files(files);
         let runs = verdict_runs(&project, health, &[]);
         project
             .explain(invariants::i7_verdicts_agree(&runs))
@@ -2477,174 +2721,19 @@ fn assert_armed_gate_fails(
     );
 }
 
-/// Positive control of I5, I7 and I8 for project config. A fixed project has
-/// a `.fallowrc.json` with an `overrides` entry for `package.json` and an
-/// `ignoreFindings` list. Its head commit adds an unused pnpm dependency
-/// override to the manifest and edits two files that export the same name.
-///
-/// - The `overrides` entry decides the severity of the override finding, so
-///   `dead-code --changed-since` and both audit gates must reach the same
-///   verdict, and the verdict follows the override.
-/// - `ignoreFindings` matches the two edited files. The full run reports the
-///   duplicate export, because a third file also exports the name. After
-///   `--changed-since`, only ignored files hold it, so every surface hides it.
-///
-/// The generator writes no config file, so without this control no case
-/// reaches per-file severity or `ignoreFindings`.
-#[test]
-#[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
-fn config_controls_see_overrides_and_ignored_duplicates() {
-    for (base, manifest, fails) in [("error", "warn", false), ("warn", "error", true)] {
-        let project = Project::from_files(config_control_files(base, manifest));
-        let context = format!("rules {base}, override for package.json {manifest}");
-
-        let scoped = run_cli(
-            &project.root,
-            &[
-                "dead-code".to_string(),
-                "--changed-since".to_string(),
-                BASE_REF.to_string(),
-            ],
-        );
-        let scoped = cli_envelope(&scoped);
-        assert!(
-            scoped["unused_dependency_overrides"]
-                .as_array()
-                .is_some_and(|items| !items.is_empty()),
-            "{context}: the scoped run reports no unused dependency override: {scoped}"
-        );
-        let dead_code_fails = invariants::stated_verdict(&scoped)
-            .expect("dead-code states a verdict")
-            .enforced_failure;
-        assert_eq!(
-            dead_code_fails, fails,
-            "{context}: the override decides the dead-code verdict: {}",
-            scoped["gate_outcomes"]
-        );
-        for gate in ["new-only", "all"] {
-            let audit = cli_envelope(&run_cli(
-                &project.root,
-                &[
-                    "audit".to_string(),
-                    "--base".to_string(),
-                    BASE_REF.to_string(),
-                    "--gate".to_string(),
-                    gate.to_string(),
-                ],
-            ));
-            assert_eq!(
-                audit["verdict"] == "fail",
-                dead_code_fails,
-                "{context}: `audit --gate {gate}` gives verdict {} for the findings that \
-                 fail `dead-code --changed-since`: {}",
-                audit["verdict"],
-                scoped["gate_outcomes"]
-            );
-        }
-        project
-            .explain(invariants::i5_audit_surfaces_agree(&[
-                ("CLI".to_string(), audit_keys(&cli_audit(&project.root))),
-                (
-                    "MCP Typed".to_string(),
-                    audit_keys(&with_typed_server(|server| {
-                        mcp_audit(server, &project.root)
-                    })),
-                ),
-                (
-                    "fallow_api".to_string(),
-                    audit_keys(&api_audit(&project.root)),
-                ),
-            ]))
-            .unwrap_or_else(|err| panic!("{context}: {err}"));
-
-        let is_duplicate = |key: &FindingKey| key.kind == "duplicate_exports";
-        assert!(
-            cli_keys(Analysis::DeadCode, &project.root, &Scope::default(), None)
-                .iter()
-                .any(is_duplicate),
-            "{context}: the full run must report the duplicate export"
-        );
-        let changed = Scope {
-            changed_since: Some(BASE_REF.to_string()),
-            ..Scope::default()
+/// Run every [`VERDICT_COMMANDS`] entry on `project` and assert I7 holds.
+fn check_all_verdict_commands(project: &Project, context: &str) {
+    let regression = regression_args(project, false);
+    for command in VERDICT_COMMANDS {
+        let extra = match command.arm {
+            Arm::Default => &[][..],
+            Arm::Regression => &*regression,
         };
-        let surfaces = all_surfaces(Analysis::DeadCode, &project, &changed);
         project
-            .explain(invariants::surfaces_agree(
-                "dead-code --changed-since",
-                &surfaces,
-            ))
+            .explain(invariants::i7_verdicts_agree(&verdict_runs(
+                project, command, extra,
+            )))
             .unwrap_or_else(|err| panic!("{context}: {err}"));
-        for (surface, keys) in &surfaces {
-            assert!(
-                !keys.iter().any(is_duplicate),
-                "{context}: {surface} shows a duplicate export that only ignored files hold \
-                 after --changed-since\n{}",
-                keys::render(keys)
-            );
-        }
-
-        let regression = regression_args(&project, false);
-        for command in VERDICT_COMMANDS {
-            let extra = match command.arm {
-                Arm::Default => &[][..],
-                Arm::Regression => &*regression,
-            };
-            project
-                .explain(invariants::i7_verdicts_agree(&verdict_runs(
-                    &project, command, extra,
-                )))
-                .unwrap_or_else(|err| panic!("{context}: {err}"));
-        }
-    }
-}
-
-/// The files of the config control. `base` is the severity of
-/// `unused-dependency-overrides` in `rules`, and `manifest` is its severity
-/// in an `overrides` entry for `package.json`. `duplicate-exports` is `warn`,
-/// so only the override finding decides the verdict.
-fn config_control_files(base: &str, manifest: &str) -> Materialized {
-    let config = format!(
-        r#"{{
-  "rules": {{ "unused-dependency-overrides": "{base}", "duplicate-exports": "warn" }},
-  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-overrides": "{manifest}" }} }}],
-  "ignoreFindings": ["src/x.ts", "src/y.ts"]
-}}
-"#
-    );
-    let package = |overrides: &str| {
-        format!(
-            r#"{{"name":"drift-config","private":true,"type":"module","main":"src/index.ts"{overrides}}}"#
-        )
-    };
-    let mut base_files = BTreeMap::new();
-    base_files.insert("package.json".to_string(), package(""));
-    base_files.insert(".fallowrc.json".to_string(), config);
-    base_files.insert(
-        "src/index.ts".to_string(),
-        "export * from \"./x\";\nexport * from \"./y\";\nexport * from \"./z\";\n".to_string(),
-    );
-    for name in ["x", "y", "z"] {
-        base_files.insert(
-            format!("src/{name}.ts"),
-            "export const dup = 1;\n".to_string(),
-        );
-    }
-    let mut head = base_files.clone();
-    head.insert(
-        "package.json".to_string(),
-        package(r#","pnpm":{"overrides":{"@scope/legacy-pkg":"^1.0.0"}}"#),
-    );
-    for name in ["x", "y"] {
-        head.insert(
-            format!("src/{name}.ts"),
-            "export const dup = 1;\nconsole.log(dup);\n".to_string(),
-        );
-    }
-    Materialized {
-        base: base_files,
-        head,
-        renames: Vec::new(),
     }
 }
 
@@ -2677,202 +2766,9 @@ fn subset_baseline(saved: &Value, mask: &[bool]) -> Value {
     out
 }
 
-/// A fixed project that yields findings in every domain, so an empty key set
-/// from a broken normalizer cannot pass as agreement. The same project also
-/// proves that baselines and suppression comments remove findings: without
-/// that proof, a run that ignores both would pass every I6 subset check.
-#[test]
-fn harness_sees_findings_in_every_domain() {
-    let project = Project::new(&fixed_model(false), true);
-    for analysis in Analysis::ALL {
-        let keys = cli_keys(analysis, &project.root, &Scope::default(), None);
-        assert!(
-            !keys.is_empty(),
-            "{analysis:?} reported no findings on the fixed project"
-        );
-        let api = api_keys(analysis, &project.root, &Scope::default());
-        assert_eq!(
-            keys, api,
-            "{analysis:?} CLI and fallow_api differ on the fixed project"
-        );
-    }
-    for args in [
-        vec![],
-        vec![
-            "audit".to_string(),
-            "--base".to_string(),
-            BASE_REF.to_string(),
-        ],
-    ] {
-        let envelope = cli_envelope(&run_cli(&project.root, &args));
-        assert!(
-            !envelope_keys(&envelope).is_empty(),
-            "the normalizer for {:?} saw no findings on the fixed project",
-            envelope["kind"]
-        );
-    }
-    assert_full_baseline_removes_findings(&project);
-    assert_suppressions_remove_findings(&project);
-}
-
-/// Baseline half of the I6 positive control.
-fn assert_full_baseline_removes_findings(project: &Project) {
-    let unscoped = Scope::default();
-    for analysis in Analysis::ALL {
-        let full = project
-            .scratch
-            .join(format!("{}-control.json", analysis.cli_command()));
-        cli_save_baseline(analysis, &project.root, &full);
-        let without = cli_keys(analysis, &project.root, &unscoped, None);
-        let with = cli_keys(analysis, &project.root, &unscoped, Some(&full));
-        assert!(
-            with.is_subset(&without) && with.len() < without.len(),
-            "baseline half of I6: a full {analysis:?} baseline removed no finding\n{}",
-            invariants::diff("no baseline", &without, "full baseline", &with)
-        );
-        // Every kind the fixed project yields, dependency kinds included, is
-        // stored in a full baseline. A kind that stays means lost coverage.
-        assert!(
-            with.is_empty(),
-            "baseline half of I6: a full {analysis:?} baseline kept findings\n{}",
-            keys::render(&with)
-        );
-    }
-}
-
-/// Suppression half of the I6 positive control: the fixed project with
-/// suppression comments on the keys of [`suppressed_keys`] reports none of
-/// them, on each standalone command and in the combined report. The same
-/// project without the comments reports each of them.
-fn assert_suppressions_remove_findings(plain: &Project) {
-    let suppressed = Project::new(&fixed_model(true), true);
-    let unscoped = Scope::default();
-    for analysis in Analysis::ALL {
-        let without = cli_keys(analysis, &plain.root, &unscoped, None);
-        let with = invariants::without_suppression_reports(&cli_keys(
-            analysis,
-            &suppressed.root,
-            &unscoped,
-            None,
-        ));
-        assert_suppressed_keys_removed(&format!("{analysis:?}"), analysis, &without, &with);
-    }
-    let combined = |project: &Project| combined_keys(&cli_envelope(&run_cli(&project.root, &[])));
-    let without = combined(plain);
-    let with = combined(&suppressed);
-    for (analysis, without, with) in [
-        (Analysis::DeadCode, &without.dead_code, &with.dead_code),
-        (Analysis::Dupes, &without.dupes, &with.dupes),
-        (Analysis::Health, &without.health, &with.health),
-    ] {
-        let with = invariants::without_suppression_reports(with);
-        assert_suppressed_keys_removed(&format!("combined {analysis:?}"), analysis, without, &with);
-    }
-}
-
-fn assert_suppressed_keys_removed(
-    context: &str,
-    analysis: Analysis,
-    without: &KeySet,
-    with: &KeySet,
-) {
-    assert!(
-        with.is_subset(without),
-        "suppression half of I6: suppression comments added {context} findings\n{}",
-        invariants::diff("plain comments", without, "suppression comments", with)
-    );
-    // The removed set must be exactly the marked findings. An over-broad
-    // comment (a line comment that hides a whole file) removes more keys.
-    let marked = suppressed_keys(analysis);
-    let unexpected: KeySet = without
-        .difference(with)
-        .filter(|key| !marked.iter().any(|mark| mark.matches(key)))
-        .cloned()
-        .collect();
-    assert!(
-        unexpected.is_empty(),
-        "suppression half of I6: suppression comments removed {context} findings that no comment marks\n{}",
-        keys::render(&unexpected)
-    );
-    for marked in marked {
-        assert!(
-            without.iter().any(|key| marked.matches(key)),
-            "suppression half of I6: the {context} run without comments has no {marked:?} finding\n{}",
-            keys::render(without)
-        );
-        let kept: KeySet = with
-            .iter()
-            .filter(|key| marked.matches(key))
-            .cloned()
-            .collect();
-        assert!(
-            kept.is_empty(),
-            "suppression half of I6: a suppression comment did not remove the {context} finding {marked:?}\n{}",
-            keys::render(&kept)
-        );
-    }
-}
-
-/// A finding that [`fixed_model`] marks with a suppression comment.
-#[derive(Debug)]
-struct MarkedFinding {
-    kind: &'static str,
-    /// Matches when the key path contains this file.
-    file: &'static str,
-    /// Matches any symbol when empty.
-    symbol: &'static str,
-}
-
-impl MarkedFinding {
-    fn matches(&self, key: &FindingKey) -> bool {
-        key.kind == self.kind
-            && key.path.split(" -> ").any(|path| path == self.file)
-            && (self.symbol.is_empty() || key.symbol == self.symbol)
-    }
-}
-
-/// The findings that `fixed_model(true)` marks with a suppression comment.
-/// Keep this list in step with the `suppressed` fields in [`fixed_model`].
-fn suppressed_keys(analysis: Analysis) -> &'static [MarkedFinding] {
-    const DEAD_CODE: &[MarkedFinding] = &[
-        MarkedFinding {
-            kind: "unused_exports",
-            file: "src/f0.ts",
-            symbol: "e0x0",
-        },
-        MarkedFinding {
-            kind: "unused_files",
-            file: "src/f3.ts",
-            symbol: "",
-        },
-    ];
-    const DUPES: &[MarkedFinding] = &[
-        MarkedFinding {
-            kind: keys::DUPLICATION_KIND,
-            file: "src/f1.ts",
-            symbol: "",
-        },
-        MarkedFinding {
-            kind: keys::DUPLICATION_KIND,
-            file: "src/f2.ts",
-            symbol: "",
-        },
-    ];
-    const HEALTH: &[MarkedFinding] = &[MarkedFinding {
-        kind: keys::COMPLEXITY_KIND,
-        file: "src/f0.ts",
-        symbol: "branchy0",
-    }];
-    match analysis {
-        Analysis::DeadCode => DEAD_CODE,
-        Analysis::Dupes => DUPES,
-        Analysis::Health => HEALTH,
-    }
-}
-
 /// The fixed project model. `suppressed` marks one unused export, one unused
 /// file, both sites of the clone group and the complex function for a
-/// suppression comment (see [`suppressed_keys`]).
+/// suppression comment.
 fn fixed_model(suppressed: bool) -> ProjectModel {
     use crate::model::{ChangeSpec, DepSpec, ExportSpec, FileSpec, MarkedBlock};
     let file = |exports: usize, imports: Vec<(usize, usize)>| FileSpec {
