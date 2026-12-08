@@ -138,13 +138,13 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_API_RETRIES",
         CI,
         Some("3"),
-        "Maximum HTTP attempts for review-comment reconciliation API calls (default 3).",
+        "Maximum HTTP attempts for review-comment reconciliation API calls and for each Fallow Cloud upload (coverage upload-inventory, upload-static-findings, and upload-source-maps). 1 turns off the retry (default 3).",
     ),
     var(
         "FALLOW_API_RETRY_DELAY",
         CI,
         Some("2"),
-        "Minimum delay in seconds between HTTP retry attempts (default 2). On 429 responses, a server-supplied Retry-After header overrides this delay.",
+        "Delay in seconds before the first HTTP retry (default 2). Review-comment calls use it as a floor, and a Retry-After header on a 429 response overrides it. A Fallow Cloud upload doubles it for each later retry and uses a valid Retry-After value in its place. Each delay is capped at 60 seconds.",
     ),
     var(
         "FALLOW_CACHE_DIR",
