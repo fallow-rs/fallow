@@ -505,42 +505,20 @@ pub fn print_audit_findings(result: &AuditResult, quiet: bool, explain: bool, sh
     print_audit_diff_risk_section(result, show_headers);
 }
 
-/// Advisory workspace governance changes (new workspace packages and new
-/// workspace-to-workspace dependency edges). Never affects the verdict or exit
-/// code.
 fn print_audit_workspace_changes_section(result: &AuditResult, show_headers: bool) {
-    if result.workspace_changes.is_empty() {
+    let changes = &result.workspace_changes;
+    if changes.is_empty() {
         return;
     }
     print_audit_section_header(
         show_headers,
         "── Workspace changes (advisory) ───────────────────",
     );
-    if !result.workspace_changes.workspace_package_added.is_empty() {
-        outln!(
-            "  new workspace package{}: {}",
-            crate::report::plural(result.workspace_changes.workspace_package_added.len()),
-            crate::audit_brief::dependency_key_names(
-                &result.workspace_changes.workspace_package_added
-            ),
-        );
-    }
-    if !result
-        .workspace_changes
-        .workspace_dependency_added
-        .is_empty()
-    {
-        outln!(
-            "  new workspace dependenc{}: {}",
-            if result.workspace_changes.workspace_dependency_added.len() == 1 {
-                "y"
-            } else {
-                "ies"
-            },
-            crate::audit_brief::dependency_key_names(
-                &result.workspace_changes.workspace_dependency_added
-            ),
-        );
+    for line in super::manifest_deltas::workspace_change_lines(
+        &changes.workspace_package_added,
+        &changes.workspace_dependency_added,
+    ) {
+        outln!("{line}");
     }
 }
 

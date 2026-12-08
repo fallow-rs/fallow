@@ -1331,23 +1331,11 @@ fn print_deltas_human(deltas: &ReviewDeltas) {
             crate::report::plural(deltas.public_api_added.len()),
         );
     }
-    if !deltas.workspace_package_added.is_empty() {
-        eprintln!(
-            "  new workspace package{}: {}",
-            crate::report::plural(deltas.workspace_package_added.len()),
-            dependency_key_names(&deltas.workspace_package_added)
-        );
-    }
-    if !deltas.workspace_dependency_added.is_empty() {
-        eprintln!(
-            "  new workspace dependenc{}: {}",
-            if deltas.workspace_dependency_added.len() == 1 {
-                "y"
-            } else {
-                "ies"
-            },
-            dependency_key_names(&deltas.workspace_dependency_added)
-        );
+    for line in crate::audit::manifest_deltas::workspace_change_lines(
+        &deltas.workspace_package_added,
+        &deltas.workspace_dependency_added,
+    ) {
+        eprintln!("{line}");
     }
     if !deltas.dependency_added.is_empty() {
         eprintln!(
@@ -1357,44 +1345,16 @@ fn print_deltas_human(deltas: &ReviewDeltas) {
             } else {
                 "ies"
             },
-            dependency_key_names(&deltas.dependency_added)
+            crate::audit::manifest_deltas::dependency_key_names(&deltas.dependency_added)
         );
     }
     if !deltas.dependency_major_bumped.is_empty() {
         eprintln!(
             "  major version bump{}: {}",
             crate::report::plural(deltas.dependency_major_bumped.len()),
-            dependency_key_names(&deltas.dependency_major_bumped)
+            crate::audit::manifest_deltas::dependency_key_names(&deltas.dependency_major_bumped)
         );
     }
-}
-
-/// Render dependency delta keys (`<manifest>::<name>[@<from>-><to>]`) as the
-/// names a human reads: `react ^18.0.0 to ^19.0.0 (package.json)`.
-pub fn dependency_key_names(keys: &[String]) -> String {
-    keys.iter()
-        .map(|key| {
-            let (manifest, rest) = key.split_once("::").unwrap_or(("", key));
-            // A leading @ belongs to the scope; later @ signs may also occur
-            // inside npm alias ranges, so only split at the first non-leading one.
-            let (name, range) = rest
-                .match_indices('@')
-                .find(|(index, _)| *index > 0)
-                .map_or((rest, None), |(index, _)| {
-                    (&rest[..index], rest[index + 1..].split_once("->"))
-                });
-            let range_text = range
-                .map(|(from, to)| format!(" {from} to {to}"))
-                .unwrap_or_default();
-            let manifest_text = if manifest.is_empty() || manifest == "package.json" {
-                String::new()
-            } else {
-                format!(" ({manifest})")
-            };
-            format!("{name}{range_text}{manifest_text}")
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// Print the weakening signals (6.F headline). Advisory, reviewer-private.
@@ -1952,37 +1912,6 @@ mod tests {
     use rustc_hash::FxHashSet;
 
     use crate::audit::AuditVerdict;
-
-    #[test]
-    fn dependency_names_preserve_scopes_and_manifest_labels() {
-        let keys = [
-            "package.json::@scope/one",
-            "package.json::@scope/two",
-            "package.json::other",
-            "package.json::plain",
-            "packages/app/package.json::@scope/workspace",
-            "@scope/unqualified",
-        ]
-        .map(str::to_string);
-        assert_eq!(
-            dependency_key_names(&keys),
-            "@scope/one, @scope/two, other, plain, @scope/workspace (packages/app/package.json), @scope/unqualified"
-        );
-    }
-
-    #[test]
-    fn dependency_names_preserve_scoped_bumps_and_alias_ranges() {
-        let keys = [
-            "package.json::@scope/bumped@^1.0.0->^2.0.0",
-            "packages/app/package.json::plain@^1.0.0->^2.0.0",
-            "package.json::@scope/alias@npm:@other/pkg@^1.0.0->npm:@other/pkg@^2.0.0",
-        ]
-        .map(str::to_string);
-        assert_eq!(
-            dependency_key_names(&keys),
-            "@scope/bumped ^1.0.0 to ^2.0.0, plain ^1.0.0 to ^2.0.0 (packages/app/package.json), @scope/alias npm:@other/pkg@^1.0.0 to npm:@other/pkg@^2.0.0"
-        );
-    }
 
     fn str_set(files: &[&str]) -> FxHashSet<String> {
         files.iter().map(|file| (*file).to_string()).collect()
