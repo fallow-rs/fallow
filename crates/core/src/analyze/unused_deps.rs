@@ -27,6 +27,8 @@ use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRul
 
 #[path = "unused_deps_peer_closure.rs"]
 mod peer_closure;
+#[path = "unused_deps_platform.rs"]
+mod platform;
 #[path = "unused_deps_production_only.rs"]
 mod production_only;
 #[path = "unused_deps_required.rs"]
@@ -895,9 +897,9 @@ pub fn collect_unused_for_category(input: UnusedCategoryInput<'_>) -> Vec<Unused
         .into_iter()
         // Every declared name reaches the matcher, for the unmatched-glob check.
         .inspect(|dep| input.shared.ignore_deps.note_declared(dep))
-        .filter(|dep| !(input.is_used)(dep))
-        .filter(|dep| !input.shared.script_used.contains(dep.as_str()))
+        .filter(|dep| !(input.is_used)(dep) && !input.shared.script_used.contains(dep.as_str()))
         .filter(|dep| !input.category.check_implicit || !is_implicit_dependency(dep))
+        .filter(|dep| !platform::is_optional_platform_binary(&input.category.location, dep))
         .filter(|dep| {
             !input.category.check_known_tooling
                 || !is_credited_known_tooling(
@@ -916,12 +918,10 @@ pub fn collect_unused_for_category(input: UnusedCategoryInput<'_>) -> Vec<Unused
             };
             !input.category.check_plugin_tooling || !tooling.contains(dep.as_str())
         })
-        .filter(|dep| !input.shared.plugin_referenced.contains(dep.as_str()))
         .filter(|dep| {
-            !input
-                .shared
-                .package_plugin_referenced
-                .contains(dep.as_str())
+            let d = dep.as_str();
+            !input.shared.plugin_referenced.contains(d)
+                && !input.shared.package_plugin_referenced.contains(d)
         })
         // Last, so only an entry that hides a reported dependency gets credit.
         .filter(|dep| !input.shared.ignore_deps.suppresses(dep))

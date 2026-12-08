@@ -708,3 +708,208 @@ fn plugin_tooling_prod_deps_keep_declared_credit() {
         "the evidence rule covers devDependencies only, found: {unused:?}"
     );
 }
+
+#[test]
+fn platform_binary_optional_deps_not_flagged() {
+    let (graph, _) = build_graph_with_npm_imports(&[]);
+    let pkg = make_pkg(
+        &[],
+        &[],
+        &[
+            "@esbuild/darwin-arm64",
+            "@fallow-cli/darwin-arm64",
+            "@rollup/rollup-linux-arm64-gnu",
+            "@rollup/rollup-linux-x64-gnu",
+            "@rollup/rollup-win32-x64-msvc",
+            "@swc/core-linux-x64-gnu",
+            "@tailwindcss/oxide-linux-x64-gnu",
+            "@img/sharp-darwin-arm64",
+            "@img/sharp-linux-arm",
+            "@e2e-dev/desktop-win32-x64",
+            "@img/sharp-darwin-universal",
+            "@swc/wasm-wasm32-wasi",
+            "@scope/wasm32-wasi",
+            "esbuild-darwin-arm64",
+            "redis",
+            "some-linux-helper",
+            "darwin-arm64",
+        ],
+    );
+    let config = test_config(PathBuf::from("/project"));
+
+    let (_, _, unused_optional) = find_unused_dependencies(&graph, &pkg, &config, None, &[]);
+    let mut names: Vec<String> = unused_optional
+        .into_iter()
+        .map(|d| d.package_name)
+        .collect();
+    names.sort();
+
+    assert_eq!(
+        names,
+        vec![
+            "darwin-arm64".to_string(),
+            "redis".to_string(),
+            "some-linux-helper".to_string(),
+        ],
+        "platform binary optionalDependencies must be skipped while regular optionalDependencies stay flagged"
+    );
+}
+
+#[test]
+fn platform_binary_packages_in_prod_or_dev_still_flagged() {
+    let (graph, _) = build_graph_with_npm_imports(&[]);
+    let pkg = make_pkg(
+        &["@rollup/rollup-linux-x64-gnu", "@esbuild/darwin-arm64"],
+        &["@swc/core-linux-x64-gnu", "@img/sharp-darwin-arm64"],
+        &[],
+    );
+    let config = test_config(PathBuf::from("/project"));
+
+    let (unused, unused_dev, unused_optional) =
+        find_unused_dependencies(&graph, &pkg, &config, None, &[]);
+    let mut prod_names: Vec<String> = unused.into_iter().map(|d| d.package_name).collect();
+    prod_names.sort();
+    let mut dev_names: Vec<String> = unused_dev.into_iter().map(|d| d.package_name).collect();
+    dev_names.sort();
+
+    assert_eq!(
+        prod_names,
+        vec![
+            "@esbuild/darwin-arm64".to_string(),
+            "@rollup/rollup-linux-x64-gnu".to_string(),
+        ]
+    );
+    assert_eq!(
+        dev_names,
+        vec![
+            "@img/sharp-darwin-arm64".to_string(),
+            "@swc/core-linux-x64-gnu".to_string(),
+        ]
+    );
+    assert!(unused_optional.is_empty());
+}
+
+#[test]
+fn platform_binary_package_matcher_cases() {
+    for matching in [
+        "@esbuild/darwin-arm64",
+        "@esbuild/linux-x64",
+        "@esbuild/linux-arm64",
+        "@esbuild/freebsd-x64",
+        "@esbuild/netbsd-x64",
+        "@esbuild/openbsd-arm64",
+        "@esbuild/sunos-x64",
+        "@esbuild/aix-ppc64",
+        "@esbuild/android-arm64",
+        "@esbuild/linux-s390x",
+        "@esbuild/linux-riscv64",
+        "@esbuild/linux-mips",
+        "@esbuild/linux-mipsel",
+        "@esbuild/linux-mips64el",
+        "@esbuild/linux-loong64",
+        "@esbuild/win32-ia32",
+        "@fallow-cli/darwin-arm64",
+        "@scope/linux-x64-gnu",
+        "@scope/linux-x64-glibc",
+        "@scope/linux-x64-musl",
+        "@scope/win32-x64-msvc",
+        "@scope/linux-arm-gnueabihf",
+        "@scope/linux-arm-gnueabi",
+        "@scope/linux-arm-musleabihf",
+        "@scope/android-arm-eabi",
+        "@scope/linux-x64-gnux32",
+        "@scope/darwin-universal",
+        "@scope/wasm32-wasi",
+        "@scope/haiku-x64",
+        "@scope/cygwin-x64",
+        "@scope/linux-ppc",
+        "@scope/linux-s390",
+        "@rollup/rollup-linux-arm64-gnu",
+        "@rollup/rollup-linux-x64-gnu",
+        "@rollup/rollup-linux-arm-musleabihf",
+        "@rollup/rollup-openharmony-arm64",
+        "@rollup/rollup-win32-x64-msvc",
+        "@parcel/watcher-linux-x64-glibc",
+        "@oxfmt/binding-openharmony-arm64",
+        "@oxlint/binding-linux-arm-musleabihf",
+        "@typescript/typescript-linux-mips64el",
+        "@typescript/typescript-netbsd-arm64",
+        "@swc/core-linux-x64-gnu",
+        "@tailwindcss/oxide-linux-x64-gnu",
+        "@img/sharp-darwin-arm64",
+        "@img/sharp-darwin-x64",
+        "@img/sharp-linux-arm",
+        "@img/sharp-linux-arm64",
+        "@img/sharp-linux-x64",
+        "@img/sharp-linuxmusl-x64",
+        "@img/sharp-freebsd-wasm32",
+        "@e2e-dev/desktop-darwin-arm64",
+        "@e2e-dev/desktop-darwin-x64",
+        "@e2e-dev/desktop-win32-x64",
+        "@swc/wasm-wasm32-wasi",
+        "esbuild-darwin-arm64",
+        "turbo-linux-x64-gnu",
+        "pkg-wasm32-wasi",
+    ] {
+        assert!(
+            super::super::platform::is_platform_binary_package(matching),
+            "expected {matching} to match as a platform binary package"
+        );
+    }
+
+    for non_matching in [
+        "",
+        "redis",
+        "lodash",
+        "fsevents",
+        "my-linux-tool",
+        "some-linux-helper",
+        "darwin-arm64",
+        "linux-x64-gnu",
+        "wasm32-wasi",
+        "-darwin-arm64",
+        "--linux-x64",
+        "@/darwin-arm64",
+        "@scope/",
+        "@scope/sub/darwin-arm64",
+        "scope/darwin-arm64",
+        "@scope/linux-tool",
+        "@scope/foo-bar-gnu",
+        "@scope/foo-darwin-gnu",
+        "linux-only",
+    ] {
+        assert!(
+            !super::super::platform::is_platform_binary_package(non_matching),
+            "expected {non_matching} NOT to match as a platform binary package"
+        );
+    }
+}
+
+#[test]
+fn ignore_dependencies_entry_for_platform_optional_dep_is_redundant() {
+    let (graph, _) = build_graph_with_npm_imports(&[]);
+    let pkg = make_pkg(&[], &[], &["@rollup/rollup-linux-x64-gnu", "redis"]);
+    let config = FallowConfig {
+        ignore_dependencies: vec![
+            "@rollup/rollup-linux-x64-gnu".to_string(),
+            "redis".to_string(),
+        ],
+        ..Default::default()
+    }
+    .resolve(
+        PathBuf::from("/project"),
+        OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+
+    let (_, _, unused_optional) = find_unused_dependencies(&graph, &pkg, &config, None, &[]);
+    assert!(unused_optional.is_empty());
+    assert_eq!(
+        config.ignore_dependencies.redundant_entries(),
+        vec!["@rollup/rollup-linux-x64-gnu"],
+        "an ignoreDependencies entry for an automatically skipped platform optional dep must be reported as redundant"
+    );
+}
