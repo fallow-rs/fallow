@@ -33,8 +33,8 @@ fn dead_code_options(root: &Path, cancellation: Option<Arc<AtomicBool>>) -> Dead
 /// already under way when the token flipped.
 const ENTRY_GUARD_STOP: &str = "analysis was cancelled before config load and file discovery";
 
-const ENTRY_STAGE: &str = "config load and file discovery";
 const DEAD_CODE_STAGE: &str = "dead-code analysis";
+const FLAGS_STAGE: &str = "feature-flag analysis";
 
 fn assert_cancelled(error: &ProgrammaticError) {
     assert_eq!(
@@ -132,7 +132,8 @@ fn cancelling_a_running_analysis_stops_it_at_a_boundary_it_had_not_reached() {
 
 /// `featureFlags` is Api-backed in Code Mode and spends its time in the parse
 /// loop, so the token has to reach the loop rather than only guard the entry.
-/// A run cancelled right after its entry guard must name a boundary past it.
+/// The token flips when the scan passes its check after the session load, so
+/// the session must hold the caller's token itself, not a copy of its value.
 #[test]
 fn a_cancelled_feature_flags_run_stops_past_its_entry_guard() {
     let project = super::tests::dead_code_project();
@@ -145,7 +146,7 @@ fn a_cancelled_feature_flags_run_stops_past_its_entry_guard() {
     };
 
     let token = Arc::new(AtomicBool::new(false));
-    cancel_after_boundary::arm(&token, ENTRY_STAGE);
+    cancel_after_boundary::arm(&token, FLAGS_STAGE);
     let error = run_feature_flags(&flags_options(Some(Arc::clone(&token))))
         .expect_err("a cancelled scan must not return flags");
 
@@ -157,5 +158,10 @@ fn a_cancelled_feature_flags_run_stops_past_its_entry_guard() {
     assert_ne!(
         error.message, ENTRY_GUARD_STOP,
         "the scan must have been under way when it was cancelled, not stopped at the entry guard"
+    );
+    assert_ne!(
+        error.message,
+        format!("analysis was cancelled before {FLAGS_STAGE}"),
+        "the token flipped after this check passed, so a later boundary must stop the scan"
     );
 }
