@@ -21845,6 +21845,20 @@
             "type": "string"
           },
           "description": "Declared dependencies whose range moved across a major version (or a\n`0.x` minor) vs base, as `<manifest>::<name>@<from>-><to>` keys. Minor\nand patch moves are not candidates; a non-numeric range is skipped.\nAlways present, empty when nothing crossed a major version."
+        },
+        "workspace_dependency_added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Internal workspace dependencies a changed `package.json` declares that\nthe base manifest did not (`workspace:` protocol or a discovered\nworkspace package name), as `<manifest>::<name>` keys. Omitted when empty."
+        },
+        "workspace_package_added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Newly added workspace packages whose `package.json` did not exist at\nbase, as `<manifest>::<name>` keys. Omitted when empty."
         }
       },
       "required": [

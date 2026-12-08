@@ -11,7 +11,7 @@ pub use fallow_api::{AuditAttribution, AuditSummary, AuditVerdict};
 
 #[cfg(test)]
 use crate::base_worktree::git_rev_parse;
-use crate::base_worktree::{BaseWorktree, git_toplevel, sweep_reusable_caches_for_audit};
+use crate::base_worktree::{BaseWorktree, sweep_reusable_caches_for_audit};
 use crate::check::CheckResult;
 use crate::dupes::DupesResult;
 use crate::error::emit_input_error;
@@ -353,12 +353,14 @@ mod in_memory_base;
 #[path = "audit_runs.rs"]
 mod runs;
 
+#[path = "audit_manifest_deltas.rs"]
+pub mod manifest_deltas;
 #[path = "audit_routing.rs"]
 pub mod routing;
 
 use fallow_api::audit_run::{
     AuditAnalyses, AuditAnalysesView, AuditBackend, AuditRun, AuditRunInput, BaseCheckout,
-    BaseFileReader, BaseRead, DeadCodeView, SharedDiff,
+    DeadCodeView, SharedDiff,
 };
 
 struct HeadAnalyses {
@@ -1328,6 +1330,7 @@ struct AuditBriefExternalData {
     routing: Option<routing::RoutingFacts>,
     diff_evidence: BriefDiffEvidence,
     dependency_anchors: Vec<crate::audit_decision_surface::DependencyAnchor>,
+    workspace_packages_added: Vec<String>,
 }
 
 fn prepare_audit_brief_external_data(
@@ -1339,11 +1342,11 @@ fn prepare_audit_brief_external_data(
     let security_step_signals = compute_security_step_signals(opts.root, base_ref, changed_files);
     let routing = check.map(|check| routing::brief_routing(opts.root, check, changed_files));
     let diff_evidence = compute_brief_diff_evidence(opts.root, base_ref, opts.walkthrough_file);
-    let dependency_anchors = compute_dependency_anchors(
+    let (dependency_anchors, workspace_packages_added) = manifest_deltas::compute_manifest_deltas(
         opts.root,
         base_ref,
         changed_files,
-        check.and_then(|check| check.package_importers.as_ref()),
+        check,
         &|rel| diff_rename_old_path(diff_evidence.diff_index.as_ref(), rel),
     );
     AuditBriefExternalData {
@@ -1351,6 +1354,7 @@ fn prepare_audit_brief_external_data(
         routing,
         diff_evidence,
         dependency_anchors,
+        workspace_packages_added,
     }
 }
 
@@ -1597,14 +1601,11 @@ fn benchmark_audit_review_brief_started_at(
         rendered_bytes: rendered.len(),
     };
     let changed_files: FxHashSet<PathBuf> = result.changed_files.drain(..).collect();
-    let dependency_anchors = compute_dependency_anchors(
+    let (dependency_anchors, workspace_packages_added) = manifest_deltas::compute_manifest_deltas(
         &corpus.root,
         &result.base_ref,
         &changed_files,
-        result
-            .check
-            .as_ref()
-            .and_then(|check| check.package_importers.as_ref()),
+        result.check.as_ref(),
         &|rel| diff_rename_old_path(result.diff_index.as_ref(), rel),
     );
     corpus.state = Some(AuditReviewBenchmarkState {
@@ -1630,6 +1631,7 @@ fn benchmark_audit_review_brief_started_at(
                 diff_index: result.diff_index.take(),
             },
             dependency_anchors,
+            workspace_packages_added,
         },
     });
     Ok(benchmark_result)
@@ -1655,6 +1657,7 @@ fn compute_audit_brief_data_with_lookups(
                 external.security_step_signals,
                 external.routing,
                 external.dependency_anchors,
+                external.workspace_packages_added,
             )),
         ),
         None => (None, None),
@@ -1669,25 +1672,30 @@ fn compute_audit_brief_data_with_lookups(
             )
         });
     let rename_old_path = |rel: &str| diff_rename_old_path(diff_evidence.diff_index.as_ref(), rel);
-    let (security_step_signals, routing, dependency_anchors) = preloaded.unwrap_or_else(|| {
-        (
-            compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files),
-            input
-                .check
-                .map(|check| routing::brief_routing(input.opts.root, check, input.changed_files)),
-            compute_dependency_anchors(
+    let (security_step_signals, routing, dependency_anchors, workspace_packages_added) = preloaded
+        .unwrap_or_else(|| {
+            let (anchors, workspace_packages) = manifest_deltas::compute_manifest_deltas(
                 input.opts.root,
                 input.base_ref,
                 input.changed_files,
-                input
-                    .check
-                    .and_then(|check| check.package_importers.as_ref()),
+                input.check,
                 &rename_old_path,
-            ),
-        )
-    });
+            );
+            (
+                compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files),
+                input.check.map(|check| {
+                    routing::brief_routing(input.opts.root, check, input.changed_files)
+                }),
+                anchors,
+                workspace_packages,
+            )
+        });
     if let Some(deltas) = review_deltas.as_mut() {
         fallow_api::dependency_deltas::fill_dependency_delta_keys(deltas, &dependency_anchors);
+        fallow_api::dependency_deltas::fill_workspace_package_delta_keys(
+            deltas,
+            workspace_packages_added,
+        );
     }
     let weakening_signals = brief_weakening_signals(input.diff_risk, security_step_signals);
 
@@ -2015,81 +2023,6 @@ fn brief_weakening_signals(
     signals.extend(security_step_signals);
     signals.sort_by(|a, b| a.file.cmp(&b.file));
     signals
-}
-
-/// Read every changed `package.json` at head and at base (through the batch
-/// git reader) and project the pairs onto dependency anchors through the
-/// shared builder in `fallow_api::dependency_deltas`, so the CLI and the typed
-/// runtime cannot drift. Manifest keys are root-relative like every other
-/// anchor; the git read uses the repository-relative path. Best-effort like the
-/// weakening scan: an unreadable manifest yields nothing, and a base-reader
-/// error stops the scan.
-fn compute_dependency_anchors(
-    root: &Path,
-    base_ref: &str,
-    changed_files: &FxHashSet<PathBuf>,
-    package_importers: Option<&FxHashMap<String, fallow_engine::module_graph::PackageImporters>>,
-    rename_old_path: &dyn Fn(&str) -> Option<String>,
-) -> Vec<crate::audit_decision_surface::DependencyAnchor> {
-    use fallow_api::dependency_deltas::{
-        ManifestPair, dependency_anchors_from_manifests, is_manifest_path,
-    };
-
-    let Some(git_root) = git_toplevel(root) else {
-        return Vec::new();
-    };
-    let root_prefix = root
-        .strip_prefix(&git_root)
-        .unwrap_or_else(|_| Path::new(""));
-    let mut manifests: Vec<(String, PathBuf, &PathBuf)> = Vec::new();
-    for abs in changed_files {
-        let (Ok(root_relative), Ok(git_relative)) =
-            (abs.strip_prefix(root), abs.strip_prefix(&git_root))
-        else {
-            continue;
-        };
-        let manifest = root_relative.to_string_lossy().replace('\\', "/");
-        if is_manifest_path(&manifest) {
-            manifests.push((manifest, git_relative.to_path_buf(), abs));
-        }
-    }
-    if manifests.is_empty() {
-        return Vec::new();
-    }
-    manifests.sort();
-    let Some(mut reader) = BaseFileReader::spawn(root) else {
-        return Vec::new();
-    };
-
-    let mut pairs = Vec::new();
-    for (manifest, git_relative, abs) in manifests {
-        let Ok(head) = std::fs::read_to_string(abs) else {
-            continue;
-        };
-        let mut base = match reader.read(base_ref, &git_relative) {
-            BaseRead::Content(base) => Some(base),
-            BaseRead::Missing => None,
-            BaseRead::Error => break,
-        };
-        // A manifest that moved with its package (`git mv packages/a
-        // packages/b`) is not new: read it at its pre-rename path so its
-        // dependency list is diffed, not reported wholesale as added.
-        if base.is_none()
-            && let Some(old) = rename_old_path(&manifest)
-        {
-            base = match reader.read(base_ref, &root_prefix.join(old)) {
-                BaseRead::Content(base) => Some(base),
-                BaseRead::Missing => None,
-                BaseRead::Error => break,
-            };
-        }
-        pairs.push(ManifestPair {
-            manifest,
-            base,
-            head,
-        });
-    }
-    dependency_anchors_from_manifests(&pairs, package_importers)
 }
 
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {

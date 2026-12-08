@@ -20818,6 +20818,17 @@ dependency_added: string[]
  * Always present, empty when nothing crossed a major version.
  */
 dependency_major_bumped: string[]
+/**
+ * Internal workspace dependencies a changed `package.json` declares that
+ * the base manifest did not (`workspace:` protocol or a discovered
+ * workspace package name), as `<manifest>::<name>` keys. Omitted when empty.
+ */
+workspace_dependency_added?: string[]
+/**
+ * Newly added workspace packages whose `package.json` did not exist at
+ * base, as `<manifest>::<name>` keys. Omitted when empty.
+ */
+workspace_package_added?: string[]
 }
 /**
  * One weakening signal: a category, the file it was detected in, and a short

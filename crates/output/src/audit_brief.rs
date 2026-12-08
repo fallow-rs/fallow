@@ -423,6 +423,15 @@ pub struct ReviewDeltas {
     /// and patch moves are not candidates; a non-numeric range is skipped.
     /// Always present, empty when nothing crossed a major version.
     pub dependency_major_bumped: Vec<String>,
+    /// Internal workspace dependencies a changed `package.json` declares that
+    /// the base manifest did not (`workspace:` protocol or a discovered
+    /// workspace package name), as `<manifest>::<name>` keys. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_dependency_added: Vec<String>,
+    /// Newly added workspace packages whose `package.json` did not exist at
+    /// base, as `<manifest>::<name>` keys. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_package_added: Vec<String>,
 }
 
 /// The full `fallow audit --brief --format json` envelope. Carries the
