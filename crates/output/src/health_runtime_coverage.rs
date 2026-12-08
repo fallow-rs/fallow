@@ -318,12 +318,93 @@ pub struct RuntimeCoverageSummary {
     pub capture_policy: Option<RuntimeCoverageCapturePolicy>,
 }
 
+/// Untracked share of all functions, in percent, above which the coverage
+/// percent of the tracked functions misleads a reader.
+pub const HIGH_UNTRACKED_RATIO_PERCENT: f64 = 30.0;
+
+/// Warning code for an untracked share above [`HIGH_UNTRACKED_RATIO_PERCENT`].
+pub const HIGH_UNTRACKED_RATIO_WARNING: &str = "high_untracked_ratio";
+
 impl RuntimeCoverageSummary {
     /// Functions the capture observed: the tracked total, or for a
     /// positive-only capture (no tracked total) the functions that ran.
     #[must_use]
     pub fn observed_functions(&self) -> usize {
         self.functions_tracked.unwrap_or(self.functions_hit)
+    }
+
+    /// Tracked plus untracked functions. `None` for a positive-only capture,
+    /// which has no tracked total.
+    #[must_use]
+    pub fn total_functions(&self) -> Option<usize> {
+        self.functions_tracked
+            .map(|tracked| tracked.saturating_add(self.functions_untracked))
+    }
+
+    /// Untracked functions as a percent of all functions. `None` when the
+    /// total is not known or zero.
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "function counts stay far below 2^52"
+    )]
+    pub fn untracked_percent(&self) -> Option<f64> {
+        self.total_functions()
+            .filter(|total| *total > 0)
+            .map(|total| self.functions_untracked as f64 * 100.0 / total as f64)
+    }
+
+    /// The coverage text of a human headline. With untracked functions, the
+    /// coverage percent covers only the tracked functions, so the text also
+    /// names the share of all functions: `98.0% of tracked; 52.7% of 186
+    /// total, 46.2% untracked`. `total` is the formatted total.
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "function counts stay far below 2^52"
+    )]
+    pub fn coverage_qualifier(&self, total: &str) -> String {
+        let covered = self.coverage_percent.unwrap_or_default();
+        match (self.untracked_percent(), self.total_functions()) {
+            (Some(untracked), Some(all)) if self.functions_untracked > 0 => {
+                let hit = self.functions_hit as f64 * 100.0 / all as f64;
+                format!(
+                    "{covered:.1}% of tracked; {hit:.1}% of {total} total, {untracked:.1}% untracked"
+                )
+            }
+            _ => format!("{covered:.1}% covered"),
+        }
+    }
+
+    /// The `high_untracked_ratio` warning when more than 30% of the
+    /// functions are untracked, compared on the one-decimal value that the
+    /// text shows. The text names no cause, because V8 lazy parsing explains
+    /// untracked functions only for a V8 capture. A positive-only capture
+    /// has no tracked total and no coverage percent, so it gets no warning.
+    #[must_use]
+    pub fn high_untracked_warning(&self) -> Option<RuntimeCoverageMessage> {
+        let untracked = self
+            .untracked_percent()
+            .map(|percent| (percent * 10.0).round() / 10.0)
+            .filter(|percent| *percent > HIGH_UNTRACKED_RATIO_PERCENT)?;
+        Some(RuntimeCoverageMessage {
+            code: HIGH_UNTRACKED_RATIO_WARNING.to_owned(),
+            message: format!(
+                "{untracked:.1}% of the functions are untracked, so the coverage percent covers only the tracked functions. An untracked function has no runtime verdict."
+            ),
+        })
+    }
+
+    /// Appends [`Self::high_untracked_warning`] to `warnings` unless a
+    /// warning with that code is already there.
+    pub fn push_high_untracked_warning(&self, warnings: &mut Vec<RuntimeCoverageMessage>) {
+        if warnings
+            .iter()
+            .any(|warning| warning.code == HIGH_UNTRACKED_RATIO_WARNING)
+        {
+            return;
+        }
+        warnings.extend(self.high_untracked_warning());
     }
 }
 
@@ -340,12 +421,14 @@ pub struct RuntimeCoverageCaptureQuality {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(default))]
     pub instances_observed: Option<u32>,
-    /// True when the untracked-function ratio exceeds the lazy-parse
-    /// threshold (30%). Signals that many untracked functions likely reflect
-    /// lazy-parsed code rather than unreachable code.
+    /// True when the untracked share exceeds the lazy-parse threshold (30%)
+    /// and lazy parsing can explain it: many untracked functions then likely
+    /// reflect lazy-parsed code rather than unreachable code. False for a
+    /// cloud capture whose `provenance.coverage_source` is `istanbul`, which
+    /// instruments every function when the module loads.
     pub lazy_parse_warning: bool,
-    /// functions_untracked / functions_tracked as a percentage, rounded to 2
-    /// decimal places.
+    /// Untracked functions as a percentage of the tracked plus untracked
+    /// functions, rounded to 2 decimal places.
     pub untracked_ratio_percent: f64,
 }
 
@@ -937,6 +1020,11 @@ pub struct RuntimeCoverageProvenance {
     pub unresolved_ratio: f64,
     /// Whether `freshness_days` exceeds `stale_after_days`.
     pub stale: bool,
+    /// The coverage format of the cloud capture: `istanbul`, `v8` or
+    /// `mixed`. Absent for a local capture and for an older cloud.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(default))]
+    pub coverage_source: Option<String>,
     /// The documented staleness cutoff (days), echoed so the rule travels in-band.
     pub stale_after_days: u32,
 }
@@ -951,6 +1039,7 @@ impl Default for RuntimeCoverageProvenance {
             unresolved_ratio: 0.0,
             stale: false,
             stale_after_days: RUNTIME_STALE_AFTER_DAYS,
+            coverage_source: None,
         }
     }
 }
@@ -961,6 +1050,71 @@ pub const RUNTIME_STALE_AFTER_DAYS: u32 = 14;
 
 #[cfg(test)]
 mod tests {
+
+    fn summary(tracked: usize, hit: usize, untracked: usize) -> RuntimeCoverageSummary {
+        RuntimeCoverageSummary {
+            functions_tracked: Some(tracked),
+            functions_hit: hit,
+            functions_unhit: Some(tracked - hit),
+            functions_untracked: untracked,
+            coverage_percent: Some(hit as f64 * 100.0 / tracked as f64),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn coverage_qualifier_names_the_untracked_share() {
+        assert_eq!(
+            summary(100, 98, 0).coverage_qualifier("100"),
+            "98.0% covered"
+        );
+        assert_eq!(
+            summary(100, 98, 86).coverage_qualifier("186"),
+            "98.0% of tracked; 52.7% of 186 total, 46.2% untracked"
+        );
+    }
+
+    #[test]
+    fn high_untracked_warning_starts_above_the_threshold() {
+        // 30.0% does not warn; 30.1% does. 3,001 of 10,000 is 30.01%, which
+        // shows as 30.0%, so it does not warn either.
+        assert!(summary(70, 68, 30).high_untracked_warning().is_none());
+        assert!(summary(7_000, 68, 3_001).high_untracked_warning().is_none());
+        assert!(summary(6_990, 68, 3_010).high_untracked_warning().is_some());
+        let warning = summary(100, 98, 86)
+            .high_untracked_warning()
+            .expect("46% untracked warns");
+        assert_eq!(warning.code, "high_untracked_ratio");
+        assert!(warning.message.contains("46.2%"), "{}", warning.message);
+        assert!(!warning.message.contains("lazy"), "{}", warning.message);
+    }
+
+    #[test]
+    fn positive_only_capture_gets_no_untracked_warning() {
+        let positive_only = RuntimeCoverageSummary {
+            functions_tracked: None,
+            functions_hit: 1,
+            functions_untracked: 3,
+            capture_quality: Some(RuntimeCoverageCaptureQuality {
+                window_seconds: 60,
+                instances_observed: None,
+                lazy_parse_warning: true,
+                untracked_ratio_percent: 50.0,
+            }),
+            ..Default::default()
+        };
+        assert!(positive_only.high_untracked_warning().is_none());
+    }
+
+    #[test]
+    fn untracked_warning_is_not_pushed_twice() {
+        let summary = summary(100, 98, 86);
+        let mut warnings = Vec::new();
+        summary.push_high_untracked_warning(&mut warnings);
+        summary.push_high_untracked_warning(&mut warnings);
+        assert_eq!(warnings.len(), 1);
+    }
+
     use super::*;
 
     #[test]

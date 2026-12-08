@@ -626,6 +626,48 @@ mod gated {
         );
     }
 
+    /// A local capture where 86 of 186 functions are untracked. The headline
+    /// names the untracked share, and the source-neutral warning appears in
+    /// JSON and in human output.
+    #[test]
+    fn untracked_heavy_capture_names_the_untracked_share() {
+        let harness = Harness::new();
+        for format in ["json", "human"] {
+            let mut cmd = harness.fallow();
+            cmd.env("FALLOW_LICENSE", sign::mint_runtime_coverage_jwt());
+            cmd.env("FALLOW_STUB_MODE", "untracked-heavy");
+            for arg in harness.health_args_with_format(format) {
+                cmd.arg(arg);
+            }
+            let (stdout, stderr, code) = run_with(cmd);
+            assert_eq!(code, 0, "{format}: stderr={stderr}");
+            if format == "json" {
+                let json: serde_json::Value =
+                    serde_json::from_str(&stdout).expect("json output must parse");
+                let codes: Vec<&str> = json
+                    .pointer("/runtime_coverage/warnings")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|warnings| {
+                        warnings
+                            .iter()
+                            .filter_map(|warning| warning["code"].as_str())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                assert_eq!(codes, vec!["high_untracked_ratio"], "{stdout}");
+            } else {
+                assert!(
+                    stdout.contains("98.0% of tracked; 52.7% of 186 total, 46.2% untracked"),
+                    "{stdout}"
+                );
+                assert!(
+                    stdout.contains("warning [high_untracked_ratio]"),
+                    "{stdout}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn capture_quality_short_does_not_emit_upgrade_prompt_in_json() {
         let harness = Harness::new();

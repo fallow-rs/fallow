@@ -793,14 +793,13 @@ pub(super) fn merge_cloud_snapshot(
         rank_importance(synthesized_importance),
         &local_structure,
     );
-
     let mut warnings = cloud_warnings(snapshot, unmatched_cloud_functions.len());
     if let Some(warning) = join.warning(capped_findings) {
         warnings.push(warning);
     }
     let trust_output = cloud_runtime_trust_output(snapshot);
 
-    let report = RuntimeCoverageReport {
+    let mut report = RuntimeCoverageReport {
         schema_version: RuntimeCoverageSchemaVersion::V1,
         verdict: super::partial_capture::report_verdict(snapshot, &findings),
         signals: Vec::new(),
@@ -820,6 +819,7 @@ pub(super) fn merge_cloud_snapshot(
         provenance: trust_output.provenance,
         cloud_context: cloud_rows::cloud_context(&snapshot.extra),
     };
+    cloud_rows::apply_coverage_source(&mut report, snapshot);
     CloudMergeOutput {
         report,
         unmatched: unmatched_cloud_functions,
@@ -906,6 +906,7 @@ fn cloud_runtime_provenance(
         stale_after_days: provenance
             .and_then(|value| value.stale_after_days)
             .unwrap_or(RUNTIME_STALE_AFTER_DAYS),
+        coverage_source: None,
     }
 }
 
@@ -1193,7 +1194,6 @@ fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCovera
     };
     Some(RuntimeCoverageCaptureQuality {
         window_seconds: u64::from(snapshot.window.period_days).saturating_mul(86_400),
-        // The cloud counts deployments, not instances.
         instances_observed: None,
         lazy_parse_warning: untracked_ratio_percent > 30.0,
         untracked_ratio_percent,
@@ -2725,8 +2725,8 @@ export const createStore = (rows: string[]) => {
             unresolved_ratio: Some(0.4),
             stale: Some(false),
             stale_after_days: Some(14),
+            coverage_source: None,
         });
-
         let report = merge_cloud_snapshot(&snapshot, &StaticIndex::default(), 100).report;
 
         assert!(!report.actionable);

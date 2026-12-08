@@ -2594,11 +2594,11 @@
         },
         "lazy_parse_warning": {
           "type": "boolean",
-          "description": "True when the untracked-function ratio exceeds the lazy-parse\nthreshold (30%). Signals that many untracked functions likely reflect\nlazy-parsed code rather than unreachable code."
+          "description": "True when the untracked share exceeds the lazy-parse threshold (30%)\nand lazy parsing can explain it: many untracked functions then likely\nreflect lazy-parsed code rather than unreachable code. False for a\ncloud capture whose `provenance.coverage_source` is `istanbul`, which\ninstruments every function when the module loads."
         },
         "untracked_ratio_percent": {
           "type": "number",
-          "description": "functions_untracked / functions_tracked as a percentage, rounded to 2\ndecimal places."
+          "description": "Untracked functions as a percentage of the tracked plus untracked\nfunctions, rounded to 2 decimal places."
         }
       },
       "required": [
@@ -23073,6 +23073,13 @@
         "stale": {
           "type": "boolean",
           "description": "Whether `freshness_days` exceeds `stale_after_days`."
+        },
+        "coverage_source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The coverage format of the cloud capture: `istanbul`, `v8` or\n`mixed`. Absent for a local capture and for an older cloud."
         },
         "stale_after_days": {
           "type": "integer",

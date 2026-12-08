@@ -50,13 +50,14 @@ fn render_runtime_summary(
         "Runtime coverage:".cyan().bold(),
         verdict
     ));
+    let total = thousands(production.summary.total_functions().unwrap_or_default());
     lines.push(format!(
-        "  {} tracked, {} hit, {} unhit, {} untracked ({:.1}% covered)",
+        "  {} tracked, {} hit, {} unhit, {} untracked ({})",
         thousands(production.summary.functions_tracked.unwrap_or_default()),
         thousands(production.summary.functions_hit),
         thousands(production.summary.functions_unhit.unwrap_or_default()),
         thousands(production.summary.functions_untracked),
-        production.summary.coverage_percent.unwrap_or_default(),
+        production.summary.coverage_qualifier(&total),
     ));
     if production.summary.trace_count > 0 || production.summary.period_days > 0 {
         lines.push(format!(

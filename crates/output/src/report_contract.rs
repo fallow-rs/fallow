@@ -282,7 +282,7 @@ pub fn coverage_analyze_meta() -> Value {
             "runtime_coverage": "Same RuntimeCoverageReport block emitted by `fallow health --runtime-coverage`.",
             "runtime_coverage.summary.data_source": "Which evidence source produced the report. local = on-disk artifact via --runtime-coverage <path>; cloud = explicit pull via --cloud / --runtime-coverage-cloud / FALLOW_RUNTIME_COVERAGE_SOURCE=cloud.",
             "runtime_coverage.summary.last_received_at": "ISO-8601 timestamp of the newest runtime payload included in the report. Null for local artifacts that do not carry receipt metadata.",
-            "runtime_coverage.summary.capture_quality": "Capture-window telemetry derived from the runtime evidence. lazy_parse_warning trips when more than 30% of tracked functions are V8-untracked, which usually indicates a short observation window. instances_observed is omitted when the source has no instance count (cloud).",
+            "runtime_coverage.summary.capture_quality": "Capture-window telemetry derived from the runtime evidence. untracked_ratio_percent is the untracked share of tracked plus untracked functions. lazy_parse_warning trips when that share is above 30% and V8 lazy parsing can explain it, which usually indicates a short observation window. instances_observed is omitted when the source has no instance count (cloud). lazy_parse_warning is false for a cloud capture whose provenance.coverage_source is istanbul, which instruments every function when the module loads.",
             "runtime_coverage.summary.deployments_seen": "Deployments in the coverage window. For cloud: the deployment that the coverage state comes from, usually 1.",
             "runtime_coverage.summary.deployments_in_period": "Cloud only: deployments with production runtime in the whole requested period. Omitted for local analysis and for an older cloud.",
             "runtime_coverage.findings[].evidence.deployments_observed": "Deployments that observed the function. For cloud: the coverage window plus the earlier deployments in the cloud deployment history.",
@@ -313,6 +313,7 @@ pub fn coverage_analyze_meta() -> Value {
         "warnings": {
             "no_runtime_data": "Cloud returned an empty runtime window. Either the period is too narrow or no traces have been ingested yet.",
             "cloud_functions_unmatched": "One or more cloud-side functions could not be matched against the local AST/static index and were dropped from findings. Common causes: stale runtime data after a rename/move, file path mismatch between deploy and repo, or analysis run on the wrong commit.",
+            "high_untracked_ratio": "More than 30% of the functions are untracked, so the coverage percent covers only the tracked functions and an untracked function has no runtime verdict. The warning names no cause: V8 lazy parsing explains untracked functions only for a V8 capture (see capture_quality.lazy_parse_warning).",
             "cloud_local_join_incomplete": "Under 80% of the cloud runtime functions matched the local AST. The local static answer is then not complete enough for safe_to_delete, so each such finding is review_required with medium confidence. Run the analysis on the deployed commit, or check the path prefix of the runtime paths."
         }
     })

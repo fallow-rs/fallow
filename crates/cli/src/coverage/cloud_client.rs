@@ -149,6 +149,10 @@ pub struct CloudRuntimeProvenance {
     pub stale: Option<bool>,
     #[serde(default)]
     pub stale_after_days: Option<u32>,
+    /// The coverage format of the capture: `istanbul`, `v8` or `mixed`.
+    /// `None` for an older cloud that does not send it.
+    #[serde(default)]
+    pub coverage_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

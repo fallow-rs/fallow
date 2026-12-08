@@ -11431,14 +11431,16 @@ window_seconds: number
  */
 instances_observed?: (number | null)
 /**
- * True when the untracked-function ratio exceeds the lazy-parse
- * threshold (30%). Signals that many untracked functions likely reflect
- * lazy-parsed code rather than unreachable code.
+ * True when the untracked share exceeds the lazy-parse threshold (30%)
+ * and lazy parsing can explain it: many untracked functions then likely
+ * reflect lazy-parsed code rather than unreachable code. False for a
+ * cloud capture whose `provenance.coverage_source` is `istanbul`, which
+ * instruments every function when the module loads.
  */
 lazy_parse_warning: boolean
 /**
- * functions_untracked / functions_tracked as a percentage, rounded to 2
- * decimal places.
+ * Untracked functions as a percentage of the tracked plus untracked
+ * functions, rounded to 2 decimal places.
  */
 untracked_ratio_percent: number
 }
@@ -11903,6 +11905,11 @@ unresolved_ratio: number
  * Whether `freshness_days` exceeds `stale_after_days`.
  */
 stale: boolean
+/**
+ * The coverage format of the cloud capture: `istanbul`, `v8` or
+ * `mixed`. Absent for a local capture and for an older cloud.
+ */
+coverage_source?: (string | null)
 /**
  * The documented staleness cutoff (days), echoed so the rule travels in-band.
  */

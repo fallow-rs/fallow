@@ -111,6 +111,16 @@ const fn risk_band_rank(risk_band: RuntimeCoverageRiskBand) -> u8 {
     }
 }
 
+/// Adds the source-neutral `high_untracked_ratio` warning to a local report.
+/// A local capture keeps the `lazy_parse_warning` of the coverage sidecar:
+/// an Istanbul file from c8 or the Vitest V8 provider comes from V8
+/// coverage, so the file shape cannot rule out lazy parsing.
+pub(super) fn push_untracked_warning(report: &mut fallow_output::RuntimeCoverageReport) {
+    report
+        .summary
+        .push_high_untracked_warning(&mut report.warnings);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

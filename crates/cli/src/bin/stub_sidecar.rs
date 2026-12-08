@@ -26,6 +26,8 @@
 //!   finding whose `evidence.test_coverage` copies the request's `test_covered`
 //! - `"capture-quality-short"`: clean response with a short-window
 //!   `capture_quality` (`lazy_parse_warning = true`), exit 0
+//! - `"untracked-heavy"`: clean response where 86 of 186 functions are
+//!   untracked (100 tracked, 98 hit), exit 0
 //! - `"capture-quality-long"`: clean response with a long-window
 //!   `capture_quality` (`lazy_parse_warning = false`), exit 0
 
@@ -68,6 +70,7 @@ fn main() -> ExitCode {
                 untracked_ratio_percent: 3.1,
             }),
         ),
+        "untracked-heavy" => emit_untracked_heavy_response(),
         "security-hot" => emit_security_hot_response(),
         "hot-from-static" => emit_hot_from_static_response(parsed),
         "findings-from-static" => emit_findings_from_static_response(parsed),
@@ -329,6 +332,38 @@ fn emit_clean_response(
             period_days: 0,
             deployments_seen: 0,
             capture_quality,
+        },
+        findings: Vec::new(),
+        hot_paths: Vec::new(),
+        blast_radius: Vec::new(),
+        importance: Vec::new(),
+        watermark: None,
+        errors: Vec::new(),
+        warnings: Vec::new(),
+    };
+    match serde_json::to_vec(&response) {
+        Ok(bytes) => emit_bytes(&bytes),
+        Err(err) => {
+            eprintln!("stub sidecar: failed to serialize response: {err}");
+            ExitCode::from(6)
+        }
+    }
+}
+
+fn emit_untracked_heavy_response() -> ExitCode {
+    let response = Response {
+        protocol_version: PROTOCOL_VERSION.to_owned(),
+        verdict: ReportVerdict::Clean,
+        summary: Summary {
+            functions_tracked: 100,
+            functions_hit: 98,
+            functions_unhit: 2,
+            functions_untracked: 86,
+            coverage_percent: 98.0,
+            trace_count: 1_000,
+            period_days: 1,
+            deployments_seen: 1,
+            capture_quality: None,
         },
         findings: Vec::new(),
         hot_paths: Vec::new(),

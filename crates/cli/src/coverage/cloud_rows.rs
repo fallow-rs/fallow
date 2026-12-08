@@ -297,6 +297,30 @@ pub(super) fn with_period_reason(
     actions
 }
 
+/// Applies the cloud `provenance.coverage_source` and the source-neutral
+/// `high_untracked_ratio` warning. Istanbul instruments every function when
+/// the module loads, so V8 lazy parsing cannot explain the untracked
+/// functions of an Istanbul capture: its `lazy_parse_warning` is `false`.
+/// Without a source, or for `v8` and `mixed`, the flag stays as computed.
+pub(super) fn apply_coverage_source(
+    report: &mut fallow_output::RuntimeCoverageReport,
+    snapshot: &CloudRuntimeContext,
+) {
+    let source = snapshot
+        .provenance
+        .as_ref()
+        .and_then(|provenance| provenance.coverage_source.clone());
+    if source.as_deref() == Some("istanbul")
+        && let Some(quality) = report.summary.capture_quality.as_mut()
+    {
+        quality.lazy_parse_warning = false;
+    }
+    report.provenance.coverage_source = source;
+    report
+        .summary
+        .push_high_untracked_warning(&mut report.warnings);
+}
+
 const fn map_cloud_risk_band(risk_band: CloudRuntimeRiskBand) -> RuntimeCoverageRiskBand {
     match risk_band {
         CloudRuntimeRiskBand::Low => RuntimeCoverageRiskBand::Low,

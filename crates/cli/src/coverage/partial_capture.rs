@@ -45,13 +45,14 @@ pub(super) fn print_runtime_summary(report: &RuntimeCoverageReport) {
         return;
     }
     println!("Runtime coverage: {}", report.verdict);
+    let total = report.summary.total_functions().unwrap_or_default();
     println!(
-        "  {} tracked, {} hit, {} unhit, {} untracked ({:.1}% covered)",
+        "  {} tracked, {} hit, {} unhit, {} untracked ({})",
         report.summary.functions_tracked.unwrap_or_default(),
         report.summary.functions_hit,
         report.summary.functions_unhit.unwrap_or_default(),
         report.summary.functions_untracked,
-        report.summary.coverage_percent.unwrap_or_default(),
+        report.summary.coverage_qualifier(&total.to_string()),
     );
 }
 

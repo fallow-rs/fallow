@@ -41,11 +41,11 @@ use fallow_engine::health::coverage_v8::source_map_cache::{
     source_map_base_dir,
 };
 use fallow_output::{
-    RUNTIME_STALE_AFTER_DAYS, RuntimeCoverageAction, RuntimeCoverageConfidence,
-    RuntimeCoverageDataSource, RuntimeCoverageDiscriminators, RuntimeCoverageEvidence,
-    RuntimeCoverageFinding, RuntimeCoverageMessage, RuntimeCoverageProvenance,
-    RuntimeCoverageReport, RuntimeCoverageReportVerdict, RuntimeCoverageSchemaVersion,
-    RuntimeCoverageSummary, RuntimeCoverageVerdict, RuntimeCoverageWatermark,
+    RuntimeCoverageAction, RuntimeCoverageConfidence, RuntimeCoverageDataSource,
+    RuntimeCoverageDiscriminators, RuntimeCoverageEvidence, RuntimeCoverageFinding,
+    RuntimeCoverageMessage, RuntimeCoverageProvenance, RuntimeCoverageReport,
+    RuntimeCoverageReportVerdict, RuntimeCoverageSchemaVersion, RuntimeCoverageSummary,
+    RuntimeCoverageVerdict, RuntimeCoverageWatermark,
 };
 
 /// Ed25519 public key that verifies the `fallow-cov` sidecar binary at every
@@ -268,6 +268,7 @@ pub(super) fn analyze_with_transport(
         min_observation_volume,
         low_traffic_threshold,
     );
+    super::coverage_rows::push_untracked_warning(&mut report);
     apply_top_limit(&mut report, input.top);
     let mut inner_iterations = prepared_sources.inner_iterations;
     attach_local_optimization_targets(&mut report, input, &mut inner_iterations);
@@ -1655,13 +1656,8 @@ fn local_runtime_trust_output(
         actionability_reason: runtime_actionability_reason(functions_tracked),
         actionability_verdict: runtime_actionability_verdict(functions_tracked),
         provenance: RuntimeCoverageProvenance {
-            data_source: RuntimeCoverageDataSource::Local,
-            is_production: "unknown".to_owned(),
-            freshness_days: Some(0),
             untracked_ratio: runtime_untracked_ratio(functions_tracked, functions_untracked),
-            unresolved_ratio: 0.0,
-            stale: false,
-            stale_after_days: RUNTIME_STALE_AFTER_DAYS,
+            ..RuntimeCoverageProvenance::default()
         },
     }
 }
