@@ -78,7 +78,9 @@ error by suppressing a downstream detector.
   edge only when the origin of the new export path in the re-exporting
   module is the prover, so a shadowing local export, two conflicting star
   exports and `default` through `export *` stop the walk, as at runtime.
-  `export * as ns` adds a path segment, up to eight segments. The rule
+  `export * as ns` adds a path segment, up to four segments, and the pass
+  stops after 100,000 kept edges, because namespace cycles in an untrusted
+  project can multiply the paths. The rule
   reports each kept edge outside `allowedFiles`. It needs the import
   binding references after resolution, so `release_resolution_payloads`
   keeps them while such a rule is on. `export default factory()`, a

@@ -28,7 +28,13 @@ use super::{
 /// The longest export path that the forward pass follows. Each
 /// `export * as ns` adds one segment, so a cycle of namespace re-exports
 /// stops here.
-const MAX_PATH_SEGMENTS: usize = 8;
+const MAX_PATH_SEGMENTS: usize = 4;
+
+/// The most re-export edges that the forward pass keeps. Several namespace
+/// re-exports in a cycle multiply the export paths at each segment, so an
+/// untrusted project can make the path count grow fast below
+/// [`MAX_PATH_SEGMENTS`]. The pass stops at this budget and logs a warning.
+const MAX_FORWARD_STEPS: usize = 100_000;
 
 /// One prover: the top-level binding that keeps a factory call result.
 struct Prover {
@@ -193,7 +199,8 @@ fn forward_provers(
         .map(|(file, path, _)| (*file, path.clone()))
         .collect();
     let mut forwards: FxHashMap<FileId, Vec<Forward>> = FxHashMap::default();
-    while let Some((file, path, origin)) = work.pop() {
+    let mut steps = 0usize;
+    'walk: while let Some((file, path, origin)) = work.pop() {
         for &(barrel, re_export) in importers.get(&file).into_iter().flatten() {
             let Some(next) = forwarded_path(re_export, &path) else {
                 continue;
@@ -203,6 +210,14 @@ fn forward_provers(
                 || origins.module_export_origin(barrel, &next) != origin
             {
                 continue;
+            }
+            steps += 1;
+            if steps > MAX_FORWARD_STEPS {
+                tracing::warn!(
+                    "proof producer rules: the re-exports of provers exceed {MAX_FORWARD_STEPS} \
+                     forwarding steps; fallow reports only the re-exports that it reached"
+                );
+                break 'walk;
             }
             seen.insert((barrel, next.clone()));
             forwards.entry(barrel).or_default().push(Forward {

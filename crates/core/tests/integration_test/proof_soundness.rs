@@ -388,3 +388,42 @@ fn prover_forwarding_follows_long_renaming_chains() {
         ]
     );
 }
+
+#[test]
+fn prover_forwarding_bounds_namespace_cycles() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "src/proofs/p.ts",
+                "import { defineProof } from '@gdp-ts/core';\nexport const P = defineProof('P');\n",
+            ),
+            (
+                "src/a.ts",
+                "export { P } from './proofs/p';\nexport * as x from './b';\nexport * as y from './b';\nexport * as z from './b';\n",
+            ),
+            (
+                "src/b.ts",
+                "export * as x from './a';\nexport * as y from './a';\nexport * as z from './a';\n",
+            ),
+            ("src/index.ts", "export * from './a';\n"),
+        ],
+        serde_json::json!([{"id":"trusted-producers","kind":"gdp-proof-producer","allowedFiles":["src/proofs/**"]}]),
+    );
+    let paths: Vec<String> = results
+        .policy_violations
+        .iter()
+        .filter_map(|finding| {
+            finding
+                .violation
+                .matched
+                .strip_prefix("re-exported prover ")
+                .map(str::to_owned)
+        })
+        .collect();
+    assert!(paths.contains(&"x.y.P".to_owned()), "{paths:?}");
+    assert!(
+        paths.iter().all(|path| path.split('.').count() <= 4),
+        "{paths:?}"
+    );
+}
