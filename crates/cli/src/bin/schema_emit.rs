@@ -66,8 +66,6 @@ use fallow_output::{
     SecuritySurvivorsSchemaVersion, SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
     SecurityUnresolvedCalleeReasonCount, SecurityUnresolvedCalleeSample,
     SecurityUnresolvedCalleeTopFile, SecurityVerifierVerdict, SecurityVerifierVerdictStatus,
-    SimilarCodeCacheClearOutput, SimilarCodeInspectOutput, SimilarCodeOutput,
-    SimilarCodeReviewOutput, SimilarCodeStatusOutput, SimilarCodeVerdictInput,
     StandardReviewBriefOutput as ReviewBriefOutput, StandardWalkthroughGuide as WalkthroughGuide,
     SuppressionInventoryEntry, SuppressionInventoryFile, SuppressionInventoryLevel,
     SuppressionInventoryOrigin, SuppressionInventoryOutput, SuppressionInventorySchemaVersion,
@@ -604,6 +602,8 @@ mod mutation_names;
 mod prune;
 #[path = "schema_emit_parts/root_variants.rs"]
 mod root_variants;
+#[path = "schema_emit_parts/similar_code.rs"]
+mod similar_code;
 #[cfg(test)]
 #[path = "schema_emit_parts/version_refs.rs"]
 mod version_refs;
@@ -663,7 +663,7 @@ fn derived_definitions() -> Map<String, Value> {
     register_impact_definitions(&mut generator);
     register_security_definitions(&mut generator);
     register_suppression_inventory_definitions(&mut generator);
-    register_similar_code_definitions(&mut generator);
+    similar_code::register_similar_code_definitions(&mut generator);
     mutation_names::register_mutation_definitions(&mut generator);
     let _ = generator.subschema_for::<FallowOutput>();
     register_list_boundaries_definitions(&mut generator);
@@ -1023,16 +1023,6 @@ fn register_suppression_inventory_definitions(generator: &mut schemars::SchemaGe
     let _ = generator.subschema_for::<SuppressionKindCount>();
     let _ = generator.subschema_for::<SuppressionInventorySummary>();
     let _ = generator.subschema_for::<SuppressionInventoryOutput>();
-}
-
-/// Register the independent similar-code candidate, inspect, and review contracts.
-fn register_similar_code_definitions(generator: &mut schemars::SchemaGenerator) {
-    let _ = generator.subschema_for::<SimilarCodeOutput>();
-    let _ = generator.subschema_for::<SimilarCodeInspectOutput>();
-    let _ = generator.subschema_for::<SimilarCodeReviewOutput>();
-    let _ = generator.subschema_for::<SimilarCodeVerdictInput>();
-    let _ = generator.subschema_for::<SimilarCodeStatusOutput>();
-    let _ = generator.subschema_for::<SimilarCodeCacheClearOutput>();
 }
 
 fn register_health_action_definitions(generator: &mut schemars::SchemaGenerator) {
