@@ -37,7 +37,10 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
     );
     extractor.resolve_computed_enum_key_uses(&semantic_usage.module_binding_reference_spans);
     extractor.resolve_namespace_whole_object_uses(&semantic_usage.module_binding_reference_spans);
-    extractor.retain_module_scope_proof_roots(&semantic_usage.module_binding_reference_spans);
+    extractor.retain_module_scope_proof_roots(
+        &semantic_usage.module_binding_reference_spans,
+        &semantic_usage.unresolved_reference_spans,
+    );
     extractor.set_subclass_binding_provenance(
         std::mem::take(&mut semantic_usage.subclass_binding_reference_spans),
         std::mem::take(&mut semantic_usage.subclass_namespace_reference_spans),
@@ -90,6 +93,33 @@ pub(super) fn module_binding_reference_spans(
         );
     }
     spans
+}
+
+/// The spans of `candidates` that no binding of the program declares.
+pub(super) fn unresolved_reference_spans(
+    semantic: &oxc_semantic::Semantic<'_>,
+    candidates: &rustc_hash::FxHashSet<Span>,
+) -> rustc_hash::FxHashSet<Span> {
+    if candidates.is_empty() {
+        return rustc_hash::FxHashSet::default();
+    }
+    let scoping = semantic.scoping();
+    scoping
+        .root_unresolved_references()
+        .values()
+        .flatten()
+        .filter_map(|reference_id| {
+            let reference = scoping.get_reference(*reference_id);
+            let AstKind::IdentifierReference(identifier) =
+                semantic.nodes().kind(reference.node_id())
+            else {
+                return None;
+            };
+            candidates
+                .contains(&identifier.span)
+                .then_some(identifier.span)
+        })
+        .collect()
 }
 
 /// Admit only value references to one actual runtime ESM import declaration.

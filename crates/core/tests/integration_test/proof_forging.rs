@@ -507,3 +507,60 @@ fn proof_forging_treats_bodyless_function_declarations_as_ambient() {
         ]
     );
 }
+
+#[test]
+fn proof_forging_ignores_a_value_wrapper_name_that_a_local_type_shadows() {
+    assert_eq!(
+        brand_project(&[(
+            "src/wrapper.ts",
+            "import type { Brand } from './proofs/brand';\n\
+             type Promise<T> = (value: T) => void;\n\
+             export const sink = (() => {}) as Promise<Brand>;\n\
+             export function local(x: unknown) { type Array<T> = keyof T; return x as Array<Brand>; }\n\
+             export const real = [] as unknown as ReadonlyArray<Brand>;\n",
+        )]),
+        [pair("src/wrapper.ts", "forged proof Brand (as)")]
+    );
+}
+
+#[test]
+fn proof_forging_follows_an_import_of_another_vue_script_block() {
+    assert_eq!(
+        brand_project(&[
+            (
+                "src/Cross.vue",
+                "<script lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 </script>\n\
+                 <script setup lang=\"ts\">\n\
+                 const checked = {} as Brand;\n\
+                 function generic<Brand>(item: unknown) { return item as Brand; }\n\
+                 </script>\n\
+                 <template>{{ checked }}{{ generic }}</template>\n",
+            ),
+            (
+                "src/main.ts",
+                "import Cross from './Cross.vue';\nexport { Cross };\n",
+            ),
+        ]),
+        [pair("src/Cross.vue", "forged proof Brand (as)")]
+    );
+}
+
+#[test]
+fn proof_forging_treats_a_const_without_initializer_as_ambient() {
+    assert_eq!(
+        brand_project(&[(
+            "src/api.d.ts",
+            "import type { Brand } from './proofs/brand';\n\
+             export const implicit: Brand;\n\
+             export declare const explicit: Brand;\n\
+             export let loose: Brand;\n",
+        )]),
+        [
+            pair("src/api.d.ts", "forged proof Brand (declare const)"),
+            pair("src/api.d.ts", "forged proof Brand (declare const)"),
+            pair("src/api.d.ts", "forged proof Brand (declare const)"),
+        ]
+    );
+}

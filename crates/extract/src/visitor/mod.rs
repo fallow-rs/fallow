@@ -1180,10 +1180,8 @@ pub(crate) struct ModuleInfoExtractor {
     import_binding_references: Vec<ImportBindingReference>,
     /// Provers and proof forging sites for proof producer rules.
     proof_facts: fallow_types::extract::ProofFacts,
-    /// Root identifier spans of the type names in `proof_facts`. The
-    /// semantic pass keeps only the names whose root is a module-scope
-    /// binding.
-    proof_root_candidates: rustc_hash::FxHashSet<oxc_span::Span>,
+    /// The visitor state for `proof_facts` that the semantic pass reads.
+    proof_scan: proof_sites::ProofScan,
     /// Call evidence of plain functions, set by the semantic pass.
     /// `CallTarget::Import` points into `imports`.
     function_contracts: fallow_types::extract::FunctionContractFacts,

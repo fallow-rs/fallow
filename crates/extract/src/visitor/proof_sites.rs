@@ -4,10 +4,14 @@
 //!
 //! The extractor records a type reference only in a position that makes a
 //! value of the referenced type. The semantic pass then drops each reference
-//! whose root does not resolve to a module-scope binding, such as a type
-//! parameter that shadows an imported proof type. The analysis resolves each
-//! remaining reference through imports, re-exports and type aliases, and
-//! compares the origin with the proof types of each rule.
+//! whose root resolves to an inner binding, such as a type parameter that
+//! shadows an imported proof type. A root that no binding of the script
+//! declares stays: another script block of the same component can import
+//! it. The semantic pass also drops each reference inside a value wrapper
+//! such as `Promise<T>` when a binding of the script declares the wrapper
+//! name. The analysis resolves each remaining reference through imports,
+//! re-exports and type aliases, and compares the origin with the proof
+//! types of each rule.
 
 use oxc_ast::ast::{
     CallExpression, Declaration, ExportDefaultDeclaration, Expression, Function, FunctionType,
@@ -25,10 +29,11 @@ use fallow_types::extract::{
 use super::ModuleInfoExtractor;
 use crate::js_text::JsText;
 
-/// Generic types whose type arguments are the type of the value that they
-/// hold or return. A type argument of any other generic type, such as a
+/// Global generic types whose type arguments are the type of the value that
+/// they hold or return. A type argument of any other generic type, such as a
 /// consumer `Sink<T> = (value: T) => void`, does not make a value of the
-/// argument type.
+/// argument type. A local or imported type with one of these names is not
+/// the global type.
 const VALUE_WRAPPERS: &[&str] = &[
     "Array",
     "Awaited",
@@ -39,11 +44,30 @@ const VALUE_WRAPPERS: &[&str] = &[
     "ReadonlyArray",
 ];
 
+/// The visitor state that the semantic pass reads to filter the proof facts.
+#[derive(Default)]
+pub(super) struct ProofScan {
+    /// The identifier spans of the recorded type name roots and of the value
+    /// wrapper names.
+    candidates: FxHashSet<Span>,
+    /// The value wrapper names around the type that the collection visits.
+    wrappers: Vec<Span>,
+    /// Each value wrapper name and the start of a recorded type inside it.
+    /// The type stays only when the wrapper name is the global type.
+    wrapped: Vec<(Span, u32)>,
+    /// The start of each target of each type alias in `proof_facts`.
+    alias_starts: Vec<Box<[u32]>>,
+    /// Whether the program is a declaration file, where each declaration
+    /// is ambient.
+    ambient_file: bool,
+}
+
 impl ModuleInfoExtractor {
     /// Record each top-level declarator whose whole initializer is a call,
     /// the call of `export default <call>`, and each module-scope type alias
     /// that names a type in a value position.
     pub(super) fn record_program_proof_declarators(&mut self, program: &Program<'_>) {
+        self.proof_scan.ambient_file = program.source_type.is_typescript_definition();
         for statement in &program.body {
             let declaration = match statement {
                 Statement::VariableDeclaration(declaration) => declaration,
@@ -90,14 +114,17 @@ impl ModuleInfoExtractor {
 
     fn record_proof_type_alias(&mut self, alias: &TSTypeAliasDeclaration<'_>) {
         let mut targets = Vec::new();
-        self.collect_value_types(&alias.type_annotation, &mut |target, _| {
+        let mut starts = Vec::new();
+        self.collect_value_types(&alias.type_annotation, &mut |target, start| {
             targets.push(target);
+            starts.push(start);
         });
         if !targets.is_empty() {
             self.proof_facts.type_aliases.push(ProofTypeAlias {
                 name: alias.id.name.as_str().into(),
                 targets,
             });
+            self.proof_scan.alias_starts.push(starts.into());
         }
     }
 
@@ -116,16 +143,21 @@ impl ModuleInfoExtractor {
     }
 
     /// Record the types of a definite assignment (`let x!: T`) and of an
-    /// ambient variable (`declare const x: T`).
+    /// ambient variable. A variable is ambient with `declare`, in a
+    /// declaration file without an initializer, and as a `const` without an
+    /// initializer, which TypeScript accepts only in an ambient context.
     pub(super) fn record_variable_proof_sites(&mut self, declaration: &VariableDeclaration<'_>) {
+        let uninitialized_is_ambient =
+            self.proof_scan.ambient_file || declaration.kind == VariableDeclarationKind::Const;
         for declarator in &declaration.declarations {
-            let form = if declaration.declare {
-                ProofTypeForm::DeclareVariable
-            } else if declarator.definite {
-                ProofTypeForm::DefiniteAssignment
-            } else {
-                continue;
-            };
+            let form =
+                if declaration.declare || (declarator.init.is_none() && uninitialized_is_ambient) {
+                    ProofTypeForm::DeclareVariable
+                } else if declarator.definite {
+                    ProofTypeForm::DefiniteAssignment
+                } else {
+                    continue;
+                };
             if let Some(annotation) = &declarator.type_annotation {
                 self.record_proof_type_sites(form, &annotation.type_annotation);
             }
@@ -184,6 +216,7 @@ impl ModuleInfoExtractor {
         match ty {
             TSType::TSTypeReference(reference) => self.collect_type_reference(reference, found),
             TSType::TSImportType(import) => {
+                self.record_wrapped(import.span.start);
                 found(import_type_target(import), import.span.start);
             }
             TSType::TSUnionType(union) => {
@@ -256,11 +289,14 @@ impl ModuleInfoExtractor {
             && VALUE_WRAPPERS.contains(&root)
             && let Some(arguments) = &reference.type_arguments
         {
+            self.proof_scan.wrappers.push(root_span);
             for argument in &arguments.params {
                 self.collect_value_types(argument, found);
             }
+            self.proof_scan.wrappers.pop();
         }
-        self.proof_root_candidates.insert(root_span);
+        self.proof_scan.candidates.insert(root_span);
+        self.record_wrapped(root_span.start);
         found(
             ProofTypeTarget::Name {
                 root: root.into(),
@@ -271,40 +307,73 @@ impl ModuleInfoExtractor {
         );
     }
 
-    /// The root identifier spans of the recorded type names, for the
-    /// module-scope check of the semantic pass.
-    pub(crate) fn proof_root_candidates(&self) -> &FxHashSet<Span> {
-        &self.proof_root_candidates
+    /// Note that the type at `start` is inside each value wrapper that the
+    /// collection visits.
+    fn record_wrapped(&mut self, start: u32) {
+        let scan = &mut self.proof_scan;
+        scan.wrapped
+            .extend(scan.wrappers.iter().map(|wrapper| (*wrapper, start)));
     }
 
-    /// Drop each recorded type name whose root does not resolve to a
-    /// module-scope binding. `module_scope` holds the candidate spans that
-    /// do. A type parameter, a local type declaration, or another inner
-    /// binding that shadows an imported proof type names another type.
-    pub(crate) fn retain_module_scope_proof_roots(&mut self, module_scope: &FxHashSet<Span>) {
-        if self.proof_root_candidates.is_empty() {
+    /// The identifier spans of the recorded type name roots and of the value
+    /// wrapper names, for the scope check of the semantic pass.
+    pub(crate) fn proof_root_candidates(&self) -> &FxHashSet<Span> {
+        &self.proof_scan.candidates
+    }
+
+    /// Drop each recorded type name whose root resolves to an inner binding,
+    /// and each recorded type inside a value wrapper whose name a binding
+    /// declares. `module_scope` holds the candidate spans that resolve to a
+    /// module-scope binding, and `unresolved` the candidate spans that no
+    /// binding of the script declares. A type parameter, a local type
+    /// declaration, or another inner binding that shadows an imported proof
+    /// type names another type. An unresolved root can name an import of
+    /// another script block of the same component.
+    pub(crate) fn retain_module_scope_proof_roots(
+        &mut self,
+        module_scope: &FxHashSet<Span>,
+        unresolved: &FxHashSet<Span>,
+    ) {
+        let scan = std::mem::take(&mut self.proof_scan);
+        if scan.candidates.is_empty() {
             return;
         }
-        let kept: FxHashSet<u32> = self
-            .proof_root_candidates
+        let kept: FxHashSet<u32> = scan
+            .candidates
             .iter()
-            .filter(|span| module_scope.contains(*span))
+            .filter(|span| module_scope.contains(*span) || unresolved.contains(*span))
             .map(|span| span.start)
             .collect();
-        let keeps = |target: &ProofTypeTarget| match target {
-            ProofTypeTarget::Name { root_start, .. } => kept.contains(root_start),
-            ProofTypeTarget::Import { .. } => true,
+        let dropped: FxHashSet<u32> = scan
+            .wrapped
+            .iter()
+            .filter(|(wrapper, _)| !unresolved.contains(wrapper))
+            .map(|(_, start)| *start)
+            .collect();
+        let keeps = |target: &ProofTypeTarget, start: u32| {
+            !dropped.contains(&start)
+                && match target {
+                    ProofTypeTarget::Name { root_start, .. } => kept.contains(root_start),
+                    ProofTypeTarget::Import { .. } => true,
+                }
         };
         self.proof_facts
             .type_sites
-            .retain(|site| keeps(&site.target));
-        for alias in &mut self.proof_facts.type_aliases {
-            alias.targets.retain(&keeps);
+            .retain(|site| keeps(&site.target, site.span_start));
+        for (alias, starts) in self
+            .proof_facts
+            .type_aliases
+            .iter_mut()
+            .zip(&scan.alias_starts)
+        {
+            let mut starts = starts.iter();
+            alias
+                .targets
+                .retain(|target| starts.next().is_some_and(|start| keeps(target, *start)));
         }
         self.proof_facts
             .type_aliases
             .retain(|alias| !alias.targets.is_empty());
-        self.proof_root_candidates.clear();
     }
 }
 

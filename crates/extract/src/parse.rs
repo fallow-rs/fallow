@@ -3,7 +3,7 @@ mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
     BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
-    module_binding_reference_spans,
+    module_binding_reference_spans, unresolved_reference_spans,
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
@@ -1462,6 +1462,8 @@ pub struct SemanticUsage {
     pub declaration_merges: Vec<fallow_types::extract::DeclarationMergeFact>,
     mock_api_reference_spans: MockApiReferenceSpans,
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
+    /// The module binding candidate spans that no binding declares.
+    unresolved_reference_spans: rustc_hash::FxHashSet<Span>,
     subclass_binding_reference_spans: rustc_hash::FxHashMap<Span, Span>,
     subclass_namespace_reference_spans: rustc_hash::FxHashSet<Span>,
     subclass_immutable_reference_spans: rustc_hash::FxHashSet<Span>,
@@ -1693,6 +1695,8 @@ fn compute_semantic_usage_with_candidates(
     let mock_api_reference_spans = compute_mock_api_reference_spans(&semantic, imports, root_scope);
     let module_binding_reference_spans =
         module_binding_reference_spans(&semantic, candidates.module_bindings);
+    let unresolved_reference_spans =
+        unresolved_reference_spans(&semantic, candidates.module_bindings);
     let subclass = subclass_reference_spans(&semantic, imports, candidates);
 
     let imported_call_reference_spans =
@@ -1716,6 +1720,7 @@ fn compute_semantic_usage_with_candidates(
         declaration_merges: declaration_merge_facts(&semantic),
         mock_api_reference_spans,
         module_binding_reference_spans,
+        unresolved_reference_spans,
         subclass_binding_reference_spans: subclass.bindings,
         subclass_namespace_reference_spans: subclass.namespaces,
         subclass_immutable_reference_spans: subclass.immutable,
