@@ -24435,7 +24435,8 @@ function?: (string | null)
 line: number
 /**
  * Why the function has no mutant: `signature-changed`, `kind-changed`,
- * `body-form-changed`, `directives-changed` or `empty-body`.
+ * `body-form-changed`, `directives-changed`, `empty-body`,
+ * `hoisting-changed` or `base-does-not-fit`.
  */
 reason: string
 }

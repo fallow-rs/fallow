@@ -714,26 +714,43 @@ unprotected change, not a defect.
   a stable name has no pair, so a change in an anonymous callback belongs to
   the innermost named function around it. A name path that occurs more than
   one time in a file has no pair. A renamed file reads its old path.
-- A pair is changed when its text differs. The comparison ignores comments,
-  the amount of white space and the text of named inner functions. A change
-  in an inner function gives one mutant, for the inner function only.
+- A pair is changed when its text differs. The comparison ignores comments
+  and the white space that cannot change the program. The text of string,
+  template, regular expression and JSX literals stays as it is, and a line
+  break that automatic semicolon insertion can read stays. The comparison
+  leaves out the text of each paired inner function: a change in an inner
+  function gives one mutant, for the inner function only, and the mutant of
+  an outer function keeps the head text of its paired inner functions.
 - A change that only removes lines selects the function too. The added-line
   filter of the changed scope does not apply to this operator.
 - The mutant replaces the body only. A pair gives no mutant, and gets an
   entry in `reverted_changes.skipped`, when the parameter list
-  (`signature-changed`), the `async` or generator flag (`kind-changed`), the
-  body form (`body-form-changed`, a concise head body with a block base
-  body) or the directive prologue (`directives-changed`) differs, or when the
-  head body is empty (`empty-body`). A block head body can take a concise
-  base body as `return (expr);`.
+  (`signature-changed`), the function form (arrow or not), the `async` or
+  the generator flag (`kind-changed`), the body form (`body-form-changed`, a
+  concise head body with a block base body) or the directive prologue
+  (`directives-changed`) differs, or when the head body is empty
+  (`empty-body`). A block head body can take a concise base body as
+  `return (expr);`.
+- The instrumented file holds both bodies, one in each branch of the switch.
+  A pair whose bodies hoist different `var` or function names to the
+  function scope gets `hoisting-changed`, because such a name of one body
+  would change the other body. A pair whose base body makes the head file
+  fail to parse or fail the syntax checks, for example a private name or a
+  `super()` call that the head class no longer allows, gets
+  `base-does-not-fit`.
+- The side-effect rule reads the base body too: a mutant whose base body
+  calls a file system, child process, network or database sink is pruned
+  unless the run passes `--allow-side-effects`.
 - A component script block (Vue, Svelte, Astro) gives no mutant.
-- `inspect`, `replay` and the result cache key read the head text only. The
-  instrumented file of the run holds the base body, so the run and its
-  witness search use it.
+- `inspect`, `replay` and `--recheck` read the head text only, so they
+  cannot rebuild a `reverted-change` mutant. A recheck does not select one
+  and keeps its earlier result in the merged report.
 
-The mutants stay outside the score. `summary`, `functions` and the
-`mutation-min-score` gate leave them out, and the human `Survived` section
-does not list them. The mutants stay in `mutants`, and the
+The mutants stay outside the score. `summary`, `functions`, the
+`mutation-min-score` gate, the per-line sample and the mutant limit leave
+them out. The human `Survived` section, `fallow mutation tasks`, the export,
+`--compare`, the kill matrix and the CI survivor findings do not count them
+as weak tests. The mutants stay in `mutants`, and the
 `reverted_changes` section of the report gives one entry for each changed
 function with an `outcome`:
 
@@ -748,7 +765,9 @@ function with an `outcome`:
 | `inconclusive` | the mutant has no final result |
 
 The witness search of `--record-args values` takes the `reverted-change`
-survivors before the other survivors. Precision on real fix commits is not
+survivors before the other survivors. When the time budget stops the replay
+of a survivor before each recorded input ran, the survivor gets no witness,
+so its outcome is `survived`, not `no_difference_found`. Precision on real fix commits is not
 measured yet, so the operator stays opt-in.
 
 ## Mutants per line

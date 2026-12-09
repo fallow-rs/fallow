@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const EXECUTED = new Set(["killed", "timeout", "survived", "flaky", "runtime_error"]);
 const DETECTED = new Set(["killed", "timeout"]);
 const MIN_RUNS = 2;
+/** The operator whose mutants stay outside the mutation score. */
+const UNSCORED_OPERATOR = "reverted-change";
 
 /**
  * The status of each mutant that ran in one report. A result from the result
@@ -37,11 +39,14 @@ const isStable = (distinct) => distinct.size === 1 && !distinct.has("flaky");
  * The entry of one compared mutant, or null when it is stable.
  * @param {string} id
  * @param {string[]} statuses
+ * @param {boolean} scored false for a mutant outside the score, which never
+ *   flips the score
  */
-const unstableEntry = (id, statuses) => {
+const unstableEntry = (id, statuses, scored) => {
   const distinct = new Set(statuses);
   if (isStable(distinct)) return null;
-  const scoreFlip = statuses.some((status) => DETECTED.has(status)) && distinct.has("survived");
+  const scoreFlip =
+    scored && statuses.some((status) => DETECTED.has(status)) && distinct.has("survived");
   return {
     mutant_id: id,
     statuses,
@@ -69,11 +74,19 @@ export const compareRuns = (reports) => {
   }
   const runs = reports.map(executedStatuses);
   const compared = comparedIds(runs);
+  const unscored = new Set(
+    reports.flatMap((report) =>
+      (report.mutants ?? [])
+        .filter((mutant) => mutant.operator === UNSCORED_OPERATOR)
+        .map((mutant) => mutant.mutant_id),
+    ),
+  );
   const unstable = compared
     .map((id) =>
       unstableEntry(
         id,
         runs.map((run) => run.get(id)),
+        !unscored.has(id),
       ),
     )
     .filter((entry) => entry !== null);

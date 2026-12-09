@@ -615,6 +615,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         && !context.runner_unreached.contains(&candidate.file_id);
     let facts = FileFacts::new(context, candidate, module, source, covered);
     let mut mutants = assign(candidate, &facts, covered, instrumented.mutants.clone());
+    prune_base_sinks(context, candidate, &instrumented, &mut mutants);
     let (instrumented, options) =
         match without_pruned(candidate, source, options, &mutants, instrumented) {
             Ok(result) => result,
@@ -646,6 +647,35 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         mutants,
         skipped: None,
         reverts_skipped,
+    }
+}
+
+/// Prunes each `reverted-change` mutant whose base body calls a side-effect
+/// sink, unless the run allows side effects. See `revert_sinks`.
+fn prune_base_sinks(
+    context: &Context<'_>,
+    candidate: &Candidate<'_>,
+    instrumented: &Instrumented,
+    mutants: &mut [RankEntry],
+) {
+    if context.request.allow_side_effects || instrumented.revert_bases.is_empty() {
+        return;
+    }
+    let Some(base) = context.request.base_sources.get(&candidate.rel) else {
+        return;
+    };
+    let database = has_database_reach(context, candidate.file_id)
+        .then(|| context.database_files.contains(&candidate.file_id));
+    let starts =
+        super::revert_sinks::base_sink_starts(candidate.path, base, candidate.layout, database);
+    for entry in mutants {
+        let Some(&(from, to)) = instrumented.revert_bases.get(&entry.planned.mutant.id) else {
+            continue;
+        };
+        let pruned = matches!(entry.planned.disposition, MutantDisposition::Pruned(_));
+        if !pruned && starts.iter().any(|&start| from <= start && start < to) {
+            entry.planned.disposition = MutantDisposition::Pruned(PruneReason::SideEffectSink);
+        }
     }
 }
 
@@ -1096,7 +1126,7 @@ fn is_generated(path: &Path, source: &str) -> bool {
 /// that source, so a local `get(object, key)` does not match the `https.get`
 /// row. The modules are released, so an identifier that no ES import and no
 /// export binds still matches: it can be a `require()` binding.
-fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool {
+pub(super) fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool {
     if PURE_CALLEE_PREFIXES
         .iter()
         .any(|prefix| site.callee_path.starts_with(prefix))
@@ -1395,7 +1425,8 @@ const fn is_ranked(disposition: MutantDisposition) -> bool {
 
 /// Orders the mutants and gives each planned mutant its rank. The order is
 /// diff membership of the mutant first, then the cyclomatic complexity of the function,
-/// then file, span and id. The `max_mutants` limit applies after the order.
+/// then file, span and id. The `max_mutants` limit applies after the order,
+/// to the scored mutants only.
 /// Unranked mutants follow in file, span and id order.
 pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
     mutants.sort_by(|left, right| {
@@ -1419,6 +1450,9 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
             .then_with(|| left.mutant.id.cmp(&right.mutant.id))
     });
     let limit = max_mutants.unwrap_or(usize::MAX);
+    // A `reverted-change` mutant stays out of the score, so it does not take
+    // a place of the limit and is never pending.
+    let mut scored = 0usize;
     for (index, entry) in mutants
         .iter_mut()
         .map(|entry| &mut entry.planned)
@@ -1426,9 +1460,13 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
         .enumerate()
     {
         entry.rank = u32::try_from(index + 1).ok();
-        if index >= limit {
+        if entry.mutant.operator == Operator::RevertedChange {
+            continue;
+        }
+        if scored >= limit {
             entry.disposition = MutantDisposition::Pending;
         }
+        scored += 1;
     }
 }
 

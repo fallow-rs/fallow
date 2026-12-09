@@ -8,7 +8,7 @@
 //! outside the mutation score: the summary, the per-function results and the
 //! `mutation-min-score` gate leave these mutants out.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::mutation::{MutantResult, MutantStatus};
 use crate::mutation_replay::MutationReplayVerdict;
@@ -108,7 +108,7 @@ pub struct MutationRevertedChange {
 }
 
 /// A changed function that has no `reverted-change` mutant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationRevertSkipOutput {
     /// The root-relative file.
@@ -119,7 +119,8 @@ pub struct MutationRevertSkipOutput {
     /// The 1-based line of the function start.
     pub line: u32,
     /// Why the function has no mutant: `signature-changed`, `kind-changed`,
-    /// `body-form-changed`, `directives-changed` or `empty-body`.
+    /// `body-form-changed`, `directives-changed`, `empty-body`,
+    /// `hoisting-changed` or `base-does-not-fit`.
     pub reason: String,
 }
 

@@ -267,6 +267,10 @@ pub struct Instrumented {
     /// mutant, in source order. Empty unless the run selects that operator
     /// and gives a [`MutationOptions::base_source`].
     pub reverts_skipped: Vec<RevertSkip>,
+    /// The span of the base function of each [`Operator::RevertedChange`]
+    /// mutant, in the base text. The planner checks the base body for side
+    /// effects with it.
+    pub revert_bases: std::collections::BTreeMap<MutantId, (u32, u32)>,
 }
 
 /// An error from [`instrument`].
@@ -433,7 +437,7 @@ fn instrument_text(
     let parsed = parse_input(&allocator, input)?;
     let mut collected = collect::collect(&parsed.program, source);
     let line_starts = line_starts(source);
-    let reverts_skipped = add_reverts(input, options, &parsed.program, &mut collected);
+    let reverts = add_reverts(input, options, &parsed.program, &mut collected);
     let protected = input
         .role
         .map(|role| blocks::protected_spans(&parsed.program, role))
@@ -523,10 +527,11 @@ fn instrument_text(
     }
     let outline = probed.map(|((_, outline), _)| outline);
     let instrumented = Instrumented {
+        revert_bases: reverts.bases_of(&mutants),
         mutants,
         code,
         map,
-        reverts_skipped,
+        reverts_skipped: reverts.skipped,
     };
     Ok((instrumented, outline))
 }
@@ -550,19 +555,43 @@ fn record_insertions(
     )
 }
 
+/// The [`Operator::RevertedChange`] facts of one text.
+#[derive(Default)]
+struct RevertFacts {
+    skipped: Vec<RevertSkip>,
+    /// The base function span of each candidate, by head region.
+    base_spans: std::collections::BTreeMap<(u32, u32), (u32, u32)>,
+}
+
+impl RevertFacts {
+    /// The base function span of each `reverted-change` mutant of `mutants`.
+    fn bases_of(&self, mutants: &[Mutant]) -> std::collections::BTreeMap<MutantId, (u32, u32)> {
+        mutants
+            .iter()
+            .filter(|mutant| mutant.operator == Operator::RevertedChange)
+            .filter_map(|mutant| {
+                let base = self.base_spans.get(&mutant.span)?;
+                Some((mutant.id.clone(), *base))
+            })
+            .collect()
+    }
+}
+
 /// Adds the [`Operator::RevertedChange`] candidates of a whole file to
-/// `collected` and returns the changed functions that get none.
+/// `collected`. A candidate whose base body makes the head file fail to
+/// parse or fail the syntax checks, for example a private name that the head
+/// class no longer declares, becomes a skip.
 fn add_reverts(
     input: &TextInput<'_>,
     options: &MutationOptions,
     program: &oxc_ast::ast::Program<'_>,
     collected: &mut collect::Collected,
-) -> Vec<RevertSkip> {
+) -> RevertFacts {
     let Some(base) = options.base_source.as_deref() else {
-        return Vec::new();
+        return RevertFacts::default();
     };
     if input.role.is_some() || !options.operators.contains(&Operator::RevertedChange) {
-        return Vec::new();
+        return RevertFacts::default();
     }
     let allocator = oxc_allocator::Allocator::default();
     let base_input = TextInput {
@@ -576,11 +605,17 @@ fn add_reverts(
     // A base text that does not parse, or that declares a prelude name,
     // gives no candidate: its body cannot run in the instrumented file.
     let Ok(base_parsed) = parse_input(&allocator, &base_input) else {
-        return Vec::new();
+        return RevertFacts::default();
     };
     let found = revert::reverts(program, input.source, &base_parsed.program, base);
-    let line_starts = line_starts(input.source);
+    let mut skipped = found.skipped;
+    let mut facts = RevertFacts::default();
     for revert in found.candidates {
+        if !fits(input, revert.region, &revert.replacement) {
+            skipped.push((revert.function, RevertSkipReason::BaseDoesNotFit));
+            continue;
+        }
+        facts.base_spans.insert(revert.region, revert.base_span);
         let candidate = collect::Candidate {
             operator: Operator::RevertedChange,
             region: revert.region,
@@ -589,15 +624,37 @@ fn add_reverts(
         };
         collected.add_external(revert.region, revert.statement, revert.function, candidate);
     }
-    found
-        .skipped
+    skipped.sort_by_key(|(function, _)| function.span);
+    let line_starts = line_starts(input.source);
+    facts.skipped = skipped
         .into_iter()
         .map(|(function, reason)| RevertSkip {
             line: line_column(&line_starts, function.span.0).0,
             function,
             reason,
         })
-        .collect()
+        .collect();
+    facts
+}
+
+/// True when the head text with `region` replaced by `replacement` parses
+/// and passes the semantic syntax checks.
+fn fits(input: &TextInput<'_>, region: (u32, u32), replacement: &str) -> bool {
+    let mutated = format!(
+        "{}{}{}",
+        slice(input.source, (0, region.0)),
+        replacement,
+        slice(input.source, (region.1, input.source.len() as u32)),
+    );
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, &mutated, input.kind.source_type()).parse();
+    if parsed.fatal_error || parsed.diagnostics.has_errors() {
+        return false;
+    }
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_check_syntax_error(true)
+        .build(&parsed.program);
+    !semantic.diagnostics.has_errors()
 }
 
 /// Parses the text of `input`. A text that is too large or that does not
@@ -838,7 +895,12 @@ fn select_candidates(
             replacement,
             slice(source, (end, site.span.1)),
         );
-        if mutated == original || !texts.insert(mutated) {
+        // A `reverted-change` candidate keeps its own mutant when another
+        // operator gives the same text: its result reports a change, not a
+        // weak test, so neither can stand in for the other.
+        let duplicate =
+            candidate.operator != Operator::RevertedChange && !texts.insert(mutated.clone());
+        if mutated == original || duplicate {
             continue;
         }
         kept.push(collect::Candidate {

@@ -43,6 +43,16 @@ pub struct Previous {
     /// retry. A report of an older version has no such field.
     #[serde(default)]
     retry_scope: Option<MutationRetryScopeOutput>,
+    /// The `reverted_changes` section of the earlier report. The merge keeps
+    /// its skipped functions, because a recheck reads no base text.
+    #[serde(default)]
+    reverted_changes: Option<PreviousReverts>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PreviousReverts {
+    #[serde(default)]
+    skipped: Vec<fallow_output::MutationRevertSkipOutput>,
 }
 
 /// One file of the earlier report. A report of an older version can lack
@@ -105,15 +115,25 @@ pub fn merge(
         report.mutants[index] = earlier;
         carried += 1;
     }
+    // A recheck plan has no base text, so it has no `reverted-change`
+    // mutant. The earlier result of each one stays, outside the score.
+    let mut reverts: Vec<MutantResult> = inside
+        .into_values()
+        .filter(fallow_output::is_reverted_change)
+        .collect();
+    reverts.sort_by(|left, right| left.location.mutant_id.cmp(&right.location.mutant_id));
+    carried += reverts.len();
+    report.mutants.extend(reverts);
     carried += outside.len();
     add_outside_files(report, previous, outside, &outside_files);
     report.retry_scope = merged_retry_scope(report.retry_scope, previous, &report.mutants);
     report.summary = MutationSummary::from_results(&report.mutants);
-    if let Some(section) = report.reverted_changes.take() {
+    let earlier_section = previous.reverted_changes.as_ref();
+    if report.reverted_changes.is_some() || earlier_section.is_some() {
         report.reverted_changes = Some(fallow_output::MutationRevertedChanges::from_results(
             &report.mutants,
-            section.skipped,
-            section.note,
+            earlier_section.map_or_else(Vec::new, |section| section.skipped.clone()),
+            None,
         ));
     }
     Merged {

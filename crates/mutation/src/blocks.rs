@@ -97,6 +97,7 @@ pub fn instrument_blocks(
         code: String::with_capacity(source.len() * 2),
         map: SpliceMap::default(),
         reverts_skipped: Vec::new(),
+        revert_bases: std::collections::BTreeMap::new(),
     };
     let mut cursor = 0;
     for block in ordered {

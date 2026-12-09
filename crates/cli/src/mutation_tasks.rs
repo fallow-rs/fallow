@@ -152,11 +152,14 @@ fn task_witness(
     }
 }
 
+/// A survived or uncovered mutant. A `reverted-change` mutant is no task:
+/// it reports a change of the code, and the `reverted_changes` section of
+/// the run report holds its result.
 fn is_open(mutant: &SavedMutant) -> bool {
     matches!(
         mutant.status,
         Some(MutantStatus::Survived | MutantStatus::NoCoverage)
-    )
+    ) && mutant.operator != fallow_output::REVERTED_CHANGE_OPERATOR
 }
 
 fn task(

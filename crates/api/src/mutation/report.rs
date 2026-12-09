@@ -482,8 +482,13 @@ fn has_unloaded_reached_file(
 /// its message.
 #[must_use]
 pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<ProgrammaticError> {
-    let counts = &report.summary.counts;
-    if has_test_result(counts) || counts.pending > 0 {
+    // The summary leaves out the `reverted-change` mutants, and their test
+    // results count here too.
+    let mut counts = MutationStatusCounts::default();
+    for mutant in &report.mutants {
+        counts.add(mutant.status);
+    }
+    if has_test_result(&counts) || counts.pending > 0 {
         return None;
     }
     let first = report.baseline_failures.first()?;

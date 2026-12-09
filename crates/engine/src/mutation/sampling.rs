@@ -21,30 +21,31 @@ pub(super) struct RankEntry {
 /// are equivalent or that any test kills.
 const fn productivity(operator: Operator) -> u8 {
     match operator {
-        Operator::RevertedChange => 0,
-        Operator::RelationalOperator => 1,
-        Operator::NegateCondition => 2,
-        Operator::ArithmeticOperator => 3,
-        Operator::LogicalOperator => 4,
-        Operator::UnaryOperator => 5,
-        Operator::UpdateOperator => 6,
-        Operator::ReturnValue => 7,
-        Operator::RemovedCall => 8,
-        Operator::OptionalChaining => 9,
-        Operator::BooleanLiteral => 10,
-        Operator::StringLiteral => 11,
-        Operator::RegexLiteral => 12,
-        Operator::RemovedChainLink => 13,
-        Operator::MethodExpression => 14,
-        Operator::CallExpression => 15,
-        Operator::ThrowStatement => 16,
-        Operator::SwitchCase => 17,
-        Operator::NullishFallback => 18,
-        Operator::RegexAssertion => 19,
-        Operator::RegexConstructor => 20,
-        Operator::ArrayLiteral => 21,
-        Operator::ObjectLiteral => 22,
-        Operator::BlockStatement => 23,
+        Operator::RelationalOperator => 0,
+        Operator::NegateCondition => 1,
+        Operator::ArithmeticOperator => 2,
+        Operator::LogicalOperator => 3,
+        Operator::UnaryOperator => 4,
+        Operator::UpdateOperator => 5,
+        Operator::ReturnValue => 6,
+        Operator::RemovedCall => 7,
+        Operator::OptionalChaining => 8,
+        Operator::BooleanLiteral => 9,
+        Operator::StringLiteral => 10,
+        Operator::RegexLiteral => 11,
+        Operator::RemovedChainLink => 12,
+        Operator::MethodExpression => 13,
+        Operator::CallExpression => 14,
+        Operator::ThrowStatement => 15,
+        Operator::SwitchCase => 16,
+        Operator::NullishFallback => 17,
+        Operator::RegexAssertion => 18,
+        Operator::RegexConstructor => 19,
+        Operator::ArrayLiteral => 20,
+        Operator::ObjectLiteral => 21,
+        Operator::BlockStatement => 22,
+        // Never sampled: see `sample_per_line`.
+        Operator::RevertedChange => 23,
     }
 }
 
@@ -65,8 +66,12 @@ fn id_hash(id: &str) -> u64 {
 /// change it.
 pub(super) fn sample_per_line(mutants: &mut [RankEntry], per_line: usize) {
     let mut lines: BTreeMap<(String, u32), Vec<usize>> = BTreeMap::new();
+    // A `reverted-change` mutant stays out of the score, so it neither takes
+    // nor loses a place of the scored mutants of its line.
     for (index, entry) in mutants.iter().enumerate() {
-        if entry.planned.disposition == MutantDisposition::Planned {
+        if entry.planned.disposition == MutantDisposition::Planned
+            && entry.planned.mutant.operator != Operator::RevertedChange
+        {
             lines
                 .entry((entry.planned.file.clone(), entry.planned.mutant.line))
                 .or_default()
@@ -106,9 +111,13 @@ mod tests {
         "export const f = (a: number, b: number): boolean => a + b > 3 && a < b;\n";
 
     fn entries(source: &str) -> Vec<RankEntry> {
+        entries_with(source, &MutationOptions::default())
+    }
+
+    fn entries_with(source: &str, options: &MutationOptions) -> Vec<RankEntry> {
         let layout = Layout::from_path("src/line.ts").expect("a TypeScript path");
         layout
-            .instrument(source, "src/line.ts", &MutationOptions::default())
+            .instrument(source, "src/line.ts", options)
             .expect("the source parses")
             .mutants
             .into_iter()
@@ -135,6 +144,46 @@ mod tests {
             .collect();
         ids.sort();
         ids
+    }
+
+    /// A one-line function whose base body differs, with an arithmetic and a
+    /// `reverted-change` mutant on the line.
+    fn revert_entries() -> Vec<RankEntry> {
+        let options = MutationOptions {
+            operators: vec![Operator::ArithmeticOperator, Operator::RevertedChange],
+            base_source: Some(std::sync::Arc::from(
+                "export const f = (a: number): number => a * 2;\n",
+            )),
+            ..MutationOptions::default()
+        };
+        entries_with("export const f = (a: number): number => a + 1;\n", &options)
+    }
+
+    #[test]
+    fn a_reverted_change_mutant_takes_no_place_of_a_scored_mutant() {
+        let mut planned = revert_entries();
+        let operators: Vec<Operator> = planned
+            .iter()
+            .map(|entry| entry.planned.mutant.operator)
+            .collect();
+        assert_eq!(
+            operators,
+            vec![Operator::RevertedChange, Operator::ArithmeticOperator]
+        );
+        sample_per_line(&mut planned, 1);
+        assert!(
+            planned
+                .iter()
+                .all(|entry| entry.planned.disposition == MutantDisposition::Planned),
+            "the scored mutant keeps its place and the revert is never sampled out"
+        );
+        super::super::plan::rank(&mut planned, Some(1));
+        assert!(
+            planned
+                .iter()
+                .all(|entry| entry.planned.disposition == MutantDisposition::Planned),
+            "the revert does not count toward the mutant limit"
+        );
     }
 
     #[test]

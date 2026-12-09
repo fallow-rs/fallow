@@ -55,6 +55,27 @@ pub fn build(
 ) -> MutationKillMatrix {
     let empty_files = FxHashMap::default();
     let test_files = test_files.unwrap_or(&empty_files);
+    // A `reverted-change` mutant reports a change of the code, not the
+    // strength of a test, so the test evidence leaves it out.
+    let scored: Vec<MutantResult>;
+    let scored_plan: Vec<PlannedMutant>;
+    let (results, planned) = if results.iter().any(fallow_output::is_reverted_change) {
+        scored = results
+            .iter()
+            .filter(|result| !fallow_output::is_reverted_change(result))
+            .cloned()
+            .collect();
+        scored_plan = planned
+            .iter()
+            .filter(|mutant| {
+                mutant.mutant.operator != fallow_engine::mutation::Operator::RevertedChange
+            })
+            .cloned()
+            .collect();
+        (scored.as_slice(), scored_plan.as_slice())
+    } else {
+        (results, planned)
+    };
     match mode {
         Mode::Disabled => MutationKillMatrix::default(),
         Mode::Full { duplicate_ids } => build_full(

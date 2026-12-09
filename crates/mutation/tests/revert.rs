@@ -1,6 +1,8 @@
 //! The `reverted-change` operator: the body of a changed function becomes its
 //! text at the base ref.
 
+#![expect(clippy::expect_used, reason = "tests expect to keep the setup short")]
+
 mod common;
 
 use std::sync::Arc;
@@ -289,4 +291,177 @@ fn ids_are_stable_across_runs() {
     let first = reverts(head, base, JS);
     let second = reverts(head, base, JS);
     assert_eq!(first, second);
+}
+
+fn skip_reasons(result: &Instrumented) -> Vec<RevertSkipReason> {
+    result
+        .reverts_skipped
+        .iter()
+        .map(|skip| skip.reason)
+        .collect()
+}
+
+#[test]
+fn a_var_that_only_one_body_declares_is_a_skip() {
+    let base = "const value = 7;\nfunction f() {\n  var value = 1;\n  return value;\n}\n";
+    let head = "const value = 7;\nfunction f() {\n  return value;\n}\n";
+    let result = reverts(head, base, JS);
+    assert!(result.mutants.is_empty());
+    assert_eq!(
+        skip_reasons(&result),
+        vec![RevertSkipReason::HoistingChanged]
+    );
+}
+
+#[test]
+fn a_private_name_that_the_head_class_lost_is_a_skip() {
+    let base = "class A {\n  #value = 1;\n  get value() { return this.#value; }\n}\n";
+    let head = "class A {\n  get value() { return 2; }\n}\n";
+    let result = reverts(head, base, JS);
+    assert!(result.mutants.is_empty());
+    assert_eq!(
+        skip_reasons(&result),
+        vec![RevertSkipReason::BaseDoesNotFit]
+    );
+}
+
+#[test]
+fn a_super_call_in_a_class_that_lost_its_parent_is_a_skip() {
+    let base = "class B {}\nclass A extends B {\n  constructor() { super(); this.x = 1; }\n}\n";
+    let head = "class B {}\nclass A {\n  constructor() { this.x = 2; }\n}\n";
+    let result = reverts(head, base, JS);
+    assert!(result.mutants.is_empty());
+    assert_eq!(
+        skip_reasons(&result),
+        vec![RevertSkipReason::BaseDoesNotFit]
+    );
+}
+
+#[test]
+fn white_space_inside_a_literal_is_a_change() {
+    let base = "function f() {\n  return \"a  b\";\n}\n";
+    let head = "function f() {\n  return \"a b\";\n}\n";
+    assert_eq!(reverted(head, base), vec![base.to_owned()]);
+    let base = "function f() {\n  return `a  ${x}`;\n}\n";
+    let head = "function f() {\n  return `a ${x}`;\n}\n";
+    assert_eq!(reverted(head, base), vec![base.to_owned()]);
+}
+
+#[test]
+fn a_line_break_that_ends_a_return_is_a_change() {
+    let base = "function f(x) {\n  return x;\n}\n";
+    let head = "function f(x) {\n  return\n  x;\n}\n";
+    assert_eq!(reverted(head, base), vec![base.to_owned()]);
+}
+
+#[test]
+fn white_space_around_an_operator_is_not_a_change() {
+    let base = "function f(x) {\n  return x+1;\n}\n";
+    let head = "function f(x) {\n  return x + 1;\n}\n";
+    assert!(reverts(head, base, JS).mutants.is_empty());
+    let base = "function f(x) {\n  return g(\n    x\n  );\n}\n";
+    let head = "function f(x) {\n  return g(x);\n}\n";
+    assert!(reverts(head, base, JS).mutants.is_empty());
+}
+
+#[test]
+fn an_arrow_and_a_function_expression_do_not_pair() {
+    let base = "const f = function (x) {\n  return arguments.length;\n};\n";
+    let head = "const f = (x) => {\n  return 1;\n};\n";
+    let result = reverts(head, base, JS);
+    assert!(result.mutants.is_empty());
+    assert_eq!(skip_reasons(&result), vec![RevertSkipReason::KindChanged]);
+}
+
+#[test]
+fn an_outer_revert_keeps_the_head_text_of_a_paired_inner_function() {
+    let base = "function outer() {\n  function inner() { return 1; }\n  return inner();\n}\n";
+    let head = "function outer() {\n  function inner() { return 2; }\n  return inner() + 0;\n}\n";
+    let result = reverts(head, base, JS);
+    let outer = result
+        .mutants
+        .iter()
+        .find(|mutant| {
+            mutant
+                .enclosing_function
+                .as_ref()
+                .and_then(|f| f.name.as_deref())
+                == Some("outer")
+        })
+        .expect("the outer revert");
+    assert!(
+        outer.replacement.contains("return 2;"),
+        "{}",
+        outer.replacement
+    );
+    assert!(
+        outer.replacement.contains("return inner();"),
+        "{}",
+        outer.replacement
+    );
+    assert_eq!(result.mutants.len(), 2);
+}
+
+#[test]
+fn a_typescript_wrapper_keeps_the_binding_name() {
+    let base =
+        "type Fn = (x: number) => number;\nexport const f = ((x: number) => x + 1) satisfies Fn;\n";
+    let head =
+        "type Fn = (x: number) => number;\nexport const f = ((x: number) => x + 2) satisfies Fn;\n";
+    let result = reverts(head, base, TS);
+    assert_eq!(result.mutants.len(), 1);
+    assert_eq!(result.mutants[0].operator, Operator::RevertedChange);
+    assert_eq!(result.mutants[0].replacement, "(x + 1)");
+}
+
+#[test]
+fn a_change_in_an_inner_function_without_a_pair_belongs_to_the_outer_function() {
+    let base = "function outer(c) {\n  if (c) {\n    const g = () => 1;\n    return g();\n  } else {\n    const g = () => 2;\n    return g();\n  }\n}\n";
+    let head = "function outer(c) {\n  if (c) {\n    const g = () => 1;\n    return g();\n  } else {\n    const g = () => 3;\n    return g();\n  }\n}\n";
+    assert_eq!(reverted(head, base), vec![base.to_owned()]);
+}
+
+#[test]
+fn a_revert_with_the_text_of_another_operator_keeps_its_own_mutant() {
+    let base = "function f() {}\n";
+    let head = "function f() {\n  return 1;\n}\n";
+    let options = MutationOptions {
+        operators: vec![Operator::BlockStatement, Operator::RevertedChange],
+        base_source: Some(Arc::from(base)),
+        ..MutationOptions::default()
+    };
+    let result = common::run_with(head, JS, &options);
+    let operators: Vec<_> = result
+        .mutants
+        .iter()
+        .map(|mutant| mutant.operator)
+        .collect();
+    assert_eq!(
+        operators,
+        vec![Operator::BlockStatement, Operator::RevertedChange]
+    );
+}
+
+#[test]
+fn a_base_body_with_only_a_directive_keeps_its_prologue() {
+    let base = "function f() { 'use strict'; }\n";
+    let head = "function f() { 'use strict'; return 1; }\n";
+    let result = reverts(head, base, JS);
+    assert!(
+        result.reverts_skipped.is_empty(),
+        "{:?}",
+        result.reverts_skipped
+    );
+    assert_eq!(result.mutants.len(), 1);
+    assert_eq!(result.mutants[0].replacement, "");
+}
+
+#[test]
+fn each_revert_records_the_span_of_its_base_function() {
+    let base = "// header\nfunction total(a, b) {\n  return a + b;\n}\n";
+    let head = "function total(a, b) {\n  return a - b;\n}\n";
+    let result = reverts(head, base, JS);
+    let id = &result.mutants[0].id;
+    let start = u32::try_from(base.find("function total").expect("base")).expect("small");
+    assert_eq!(result.revert_bases.get(id).map(|span| span.0), Some(start));
 }

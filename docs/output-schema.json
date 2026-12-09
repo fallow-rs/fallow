@@ -34413,7 +34413,7 @@
           "description": "The tests of the retry that confirmed each survivor. Present only for\n`covering`: each survivor ran again with the tests of its first run\nonly, which is weaker evidence than the default retry with each test\nof its files. Absent means `file`, also in a report of an older\nversion."
         },
         "summary": {
-          "description": "The totals.",
+          "description": "The totals. The `reverted-change` mutants stay out of the totals and\nthe score; `reverted_changes` counts them.",
           "$ref": "#/definitions/MutationSummary"
         },
         "mutants": {
@@ -34556,6 +34556,17 @@
             }
           ],
           "description": "The argument recording of the dry run. Present only with\n`--record-args`. It holds counts and reasons, never argument values."
+        },
+        "reverted_changes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationRevertedChanges"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The results of the opt-in `reverted-change` operator. Present only\nwhen the run selects that operator."
         },
         "kind": {
           "type": "string",
@@ -42195,6 +42206,209 @@
         }
       ],
       "description": "What stopped a run that timed out."
+    },
+    "MutationRevertedChanges": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "description": "The number of changed functions for each outcome.",
+          "$ref": "#/definitions/MutationRevertCounts"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationRevertedChange"
+          },
+          "description": "Each changed function with a mutant, by file and line."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationRevertSkipOutput"
+          },
+          "description": "The changed functions without a mutant, by file and line."
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the run has no `reverted-change` mutant at all, for example a\nscope without a git base ref. Absent when the run had a base."
+        }
+      },
+      "required": [
+        "counts",
+        "changes",
+        "skipped"
+      ],
+      "description": "The `reverted-change` results of a run."
+    },
+    "MutationRevertCounts": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "description": "The changed functions with a mutant."
+        },
+        "detected": {
+          "type": "integer",
+          "description": "See [`MutationRevertOutcome::Detected`]."
+        },
+        "unprotected": {
+          "type": "integer",
+          "description": "See [`MutationRevertOutcome::Unprotected`]."
+        },
+        "no_difference_found": {
+          "type": "integer",
+          "description": "See [`MutationRevertOutcome::NoDifferenceFound`]."
+        },
+        "survived": {
+          "type": "integer",
+          "description": "See [`MutationRevertOutcome::Survived`]."
+        },
+        "compile_error": {
+          "type": "integer",
+          "description": "See [`MutationRevertOutcome::CompileError`]."
+        },
+        "no_coverage": {
+          "type": "integer",
+          "description": "See [`MutationRevertOutcome::NoCoverage`]."
+        },
+        "inconclusive": {
+          "type": "integer",
+          "description": "See [`MutationRevertOutcome::Inconclusive`]."
+        }
+      },
+      "required": [
+        "total",
+        "detected",
+        "unprotected",
+        "no_difference_found",
+        "survived",
+        "compile_error",
+        "no_coverage",
+        "inconclusive"
+      ],
+      "description": "The number of changed functions for each outcome."
+    },
+    "MutationRevertedChange": {
+      "type": "object",
+      "properties": {
+        "mutant_id": {
+          "type": "string",
+          "description": "The mutant id. The mutant is also in `mutants`."
+        },
+        "file": {
+          "type": "string",
+          "description": "The root-relative file."
+        },
+        "function": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The function name, when the syntax gives one."
+        },
+        "function_line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The 1-based line of the function start."
+        },
+        "status": {
+          "description": "The status of the mutant.",
+          "$ref": "#/definitions/MutantStatus"
+        },
+        "outcome": {
+          "description": "What the status says about the change.",
+          "$ref": "#/definitions/MutationRevertOutcome"
+        },
+        "inputs_checked": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The recorded inputs that the witness replay ran. Absent when no replay\nran."
+        }
+      },
+      "required": [
+        "mutant_id",
+        "file",
+        "status",
+        "outcome"
+      ],
+      "description": "One changed function with a `reverted-change` mutant."
+    },
+    "MutationRevertOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "detected",
+          "description": "A test failed or timed out with the base body. A test detects the\nchange."
+        },
+        {
+          "type": "string",
+          "const": "unprotected",
+          "description": "Each covering test passed with the base body, and a recorded input\ngives a different result on the base body and on the head body. No\ntest detects this behavior change. `witness` of the mutant holds the\ninput reference."
+        },
+        {
+          "type": "string",
+          "const": "no_difference_found",
+          "description": "Each covering test passed with the base body, and each recorded input\ngave the same result on both bodies. The change can be a refactor\nthat keeps the behavior. Another input can still show a difference."
+        },
+        {
+          "type": "string",
+          "const": "survived",
+          "description": "Each covering test passed with the base body, and no replay of\nrecorded inputs decided the change. Run with `--record-args values`\nto replay the recorded inputs."
+        },
+        {
+          "type": "string",
+          "const": "compile_error",
+          "description": "The base body does not type-check in the head file (`--typecheck`).\nA name or a type that the base body uses changed."
+        },
+        {
+          "type": "string",
+          "const": "no_coverage",
+          "description": "No test file reaches the function."
+        },
+        {
+          "type": "string",
+          "const": "inconclusive",
+          "description": "The mutant has no final result, for example `runtime_error`, `flaky`,\n`pending` or `pruned`."
+        }
+      ],
+      "description": "What the result of one `reverted-change` mutant says about the change."
+    },
+    "MutationRevertSkipOutput": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The root-relative file."
+        },
+        "function": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The function name, when the syntax gives one."
+        },
+        "line": {
+          "type": "integer",
+          "description": "The 1-based line of the function start."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the function has no mutant: `signature-changed`, `kind-changed`,\n`body-form-changed`, `directives-changed`, `empty-body`,\n`hoisting-changed` or `base-does-not-fit`."
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "reason"
+      ],
+      "description": "A changed function that has no `reverted-change` mutant."
     }
   }
 }

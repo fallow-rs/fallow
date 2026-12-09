@@ -26,6 +26,7 @@ mod manifest_import;
 mod plan;
 mod probes;
 mod reach;
+mod revert_sinks;
 mod sampling;
 mod skipped_tests;
 #[cfg(test)]

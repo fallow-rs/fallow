@@ -730,7 +730,8 @@ pub fn try_get_mutation_diff(root: &Path, git_ref: &str) -> Result<String, Chang
 
 /// The text of each root-relative path at the merge base of `git_ref` and
 /// `HEAD`: the base of [`try_get_mutation_diff`]. A path that does not exist
-/// at the merge base, or that is not UTF-8 text, is not in the result.
+/// at the merge base, or that is not UTF-8 text, is not in the result. A path
+/// that exists but whose content does not read is an error.
 pub fn try_read_merge_base_files(
     root: &Path,
     git_ref: &str,
@@ -746,6 +747,18 @@ pub fn try_read_merge_base_files(
         let output = spawn_output(&mut git_command(root, &["cat-file", "blob", &object]))
             .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
         if !output.status.success() {
+            // A path that is not in the merge-base tree is a new file. A path
+            // that is in the tree but whose blob does not read, for example
+            // in a partial clone without its remote, is an error: the base
+            // text would be missing without a reason.
+            let listed = spawn_output(&mut git_command(
+                root,
+                &["rev-parse", "--verify", "--quiet", &object],
+            ))
+            .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+            if listed.status.success() {
+                return Err(changed_files_error_from_output(&output));
+            }
             continue;
         }
         if let Ok(text) = String::from_utf8(output.stdout) {

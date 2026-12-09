@@ -750,7 +750,12 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
         );
     } else if report.no_test_files {
         out.push_str("No tests: the project has no test files, so no mutant can be killed.\n");
-    } else if counts.total == 0 {
+    } else if counts.total == 0
+        && report
+            .reverted_changes
+            .as_ref()
+            .is_none_or(|section| section.changes.is_empty())
+    {
         out.push_str(&no_data_line(&report.scope));
     }
     if let Some(min_score) = min_score {

@@ -231,6 +231,14 @@ pub(super) fn search_witnesses(
         if let Some(witness) = stored_witness(&output, now) {
             stored.insert(mutant_id.clone(), witness);
         }
+        // The `reverted_changes` section reads "no witness" of a
+        // `reverted-change` mutant as "no difference on the recorded inputs",
+        // which holds only when each recorded input ran.
+        let partial = output.verdict == MutationReplayVerdict::NoWitnessFound
+            && (output.inputs_checked as usize) < inputs.len();
+        if partial && fallow_output::is_reverted_change(&results[index]) {
+            continue;
+        }
         results[index].witness = Some(MutantWitness {
             verdict: output.verdict,
             input_id: output.input.input_id.clone(),

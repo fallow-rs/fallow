@@ -111,7 +111,7 @@ pub fn render_reverted_changes(out: &mut String, section: &MutationRevertedChang
             out,
             "  {}",
             format!(
-                "{} changed {} no reverted-change mutant (signature, body form or directives changed); see reverted_changes.skipped",
+                "{} changed {} no reverted-change mutant; see reverted_changes.skipped for the reasons",
                 section.skipped.len(),
                 if section.skipped.len() == 1 {
                     "function has"
@@ -180,7 +180,7 @@ mod tests {
                 "  src/a.ts:5 same  no difference found: likely a refactor (2 inputs)",
                 "    id id-same",
                 "  src/a.ts:1 add  detected",
-                "  1 changed function has no reverted-change mutant (signature, body form or directives changed); see reverted_changes.skipped",
+                "  1 changed function has no reverted-change mutant; see reverted_changes.skipped for the reasons",
             ]
         );
     }

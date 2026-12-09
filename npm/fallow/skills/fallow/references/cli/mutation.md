@@ -84,15 +84,15 @@ fallow mutation --changed-since main --operators reverted-change --record-args v
 
 The opt-in operator `reverted-change` runs each changed function with its body at the merge base of the base ref. It needs a changed scope with a git base ref. A `--diff-file`, `--all` or path scope gives no such mutant, and `reverted_changes.note` says why.
 
-The mutants stay out of `summary`, `functions` and the `mutation-min-score` gate. Read the `reverted_changes` object:
+The mutants stay out of `summary`, `functions`, the `mutation-min-score` gate, `fallow mutation tasks` and `--recheck`. Read the `reverted_changes` object:
 
 | Field | Meaning |
 |---|---|
 | `counts` | The number of changed functions for each outcome. |
 | `changes` | One entry for each changed function with a mutant: `mutant_id`, `file`, `function`, `function_line`, `status`, `outcome`, `inputs_checked`. |
-| `skipped` | Changed functions without a mutant, with `reason`: `signature-changed`, `kind-changed`, `body-form-changed`, `directives-changed` or `empty-body`. |
+| `skipped` | Changed functions without a mutant, with `reason`: `signature-changed`, `kind-changed`, `body-form-changed`, `directives-changed`, `empty-body`, `hoisting-changed` or `base-does-not-fit`. |
 
-The `outcome` is `detected`, `unprotected`, `no_difference_found`, `survived`, `compile_error`, `no_coverage` or `inconclusive`. An `unprotected` change has a recorded input that gives a different result on the base body; read the `witness` of the mutant, or run `fallow mutation tasks`. A `no_difference_found` change is often a refactor. A surviving mutant reports an unprotected behavior change, not a defect.
+The `outcome` is `detected`, `unprotected`, `no_difference_found`, `survived`, `compile_error`, `no_coverage` or `inconclusive`. An `unprotected` change has a recorded input that gives a different result on the base body; read the `witness` of the mutant in the run report. A `no_difference_found` change is often a refactor. A surviving mutant reports an unprotected behavior change, not a defect.
 
 ## `mutation test-run`: Dry-run facts from the test step
 
