@@ -72,6 +72,7 @@ mod impact;
 mod inspect_envelopes;
 mod issue_contract;
 mod json_paths;
+mod json_paths_stream;
 mod lean_pass;
 mod lean_profile;
 mod list_envelopes;
@@ -221,6 +222,7 @@ pub use dupes::{
     CloneFamilyAction, CloneFamilyActionType, CloneGroupAction, CloneGroupActionType,
     DUPES_PROGRAMMATIC_SCHEMA_VERSION, DUPES_SCHEMA_VERSION, DupesOutput, DupesOutputInput,
     build_dupes_output, clone_family_actions, clone_group_actions, serialize_dupes_json_output,
+    write_dupes_json_output,
 };
 pub use entry_weight::{
     DominatingImportOutput, EagerPackageOutput, EntryWeightDelta, EntryWeightListing,

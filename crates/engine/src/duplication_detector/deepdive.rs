@@ -78,11 +78,24 @@ impl CloneFingerprintSet {
     /// Assign collision-free fingerprints for the report's clone groups.
     #[must_use]
     pub fn from_groups(groups: &[CloneGroup]) -> Self {
+        Self::from_groups_with_ordered(groups).0
+    }
+
+    /// Assign collision-free fingerprints for the report's clone groups and
+    /// return the assigned handle for each input group in order.
+    #[must_use]
+    pub fn from_groups_with_ordered(groups: &[CloneGroup]) -> (Self, Vec<String>) {
         let entries: Vec<_> = groups
             .par_iter()
-            .map(|group| (group, hash_instances(&group.instances)))
+            .map(|group| {
+                (
+                    group,
+                    hash_instances(&group.instances),
+                    CloneFingerprintKey::from_group(group),
+                )
+            })
             .collect();
-        Self::from_hashed_entries(&entries)
+        Self::from_hashed_entries_ordered(&entries)
     }
 
     /// Assign collision-free fingerprints for borrowed clone groups, with the
@@ -91,9 +104,15 @@ impl CloneFingerprintSet {
     pub fn from_group_refs(groups: &[&CloneGroup]) -> Self {
         let entries: Vec<_> = groups
             .par_iter()
-            .map(|group| (*group, hash_instances(&group.instances)))
+            .map(|group| {
+                (
+                    *group,
+                    hash_instances(&group.instances),
+                    CloneFingerprintKey::from_group(group),
+                )
+            })
             .collect();
-        Self::from_hashed_entries(&entries)
+        Self::from_hashed_entries_ordered(&entries).0
     }
 
     /// Return the assigned fingerprint for a clone group.
@@ -147,10 +166,23 @@ impl CloneFingerprintSet {
             .find(|group| CloneFingerprintKey::from_group(group) == *key)
     }
 
+    #[cfg(test)]
     fn from_hashed_entries(entries: &[(&CloneGroup, u64)]) -> Self {
-        let mut short_counts: FxHashMap<u32, usize> = FxHashMap::default();
-        let mut full_counts: FxHashMap<u64, usize> = FxHashMap::default();
-        for (_, hash) in entries {
+        let with_keys: Vec<_> = entries
+            .iter()
+            .map(|(group, hash)| (*group, *hash, CloneFingerprintKey::from_group(group)))
+            .collect();
+        Self::from_hashed_entries_ordered(&with_keys).0
+    }
+
+    fn from_hashed_entries_ordered(
+        entries: &[(&CloneGroup, u64, CloneFingerprintKey)],
+    ) -> (Self, Vec<String>) {
+        let mut short_counts: FxHashMap<u32, usize> =
+            FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
+        let mut full_counts: FxHashMap<u64, usize> =
+            FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
+        for (_, hash, _) in entries {
             *short_counts.entry(*hash as u32).or_insert(0) += 1;
             *full_counts.entry(*hash).or_insert(0) += 1;
         }
@@ -160,17 +192,18 @@ impl CloneFingerprintSet {
         // prefix instead would arbitrarily reorder groups after relocation.
         let mut sorted_entries: Vec<_> = entries
             .iter()
-            .map(|(group, hash)| {
+            .enumerate()
+            .map(|(orig_idx, (group, hash, key))| {
                 let locations = if full_counts.get(hash).copied().unwrap_or(0) > 1 {
                     sorted_locations(&group.instances)
                 } else {
                     Vec::new()
                 };
-                (CloneFingerprintKey::from_group(group), *hash, locations)
+                (orig_idx, key.clone(), *hash, locations)
             })
             .collect();
         sorted_entries.sort_unstable_by(
-            |(left, left_hash, left_locations), (right, right_hash, right_locations)| {
+            |(_, left, left_hash, left_locations), (_, right, right_hash, right_locations)| {
                 left.fragments_digest
                     .cmp(&right.fragments_digest)
                     .then_with(|| left_locations.cmp(right_locations))
@@ -183,10 +216,12 @@ impl CloneFingerprintSet {
 
         let mut full_ordinals: FxHashMap<u64, usize> = FxHashMap::default();
         let mut ambiguous_short_handles: FxHashSet<String> = FxHashSet::default();
-        let mut by_key = FxHashMap::default();
-        let mut key_by_fingerprint = FxHashMap::default();
+        let mut by_key =
+            FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
+        let mut key_by_fingerprint =
+            FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
 
-        for (key, hash, _) in &sorted_entries {
+        for (_, key, hash, _) in &sorted_entries {
             let short = *hash as u32;
             let short_handle = format!("{FINGERPRINT_PREFIX}{short:08x}");
             let fingerprint = if short_counts.get(&short).copied().unwrap_or(0) == 1 {
@@ -211,10 +246,20 @@ impl CloneFingerprintSet {
             key_by_fingerprint.remove(&handle);
         }
 
-        Self {
-            by_key,
-            key_by_fingerprint,
+        let mut ordered = vec![String::new(); entries.len()];
+        for (orig_idx, key, _, _) in &sorted_entries {
+            if let Some(fingerprint) = by_key.get(key) {
+                ordered[*orig_idx].clone_from(fingerprint);
+            }
         }
+
+        (
+            Self {
+                by_key,
+                key_by_fingerprint,
+            },
+            ordered,
+        )
     }
 }
 

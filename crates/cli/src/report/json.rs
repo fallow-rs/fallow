@@ -4,9 +4,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use fallow_api::{
-    CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput, DupesReportPayload,
-    DuplicationGrouping, DuplicationJsonOutputInput, GroupedCheckJsonOutputInput,
-    GroupedDuplicationJsonOutputInput,
+    CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput, DuplicationGrouping,
+    GroupedCheckJsonOutputInput,
 };
 use fallow_types::duplicates::DuplicationReport;
 #[cfg(test)]
@@ -893,99 +892,10 @@ pub(super) fn print_grouped_health_json(
     }
 }
 
-/// The two presentation switches the duplication JSON path carries, paired so
-/// they travel as one argument through the render chain.
-#[derive(Debug, Clone)]
-pub(super) struct DuplicationJsonRender<'a> {
-    pub(super) package_baselines: &'a [fallow_api::PackageBaselineStatus],
-    /// This run's view of the loaded duplication baseline, for baseline runs.
-    pub(super) baseline_staleness: Option<fallow_output::BaselineStaleness>,
-    /// Every gate this run evaluated, for the envelope's `gate_outcomes`.
-    pub(super) gate_outcomes: Option<fallow_output::GateOutcomes>,
-    /// Attach the `_meta` explain block.
-    pub(super) explain: bool,
-    /// Serialize `instances[].fragment`. Off for a location-only payload.
-    pub(super) include_fragments: bool,
-}
-
-pub(super) fn api_duplication_json_document(
-    report: &DuplicationReport,
-    root: &Path,
-    elapsed: Duration,
-    render: &DuplicationJsonRender<'_>,
-    workspace_diagnostics: &[WorkspaceDiagnostic],
-) -> Result<serde_json::Value, serde_json::Error> {
-    let payload = DupesReportPayload::from_report(report);
-    let next_steps = crate::report::suggestions::build_dupes_next_steps(
-        &payload,
-        root,
-        crate::report::suggestions::setup_pointer_applicable(root),
-        crate::report::suggestions::due_impact_digest(root),
-    );
-    fallow_api::serialize_duplication_json(DuplicationJsonOutputInput {
-        package_baselines: render.package_baselines.to_vec(),
-        gate_outcomes: render.gate_outcomes.clone(),
-        request_outcomes: crate::requests::request_outcomes(),
-        report,
-        root,
-        elapsed,
-        include_fragments: render.include_fragments,
-        meta: render.explain.then(fallow_output::dupes_meta),
-        workspace_diagnostics: workspace_diagnostics.to_vec(),
-        next_steps,
-        baseline_staleness: render.baseline_staleness,
-        telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    })
-}
-
-pub(super) fn print_duplication_json(
-    report: &DuplicationReport,
-    root: &Path,
-    elapsed: Duration,
-    render: &DuplicationJsonRender<'_>,
-    workspace_diagnostics: &[WorkspaceDiagnostic],
-    json_style: crate::json_style::JsonStyle,
-) -> ExitCode {
-    match api_duplication_json_document(report, root, elapsed, render, workspace_diagnostics) {
-        Ok(output) => emit_report_json(&output, "JSON", json_style),
-        Err(e) => {
-            eprintln!("Error: failed to serialize duplication report: {e}");
-            exit_invalid_input()
-        }
-    }
-}
-
-fn api_grouped_duplication_json_document(
-    report: &DuplicationReport,
-    grouping: &DuplicationGrouping,
-    root: &Path,
-    elapsed: Duration,
-    render: &DuplicationJsonRender<'_>,
-    workspace_diagnostics: &[WorkspaceDiagnostic],
-) -> Result<serde_json::Value, serde_json::Error> {
-    let payload = DupesReportPayload::from_report(report);
-    let next_steps = crate::report::suggestions::build_dupes_next_steps(
-        &payload,
-        root,
-        crate::report::suggestions::setup_pointer_applicable(root),
-        crate::report::suggestions::due_impact_digest(root),
-    );
-    fallow_api::serialize_grouped_duplication_json(GroupedDuplicationJsonOutputInput {
-        package_baselines: render.package_baselines.to_vec(),
-        gate_outcomes: render.gate_outcomes.clone(),
-        request_outcomes: crate::requests::request_outcomes(),
-        report,
-        grouping,
-        root,
-        elapsed,
-        include_fragments: render.include_fragments,
-        meta: render.explain.then(fallow_output::dupes_meta),
-        workspace_diagnostics: workspace_diagnostics.to_vec(),
-        next_steps,
-        baseline_staleness: render.baseline_staleness,
-        telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    })
-}
+pub(super) use super::dupes_json::{
+    DuplicationJsonRender, api_duplication_json_document, api_grouped_duplication_json_document,
+    print_duplication_json,
+};
 
 fn group_by_mode_from_label(label: &str) -> GroupByMode {
     match label {

@@ -203,8 +203,10 @@ pub use health_groups_markdown::build_health_groups_markdown;
 pub use json_output::{
     CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput, DuplicationJsonOutputInput,
     GroupedCheckJsonOutputInput, GroupedDuplicationJsonOutputInput, serialize_check_json,
-    serialize_check_json_payload, serialize_duplication_json, serialize_grouped_check_json,
-    serialize_grouped_duplication_json,
+    serialize_check_json_payload, serialize_duplication_json,
+    serialize_duplication_json_with_payload, serialize_grouped_check_json,
+    serialize_grouped_duplication_json, serialize_grouped_duplication_json_with_payload,
+    write_duplication_json_with_payload,
 };
 pub use list_output::{
     ListJsonEnvelope, ListJsonOutputInput, build_list_json_output, serialize_list_json_output,

@@ -1,5 +1,7 @@
 //! Shared JSON path post-processing for output contracts.
 
+use std::borrow::Cow;
+
 use memchr::memmem::Finder;
 
 /// Recursively strip a project-root prefix from all string values in a JSON
@@ -16,14 +18,14 @@ pub fn strip_root_prefix(value: &mut serde_json::Value, prefix: &str) {
 /// A report holds many strings that name no path, for example the source
 /// fragments of clone groups. The finder of the normalized prefix rejects
 /// such a string with one substring search and no allocation.
-struct RootPrefix<'a> {
+pub struct RootPrefix<'a> {
     raw: &'a str,
     normalized: String,
     finder: Finder<'static>,
 }
 
 impl<'a> RootPrefix<'a> {
-    fn new(raw: &'a str) -> Self {
+    pub fn new(raw: &'a str) -> Self {
         let normalized = raw.replace('\\', "/");
         let finder = Finder::new(normalized.as_bytes()).into_owned();
         Self {
@@ -72,30 +74,41 @@ fn strip_with(value: &mut serde_json::Value, prefix: &RootPrefix<'_>) {
 /// unchanged. Rewriting them would turn a `--sarif-file` under the root into a
 /// path the consumer cannot open from its own working directory, and would
 /// make the wire sentence differ from the stderr line it mirrors.
-const VERBATIM_KEY: &str = "request_outcomes";
+pub const VERBATIM_KEY: &str = "request_outcomes";
 
-fn strip_root_prefix_from_string(value: &mut String, prefix: &RootPrefix<'_>) {
+/// Strip `prefix` from a string value without allocating when the string needs
+/// no change.
+pub fn strip_root_prefix_str<'a>(value: &'a str, prefix: &RootPrefix<'_>) -> Cow<'a, str> {
     if let Some(rest) = value.strip_prefix(prefix.raw) {
-        *value = rest.to_string();
-        return;
+        return Cow::Borrowed(rest);
     }
 
     // A JSON path keeps the brackets of a route such as `app/[id]/page.tsx`,
     // so only the separators change here, not the URI escapes.
     if !value.contains('\\') {
-        // The value is its own normalized form, so it needs no copy.
         if let Some(rest) = value.strip_prefix(prefix.normalized.as_str()) {
-            *value = rest.to_string();
-        } else if let Some(stripped) = strip_embedded_root_prefixes(value, prefix) {
-            *value = stripped;
+            return Cow::Borrowed(rest);
         }
-        return;
+        if let Some(stripped) = strip_embedded_root_prefixes(value, prefix) {
+            return Cow::Owned(stripped);
+        }
+        return Cow::Borrowed(value);
     }
     let normalized = value.replace('\\', "/");
     if let Some(rest) = normalized.strip_prefix(prefix.normalized.as_str()) {
-        *value = rest.to_string();
-    } else if let Some(stripped) = strip_embedded_root_prefixes(&normalized, prefix) {
-        *value = stripped;
+        return Cow::Owned(rest.to_string());
+    }
+    if let Some(stripped) = strip_embedded_root_prefixes(&normalized, prefix) {
+        return Cow::Owned(stripped);
+    }
+    Cow::Borrowed(value)
+}
+
+fn strip_root_prefix_from_string(value: &mut String, prefix: &RootPrefix<'_>) {
+    match strip_root_prefix_str(value.as_str(), prefix) {
+        Cow::Borrowed(rest) if rest.len() == value.len() => {}
+        Cow::Borrowed(rest) => *value = rest.to_string(),
+        Cow::Owned(updated) => *value = updated,
     }
 }
 

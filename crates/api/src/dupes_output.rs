@@ -1,5 +1,6 @@
 //! Shared duplication JSON payload contracts for programmatic consumers.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::duplicates::{CloneFingerprintSet, dominant_identifier};
@@ -15,6 +16,7 @@ use fallow_types::duplicates::{
 use fallow_types::envelope::AuditIntroduced;
 use fallow_types::serde_path;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 use serde::Serialize;
 
 /// A clone instance plus its per-instance owner key (for inline JSON / SARIF
@@ -481,44 +483,53 @@ impl DupesReportPayload {
     /// Build the payload from a bare [`DuplicationReport`].
     #[must_use]
     pub fn from_report(report: &DuplicationReport) -> Self {
-        let fingerprints = CloneFingerprintSet::from_groups(&report.clone_groups);
+        Self::from_report_with_fragments(report, true)
+    }
+
+    /// Build the payload and drop the verbatim source text when the caller
+    /// asked for a location-only body.
+    ///
+    /// Fingerprints, suggested names, spreads and actions are computed from
+    /// the source fragments before omitting them, and clone families reuse
+    /// metadata already computed for matching top-level clone groups.
+    #[must_use]
+    pub fn from_report_with_fragments(report: &DuplicationReport, include_fragments: bool) -> Self {
+        let (fingerprints, ordered_fingerprints) =
+            CloneFingerprintSet::from_groups_with_ordered(&report.clone_groups);
+        let clone_groups: Vec<CloneGroupFinding> = report
+            .clone_groups
+            .par_iter()
+            .zip(ordered_fingerprints.into_par_iter())
+            .map(|(group, fingerprint)| {
+                build_clone_group_finding(group, fingerprint, include_fragments)
+            })
+            .collect();
+
+        let group_index = index_clone_groups(&report.clone_groups);
+        let clone_families: Vec<CloneFamilyFinding> = report
+            .clone_families
+            .par_iter()
+            .map(|family| {
+                build_clone_family_finding(
+                    family,
+                    &report.clone_groups,
+                    &clone_groups,
+                    &group_index,
+                    &fingerprints,
+                    include_fragments,
+                )
+            })
+            .collect();
+
         Self {
-            clone_groups: report
-                .clone_groups
-                .par_iter()
-                .map(|group| {
-                    CloneGroupFinding::with_fingerprint(
-                        group.clone(),
-                        fingerprints.fingerprint_for_group(group),
-                    )
-                })
-                .collect(),
-            clone_families: report
-                .clone_families
-                .par_iter()
-                .map(|family| CloneFamilyFinding::with_fingerprints(family.clone(), &fingerprints))
-                .collect(),
+            clone_groups,
+            clone_families,
             mirrored_directories: report.mirrored_directories.clone(),
             range_marker_problems: report.range_marker_problems.clone(),
             stale_suppressions: report.stale_suppressions.clone(),
             stats: report.stats.clone(),
             clone_regions: Vec::new(),
         }
-    }
-
-    /// Build the payload and drop the verbatim source text when the caller
-    /// asked for a location-only body.
-    ///
-    /// Fingerprints, suggested names and actions are computed by
-    /// [`Self::from_report`], so the text is only removed after every consumer
-    /// that reads it has run.
-    #[must_use]
-    pub fn from_report_with_fragments(report: &DuplicationReport, include_fragments: bool) -> Self {
-        let mut payload = Self::from_report(report);
-        if !include_fragments {
-            payload.strip_fragments();
-        }
-        payload
     }
 
     /// Drop the verbatim source text from every clone instance, including the
@@ -532,6 +543,156 @@ impl DupesReportPayload {
                 finding.group.strip_fragments();
             }
         }
+    }
+}
+
+type CloneGroupIndexKey<'a> = (Option<(&'a OsStr, usize, usize)>, usize, usize, usize);
+
+fn clone_group_index_key(group: &CloneGroup) -> CloneGroupIndexKey<'_> {
+    let first = group
+        .instances
+        .first()
+        .map(|inst| (inst.file.as_os_str(), inst.start_line, inst.end_line));
+    (
+        first,
+        group.token_count,
+        group.line_count,
+        group.instances.len(),
+    )
+}
+
+fn index_clone_groups(groups: &[CloneGroup]) -> FxHashMap<CloneGroupIndexKey<'_>, Vec<usize>> {
+    let mut index: FxHashMap<CloneGroupIndexKey<'_>, Vec<usize>> =
+        FxHashMap::with_capacity_and_hasher(groups.len(), rustc_hash::FxBuildHasher);
+    for (idx, group) in groups.iter().enumerate() {
+        index
+            .entry(clone_group_index_key(group))
+            .or_default()
+            .push(idx);
+    }
+    index
+}
+
+fn clone_groups_equal(left: &CloneGroup, right: &CloneGroup) -> bool {
+    let CloneGroup {
+        instances: left_instances,
+        token_count: left_tokens,
+        line_count: left_lines,
+        similarity: left_sim,
+        location: left_loc,
+    } = left;
+    let CloneGroup {
+        instances: right_instances,
+        token_count: right_tokens,
+        line_count: right_lines,
+        similarity: right_sim,
+        location: right_loc,
+    } = right;
+    if left_tokens != right_tokens
+        || left_lines != right_lines
+        || left_loc != right_loc
+        || left_sim.map(f64::to_bits) != right_sim.map(f64::to_bits)
+        || left_instances.len() != right_instances.len()
+    {
+        return false;
+    }
+    left_instances
+        .iter()
+        .zip(right_instances.iter())
+        .all(|(a, b)| {
+            a.file.as_os_str() == b.file.as_os_str()
+                && a.start_line == b.start_line
+                && a.end_line == b.end_line
+                && a.start_col == b.start_col
+                && a.end_col == b.end_col
+                && a.is_symlink == b.is_symlink
+                && a.added == b.added
+                && a.fragment == b.fragment
+        })
+}
+
+fn clone_group_for_payload(group: &CloneGroup, include_fragments: bool) -> CloneGroup {
+    if include_fragments {
+        return group.clone();
+    }
+    CloneGroup {
+        instances: group
+            .instances
+            .iter()
+            .map(|inst| CloneInstance {
+                file: inst.file.clone(),
+                start_line: inst.start_line,
+                end_line: inst.end_line,
+                start_col: inst.start_col,
+                end_col: inst.end_col,
+                fragment: String::new(),
+                is_symlink: inst.is_symlink,
+                added: inst.added,
+            })
+            .collect(),
+        token_count: group.token_count,
+        line_count: group.line_count,
+        similarity: group.similarity,
+        location: group.location,
+    }
+}
+
+fn build_clone_group_finding(
+    group: &CloneGroup,
+    fingerprint: String,
+    include_fragments: bool,
+) -> CloneGroupFinding {
+    let spread = group.spread();
+    let suggested_name = dominant_identifier(group);
+    let actions = clone_group_actions(group.line_count, group.instances.len());
+    CloneGroupFinding {
+        group: clone_group_for_payload(group, include_fragments),
+        fingerprint,
+        spread,
+        suggested_name,
+        actions,
+        introduced: None,
+        demotion_reason: None,
+        region: None,
+        effective_severity: None,
+    }
+}
+
+fn build_clone_family_finding(
+    family: &CloneFamily,
+    raw_groups: &[CloneGroup],
+    built_groups: &[CloneGroupFinding],
+    group_index: &FxHashMap<CloneGroupIndexKey<'_>, Vec<usize>>,
+    fingerprints: &CloneFingerprintSet,
+    include_fragments: bool,
+) -> CloneFamilyFinding {
+    let actions = build_clone_family_actions(
+        &family.groups,
+        family.total_duplicated_lines,
+        &family.suggestions,
+    );
+    let groups = family
+        .groups
+        .iter()
+        .map(|group| {
+            if let Some(candidates) = group_index.get(&clone_group_index_key(group))
+                && let Some(&idx) = candidates
+                    .iter()
+                    .find(|&&idx| clone_groups_equal(&raw_groups[idx], group))
+            {
+                return built_groups[idx].clone();
+            }
+            let fingerprint = fingerprints.fingerprint_for_group(group);
+            build_clone_group_finding(group, fingerprint, include_fragments)
+        })
+        .collect();
+    CloneFamilyFinding {
+        files: family.files.clone(),
+        groups,
+        total_duplicated_lines: family.total_duplicated_lines,
+        total_duplicated_tokens: family.total_duplicated_tokens,
+        suggestions: family.suggestions.clone(),
+        actions,
     }
 }
 
@@ -1195,6 +1356,72 @@ mod tests {
             assert_eq!(finding.actions.len(), 3);
         }
         assert_eq!(payload.clone_families[0].actions.len(), 2);
+    }
+
+    #[test]
+    fn family_reuse_distinguishes_raw_path_spellings() {
+        let make_group = |path: &str| CloneGroup {
+            instances: vec![
+                CloneInstance {
+                    is_symlink: false,
+                    file: PathBuf::from(path),
+                    start_line: 1,
+                    end_line: 10,
+                    start_col: 0,
+                    end_col: 1,
+                    fragment: "const sharedValue = 1;".to_string(),
+                    added: None,
+                },
+                CloneInstance {
+                    is_symlink: false,
+                    file: PathBuf::from("src/b.ts"),
+                    start_line: 1,
+                    end_line: 10,
+                    start_col: 0,
+                    end_col: 1,
+                    fragment: "const sharedValue = 1;".to_string(),
+                    added: None,
+                },
+            ],
+            token_count: 50,
+            line_count: 10,
+            similarity: None,
+            location: CloneLocation::Source,
+        };
+        let canonical = make_group("src/a.ts");
+        let dotted = make_group("src/./a.ts");
+        let report = DuplicationReport {
+            clone_groups: vec![canonical, dotted.clone()],
+            clone_families: vec![CloneFamily {
+                files: vec![PathBuf::from("src/./a.ts"), PathBuf::from("src/b.ts")],
+                groups: vec![dotted],
+                total_duplicated_lines: 10,
+                total_duplicated_tokens: 50,
+                suggestions: Vec::new(),
+            }],
+            mirrored_directories: Vec::new(),
+            range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
+            stats: DuplicationStats::default(),
+        };
+
+        for include_fragments in [true, false] {
+            let payload =
+                DupesReportPayload::from_report_with_fragments(&report, include_fragments);
+            let family_group = &payload.clone_families[0].groups[0];
+            assert_eq!(
+                family_group.group.instances[0].file.as_os_str(),
+                OsStr::new("src/./a.ts")
+            );
+            assert_eq!(
+                family_group.fingerprint,
+                payload.clone_groups[1].fingerprint
+            );
+            assert_ne!(
+                payload.clone_groups[0].fingerprint,
+                payload.clone_groups[1].fingerprint
+            );
+        }
     }
 
     #[test]

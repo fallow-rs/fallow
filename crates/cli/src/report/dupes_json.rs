@@ -1,0 +1,271 @@
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use fallow_api::{
+    DupesReportPayload, DuplicationGrouping, DuplicationJsonOutputInput,
+    GroupedDuplicationJsonOutputInput,
+};
+use fallow_config::WorkspaceDiagnostic;
+use fallow_types::duplicates::DuplicationReport;
+
+use crate::exit_codes::exit_invalid_input;
+use crate::json_style::JsonStyle;
+use crate::report::{emit_report_json, sink};
+
+/// The two presentation switches the duplication JSON path carries, paired so
+/// they travel as one argument through the render chain.
+#[derive(Debug, Clone)]
+pub(super) struct DuplicationJsonRender<'a> {
+    pub(super) package_baselines: &'a [fallow_api::PackageBaselineStatus],
+    /// This run's view of the loaded duplication baseline, for baseline runs.
+    pub(super) baseline_staleness: Option<fallow_output::BaselineStaleness>,
+    /// Every gate this run evaluated, for the envelope's `gate_outcomes`.
+    pub(super) gate_outcomes: Option<fallow_output::GateOutcomes>,
+    /// Attach the `_meta` explain block.
+    pub(super) explain: bool,
+    /// Serialize `instances[].fragment`. Off for a location-only payload.
+    pub(super) include_fragments: bool,
+}
+
+pub(super) fn api_duplication_json_document(
+    report: &DuplicationReport,
+    root: &Path,
+    elapsed: Duration,
+    render: &DuplicationJsonRender<'_>,
+    workspace_diagnostics: &[WorkspaceDiagnostic],
+) -> Result<serde_json::Value, serde_json::Error> {
+    let payload = DupesReportPayload::from_report_with_fragments(report, render.include_fragments);
+    let next_steps = crate::report::suggestions::build_dupes_next_steps(
+        &payload,
+        root,
+        crate::report::suggestions::setup_pointer_applicable(root),
+        crate::report::suggestions::due_impact_digest(root),
+    );
+    let telemetry_run_id = crate::output_runtime::telemetry_analysis_run_id();
+    fallow_api::serialize_duplication_json_with_payload(
+        DuplicationJsonOutputInput {
+            package_baselines: render.package_baselines.to_vec(),
+            gate_outcomes: render.gate_outcomes.clone(),
+            request_outcomes: crate::requests::request_outcomes(),
+            report,
+            root,
+            elapsed,
+            include_fragments: render.include_fragments,
+            meta: render.explain.then(fallow_output::dupes_meta),
+            workspace_diagnostics: workspace_diagnostics.to_vec(),
+            next_steps,
+            baseline_staleness: render.baseline_staleness,
+            telemetry_analysis_run_id: telemetry_run_id.as_deref(),
+        },
+        payload,
+    )
+}
+
+/// Build the duplication payload once and either stream JSON directly to the
+/// active sink (`Compact` / `Pretty`) or materialize a `Value` for `--lean`.
+pub(super) fn print_duplication_json(
+    report: &DuplicationReport,
+    root: &Path,
+    elapsed: Duration,
+    render: &DuplicationJsonRender<'_>,
+    workspace_diagnostics: &[WorkspaceDiagnostic],
+    json_style: JsonStyle,
+) -> ExitCode {
+    let payload = DupesReportPayload::from_report_with_fragments(report, render.include_fragments);
+    let next_steps = crate::report::suggestions::build_dupes_next_steps(
+        &payload,
+        root,
+        crate::report::suggestions::setup_pointer_applicable(root),
+        crate::report::suggestions::due_impact_digest(root),
+    );
+    let telemetry_run_id = crate::output_runtime::telemetry_analysis_run_id();
+    let input = DuplicationJsonOutputInput {
+        package_baselines: render.package_baselines.to_vec(),
+        gate_outcomes: render.gate_outcomes.clone(),
+        request_outcomes: crate::requests::request_outcomes(),
+        report,
+        root,
+        elapsed,
+        include_fragments: render.include_fragments,
+        meta: render.explain.then(fallow_output::dupes_meta),
+        workspace_diagnostics: workspace_diagnostics.to_vec(),
+        next_steps,
+        baseline_staleness: render.baseline_staleness,
+        telemetry_analysis_run_id: telemetry_run_id.as_deref(),
+    };
+
+    if matches!(json_style, JsonStyle::Lean(_)) {
+        return match fallow_api::serialize_duplication_json_with_payload(input, payload) {
+            Ok(output) => emit_report_json(&output, "JSON", json_style),
+            Err(e) => {
+                eprintln!("Error: failed to serialize duplication report: {e}");
+                exit_invalid_input()
+            }
+        };
+    }
+
+    let pretty = matches!(json_style, JsonStyle::Pretty);
+    match sink::write_streamed_line(|writer| {
+        fallow_api::write_duplication_json_with_payload(writer, input, payload, pretty)
+    }) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: failed to serialize duplication report: {e}");
+            exit_invalid_input()
+        }
+    }
+}
+
+pub(super) fn api_grouped_duplication_json_document(
+    report: &DuplicationReport,
+    grouping: &DuplicationGrouping,
+    root: &Path,
+    elapsed: Duration,
+    render: &DuplicationJsonRender<'_>,
+    workspace_diagnostics: &[WorkspaceDiagnostic],
+) -> Result<serde_json::Value, serde_json::Error> {
+    let payload = DupesReportPayload::from_report_with_fragments(report, render.include_fragments);
+    let next_steps = crate::report::suggestions::build_dupes_next_steps(
+        &payload,
+        root,
+        crate::report::suggestions::setup_pointer_applicable(root),
+        crate::report::suggestions::due_impact_digest(root),
+    );
+    let telemetry_run_id = crate::output_runtime::telemetry_analysis_run_id();
+    fallow_api::serialize_grouped_duplication_json_with_payload(
+        GroupedDuplicationJsonOutputInput {
+            package_baselines: render.package_baselines.to_vec(),
+            gate_outcomes: render.gate_outcomes.clone(),
+            request_outcomes: crate::requests::request_outcomes(),
+            report,
+            grouping,
+            root,
+            elapsed,
+            include_fragments: render.include_fragments,
+            meta: render.explain.then(fallow_output::dupes_meta),
+            workspace_diagnostics: workspace_diagnostics.to_vec(),
+            next_steps,
+            baseline_staleness: render.baseline_staleness,
+            telemetry_analysis_run_id: telemetry_run_id.as_deref(),
+        },
+        payload,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use fallow_types::duplicates::{
+        CloneFamily, CloneGroup, CloneInstance, CloneLocation, DuplicationReport, DuplicationStats,
+    };
+
+    use super::*;
+
+    fn sample_report(root: &Path) -> DuplicationReport {
+        let group = CloneGroup {
+            instances: vec![
+                CloneInstance {
+                    file: root.join("src/a.ts"),
+                    start_line: 1,
+                    end_line: 6,
+                    start_col: 0,
+                    end_col: 1,
+                    fragment: "function parseCsvRow(line) {\n  return line.split(',');\n}"
+                        .to_string(),
+                    is_symlink: false,
+                    added: None,
+                },
+                CloneInstance {
+                    file: root.join("src/b.ts"),
+                    start_line: 10,
+                    end_line: 15,
+                    start_col: 0,
+                    end_col: 1,
+                    fragment: "function parseCsvRow(line) {\n  return line.split(',');\n}"
+                        .to_string(),
+                    is_symlink: false,
+                    added: None,
+                },
+            ],
+            token_count: 52,
+            line_count: 6,
+            similarity: None,
+            location: CloneLocation::Source,
+        };
+        DuplicationReport {
+            clone_groups: vec![group.clone()],
+            clone_families: vec![CloneFamily {
+                files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
+                groups: vec![group],
+                total_duplicated_lines: 6,
+                total_duplicated_tokens: 52,
+                suggestions: Vec::new(),
+            }],
+            mirrored_directories: Vec::new(),
+            range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
+            stats: DuplicationStats {
+                total_files: 2,
+                files_with_clones: 2,
+                total_lines: 40,
+                duplicated_lines: 6,
+                total_tokens: 200,
+                duplicated_tokens: 52,
+                clone_groups: 1,
+                clone_families: 1,
+                clone_instances: 2,
+                duplication_percentage: 15.0,
+                clone_groups_below_min_occurrences: 0,
+                clone_groups_below_test_minimum: 0,
+                clone_groups_ignored: 0,
+                near_candidates_skipped: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn streamed_dupes_json_matches_dom_document_byte_for_byte() {
+        let _guard = sink::test_guard();
+        let root = Path::new("/project");
+        let report = sample_report(root);
+
+        for explain in [false, true] {
+            for include_fragments in [true, false] {
+                for style in [JsonStyle::Compact, JsonStyle::Pretty] {
+                    let render = DuplicationJsonRender {
+                        package_baselines: &[],
+                        baseline_staleness: None,
+                        gate_outcomes: None,
+                        explain,
+                        include_fragments,
+                    };
+                    let doc = api_duplication_json_document(
+                        &report,
+                        root,
+                        Duration::from_millis(12),
+                        &render,
+                        &[],
+                    )
+                    .expect("dom document");
+                    let expected = format!("{}\n", style.serialize(&doc).expect("dom serialize"));
+
+                    let (actual, code) = sink::capture(|| {
+                        print_duplication_json(
+                            &report,
+                            root,
+                            Duration::from_millis(12),
+                            &render,
+                            &[],
+                            style,
+                        )
+                    });
+                    assert_eq!(code, ExitCode::SUCCESS);
+                    assert_eq!(
+                        actual, expected,
+                        "mismatch for explain={explain}, include_fragments={include_fragments}, style={style:?}"
+                    );
+                }
+            }
+        }
+    }
+}
