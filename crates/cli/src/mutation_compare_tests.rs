@@ -238,3 +238,17 @@ fn a_narrow_run_against_a_wide_report_is_refused() {
         "a wide run finds no false regression against a narrow report"
     );
 }
+
+#[test]
+fn a_reverted_change_mutant_is_not_compared() {
+    let mut revert = saved("r", 1, "killed", &["t.test.js::a"]);
+    revert["operator"] = serde_json::json!("reverted-change");
+    let (_dir, path) = write_report(&[revert], Some("complete"));
+    let baseline = load(&path).unwrap();
+    let mut now = current("r", 1, MutantStatus::Survived);
+    now.location.operator = "reverted-change".to_owned();
+    let compare = baseline.compare(&[now]);
+    assert_eq!(compare.compared, 0);
+    assert_eq!(compare.regressed, 0);
+    assert!(compare.mutants.is_empty(), "{:?}", compare.mutants);
+}

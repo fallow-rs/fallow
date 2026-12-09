@@ -759,14 +759,19 @@ pub struct MutationSummary {
 }
 
 impl MutationSummary {
-    /// The totals, the score and the coverage of `results`.
+    /// The totals, the score and the coverage of `results`. The
+    /// `reverted-change` mutants stay out: the `reverted_changes` section of
+    /// the report counts them.
     #[must_use]
     pub fn from_results(results: &[MutantResult]) -> Self {
         let mut counts = MutationStatusCounts::default();
         let (mut covered, mut uncovered) = (0usize, 0usize);
         let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
         let mut clock_timeouts = 0usize;
-        for result in results {
+        for result in results
+            .iter()
+            .filter(|result| !crate::mutation_revert::is_reverted_change(result))
+        {
             counts.add(result.status);
             if result.status == MutantStatus::Timeout
                 && result.timeout_cause == Some(MutantTimeoutCause::Clock)
@@ -1208,7 +1213,8 @@ pub struct MutationReport {
     /// version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_scope: Option<MutationRetryScopeOutput>,
-    /// The totals.
+    /// The totals. The `reverted-change` mutants stay out of the totals and
+    /// the score; `reverted_changes` counts them.
     pub summary: MutationSummary,
     /// Each mutant, ranked mutants first.
     pub mutants: Vec<MutantResult>,
@@ -1264,6 +1270,10 @@ pub struct MutationReport {
     /// `--record-args`. It holds counts and reasons, never argument values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording: Option<MutationRecordingOutput>,
+    /// The results of the opt-in `reverted-change` operator. Present only
+    /// when the run selects that operator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverted_changes: Option<crate::mutation_revert::MutationRevertedChanges>,
     /// The id of the outcome journal that this run wrote. A caller passes the
     /// report to the journal removal, which removes only this journal. It is
     /// not part of the JSON report.

@@ -94,6 +94,39 @@ pub struct Collected {
     pub statement_starts: BTreeSet<u32>,
 }
 
+impl Collected {
+    /// Adds a candidate that the collector did not find, at a site of
+    /// `function`. The site anchors its ids on the function, as the sites of
+    /// the collector in the same function do. A site with the same span and
+    /// kind gets the candidate; otherwise a new site keeps the site order.
+    pub fn add_external(
+        &mut self,
+        span: (u32, u32),
+        statement: bool,
+        function: FunctionRef,
+        candidate: Candidate,
+    ) {
+        if let Some(site) = self
+            .sites
+            .iter_mut()
+            .find(|site| site.span == span && site.statement == statement)
+        {
+            site.candidates.push(candidate);
+            return;
+        }
+        let key = |site: &Site| (site.span.0, std::cmp::Reverse(site.span.1), !site.statement);
+        let site = Site {
+            span,
+            statement,
+            candidates: vec![candidate],
+            anchor: function.span,
+            function: Some(function),
+        };
+        let index = self.sites.partition_point(|other| key(other) < key(&site));
+        self.sites.insert(index, site);
+    }
+}
+
 struct Frame {
     reference: FunctionRef,
     constructor: bool,

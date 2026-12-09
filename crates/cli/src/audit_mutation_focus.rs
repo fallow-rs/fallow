@@ -36,6 +36,8 @@ struct SavedMutant {
     file: String,
     line: u32,
     #[serde(default)]
+    operator: String,
+    #[serde(default)]
     status: Option<String>,
 }
 
@@ -84,7 +86,10 @@ fn parse_audit_mutation_report(
         survivors: run
             .mutants
             .into_iter()
-            .filter(|mutant| mutant.status.as_deref() == Some(SURVIVED))
+            .filter(|mutant| {
+                mutant.status.as_deref() == Some(SURVIVED)
+                    && mutant.operator != fallow_output::REVERTED_CHANGE_OPERATOR
+            })
             .map(|mutant| (mutant.file, mutant.line))
             .collect(),
         digests: run

@@ -70,3 +70,13 @@ test("a result from the result cache did not run and is not compared", () => {
   assert.equal(result.compared, 1, "only `a` ran in both runs");
   assert.deepEqual(result.cached, [0, 1]);
 });
+
+test("a reverted-change mutant is unstable but never a score flip", () => {
+  const revert = (status) => ({
+    summary: { counts: { total: 0 } },
+    mutants: [{ mutant_id: "r", status, operator: "reverted-change" }],
+  });
+  const result = compareRuns([revert("killed"), revert("survived")]);
+  assert.equal(result.unstable, 1);
+  assert.equal(result.score_flips, 0);
+});

@@ -150,14 +150,21 @@ impl Baseline {
     /// The compare of `results`, the mutants of the current run, with the
     /// saved report.
     pub fn compare(&self, results: &[MutantResult]) -> MutationCompare {
+        // A `reverted-change` mutant reports a change of the code, not the
+        // detection of a weak test, so the compare of the tests leaves it out.
         let saved: BTreeMap<&str, &SavedMutant> = self
             .mutants
             .iter()
+            .filter(|mutant| mutant.operator != fallow_output::REVERTED_CHANGE_OPERATOR)
             .map(|mutant| (mutant.mutant_id.as_str(), mutant))
+            .collect();
+        let results: Vec<&MutantResult> = results
+            .iter()
+            .filter(|result| !fallow_output::is_reverted_change(result))
             .collect();
         let mut compared = 0;
         let mut mutants = Vec::new();
-        for result in results {
+        for &result in &results {
             let location = &result.location;
             let previous = saved.get(location.mutant_id.as_str());
             if previous.is_some() {

@@ -76,6 +76,10 @@ pub enum Operator {
     /// Opt-in. `a ?? b` becomes `a`: the fallback of a nullish coalescing
     /// expression is removed.
     NullishFallback,
+    /// Opt-in, changed scope only. The body of a changed function becomes
+    /// its text at the base ref. A survivor shows that no test detects the
+    /// behavior change of the function. See [`MutationOptions::base_source`](crate::MutationOptions::base_source).
+    RevertedChange,
 }
 
 impl Operator {
@@ -97,7 +101,7 @@ impl Operator {
     ];
 
     /// The operators that run only when a run names them.
-    pub const OPT_IN: [Self; 10] = [
+    pub const OPT_IN: [Self; 11] = [
         Self::BlockStatement,
         Self::ArrayLiteral,
         Self::ObjectLiteral,
@@ -108,11 +112,12 @@ impl Operator {
         Self::RegexConstructor,
         Self::RegexAssertion,
         Self::NullishFallback,
+        Self::RevertedChange,
     ];
 
     /// Every operator, in a stable order: the default set, then the opt-in
     /// set.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::ArithmeticOperator,
         Self::RelationalOperator,
         Self::LogicalOperator,
@@ -136,6 +141,7 @@ impl Operator {
         Self::RegexConstructor,
         Self::RegexAssertion,
         Self::NullishFallback,
+        Self::RevertedChange,
     ];
 
     /// True for an operator of [`Operator::DEFAULT`].
@@ -169,6 +175,7 @@ impl Operator {
             Self::RegexConstructor => "regex-constructor",
             Self::RegexAssertion => "regex-assertion",
             Self::NullishFallback => "nullish-fallback",
+            Self::RevertedChange => "reverted-change",
         }
     }
 

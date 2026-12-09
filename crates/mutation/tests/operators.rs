@@ -1271,6 +1271,7 @@ fn operator_names_are_kebab_case() {
             "regex-constructor",
             "regex-assertion",
             "nullish-fallback",
+            "reverted-change",
         ],
     );
     assert_eq!(

@@ -80,6 +80,7 @@ mod log_writer;
 mod migrate;
 mod mutation_cli;
 mod mutation_human;
+mod mutation_human_revert;
 mod mutation_inspect;
 mod mutation_progress;
 mod mutation_test_run;

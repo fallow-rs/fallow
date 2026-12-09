@@ -52,7 +52,13 @@ pub fn export(report: &SavedReport, root: &Path) -> Result<Value, fallow_api::Pr
         .collect();
 
     let mut by_file: BTreeMap<&str, Vec<&SavedMutant>> = BTreeMap::new();
-    for mutant in &report.mutants {
+    // The export holds the scored mutants only: a `reverted-change` result
+    // would change the score that a reader of the export computes.
+    for mutant in report
+        .mutants
+        .iter()
+        .filter(|mutant| mutant.operator != fallow_output::REVERTED_CHANGE_OPERATOR)
+    {
         report_relative_path(&mutant.file)?;
         by_file
             .entry(mutant.file.as_str())

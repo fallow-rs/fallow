@@ -134,11 +134,18 @@ const fn outcome(status: MutantStatus, fails_on_original: bool) -> MutationReche
     }
 }
 
+/// A survived or uncovered mutant that a recheck can run. A
+/// `reverted-change` mutant needs the base text of a changed scope, which a
+/// recheck does not read, so the merge carries its earlier result instead.
 fn is_open(mutant: &SavedMutant) -> bool {
     matches!(
         mutant.status,
         Some(MutantStatus::Survived | MutantStatus::NoCoverage)
-    )
+    ) && !is_reverted_change(mutant)
+}
+
+fn is_reverted_change(mutant: &SavedMutant) -> bool {
+    mutant.operator == fallow_output::REVERTED_CHANGE_OPERATOR
 }
 
 fn recheck_error(code: &str, message: impl Into<String>) -> ProgrammaticError {
@@ -213,6 +220,18 @@ fn chosen_mutants<'a>(
         .iter()
         .map(|mutant| mutant.mutant_id.as_str())
         .collect();
+    if let Some(revert) = chosen.iter().find(|mutant| is_reverted_change(mutant)) {
+        return Err(recheck_error(
+            "FALLOW_MUTATION_UNKNOWN_MUTANT",
+            format!(
+                "`{}` is a reverted-change mutant, which needs the base text of a changed scope",
+                revert.mutant_id
+            ),
+        )
+        .with_help(
+            "run `fallow mutation --changed-since <ref> --operators reverted-change` again",
+        ));
+    }
     let missing: Vec<&str> = wanted.difference(&found).copied().collect();
     if !missing.is_empty() {
         return Err(recheck_error(

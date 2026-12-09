@@ -313,3 +313,85 @@ fn a_retried_mutant_serializes_each_attempt_in_run_order() {
     );
     assert_eq!(value["retried"], serde_json::json!(true));
 }
+
+fn reverted(status: MutantStatus, witness: Option<MutantWitness>) -> MutantResult {
+    let mut result = result(status, &["t"]);
+    result.location.operator = crate::mutation_revert::REVERTED_CHANGE_OPERATOR.to_owned();
+    result.witness = witness;
+    result
+}
+
+fn witness(verdict: crate::mutation_replay::MutationReplayVerdict, inputs: u32) -> MutantWitness {
+    MutantWitness {
+        verdict,
+        input_id: None,
+        inputs_checked: inputs,
+        reason: None,
+    }
+}
+
+#[test]
+fn the_summary_leaves_out_reverted_change_mutants() {
+    let summary = MutationSummary::from_results(&[
+        result(MutantStatus::Killed, &["t"]),
+        reverted(MutantStatus::Survived, None),
+        reverted(MutantStatus::Survived, None),
+    ]);
+    assert_eq!(summary.counts.total, 1);
+    assert_eq!(summary.counts.survived, 0);
+    assert_eq!(summary.score, Some(1.0));
+}
+
+#[test]
+fn a_reverted_change_outcome_reads_the_status_and_the_witness() {
+    use crate::mutation_replay::MutationReplayVerdict as Verdict;
+    use crate::mutation_revert::MutationRevertOutcome as Outcome;
+    let cases = [
+        (reverted(MutantStatus::Killed, None), Outcome::Detected),
+        (reverted(MutantStatus::Timeout, None), Outcome::Detected),
+        (
+            reverted(MutantStatus::Survived, Some(witness(Verdict::Witness, 1))),
+            Outcome::Unprotected,
+        ),
+        (
+            reverted(
+                MutantStatus::Survived,
+                Some(witness(Verdict::NoWitnessFound, 3)),
+            ),
+            Outcome::NoDifferenceFound,
+        ),
+        (
+            reverted(
+                MutantStatus::Survived,
+                Some(witness(Verdict::NoWitnessFound, 0)),
+            ),
+            Outcome::Survived,
+        ),
+        (
+            reverted(MutantStatus::Survived, Some(witness(Verdict::Unstable, 2))),
+            Outcome::Survived,
+        ),
+        (reverted(MutantStatus::Survived, None), Outcome::Survived),
+        (
+            reverted(MutantStatus::CompileError, None),
+            Outcome::CompileError,
+        ),
+        (
+            reverted(MutantStatus::NoCoverage, None),
+            Outcome::NoCoverage,
+        ),
+        (reverted(MutantStatus::Flaky, None), Outcome::Inconclusive),
+    ];
+    for (result, outcome) in &cases {
+        assert_eq!(Outcome::of(result), *outcome, "{:?}", result.status);
+    }
+    let results: Vec<MutantResult> = cases.into_iter().map(|(result, _)| result).collect();
+    let section =
+        crate::mutation_revert::MutationRevertedChanges::from_results(&results, Vec::new(), None);
+    assert_eq!(section.counts.total, 10);
+    assert_eq!(section.counts.detected, 2);
+    assert_eq!(section.counts.unprotected, 1);
+    assert_eq!(section.counts.no_difference_found, 1);
+    assert_eq!(section.counts.survived, 3);
+    assert_eq!(section.counts.inconclusive, 1);
+}

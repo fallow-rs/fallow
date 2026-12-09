@@ -489,3 +489,16 @@ fn a_static_survivor_task_names_the_test_files_of_its_export() {
         Some(12)
     );
 }
+
+#[test]
+fn a_surviving_reverted_change_mutant_is_no_task() {
+    let plus = find(SOURCE, "+", "-");
+    let mut revert = entry(&plus, "add", "survived", &["test/math.test.ts::adds"]);
+    revert["mutant_id"] = serde_json::json!("revert0000000000");
+    revert["operator"] = serde_json::json!("reverted-change");
+    let report = report(&[revert], "complete");
+    let dir = project(SOURCE);
+    let batch = tasks(&report, dir.path(), &|_, _| None).unwrap();
+    assert!(batch.tasks.is_empty(), "{:?}", batch.tasks);
+    assert_eq!(batch.summary.survived, 0);
+}

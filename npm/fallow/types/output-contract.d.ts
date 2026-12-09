@@ -2141,6 +2141,10 @@ export type MutationCompareChange = ("regressed" | "inconclusive" | "added" | "r
  */
 export type MutationRecordMode = ("shapes" | "values")
 /**
+ * What the result of one `reverted-change` mutant says about the change.
+ */
+export type MutationRevertOutcome = ("detected" | "unprotected" | "no_difference_found" | "survived" | "compile_error" | "no_coverage" | "inconclusive")
+/**
  * Version singleton for a mutation plan.
  */
 export type MutationPlanSchemaVersion = "1"
@@ -22994,6 +22998,11 @@ gate_outcomes?: (GateOutcomes | null)
  */
 recording?: (MutationRecordingOutput | null)
 /**
+ * The results of the opt-in `reverted-change` operator. Present only
+ * when the run selects that operator.
+ */
+reverted_changes?: (MutationRevertedChanges | null)
+/**
  * Output discriminator. The root envelope always has the value `mutation`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation"
@@ -24323,6 +24332,113 @@ reason: string
  * The number of calls.
  */
 count: number
+}
+/**
+ * The `reverted-change` results of a run.
+ */
+export interface MutationRevertedChanges {
+counts: MutationRevertCounts
+/**
+ * Each changed function with a mutant, by file and line.
+ */
+changes: MutationRevertedChange[]
+/**
+ * The changed functions without a mutant, by file and line.
+ */
+skipped: MutationRevertSkipOutput[]
+/**
+ * Why the run has no `reverted-change` mutant at all, for example a
+ * scope without a git base ref. Absent when the run had a base.
+ */
+note?: (string | null)
+}
+/**
+ * The number of changed functions for each outcome.
+ */
+export interface MutationRevertCounts {
+/**
+ * The changed functions with a mutant.
+ */
+total: number
+/**
+ * See [`MutationRevertOutcome::Detected`].
+ */
+detected: number
+/**
+ * See [`MutationRevertOutcome::Unprotected`].
+ */
+unprotected: number
+/**
+ * See [`MutationRevertOutcome::NoDifferenceFound`].
+ */
+no_difference_found: number
+/**
+ * See [`MutationRevertOutcome::Survived`].
+ */
+survived: number
+/**
+ * See [`MutationRevertOutcome::CompileError`].
+ */
+compile_error: number
+/**
+ * See [`MutationRevertOutcome::NoCoverage`].
+ */
+no_coverage: number
+/**
+ * See [`MutationRevertOutcome::Inconclusive`].
+ */
+inconclusive: number
+}
+/**
+ * One changed function with a `reverted-change` mutant.
+ */
+export interface MutationRevertedChange {
+/**
+ * The mutant id. The mutant is also in `mutants`.
+ */
+mutant_id: string
+/**
+ * The root-relative file.
+ */
+file: string
+/**
+ * The function name, when the syntax gives one.
+ */
+function?: (string | null)
+/**
+ * The 1-based line of the function start.
+ */
+function_line?: (number | null)
+status: MutantStatus
+outcome: MutationRevertOutcome
+/**
+ * The recorded inputs that the witness replay ran. Absent when no replay
+ * ran.
+ */
+inputs_checked?: (number | null)
+}
+/**
+ * A changed function that has no `reverted-change` mutant.
+ */
+export interface MutationRevertSkipOutput {
+/**
+ * The root-relative file.
+ */
+file: string
+/**
+ * The function name, when the syntax gives one.
+ */
+function?: (string | null)
+/**
+ * The 1-based line of the function start.
+ */
+line: number
+/**
+ * Why the function has no mutant: `signature-changed`, `kind-changed`,
+ * `body-form-changed`, `directives-changed`, `empty-body`,
+ * `hoisting-changed` or `base-does-not-fit`.
+ */
+reason: string
 }
 /**
  * The envelope of `fallow mutation --plan`. It runs no user code.

@@ -26,6 +26,7 @@ mod manifest_import;
 mod plan;
 mod probes;
 mod reach;
+mod revert_sinks;
 mod sampling;
 mod skipped_tests;
 #[cfg(test)]
@@ -39,8 +40,8 @@ use serde::Serialize;
 
 pub use fallow_mutation::{
     FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutationError, MutationOptions,
-    Operator, Outline, OutlineBody, RESERVED_PREFIX, SourceKind, function_probe, module_probe,
-    outline, probe_key,
+    Operator, Outline, OutlineBody, RESERVED_PREFIX, RevertSkipReason, SourceKind, function_probe,
+    module_probe, outline, probe_key,
 };
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
@@ -131,12 +132,18 @@ pub struct MutationPlanRequest {
     /// each other script file that a test file reaches (see
     /// [`MutationPlan::probes`]).
     pub probes: bool,
+    /// The text at the base ref of each changed source file, by
+    /// root-relative path. With [`Operator::RevertedChange`], each changed
+    /// function of these files gets a mutant that replaces its body with the
+    /// base body, also when the diff adds no line in the file. Empty gives no
+    /// such mutant.
+    pub base_sources: std::sync::Arc<BTreeMap<String, std::sync::Arc<str>>>,
 }
 
 impl MutationPlanRequest {
     /// A request with the default options for `scope`.
     #[must_use]
-    pub const fn new(scope: MutationScope) -> Self {
+    pub fn new(scope: MutationScope) -> Self {
         Self {
             scope,
             operators: None,
@@ -148,6 +155,7 @@ impl MutationPlanRequest {
             mutant_ids: None,
             record_exports: false,
             probes: false,
+            base_sources: std::sync::Arc::new(BTreeMap::new()),
         }
     }
 }
@@ -393,6 +401,19 @@ pub struct UnmatchedPath {
     pub reason: UnmatchedReason,
 }
 
+/// A changed function that has no `reverted-change` mutant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RevertSkip {
+    /// The root-relative path, with forward slashes.
+    pub file: String,
+    /// The function name, when the syntax gives one.
+    pub function: Option<String>,
+    /// The 1-based line of the function start.
+    pub line: u32,
+    /// Why the function has no mutant.
+    pub reason: RevertSkipReason,
+}
+
 /// A selected file that the plan did not instrument.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SkippedFile {
@@ -509,6 +530,10 @@ pub struct MutationPlan {
     /// The paths of a `Paths` scope that select no source file, sorted by
     /// path, each with the reason.
     pub unmatched_paths: Vec<UnmatchedPath>,
+    /// The changed functions that have no `reverted-change` mutant, sorted
+    /// by file and line. Empty unless the request selects that operator and
+    /// gives base sources.
+    pub reverts_skipped: Vec<RevertSkip>,
 }
 
 #[cfg(test)]

@@ -170,7 +170,14 @@ pub(super) fn search_witnesses(
     let mut order: Vec<usize> = (0..results.len())
         .filter(|&index| is_open(results[index].status))
         .collect();
-    order.sort_by_key(|&index| results[index].location.rank.unwrap_or(u32::MAX));
+    // A `reverted-change` survivor goes first: its witness tells an
+    // unprotected behavior change from a refactor.
+    order.sort_by_key(|&index| {
+        (
+            !fallow_output::is_reverted_change(&results[index]),
+            results[index].location.rank.unwrap_or(u32::MAX),
+        )
+    });
     let mut sources = FxHashMap::default();
     let mut link = SearchLink {
         search,
@@ -223,6 +230,15 @@ pub(super) fn search_witnesses(
         }
         if let Some(witness) = stored_witness(&output, now) {
             stored.insert(mutant_id.clone(), witness);
+        }
+        // The `reverted_changes` section reads "no witness" of a
+        // `reverted-change` mutant as "no difference on the recorded inputs",
+        // which holds only when each recorded input ran. A replay ends early
+        // at a witness, an unstable input or a timeout.
+        let partial = output.verdict == MutationReplayVerdict::NoWitnessFound
+            && (output.inputs_checked as usize) < inputs.len();
+        if partial && fallow_output::is_reverted_change(&results[index]) {
+            continue;
         }
         results[index].witness = Some(MutantWitness {
             verdict: output.verdict,

@@ -76,6 +76,24 @@ Without `--args`, the replay uses up to 3 inputs that `fallow mutation --record-
 
 Each call runs in a new worker with a fresh module, a clock that starts at a fixed time, and a fixed `Math.random` seed. Arguments and results use the replay encoding: JSON, plus objects with a `$replay` tag for values that JSON cannot hold. Decode them when you write the test: `{"$replay": "undefined"}` is `undefined`, `{"$replay": "number", "value": "NaN"}` is `NaN`, `{"$replay": "bigint", "value": "12"}` is `12n`, and `map`, `set`, `date`, `regexp` and `bytes` are a `Map`, a `Set`, a `Date`, a `RegExp` and a typed array. Only the Vitest and `node:test` runners replay.
 
+## `mutation --operators reverted-change`: Check that tests detect each change
+
+```bash
+fallow mutation --changed-since main --operators reverted-change --record-args values --format json --quiet
+```
+
+The opt-in operator `reverted-change` runs each changed function with its body at the merge base of the base ref. It needs a changed scope with a git base ref. A `--diff-file`, `--all` or path scope gives no such mutant, and `reverted_changes.note` says why.
+
+The mutants stay out of `summary`, `functions`, the `mutation-min-score` gate, `fallow mutation tasks` and `--recheck`. Read the `reverted_changes` object:
+
+| Field | Meaning |
+|---|---|
+| `counts` | The number of changed functions for each outcome. |
+| `changes` | One entry for each changed function with a mutant: `mutant_id`, `file`, `function`, `function_line`, `status`, `outcome`, `inputs_checked`. |
+| `skipped` | Changed functions without a mutant, with `reason`: `signature-changed`, `kind-changed`, `body-form-changed`, `directives-changed`, `empty-body`, `hoisting-changed` or `base-does-not-fit`. |
+
+The `outcome` is `detected`, `unprotected`, `no_difference_found`, `survived`, `compile_error`, `no_coverage` or `inconclusive`. An `unprotected` change has a recorded input that gives a different result on the base body; read the `witness` of the mutant in the run report. A `no_difference_found` change is often a refactor. A surviving mutant reports an unprotected behavior change, not a defect.
+
 ## `mutation test-run`: Dry-run facts from the test step
 
 ```bash

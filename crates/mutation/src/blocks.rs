@@ -96,6 +96,8 @@ pub fn instrument_blocks(
         mutants: Vec::new(),
         code: String::with_capacity(source.len() * 2),
         map: SpliceMap::default(),
+        reverts_skipped: Vec::new(),
+        revert_bases: std::collections::BTreeMap::new(),
     };
     let mut cursor = 0;
     for block in ordered {
@@ -117,6 +119,7 @@ pub fn instrument_blocks(
                 .map(|ranges| local_ranges(ranges, block.span)),
             record_exports: false,
             excluded: options.excluded.clone(),
+            base_source: None,
         };
         let (result, _) = instrument_text(&input, &local_options, &mut seen_ids)?;
         append_block(result, start, &starts, &mut output)?;

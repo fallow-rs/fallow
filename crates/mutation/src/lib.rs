@@ -31,6 +31,7 @@ mod reach;
 mod record;
 mod regex;
 mod replacements;
+mod revert;
 
 use serde::Serialize;
 
@@ -39,6 +40,7 @@ pub use exports::export_containing;
 pub use operator::Operator;
 pub use outline::MEMBER_CALL;
 pub use reach::{Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_key};
+pub use revert::{RevertSkip, RevertSkipReason};
 
 /// The language of a source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -96,6 +98,11 @@ pub struct MutationOptions {
     /// mutant stays as in the original, and the ids of the other mutants do
     /// not change.
     pub excluded: std::collections::BTreeSet<MutantId>,
+    /// The text of the file at the base ref. With [`Operator::RevertedChange`],
+    /// each changed function of a whole file gets a mutant that replaces its
+    /// body with the base body. `None`, a script block of a component and a
+    /// base text that does not parse give no such mutant.
+    pub base_source: Option<std::sync::Arc<str>>,
 }
 
 impl Default for MutationOptions {
@@ -105,6 +112,7 @@ impl Default for MutationOptions {
             ranges: None,
             record_exports: false,
             excluded: std::collections::BTreeSet::new(),
+            base_source: None,
         }
     }
 }
@@ -200,6 +208,10 @@ impl MutantChange {
     /// The `??` token and the fallback operand that `nullish-fallback`
     /// removes.
     const FALLBACK: &'static str = "?? <expression>";
+    /// Placeholder for the body of a changed function.
+    const FUNCTION_BODY: &'static str = "<function body>";
+    /// Placeholder for the body of the function at the base ref.
+    const BASE_BODY: &'static str = "<base body>";
 
     /// A change from `from` to `to`.
     pub const fn new(from: &'static str, to: &'static str) -> Self {
@@ -251,6 +263,14 @@ pub struct Instrumented {
     pub code: String,
     /// The map from output offsets to original offsets.
     pub map: SpliceMap,
+    /// The changed functions that have no [`Operator::RevertedChange`]
+    /// mutant, in source order. Empty unless the run selects that operator
+    /// and gives a [`MutationOptions::base_source`].
+    pub reverts_skipped: Vec<RevertSkip>,
+    /// The span of the base function of each [`Operator::RevertedChange`]
+    /// mutant, in the base text. The planner checks the base body for side
+    /// effects with it.
+    pub revert_bases: std::collections::BTreeMap<MutantId, (u32, u32)>,
 }
 
 /// An error from [`instrument`].
@@ -415,7 +435,9 @@ fn instrument_text(
     let source = input.source;
     let allocator = oxc_allocator::Allocator::default();
     let parsed = parse_input(&allocator, input)?;
-    let collected = collect::collect(&parsed.program, source);
+    let mut collected = collect::collect(&parsed.program, source);
+    let line_starts = line_starts(source);
+    let reverts = add_reverts(input, options, &parsed.program, &mut collected);
     let protected = input
         .role
         .map(|role| blocks::protected_spans(&parsed.program, role))
@@ -425,7 +447,6 @@ fn instrument_text(
     let probed = input
         .probe
         .map(|key| (reach::probes(&parsed.program, source, key), key));
-    let line_starts = line_starts(source);
 
     let mut mutants = Vec::new();
     let mut emit_sites = Vec::new();
@@ -479,16 +500,7 @@ fn instrument_text(
         emit_sites.is_empty(),
     );
     let top_level = if record {
-        let mutant_spans: Vec<(u32, u32)> = mutants.iter().map(|mutant| mutant.span).collect();
-        let site_spans: Vec<(u32, u32)> = emit_sites.iter().map(|site| site.span).collect();
-        record::record_insertions(
-            &parsed.program,
-            &record::RecordInput {
-                path: input.path,
-                mutants: &mutant_spans,
-                sites: &site_spans,
-            },
-        )
+        record_insertions(&parsed.program, input.path, &mutants, &emit_sites)
     } else {
         Vec::new()
     };
@@ -514,7 +526,135 @@ fn instrument_text(
         return Err(MutationError::TooLarge);
     }
     let outline = probed.map(|((_, outline), _)| outline);
-    Ok((Instrumented { mutants, code, map }, outline))
+    let instrumented = Instrumented {
+        revert_bases: reverts.bases_of(&mutants),
+        mutants,
+        code,
+        map,
+        reverts_skipped: reverts.skipped,
+    };
+    Ok((instrumented, outline))
+}
+
+/// The argument recording wraps of the exported functions that hold a mutant.
+fn record_insertions(
+    program: &oxc_ast::ast::Program<'_>,
+    path: &str,
+    mutants: &[Mutant],
+    sites: &[emit::EmitSite],
+) -> Vec<emit::Insertion> {
+    let mutant_spans: Vec<(u32, u32)> = mutants.iter().map(|mutant| mutant.span).collect();
+    let site_spans: Vec<(u32, u32)> = sites.iter().map(|site| site.span).collect();
+    record::record_insertions(
+        program,
+        &record::RecordInput {
+            path,
+            mutants: &mutant_spans,
+            sites: &site_spans,
+        },
+    )
+}
+
+/// The [`Operator::RevertedChange`] facts of one text.
+#[derive(Default)]
+struct RevertFacts {
+    skipped: Vec<RevertSkip>,
+    /// The base function span of each candidate, by head region.
+    base_spans: std::collections::BTreeMap<(u32, u32), (u32, u32)>,
+}
+
+impl RevertFacts {
+    /// The base function span of each `reverted-change` mutant of `mutants`.
+    fn bases_of(&self, mutants: &[Mutant]) -> std::collections::BTreeMap<MutantId, (u32, u32)> {
+        mutants
+            .iter()
+            .filter(|mutant| mutant.operator == Operator::RevertedChange)
+            .filter_map(|mutant| {
+                let base = self.base_spans.get(&mutant.span)?;
+                Some((mutant.id.clone(), *base))
+            })
+            .collect()
+    }
+}
+
+/// Adds the [`Operator::RevertedChange`] candidates of a whole file to
+/// `collected`. A candidate whose base body makes the head file fail to
+/// parse or fail the syntax checks, for example a private name that the head
+/// class no longer declares, becomes a skip.
+fn add_reverts(
+    input: &TextInput<'_>,
+    options: &MutationOptions,
+    program: &oxc_ast::ast::Program<'_>,
+    collected: &mut collect::Collected,
+) -> RevertFacts {
+    let Some(base) = options.base_source.as_deref() else {
+        return RevertFacts::default();
+    };
+    if input.role.is_some() || !options.operators.contains(&Operator::RevertedChange) {
+        return RevertFacts::default();
+    }
+    let allocator = oxc_allocator::Allocator::default();
+    let base_input = TextInput {
+        source: base,
+        path: input.path,
+        kind: input.kind,
+        role: None,
+        prelude: false,
+        probe: None,
+    };
+    // A base text that does not parse, or that declares a prelude name,
+    // gives no candidate: its body cannot run in the instrumented file.
+    let Ok(base_parsed) = parse_input(&allocator, &base_input) else {
+        return RevertFacts::default();
+    };
+    let found = revert::reverts(program, input.source, &base_parsed.program, base);
+    let mut skipped = found.skipped;
+    let mut facts = RevertFacts::default();
+    for revert in found.candidates {
+        if !fits(input, revert.region, &revert.replacement) {
+            skipped.push((revert.function, RevertSkipReason::BaseDoesNotFit));
+            continue;
+        }
+        facts.base_spans.insert(revert.region, revert.base_span);
+        let candidate = collect::Candidate {
+            operator: Operator::RevertedChange,
+            region: revert.region,
+            replacement: revert.replacement,
+            change: MutantChange::new(MutantChange::FUNCTION_BODY, MutantChange::BASE_BODY),
+        };
+        collected.add_external(revert.region, revert.statement, revert.function, candidate);
+    }
+    skipped.sort_by_key(|(function, _)| function.span);
+    let line_starts = line_starts(input.source);
+    facts.skipped = skipped
+        .into_iter()
+        .map(|(function, reason)| RevertSkip {
+            line: line_column(&line_starts, function.span.0).0,
+            function,
+            reason,
+        })
+        .collect();
+    facts
+}
+
+/// True when the head text with `region` replaced by `replacement` parses
+/// and passes the semantic syntax checks.
+fn fits(input: &TextInput<'_>, region: (u32, u32), replacement: &str) -> bool {
+    let mutated = format!(
+        "{}{}{}",
+        slice(input.source, (0, region.0)),
+        replacement,
+        slice(input.source, (region.1, input.source.len() as u32)),
+    );
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, &mutated, input.kind.source_type()).parse();
+    if parsed.fatal_error || parsed.diagnostics.has_errors() {
+        return false;
+    }
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_check_syntax_error(true)
+        .build(&parsed.program);
+    !semantic.diagnostics.has_errors()
 }
 
 /// Parses the text of `input`. A text that is too large or that does not
@@ -737,10 +877,14 @@ fn select_candidates(
             continue;
         }
         let (start, end) = candidate.region;
-        let in_range = options
-            .ranges
-            .as_ref()
-            .is_none_or(|ranges| ranges.iter().any(|&(from, to)| start < to && from < end));
+        // A `reverted-change` candidate exists only for a function whose text
+        // differs from the base text, which is its own scope. A change that
+        // only removes lines adds no line to the ranges.
+        let in_range = candidate.operator == Operator::RevertedChange
+            || options
+                .ranges
+                .as_ref()
+                .is_none_or(|ranges| ranges.iter().any(|&(from, to)| start < to && from < end));
         if !in_range {
             continue;
         }
@@ -751,7 +895,12 @@ fn select_candidates(
             replacement,
             slice(source, (end, site.span.1)),
         );
-        if mutated == original || !texts.insert(mutated) {
+        // A `reverted-change` candidate keeps its own mutant when another
+        // operator gives the same text: its result reports a change, not a
+        // weak test, so neither can stand in for the other.
+        let duplicate =
+            candidate.operator != Operator::RevertedChange && !texts.insert(mutated.clone());
+        if mutated == original || duplicate {
             continue;
         }
         kept.push(collect::Candidate {
