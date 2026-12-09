@@ -14,20 +14,23 @@ use fallow_engine::workspace_scope::WorkspaceScope;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{BaseFileReader, BaseRead};
-use crate::decision_surface::{DependencyAnchor, DependencyChangeKind, dependency_delta_key};
+use crate::decision_surface::DependencyAnchor;
 use crate::dependency_deltas::{
-    ManifestPair, WorkspaceLookup, dependency_anchors_from_manifests_with_workspaces,
-    is_manifest_path, workspace_package_deltas_from_manifests,
+    ManifestDependencyDeltas, ManifestPair, WorkspaceLookup, is_manifest_path,
+    manifest_dependency_deltas_with_workspaces, push_manifest_anchors,
+    workspace_package_deltas_from_manifests,
 };
 
-/// The changed manifests of an audit run with their base and head text.
+/// The dependency deltas of the changed manifests of an audit run, computed
+/// one time from their base and head text.
 #[derive(Debug, Clone, Default)]
 pub struct AuditManifestDeltas {
-    /// One pair per readable changed manifest, sorted by manifest path.
-    pub pairs: Vec<ManifestPair>,
-    /// The discovered workspaces of the head tree. Empty when no manifest
-    /// changed.
-    pub workspaces: WorkspaceLookup,
+    /// The dependency deltas of each readable changed manifest, keyed by the
+    /// root-relative manifest path, sorted by that path.
+    manifests: Vec<(String, ManifestDependencyDeltas)>,
+    /// `<manifest>::<name>` keys of the workspace packages whose manifest did
+    /// not exist at base.
+    workspace_packages_added: Vec<String>,
 }
 
 /// The inputs of [`AuditManifestDeltas::read`].
@@ -122,9 +125,23 @@ impl AuditManifestDeltas {
                 head,
             });
         }
+        let lookup = WorkspaceLookup::new(&workspaces, root);
+        let workspace_packages_added =
+            workspace_package_deltas_from_manifests(&pairs, Some(&lookup));
+        let manifests = pairs
+            .into_iter()
+            .map(|pair| {
+                let deltas = manifest_dependency_deltas_with_workspaces(
+                    pair.base.as_deref().unwrap_or(""),
+                    &pair.head,
+                    lookup.names_for(&pair.manifest),
+                );
+                (pair.manifest, deltas)
+            })
+            .collect();
         Self {
-            pairs,
-            workspaces: WorkspaceLookup::new(&workspaces, root),
+            manifests,
+            workspace_packages_added,
         }
     }
 
@@ -135,41 +152,37 @@ impl AuditManifestDeltas {
         &self,
         package_importers: Option<&FxHashMap<String, PackageImporters>>,
     ) -> Vec<DependencyAnchor> {
-        dependency_anchors_from_manifests_with_workspaces(
-            &self.pairs,
-            package_importers,
-            Some(&self.workspaces),
-        )
+        let mut anchors = Vec::new();
+        for (manifest, deltas) in &self.manifests {
+            push_manifest_anchors(&mut anchors, manifest, deltas, package_importers);
+        }
+        anchors
     }
 
     /// `<manifest>::<name>` keys of the workspace packages whose manifest did
     /// not exist at base.
     #[must_use]
     pub fn workspace_packages_added(&self) -> Vec<String> {
-        workspace_package_deltas_from_manifests(&self.pairs, Some(&self.workspaces))
+        self.workspace_packages_added.clone()
     }
 
     /// The advisory workspace changes of the run.
     #[must_use]
     pub fn workspace_changes(&self) -> fallow_output::WorkspaceChangesReport {
-        if self.pairs.is_empty() {
-            return fallow_output::WorkspaceChangesReport::default();
-        }
         let mut workspace_dependency_added: Vec<String> = self
-            .dependency_anchors(None)
+            .manifests
             .iter()
-            .filter(|anchor| anchor.kind == DependencyChangeKind::WorkspaceAdded)
-            .flat_map(|anchor| {
-                anchor
-                    .entries
+            .flat_map(|(manifest, deltas)| {
+                deltas
+                    .workspace_added
                     .iter()
-                    .map(|entry| dependency_delta_key(&anchor.manifest, anchor.kind, entry))
+                    .map(move |change| format!("{manifest}::{}", change.name))
             })
             .collect();
         workspace_dependency_added.sort();
         workspace_dependency_added.dedup();
         fallow_output::WorkspaceChangesReport {
-            workspace_package_added: self.workspace_packages_added(),
+            workspace_package_added: self.workspace_packages_added.clone(),
             workspace_dependency_added,
         }
     }
@@ -197,22 +210,24 @@ struct BasePath<'a> {
     old: Option<PathBuf>,
 }
 
-/// The pre-rename path of the manifest at `abs`, from the renames of the run
-/// or from the rename records of the shared diff. Only a manifest source
-/// counts.
+/// The pre-rename path of the manifest at `abs`. The opt-in shared diff is
+/// the diff of the run, so it decides for a manifest that it touches.
+/// Otherwise the renames of the run decide. Only a manifest source counts.
 fn moved_from(input: &ManifestReadInput<'_>, manifest: &str, abs: &Path) -> Option<PathBuf> {
-    input
-        .renames
-        .iter()
-        .find(|rename| rename.to == abs)
-        .map(|rename| rename.from.clone())
-        .or_else(|| {
-            input
-                .shared_diff?
-                .old_path_for_root_relative(manifest)
-                .map(|old| input.root.join(old.as_ref()))
-        })
-        .filter(|old| is_manifest_path(&old.to_string_lossy().replace('\\', "/")))
+    let shared = input
+        .shared_diff
+        .filter(|diff| diff.touches_file(&diff.key_for_root_relative(manifest)));
+    let old = match shared {
+        Some(diff) => diff
+            .old_path_for_root_relative(manifest)
+            .map(|old| input.root.join(old.as_ref())),
+        None => input
+            .renames
+            .iter()
+            .find(|rename| rename.to == abs)
+            .map(|rename| rename.from.clone()),
+    };
+    old.filter(|old| is_manifest_path(&old.to_string_lossy().replace('\\', "/")))
 }
 
 /// The base text of a changed manifest: at its head path, else at its

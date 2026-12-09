@@ -441,14 +441,6 @@ const UNTRACKED_FILES_ARGS: &[&str] = &[
     "--exclude-standard",
     "-z",
 ];
-const STAGED_RENAMES_ARGS: &[&str] = &[
-    "diff",
-    "--name-status",
-    "-z",
-    "--find-renames",
-    "HEAD",
-    "--",
-];
 
 /// Get changed files and the git toplevel used to resolve them.
 pub fn try_get_changed_files_with_toplevel(
@@ -530,11 +522,13 @@ pub struct RenamedFile {
 
 /// Detect renamed files between a git ref's merge base and the current tree.
 ///
-/// Covers the committed range (`<ref>...HEAD`) plus renames staged against
-/// `HEAD`, mirroring the tracked scope of [`try_get_changed_files_with_toplevel`].
-/// A rename committed as `a -> b` and then staged as `b -> c` is composed into
-/// one `a -> c` entry. Copies are intentionally not reported: a copy leaves
-/// the original in place, so findings on the copy are genuinely new.
+/// Compares the index with the merge base in one diff, so the committed range
+/// and the staged changes form one change, mirroring the tracked scope of
+/// [`try_get_changed_files_with_toplevel`]. A move that spans the two (a
+/// commit deletes the file, the index adds it at a new path) is a rename, and
+/// a rename committed as `a -> b` and then staged as `b -> c` is one `a -> c`
+/// entry. Copies are intentionally not reported: a copy leaves the original
+/// in place, so findings on the copy are genuinely new.
 ///
 /// # Errors
 ///
@@ -545,36 +539,37 @@ pub fn try_get_renamed_files(
 ) -> Result<Vec<RenamedFile>, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
-    let range = format!("{git_ref}...HEAD");
-    let (committed, staged) = std::thread::scope(|scope| {
-        let staged = scope.spawn(|| collect_git_rename_pairs(root, &toplevel, STAGED_RENAMES_ARGS));
-        let committed = collect_git_rename_pairs(
-            root,
-            &toplevel,
-            &[
-                "diff",
-                "--name-status",
-                "-z",
-                "--find-renames",
-                "--end-of-options",
-                &range,
-                "--",
-            ],
-        );
-        let staged = staged
-            .join()
-            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-        (committed, staged)
-    });
-    let mut renames = committed?;
-    for pair in staged? {
-        if let Some(chained) = renames.iter_mut().find(|rename| rename.to == pair.from) {
-            chained.to = pair.to;
-        } else {
-            renames.push(pair);
-        }
+    let merge_base = resolve_merge_base(root, git_ref)?;
+    collect_git_rename_pairs(
+        root,
+        &toplevel,
+        &[
+            "diff",
+            "--cached",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            "--end-of-options",
+            &merge_base,
+            "--",
+        ],
+    )
+}
+
+/// The merge base of `git_ref` and `HEAD`.
+fn resolve_merge_base(root: &Path, git_ref: &str) -> Result<String, ChangedFilesError> {
+    let output = spawn_output(&mut git_command(root, &["merge-base", git_ref, "HEAD"]))
+        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    if !output.status.success() {
+        return Err(changed_files_error_from_output(&output));
     }
-    Ok(renames)
+    let merge_base = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if merge_base.is_empty() {
+        return Err(ChangedFilesError::GitFailed(
+            "git merge-base returned empty output".to_owned(),
+        ));
+    }
+    Ok(merge_base)
 }
 
 /// Run a `--name-status -z` diff and collect its `R` (rename) pairs.
@@ -660,19 +655,7 @@ fn changed_diff(
 ) -> Result<String, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
-    let merge_base_output = spawn_output(&mut git_command(root, &["merge-base", git_ref, "HEAD"]))
-        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
-    if !merge_base_output.status.success() {
-        return Err(changed_files_error_from_output(&merge_base_output));
-    }
-    let merge_base = String::from_utf8_lossy(&merge_base_output.stdout)
-        .trim()
-        .to_owned();
-    if merge_base.is_empty() {
-        return Err(ChangedFilesError::GitFailed(
-            "git merge-base returned empty output".to_owned(),
-        ));
-    }
+    let merge_base = resolve_merge_base(root, git_ref)?;
 
     let mut args = vec!["diff"];
     args.extend(PATCH_DIFF_ARGS);
@@ -1387,6 +1370,39 @@ mod tests {
         );
         let diff = try_get_changed_diff(&root, "base").expect("changed diff");
         assert!(diff.contains("b/HEAD"), "{diff}");
+    }
+
+    /// A commit that deletes a file and an index that adds it at a new path
+    /// form one move.
+    #[test]
+    fn a_move_across_a_commit_and_the_index_is_a_rename() {
+        let repo = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(repo.path()).expect("canonical root");
+        for args in [
+            &["init", "--quiet", "-b", "main"][..],
+            &["config", "user.email", "test@example.com"][..],
+            &["config", "user.name", "Test User"][..],
+            &["config", "commit.gpgsign", "false"][..],
+        ] {
+            run_git(&root, args);
+        }
+        let content = "export const value = 1;\nexport const other = 2;\n";
+        std::fs::write(root.join("a.ts"), content).expect("initial file");
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "--quiet", "-m", "base"]);
+        run_git(&root, &["branch", "base"]);
+        run_git(&root, &["rm", "--quiet", "a.ts"]);
+        run_git(&root, &["commit", "--quiet", "-m", "delete"]);
+        std::fs::write(root.join("b.ts"), content).expect("moved file");
+        run_git(&root, &["add", "b.ts"]);
+
+        assert_eq!(
+            try_get_renamed_files(&root, "base").expect("renamed files"),
+            vec![RenamedFile {
+                from: root.join("a.ts"),
+                to: root.join("b.ts")
+            }]
+        );
     }
 
     /// A `diff.external` program of the user prints its own diff format, so
