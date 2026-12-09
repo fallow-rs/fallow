@@ -15,6 +15,7 @@ fn only(source: &str, kind: SourceKind, operator: Operator) -> Instrumented {
         operators: vec![operator],
         ranges: None,
         record_exports: false,
+        observe: false,
         ..MutationOptions::default()
     };
     run_with(source, kind, &options)
@@ -58,6 +59,7 @@ fn the_default_set_leaves_out_each_opt_in_operator() {
             operators: Operator::ALL.to_vec(),
             ranges: None,
             record_exports: false,
+            observe: false,
             ..MutationOptions::default()
         },
     );
@@ -155,6 +157,7 @@ fn block_statement_keeps_nested_mutants_and_declarations_valid() {
             ],
             ranges: None,
             record_exports: false,
+            observe: false,
             ..MutationOptions::default()
         },
     );
@@ -372,6 +375,7 @@ console.log(JSON.stringify(out));
         operators: vec![Operator::NullishFallback],
         ranges: None,
         record_exports: false,
+        observe: false,
         ..MutationOptions::default()
     };
     let count = assert_runs_like_each_mutant(fixture, &options);
@@ -461,6 +465,7 @@ fn statement_sites_keep_each_line_and_parse() {
             operators: Operator::ALL.to_vec(),
             ranges: None,
             record_exports: false,
+            observe: false,
             ..MutationOptions::default()
         },
     );
@@ -581,6 +586,7 @@ fn opt_in_mutants_run_like_the_applied_mutant() {
         operators: Operator::ALL.to_vec(),
         ranges: None,
         record_exports: false,
+        observe: false,
         ..MutationOptions::default()
     };
     for fixture in [SLOPPY_FIXTURE, STRICT_FIXTURE] {
@@ -621,6 +627,7 @@ fn statement_start_guard_keeps_the_statement_grouping() {
             operators,
             ranges: None,
             record_exports: false,
+            observe: false,
             ..MutationOptions::default()
         };
         assert_runs_like_each_mutant(STATEMENT_START_FIXTURE, &options);

@@ -36,14 +36,20 @@
 
 use std::collections::BTreeSet;
 
+use crate::observe::Observer;
 use crate::reach::Probe;
-use crate::{ACTIVE_FUNCTION, HIT_FUNCTION, SpliceMap, SpliceSegment, is_identifier_byte};
+use crate::{
+    ACTIVE_FUNCTION, HIT_FUNCTION, OBSERVE_FUNCTION, SpliceMap, SpliceSegment, is_identifier_byte,
+};
 
 /// One mutant of a site, ready to emit.
 pub struct EmitMutant {
     pub id: String,
     pub region: (u32, u32),
     pub replacement: String,
+    /// True for a mutant whose site only decides a branch or a short
+    /// circuit: its observer compares truthiness, not values.
+    pub truthy: bool,
 }
 
 /// One site, ready to emit.
@@ -52,6 +58,9 @@ pub struct EmitSite {
     /// True for a range of statements. See the module docs.
     pub statement: bool,
     pub mutants: Vec<EmitMutant>,
+    /// The observer of a pure expression site in an observe plan. See
+    /// `observe.rs`.
+    pub observer: Option<Observer>,
 }
 
 /// Text that the emitter inserts at an original offset.
@@ -266,6 +275,12 @@ impl Emitter<'_, '_> {
             self.writer.push_guarded(HIT_FUNCTION, &mutant.id);
             self.writer.push(", ");
         }
+        let observer = site.observer.filter(|_| start < end);
+        if observer.is_some() {
+            self.writer.push(&format!(
+                "(typeof {OBSERVE_FUNCTION} === \"function\" ? {OBSERVE_FUNCTION} : (v) => v)("
+            ));
+        }
         self.writer.push("(");
         if start == end {
             // An empty site is the missing test of `for (;;)`, which is true.
@@ -275,7 +290,38 @@ impl Emitter<'_, '_> {
         self.branches.push(node);
         self.range(start, end, &children, Some(start));
         self.branches.pop();
+        if let Some(observer) = observer {
+            self.writer.push(")");
+            self.observer_arguments(site, observer);
+        }
         self.writer.push(")))");
+    }
+
+    /// Writes the arguments of an observer after the original value: the
+    /// operand function or `null`, then the id and the value function of
+    /// each mutant. Each function holds raw original text with no site.
+    fn observer_arguments(&mut self, site: &EmitSite, observer: Observer) {
+        let (start, end) = site.span;
+        match observer.operands {
+            Some((left, right)) => {
+                self.writer.push(", () => [(");
+                self.writer.copy(left.0, left.1);
+                self.writer.push("), (");
+                self.writer.copy(right.0, right.1);
+                self.writer.push(")]");
+            }
+            None => self.writer.push(", null"),
+        }
+        for mutant in &site.mutants {
+            self.writer
+                .push(if mutant.truthy { ", \"?" } else { ", \"" });
+            self.writer.push(&mutant.id);
+            self.writer.push("\", () => (");
+            self.writer.copy(start, mutant.region.0);
+            self.writer.push(&mutant.replacement);
+            self.writer.copy(mutant.region.1, end);
+            self.writer.push(")");
+        }
     }
 }
 

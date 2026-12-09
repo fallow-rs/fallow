@@ -14,6 +14,7 @@ fn recorded(source: &str, ranges: Option<Vec<(u32, u32)>>) -> String {
     let options = MutationOptions {
         ranges,
         record_exports: true,
+        observe: false,
         ..MutationOptions::default()
     };
     instrument(source, "src/a.js", SourceKind::Js, &options)
@@ -63,6 +64,7 @@ fn without_recording_the_output_has_no_wrap_and_the_same_ids() {
     assert!(!plain.code.contains("__fallow_m_w"), "{}", plain.code);
     let options = MutationOptions {
         record_exports: true,
+        observe: false,
         ..MutationOptions::default()
     };
     let wrapped = instrument(SOURCE, "src/a.js", SourceKind::Js, &options).unwrap();
@@ -77,6 +79,7 @@ fn a_typescript_overload_and_a_declare_function_get_no_wrap() {
     let source = "export function pick(a: string): string;\nexport function pick(a: number): number;\nexport function pick(a: any): any {\n  return a + 1;\n}\nexport declare function outer(n: number): number;\n";
     let options = MutationOptions {
         record_exports: true,
+        observe: false,
         ..MutationOptions::default()
     };
     let code = instrument(source, "src/a.ts", SourceKind::Ts, &options)

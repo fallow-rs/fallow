@@ -208,6 +208,8 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         equivalence_hint: None,
         witness: None,
         timeout_cause: None,
+        failure_kind: None,
+        cause: None,
     };
     let scheduled = outcome.and_then(|outcome| outcome.results.get(mutant.mutant.id.as_str()));
     let capped = outcome.and_then(|outcome| outcome.capped.get(mutant.mutant.id.as_str()));
@@ -231,6 +233,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             killing_tests: result.killing_tests.clone(),
             kill_matrix_complete: result.kill_matrix_complete,
             killed_by: result.killed_by.clone(),
+            failure_kind: result.failure_kind,
             covering_tests: result.covering_tests.clone(),
             static_mutant: result.static_mutant,
             duration_ms: result.duration_ms,
@@ -726,6 +729,7 @@ mod tests {
                             cached: false,
                             resumed: false,
                             timeout_cause: None,
+                            failure_kind: None,
                         },
                     )
                 })

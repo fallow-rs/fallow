@@ -540,6 +540,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
                         cached,
                         resumed: false,
                         timeout_cause: None,
+                        failure_kind: None,
                     },
                 )
             })
@@ -796,6 +797,7 @@ fn each_run_option_has_a_result_key_decision() {
         // Not keyed: they run after the stored results.
         typecheck: _,
         record_args: _,
+        survivor_causes: _,
         // Not keyed: it selects dry-run files. The covering tests of a mutant
         // are in the key.
         reach_selection: _,

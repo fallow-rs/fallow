@@ -383,3 +383,126 @@ test("each step that moves or takes the hits starts a new probe epoch", () => {
   control.finishCall();
   control.finishTest();
 });
+
+test("o() returns the original value and records whether each mutant agrees", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.setActive(null);
+  control.startTest();
+  const [left, right] = [2, 1];
+  const operands = () => [left, right];
+  assert.equal(
+    runtime.o(true, operands, [
+      "m1",
+      () => left >= right,
+      "m2",
+      () => left < right,
+      "m3",
+      () => {
+        throw new Error("x");
+      },
+    ]),
+    true,
+  );
+  assert.equal(runtime.o(Number.NaN, null, ["m4", () => Number.NaN]), Number.NaN);
+  assert.deepEqual(control.finishTest().hits.toSorted(), [
+    "om1:e",
+    "om1:p:2|1",
+    "om1:t",
+    "om2:d",
+    "om2:t",
+    "om3:d",
+    "om3:t",
+    "om4:e",
+  ]);
+});
+
+test("o() keeps at most 3 operand pairs of a mutant in one test, and no string", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.setActive(null);
+  control.startTest();
+  for (const value of [1, 2, 3, 4, 2]) runtime.o(false, () => [value, -0], ["m5", () => false]);
+  runtime.o(false, () => ["secret", 1], ["m6", () => false]);
+  runtime.o(false, () => [null, 10n], ["m7", () => false]);
+  const hits = control
+    .finishTest()
+    .hits.filter((id) => id.includes(":p:"))
+    .toSorted();
+  assert.deepEqual(hits, ["om5:p:1|-0", "om5:p:2|-0", "om5:p:3|-0", "om7:p:null|10n"]);
+  control.startTest();
+  runtime.o(false, () => [9, 9], ["m5", () => false]);
+  assert.deepEqual(
+    control.finishTest().hits.filter((id) => id.includes(":p:")),
+    ["om5:p:9|9"],
+  );
+});
+
+test("o() observes nothing while a mutant is active", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.setActive("m1");
+  control.startTest();
+  let called = false;
+  assert.equal(
+    runtime.o(1, null, [
+      "m8",
+      () => {
+        called = true;
+        return 2;
+      },
+    ]),
+    1,
+  );
+  assert.equal(called, false);
+  assert.deepEqual(control.finishTest().hits, []);
+  control.setActive(null);
+});
+
+test("o() compares a condition mutant by truthiness and records the branch", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.setActive(null);
+  control.startTest();
+  const count = 1;
+  runtime.o(count, null, ["?m10", () => true, "m11", () => true]);
+  assert.deepEqual(control.finishTest().hits.toSorted(), ["om10:e", "om10:t", "om11:d"]);
+});
+
+test("o() tells 0 from -0, because a division shows the sign", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.setActive(null);
+  control.startTest();
+  const zero = 0;
+  runtime.o(-zero, null, ["m12", () => +zero]);
+  assert.deepEqual(control.finishTest().hits, ["om12:d"]);
+});
+
+test("o() keeps the smallest operand pairs in any order, and no long operand", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.setActive(null);
+  const pairsOf = (values) => {
+    control.startTest();
+    for (const value of values) runtime.o(false, () => [value, 9], ["m13", () => false]);
+    runtime.o(false, () => [10n ** 40n, 1n], ["m14", () => false]);
+    return control
+      .finishTest()
+      .hits.filter((id) => id.includes(":p:"))
+      .toSorted();
+  };
+  const expected = ["om13:p:1|9", "om13:p:2|9", "om13:p:3|9"];
+  assert.deepEqual(pairsOf([1, 2, 3, 4]), expected);
+  assert.deepEqual(pairsOf([4, 3, 2, 1]), expected);
+});
+
+test("o() orders pairs by operand, as the report sorts them: 1 before 10", () => {
+  const control = installFallowMutation();
+  const runtime = globalThis.__fallowMutation;
+  control.setActive(null);
+  control.startTest();
+  for (const value of [12, 11, 10, 1]) runtime.o(false, () => [value, 99], ["m15", () => false]);
+  const kept = control.finishTest().hits.filter((id) => id.includes(":p:"));
+  assert.deepEqual(kept.toSorted(), ["om15:p:10|99", "om15:p:11|99", "om15:p:1|99"].toSorted());
+});

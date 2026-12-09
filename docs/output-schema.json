@@ -34568,6 +34568,17 @@
           ],
           "description": "The results of the opt-in `reverted-change` operator. Present only\nwhen the run selects that operator."
         },
+        "survivor_causes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationSurvivorCausesOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The observe pass of `--survivor-causes`. Present only with that\nflag."
+        },
         "kind": {
           "type": "string",
           "const": "mutation",
@@ -35554,6 +35565,28 @@
             }
           ],
           "description": "What stopped the run that gave a `timeout` status: the loop check of\nthe mutant switch, or a clock. Absent for each other status, and for\na `timeout` of a report from a version before this field. A retried\ntimeout has the cause of its retry."
+        },
+        "failure_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutantFailureKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the deciding run of a `killed` mutant detected it: `assertion`\nfor a failed assertion, `error` for a thrown error that is not an\nassertion (also outside each test, for example at module load), and\n`timeout` for a test past its time limit. A kill by an error can come\nfrom a crash of the changed code and not from a check of its result.\nAbsent for each other status, for a `cached` or `resumed` result, and\nwhen the runner did not state the kind. A `carried` result keeps the\nkind of the earlier report."
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutantCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why no test detected a `survived` mutant. Present only after a\n`--survivor-causes` run, for a survivor of a pure expression site that\nthe observe pass evaluated. Advisory: it never changes the status or\nthe score."
         }
       },
       "required": [
@@ -35683,6 +35716,10 @@
         "clock_timeouts": {
           "type": "integer",
           "description": "The `timeout` mutants with the `timeout_cause` `clock`. They are part\nof `counts.timeout` and count as detected in `score`. Host load can\ncause a clock timeout, so this count shows how much of the score\ndepends on the wall clock. A report from a version before this field\nhas no such field, so it reads as 0."
+        },
+        "killed_by_error": {
+          "type": "integer",
+          "description": "The `killed` mutants whose `failure_kind` is `error`. They are part\nof `counts.killed` and of the score. A `cached` or `resumed` kill has\nno `failure_kind`, so it does not count here; a `carried` kill keeps\nthe kind of the earlier report. Absent when zero."
         }
       },
       "required": [
@@ -38233,6 +38270,17 @@
             }
           ],
           "description": "The witness of the task: a recorded input that shows a difference, with\nthe results of both sides. Present only after a `--record-args\nvalues` run."
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutantCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why no test detected the mutant, from a `--survivor-causes` run:\n`cause.wanted` says what the next test needs. Present only for a\n`survived` task whose report has a cause."
         }
       },
       "required": [
@@ -42171,6 +42219,113 @@
         }
       ],
       "description": "Where the path of a loaded baseline came from.\n\nSerialized as snake_case in `baseline_staleness.source`. The value set is\nopen: a later release can add a source."
+    },
+    "MutantCause": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "The class of the cause.",
+          "$ref": "#/definitions/MutantCauseKind"
+        },
+        "wanted": {
+          "description": "What a test needs to detect the mutant.",
+          "$ref": "#/definitions/MutantCauseWanted"
+        },
+        "operands": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "For `not-infected`: up to 3 observed operand pairs `[left, right]` of\nthe changed expression where the mutant gave the original value,\nsorted. Only numbers, booleans, `null`, `undefined` and big integers\n(with the suffix `n`) count, so a string operand gives no pair."
+        },
+        "infected_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For `not-observed`: up to 3 test ids, sorted, where the mutant gave\nanother value than the original code. Empty when only the module\nload outside each test gave another value."
+        }
+      },
+      "required": [
+        "kind",
+        "wanted"
+      ],
+      "description": "Why no test detected a `survived` mutant, from the observe pass. The\ncause is advisory: it never changes the status, the score or the exit\ncode, and it does not say that the code has a defect."
+    },
+    "MutantCauseKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "branch-never-taken",
+          "description": "The mutant replaces a boolean expression, such as a condition or a\ncomparison, with `true` or `false`, and the expression had that value\nat each evaluation: no test took the other branch."
+        },
+        {
+          "type": "string",
+          "const": "not-infected",
+          "description": "The changed expression gave the original value at each evaluation."
+        },
+        {
+          "type": "string",
+          "const": "not-observed",
+          "description": "The changed expression gave another value, or threw, in a test, and\nthe test still passed: no assertion saw the change."
+        }
+      ],
+      "description": "The class of a survivor cause."
+    },
+    "MutantCauseWanted": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "true-condition",
+          "description": "A test where the condition is `true`."
+        },
+        {
+          "type": "string",
+          "const": "false-condition",
+          "description": "A test where the condition is `false`."
+        },
+        {
+          "type": "string",
+          "const": "different-value",
+          "description": "A test with inputs where the original and the changed expression\ngive different values."
+        },
+        {
+          "type": "string",
+          "const": "assertion",
+          "description": "An assertion on a result that the changed value reaches, in one of\nthe `infected_by` tests."
+        }
+      ],
+      "description": "What a test needs to detect a survivor."
+    },
+    "MutationSurvivorCausesOutput": {
+      "type": "object",
+      "properties": {
+        "classified": {
+          "type": "integer",
+          "description": "The `survived` mutants that got a `cause`."
+        },
+        "unclassified": {
+          "type": "integer",
+          "description": "The `survived` mutants with no `cause`: the site is not pure, or the\nobserve pass did not evaluate it."
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the observe pass gave no observation, for example the end of the\ntime budget. Absent when the pass ran."
+        }
+      },
+      "required": [
+        "classified",
+        "unclassified"
+      ],
+      "description": "The observe pass of `--survivor-causes`."
     },
     "WorkspaceChangesReport": {
       "type": "object",

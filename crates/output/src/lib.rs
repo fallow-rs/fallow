@@ -79,6 +79,7 @@ mod list_envelopes;
 mod markdown_prose;
 mod mutation;
 mod mutation_cache;
+mod mutation_cause;
 mod mutation_ci;
 mod mutation_plan_runner;
 mod mutation_replay;
@@ -407,6 +408,9 @@ pub use mutation::{
     SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, serialize_mutation_inspect_json_output,
     serialize_mutation_json_output, serialize_mutation_plan_json_output,
     serialize_mutation_tasks_json_output,
+};
+pub use mutation_cause::{
+    MutantCause, MutantCauseKind, MutantCauseWanted, MutationSurvivorCausesOutput,
 };
 pub use mutation_ci::{
     MUTATION_MESSAGE_MAX_CHARS, MUTATION_NO_COVERAGE_ITEMS, MUTATION_SECTION_MAX_CHARS,

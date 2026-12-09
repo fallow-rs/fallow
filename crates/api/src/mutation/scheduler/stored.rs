@@ -111,6 +111,7 @@ fn stored_outcome(
         cached: source == StoredSource::Cache,
         resumed: source == StoredSource::Journal,
         timeout_cause: None,
+        failure_kind: None,
     }
 }
 

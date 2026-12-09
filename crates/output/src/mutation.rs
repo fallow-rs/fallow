@@ -16,6 +16,7 @@ pub use crate::mutation_cache::{
     MutationReachSelectionOutput, MutationReachSelectionSource, MutationReachViolation,
     MutationTestRunFactsOutput,
 };
+use crate::mutation_cause::{MutantCause, MutationSurvivorCausesOutput};
 pub use crate::mutation_plan_runner::MutationPlanRunner;
 use crate::mutation_replay::{MutantWitness, MutationRecordingOutput, MutationReplayOutput};
 pub use crate::mutation_tasks::{
@@ -535,6 +536,22 @@ pub struct MutantResult {
     /// timeout has the cause of its retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_cause: Option<MutantTimeoutCause>,
+    /// How the deciding run of a `killed` mutant detected it: `assertion`
+    /// for a failed assertion, `error` for a thrown error that is not an
+    /// assertion (also outside each test, for example at module load), and
+    /// `timeout` for a test past its time limit. A kill by an error can come
+    /// from a crash of the changed code and not from a check of its result.
+    /// Absent for each other status, for a `cached` or `resumed` result, and
+    /// when the runner did not state the kind. A `carried` result keeps the
+    /// kind of the earlier report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_kind: Option<MutantFailureKind>,
+    /// Why no test detected a `survived` mutant. Present only after a
+    /// `--survivor-causes` run, for a survivor of a pure expression site that
+    /// the observe pass evaluated. Advisory: it never changes the status or
+    /// the score.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<MutantCause>,
 }
 
 /// What stopped a run that timed out.
@@ -756,6 +773,12 @@ pub struct MutationSummary {
     /// has no such field, so it reads as 0.
     #[serde(default)]
     pub clock_timeouts: usize,
+    /// The `killed` mutants whose `failure_kind` is `error`. They are part
+    /// of `counts.killed` and of the score. A `cached` or `resumed` kill has
+    /// no `failure_kind`, so it does not count here; a `carried` kill keeps
+    /// the kind of the earlier report. Absent when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub killed_by_error: usize,
 }
 
 impl MutationSummary {
@@ -768,6 +791,7 @@ impl MutationSummary {
         let (mut covered, mut uncovered) = (0usize, 0usize);
         let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
         let mut clock_timeouts = 0usize;
+        let mut killed_by_error = 0usize;
         for result in results
             .iter()
             .filter(|result| !crate::mutation_revert::is_reverted_change(result))
@@ -777,6 +801,11 @@ impl MutationSummary {
                 && result.timeout_cause == Some(MutantTimeoutCause::Clock)
             {
                 clock_timeouts += 1;
+            }
+            if result.status == MutantStatus::Killed
+                && result.failure_kind == Some(MutantFailureKind::Error)
+            {
+                killed_by_error += 1;
             }
             if result.status == MutantStatus::Pending {
                 match result.pending_reason.as_deref() {
@@ -809,6 +838,7 @@ impl MutationSummary {
             sampled_out,
             mutant_time_capped,
             clock_timeouts,
+            killed_by_error,
         }
     }
 }
@@ -1274,6 +1304,10 @@ pub struct MutationReport {
     /// when the run selects that operator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverted_changes: Option<crate::mutation_revert::MutationRevertedChanges>,
+    /// The observe pass of `--survivor-causes`. Present only with that
+    /// flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survivor_causes: Option<MutationSurvivorCausesOutput>,
     /// The id of the outcome journal that this run wrote. A caller passes the
     /// report to the journal removal, which removes only this journal. It is
     /// not part of the JSON report.

@@ -72,6 +72,11 @@ pub struct MutationTask {
     /// values` run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub witness: Option<MutationTaskWitness>,
+    /// Why no test detected the mutant, from a `--survivor-causes` run:
+    /// `cause.wanted` says what the next test needs. Present only for a
+    /// `survived` task whose report has a cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<crate::mutation_cause::MutantCause>,
 }
 
 /// The number of tasks for each status.

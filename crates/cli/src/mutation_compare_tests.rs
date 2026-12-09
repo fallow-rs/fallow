@@ -65,6 +65,8 @@ fn current(id: &str, line: u32, status: MutantStatus) -> MutantResult {
         equivalence_hint: None,
         witness: None,
         timeout_cause: None,
+        failure_kind: None,
+        cause: None,
     }
 }
 

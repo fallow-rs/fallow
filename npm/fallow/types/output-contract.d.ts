@@ -2125,6 +2125,14 @@ export type MutationReplayVerdict = ("witness" | "no_witness_found" | "unstable"
  */
 export type MutantTimeoutCause = ("loop_check" | "clock")
 /**
+ * The class of a survivor cause.
+ */
+export type MutantCauseKind = ("branch-never-taken" | "not-infected" | "not-observed")
+/**
+ * What a test needs to detect a survivor.
+ */
+export type MutantCauseWanted = ("true-condition" | "false-condition" | "different-value" | "assertion")
+/**
  * Why the type check did not check a survivor.
  */
 export type MutationTypecheckSkipReason = ("no-project" | "not-type-checked" | "source-changed" | "file-missing" | "unsupported-file")
@@ -23003,6 +23011,11 @@ recording?: (MutationRecordingOutput | null)
  */
 reverted_changes?: (MutationRevertedChanges | null)
 /**
+ * The observe pass of `--survivor-causes`. Present only with that
+ * flag.
+ */
+survivor_causes?: (MutationSurvivorCausesOutput | null)
+/**
  * Output discriminator. The root envelope always has the value `mutation`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation"
@@ -23531,6 +23544,13 @@ mutant_time_capped: number
  * has no such field, so it reads as 0.
  */
 clock_timeouts?: number
+/**
+ * The `killed` mutants whose `failure_kind` is `error`. They are part
+ * of `counts.killed` and of the score. A `cached` or `resumed` kill has
+ * no `failure_kind`, so it does not count here; a `carried` kill keeps
+ * the kind of the earlier report. Absent when zero.
+ */
+killed_by_error?: number
 }
 /**
  * One mutant of a run.
@@ -23732,6 +23752,24 @@ witness?: (MutantWitness | null)
  * timeout has the cause of its retry.
  */
 timeout_cause?: (MutantTimeoutCause | null)
+/**
+ * How the deciding run of a `killed` mutant detected it: `assertion`
+ * for a failed assertion, `error` for a thrown error that is not an
+ * assertion (also outside each test, for example at module load), and
+ * `timeout` for a test past its time limit. A kill by an error can come
+ * from a crash of the changed code and not from a check of its result.
+ * Absent for each other status, for a `cached` or `resumed` result, and
+ * when the runner did not state the kind. A `carried` result keeps the
+ * kind of the earlier report.
+ */
+failure_kind?: (MutantFailureKind | null)
+/**
+ * Why no test detected a `survived` mutant. Present only after a
+ * `--survivor-causes` run, for a survivor of a pure expression site that
+ * the observe pass evaluated. Advisory: it never changes the status or
+ * the score.
+ */
+cause?: (MutantCause | null)
 }
 /**
  * The edit of a mutant, without project text.
@@ -23846,6 +23884,28 @@ inputs_checked: number
  * inputs, recorded, 3 calls of each side)`. Absent for a witness.
  */
 reason?: (string | null)
+}
+/**
+ * Why no test detected a `survived` mutant, from the observe pass. The
+ * cause is advisory: it never changes the status, the score or the exit
+ * code, and it does not say that the code has a defect.
+ */
+export interface MutantCause {
+kind: MutantCauseKind
+wanted: MutantCauseWanted
+/**
+ * For `not-infected`: up to 3 observed operand pairs `[left, right]` of
+ * the changed expression where the mutant gave the original value,
+ * sorted. Only numbers, booleans, `null`, `undefined` and big integers
+ * (with the suffix `n`) count, so a string operand gives no pair.
+ */
+operands?: [string, string][]
+/**
+ * For `not-observed`: up to 3 test ids, sorted, where the mutant gave
+ * another value than the original code. Empty when only the module
+ * load outside each test gave another value.
+ */
+infected_by?: string[]
 }
 /**
  * The results of the mutants of one function.
@@ -24441,6 +24501,25 @@ line: number
 reason: string
 }
 /**
+ * The observe pass of `--survivor-causes`.
+ */
+export interface MutationSurvivorCausesOutput {
+/**
+ * The `survived` mutants that got a `cause`.
+ */
+classified: number
+/**
+ * The `survived` mutants with no `cause`: the site is not pure, or the
+ * observe pass did not evaluate it.
+ */
+unclassified: number
+/**
+ * Why the observe pass gave no observation, for example the end of the
+ * time budget. Absent when the pass ran.
+ */
+error?: (string | null)
+}
+/**
  * The envelope of `fallow mutation --plan`. It runs no user code.
  */
 export interface MutationPlanOutput {
@@ -25027,6 +25106,12 @@ test_reach?: (MutantTestReach | null)
  * values` run.
  */
 witness?: (MutationTaskWitness | null)
+/**
+ * Why no test detected the mutant, from a `--survivor-causes` run:
+ * `cause.wanted` says what the next test needs. Present only for a
+ * `survived` task whose report has a cause.
+ */
+cause?: (MutantCause | null)
 }
 /**
  * The witness of a task: the reference of the report, and the values from
