@@ -769,3 +769,48 @@ fn proof_forging_treats_a_const_without_initializer_as_ambient() {
         ]
     );
 }
+
+#[test]
+fn proof_forging_protects_only_the_package_names_that_an_allowed_star_forwards() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "package.json",
+                r#"{"name":"gdp-policy-fixture","type":"module","dependencies":{"@gdp-ts/core":"*","ext-types":"*"}}"#,
+            ),
+            (
+                "node_modules/ext-types/package.json",
+                r#"{"name":"ext-types","version":"1.0.0","types":"index.d.ts"}"#,
+            ),
+            (
+                "node_modules/ext-types/index.d.ts",
+                "export default interface Options { color: string }\n\
+                 export interface Entry { path: string }\n\
+                 export interface Visible { v: number }\n",
+            ),
+            (
+                "src/proofs/index.ts",
+                "export type * from 'ext-types';\nexport interface Entry { id: string }\n",
+            ),
+            (
+                "src/index.ts",
+                "import type Options from 'ext-types';\n\
+                 import type { Entry as ExternalEntry, Visible } from 'ext-types';\n\
+                 import type { Entry as BarrelEntry } from './proofs';\n\
+                 export const opt = {} as Options;\n\
+                 export const external = {} as ExternalEntry;\n\
+                 export const barrel = {} as BarrelEntry;\n\
+                 export const visible = {} as Visible;\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [
+            pair("src/index.ts", "forged proof BarrelEntry (as)"),
+            pair("src/index.ts", "forged proof Visible (as)"),
+        ]
+    );
+}

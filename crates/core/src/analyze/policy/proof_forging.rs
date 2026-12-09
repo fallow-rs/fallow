@@ -49,16 +49,20 @@ struct RuleProofTypes {
     /// The packages of the listed library proof types, and the packages
     /// whose exports an allowed module forwards.
     packages: FxHashSet<String>,
-    /// The package specifiers whose exports an allowed module forwards with
-    /// a star or a namespace re-export. Each type of such a package is a
-    /// proof type.
-    forwarded_packages: FxHashSet<String>,
+    /// The package specifiers that an allowed module forwards whole with a
+    /// namespace re-export (`export * as N from 'pkg'`). Each type of such a
+    /// package is a proof type.
+    namespace_packages: FxHashSet<String>,
+    /// The modules with a star re-export of a package (`export * from 'pkg'`)
+    /// whose names an allowed module exports: the allowed module itself, or
+    /// the target of a namespace re-export of it.
+    package_star_hosts: Vec<FileId>,
 }
 
 impl RuleProofTypes {
     /// Whether `origin` is a proof type, or a member of one: a type in an
     /// exported proof namespace has the namespace as a path prefix.
-    fn contains(&self, origin: &Origin) -> bool {
+    fn contains(&self, origin: &Origin, origins: &mut ProofOrigins<'_>) -> bool {
         if self.origins.contains(origin) {
             return true;
         }
@@ -68,14 +72,41 @@ impl RuleProofTypes {
                     .contains(&Origin::Local(*file_id, path[..end].to_vec()))
             }),
             Origin::External(package, path) => {
-                self.forwarded_packages.contains(package)
+                self.namespace_packages.contains(package)
                     || (1..path.len()).any(|end| {
                         self.origins
                             .contains(&Origin::External(package.clone(), path[..end].to_vec()))
                     })
+                    || self.star_forwards(package, path, origins)
             }
             Origin::Missing | Origin::Unknown => false,
         }
+    }
+
+    /// Whether a star re-export of an allowed module forwards the first name
+    /// of `path` from `package`. The resolution of the name in the module
+    /// must reach the package: a name that the module declares or exports
+    /// itself shadows the star, a star never forwards `default`, and two
+    /// stars that can forward the name make it ambiguous. Fallow does not
+    /// read the export names of a package, so two package stars in one
+    /// module make each name ambiguous.
+    fn star_forwards(
+        &self,
+        package: &str,
+        path: &[String],
+        origins: &mut ProofOrigins<'_>,
+    ) -> bool {
+        let Some(name) = path.first() else {
+            return false;
+        };
+        let symbol = std::slice::from_ref(name);
+        self.package_star_hosts.iter().any(|host| {
+            matches!(
+                origins.module_export_origin(*host, symbol),
+                Origin::External(forwarded, forwarded_path)
+                    if forwarded == package && forwarded_path.as_slice() == symbol
+            )
+        })
     }
 }
 
@@ -101,7 +132,8 @@ pub(super) fn collect_proof_types(
             origins: FxHashSet::default(),
             modules: FxHashSet::default(),
             packages: FxHashSet::default(),
-            forwarded_packages: FxHashSet::default(),
+            namespace_packages: FxHashSet::default(),
+            package_star_hosts: Vec::new(),
         };
         let mut allowed: Vec<FileId> = files_by_path
             .iter()
@@ -122,9 +154,17 @@ pub(super) fn collect_proof_types(
                     origins.module_export_origin(base, &[name]),
                 );
             }
-            types.packages.extend(exports.packages.iter().cloned());
-            types.forwarded_packages.extend(exports.packages);
+            types
+                .packages
+                .extend(exports.namespace_packages.iter().cloned());
+            types.packages.extend(exports.star_packages);
+            types.namespace_packages.extend(exports.namespace_packages);
+            types.package_star_hosts.extend(exports.package_star_hosts);
         }
+        types
+            .package_star_hosts
+            .sort_unstable_by_key(|file_id| file_id.0);
+        types.package_star_hosts.dedup();
         for symbol in rule.rule.library_proof_types() {
             add_library_type(&mut types, &symbol, origins, files_by_path);
         }
@@ -169,8 +209,12 @@ fn type_aliases(modules: &[ModuleInfo]) -> FxHashMap<(FileId, Box<str>), Vec<Pro
 struct ProofExports {
     /// Each export name and the module that the name resolves from.
     names: Vec<(FileId, String)>,
-    /// The package specifiers that a star or a namespace re-export forwards.
-    packages: Vec<String>,
+    /// The package specifiers that a namespace re-export forwards whole.
+    namespace_packages: Vec<String>,
+    /// The package specifiers that a star re-export forwards.
+    star_packages: Vec<String>,
+    /// The modules whose names include the names of a package star.
+    package_star_hosts: Vec<FileId>,
 }
 
 /// The names that a module exports, also through named re-exports, through
@@ -178,12 +222,16 @@ struct ProofExports {
 /// reach, and through the modules of its namespace re-exports
 /// (`export * as N`). A star re-export never forwards `default`. The names
 /// of a namespace re-export resolve from its target module, so `N.Part`
-/// has the origin of `Part` in that module. A star or a namespace re-export
-/// of a package forwards each export of the package.
+/// has the origin of `Part` in that module. A namespace re-export of a
+/// package forwards each export of the package. A star re-export of a
+/// package forwards the names that the analysis checks one by one, because
+/// fallow does not read the export names of a package.
 fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
     let mut exports = ProofExports {
         names: Vec::new(),
-        packages: Vec::new(),
+        namespace_packages: Vec::new(),
+        star_packages: Vec::new(),
+        package_star_hosts: Vec::new(),
     };
     let mut visited: FxHashSet<(FileId, FileId)> = FxHashSet::default();
     // Each item is a module, the module that its names resolve from, and
@@ -224,7 +272,13 @@ fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
                     (target, target, true)
                 });
             } else if super::gdp::names_npm_package(&re_export.info.source, &re_export.target) {
-                exports.packages.push(re_export.info.source.clone());
+                let source = re_export.info.source.clone();
+                if is_star {
+                    exports.star_packages.push(source);
+                    exports.package_star_hosts.push(base);
+                } else {
+                    exports.namespace_packages.push(source);
+                }
             }
         }
     }
@@ -326,7 +380,7 @@ pub(super) fn collect_forging_violations(
         };
         for (site, origin) in facts.type_sites.iter().zip(&site_origins) {
             let forged = match origin {
-                Some(found) => found.iter().any(|origin| types.contains(origin)),
+                Some(found) => found.iter().any(|origin| types.contains(origin, origins)),
                 None => augments_proof_module(input, origins, types, files_by_path, relative, site),
             };
             if !forged {
