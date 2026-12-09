@@ -1561,19 +1561,30 @@ mutant. Their results decide no mutant status.
   is the first error of the test, in the shape that the next item describes.
 - `--repeat-dry-run` (off by default) dry-runs the test files a second
   time, in new companions, before the mutant runs (issue #5994). The first
-  dry run is then always fresh: the run reads and stores no dry run, because
-  a test can read an input that changed since. The comparison reads the same
+  dry run is then always fresh: the run reuses no stored dry run and adds no
+  dry-run entry, because a test can read an input that changed since. The comparison reads the same
   facts that decide the jobs, so an excluded file, a file-level hit and a
   hit that the runner pools for a file count as in a normal run.
   - A test that passed in the first dry run and does not pass in the
-    second, or that gets a duplicate id there, is nondeterministic. It
-    becomes a baseline failure and decides no mutant status.
-  - A test that passes in both dry runs but does not reach each mutant of
-    the first dry run again covers only the mutants that it reached in
-    both. Its entry names the other mutants in `mutant_ids`.
-  - A mutant that only the second dry run reaches changes nothing.
+    second, that gets a new duplicate id there, or that reaches other
+    mutants there, is nondeterministic. It becomes a baseline failure, so
+    no run path selects it: not the covering tests, not the whole-file
+    retry of a survivor, and not the tests of a static mutant.
+  - A runner that pools the hits of a file (Vitest with concurrent tests)
+    gives each test of the file the same hits. A change of one such test
+    then drops each test of the file. The mutants of these tests become
+    `no_coverage`, never a kill that does not repeat.
+  - A mutant that only one dry run reaches while a module loads is not
+    static.
+  - The kill matrix leaves out each such test, as each other baseline
+    failure: a test whose result can change gives no kill evidence.
   - A test of a file that a dry run marks as incomplete keeps its hits.
   - A global error in the second dry run stops the run, as in the first.
+    So does a `--kill-matrix-for` target that names a test id that only
+    the second dry run duplicates.
+  - The flag cannot run with `--reach-selection check` (or
+    `mutation.reachSelection: check`), because the check compares the
+    coverage that the flag changes. The run exits with code 2.
   - Each such message starts with `nondeterministic:`. A mutant that no
     covering test is left for is `no_coverage`. When the second dry run
     changes a fact, the run stores no reach record.

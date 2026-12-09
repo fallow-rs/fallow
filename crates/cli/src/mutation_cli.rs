@@ -1145,6 +1145,12 @@ fn reach_selection(
             "mutation.reachSelection",
         ));
     }
+    if input.args.repeat_dry_run && selected.0 == ReachSelectionMode::Check {
+        return Err(input_error(
+            "--repeat-dry-run removes nondeterministic tests from the coverage that --reach-selection check compares, so the two cannot run together",
+            "mutation.reachSelection",
+        ));
+    }
     Ok(selected)
 }
 

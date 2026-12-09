@@ -1,38 +1,61 @@
 //! The opt-in second dry run of `--repeat-dry-run` (issue #5994).
 //!
-//! A test that gives another result in a second dry run with no active
-//! mutant is nondeterministic: its result in a mutant run can change from run
-//! to run, so a status that it decides does not repeat. Such a test becomes
-//! a baseline failure. A test that passes in both dry runs but reaches other
-//! mutants keeps only the mutants that it reached in both. The comparison
-//! reads the facts of both dry runs, the same facts that decide the jobs, so
-//! excluded files, file-level hits and pooled hits count as in a normal run.
+//! A test that gives another result or reaches other mutants in a second dry
+//! run with no active mutant is nondeterministic: its result in a mutant run
+//! can change from run to run, so a status that it decides does not repeat.
+//! Such a test becomes a baseline failure, so no run path selects it: not the
+//! covering tests, not the whole-file retry of a survivor, and not the tests
+//! of a static mutant. The comparison reads the facts of both dry runs, the
+//! same facts that decide the jobs, so excluded files, file-level hits and
+//! hits that a runner pools for a file count as in a normal run.
 
 use super::dry_phase::{DryPhase, drop_tests, dry_phase, shutdown_all};
 use super::*;
 
 /// The reason of a test that passed in the dry run and did not pass, or got
-/// a duplicate id, in the second dry run.
+/// a new duplicate id, in the second dry run.
 pub(super) const NONDETERMINISTIC_RESULT: &str = "nondeterministic: the test passed in the dry run, but not in a second dry run with no active mutant";
 
 /// The reason of a test that reached other mutants in the second dry run.
-/// `mutant_ids` names the mutants that it no longer covers.
-pub(super) const NONDETERMINISTIC_HITS: &str = "nondeterministic: the test reached other mutants in a second dry run with no active mutant; it covers only the mutants that it reached in both dry runs";
+pub(super) const NONDETERMINISTIC_HITS: &str =
+    "nondeterministic: the test reached other mutants in a second dry run with no active mutant";
 
 /// What the second dry run changed in the facts of the first.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Changes {
-    /// The tests that did not repeat their result.
-    pub(super) results: Vec<String>,
-    /// The tests that repeated their result but not each mutant that they
-    /// reached, with the mutants that only the first dry run gave them.
-    pub(super) hits: BTreeMap<String, BTreeSet<String>>,
+    /// The tests that did not repeat their result or their hits, with the
+    /// reason.
+    pub(super) tests: Vec<(String, &'static str)>,
+    /// The static mutants of the first dry run that the second dry run did
+    /// not reach while a module loaded.
+    pub(super) statics: Vec<String>,
 }
 
 impl Changes {
     fn is_empty(&self) -> bool {
-        self.results.is_empty() && self.hits.is_empty()
+        self.tests.is_empty() && self.statics.is_empty()
     }
+}
+
+/// The mutants that `facts` gives to `test`.
+fn reached<'a>(facts: &'a DryRunFacts, test: &str) -> BTreeSet<&'a str> {
+    facts
+        .covering
+        .iter()
+        .filter(|(_, tests)| tests.contains(test))
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
+/// The test ids that `second` duplicates and `first` does not. An id that
+/// the first dry run already duplicates keeps the rules of a normal run.
+fn new_duplicates<'a>(first: &DryRunResult, second: &'a DryRunResult) -> FxHashSet<&'a str> {
+    second
+        .duplicate_test_ids
+        .iter()
+        .filter(|test| !first.duplicate_test_ids.contains(test))
+        .map(String::as_str)
+        .collect()
 }
 
 /// The changes from `first` to `second`. A test of a file that either raw
@@ -49,62 +72,45 @@ pub(super) fn compare(
         .chain(&second_raw.incomplete_files)
         .map(String::as_str)
         .collect();
-    let duplicated: FxHashSet<&str> = second_raw
-        .duplicate_test_ids
+    let duplicated = new_duplicates(first_raw, second_raw);
+    let tests = first
+        .passing
         .iter()
-        .map(String::as_str)
-        .collect();
-    let mut changes = Changes::default();
-    for (test, (file, _)) in &first.passing {
-        if !second.passing.contains_key(test) || duplicated.contains(test.as_str()) {
-            changes.results.push(test.clone());
-        } else if !incomplete.contains(file.as_str()) {
-            let lost: BTreeSet<String> = first
-                .covering
-                .iter()
-                .filter(|(id, tests)| {
-                    tests.contains(test)
-                        && !second
-                            .covering
-                            .get(*id)
-                            .is_some_and(|tests| tests.contains(test))
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !lost.is_empty() {
-                changes.hits.insert(test.clone(), lost);
+        .filter_map(|(test, (file, _))| {
+            if !second.passing.contains_key(test) || duplicated.contains(test.as_str()) {
+                Some((test.clone(), NONDETERMINISTIC_RESULT))
+            } else if !incomplete.contains(file.as_str())
+                && reached(first, test) != reached(second, test)
+            {
+                Some((test.clone(), NONDETERMINISTIC_HITS))
+            } else {
+                None
             }
-        }
-    }
-    changes
+        })
+        .collect();
+    let mut statics: Vec<String> = first
+        .static_ids
+        .iter()
+        .filter(|id| !second.static_ids.contains(*id))
+        .cloned()
+        .collect();
+    statics.sort_unstable();
+    Changes { tests, statics }
 }
 
-/// Applies `changes` to `facts`: each test of `results` becomes a baseline
-/// failure, and each test of `hits` leaves the covering tests of its lost
-/// mutants, with a baseline entry that names them.
+/// Applies `changes` to `facts`: each changed test becomes a baseline
+/// failure, and each changed static mutant is no longer static.
 pub(super) fn apply(facts: &mut DryRunFacts, changes: Changes) {
+    for id in &changes.statics {
+        facts.static_ids.remove(id);
+    }
     drop_tests(
         facts,
         changes
-            .results
+            .tests
             .into_iter()
-            .map(|test| (test, NONDETERMINISTIC_RESULT.to_owned())),
+            .map(|(test, reason)| (test, reason.to_owned())),
     );
-    for (test, lost) in changes.hits {
-        for id in &lost {
-            if let Some(tests) = facts.covering.get_mut(id) {
-                tests.remove(&test);
-            }
-        }
-        facts.baseline.push(BaselineFailure {
-            file: facts.passing.get(&test).map(|(file, _)| file.clone()),
-            test_id: Some(test),
-            message: Some(NONDETERMINISTIC_HITS.to_owned()),
-            mutant_ids: lost.into_iter().collect(),
-        });
-    }
-    facts.covering.retain(|_, tests| !tests.is_empty());
-    facts.baseline.sort();
 }
 
 /// Dry-runs `dry_files` a second time in new companions and applies the
@@ -131,6 +137,18 @@ pub(super) fn repeat_dry_run(
     let DryPhase { result, links, .. } = dry_phase(spawner, primary, dry_files, config, false)?;
     shutdown_all(links);
     let second = read_dry_run(plan, caps, &result)?;
+    // A `--kill-matrix-for` target that names a duplicate id stops the run
+    // when the first dry run shows it, so it does in the second too.
+    let duplicated = new_duplicates(first, &result);
+    let named: Vec<String> = outcome
+        .targets
+        .iter()
+        .filter(|target| duplicated.contains(target.target.as_str()))
+        .map(|target| target.target.clone())
+        .collect();
+    if !named.is_empty() {
+        return Err(ScheduleError::DuplicateTargetTestIds(named));
+    }
     let changes = compare(facts, &second, (first, &result));
     if changes.is_empty() {
         return Ok(());

@@ -64,32 +64,55 @@ fn a_test_that_fails_in_the_second_dry_run_decides_no_mutant() {
 }
 
 #[test]
-fn a_test_keeps_only_the_mutants_that_it_reached_in_both_dry_runs() {
+fn a_test_that_loses_a_mutant_in_the_second_dry_run_decides_no_mutant() {
     let outcome = repeat_run(|| {
         let mut dry = standard_dry();
         dry.hits.insert(tid("t1"), vec!["m2".to_owned()]);
         dry
     });
-    let t1 = baseline_of(&outcome, &tid("t1")).expect("a t1 entry");
-    assert_eq!(t1.message.as_deref(), Some(NONDETERMINISTIC_HITS));
-    assert_eq!(t1.mutant_ids, vec!["m1".to_owned()]);
+    assert_eq!(
+        baseline_message(&outcome, &tid("t1")).as_deref(),
+        Some(NONDETERMINISTIC_HITS)
+    );
     assert_eq!(status(&outcome, "m1"), MutantStatus::NoCoverage);
     assert_eq!(
         outcome.results["m2"].killed_by.as_deref(),
-        Some(tid("t1").as_str()),
-        "t1 still covers m2, which it reached in both dry runs"
+        Some(tid("t2").as_str()),
+        "a whole-file run must not give the dropped t1 back to m2"
     );
 }
 
 #[test]
-fn a_mutant_that_only_the_second_dry_run_reaches_changes_nothing() {
+fn a_test_that_gains_a_mutant_in_the_second_dry_run_decides_no_mutant() {
     let outcome = repeat_run(|| {
         let mut dry = standard_dry();
         dry.hits
             .insert(tid("t2"), vec!["m1".to_owned(), "m2".to_owned()]);
         dry
     });
-    assert!(outcome.baseline_failures.is_empty());
+    assert_eq!(
+        baseline_message(&outcome, &tid("t2")).as_deref(),
+        Some(NONDETERMINISTIC_HITS)
+    );
+    assert_eq!(baseline_of(&outcome, &tid("t1")), None);
+}
+
+#[test]
+fn a_static_mutant_of_one_dry_run_only_is_not_static() {
+    let spawner = FakeSpawner::new(script(
+        |index| DryRunResult {
+            static_hits: if index == 1 {
+                Vec::new()
+            } else {
+                vec!["m3".to_owned()]
+            },
+            ..standard_dry()
+        },
+        |_, run| Ok(killed_by_first_test(run)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m3"]), &repeat_config()).expect("run");
+    assert_eq!(status(&outcome, "m3"), MutantStatus::NoCoverage);
+    assert!(!outcome.results["m3"].static_mutant);
 }
 
 #[test]
@@ -150,6 +173,44 @@ fn a_duplicate_id_in_the_second_dry_run_changes_the_result_of_a_test() {
     assert_eq!(
         baseline_message(&outcome, &tid("t2")).as_deref(),
         Some(NONDETERMINISTIC_RESULT)
+    );
+}
+
+#[test]
+fn a_duplicate_id_of_both_dry_runs_is_no_change() {
+    let both = || DryRunResult {
+        duplicate_test_ids: vec![tid("t2")],
+        ..standard_dry()
+    };
+    let spawner = FakeSpawner::new(script(
+        move |_| both(),
+        |_, run| Ok(killed_by_first_test(run)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &repeat_config()).expect("run");
+    assert_eq!(baseline_of(&outcome, &tid("t2")), None);
+}
+
+#[test]
+fn a_target_that_only_the_second_dry_run_duplicates_stops_the_run() {
+    let spawner = FakeSpawner::new(script(
+        |index| DryRunResult {
+            duplicate_test_ids: if index == 1 {
+                vec![tid("t2")]
+            } else {
+                Vec::new()
+            },
+            ..standard_dry()
+        },
+        |_, run| Ok(killed_by_first_test(run)),
+    ));
+    let config = ScheduleConfig {
+        targets: vec![tid("t2")],
+        ..repeat_config()
+    };
+    let error = run_schedule(&spawner, &plan(&["m2"]), &config).expect_err("a stop");
+    assert!(
+        matches!(&error, ScheduleError::DuplicateTargetTestIds(ids) if ids == &[tid("t2")]),
+        "{error:?}"
     );
 }
 
