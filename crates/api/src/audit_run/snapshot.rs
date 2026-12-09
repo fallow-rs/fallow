@@ -72,6 +72,22 @@ pub struct AuditKeySnapshot {
     /// key that an inherited base dropped was removed upstream, not by the
     /// change.
     pub public_api_in_every_base: Option<FxHashSet<String>>,
+    /// Signature fingerprint of each public export, keyed
+    /// `<declaration path>::<exported name>`. The key of a type ends in
+    /// `:type`. `None` when this side, or an inherited base, has no complete
+    /// type-aware signature set. These are the fingerprints of the primary
+    /// base.
+    pub public_api_signatures: Option<FxHashMap<String, String>>,
+    /// Whether this side has no signature set because the companion failed
+    /// the batch with the signature query. A later run can get the set, so
+    /// the base snapshot cache must not keep this side. The cache does not
+    /// store the flag.
+    pub public_api_signatures_fell_back: bool,
+    /// Signature fingerprints of the inherited bases (see
+    /// [`AuditKeySnapshot::public_api_signature_bases`]). The cache does not
+    /// store them, because the audit absorbs the inherited bases after the
+    /// cache load.
+    pub inherited_public_api_signatures: Vec<FxHashMap<String, String>>,
     /// Branching totals per root-relative path. Threshold-blind and
     /// suppression-blind, so a threshold override or an ignore comment cannot
     /// move the head-versus-base comparison.
@@ -104,6 +120,20 @@ impl AuditKeySnapshot {
             .unwrap_or(&self.public_api)
     }
 
+    /// The signature set of the primary base and of each inherited base, or
+    /// `None` when a base has no complete set. A head signature changed only
+    /// when it differs from the fingerprint of every base that has the key,
+    /// because the change can have merged the signature of an inherited base.
+    #[must_use]
+    pub fn public_api_signature_bases(&self) -> Option<Vec<&FxHashMap<String, String>>> {
+        let primary = self.public_api_signatures.as_ref()?;
+        Some(
+            std::iter::once(primary)
+                .chain(&self.inherited_public_api_signatures)
+                .collect(),
+        )
+    }
+
     /// Take the attribution keys of one set of analyses.
     #[must_use]
     pub fn from_view(view: &AuditAnalysesView<'_>) -> Self {
@@ -126,6 +156,8 @@ impl AuditKeySnapshot {
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();
             snapshot.public_api_consumers =
                 dead_code.public_api_consumers.cloned().unwrap_or_default();
+            snapshot.public_api_signatures = dead_code.public_api_signatures.cloned();
+            snapshot.public_api_signatures_fell_back = dead_code.public_api_signatures_fell_back;
             snapshot.own_config_unused_code = dead_code.own_config_unused_code.cloned();
         }
         if let Some(health) = view.health.as_ref() {
@@ -203,9 +235,11 @@ impl AuditKeySnapshot {
     /// introduced. Complexity findings keep one baseline per side, because
     /// their match rule pairs each base finding with at most one head finding.
     /// The clone locations, the branching totals, the split facts and the
-    /// type-aware identity stay those of the primary base. When the type-aware identity or the
-    /// query gaps differ, the refined dead-code keys stay out. `inherited`
-    /// must already use head paths.
+    /// type-aware identity stay those of the primary base. The public
+    /// signatures of each base stay apart, and a base without them leaves no
+    /// signature set. When the type-aware identity or the query gaps differ,
+    /// the refined dead-code keys stay out. `inherited` must already use head
+    /// paths.
     pub fn absorb_inherited(&mut self, inherited: Self) {
         let inherited_syntactic = inherited
             .syntactic_dead_code
@@ -242,6 +276,17 @@ impl AuditKeySnapshot {
         in_every_base.retain(|key| inherited.public_api.contains(key));
         self.public_api_in_every_base = Some(in_every_base);
         self.public_api.extend(inherited.public_api);
+        match inherited.public_api_signatures {
+            Some(signatures) if self.public_api_signatures.is_some() => {
+                self.inherited_public_api_signatures.push(signatures);
+                self.inherited_public_api_signatures
+                    .extend(inherited.inherited_public_api_signatures);
+            }
+            _ => {
+                self.public_api_signatures = None;
+                self.inherited_public_api_signatures.clear();
+            }
+        }
         self.inherited_health.push(inherited.health);
         self.inherited_health.extend(inherited.inherited_health);
     }
@@ -313,6 +358,12 @@ impl AuditKeySnapshot {
             .drain()
             .map(|(key, consumers)| (remap_public_export_key(&key, &rename_map), consumers))
             .collect();
+        if let Some(signatures) = self.public_api_signatures.as_mut() {
+            *signatures = signatures
+                .drain()
+                .map(|(key, fingerprint)| (remap_public_export_key(&key, &rename_map), fingerprint))
+                .collect();
+        }
         // The branching payload is keyed by a bare path, not by an opaque key
         // string, so it needs its own remap.
         self.branching = self

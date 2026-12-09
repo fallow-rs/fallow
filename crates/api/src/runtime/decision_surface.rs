@@ -453,6 +453,7 @@ fn build_decision_deltas(
             &base_public_api,
             &base_public_api_consumers,
         ),
+        public_api_changed: Vec::new(),
         dependency_added: Vec::new(),
         dependency_major_bumped: Vec::new(),
         workspace_dependency_added: Vec::new(),

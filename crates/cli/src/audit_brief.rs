@@ -43,33 +43,6 @@ const RISK_MEDIUM_LINES: i64 = 100;
 /// The honest-scope note stamped on every coordination-gap entry (ADR-001).
 const COORDINATION_GAP_NOTE: &str = "syntactic attention pointer, not a correctness proof";
 
-/// Build the deltas from head sets vs the base snapshot, sorted for
-/// determinism. An addition compares against every base, a removal against
-/// the keys that every base exposes.
-#[must_use]
-pub fn build_review_deltas(
-    head_boundary: &FxHashSet<String>,
-    head_cycles: &FxHashSet<String>,
-    head_public_api: &FxHashSet<String>,
-    base: &fallow_api::audit_run::AuditKeySnapshot,
-) -> ReviewDeltas {
-    use crate::audit::review_deltas::introduced_keys;
-    ReviewDeltas {
-        boundary_introduced: introduced_keys(head_boundary, &base.boundary_edges),
-        cycle_introduced: introduced_keys(head_cycles, &base.cycles),
-        public_api_added: introduced_keys(head_public_api, &base.public_api),
-        public_api_removed: crate::audit::review_deltas::public_api_removals(
-            head_public_api,
-            base.public_api_removal_base(),
-            &base.public_api_consumers,
-        ),
-        dependency_added: Vec::new(),
-        dependency_major_bumped: Vec::new(),
-        workspace_dependency_added: Vec::new(),
-        workspace_package_added: Vec::new(),
-    }
-}
-
 /// Classify a changeset's risk purely from its size. `net_lines` is consulted
 /// when diff evidence is available.
 #[must_use]

@@ -20938,6 +20938,17 @@ public_api_added: string[]
  */
 public_api_removed?: PublicApiRemoval[]
 /**
+ * Public exports whose TypeScript signature differs between the base and
+ * the head, as `<declaration path>::<exported name>` keys, sorted. The
+ * key of an export in the type namespace ends in `:type`, for example
+ * `src/a.ts::Handler:type`.
+ * Only a type-aware run with a complete signature set on both sides
+ * reports it. Advisory: a change can widen or narrow the contract, so
+ * each one needs review. Added and removed exports are not listed here.
+ * Omitted when empty.
+ */
+public_api_changed?: string[]
+/**
  * Third-party dependencies a changed `package.json` declares that the base
  * manifest did not, as `<manifest>::<name>` keys. Every dependency section
  * participates. Always present, empty when no manifest changed.

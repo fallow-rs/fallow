@@ -4,6 +4,8 @@ mod call_evidence;
 mod contract_decision;
 mod empty;
 mod gap_reason;
+mod meta_merge;
+mod public_signatures;
 mod queries;
 mod reconcile;
 mod response_path;
@@ -19,8 +21,8 @@ use fallow_types::extract::MemberKind;
 use fallow_types::output_dead_code::PrivateTypeLeakFinding;
 use fallow_types::results::{AnalysisResults, PrivateTypeLeak};
 use fallow_types::semantic::{
-    ApiSurfaceEntry, ApiSurfaceResult, DEFERRED_PROJECT_CONFIG_HASH, PublicTypeReference,
-    SemanticAliasHop, SemanticAnalysisIdentity, SemanticAnalysisMode, SemanticCandidateDecision,
+    ApiSurfaceEntry, ApiSurfaceResult, PublicTypeReference, SemanticAliasHop,
+    SemanticAnalysisIdentity, SemanticAnalysisMode, SemanticCandidateDecision,
     SemanticCandidateDecisionKind, SemanticCapability, SemanticCompleteness,
     SemanticContractEvidence, SemanticEditGuard, SemanticFrameworkContract,
     SemanticFrameworkContractEvidence, SemanticFrameworkRelation, SemanticGapReason,
@@ -43,13 +45,17 @@ use super::transport::{TypeAwareError, TypeAwareOutcome};
 use contract_decision::{contract_relation_phrase, deciding_contract};
 use empty::empty_semantic_outcome;
 use gap_reason::gap_reason_phrase;
-use queries::{build_dead_code_queries, query_supports_guarded_fix};
+pub use meta_merge::merge_type_aware_meta;
+use meta_merge::semantic_completeness_rank;
+use queries::{DeadCodeRequestScope, build_dead_code_queries, query_supports_guarded_fix};
 use reconcile::apply_dead_code_response;
 #[cfg(test)]
 use reconcile::semantic_only_candidate_stays_hidden;
 use response_path::{
     ResponseScope, contract_paths_in_scope, impact_paths, reference_paths_in_scope,
 };
+#[cfg(test)]
+use {fallow_types::semantic::DEFERRED_PROJECT_CONFIG_HASH, meta_merge::merge_semantic_identity};
 
 const EVIDENCE_LIMIT: usize = 40;
 /// A type-coupling result is one project-wide report, not one symbol, so it
@@ -91,6 +97,8 @@ enum SemanticQuery {
         entry_points: Vec<String>,
         include_cycles: bool,
         private_leak_candidates: Vec<PrivateLeakCandidate>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        evidence_limit: Option<usize>,
     },
     TypeCoupling {
         id: usize,
@@ -423,6 +431,7 @@ enum QueryTarget {
     TestOnlyExport(usize),
     ApiSurface { unrequested_candidate_count: usize },
     TypeCoupling,
+    PublicSignatures,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -460,6 +469,12 @@ pub struct SemanticDeadCodeOutcome {
     pub type_aware: TypeAwareOutcome,
     /// Advisory coupling result when the caller requested the combined batch.
     pub type_coupling: Option<TypeCouplingReport>,
+    /// Signature fingerprint of each public export, when the caller requested
+    /// them and the companion returned the complete set.
+    pub public_signatures: Option<FxHashMap<String, String>>,
+    /// Whether the companion failed the batch with the signature query, so
+    /// the run has no signature set for a reason that a later run can lack.
+    pub public_signatures_fell_back: bool,
 }
 
 /// Coupling report plus shared metadata for report and integration surfaces.
@@ -468,96 +483,6 @@ pub struct SemanticCouplingOutcome {
     pub type_aware: TypeAwareOutcome,
     /// The type-coupling analysis report.
     pub report: TypeCouplingReport,
-}
-
-/// Merge a second semantic capability batch into one run-level metadata block.
-/// This preserves the conservative completeness state and keeps every query
-/// visible to report, audit, SARIF, MCP, and editor consumers.
-pub fn merge_type_aware_meta(base: &mut TypeAwareMeta, overlay: TypeAwareMeta) {
-    if overlay.executed {
-        base.executed = true;
-        base.protocol_version = overlay.protocol_version;
-        base.sidecar_version.clone_from(&overlay.sidecar_version);
-        base.backend.clone_from(&overlay.backend);
-        base.backend_version.clone_from(&overlay.backend_version);
-    }
-    base.queries.extend(overlay.queries);
-    base.queries.sort_by_key(|query| query.query_id);
-    base.candidate_decisions.extend(overlay.candidate_decisions);
-    base.candidate_decisions.sort_by(|left, right| {
-        left.subject
-            .path
-            .cmp(&right.subject.path)
-            .then(left.subject.line.cmp(&right.subject.line))
-            .then(left.subject.col.cmp(&right.subject.col))
-            .then(left.query_id.cmp(&right.query_id))
-    });
-    base.symbol_traces.extend(overlay.symbol_traces);
-    base.symbol_impacts.extend(overlay.symbol_impacts);
-    if overlay.api_surface.is_some() {
-        base.api_surface = overlay.api_surface;
-    }
-    if overlay.type_coupling.is_some() {
-        base.type_coupling = overlay.type_coupling;
-    }
-    for project in overlay.selected_tsconfigs {
-        if !base.selected_tsconfigs.contains(&project) {
-            base.selected_tsconfigs.push(project);
-        }
-    }
-    base.selected_tsconfigs.sort();
-    base.warning_count += overlay.warning_count;
-    base.candidate_count += overlay.candidate_count;
-    base.confirmed_used_count += overlay.confirmed_used_count;
-    base.contract_preserved_count += overlay.contract_preserved_count;
-    base.no_static_references_count += overlay.no_static_references_count;
-    base.fix_eligible_count += overlay.fix_eligible_count;
-    base.unresolved_count += overlay.unresolved_count;
-    base.abstained_count += overlay.abstained_count;
-    base.warnings.extend(overlay.warnings);
-    base.elapsed_ms += overlay.elapsed_ms;
-    base.phase_timings_ms.project_setup += overlay.phase_timings_ms.project_setup;
-    base.phase_timings_ms.diagnostics += overlay.phase_timings_ms.diagnostics;
-    base.phase_timings_ms.symbol_scan += overlay.phase_timings_ms.symbol_scan;
-    merge_semantic_identity(&mut base.identity, overlay.identity);
-}
-
-fn merge_semantic_identity(
-    base: &mut Option<SemanticAnalysisIdentity>,
-    overlay: Option<SemanticAnalysisIdentity>,
-) {
-    let Some(overlay) = overlay else {
-        return;
-    };
-    let Some(base) = base.as_mut() else {
-        *base = Some(overlay);
-        return;
-    };
-    if base.project_config_hash == DEFERRED_PROJECT_CONFIG_HASH
-        && overlay.project_config_hash != DEFERRED_PROJECT_CONFIG_HASH
-    {
-        base.project_config_hash
-            .clone_from(&overlay.project_config_hash);
-    }
-    for capability in overlay.capabilities {
-        if !base.capabilities.contains(&capability) {
-            base.capabilities.push(capability);
-        }
-    }
-    base.capabilities.sort();
-    if semantic_completeness_rank(overlay.completeness)
-        > semantic_completeness_rank(base.completeness)
-    {
-        base.completeness = overlay.completeness;
-    }
-}
-
-const fn semantic_completeness_rank(completeness: SemanticCompleteness) -> u8 {
-    match completeness {
-        SemanticCompleteness::Complete => 0,
-        SemanticCompleteness::Partial => 1,
-        SemanticCompleteness::Unavailable => 2,
-    }
 }
 
 /// Refine existing unused-symbol findings and enrich private type leaks in one
@@ -574,16 +499,20 @@ pub fn refine_dead_code_results(
     include_symbol_use: bool,
     include_private_type_leaks: bool,
     type_coupling: Option<&[PathBuf]>,
+    include_public_signatures: bool,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     let candidates = std::mem::take(&mut results.constant_parameter_candidates);
     let outcome = refine_dead_code_results_with_transport(
         root,
         results,
         projects,
-        entry_points,
-        include_symbol_use,
-        include_private_type_leaks,
-        type_coupling,
+        DeadCodeRequestScope {
+            entry_points,
+            include_symbol_use,
+            include_private_type_leaks,
+            type_coupling,
+            include_public_signatures,
+        },
         SemanticRequestTransport::OneShot,
     );
     let outcome = outcome.inspect_err(|_| discard_unverified_semantic_candidates(results))?;
@@ -611,10 +540,13 @@ pub fn refine_dead_code_results_in_session(
         root,
         results,
         projects,
-        entry_points,
-        include_symbol_use,
-        include_private_type_leaks,
-        type_coupling,
+        DeadCodeRequestScope {
+            entry_points,
+            include_symbol_use,
+            include_private_type_leaks,
+            type_coupling,
+            include_public_signatures: false,
+        },
         SemanticRequestTransport::Session(session, changes),
     );
     outcome.inspect_err(|_| discard_unverified_semantic_candidates(results))
@@ -636,20 +568,50 @@ enum SemanticRequestTransport<'a> {
     ),
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "semantic refinement keeps requested capability families explicit"
-)]
+impl SemanticRequestTransport<'_> {
+    fn send(
+        &mut self,
+        root: &Path,
+        request: &SemanticRequest,
+    ) -> Result<SemanticResponse, TypeAwareError> {
+        let response: SemanticResponse = match self {
+            Self::OneShot => super::transport::run_semantic_request(root, request)?,
+            Self::Session(session, changes) => {
+                session.run_semantic_request(root, request, *changes)?
+            }
+        };
+        validate_response(request, &response)?;
+        Ok(response)
+    }
+}
+
+/// The outcome of a dead-code batch without a query to send.
+fn empty_dead_code_outcome(
+    results: &mut AnalysisResults,
+    requested_capabilities: Vec<SemanticCapability>,
+) -> Result<SemanticDeadCodeOutcome, TypeAwareError> {
+    let backend_family = selected_backend().map_err(TypeAwareError::from)?.family;
+    discard_unverified_semantic_candidates(results);
+    Ok(empty_semantic_outcome(
+        requested_capabilities,
+        backend_family,
+    ))
+}
+
 fn refine_dead_code_results_with_transport(
     root: &Path,
     results: &mut AnalysisResults,
     projects: &[PathBuf],
-    entry_points: &[PathBuf],
-    include_symbol_use: bool,
-    include_private_type_leaks: bool,
-    type_coupling: Option<&[PathBuf]>,
-    transport: SemanticRequestTransport<'_>,
+    scope: DeadCodeRequestScope<'_>,
+    mut transport: SemanticRequestTransport<'_>,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
+    let DeadCodeRequestScope {
+        entry_points,
+        include_symbol_use,
+        include_private_type_leaks,
+        type_coupling,
+        include_public_signatures,
+    } = scope;
     if !include_symbol_use {
         discard_unverified_semantic_candidates(results);
     }
@@ -660,8 +622,8 @@ fn refine_dead_code_results_with_transport(
         ))
     })?;
     let DeadCodeQueryBatch {
-        queries,
-        targets,
+        mut queries,
+        mut targets,
         capacity,
     } = build_dead_code_queries(
         &canonical_root,
@@ -683,15 +645,17 @@ fn refine_dead_code_results_with_transport(
         discard_unverified_semantic_candidates(results);
         return Ok(None);
     }
+    let has_signature_query = include_public_signatures
+        && public_signatures::append_query(
+            &canonical_root,
+            entry_points,
+            &mut queries,
+            &mut targets,
+        )?;
     if queries.is_empty() {
-        let backend_family = selected_backend().map_err(TypeAwareError::from)?.family;
-        discard_unverified_semantic_candidates(results);
-        return Ok(Some(empty_semantic_outcome(
-            requested_capabilities,
-            backend_family,
-        )));
+        return empty_dead_code_outcome(results, requested_capabilities).map(Some);
     }
-    let request = SemanticRequest {
+    let mut request = SemanticRequest {
         protocol_version: PROTOCOL_VERSION,
         operation: OPERATION,
         root: canonical_root.to_string_lossy().into_owned(),
@@ -702,27 +666,28 @@ fn refine_dead_code_results_with_transport(
         evidence_limit: EVIDENCE_LIMIT,
         queries,
     };
-    let response: SemanticResponse = match transport {
-        SemanticRequestTransport::OneShot => {
-            super::transport::run_semantic_request(&canonical_root, &request)?
-        }
-        SemanticRequestTransport::Session(session, changes) => {
-            session.run_semantic_request(&canonical_root, &request, changes)?
-        }
+    let sent = public_signatures::send_with_fallback(
+        &mut request,
+        &mut targets,
+        has_signature_query,
+        |request| transport.send(&canonical_root, request),
+    )?;
+    let mut outcome = match sent.response {
+        Some(response) => apply_dead_code_response(
+            &canonical_root,
+            results,
+            DeadCodeReconciliation {
+                request: &request,
+                targets: &targets,
+                capacity,
+            },
+            response,
+            requested_capabilities,
+        )?,
+        None => empty_dead_code_outcome(results, requested_capabilities)?,
     };
-    validate_response(&request, &response)?;
-    apply_dead_code_response(
-        &canonical_root,
-        results,
-        DeadCodeReconciliation {
-            request: &request,
-            targets: &targets,
-            capacity,
-        },
-        response,
-        requested_capabilities,
-    )
-    .map(Some)
+    outcome.public_signatures_fell_back = sent.signatures_fell_back;
+    Ok(Some(outcome))
 }
 
 /// Resolve exact checker-backed references for one exported symbol.
@@ -978,6 +943,7 @@ pub fn inspect_symbol(
                     .collect(),
                 include_cycles: false,
                 private_leak_candidates: Vec::new(),
+                evidence_limit: None,
             },
             SemanticQuery::SymbolImpact {
                 id: 2,
@@ -2135,20 +2101,14 @@ fn add_summary_capacity_gap(summary: &mut SemanticQuerySummary, count: usize) {
     summary.actions.push(ACTION.to_string());
 }
 
-fn aggregate_completeness(results: &[SemanticQueryResponse]) -> SemanticCompleteness {
-    if results
-        .iter()
-        .any(|result| result.status == SemanticCompleteness::Unavailable)
-    {
-        SemanticCompleteness::Unavailable
-    } else if results
-        .iter()
-        .any(|result| result.status == SemanticCompleteness::Partial)
-    {
-        SemanticCompleteness::Partial
-    } else {
-        SemanticCompleteness::Complete
-    }
+fn aggregate_completeness<'a>(
+    results: impl IntoIterator<Item = &'a SemanticQueryResponse>,
+) -> SemanticCompleteness {
+    results
+        .into_iter()
+        .map(|result| result.status)
+        .max_by_key(|status| semantic_completeness_rank(*status))
+        .unwrap_or(SemanticCompleteness::Complete)
 }
 
 #[cfg(test)]
@@ -2462,6 +2422,7 @@ mod tests {
                     entry_points: vec!["src/config.ts".to_string()],
                     include_cycles: true,
                     private_leak_candidates: Vec::new(),
+                    evidence_limit: None,
                 },
                 SemanticQuery::TypeCoupling {
                     id: 4,
@@ -3155,6 +3116,7 @@ mod tests {
                     type_name: "ConfigOptions".to_string(),
                 },
             ],
+            evidence_limit: None,
         };
 
         let api =
@@ -3219,6 +3181,7 @@ mod tests {
                 export_name: "InternalConfig".to_string(),
                 type_name: "ConfigOptions".to_string(),
             }],
+            evidence_limit: None,
         };
 
         apply_api_surface(root, &mut results, &query, &result).expect("valid API surface");
@@ -3278,6 +3241,7 @@ mod tests {
                 export_name: "First".to_string(),
                 type_name: "FirstPrivate".to_string(),
             }],
+            evidence_limit: None,
         };
 
         let mut surface =
@@ -3492,6 +3456,7 @@ mod tests {
                     type_name: "Second".to_string(),
                 },
             ],
+            evidence_limit: None,
         };
         let decode = |confirmation| {
             serde_json::from_value::<ApiSurfaceData>(json!({
@@ -3597,6 +3562,7 @@ mod tests {
                 export_name: "InternalConfig".to_string(),
                 type_name: "ConfigOptions".to_string(),
             }],
+            evidence_limit: None,
         };
 
         let mut unsafe_result = result.clone();
@@ -3648,6 +3614,7 @@ mod tests {
                 export_name: "InternalConfig".to_string(),
                 type_name: "ConfigOptions".to_string(),
             }],
+            evidence_limit: None,
         };
         let applied = apply_api_surface(root, &mut results, &query, &result)
             .expect("conservative API surface");

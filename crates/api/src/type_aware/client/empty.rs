@@ -38,5 +38,7 @@ pub(super) fn empty_semantic_outcome(
             warnings: Vec::new(),
         },
         type_coupling: None,
+        public_signatures: None,
+        public_signatures_fell_back: false,
     }
 }

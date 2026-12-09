@@ -416,6 +416,8 @@ fn analyses_view<'a>(
             syntactic_keys: check.syntactic_dead_code_keys.as_ref(),
             public_api: check.public_api_keys.as_ref(),
             public_api_consumers: check.public_api_consumers.as_ref(),
+            public_api_signatures: check.public_api_signatures.complete(),
+            public_api_signatures_fell_back: check.public_api_signatures.fell_back(),
             own_config_unused_code: None,
         }),
         duplication: dupes.map(DupesResult::audit_view),
@@ -643,6 +645,7 @@ fn run_audit_base_analyses(
         changed_since: None,
         changed_files: focus,
         retain_modules_for_health: share_dead_code_parse_with_health || opts.brief,
+        public_api_signatures: opts.brief,
         snapshot: fallow_config::AnalysisSnapshot::Base,
         handover: crate::check::RunHandover::default(),
         delta_dupes: None,
@@ -1836,7 +1839,7 @@ fn compute_decision_surface_with_lookups(
     // by health here, so we cannot re-derive it now). Lets coordination /
     // public-API decisions deep-link to the exact export instead of the file head.
     for anchor in &mut coordination {
-        anchor.line = resolve_export_line(
+        anchor.line = review_deltas::resolve_export_line(
             check.export_lines.as_ref(),
             &anchor.changed_file,
             &anchor.consumed_symbols,
@@ -1846,7 +1849,7 @@ fn compute_decision_surface_with_lookups(
         let mut parts = key.splitn(2, "::");
         let path = parts.next().unwrap_or_default();
         let name = parts.next().unwrap_or_default();
-        resolve_export_line(check.export_lines.as_ref(), path, &[name.to_string()])
+        review_deltas::resolve_export_line(check.export_lines.as_ref(), path, &[name.to_string()])
     });
 
     // Honest per-anchor consumer count, looked up from the map precomputed before
@@ -1898,21 +1901,6 @@ fn decision_boundary_anchors(
         });
     }
     boundary_anchors
-}
-
-fn resolve_export_line(
-    export_lines: Option<&FxHashMap<String, Vec<(String, u32)>>>,
-    rel: &str,
-    symbols: &[String],
-) -> u32 {
-    let Some(exports) = export_lines.and_then(|map| map.get(rel)) else {
-        return 0;
-    };
-    exports
-        .iter()
-        .find(|(name, _)| symbols.iter().any(|s| name == s))
-        .or_else(|| exports.first())
-        .map_or(0, |(_, line)| *line)
 }
 
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {

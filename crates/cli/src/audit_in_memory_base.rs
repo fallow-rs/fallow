@@ -65,6 +65,7 @@ pub(super) fn run_audit_head_analyses_with_delta(
         changed_since,
         changed_files: Some(changed_files),
         retain_modules_for_health: share_dead_code_parse_with_health,
+        public_api_signatures: opts.brief,
         snapshot: fallow_config::AnalysisSnapshot::Current,
         handover: RunHandover {
             delta_base: delta.as_ref().map(|d| d.dead_code),
@@ -588,6 +589,8 @@ fn compute_in_memory_base_snapshot(
             syntactic_keys: None,
             public_api: base_public_api.as_ref(),
             public_api_consumers: base_public_api_consumers.as_ref(),
+            public_api_signatures: None,
+            public_api_signatures_fell_back: false,
             own_config_unused_code: None,
         }),
         duplication: base_dupes.as_ref().map(|analysis| DuplicationView {

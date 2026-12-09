@@ -189,6 +189,7 @@ struct PlannedResponse {
     api_surface: Option<ApiSurfaceResult>,
     api_surface_mutation: Option<ApiSurfaceMutation>,
     type_coupling: Option<TypeCouplingReport>,
+    public_signatures: Option<FxHashMap<String, String>>,
     query_summaries: Vec<SemanticQuerySummary>,
 }
 
@@ -222,6 +223,8 @@ fn build_dead_code_response_plan(
         outcome: SemanticDeadCodeOutcome {
             type_aware,
             type_coupling: planned.type_coupling,
+            public_signatures: planned.public_signatures,
+            public_signatures_fell_back: false,
         },
     })
 }
@@ -238,6 +241,7 @@ fn plan_response_results(
     let mut api_surface = None;
     let mut api_surface_mutation = None;
     let mut type_coupling = None;
+    let mut public_signatures = None;
     let mut query_summaries = Vec::new();
     let mut source_cache = FxHashMap::default();
     let scope = super::response_path::ResponseScope::new(root);
@@ -311,6 +315,10 @@ fn plan_response_results(
             QueryTarget::TypeCoupling => {
                 type_coupling = Some(decode_type_coupling(response, request, result)?);
             }
+            QueryTarget::PublicSignatures => {
+                public_signatures = super::public_signatures::decode(query, result);
+                continue;
+            }
         }
         query_summaries.push(summary);
     }
@@ -319,6 +327,7 @@ fn plan_response_results(
         api_surface,
         api_surface_mutation,
         type_coupling,
+        public_signatures,
         query_summaries,
     })
 }
@@ -371,7 +380,12 @@ fn response_completeness(
     response: &SemanticResponse,
     reconciliation: DeadCodeReconciliation<'_>,
 ) -> SemanticCompleteness {
-    let mut completeness = aggregate_completeness(&response.results);
+    let mut completeness = aggregate_completeness(response.results.iter().filter(|result| {
+        !matches!(
+            reconciliation.targets.get(&result.query_id),
+            Some(QueryTarget::PublicSignatures)
+        )
+    }));
     if completeness == SemanticCompleteness::Complete
         && (reconciliation.capacity.unrequested_symbol_count > 0
             || reconciliation.targets.values().any(|target| {

@@ -37,6 +37,16 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
             }
         }
     }
+    if !deltas.public_api_changed.is_empty() {
+        eprintln!(
+            "  public API signatures changed: {} export{} (type-aware, review each)",
+            deltas.public_api_changed.len(),
+            crate::report::plural(deltas.public_api_changed.len()),
+        );
+        for key in &deltas.public_api_changed {
+            eprintln!("    changed {key}");
+        }
+    }
     for line in crate::audit::manifest_deltas::workspace_change_lines(
         &deltas.workspace_package_added,
         &deltas.workspace_dependency_added,

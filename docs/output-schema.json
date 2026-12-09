@@ -21919,6 +21919,13 @@
           },
           "description": "Exports-aware public-API exports that the base exposed and the head no\nlonger exposes, sorted by key. Each entry names the files of other\nworkspace packages that imported the export at the base. A removal\nbreaks external consumers of a published package. Omitted when empty."
         },
+        "public_api_changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Public exports whose TypeScript signature differs between the base and\nthe head, as `<declaration path>::<exported name>` keys, sorted. The\nkey of an export in the type namespace ends in `:type`, for example\n`src/a.ts::Handler:type`.\nOnly a type-aware run with a complete signature set on both sides\nreports it. Advisory: a change can widen or narrow the contract, so\neach one needs review. Added and removed exports are not listed here.\nOmitted when empty."
+        },
         "dependency_added": {
           "type": "array",
           "items": {

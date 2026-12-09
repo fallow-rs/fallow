@@ -82,7 +82,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// none, so a cleared finding would get no facts.
 /// Version 28 adds the workspace consumers of each public export. A
 /// version-27 snapshot has none, so a removed export would list no consumers.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 28;
+/// Version 29 adds the type-aware signature fingerprint of each public export.
+/// A version-28 snapshot has none, so the brief would not report a changed
+/// signature.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 29;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -131,6 +134,9 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) public_api: Vec<String>,
     /// Workspace consumers of each public export, sorted by key.
     pub(super) public_api_consumers: Vec<(String, Vec<String>)>,
+    /// Signature fingerprint of each public export, sorted by key. `None`
+    /// when the base pass had no complete type-aware signature set.
+    pub(super) public_api_signatures: Option<Vec<(String, String)>>,
     /// Branching totals per root-relative path, sorted by path so the encoded
     /// bytes are stable for identical input.
     pub(super) branching: Vec<CachedFileBranching>,
@@ -241,6 +247,10 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         public_api: cached.public_api.into_iter().collect(),
         public_api_consumers: cached.public_api_consumers.into_iter().collect(),
         public_api_in_every_base: None,
+        public_api_signatures: cached
+            .public_api_signatures
+            .map(|signatures| signatures.into_iter().collect()),
+        public_api_signatures_fell_back: false,
         branching: cached
             .branching
             .into_iter()
@@ -274,6 +284,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
             })
             .collect(),
         inherited_health: Vec::new(),
+        inherited_public_api_signatures: Vec::new(),
         own_config_unused_code: cached
             .own_config_unused_code
             .map(|keys| keys.into_iter().collect()),
@@ -283,11 +294,15 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
 /// Build the cached form of a base snapshot. Returns `None` when the
 /// type-aware identity cannot be serialized; the caller then skips the save so
 /// a warm cache can never resurrect an identity-less base for a type-aware
-/// run.
+/// run. Also returns `None` when the signature query fell back, so a later
+/// run computes the signature set again.
 pub(super) fn cached_from_snapshot(
     key: &AuditBaseSnapshotCacheKey,
     snapshot: &AuditKeySnapshot,
 ) -> Option<CachedAuditKeySnapshot> {
+    if snapshot.public_api_signatures_fell_back {
+        return None;
+    }
     let type_aware_identity = match snapshot.type_aware_identity.as_ref() {
         Some(identity) => Some(serde_json::to_string(identity).ok()?),
         None => None,
@@ -317,6 +332,14 @@ pub(super) fn cached_from_snapshot(
             consumers.sort_unstable();
             consumers
         },
+        public_api_signatures: snapshot.public_api_signatures.as_ref().map(|signatures| {
+            let mut signatures: Vec<(String, String)> = signatures
+                .iter()
+                .map(|(key, fingerprint)| (key.clone(), fingerprint.clone()))
+                .collect();
+            signatures.sort_unstable();
+            signatures
+        }),
         branching: sorted_branching(&snapshot.branching),
         split_facts: sorted_split_facts(&snapshot.split_facts),
         dupe_groups: snapshot
@@ -979,6 +1002,28 @@ mod tests {
             .expect("the fingerprint does not wait for a writer");
         assert!(fingerprint.content_hash.is_none());
         assert!(fingerprint.error.is_some());
+    }
+
+    #[test]
+    fn a_base_whose_signature_query_fell_back_is_not_cached() {
+        let key = AuditBaseSnapshotCacheKey {
+            hash: 1,
+            base_sha: "abc123".to_string(),
+        };
+        let fell_back = AuditKeySnapshot {
+            public_api_signatures_fell_back: true,
+            ..AuditKeySnapshot::default()
+        };
+        assert!(cached_from_snapshot(&key, &fell_back).is_none());
+
+        // A partial project or an omission also leaves no signature set, but
+        // a later run gets the same result, so the cache keeps that base.
+        let without_signatures = AuditKeySnapshot::default();
+        let cached = cached_from_snapshot(&key, &without_signatures)
+            .expect("a base without a signature set is cached");
+        let decoded = snapshot_from_cached(cached).expect("the cached base decodes");
+        assert!(decoded.public_api_signatures.is_none());
+        assert!(!decoded.public_api_signatures_fell_back);
     }
 
     fn cached_row(exceeded: [bool; 3], severity: u8) -> CachedComplexityFinding {

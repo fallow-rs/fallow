@@ -87,6 +87,13 @@ pub struct DeadCodeView<'a> {
     /// Workspace consumers of each public export, when the surface computed
     /// them (see [`AuditKeySnapshot::public_api_consumers`]).
     pub public_api_consumers: Option<&'a FxHashMap<String, Vec<String>>>,
+    /// Signature fingerprint of each public export, when the type-aware pass
+    /// returned the complete set (see
+    /// [`AuditKeySnapshot::public_api_signatures`]).
+    pub public_api_signatures: Option<&'a FxHashMap<String, String>>,
+    /// Whether the companion failed the batch with the signature query (see
+    /// [`AuditKeySnapshot::public_api_signatures_fell_back`]).
+    pub public_api_signatures_fell_back: bool,
     /// Keys of the unused files and unused exports that a base side reports
     /// under the config of the base commit, when the change touched the config
     /// (see [`AuditKeySnapshot::own_config_unused_code`]).

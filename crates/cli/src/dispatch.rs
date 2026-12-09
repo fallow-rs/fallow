@@ -1508,6 +1508,7 @@ fn dispatch_check_run(
                 || args.scope.is_some(),
         ),
         retain_modules_for_health: false,
+        public_api_signatures: false,
         handover: crate::check::RunHandover::default(),
         defer_performance: true,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
@@ -1516,13 +1517,9 @@ fn dispatch_check_run(
     })
 }
 
-/// Resolve the three-state `ignoreImports` CLI override from the opt-in /
-/// opt-out flag pair. clap's `conflicts_with` guarantees the two are never both
-/// set, so this maps `--no-ignore-imports` -> `Some(false)`, `--ignore-imports`
-/// -> `Some(true)`, and neither -> `None` (defer to config, which defaults to
-/// `true`).
 /// Resolve a `--flag` / `--no-flag` pair: `Some(false)` for the opt-out,
-/// `Some(true)` for the opt-in, `None` to defer to config.
+/// `Some(true)` for the opt-in, `None` to defer to config. clap's
+/// `conflicts_with` guarantees that the two are never both set.
 pub const fn resolve_negatable_flag(opt_in: bool, opt_out: bool) -> Option<bool> {
     if opt_out {
         Some(false)

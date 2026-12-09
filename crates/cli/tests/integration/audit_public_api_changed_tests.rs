@@ -1,0 +1,273 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests and benches use unwrap and expect to keep fixture setup concise"
+)]
+
+//! With type-aware analysis, `fallow audit --brief` reports the public exports
+//! whose TypeScript signature changed between the base and the head (#6072).
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+
+use tempfile::TempDir;
+
+use crate::common::{commit_all, git, parse_json, run_fallow_raw_with_type_aware_sidecar};
+
+/// More exports than the default evidence limit of 40 items per result.
+const WIDE_EXPORT_COUNT: usize = 45;
+
+/// A published root package with the entry `src/index.ts`. The config turns
+/// type-aware analysis on, so the base snapshot uses the cache.
+fn write_package(root: &Path, index: &str) {
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name": "sig-lib", "version": "1.0.0", "exports": {".": "./src/index.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions": {"strict": true}, "include": ["src/**/*.ts"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"typeAware": {"enabled": true}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), index).unwrap();
+}
+
+fn audit_brief(root: &Path, extra: &[&str]) -> serde_json::Value {
+    let root_arg = root.to_str().expect("root should be utf-8");
+    let mut args = vec![
+        "audit", "--root", root_arg, "--base", "main", "--brief", "--format", "json", "--quiet",
+    ];
+    args.extend_from_slice(extra);
+    let output = run_fallow_raw_with_type_aware_sidecar(&args);
+    assert!(
+        output.code <= 1,
+        "brief audit failed: stdout: {}\nstderr: {}",
+        output.stdout,
+        output.stderr
+    );
+    parse_json(&output)
+}
+
+fn changed_keys(json: &serde_json::Value) -> Vec<String> {
+    json["deltas"]["public_api_changed"]
+        .as_array()
+        .unwrap_or_else(|| panic!("brief must carry public_api_changed: {json}"))
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+fn commit_base_and_change(root: &Path, base: &str, head: &str) {
+    write_package(root, base);
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    fs::write(root.join("src/index.ts"), head).unwrap();
+    commit_all(root, "change");
+}
+
+#[test]
+fn audit_brief_reports_a_changed_public_signature() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export function f(a: string): string { return a; }\nexport const g = (n: number): number => n;\n",
+        "export function f(a: string | number): string { return String(a); }\nexport const g = (n: number): number => n;\nexport const h = 1;\n",
+    );
+
+    // The second config run reads the base snapshot from the cache. The CLI
+    // flag run does not use the cache.
+    for (run, extra) in [
+        ("cold cache", &[][..]),
+        ("warm cache", &[][..]),
+        ("--type-aware", &["--type-aware"][..]),
+    ] {
+        let json = audit_brief(root, extra);
+        assert_eq!(
+            changed_keys(&json),
+            vec!["src/index.ts::f".to_string()],
+            "{run}: only the signature of f changed: {json}"
+        );
+        assert_eq!(
+            json["deltas"]["public_api_added"],
+            serde_json::json!(["src/index.ts::h"]),
+            "{run}: an added export stays in public_api_added: {json}"
+        );
+    }
+}
+
+#[test]
+fn audit_brief_reports_a_changed_signature_past_the_evidence_limit() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    let mut base = String::new();
+    let mut head = String::new();
+    for index in 0..WIDE_EXPORT_COUNT {
+        writeln!(
+            base,
+            "export const a{index:02} = (value: string): string => value;"
+        )
+        .unwrap();
+        let parameter = if index + 1 == WIDE_EXPORT_COUNT {
+            "string | number"
+        } else {
+            "string"
+        };
+        writeln!(
+            head,
+            "export const a{index:02} = (value: {parameter}): string => String(value);"
+        )
+        .unwrap();
+    }
+    commit_base_and_change(root, &base, &head);
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec![format!("src/index.ts::a{:02}", WIDE_EXPORT_COUNT - 1)],
+        "the last export changed its signature: {json}"
+    );
+}
+
+#[test]
+fn audit_brief_omits_changed_signatures_without_type_aware_analysis() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export function f(a: string): string { return a; }\n",
+        "export function f(a: string | number): string { return String(a); }\n",
+    );
+
+    let json = audit_brief(root, &["--no-type-aware"]);
+
+    assert!(
+        json["deltas"].get("public_api_changed").is_none(),
+        "a syntactic run has no signatures to compare: {json}"
+    );
+}
+
+#[test]
+fn audit_brief_reports_a_changed_public_type_declaration() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export type Status = \"a\" | \"b\";\nexport interface Box { value: string }\nexport type Same = string;\n",
+        "export type Status = \"a\" | \"b\" | \"c\";\nexport interface Box { value: string; size: number }\nexport type Same = string;\n",
+    );
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec![
+            "src/index.ts::Box:type".to_string(),
+            "src/index.ts::Status:type".to_string()
+        ],
+        "a widened union and a new interface member change the signature: {json}"
+    );
+}
+
+#[test]
+fn audit_brief_ignores_comment_edits_in_type_declarations() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export type Status = \"a\" | \"b\";\nexport interface Box { value: string }\nexport const f = (a: string): string => a;\n",
+        "export type Status =\n  // the first state\n  | \"a\"\n  | \"b\"; /* end */\nexport interface Box {\n  /** The stored value. */\n  value: string;\n}\nexport const f = (a: string | number): string => String(a);\n",
+    );
+
+    let json = audit_brief(root, &[]);
+
+    // The change of `f` proves that the brief compared complete signature sets.
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/index.ts::f".to_string()],
+        "a comment or whitespace edit does not change a type signature: {json}"
+    );
+}
+
+/// A companion that rejects the signature query, as one without the
+/// per-query `evidence_limit` key does, must not fail the dead-code
+/// refinement. The brief then has no signature set. The base snapshot cache
+/// must not keep that base, so a later run with a healthy companion reports
+/// the change.
+#[cfg(unix)]
+#[test]
+fn audit_brief_keeps_type_aware_dead_code_when_the_signature_query_fails() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path().join("project");
+    fs::create_dir_all(&root).unwrap();
+    commit_base_and_change(
+        &root,
+        "export function f(a: string): string { return a; }\n",
+        "export function f(a: string | number): string { return String(a); }\n",
+    );
+    let sidecar = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("../../tools/type-aware-sidecar/fallow-type-aware.mjs");
+    let rejections = tmp.path().join("rejections.log");
+    let wrapper = tmp.path().join("reject-signature-query.sh");
+    fallow_engine::stub_executable::write_stub_executable(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *'\"private_leak_candidates\":[],\"evidence_limit\":'*)\n    echo rejected >> '{}'\n    echo 'unknown key evidence_limit' >&2\n    exit 2 ;;\nesac\nprintf '%s\\n' \"$input\" | exec '{}' \"$@\"\n",
+            rejections.display(),
+            sidecar.display()
+        ),
+    );
+
+    let output = crate::common::type_aware_sidecar_command(&[
+        "audit",
+        "--root",
+        root.to_str().unwrap(),
+        "--base",
+        "main",
+        "--brief",
+        "--type-aware-require",
+        "complete",
+        "--format",
+        "json",
+        "--quiet",
+    ])
+    .env("FALLOW_TYPE_AWARE_BIN", &wrapper)
+    .output()
+    .unwrap();
+    let output = crate::common::CommandOutput::from_process(output);
+
+    assert!(
+        fs::read_to_string(&rejections).is_ok_and(|log| !log.is_empty()),
+        "the companion must see and reject the signature query"
+    );
+    // `--type-aware-require complete` exits 1 when the refinement is not
+    // complete, and 2 when the companion request fails.
+    assert_eq!(
+        output.code, 0,
+        "the dead-code refinement must stay complete: stdout: {}\nstderr: {}",
+        output.stdout, output.stderr
+    );
+    let json = parse_json(&output);
+    assert!(
+        json["deltas"].get("public_api_changed").is_none(),
+        "without a signature set the brief reports no signature change: {json}"
+    );
+
+    // The cache key holds `--type-aware-require`, so this run uses the
+    // same value to reach the cached base of the first run.
+    let healthy = audit_brief(&root, &["--type-aware-require", "complete"]);
+    assert_eq!(changed_keys(&healthy), vec!["src/index.ts::f".to_string()]);
+}

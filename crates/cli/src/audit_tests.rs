@@ -2456,6 +2456,12 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ))
         .collect(),
         public_api_in_every_base: None,
+        public_api_signatures: Some(
+            [("src/z.ts::g", "sha256:2"), ("src/a.ts::f", "sha256:1")]
+                .map(|(key, fingerprint)| (key.to_string(), fingerprint.to_string()))
+                .into_iter()
+                .collect(),
+        ),
         accepted_dupe_groups: vec![fallow_api::diff_risk::clones::AcceptedCloneGroup {
             key: "dup:0bbbe8b1:2".to_string(),
             instances: vec![
@@ -2485,7 +2491,6 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
                 },
             ],
         }],
-        inherited_health: Vec::new(),
         own_config_unused_code: Some(
             [
                 "unused-file:scripts/b.ts".to_string(),
@@ -2494,6 +2499,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
             .into_iter()
             .collect(),
         ),
+        ..AuditKeySnapshot::default()
     };
 
     let cached = cached_from_snapshot(&key, &snapshot).expect("snapshot should serialize");
@@ -2556,6 +2562,10 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
     assert_eq!(decoded.cycles, snapshot.cycles);
     assert_eq!(decoded.public_api, snapshot.public_api);
     assert_eq!(decoded.public_api_consumers, snapshot.public_api_consumers);
+    assert_eq!(
+        decoded.public_api_signatures,
+        snapshot.public_api_signatures
+    );
     assert_eq!(
         decoded.own_config_unused_code,
         snapshot.own_config_unused_code
@@ -3040,6 +3050,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         cycles: vec![],
         public_api: vec![],
         public_api_consumers: vec![],
+        public_api_signatures: None,
         own_config_unused_code: None,
     };
     let cache_dir = audit_base_snapshot_cache_dir(&cache_root);

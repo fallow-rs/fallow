@@ -28,6 +28,16 @@ pub(super) fn type_coupling_wire_entry_points(
         .collect()
 }
 
+/// The capability families and entry points of one dead-code batch.
+#[derive(Clone, Copy)]
+pub(super) struct DeadCodeRequestScope<'a> {
+    pub(super) entry_points: &'a [PathBuf],
+    pub(super) include_symbol_use: bool,
+    pub(super) include_private_type_leaks: bool,
+    pub(super) type_coupling: Option<&'a [PathBuf]>,
+    pub(super) include_public_signatures: bool,
+}
+
 /// The semantic queries of one dead-code batch.
 ///
 /// `type_coupling` holds the requested entry points of the type-coupling
@@ -88,6 +98,7 @@ pub(super) fn build_dead_code_queries(
                     })
                 })
                 .collect::<Result<Vec<_>, TypeAwareError>>()?,
+            evidence_limit: None,
         });
         targets.insert(
             id,

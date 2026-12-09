@@ -365,6 +365,9 @@ pub struct CheckOptions<'a> {
     pub regression_opts: RegressionOpts<'a>,
     /// When true, retain parsed modules and discovered files for sharing with health.
     pub retain_modules_for_health: bool,
+    /// When true, the type-aware pass also asks for the signature fingerprint
+    /// of each public export. Only the audit review brief reads them.
+    pub public_api_signatures: bool,
     /// When true, return timings without printing them. Combined mode adds
     /// later stages before it renders the table, and `run_check` renders it
     /// after the report so that the process clock covers the output. A trace
@@ -380,6 +383,43 @@ pub struct CheckOptions<'a> {
     pub explain_skipped: bool,
     /// The command this run reports for. Only the standalone print reads it.
     pub surface: CheckSurface,
+}
+
+/// The signature set of the public exports of one check run.
+#[derive(Debug)]
+pub enum PublicApiSignatures {
+    /// The run did not ask for the set, or the companion returned no complete
+    /// set. A later run gets the same result.
+    Absent,
+    /// The companion failed the batch with the signature query, so the run
+    /// sent the batch again without it. A later run can get the set, so the
+    /// audit base snapshot cache must not keep this run.
+    FellBack,
+    /// The fingerprint of each public export.
+    Complete(rustc_hash::FxHashMap<String, String>),
+}
+
+impl PublicApiSignatures {
+    fn from_outcome(outcome: &mut fallow_api::SemanticDeadCodeOutcome) -> Self {
+        match outcome.public_signatures.take() {
+            Some(signatures) => Self::Complete(signatures),
+            None if outcome.public_signatures_fell_back => Self::FellBack,
+            None => Self::Absent,
+        }
+    }
+
+    /// The complete signature set, if the run has one.
+    pub const fn complete(&self) -> Option<&rustc_hash::FxHashMap<String, String>> {
+        match self {
+            Self::Complete(signatures) => Some(signatures),
+            Self::Absent | Self::FellBack => None,
+        }
+    }
+
+    /// Whether the signature query fell back.
+    pub const fn fell_back(&self) -> bool {
+        matches!(self, Self::FellBack)
+    }
 }
 
 /// Result of executing check analysis without printing.
@@ -455,6 +495,11 @@ pub struct CheckResult {
     /// `public_api_keys`. Computed only for an audit base on the brief path,
     /// where it names the files that a removed export affects.
     pub public_api_consumers: Option<rustc_hash::FxHashMap<String, Vec<String>>>,
+    /// Signature fingerprint of each public export, keyed
+    /// `<declaration path>::<exported name>`. Complete only when
+    /// `CheckOptions::public_api_signatures` was set and the type-aware pass
+    /// returned the complete set.
+    pub public_api_signatures: PublicApiSignatures,
     /// Partition + order for the review brief's stage 2: the by-module
     /// units the changed files cluster into, plus a dependency-sensible review
     /// order. Computed from the retained graph on the brief path against the
@@ -912,6 +957,7 @@ struct CheckCompletionInput<'a> {
     baseline_staleness: Option<LoadedBaselineStaleness>,
     type_aware: Option<fallow_api::TypeAwareOutcome>,
     type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
+    public_api_signatures: PublicApiSignatures,
     syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
     finding_id_query: Option<fallow_output::FindingIdQuery>,
     /// The results before the architecture selection, when it narrowed them.
@@ -929,6 +975,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         baseline_staleness,
         type_aware,
         type_coupling,
+        public_api_signatures,
         syntactic_dead_code_keys,
         finding_id_query,
         health_results,
@@ -1012,6 +1059,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         brief_mutation_survivors: None,
         public_api_keys: None,
         public_api_consumers: None,
+        public_api_signatures,
         partition_order: None,
         focus_facts: None,
         export_lines: None,
@@ -1121,7 +1169,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         .type_aware
         .enabled
         .then(|| fallow_api::audit_keys::dead_code_keys(&data.results, &config.root));
-    let (type_aware, type_coupling) = if config.type_aware.enabled {
+    let (type_aware, type_coupling, public_api_signatures) = if config.type_aware.enabled {
         let include_symbol_use = if opts.filters.any_active() {
             opts.filters.unused_exports
                 || opts.filters.unused_types
@@ -1145,7 +1193,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         });
         let reported_unused_files =
             std::mem::replace(&mut data.results.unused_files, unfiltered_unused_files);
-        let outcome = fallow_api::refine_type_aware_results_with_config(
+        let outcome = fallow_api::refine_type_aware_results_with_signatures(
             &config,
             &mut data.results,
             &type_aware_projects,
@@ -1153,12 +1201,16 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             include_symbol_use,
             config.rules.private_type_leaks != Severity::Off,
             opts.retain_modules_for_health,
+            opts.public_api_signatures,
         );
         data.results.unused_files = reported_unused_files;
         match outcome {
-            Ok(outcome) => outcome.map_or((None, None), |outcome| {
-                (Some(outcome.type_aware), outcome.type_coupling)
-            }),
+            Ok(outcome) => {
+                outcome.map_or((None, None, PublicApiSignatures::Absent), |mut outcome| {
+                    let signatures = PublicApiSignatures::from_outcome(&mut outcome);
+                    (Some(outcome.type_aware), outcome.type_coupling, signatures)
+                })
+            }
             Err(error) => {
                 let meta = crate::type_aware_degrade::degrade_dead_code(
                     &error,
@@ -1177,11 +1229,12 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
                         warnings: Vec::new(),
                     }),
                     None,
+                    PublicApiSignatures::Absent,
                 )
             }
         }
     } else {
-        (None, None)
+        (None, None, PublicApiSignatures::Absent)
     };
     if config.type_aware.enabled {
         // Reconciliation can add findings anywhere in the project, such as
@@ -1264,6 +1317,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         baseline_staleness,
         type_aware,
         type_coupling,
+        public_api_signatures,
         syntactic_dead_code_keys,
         finding_id_query,
         health_results,

@@ -130,12 +130,61 @@ pub fn public_api_removals(
         .collect()
 }
 
+/// The public exports whose head signature fingerprint differs from the
+/// fingerprint of every base that has the key, sorted. An export that no base
+/// has is an addition, and an export that the head lacks is a removal, not a
+/// change. Empty when the head or a base has no complete signature set,
+/// because a partial set cannot prove which signatures stayed the same.
+#[must_use]
+#[expect(
+    clippy::implicit_hasher,
+    reason = "callers always pass FxHashMap; generalizing the hasher adds noise for no in-tree benefit"
+)]
+pub fn public_api_signature_changes(
+    head: Option<&FxHashMap<String, String>>,
+    bases: Option<&[&FxHashMap<String, String>]>,
+) -> Vec<String> {
+    let Some((head, bases)) = head.zip(bases) else {
+        return Vec::new();
+    };
+    let mut changed: Vec<String> = head
+        .iter()
+        .filter(|(key, fingerprint)| {
+            let mut base_fingerprints = bases.iter().filter_map(|base| base.get(*key)).peekable();
+            base_fingerprints.peek().is_some() && base_fingerprints.all(|old| old != *fingerprint)
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    changed.sort_unstable();
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use fallow_types::output_dead_code::{BoundaryViolationFinding, CircularDependencyFinding};
     use fallow_types::results::{BoundaryViolation, CircularDependency};
     use std::path::PathBuf;
+
+    fn signatures(pairs: &[(&str, &str)]) -> FxHashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, fingerprint)| ((*key).to_string(), (*fingerprint).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn signature_changes_list_only_keys_on_both_sides_with_another_fingerprint() {
+        let base = signatures(&[("a.ts::f", "1"), ("a.ts::g", "2"), ("a.ts::gone", "3")]);
+        let head = signatures(&[("a.ts::g", "2"), ("a.ts::f", "9"), ("a.ts::new", "4")]);
+
+        assert_eq!(
+            public_api_signature_changes(Some(&head), Some(&[&base])),
+            vec!["a.ts::f".to_string()]
+        );
+        assert!(public_api_signature_changes(Some(&head), None).is_empty());
+        assert!(public_api_signature_changes(None, Some(&[&base])).is_empty());
+    }
 
     fn boundary(from_zone: &str, to_zone: &str, specifier: &str) -> BoundaryViolationFinding {
         BoundaryViolationFinding::with_actions(BoundaryViolation {

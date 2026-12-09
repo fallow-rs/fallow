@@ -48,6 +48,7 @@ const API_SURFACE_QUERY_KEYS = new Set([
   "entry_points",
   "include_cycles",
   "private_leak_candidates",
+  "evidence_limit",
 ]);
 const TYPE_COUPLING_QUERY_KEYS = new Set([
   "id",
@@ -76,10 +77,11 @@ const MAX_QUERIES = 25_000;
 const MAX_GRAPH_QUERIES = 256;
 const MAX_PRIVATE_LEAK_CANDIDATES = 25_000;
 const MAX_EVIDENCE_PER_RESULT = 40;
-// A type-coupling result is one project-wide report, so it can carry more
-// evidence than a per-symbol result. This bound keeps the response well below
-// the native client's semantic response byte limit.
-const MAX_TYPE_COUPLING_EVIDENCE = 10_000;
+// A type-coupling result and the API surface of the published entry points
+// are project-wide reports, so they can carry more evidence than a per-symbol
+// result. This bound keeps the response well below the native client's
+// semantic response byte limit.
+const MAX_GRAPH_QUERY_EVIDENCE = 10_000;
 const MAX_STRING_CHARS = 4_096;
 
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -260,10 +262,10 @@ const parseFrameworkContracts = (value, field) =>
 const parseIncludeCycles = (value, field) =>
   value === undefined ? false : requireBoolean(value, field);
 
-const parseTypeCouplingEvidenceLimit = (value, field) => {
+const parseGraphEvidenceLimit = (value, field) => {
   const limit = requireInteger(value, field, 1);
-  if (limit > MAX_TYPE_COUPLING_EVIDENCE) {
-    throw new Error(`${field} exceeds the ${MAX_TYPE_COUPLING_EVIDENCE} item limit`);
+  if (limit > MAX_GRAPH_QUERY_EVIDENCE) {
+    throw new Error(`${field} exceeds the ${MAX_GRAPH_QUERY_EVIDENCE} item limit`);
   }
   return limit;
 };
@@ -273,17 +275,14 @@ const parseGraphQuery = (value, field, root, query) => {
     ...query,
     entryPoints: parseEntryPoints(value.entry_points, `${field}.entry_points`, root),
     includeCycles: parseIncludeCycles(value.include_cycles, `${field}.include_cycles`),
+    ...(value.evidence_limit === undefined
+      ? {}
+      : {
+          evidenceLimit: parseGraphEvidenceLimit(value.evidence_limit, `${field}.evidence_limit`),
+        }),
   };
   if (query.operation === "type-coupling") {
-    return value.evidence_limit === undefined
-      ? graphQuery
-      : {
-          ...graphQuery,
-          evidenceLimit: parseTypeCouplingEvidenceLimit(
-            value.evidence_limit,
-            `${field}.evidence_limit`,
-          ),
-        };
+    return graphQuery;
   }
   return {
     ...graphQuery,

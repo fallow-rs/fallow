@@ -357,6 +357,36 @@ Inspect the package API surface and cross-file private type leaks:
 fallow dead-code --type-aware --private-type-leaks --format json --quiet
 ```
 
+Each API-surface entry carries a `signature_fingerprint`, the SHA-256 hash of
+the export signature. `fallow audit --brief` compares these hashes between the
+base and the head. The brief keys each export as
+`<declaration path>::<exported name>`. The key of an export in the type
+namespace ends in `:type`, for example `src/a.ts::Handler:type`, so a new
+value beside an unchanged type is no change. The companion makes the
+signature text as follows:
+
+- A value export uses the checker text of its type. The checker prints the
+  type in full, so a change past the default print length still shows.
+- A type alias uses its syntax shape and the checker text of the aliased
+  type. The checker text also shows an indirect change, for example a new key
+  of a private interface under `keyof`.
+- An interface, class, or enum uses its syntax shape only, because the
+  checker prints this type as its name.
+
+The syntax shape holds the node kinds, names, and literal text of the
+declaration. Comments, whitespace, member separators, function bodies, and
+the values of initializers are not part of the shape. An edit of one of these
+items thus does not change the fingerprint. A parameter default makes the
+parameter optional, so the shape records that a parameter has a default. A
+member or parameter without a type annotation adds the type that the checker
+infers for it. A new return type of a method body thus changes the
+fingerprint. A new value of `this.count` in the constructor also changes it
+when `count` has no annotation.
+
+Fallow hashes the checker text as the checker prints it. The checker prints
+a type on one line, so only a string or template literal type can hold
+whitespace. That whitespace is part of the signature.
+
 Find exact consumers, affected files, and targeted tests:
 
 ```bash
@@ -387,8 +417,10 @@ build. The combined JSON gives the report at
 `--type-coupling` flag.
 
 A type-coupling result is one report for the whole project, so it can carry up
-to 10,000 evidence items. Symbol, impact, and API-surface results keep the
-limit of 40 items. Above the limit, the report is `partial` with the
+to 10,000 evidence items. The API-surface query that `fallow audit --brief`
+sends for the signature fingerprints of the published entry points has the
+same limit. Symbol, impact, and the other API-surface results keep the limit
+of 40 items. Above the limit, the report is `partial` with the
 `evidence-limit` reason, and `--type-aware-require complete` fails the run.
 `symbol-use` has a different rule for a `confirmed-used` result, as the next
 paragraph tells.

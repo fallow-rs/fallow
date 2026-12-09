@@ -31,6 +31,7 @@ import {
   symbolForDeclaration,
 } from "./semantic-identity.mjs";
 import { recordDeclarationEmitUses } from "./declaration-emit-uses.mjs";
+import { signatureFingerprint } from "./signature-fingerprint.mjs";
 import { analyzeSymbolImpact } from "./symbol-impact.mjs";
 import { isJavaScriptFile, referenceNames } from "./reference-names.mjs";
 import { recordComputedMemberAccess } from "./computed-member-access.mjs";
@@ -1361,22 +1362,6 @@ const collectPublicApiEdges = (root, project, exports, publicKeys) => {
   return state;
 };
 
-const signatureFingerprint = (project, entry) => {
-  let signature;
-  try {
-    const symbol = symbolForDeclaration(project, entry.declaration);
-    const type = symbol
-      ? project.checker.getTypeOfSymbolAtLocation(symbol, entry.declaration)
-      : undefined;
-    signature = type
-      ? project.checker.typeToString(type, entry.declaration)
-      : entry.declaration.getText(entry.declaration.getSourceFile());
-  } catch {
-    signature = entry.declaration.getText(entry.declaration.getSourceFile());
-  }
-  return `sha256:${createHash("sha256").update(signature.replace(/\s+/gu, " ")).digest("hex")}`;
-};
-
 const comparableSymbolIdentity = ({ path: filePath, namespace, local_name, line, col }) =>
   JSON.stringify([filePath, namespace, local_name, line, col]);
 
@@ -1621,7 +1606,7 @@ const runSymbolUseBatch = (root, queries, resolvedByQuery, semanticProjects, evi
 
 const analyzeGraphSemanticQuery = (root, query, graphStates, evidenceLimit) => {
   if (query.operation === "api-surface") {
-    return analyzeApiSurface(root, query, graphStates, evidenceLimit);
+    return analyzeApiSurface(root, query, graphStates, query.evidenceLimit ?? evidenceLimit);
   }
   return analyzeTypeCoupling(
     { root, query, states: graphStates, evidenceLimit: query.evidenceLimit ?? evidenceLimit },
