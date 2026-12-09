@@ -560,15 +560,15 @@ fn guide_row(
         None => (SurfaceState::Absent, None),
         Some(text) if find_managed_block_bounds(text).is_some() => {
             let detail = if super::guide::is_authored(text) {
-                "authored by fallow, task map block present"
+                "authored by fallow, checks block present"
             } else {
-                "task map block present"
+                "checks block present"
             };
             (SurfaceState::Installed, Some(detail.to_string()))
         }
         Some(_) => (
             SurfaceState::Foreign,
-            Some("no fallow task map block".to_string()),
+            Some("no fallow checks block".to_string()),
         ),
     };
     SurfaceStatus {

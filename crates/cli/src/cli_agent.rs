@@ -8,7 +8,7 @@ use crate::agent_install::{
 
 #[derive(clap::Subcommand)]
 pub enum AgentCli {
-    /// Set up fallow for the coding agents used in this project: the `AGENTS.md` task map (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate.
+    /// Set up fallow for the coding agents used in this project: the `AGENTS.md` guide (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate.
     ///
     /// Fallow marks each managed file or block so `status` can report it, `uninstall` removes only managed content, and re-running produces identical output. Without `--harness`, fallow detects coding agents from the project, home directory, and session environment, and writes only shared files if none are detected.
     Install {

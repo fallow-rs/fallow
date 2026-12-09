@@ -83,7 +83,7 @@ pub enum HarnessArg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
-    /// `AGENTS.md` scaffold or task-map block, plus the `CLAUDE.md` import for Claude Code.
+    /// `AGENTS.md` scaffold or checks block, plus the `CLAUDE.md` import for Claude Code.
     Guide,
     /// The fallow skills under `.claude/skills/` or `.agents/skills/`.
     Skill,

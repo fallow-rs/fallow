@@ -48,7 +48,7 @@ The steps write these items:
 
 | Step | Result |
 |---|---|
-| `guide` | The task map in `AGENTS.md`, and an `@AGENTS.md` import in `CLAUDE.md` for Claude Code |
+| `guide` | The `AGENTS.md` guide (the gate and a pointer to the `fallow` skill), and an `@AGENTS.md` import in `CLAUDE.md` for Claude Code |
 | `skill` | The Fallow skills under `.claude/skills/` and `.agents/skills/` |
 | `mcp` | The MCP server registration for each harness |
 | `hooks` | The commit and push gate: a PreToolUse hook for Claude Code (`.claude/settings.json`) and for Codex (`.codex/hooks.json`), plus a routing block in `AGENTS.md` |

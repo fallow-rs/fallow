@@ -107,24 +107,13 @@ pub const AGENTS_BLOCK_START: &str = "<!-- fallow:setup-hooks:start -->";
 /// Managed-block end marker for the AGENTS.md routing block.
 pub const AGENTS_BLOCK_END: &str = "<!-- fallow:setup-hooks:end -->";
 
-/// Prose body of the managed block that `fallow setup-hooks` maintains in
-/// `AGENTS.md`. The block routes agents to fallow; the PreToolUse hooks do
-/// the enforcement. The `start` and `end` markers bracket the full body (this
-/// prose plus the task-to-command matrix appended by `agents_block_body`) so
-/// re-runs replace it in place rather than appending duplicates.
+/// Body of the managed block that `fallow setup-hooks` maintains in
+/// `AGENTS.md`. The block states the gate and points to the `fallow` skill;
+/// the PreToolUse hooks do the enforcement. `AGENTS.md` loads in every
+/// session, so the task map stays in the skill, which loads only on demand.
+/// The `start` and `end` markers bracket the body so that a re-run replaces
+/// it in place and does not append a duplicate.
 pub const AGENTS_BLOCK_BODY: &str = include_str!("setup_hooks/agents_block.md");
-
-/// Full managed-block body: the gate prose plus the agent task-to-command
-/// matrix, rendered from the single `crate::task_matrix::TASK_MATRIX` slice so
-/// it stays in sync with the `init --agents` template, the schema manifest,
-/// and the generated SKILL.md section. The matrix refreshes on every reinstall
-/// because `upsert_managed_block` replaces the whole block wholesale.
-fn agents_block_body() -> String {
-    format!(
-        "{AGENTS_BLOCK_BODY}\n## Fallow task map\n\n{}",
-        crate::task_matrix::render_task_matrix_markdown()
-    )
-}
 
 /// Marker embedded in generated hook scripts so uninstall (and upgrades)
 /// can recognize a previously-generated file and remove it without `--force`.
@@ -1287,10 +1276,7 @@ pub fn find_managed_block_bounds(text: &str) -> Option<(usize, usize)> {
 /// block reads as deliberate rather than orphaned prose.
 pub fn upsert_managed_block(path: &Path, dry_run: bool) -> std::io::Result<AgentsOutcome> {
     let existing = read_optional_text(path)?.unwrap_or_default();
-    let new_block = format!(
-        "{AGENTS_BLOCK_START}\n{}{AGENTS_BLOCK_END}\n",
-        agents_block_body()
-    );
+    let new_block = format!("{AGENTS_BLOCK_START}\n{AGENTS_BLOCK_BODY}{AGENTS_BLOCK_END}\n");
 
     let (next, outcome) = if let Some((start, end)) = find_managed_block_bounds(&existing) {
         let end_line_end = existing[end..]
@@ -2163,7 +2149,7 @@ mod tests {
     }
 
     #[test]
-    fn agents_block_includes_task_matrix_and_is_idempotent() {
+    fn agents_block_points_to_the_skill_and_is_idempotent() {
         let tmp = tempdir().unwrap();
         let agents_path = tmp.path().join("AGENTS.md");
         std::fs::write(&agents_path, "# Project agents\n").unwrap();
@@ -2173,16 +2159,10 @@ mod tests {
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         let after_first = std::fs::read_to_string(&agents_path).unwrap();
 
-        // The managed block carries the task-to-command matrix.
-        assert!(after_first.contains("## Fallow task map"));
-        assert!(after_first.contains("When the agent is about to"));
-        for row in crate::task_matrix::TASK_MATRIX {
-            assert!(
-                after_first.contains(row.command),
-                "managed block missing task-matrix command {}",
-                row.command
-            );
-        }
+        // The task map lives in the skill, which loads on demand.
+        assert!(after_first.contains("The `fallow` skill has the task map"));
+        assert!(after_first.contains("`fallow schema` (`task_matrix`)"));
+        assert!(!after_first.contains("When the agent is about to"));
 
         // A second reinstall is byte-identical (replace-in-place idempotency).
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
@@ -2942,10 +2922,13 @@ mod tests {
 
     #[test]
     fn agents_block_is_routing_guidance_not_the_gate() {
-        let body = agents_block_body();
+        let body = AGENTS_BLOCK_BODY;
         assert!(!body.contains("Fallow local gate"));
         assert!(body.contains("PreToolUse hook"));
-        assert!(body.contains("fallow audit --format json --quiet --explain --gate-marker agent"));
+        assert!(body.contains(
+            "When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent`"
+        ));
+        assert!(body.contains("`gate=new-only`"));
     }
 }
 

@@ -26,3 +26,7 @@ Rejected promises throw a `FallowNodeError` with `message`, `exitCode`, and opti
 Enum-like fields take lowercase CLI-style literals (`"mild"`, `"cyclomatic"`, `"handle"`, `"low"`). Write-path commands (`fix`, `init`, `hooks install`, `hooks uninstall`, `license activate`, `coverage setup`) are not exposed; use the CLI for those.
 
 See <https://fallow.tools/docs/integrations/node-bindings/> for the full field reference.
+
+## Type the CLI JSON in TypeScript
+
+When a project has `fallow` installed as a dev-dependency and the agent is consuming `--format json` output from TypeScript code, `import type { CheckOutput, HealthOutput, DupesOutput, AuditOutput, FallowJsonOutput } from "fallow/types"` exposes the full output contract. Each envelope's `schema_version` field uses its own JSON-Schema-derived literal type, so a bump fails to compile only at call sites for the affected envelope. The legacy `SchemaVersion` alias remains pinned to the dead-code/check version for compatibility; gate new code on the envelope field or its specific version alias instead.
