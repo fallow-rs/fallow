@@ -45,6 +45,7 @@ pub(super) fn audit_review_benchmark_options<'a>(
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,

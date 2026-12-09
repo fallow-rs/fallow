@@ -37,6 +37,7 @@ mod audit_derived_run_tests;
 mod audit_diff_reader_tests;
 mod audit_diff_risk_tests;
 mod audit_fail_on_warnings_tests;
+mod audit_fail_on_weakening_tests;
 mod audit_focus_components_tests;
 mod audit_introduced_clone_rule_tests;
 mod audit_moved_code_tests;

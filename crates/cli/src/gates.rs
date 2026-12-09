@@ -749,9 +749,11 @@ pub fn audit_gate_outcomes(
     type_aware_meta: Option<&fallow_types::envelope::TypeAwareMeta>,
     type_aware_sidecar_missing: bool,
     parse_error: Option<GateOutcome>,
+    guardrail_weakening: Option<GateOutcome>,
 ) -> Option<GateOutcomes> {
     let mut gates = GateOutcomes::new();
     gates.insert(GateName::AuditVerdict, GateOutcome::new(verdict, true));
+    gates.insert_if(GateName::GuardrailWeakening, guardrail_weakening);
     gates.insert_if(
         GateName::TypeAwareRequire,
         type_aware_meta_outcome(type_aware_meta),

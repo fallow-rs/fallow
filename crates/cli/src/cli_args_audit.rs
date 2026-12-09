@@ -20,6 +20,30 @@ pub enum AuditWorsenedArg {
     Off,
 }
 
+/// CLI value of `--fail-on-weakening`, mirroring `fallow_config::WeakeningKind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum WeakeningKindArg {
+    /// A test was removed, skipped or focused, or a test file lost assertions.
+    TestWeakened,
+    /// A coverage threshold was lowered, or a Fallow rule became less strict.
+    ThresholdLowered,
+    /// A suppression comment or a Fallow ignore entry was added.
+    SuppressionAdded,
+    /// A security step was removed from CI, or a security sink was swapped.
+    SecurityCheckRemoved,
+}
+
+impl From<WeakeningKindArg> for fallow_config::WeakeningKind {
+    fn from(value: WeakeningKindArg) -> Self {
+        match value {
+            WeakeningKindArg::TestWeakened => Self::TestWeakened,
+            WeakeningKindArg::ThresholdLowered => Self::ThresholdLowered,
+            WeakeningKindArg::SuppressionAdded => Self::SuppressionAdded,
+            WeakeningKindArg::SecurityCheckRemoved => Self::SecurityCheckRemoved,
+        }
+    }
+}
+
 impl From<AuditWorsenedArg> for fallow_config::AuditWorsened {
     fn from(value: AuditWorsenedArg) -> Self {
         match value {

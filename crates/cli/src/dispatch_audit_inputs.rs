@@ -181,6 +181,32 @@ pub(super) fn audit_fail_on_warnings(
     }
 }
 
+/// `--fail-on-weakening` and `--no-fail-on-weakening` override
+/// `audit.failOnWeakening`. A bare `--fail-on-weakening` arms every kind. The
+/// review brief and the walkthrough views never fail a run, so the gate is
+/// off there.
+pub(super) fn audit_fail_on_weakening(
+    config: &fallow_config::AuditConfig,
+    args: &AuditDispatchArgs,
+) -> audit::WeakeningGate {
+    if args.no_fail_on_weakening || audit_renders_brief(args) {
+        audit::WeakeningGate::default()
+    } else if let Some(kinds) = &args.fail_on_weakening {
+        if kinds.is_empty() {
+            audit::WeakeningGate::new(fallow_config::WeakeningKind::ALL)
+        } else {
+            audit::WeakeningGate::new(kinds.iter().copied().map(Into::into))
+        }
+    } else {
+        config
+            .fail_on_weakening
+            .as_ref()
+            .map_or_else(audit::WeakeningGate::default, |value| {
+                audit::WeakeningGate::new(value.kinds())
+            })
+    }
+}
+
 /// `--gate-test-files` and `--no-gate-test-files` override
 /// `audit.gateTestFiles`.
 pub(super) fn audit_gate_test_files(
@@ -205,6 +231,29 @@ pub(super) fn audit_css_deep_enabled(
     audit_css_enabled(config, args)
         && !args.no_css_deep
         && (args.css_deep || config.css_deep.unwrap_or(true))
+}
+
+/// Name the flags that the review brief ignores, and `--mutation-report`,
+/// which only the review brief reads.
+pub(super) fn note_brief_flags(args: &AuditDispatchArgs) {
+    let brief = audit_renders_brief(args);
+    if brief && (!args.only.is_empty() || !args.skip.is_empty()) {
+        eprintln!(
+            "Note: --only and --skip have no effect on the review brief, which keeps every \
+             sub-analysis."
+        );
+    }
+    if brief && args.fail_on_weakening.is_some() {
+        eprintln!(
+            "Note: --fail-on-weakening has no effect on the review brief, which never fails a run."
+        );
+    }
+    if !brief && args.mutation_report.is_some() {
+        eprintln!(
+            "Note: --mutation-report has no effect without --brief: only the review brief \
+             reads it."
+        );
+    }
 }
 
 /// Name the health-only flags that a skipped health sub-analysis leaves without

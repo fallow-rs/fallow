@@ -5302,6 +5302,19 @@ for parse_case in 'config|' 'flag|INPUT_ARGS=--fail-on-parse-error'; do
   fi
 done
 
+# #6070: no input owns the guardrail-weakening gate either. The entry exists
+# only when `audit.failOnWeakening` or `--fail-on-weakening` armed it.
+WEAKENING_ENTRY='{"guardrail-weakening":{"status":"fail","enforced":true,"observed":2.0,"threshold":0.0,"threshold_label":"test-weakened,suppression-added"}}'
+run_gate_analyze "$(gate_envelope "$WEAKENING_ENTRY")" \
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="false"
+assert_contains "$GATE_STDOUT" "::error::Fallow guardrail-weakening gate failed: the change weakens 2 guardrail(s) (kinds: test-weakened,suppression-added). Restore the guardrail, or remove failOnWeakening and --fail-on-weakening." \
+  "gate: guardrail-weakening fails the job and names the kinds"
+if [ "$GATE_EXIT" = "1" ]; then
+  pass "gate: guardrail-weakening exits 1"
+else
+  fail "gate: guardrail-weakening exits 1" "got $GATE_EXIT: $GATE_STDOUT"
+fi
+
 # A file that nests too deep to parse counts for the gate, but it is not a
 # parser error, so the message names the reason instead.
 DEEP_PARSE_ENTRY='{"parse-error":{"status":"fail","enforced":true,"observed":1.0,"files":[{"path":"src/deep.ts","error_count":1,"panicked":true,"reason":"nesting-too-deep"}]}}'

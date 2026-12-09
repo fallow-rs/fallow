@@ -147,6 +147,15 @@ pub enum GateName {
     /// mutant was counted. Absent on a recheck, because the score of a
     /// recheck covers only the rechecked mutants.
     MutationMinScore,
+    /// `fallow audit --fail-on-weakening` or `audit.failOnWeakening`: the
+    /// change weakened a guardrail of an armed kind (a test, a threshold, a
+    /// suppression or a CI security check). `observed` is the number of
+    /// weakening signals of the armed kinds, `threshold` is zero, and
+    /// `threshold_label` is `all` or the armed kinds, comma-separated.
+    /// Absent unless the flag or the config key armed it, and absent on the
+    /// review brief, which never fails a run. `skipped` in a shallow clone
+    /// whose auto-detected base is HEAD.
+    GuardrailWeakening,
 }
 
 impl GateName {
@@ -157,7 +166,7 @@ impl GateName {
     /// the emitter rather than against a hand-kept list. A new variant belongs
     /// here as well as in [`Self::as_str`], whose match will not compile until
     /// it is named.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::ErrorSeverityFindings,
         Self::Regression,
         Self::StaleBaseline,
@@ -176,6 +185,7 @@ impl GateName {
         Self::TypeAwareFallback,
         Self::ParseError,
         Self::MutationMinScore,
+        Self::GuardrailWeakening,
     ];
 
     /// The kebab-case key this gate serializes as, for prose and lookups
@@ -201,6 +211,7 @@ impl GateName {
             Self::TypeAwareFallback => "type-aware-fallback",
             Self::ParseError => "parse-error",
             Self::MutationMinScore => "mutation-min-score",
+            Self::GuardrailWeakening => "guardrail-weakening",
         }
     }
 }
@@ -267,7 +278,7 @@ mod tests {
                 "{description}"
             );
         }
-        assert!(description.contains("`parse-error` and `mutation-min-score`."));
+        assert!(description.contains("`mutation-min-score` and `guardrail-weakening`."));
     }
 
     #[test]

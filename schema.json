@@ -4179,6 +4179,17 @@
             "null"
           ]
         },
+        "failOnWeakening": {
+          "description": "Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).\n\n`true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), and `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file). The `guardrail-weakening` entry of `gate_outcomes` reports the result. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-tests` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailOnWeakening"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "gateTestFiles": {
           "description": "Gate complexity findings in test files like findings in other files (default: `false`).\n\nBy default, `fallow audit` reports a complexity finding in a test file (a spec, a test directory, an end-to-end suite, a mock, or a fixture) with `effective_severity: warn` and `gate_exemption: \"test-file\"`, and the finding never fails the verdict. Set to `true` to remove this exemption: the finding has no `gate_exemption`, and the gate rules for findings in other files apply to it (CLI override: `--gate-test-files` and `--no-gate-test-files`). `fallow health` always reports test-file findings at their rule severity. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
@@ -4302,6 +4313,47 @@
           "description": "Keep growth in non-exceeded metrics inherited, while growth in an already exceeded metric still produces at least `warn`.",
           "type": "string",
           "const": "off"
+        }
+      ]
+    },
+    "FailOnWeakening": {
+      "description": "Value of `audit.failOnWeakening`: `true` gates every weakening kind,\n`false` gates none, and a list gates the listed kinds.",
+      "anyOf": [
+        {
+          "description": "`true` for every kind, `false` for none.",
+          "type": "boolean"
+        },
+        {
+          "description": "The kinds that fail the run.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WeakeningKind"
+          }
+        }
+      ]
+    },
+    "WeakeningKind": {
+      "description": "The kind of guardrail that a change weakened.",
+      "oneOf": [
+        {
+          "description": "A test was removed or skipped.",
+          "type": "string",
+          "const": "test-weakened"
+        },
+        {
+          "description": "A coverage or quality threshold was lowered.",
+          "type": "string",
+          "const": "threshold-lowered"
+        },
+        {
+          "description": "A suppression was added.",
+          "type": "string",
+          "const": "suppression-added"
+        },
+        {
+          "description": "A security check or step was removed from CI, or a security sink in a\nsource file was replaced by another sink of the same class or moved out\nof the static sink view.",
+          "type": "string",
+          "const": "security-check-removed"
         }
       ]
     },
