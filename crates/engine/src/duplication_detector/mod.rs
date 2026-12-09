@@ -55,7 +55,7 @@ use detect::{CloneDetector, ConsistencyScope};
 use normalize::{IdentifierBlinding, NormalizationPlan, normalize_and_hash_plan};
 pub use shared_parse::SharedParseTokens;
 use symlinks::{SymlinkMemo, mark_symlinked_instances};
-use tokenize::{TypeStripping, tokenize_file_with_options};
+use tokenize::TypeStripping;
 #[cfg(test)]
 pub use types::DetectionMode;
 pub use types::{DefaultIgnoreSkipCount, DefaultIgnoreSkips, DuplicatesConfig, DuplicationReport};
@@ -761,7 +761,15 @@ fn tokenize_duplication_source(
     ctx: &DuplicationTokenizeContext<'_>,
     source: &str,
 ) -> tokenize::FileTokens {
-    tokenize_file_with_options(&file.path, source, ctx.type_stripping, ctx.skip_imports)
+    let track_roles = ctx.token_cache.is_some()
+        || ctx.normalization.identifiers == IdentifierBlinding::LocalsOnly;
+    tokenize::tokenize_file_with_role_tracking(
+        &file.path,
+        source,
+        ctx.type_stripping,
+        ctx.skip_imports,
+        track_roles,
+    )
 }
 
 /// How the token cache stores the tokens of one run.
