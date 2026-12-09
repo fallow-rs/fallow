@@ -359,6 +359,14 @@ node scripts/mutation-bench.mjs --bin /tmp/fallow-candidate --base <base fallow>
   `--check` a missed target, makes the exit code 1. `--json` prints each
   run as JSON.
 
+## Mutation signal on fix commits
+
+`scripts/mutation-signal.mjs` measures how the output of `fallow mutation`
+relates to fix commits of public projects. The ledger is
+`benchmarks/mutation-signal.json`. See the section "Signal on fix commits" in
+[mutation-testing.md](mutation-testing.md) for the selection rule, the facts
+and the results. The script does not run in pull-request CI.
+
 ## Validation
 
 Run this before changing benchmark matrices or bench targets:
