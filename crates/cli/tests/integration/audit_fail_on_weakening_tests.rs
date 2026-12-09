@@ -427,3 +427,69 @@ fn an_edit_of_a_proof_rule_pack_gives_a_trusted_signal() {
         "{brief}"
     );
 }
+
+/// The `trusted-file-edited` signals of the brief, as `(file, evidence)`.
+fn trusted_signals(dir: &Path) -> Vec<(String, String)> {
+    let (_, brief) = audit_json(dir, &["--brief"]);
+    brief["weakening"]
+        .as_array()
+        .expect("weakening array")
+        .iter()
+        .filter(|signal| signal["kind"] == "trusted-file-edited")
+        .map(|signal| {
+            (
+                signal["file"].as_str().unwrap_or_default().to_owned(),
+                signal["evidence"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn removing_the_proof_rule_pack_from_the_config_gives_a_trusted_signal() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    fs::write(tmp.path().join(".fallowrc.json"), "{}").unwrap();
+
+    assert_eq!(
+        trusted_signals(tmp.path()),
+        [(
+            ".fallowrc.json".to_owned(),
+            "Fallow config that loads a proof producer rule".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_renamed_and_emptied_rule_pack_gives_a_trusted_signal() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    // A second pack that no config loads, so the base run reads the same
+    // config. Most rules stay, so git reports a rename, and the scan reads
+    // the base text under the old path.
+    let calls: Vec<String> = (0..12)
+        .map(|index| {
+            format!(r#"{{"id":"no-call-{index}","kind":"banned-call","callees":["call{index}"]}}"#)
+        })
+        .collect();
+    let pack = |extra: &str| {
+        format!(
+            r#"{{"version":1,"name":"extra","rules":[{}{extra}]}}"#,
+            calls.join(",\n")
+        )
+    };
+    fs::write(
+        tmp.path().join("extra.json"),
+        pack(r#",{"id":"trusted","kind":"gdp-proof-producer","allowedFiles":["src/proofs/**"]}"#),
+    )
+    .unwrap();
+    commit_all(tmp.path(), "extra pack");
+    git(tmp.path(), &["mv", "extra.json", "moved.json"]);
+    fs::write(tmp.path().join("moved.json"), pack("")).unwrap();
+
+    assert_eq!(
+        trusted_signals(tmp.path()),
+        [(
+            "moved.json".to_owned(),
+            "config or rule pack file with a proof producer rule".to_owned()
+        )]
+    );
+}

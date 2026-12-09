@@ -845,7 +845,9 @@ line states exit code 0.
   the rule packs from the head run, for any analysis selection. A changed
   config or rule pack file whose base or head text names a `proof-producer`
   kind also gives the signal, because a change can remove or narrow a rule
-  there. A config change that switches `policy-violation` off gives a
+  there; a renamed file reads its base text under the old path. A changed
+  Fallow config file gives the signal when the head config has a proof rule,
+  or when its merge-base version loads a pack whose base text names one. A config change that switches `policy-violation` off gives a
   `threshold-lowered` signal. Two scans are local to
   the brief
   (`crates/cli/src/audit_security_scan.rs`), and both give

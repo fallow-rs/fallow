@@ -208,8 +208,14 @@ fn trusting_rules<'r>(
 /// trusted. The evidence names each such rule as `<pack>/<rule-id>`.
 #[must_use]
 pub fn trusted_file_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
-    let mut signals = rule_pack_edit_signals(scan);
-    signals.extend(allowed_file_signals(scan));
+    let renamed_from: FxHashMap<PathBuf, PathBuf> =
+        fallow_engine::changed_files::try_get_renamed_files(scan.root, scan.base_ref)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|rename| (rename.to, rename.from))
+            .collect();
+    let mut signals = rule_pack_edit_signals(scan, &renamed_from);
+    signals.extend(allowed_file_signals(scan, &renamed_from));
     signals.sort_by(|a, b| a.file.cmp(&b.file));
     signals.dedup_by(|a, b| a.file == b.file);
     signals
@@ -221,12 +227,20 @@ const RULE_PACK_EXTENSIONS: [&str; 6] = ["json", "jsonc", "json5", "toml", "yaml
 /// The rule kind text that both proof producer kinds contain.
 const PROOF_PRODUCER_KIND: &str = "proof-producer";
 
-/// One signal for each changed config or rule pack file whose base or head
-/// text names a proof producer rule kind. A change can remove, narrow or
-/// switch off such a rule in the file, and the head config then no longer
-/// shows it, so the scan reads the text of both sides.
-fn rule_pack_edit_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
-    let candidates: Vec<(&PathBuf, String)> = scan
+/// One signal for each changed config or rule pack file that can define a
+/// proof producer rule. A change can remove, narrow or switch off such a rule
+/// there, and the head config then no longer shows it, so the scan reads the
+/// merge-base side too:
+///
+/// - a file whose base or head text names a proof producer kind, with the
+///   base text of a renamed file read under its old path;
+/// - a Fallow config file when the head config has a proof producer rule, or
+///   when its base version loads a rule pack whose base text names one.
+fn rule_pack_edit_signals(
+    scan: TrustedScan<'_>,
+    renamed_from: &FxHashMap<PathBuf, PathBuf>,
+) -> Vec<WeakeningSignal> {
+    let candidates: Vec<(&PathBuf, String, String)> = scan
         .changed_files
         .iter()
         .filter(|path| {
@@ -236,45 +250,131 @@ fn rule_pack_edit_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
         })
         .filter(|path| path.starts_with(scan.root))
         .map(|path| {
+            let base_path = renamed_from.get(path).unwrap_or(path);
             (
                 path,
                 fallow_types::path_util::display_relative(scan.root, path),
+                fallow_types::path_util::display_relative(scan.root, base_path),
             )
         })
         .collect();
     if candidates.is_empty() {
         return Vec::new();
     }
-    let relative: Vec<String> = candidates.iter().map(|(_, rel)| rel.clone()).collect();
-    let base = fallow_engine::changed_files::try_read_merge_base_files(
-        scan.root,
-        scan.base_ref,
-        &relative,
-    )
-    .unwrap_or_default();
+    let base_paths: Vec<String> = candidates.iter().map(|(_, _, base)| base.clone()).collect();
+    let base = base_texts(scan, &base_paths);
+    let head_has_proof_rules = scan.config.is_some_and(|config| {
+        config
+            .rule_packs
+            .iter()
+            .any(|pack| pack.rules.iter().any(|rule| rule.kind.is_proof_producer()))
+    });
     candidates
         .into_iter()
-        .filter(|(path, rel)| {
+        .filter_map(|(path, rel, base_rel)| {
             let head = fallow_types::read_guard::read_to_string_bounded(
                 path,
                 fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
             )
             .unwrap_or_default();
-            head.contains(PROOF_PRODUCER_KIND)
-                || base
-                    .get(rel)
-                    .is_some_and(|text| text.contains(PROOF_PRODUCER_KIND))
-        })
-        .map(|(_, rel)| WeakeningSignal {
-            kind: WeakeningKind::TrustedFileEdited,
-            file: rel,
-            evidence: "config or rule pack file with a proof producer rule".to_owned(),
+            let base_text = base.get(&base_rel).map(String::as_str);
+            let evidence = if head.contains(PROOF_PRODUCER_KIND)
+                || base_text.is_some_and(|text| text.contains(PROOF_PRODUCER_KIND))
+            {
+                "config or rule pack file with a proof producer rule"
+            } else if is_config_file(path)
+                && (head_has_proof_rules
+                    || base_text.is_some_and(|text| base_loads_proof_pack(scan, &base_rel, text)))
+            {
+                "Fallow config that loads a proof producer rule"
+            } else {
+                return None;
+            };
+            Some(WeakeningSignal {
+                kind: WeakeningKind::TrustedFileEdited,
+                file: rel,
+                evidence: evidence.to_owned(),
+            })
         })
         .collect()
 }
 
+/// The merge-base text of each root-relative path. A path that the merge
+/// base does not have is missing from the result.
+fn base_texts(
+    scan: TrustedScan<'_>,
+    paths: &[String],
+) -> std::collections::BTreeMap<String, String> {
+    fallow_engine::changed_files::try_read_merge_base_files(scan.root, scan.base_ref, paths)
+        .unwrap_or_default()
+}
+
+fn is_config_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| fallow_types::config_file_names::CONFIG_FILE_NAMES.contains(&name))
+}
+
+/// Whether the base text of the config at `config_rel` lists a rule pack
+/// whose merge-base text names a proof producer kind.
+fn base_loads_proof_pack(scan: TrustedScan<'_>, config_rel: &str, text: &str) -> bool {
+    let is_toml = Path::new(config_rel)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"));
+    let packs: Vec<String> = if is_toml {
+        toml::from_str::<toml::Value>(text)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("rulePacks")
+                    .and_then(toml::Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .collect()
+                    })
+            })
+            .unwrap_or_default()
+    } else {
+        fallow_config::jsonc::parse_to_value::<serde_json::Value>(
+            text.trim_start_matches('\u{FEFF}'),
+        )
+        .ok()
+        .and_then(|value| {
+            value
+                .get("rulePacks")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_owned))
+                        .collect()
+                })
+        })
+        .unwrap_or_default()
+    };
+    let dir = Path::new(config_rel)
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
+    let pack_paths: Vec<String> = packs
+        .iter()
+        .map(|pack| {
+            fallow_types::path_util::display_relative(Path::new(""), &dir.join(pack))
+                .trim_start_matches("./")
+                .to_owned()
+        })
+        .collect();
+    base_texts(scan, &pack_paths)
+        .values()
+        .any(|pack| pack.contains(PROOF_PRODUCER_KIND))
+}
+
 /// The signals of changed files that an enabled proof producer rule trusts.
-fn allowed_file_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
+fn allowed_file_signals(
+    scan: TrustedScan<'_>,
+    renamed_from: &FxHashMap<PathBuf, PathBuf>,
+) -> Vec<WeakeningSignal> {
     let Some(config) = scan.config else {
         return Vec::new();
     };
@@ -282,12 +382,6 @@ fn allowed_file_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
     if rules.is_empty() {
         return Vec::new();
     }
-    let renamed_from: FxHashMap<PathBuf, PathBuf> =
-        fallow_engine::changed_files::try_get_renamed_files(scan.root, scan.base_ref)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|rename| (rename.to, rename.from))
-            .collect();
     scan.changed_files
         .iter()
         .filter_map(|path| {
