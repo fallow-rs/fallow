@@ -106,6 +106,7 @@ mod tests {
                     cwe: None,
                     callee: None,
                     url_shape: None,
+                    imported_callee: None,
                 },
                 boundary: SecurityCandidateBoundary::default(),
                 network: None,

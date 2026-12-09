@@ -1024,6 +1024,7 @@ fn client_leak_candidate(
             cwe: None,
             callee,
             url_shape: None,
+            imported_callee: None,
         },
         boundary: SecurityCandidateBoundary::default(),
         network: None,

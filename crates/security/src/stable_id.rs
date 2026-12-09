@@ -245,6 +245,7 @@ mod tests {
                     cwe: None,
                     callee: Some("API_KEY".to_owned()),
                     url_shape: None,
+                    imported_callee: None,
                 },
                 boundary: SecurityCandidateBoundary::default(),
                 network: None,

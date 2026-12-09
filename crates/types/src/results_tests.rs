@@ -1185,6 +1185,7 @@ fn finding_ignore_retains_security_findings_and_blind_spot_diagnostics() {
                     cwe: Some(79),
                     callee: None,
                     url_shape: None,
+                    imported_callee: None,
                 },
                 boundary: SecurityCandidateBoundary::default(),
                 network: None,

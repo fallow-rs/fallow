@@ -16650,6 +16650,13 @@
           ],
           "description": "The sink callee (the dangerous function or member path, e.g.\n`\"el.innerHTML\"`, `\"child_process.exec\"`) captured by the catalogue match.\nFor `server-only-import` this is the imported server-only module\nspecifier (e.g. `\"node:fs\"`, `\"next/headers\"`). The module of the last\ntrace hop has this import. For a transitive candidate, that module is\nnot the file at `path`. `None` for the secret leak, for a React Router\n`.server` sink, and for matches that name no callee."
         },
+        "imported_callee": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The callee with the exported name in place of a local alias, when the\ncatalogue row matched an import under another name. For\n`import { redirect as go } from \"react-router\"` and `go(next)`,\n`callee` is `\"go\"` and `imported_callee` is `\"redirect\"`. Absent when\nthe code calls the import under its own name."
+        },
         "url_shape": {
           "anyOf": [
             {

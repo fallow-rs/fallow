@@ -2156,10 +2156,7 @@ mod tests {
                     path: root.join("src/app.tsx"),
                     line: 12,
                     col: 3,
-                    category: None,
-                    cwe: None,
-                    callee: None,
-                    url_shape: None,
+                    ..SecurityCandidateSink::default()
                 },
                 boundary: SecurityCandidateBoundary {
                     client_server: true,

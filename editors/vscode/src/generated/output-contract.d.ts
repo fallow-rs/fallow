@@ -18472,6 +18472,14 @@ cwe?: (number | null)
  */
 callee?: (string | null)
 /**
+ * The callee with the exported name in place of a local alias, when the
+ * catalogue row matched an import under another name. For
+ * `import { redirect as go } from "react-router"` and `go(next)`,
+ * `callee` is `"go"` and `imported_callee` is `"redirect"`. Absent when
+ * the code calls the import under its own name.
+ */
+imported_callee?: (string | null)
+/**
  * URL construction shape for SSRF and open-redirect style candidates when
  * fallow can classify whether the origin is fixed or dynamic. Absent for
  * non-URL sinks and unclassified URL expressions.
