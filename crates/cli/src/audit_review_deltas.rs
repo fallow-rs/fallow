@@ -60,3 +60,38 @@ pub(super) fn compute_review_deltas(
         )
     })
 }
+
+/// Aggregate per-(changed, consumer) coordination gaps into ONE contract anchor
+/// per changed file (R1 batch-consolidate), with the distinct-consumer count as
+/// the blast and the union of consumed symbols as the contract. Sorted by changed
+/// file for deterministic output.
+pub(super) fn aggregate_coordination_gaps(
+    gaps: &[fallow_engine::module_graph::CoordinationGapPaths],
+) -> Vec<crate::audit_decision_surface::CoordinationAnchor> {
+    use crate::audit_decision_surface::CoordinationAnchor;
+    let mut by_file: FxHashMap<String, (u64, FxHashSet<String>)> = FxHashMap::default();
+    for gap in gaps {
+        let entry = by_file
+            .entry(gap.changed_file.clone())
+            .or_insert_with(|| (0, FxHashSet::default()));
+        entry.0 += 1;
+        for symbol in &gap.consumed_symbols {
+            entry.1.insert(symbol.clone());
+        }
+    }
+    let mut anchors: Vec<CoordinationAnchor> = by_file
+        .into_iter()
+        .map(|(changed_file, (consumer_count, symbols))| {
+            let mut consumed_symbols: Vec<String> = symbols.into_iter().collect();
+            consumed_symbols.sort_unstable();
+            CoordinationAnchor {
+                changed_file,
+                consumed_symbols,
+                consumer_count,
+                line: 0,
+            }
+        })
+        .collect();
+    anchors.sort_by(|a, b| a.changed_file.cmp(&b.changed_file));
+    anchors
+}

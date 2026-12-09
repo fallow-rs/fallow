@@ -839,9 +839,14 @@ line states exit code 0.
   a projection of these findings (`crates/cli/src/audit_weakening.rs`). Do not
   add a second detector there. The trusted-file scan in the same file gives one
   `trusted-file-edited` signal for each changed file that the `allowedFiles`
-  of an enabled proof producer rule match. It reads the rule packs from the
-  head config of the dead-code run, or of the duplication run when dead code
-  is off, so a run with neither gives no such signal. Two scans are local to
+  of an enabled proof producer rule match, within the `files`, `exclude` and
+  `zones` scope of the rule and the `policy-violation` severity of the file.
+  A renamed file counts when its old or new path is trusted. The scan reads
+  the rule packs from the head run, for any analysis selection. A changed
+  config or rule pack file whose base or head text names a `proof-producer`
+  kind also gives the signal, because a change can remove or narrow a rule
+  there. A config change that switches `policy-violation` off gives a
+  `threshold-lowered` signal. Two scans are local to
   the brief
   (`crates/cli/src/audit_security_scan.rs`), and both give
   `security-check-removed` signals: the removed-security-step scan of CI

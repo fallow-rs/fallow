@@ -322,3 +322,108 @@ fn an_edit_outside_the_trusted_files_gives_no_trusted_signal() {
         0.0
     );
 }
+
+/// Edit the trusted file of the proof fixture.
+fn edit_trusted_file(dir: &Path) {
+    fs::write(
+        dir.join("src/proofs/admin.ts"),
+        "export const isAdmin = (role: string): boolean => role !== '';\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_trusted_file_scan_reads_rule_packs_under_any_analysis_selection() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    edit_trusted_file(tmp.path());
+
+    let (code, json) = audit_json(
+        tmp.path(),
+        &[
+            "--only",
+            "health",
+            "--fail-on-weakening=trusted-file-edited",
+        ],
+    );
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(
+        json["gate_outcomes"]["guardrail-weakening"]["observed"],
+        1.0
+    );
+}
+
+#[test]
+fn a_rule_out_of_scope_or_switched_off_gives_no_trusted_signal() {
+    for config in [
+        r#"{"rulePacks": ["proofs.json"], "rules": {"policy-violation": "off"}}"#,
+        r#"{"rulePacks": ["proofs.json"], "overrides": [{"files": ["src/proofs/**"], "rules": {"policy-violation": "off"}}]}"#,
+    ] {
+        let tmp = proof_fixture(config);
+        edit_trusted_file(tmp.path());
+        let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=trusted-file-edited"]);
+        assert_eq!(code, 0, "{config}: {json}");
+        assert_eq!(
+            json["gate_outcomes"]["guardrail-weakening"]["observed"], 0.0,
+            "{config}"
+        );
+    }
+
+    let tmp = proof_fixture(r#"{"rulePacks": ["scoped.json"]}"#);
+    fs::write(
+        tmp.path().join("scoped.json"),
+        PROOF_PACK.replace(
+            r#""allowedFiles""#,
+            r#""exclude":["src/proofs/**"],"allowedFiles""#,
+        ),
+    )
+    .unwrap();
+    commit_all(tmp.path(), "scoped pack");
+    edit_trusted_file(tmp.path());
+    let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=trusted-file-edited"]);
+    assert_eq!(code, 0, "{json}");
+}
+
+#[test]
+fn a_trusted_file_renamed_out_of_the_allowed_files_gives_a_signal() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    git(tmp.path(), &["mv", "src/proofs/admin.ts", "src/admin.ts"]);
+
+    let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=trusted-file-edited"]);
+    assert_eq!(code, 1, "{json}");
+    let (_, brief) = audit_json(tmp.path(), &["--brief"]);
+    let signal = brief["weakening"]
+        .as_array()
+        .expect("weakening array")
+        .iter()
+        .find(|signal| signal["kind"] == "trusted-file-edited")
+        .expect("rename signal");
+    assert_eq!(signal["file"], "src/admin.ts");
+    assert_eq!(
+        signal["evidence"],
+        "trusted proof producer file of proofs/trusted (renamed from src/proofs/admin.ts)"
+    );
+}
+
+#[test]
+fn an_edit_of_a_proof_rule_pack_gives_a_trusted_signal() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    fs::write(
+        tmp.path().join("proofs.json"),
+        PROOF_PACK.replace(r#"["src/proofs/**"]"#, r#"["src/**"]"#),
+    )
+    .unwrap();
+
+    let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=trusted-file-edited"]);
+    assert_eq!(code, 1, "{json}");
+    let (_, brief) = audit_json(tmp.path(), &["--brief"]);
+    assert!(
+        brief["weakening"]
+            .as_array()
+            .expect("weakening array")
+            .iter()
+            .any(
+                |signal| signal["kind"] == "trusted-file-edited" && signal["file"] == "proofs.json"
+            ),
+        "{brief}"
+    );
+}

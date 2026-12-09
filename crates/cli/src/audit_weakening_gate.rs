@@ -124,9 +124,12 @@ pub(super) fn evaluate(
     };
     if gate.arms(WeakeningKind::TrustedFileEdited) {
         signals.extend(super::weakening::trusted_file_signals(
-            scan.config,
-            scan.root,
-            scan.changed_files,
+            super::weakening::TrustedScan {
+                config: scan.config,
+                root: scan.root,
+                base_ref: scan.base_ref,
+                changed_files: scan.changed_files,
+            },
         ));
     }
     signals.retain(|signal| gate.arms(signal.kind));
