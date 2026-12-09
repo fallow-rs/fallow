@@ -1504,7 +1504,7 @@ impl ModuleGraph {
 
     /// The files that import `target` through an edge that runs its code in
     /// a test. A type-only import gives no test reach, as in
-    /// [`Edge::runs_target_code_in_tests`].
+    /// the test reachability of the graph.
     pub fn test_reach_importers_of(&self, target: FileId) -> impl Iterator<Item = FileId> + '_ {
         self.importers_of(target)
             .iter()
