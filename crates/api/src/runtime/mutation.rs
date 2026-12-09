@@ -595,6 +595,22 @@ struct WorktreeEnd {
 
 /// Compares the worktree with `start`. A failed end snapshot is a fact of
 /// the report, never a reason to drop the run result or its error.
+/// The end-of-run worktree check of a run that started with `start`.
+fn settle_run(
+    start: Option<&WorktreeSnapshot>,
+    planned: &Planned,
+    output_paths: &[PathBuf],
+) -> WorktreeEnd {
+    settle_worktree(start, |start| {
+        take_worktree_snapshot(
+            planned.resolved.root(),
+            &planned.cache_dir,
+            output_paths,
+            Some(start),
+        )
+    })
+}
+
 fn settle_worktree(
     start: Option<&WorktreeSnapshot>,
     take_end: impl FnOnce(&WorktreeSnapshot) -> ProgrammaticResult<Option<WorktreeSnapshot>>,
@@ -1445,16 +1461,7 @@ pub fn run_mutation_with_progress(
     let plan_ms = millis(started.elapsed());
     let execution = execute(options, &planned, deadline, progress);
     progress(MutationProgress::Finalize);
-    let settle = || {
-        settle_worktree(start_snapshot.as_ref(), |start| {
-            take_worktree_snapshot(
-                planned.resolved.root(),
-                &planned.cache_dir,
-                &options.output_paths,
-                Some(start),
-            )
-        })
-    };
+    let settle = || settle_run(start_snapshot.as_ref(), &planned, &options.output_paths);
     let execution = execution.map_err(|error| with_worktree_facts(error, &settle()))?;
     let plan = &planned.plan;
     let outcome = execution.outcome.as_ref();

@@ -479,16 +479,7 @@ fn instrument_text(
         emit_sites.is_empty(),
     );
     let top_level = if record {
-        let mutant_spans: Vec<(u32, u32)> = mutants.iter().map(|mutant| mutant.span).collect();
-        let site_spans: Vec<(u32, u32)> = emit_sites.iter().map(|site| site.span).collect();
-        record::record_insertions(
-            &parsed.program,
-            &record::RecordInput {
-                path: input.path,
-                mutants: &mutant_spans,
-                sites: &site_spans,
-            },
-        )
+        record_insertions(&parsed.program, input.path, &mutants, &emit_sites)
     } else {
         Vec::new()
     };
@@ -515,6 +506,25 @@ fn instrument_text(
     }
     let outline = probed.map(|((_, outline), _)| outline);
     Ok((Instrumented { mutants, code, map }, outline))
+}
+
+/// The argument recording wraps of the exported functions that hold a mutant.
+fn record_insertions(
+    program: &oxc_ast::ast::Program<'_>,
+    path: &str,
+    mutants: &[Mutant],
+    sites: &[emit::EmitSite],
+) -> Vec<emit::Insertion> {
+    let mutant_spans: Vec<(u32, u32)> = mutants.iter().map(|mutant| mutant.span).collect();
+    let site_spans: Vec<(u32, u32)> = sites.iter().map(|site| site.span).collect();
+    record::record_insertions(
+        program,
+        &record::RecordInput {
+            path,
+            mutants: &mutant_spans,
+            sites: &site_spans,
+        },
+    )
 }
 
 /// Parses the text of `input`. A text that is too large or that does not
