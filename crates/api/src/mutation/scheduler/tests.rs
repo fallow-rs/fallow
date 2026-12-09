@@ -295,6 +295,7 @@ fn script(
 
 fn plan(ids: &[&str]) -> SchedulePlan {
     SchedulePlan {
+        limit_exempt: FxHashSet::default(),
         mutants: ids
             .iter()
             .map(|id| ScheduledMutant {
@@ -1505,6 +1506,33 @@ fn covered_pending_mutants_fill_the_limit_that_uncovered_planned_mutants_leave()
         "a covered pending mutant after the filled limit stays pending"
     );
     assert_eq!(outcome.promoted, vec!["m1".to_owned()]);
+}
+
+#[test]
+fn an_uncovered_exempt_mutant_frees_no_place_of_the_limit() {
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |_, run| Ok(run_result(run, RunStatus::Killed, Some(&tid("t1")))),
+    ));
+    // The limit is one operator mutant: m1. The authored mutant m3 is outside
+    // the limit and has no dry-run hit, so the pending m2 must stay pending.
+    let mut plan = plan(&["m1", "m3"]);
+    plan.limit_exempt = std::iter::once("m3".to_owned()).collect();
+    plan.pending = vec![ScheduledMutant {
+        id: "m2".to_owned(),
+        file: "src/a.ts".to_owned(),
+        function: None,
+    }];
+    let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
+    let ran: Vec<String> = spawner
+        .runs()
+        .into_iter()
+        .filter_map(|(_, run)| run.mutant_id)
+        .collect();
+    assert_eq!(ran, vec!["m1".to_owned()]);
+    assert_eq!(status(&outcome, "m3"), MutantStatus::NoCoverage);
+    assert!(!outcome.results.contains_key("m2"));
+    assert!(outcome.promoted.is_empty());
 }
 
 #[test]

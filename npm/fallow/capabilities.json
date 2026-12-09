@@ -1494,6 +1494,12 @@
           "description": "A verdict document that marks mutants as equivalent. Equivalent mutants leave the score"
         },
         {
+          "name": "--mutants",
+          "type": "string",
+          "required": false,
+          "description": "A JSON array of authored mutants: entries with `id`, `source`, `find`, `replace`, `intent` and `author`. Each edit runs in memory as a mutant with the operator `authored`. The report lists them in `authored`, outside the score"
+        },
+        {
           "name": "--setup-timeout",
           "type": "string",
           "required": false,

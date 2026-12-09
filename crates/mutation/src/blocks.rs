@@ -121,6 +121,7 @@ pub fn instrument_blocks(
             observe: false,
             excluded: options.excluded.clone(),
             base_source: None,
+            authored: Vec::new(),
         };
         let (result, _) = instrument_text(&input, &local_options, &mut seen_ids)?;
         append_block(result, start, &starts, &mut output)?;

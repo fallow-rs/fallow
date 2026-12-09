@@ -266,6 +266,17 @@ pub struct MutationArgs {
     /// mutants leave the score.
     #[arg(long, value_name = "PATH", help_heading = "Detection")]
     pub verdicts: Option<PathBuf>,
+    /// A JSON array of authored mutants: entries with `id`, `source`,
+    /// `find`, `replace`, `intent` and `author`. Each edit runs in memory
+    /// as a mutant with the operator `authored`. The report lists them in
+    /// `authored`, outside the score.
+    #[arg(
+        long = "mutants",
+        value_name = "PATH",
+        conflicts_with_all = ["plan", "recheck"],
+        help_heading = "Detection"
+    )]
+    pub authored_mutants: Option<PathBuf>,
     /// Wait this long for each runner process to start, finish its dry run or
     /// reload, for example `5m` on a slow or busy host (default: `2m`).
     #[arg(long, value_name = "DURATION", help_heading = "Run")]
@@ -501,27 +512,36 @@ fn min_score(input: &MutationCliInput<'_>) -> Result<Option<f64>, ProgrammaticEr
 /// # Errors
 ///
 /// Returns an exit-2 error for an invalid flag value or a scope conflict.
-pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, ProgrammaticError> {
-    let time_budget = match input.args.time_budget.as_deref() {
-        Some(text) => Some(parse_duration(text).ok_or_else(|| {
+/// The duration of a flag such as `--time-budget`, or `None` without it.
+fn duration_flag(
+    text: Option<&str>,
+    flag: &str,
+    context: &str,
+) -> Result<Option<Duration>, ProgrammaticError> {
+    text.map(|text| {
+        parse_duration(text).ok_or_else(|| {
             input_error(
-                format!("--time-budget `{text}` is not a duration such as 90s, 10m or 1h"),
-                "mutation.timeBudget",
+                format!("{flag} `{text}` is not a duration such as 90s, 10m or 1h"),
+                context,
             )
-        })?),
-        None => None,
-    };
+        })
+    })
+    .transpose()
+}
+
+pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, ProgrammaticError> {
+    let time_budget = duration_flag(
+        input.args.time_budget.as_deref(),
+        "--time-budget",
+        "mutation.timeBudget",
+    )?;
     let mutant_time_cap = mutant_time_cap(input)?;
     let (reach_selection, reach_selection_source) = reach_selection(input)?;
-    let runner_timeout = match input.args.setup_timeout.as_deref() {
-        Some(text) => Some(parse_duration(text).ok_or_else(|| {
-            input_error(
-                format!("--setup-timeout `{text}` is not a duration such as 90s, 10m or 1h"),
-                "mutation.setupTimeout",
-            )
-        })?),
-        None => None,
-    };
+    let runner_timeout = duration_flag(
+        input.args.setup_timeout.as_deref(),
+        "--setup-timeout",
+        "mutation.setupTimeout",
+    )?;
     let runner_config = match input.args.runner_config.as_deref() {
         Some(raw) => Some(
             crate::scope_path::resolve_scope_path(input.root, raw)
@@ -601,6 +621,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
         retry_scope: retry_scope(input),
         mutant_time_cap,
         repeat_dry_run: input.args.repeat_dry_run,
+        authored: authored_mutants(input)?,
     })
 }
 
@@ -659,6 +680,36 @@ pub fn inspect_flags(input: &MutationCliInput<'_>) -> String {
         flags.push_str(&path_argument(config));
     }
     flags
+}
+
+/// The entries of `--mutants`, or none without the flag.
+fn authored_mutants(
+    input: &MutationCliInput<'_>,
+) -> Result<Vec<fallow_api::AuthoredMutantSpec>, ProgrammaticError> {
+    input
+        .args
+        .authored_mutants
+        .as_deref()
+        .map_or_else(|| Ok(Vec::new()), read_authored_mutants)
+}
+
+/// Reads and checks the document of `--mutants`, so an invalid document
+/// stops the command before any test runs.
+fn read_authored_mutants(
+    path: &Path,
+) -> Result<Vec<fallow_api::AuthoredMutantSpec>, ProgrammaticError> {
+    let error = |message: String| {
+        ProgrammaticError::new(message, INPUT_EXIT_CODE)
+            .with_code("FALLOW_MUTATION_AUTHORED_INVALID")
+            .with_context("mutation.mutants")
+    };
+    let file = std::fs::File::open(path)
+        .map_err(|e| error(format!("failed to read {}: {e}", path.display())))?;
+    let mut bytes = Vec::new();
+    file.take(fallow_api::MAX_AUTHORED_INPUT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| error(format!("failed to read {}: {e}", path.display())))?;
+    fallow_api::parse_authored_mutants(&bytes)
 }
 
 fn read_verdicts(path: &Path) -> Result<Vec<u8>, ProgrammaticError> {
@@ -996,9 +1047,11 @@ fn emit_human(
         .as_ref()
         .map(recheck::render)
         .or_else(|| report.compare.as_ref().map(compare::render));
+    let authored_text = report.authored.as_ref().map(authored_human::render);
     for line in text
         .lines()
         .chain(section_text.iter().flat_map(|text| text.lines()))
+        .chain(authored_text.iter().flat_map(|text| text.lines()))
     {
         crate::report::sink::outln!("{line}");
     }
@@ -1006,6 +1059,9 @@ fn emit_human(
 
 #[path = "mutation_recheck.rs"]
 mod recheck;
+
+#[path = "mutation_authored_human.rs"]
+mod authored_human;
 
 #[path = "mutation_compare.rs"]
 mod compare;

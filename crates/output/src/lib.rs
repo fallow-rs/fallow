@@ -78,6 +78,11 @@ mod lean_profile;
 mod list_envelopes;
 mod markdown_prose;
 mod mutation;
+mod mutation_authored;
+pub use mutation_authored::{
+    AuthoredMutantCounts, AuthoredMutantResult, AuthoredMutantRun, AuthoredMutantStatus,
+    AuthoredNotAppliedReason, MutationAuthoredOutput,
+};
 mod mutation_cache;
 mod mutation_cause;
 mod mutation_ci;

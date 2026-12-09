@@ -10,8 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fallow_engine::mutation::{
-    MutantDisposition, MutationPlan, MutationPlanRequest, PlanChoice,
-    plan_mutations_for_session_with,
+    MutationPlan, MutationPlanRequest, PlanChoice, plan_mutations_for_session_with,
 };
 use fallow_engine::session::AnalysisSession;
 use fallow_output::{
@@ -23,7 +22,9 @@ use fallow_output::{
 use fallow_types::envelope::ElapsedMs;
 use rustc_hash::FxHashSet;
 
-use super::mutation_after_run::{AfterRun, after_run_passes};
+use super::mutation_after_run::{AfterRun, scored_results};
+pub(super) use super::mutation_authored::schedule_plan;
+use super::mutation_authored::{has_unretried, validated_authored, write_run};
 use super::mutation_cache::{dry_run_cache, key_files, open_result_cache, store_results};
 use super::mutation_observe::{ObservePass, observe_pass};
 use super::mutation_record::record_and_search;
@@ -41,19 +42,19 @@ use crate::mutation::node_args::node_test_args;
 use crate::mutation::protocol::{InitOptions, InitRequest};
 use crate::mutation::recorded_args::RecordPass;
 use crate::mutation::report::{
-    CompletionFacts, baseline_failures, completion, function_results, issues, kebab,
-    mutant_results, plan_counts, plan_files, plan_mutants, reverted_changes, skipped_files,
-    skipped_tests_issue, tool_version, unmatched_paths,
+    CompletionFacts, baseline_failures, completion, function_results, issues, kebab, plan_counts,
+    plan_files, plan_mutants, reverted_changes, skipped_files, skipped_tests_issue, tool_version,
+    unmatched_paths,
 };
 use crate::mutation::result_cache::ResultCache;
-use crate::mutation::run_dir::{RunDir, RunFile, write_run_dir};
+use crate::mutation::run_dir::{RunDir, RunFile};
 use crate::mutation::runner_select::{Runner, select_runner};
 use crate::mutation::runner_version::{plan_runner, runner_version_help};
 use crate::mutation::scheduler::clock::SystemClock;
 use crate::mutation::scheduler::modes::ModeUse;
 use crate::mutation::scheduler::{
-    OutcomeJournal, ScheduleConfig, ScheduleError, ScheduleIssue, ScheduleOutcome, SchedulePlan,
-    ScheduledMutant, run_schedule_with_progress,
+    OutcomeJournal, ScheduleConfig, ScheduleError, ScheduleIssue, ScheduleOutcome,
+    run_schedule_with_progress,
 };
 use crate::mutation::setup_timeout::longer_setup_timeout;
 use crate::mutation::transport::ProcessSpawner;
@@ -386,6 +387,7 @@ pub(super) fn plan_with_wraps(
             && super::mutation_reach::enabled(options, configured)
             && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root()),
         base_sources: Arc::new(BTreeMap::new()),
+        authored: crate::mutation::authored::requests(&options.authored),
     };
     request.base_sources = Arc::new(super::mutation_scope::base_sources(
         resolved.root(),
@@ -442,6 +444,11 @@ pub(super) fn plan_with_wraps(
 /// Returns an error for invalid options, a base ref that does not resolve,
 /// or a failed analysis.
 pub fn plan_mutation(options: &MutationRunOptions) -> ProgrammaticResult<MutationPlanOutput> {
+    if !options.authored.is_empty() {
+        return Err(crate::mutation::authored::authored_error(
+            "authored mutants need a run; a plan runs no mutant",
+        ));
+    }
     let started = Instant::now();
     let planned = plan_for(options, |_, _| Ok(()))?;
     let plan = &planned.plan;
@@ -785,42 +792,9 @@ pub(super) fn runtime_error(runner: Runner, message: String) -> ProgrammaticErro
         .with_context("mutation.runtime")
 }
 
-fn scheduled(plan: &MutationPlan, disposition: MutantDisposition) -> Vec<ScheduledMutant> {
-    plan.mutants
-        .iter()
-        .filter(|mutant| mutant.disposition == disposition)
-        .map(|mutant| ScheduledMutant {
-            id: mutant.mutant.id.as_str().to_owned(),
-            file: mutant.file.clone(),
-            function: mutant.function.as_ref().map(|function| function.line),
-        })
-        .collect()
-}
-
-pub(super) fn schedule_plan(plan: &MutationPlan) -> SchedulePlan {
-    SchedulePlan {
-        mutants: scheduled(plan, MutantDisposition::Planned),
-        unreached: scheduled(plan, MutantDisposition::NoCoverage),
-        pending: scheduled(plan, MutantDisposition::Pending),
-        sampled_out: scheduled(plan, MutantDisposition::SampledOut),
-        known_ids: plan
-            .mutants
-            .iter()
-            .map(|mutant| mutant.mutant.id.as_str().to_owned())
-            .collect::<FxHashSet<_>>(),
-        test_files: plan.test_files.clone(),
-        file_test_files: plan
-            .files
-            .iter()
-            .map(|file| (file.path.clone(), file.static_test_files.clone()))
-            .collect(),
-        reaching_test_files: super::mutation_reach::reaching_test_files(plan),
-    }
-}
-
 /// The facts of a started run that the report reads.
 pub(super) struct Execution {
-    outcome: Option<ScheduleOutcome>,
+    pub(super) outcome: Option<ScheduleOutcome>,
     runner: Option<MutationRunnerOutput>,
     cache: Option<MutationCacheOutput>,
     resume: Option<MutationResumeOutput>,
@@ -1192,8 +1166,8 @@ fn execute(
     let mutation_cache = planned.cache_dir.join("mutation");
     let companion = install(&mutation_cache, COMPANION_FILES)
         .map_err(|message| mutation_error("FALLOW_MUTATION_COMPANION_INTEGRITY", message))?;
-    let run_dir =
-        write_run_dir(&mutation_cache, &run_files(plan), Some(&companion)).map_err(cache_error)?;
+    let (run_dir, _authored_run_dir) =
+        write_run(options, plan, &mutation_cache, &companion).map_err(cache_error)?;
     let root = planned.resolved.root().to_path_buf();
     let runtime_label = format!("{} {}", runtime.kind.name(), runtime.version);
     let (result_cache, run_journal) = open_stores(
@@ -1386,6 +1360,8 @@ pub fn run_mutation_with_progress(
     options: &MutationRunOptions,
     progress: MutationProgressSink<'_>,
 ) -> ProgrammaticResult<MutationReport> {
+    let validated = validated_authored(options)?;
+    let options = validated.as_ref().unwrap_or(options);
     let started = Instant::now();
     let deadline = options.time_budget.map(|budget| started + budget);
     let mut start_snapshot = None;
@@ -1405,14 +1381,14 @@ pub fn run_mutation_with_progress(
     progress(MutationProgress::Finalize);
     let settle = || settle_run(start_snapshot.as_ref(), &planned, &options.output_paths);
     let execution = execution.map_err(|error| with_worktree_facts(error, &settle()))?;
-    let plan = &planned.plan;
     let outcome = execution.outcome.as_ref();
-    let mut results = mutant_results(plan, outcome);
+    let (scored_plan, results, after, authored) = scored_results(options, &planned, &execution);
+    let plan = scored_plan.as_ref();
     let AfterRun {
         typecheck,
         recording,
         survivor_causes,
-    } = after_run_passes(options, &planned, &execution, &mut results);
+    } = after;
     let WorktreeEnd {
         changed_paths,
         check_error,
@@ -1424,7 +1400,7 @@ pub fn run_mutation_with_progress(
         baseline_failures: &baseline,
         worktree_changed: !changed_paths.is_empty(),
         worktree_unchecked: check_error.is_some(),
-        unretried: outcome.is_some_and(|outcome| !outcome.unretried.is_empty()),
+        unretried: outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
         unloaded_paths: outcome.map_or(&[], |outcome| outcome.unloaded_paths.as_slice()),
         undiscovered_test_files: outcome
             .map_or(&[], |outcome| outcome.undiscovered_test_files.as_slice()),
@@ -1473,6 +1449,7 @@ pub fn run_mutation_with_progress(
         recording,
         reverted_changes: None,
         survivor_causes,
+        authored,
         journal_run_id: execution.journal_run_id,
     };
     report.reverted_changes = reverted_changes(
@@ -1680,6 +1657,7 @@ mod tests {
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
+            authored: Vec::new(),
         };
         assert!(
             open_result_cache(
@@ -1721,6 +1699,7 @@ mod tests {
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
+            authored: Vec::new(),
         }
     }
 

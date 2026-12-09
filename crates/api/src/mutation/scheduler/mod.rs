@@ -118,6 +118,10 @@ pub struct SchedulePlan {
     pub sampled_out: Vec<ScheduledMutant>,
     /// Each mutant id of the plan. A hit outside this set stops the run.
     pub known_ids: FxHashSet<String>,
+    /// The planned mutants outside the `--max-mutants` limit: the authored
+    /// mutants. They never take a place of the limit and never free one, so
+    /// the operator mutants that run do not depend on them.
+    pub limit_exempt: FxHashSet<String>,
     /// The static test files of the plan.
     pub test_files: Vec<String>,
     /// The static test files of each source file.
@@ -126,6 +130,16 @@ pub struct SchedulePlan {
     /// imports, also through a module that `vi.mock` replaces. A superset of
     /// `file_test_files`, used for the dry-run facts that the store keeps.
     pub reaching_test_files: BTreeMap<String, Vec<String>>,
+}
+
+impl SchedulePlan {
+    /// The number of planned mutants inside the `--max-mutants` limit.
+    fn limited_count(&self) -> usize {
+        self.mutants
+            .iter()
+            .filter(|mutant| !self.limit_exempt.contains(&mutant.id))
+            .count()
+    }
 }
 
 /// How the scheduler runs.
@@ -1138,7 +1152,7 @@ fn build_jobs(
     let mut statics = Vec::new();
     // Without pending mutants the limit cut nothing, so each planned mutant
     // is inside it. With pending mutants the limit is the planned count.
-    let limit = plan.mutants.len();
+    let limit = plan.limited_count();
     let mut covered = 0;
     let planned = plan
         .mutants
@@ -1170,7 +1184,7 @@ fn build_jobs(
             continue;
         }
         match source {
-            JobSource::Planned => covered += 1,
+            JobSource::Planned => covered += usize::from(!plan.limit_exempt.contains(&mutant.id)),
             JobSource::Pending => {
                 covered += 1;
                 outcome.promoted.push(mutant.id.clone());

@@ -80,6 +80,10 @@ pub enum Operator {
     /// its text at the base ref. A survivor shows that no test detects the
     /// behavior change of the function. See [`MutationOptions::base_source`](crate::MutationOptions::base_source).
     RevertedChange,
+    /// An edit that a person or a tool outside Fallow writes (see
+    /// [`crate::AuthoredEdit`]). It is in no operator set, so a run cannot
+    /// select it by name.
+    Authored,
 }
 
 impl Operator {
@@ -176,6 +180,7 @@ impl Operator {
             Self::RegexAssertion => "regex-assertion",
             Self::NullishFallback => "nullish-fallback",
             Self::RevertedChange => "reverted-change",
+            Self::Authored => "authored",
         }
     }
 

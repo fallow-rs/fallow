@@ -222,6 +222,9 @@ pub use markdown_output::{
     build_grouped_markdown, build_health_markdown, build_markdown, build_walkthrough_markdown,
 };
 pub use mutation::{
+    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, parse_authored_mutants, validate_authored_mutants,
+};
+pub use mutation::{
     MutationProgress, MutationProgressSink, MutationReplayOptions, MutationRunOptions,
     MutationRunScope, apply_mutation_verdicts, validate_mutation_verdicts,
 };

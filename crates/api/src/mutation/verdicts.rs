@@ -377,6 +377,7 @@ mod tests {
             recording: None,
             reverted_changes: None,
             survivor_causes: None,
+            authored: None,
             journal_run_id: None,
         }
     }

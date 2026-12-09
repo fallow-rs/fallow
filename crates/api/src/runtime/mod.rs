@@ -27,6 +27,7 @@ mod duplication;
 mod feature_flags;
 mod mutation;
 mod mutation_after_run;
+mod mutation_authored;
 mod mutation_cache;
 mod mutation_observe;
 mod mutation_reach;

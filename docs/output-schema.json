@@ -34601,6 +34601,17 @@
           ],
           "description": "The observe pass of `--survivor-causes`. Present only with that\nflag."
         },
+        "authored": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationAuthoredOutput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The authored mutants of `--mutants`. They do not count in `summary`,\n`functions` or `mutants`. Absent without `--mutants`."
+        },
         "kind": {
           "type": "string",
           "const": "mutation",
@@ -42736,6 +42747,282 @@
         "text"
       ],
       "description": "How one function ended for the input of a contradiction."
+    },
+    "MutationAuthoredOutput": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "description": "The totals.",
+          "$ref": "#/definitions/AuthoredMutantCounts"
+        },
+        "mutants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AuthoredMutantResult"
+          },
+          "description": "Each entry, sorted by `id`."
+        }
+      },
+      "required": [
+        "counts",
+        "mutants"
+      ],
+      "description": "The authored mutants of a run. They do not count in `summary`."
+    },
+    "AuthoredMutantCounts": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "description": "All authored entries."
+        },
+        "detected": {
+          "type": "integer",
+          "description": "Entries with `killed` or `timeout`."
+        },
+        "survived": {
+          "type": "integer",
+          "description": "Entries with `survived`."
+        },
+        "does_not_apply": {
+          "type": "integer",
+          "description": "Entries with `does_not_apply`."
+        },
+        "other": {
+          "type": "integer",
+          "description": "Entries with another status."
+        }
+      },
+      "required": [
+        "total",
+        "detected",
+        "survived",
+        "does_not_apply",
+        "other"
+      ],
+      "description": "The number of authored mutants for each status."
+    },
+    "AuthoredMutantResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The `id` of the entry."
+        },
+        "author": {
+          "type": "string",
+          "description": "The `author` of the entry."
+        },
+        "intent": {
+          "type": "string",
+          "description": "The `intent` of the entry."
+        },
+        "file": {
+          "type": "string",
+          "description": "The `source` of the entry: the root-relative file path."
+        },
+        "patch_sha256": {
+          "type": "string",
+          "description": "The SHA-256 digest of the patch, as lowercase hex. The digest covers\nthe file path, the `find` text and the `replace` text."
+        },
+        "source_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The SHA-256 digest of the file bytes that the run read, as lowercase\nhex. Absent when the run did not read the file."
+        },
+        "status": {
+          "description": "The status.",
+          "$ref": "#/definitions/AuthoredMutantStatus"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuthoredNotAppliedReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the edit does not apply. Present only for `does_not_apply`."
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuthoredMutantRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run facts of the mutant. Absent for `does_not_apply`."
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "intent",
+        "file",
+        "patch_sha256",
+        "status"
+      ],
+      "description": "One authored mutant."
+    },
+    "AuthoredMutantStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "does_not_apply",
+          "description": "The edit does not bind to the file, the patched file does not parse\nor type-check, or no switch can hold it. `reason` says which."
+        },
+        {
+          "type": "string",
+          "const": "killed",
+          "description": "A covering test failed."
+        },
+        {
+          "type": "string",
+          "const": "timeout",
+          "description": "The run passed its timeout."
+        },
+        {
+          "type": "string",
+          "const": "survived",
+          "description": "Each covering test passed."
+        },
+        {
+          "type": "string",
+          "const": "no_coverage",
+          "description": "No test reaches the edit."
+        },
+        {
+          "type": "string",
+          "const": "runtime_error",
+          "description": "The runner failed for a reason outside the tests."
+        },
+        {
+          "type": "string",
+          "const": "flaky",
+          "description": "A second run changed whether the tests detect the edit."
+        },
+        {
+          "type": "string",
+          "const": "pruned",
+          "description": "A static rule removed the mutant, for example a side-effect sink in\nits function."
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "The mutant did not run before the time budget ended."
+        },
+        {
+          "type": "string",
+          "const": "equivalent",
+          "description": "A verdict marks the mutant as equivalent."
+        },
+        {
+          "type": "string",
+          "const": "not_killed_by_target",
+          "description": "Each covering `--kill-matrix-for` target test passed."
+        }
+      ],
+      "description": "The status of one authored mutant."
+    },
+    "AuthoredNotAppliedReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "out-of-scope",
+          "description": "The scope of the run does not select the file."
+        },
+        {
+          "type": "string",
+          "const": "file-skipped",
+          "description": "The run selected the file but did not instrument it: see\n`skipped_files`."
+        },
+        {
+          "type": "string",
+          "const": "unsupported-file",
+          "description": "The file is a Vue, Svelte or Astro component file."
+        },
+        {
+          "type": "string",
+          "const": "source-changed",
+          "description": "The SHA-256 digest of the file is not the `source_sha256` of the\nentry."
+        },
+        {
+          "type": "string",
+          "const": "no-match",
+          "description": "The file does not hold the `find` text."
+        },
+        {
+          "type": "string",
+          "const": "multiple-matches",
+          "description": "The file holds the `find` text more than once."
+        },
+        {
+          "type": "string",
+          "const": "parse-error",
+          "description": "The patched file does not parse."
+        },
+        {
+          "type": "string",
+          "const": "type-error",
+          "description": "The patched file does not type-check (`--typecheck`)."
+        },
+        {
+          "type": "string",
+          "const": "not-switchable",
+          "description": "No expression or statement list around the edit can hold a mutation\nswitch without a change of the original code, for example an edit of\na top-level declaration."
+        }
+      ],
+      "description": "Why an authored edit does not apply."
+    },
+    "AuthoredMutantRun": {
+      "type": "object",
+      "properties": {
+        "mutant_id": {
+          "type": "string",
+          "description": "The mutant id of the run."
+        },
+        "line": {
+          "type": "integer",
+          "description": "The 1-based line of the edit."
+        },
+        "column": {
+          "type": "integer",
+          "description": "The 0-based byte column of the edit."
+        },
+        "function": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name of the enclosing function, when the syntax gives one."
+        },
+        "killed_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first test that failed with the edit active."
+        },
+        "covering_tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The tests that run the code of the edit, sorted."
+        }
+      },
+      "required": [
+        "mutant_id",
+        "line",
+        "column",
+        "covering_tests"
+      ],
+      "description": "The run facts of an applied authored mutant."
     }
   }
 }

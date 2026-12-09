@@ -49,7 +49,7 @@ read-only next steps. It never writes a test and never proposes a code change.
   `--time-budget` (`90s`, `10m`, `1h`), `--mutant-time-cap` (default `3m`),
   `--setup-timeout` (default `2m`), `--runner-config`, `--runner-project`, `--kill-matrix`,
   `--kill-matrix-for`, `--concurrency`, `--runtime`, `--allow-dirty`, `--allow-side-effects`,
-  `--min-score`, `--operators`, `--verdicts`, `--typecheck`, `--record-args`, `--resume` and
+  `--min-score`, `--operators`, `--verdicts`, `--mutants`, `--typecheck`, `--record-args`, `--resume` and
   `--recheck` (with `--report` and `--mutant`) and `--compare`.
   The global `--no-cache` flag also turns off the result cache (see "Result
   cache"). `--resume` continues an interrupted or partial run (see "Outcome
@@ -3767,6 +3767,83 @@ A verdict document replaces an inline suppression comment:
   has no `verdicts` key.
 - Version 1 still runs the mutants that a verdict marks. The join happens after
   the run.
+
+## Authored mutants
+
+`--mutants <file>` reads a JSON array of authored edits:
+
+```json
+[
+  {
+    "id": "retry-skips-write",
+    "source": "src/retry.ts",
+    "find": "const ok = write(i);",
+    "replace": "const ok = i > 1;",
+    "intent": "the retry reports success without a write",
+    "author": "reviewer"
+  }
+]
+```
+
+- `source_sha256` is optional. When it is set, the edit binds to that file
+  digest, and another digest gives `source-changed`.
+- The document is checked before any test runs. A malformed document, an
+  unknown field, an empty or repeated `id`, an empty `find`, a `source` that
+  is absolute or leaves the root, and a `source_sha256` that is not 64 hex
+  digits exit 2 with `FALLOW_MUTATION_AUTHORED_INVALID`. The check is
+  `fallow_api::parse_authored_mutants`.
+- The plan binds each edit to its file. `find` must occur exactly once,
+  also when two matches overlap (`aa` occurs twice in `aaa`), and the
+  patched file must parse. Otherwise the entry is `does_not_apply` with the
+  reason `no-match`, `multiple-matches` or `parse-error`. A component file
+  gives `unsupported-file`, a file that the scope does not select gives
+  `out-of-scope`, and a selected file that the plan skips gives
+  `file-skipped`.
+- The plan applies an edit through the mutation switch of the instrumented
+  copy (`crates/mutation/src/authored.rs`). The switch wraps a host node: an
+  expression, or the statements of a function body or block. The host is
+  the smallest such node around the edit whose patched text is a node of the
+  same kind in the parse of the patched source. So an edit of `3` to
+  `3 + 1` in `2 * 3` gets the host `2 * 3`, and the active switch runs
+  `2 * 3 + 1`, not `2 * (3 + 1)`.
+- A host never changes what the inactive switch runs. The finder skips a
+  member callee or a tag (also `(a.b)()`), the operand of `delete`, an
+  identifier operand of `typeof`, a direct `eval` callee, a link of an
+  optional chain, and a function or class expression, also inside
+  parentheses and TypeScript wrappers. An edit with no host, for example an
+  edit of a top-level declaration, or with a host that crosses an operator
+  site, gives `not-switchable`. The plan also parses the instrumented copy,
+  and an edit that breaks it gives `not-switchable`.
+- The instrumented copy in the run directory holds the authored text while
+  the tests run. A run with authored mutants removes its run directory at
+  the end, also after an error. Fallow writes no patched project file and no
+  patch file.
+- The mutant id hashes the path, the entry `id`, the region and both texts.
+  An edit with other text never reuses a cached result.
+- The operators, the changed-line ranges, `--mutants-per-line` and
+  `--max-mutants` do not filter authored mutants. An authored mutant never
+  takes or frees a place of `--max-mutants`, so the operator mutants that
+  run do not depend on it. The side-effect and the other prune rules still
+  apply.
+- With `--typecheck`, the check reads each authored mutant, whatever its
+  test status. An authored mutant that does not type-check is
+  `does_not_apply` with the reason `type-error`, also when a test killed it.
+  The check runs after the tests.
+- The report moves the authored mutants out of `mutants`, `functions` and
+  `summary` into `authored`, so the score, the exit code, the completion
+  and the gates do not change. Each entry has `id`, `author`, `intent`,
+  `file`, `patch_sha256` (over the path, `find` and `replace`),
+  `source_sha256`, `status`, `reason` and `result`. `result` holds
+  `mutant_id`, `line`, `column`, `function`, `killed_by` and the sorted
+  `covering_tests`: no time and no cache fact, so a repeat run gives the
+  same bytes. The report never holds the `find` or `replace` text.
+  `authored.counts` gives `total`, `detected`, `survived`,
+  `does_not_apply` and `other`.
+- `fallow_api::validate_authored_mutants` applies the document rules to
+  entries that an API caller builds, and a run applies it too. The API plan
+  refuses authored entries.
+- `--mutants` conflicts with `--plan` and `--recheck`. `inspect`, `tasks`,
+  `--recheck` and `--verdicts` do not read authored mutants.
 
 ## The change of a mutant
 
