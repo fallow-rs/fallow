@@ -102,6 +102,13 @@ pub use mutation_laws::{
     MutationLawsInput, MutationLawsInputSchemaVersion, MutationLawsOutput, MutationLawsParameters,
     MutationLawsSchemaVersion, MutationLawsSummary, serialize_mutation_laws_json_output,
 };
+mod mutation_verify_tests;
+pub use mutation_verify_tests::{
+    MutationVerifyFileRun, MutationVerifyTestFile, MutationVerifyTestFileStatus,
+    MutationVerifyTestResult, MutationVerifyTestVerdict, MutationVerifyTestsBase,
+    MutationVerifyTestsOutput, MutationVerifyTestsSchemaVersion, MutationVerifyTestsSummary,
+    serialize_mutation_verify_tests_json_output,
+};
 mod mutation_ci;
 mod mutation_plan_runner;
 mod mutation_replay;

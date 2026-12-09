@@ -284,7 +284,6 @@ pub(super) fn build_staged(
         imports_root_manifest(inputs, [&reach.files, &test_files, &support.files]);
     probe_inputs.retain(|path, _| runnable.contains(path.as_str()));
     let (config_support_files, workers) = probe_files(request, inputs, &reach, &support);
-    let support_files = support.files;
     let plan = MutationPlan {
         probes: None,
         config_support_files,
@@ -294,13 +293,14 @@ pub(super) fn build_staged(
         mutants,
         reach_files: reach.files,
         test_file_reach: reach.reach,
-        support_files,
+        support_files: support.files,
         test_files,
         no_test_files: context.runner_entries.is_empty(),
         framework_config_checked: inputs.framework_config_exports.is_some(),
         skipped_files,
         unmatched_paths,
         skipped_tests: skipped_tests(&context),
+        changed_test_files: changed_test_files(&context),
         reverts_skipped,
         authored,
     };
@@ -450,17 +450,14 @@ fn prune_unselected(mutants: &mut [RankEntry], ids: &BTreeSet<String>) {
     }
 }
 
-/// The skipped and todo tests in the runner test files that the diff of a
-/// changed-code scope changes. A file counts when the diff changes its path
-/// (an added, modified or deleted line), also when it reaches no changed
-/// source. A deleted file is not on disk, so it has no test. The other scopes
-/// have none.
-fn skipped_tests(context: &Context<'_>) -> Vec<super::SkippedTest> {
+/// The runner test entry points whose path the diff of a changed-code scope
+/// changes. Empty for the other scopes.
+fn changed_test_nodes<'a>(context: &Context<'a>) -> Vec<&'a fallow_graph::graph::ModuleNode> {
     let MutationScope::ChangedSinceBase(diff) = &context.request.scope else {
         return Vec::new();
     };
     let root = context.inputs.root;
-    let nodes: Vec<_> = context
+    context
         .graph
         .test_entry_points
         .iter()
@@ -470,7 +467,27 @@ fn skipped_tests(context: &Context<'_>) -> Vec<super::SkippedTest> {
             diff.key_for(&node.path, root)
                 .is_some_and(|key| diff.changes_path(&key))
         })
+        .collect()
+}
+
+/// The root-relative paths of [`changed_test_nodes`], sorted.
+fn changed_test_files(context: &Context<'_>) -> Vec<String> {
+    let mut files: Vec<String> = changed_test_nodes(context)
+        .into_iter()
+        .map(|node| relative_key_path(&node.path, context.inputs.root))
         .collect();
+    files.sort();
+    files
+}
+
+/// The skipped and todo tests in the runner test files that the diff of a
+/// changed-code scope changes. A file counts when the diff changes its path
+/// (an added, modified or deleted line), also when it reaches no changed
+/// source. A deleted file is not on disk, so it has no test. The other scopes
+/// have none.
+fn skipped_tests(context: &Context<'_>) -> Vec<super::SkippedTest> {
+    let root = context.inputs.root;
+    let nodes = changed_test_nodes(context);
     let mut tests: Vec<super::SkippedTest> = nodes
         .par_iter()
         .flat_map_iter(|node| {

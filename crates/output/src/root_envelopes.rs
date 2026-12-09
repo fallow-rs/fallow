@@ -474,6 +474,7 @@ pub enum FallowOutput<
     MutationTasks,
     MutationClaims,
     MutationLaws,
+    MutationVerifyTests,
 > {
     /// `fallow audit --format json`.
     #[serde(rename = "audit")]
@@ -604,6 +605,9 @@ pub enum FallowOutput<
     /// `fallow mutation laws --format json`.
     #[serde(rename = "mutation-laws")]
     MutationLaws(MutationLaws),
+    /// `fallow mutation verify-tests --format json`.
+    #[serde(rename = "mutation-verify-tests")]
+    MutationVerifyTests(MutationVerifyTests),
 }
 
 #[cfg(test)]

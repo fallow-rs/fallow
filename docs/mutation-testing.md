@@ -4008,6 +4008,73 @@ The first rule that matches gives the verdict:
   ref. Run it only on a ref that you trust as you trust `npm test`.
 
 
+## Changed test verification
+
+`fallow mutation verify-tests --base <ref>` checks that the test files of a
+change detect the production change. A test detects the change when it
+passes on the head code and fails with an assertion on the base code. The
+command answers one question: does the new or changed regression test fail
+without the fix?
+
+- The base code is the merge base of `--base` and `HEAD`. Without `--base`,
+  the command finds the base ref the same way as `fallow mutation`.
+- The command selects the runner test files that the diff adds or changes,
+  with the changed and untracked files of the worktree. A type test, a bench
+  file and a test helper are not runner test files. A deleted test file is
+  not selected.
+- The head side is a snapshot of `HEAD` with the changed and untracked files
+  of the worktree. The base side is a snapshot of the merge base with the
+  head version of each selected test file. Other changed files, such as
+  fixtures and test helpers, stay at their base version.
+- The snapshots are the exact snapshots of `fallow mutation claims`. Both
+  sides run in a snapshot, so both sides see the same kind of checkout, and
+  the command makes both snapshots before the first test runs.
+- When each changed file is a selected test file, the base code is the head
+  code. Then no test runs, each file gets the status `not-run`, and
+  `production_changed` is false.
+
+Each selected file runs 3 times on the head side, as a dry run in a new
+companion. The test ids of the head runs are the tests of the file. A file
+whose head runs report no test gets the status `no-tests`, and `head_runs`
+tells for each run whether it reported no test, passed the timeout, or gave
+no result. When a test passes on each head run, the file runs 3 times on
+the base side. The first rule that matches gives the verdict of a test:
+
+1. `fails-on-head`: each head run failed with an assertion.
+2. `timeout`: a run on the deciding side passed the timeout.
+3. `setup-or-import-error`: a run on the deciding side failed outside an
+   assertion, or the test was missing or skipped. On the base side this is
+   often a test that imports an export that the base code does not have.
+4. `flaky`: the runs on the deciding side mix passes and assertion failures.
+5. `fail-to-pass`: each base run failed with an assertion.
+6. `passes-on-base`: each base run passed.
+
+The deciding side is the head side for rules 1 to 4 when a head run did not
+pass, and the base side otherwise. `base` is absent when the base side did
+not run.
+
+`summary.passed` is the gate. It is true when no file was selected, when
+`production_changed` is false, or when each test passes on each head run,
+each file reports tests, and at least one test is `fail-to-pass`. The command
+exits with code 1 when `summary.passed` is false, and with code 2 for a base
+ref that has no merge base with `HEAD` (`FALLOW_MUTATION_VERIFY_TESTS_INVALID`)
+or a snapshot that git cannot make
+(`FALLOW_MUTATION_VERIFY_TESTS_SNAPSHOT_FAILED`). The output kind is
+`mutation-verify-tests` with its own `schema_version` `"1"`. The files come
+back in path order and the tests in id order, and the report holds no
+duration. The human output lists each test that is not `passes-on-base`,
+and one count of the `passes-on-base` tests for each file.
+
+- `changed_paths` lists each project path that the test runs changed, as in
+  `fallow mutation claims`.
+- The command runs the tests of the project on the base code. Run it only
+  on a ref that you trust as you trust `npm test`. The GitHub Action and the
+  GitLab template do not run it.
+- `scripts/mutation-signal.mjs` measures the same fact (fact c) on the fix
+  commits of a corpus. That script also runs a placebo pair. This command
+  checks one change and has no placebo, because both sides already run in
+  snapshots.
+
 ## Adopted laws
 
 `fallow mutation laws --laws <file>` checks laws that a project adopts. A

@@ -272,6 +272,7 @@ const REGISTERED_VARIANTS: &[(&str, &str)] = &[
     ("MutationTasks", "MutationTasksOutput"),
     ("MutationClaims", "MutationClaimsOutput"),
     ("MutationLaws", "MutationLawsOutput"),
+    ("MutationVerifyTests", "MutationVerifyTestsOutput"),
 ];
 
 #[expect(
@@ -323,6 +324,7 @@ fn variant_count_is_locked(value: &FallowOutput) -> &'static str {
         FallowOutput::MutationTasks(_) => "MutationTasks",
         FallowOutput::MutationClaims(_) => "MutationClaims",
         FallowOutput::MutationLaws(_) => "MutationLaws",
+        FallowOutput::MutationVerifyTests(_) => "MutationVerifyTests",
     }
 }
 

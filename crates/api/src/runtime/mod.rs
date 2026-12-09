@@ -42,6 +42,7 @@ mod mutation_test_run;
 mod mutation_test_run_facts;
 mod mutation_test_run_read;
 mod mutation_test_sides;
+mod mutation_verify_tests;
 mod mutation_witness;
 mod mutation_workers;
 mod similar_code;
@@ -82,6 +83,7 @@ pub use mutation_replay::replay_mutation;
 pub use mutation_test_run::{
     MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run,
 };
+pub use mutation_verify_tests::verify_mutation_tests;
 pub use similar_code::{
     inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
     run_similar_code, select_similar_code_candidate_snapshot,

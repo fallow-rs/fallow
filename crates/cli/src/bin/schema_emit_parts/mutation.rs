@@ -3,7 +3,7 @@
 use fallow_output::{
     MutationClaimsInput, MutationClaimsOutput, MutationInspectOutput, MutationLawsInput,
     MutationLawsOutput, MutationPlanOutput, MutationReport, MutationTasksOutput,
-    MutationVerdictInput,
+    MutationVerdictInput, MutationVerifyTestsOutput,
 };
 
 /// The mutation definitions owned by the schema emitter.
@@ -52,6 +52,15 @@ pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationLawCaseVerdict",
     "MutationLawChallengeResult",
     "MutationLawChallengeStatus",
+    "MutationVerifyTestsOutput",
+    "MutationVerifyTestsSchemaVersion",
+    "MutationVerifyTestsBase",
+    "MutationVerifyTestsSummary",
+    "MutationVerifyTestFile",
+    "MutationVerifyTestFileStatus",
+    "MutationVerifyFileRun",
+    "MutationVerifyTestResult",
+    "MutationVerifyTestVerdict",
     "MutationSchemaVersion",
     "MutationPlanSchemaVersion",
     "MutationInspectSchemaVersion",
@@ -102,4 +111,5 @@ pub fn register_mutation_definitions(generator: &mut schemars::SchemaGenerator) 
     let _ = generator.subschema_for::<MutationClaimsInput>();
     let _ = generator.subschema_for::<MutationLawsOutput>();
     let _ = generator.subschema_for::<MutationLawsInput>();
+    let _ = generator.subschema_for::<MutationVerifyTestsOutput>();
 }

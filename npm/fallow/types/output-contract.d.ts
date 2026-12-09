@@ -24,7 +24,7 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
 export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
 /**
@@ -128,6 +128,8 @@ kind: "mutation-tasks"
 kind: "mutation-claims"
 }) | (MutationLawsOutput & {
 kind: "mutation-laws"
+}) | (MutationVerifyTestsOutput & {
+kind: "mutation-verify-tests"
 }))
 /**
  * Schema projection for the audit envelope's exact version.
@@ -2242,6 +2244,22 @@ export type MutationLawCaseVerdict = ("not-checked" | "error" | "unstable" | "vi
  * The result of one authored mutant of a law.
  */
 export type MutationLawChallengeStatus = ("caught" | "error-not-predicate" | "missed")
+/**
+ * The version of the `mutation-verify-tests` document.
+ */
+export type MutationVerifyTestsSchemaVersion = "1"
+/**
+ * Whether the test file ran.
+ */
+export type MutationVerifyTestFileStatus = ("ran" | "no-tests" | "not-run")
+/**
+ * The verdict of one test.
+ */
+export type MutationVerifyTestVerdict = ("fail-to-pass" | "passes-on-base" | "fails-on-head" | "setup-or-import-error" | "timeout" | "flaky")
+/**
+ * The result of one run of a test file that reported no test.
+ */
+export type MutationVerifyFileRun = ("no_tests" | "timeout" | "error")
 /**
  * Discriminator value for [`CodeClimateIssue::kind`].
  */
@@ -25763,6 +25781,128 @@ status: MutationLawChallengeStatus
  * `caught`.
  */
 case?: (string | null)
+}
+/**
+ * `fallow mutation verify-tests --format json`.
+ */
+export interface MutationVerifyTestsOutput {
+schema_version: MutationVerifyTestsSchemaVersion
+version: ToolVersion
+base: MutationVerifyTestsBase
+/**
+ * The count of runs on each side of a test.
+ */
+runs_per_side: number
+/**
+ * False when each changed file is a selected test file. Then the base
+ * code is the head code and no test runs.
+ */
+production_changed: boolean
+/**
+ * The project paths that the test runs changed. Empty when the runs
+ * changed nothing.
+ */
+changed_paths?: string[]
+summary: MutationVerifyTestsSummary
+/**
+ * The changed test files, in path order.
+ */
+test_files: MutationVerifyTestFile[]
+/**
+ * Output discriminator. The root envelope always has the value `mutation-verify-tests`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "mutation-verify-tests"
+}
+/**
+ * The base code of the check.
+ */
+export interface MutationVerifyTestsBase {
+/**
+ * The ref of `--base`, as given.
+ */
+ref: string
+/**
+ * The merge base of the ref and `HEAD`: the commit of the base code.
+ */
+commit: string
+}
+/**
+ * The counts of the check.
+ */
+export interface MutationVerifyTestsSummary {
+/**
+ * The count of selected test files.
+ */
+test_files: number
+/**
+ * The count of tests with a verdict.
+ */
+tests: number
+/**
+ * The count of `fail-to-pass` tests.
+ */
+fail_to_pass: number
+/**
+ * The count of `passes-on-base` tests.
+ */
+passes_on_base: number
+/**
+ * The count of `fails-on-head` tests.
+ */
+fails_on_head: number
+/**
+ * The count of `setup-or-import-error` tests.
+ */
+setup_or_import_error: number
+/**
+ * The count of `timeout` tests.
+ */
+timeout: number
+/**
+ * The count of `flaky` tests.
+ */
+flaky: number
+/**
+ * True when no test file was selected, when no production file
+ * changed, or when each test passes on the head code, each file reports
+ * tests, and at least one test is `fail-to-pass`. The command exits
+ * with code 1 when this is false.
+ */
+passed: boolean
+}
+/**
+ * The results of one changed test file.
+ */
+export interface MutationVerifyTestFile {
+/**
+ * The path of the test file, relative to the project root.
+ */
+file: string
+status: MutationVerifyTestFileStatus
+/**
+ * The verdict of each test of the file, in test id order.
+ */
+tests: MutationVerifyTestResult[]
+/**
+ * The head runs of a file with the status `no-tests`.
+ */
+head_runs?: MutationVerifyFileRun[]
+}
+/**
+ * The verdict of one test and the runs that give it.
+ */
+export interface MutationVerifyTestResult {
+/**
+ * The id of the test, `<file>::<full name>`.
+ */
+test_id: string
+verdict: MutationVerifyTestVerdict
+head: MutationClaimSide
+/**
+ * The runs of the test on the base code with the head test file. Absent
+ * when the head runs already give the verdict.
+ */
+base?: (MutationClaimSide | null)
 }
 /**
  * Single CodeClimate-compatible issue inside [`CodeClimateOutput`].

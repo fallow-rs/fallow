@@ -191,4 +191,5 @@ pub type FallowOutput = fallow_output::FallowOutput<
     fallow_output::MutationTasksOutput,
     fallow_output::MutationClaimsOutput,
     fallow_output::MutationLawsOutput,
+    fallow_output::MutationVerifyTestsOutput,
 >;

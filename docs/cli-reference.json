@@ -10066,6 +10066,21 @@
           "subcommands": []
         },
         {
+          "name": "verify-tests",
+          "path": "mutation verify-tests",
+          "aliases": [],
+          "help_group": null,
+          "about": "Check that the changed test files detect the production change against a base ref. Runs project code",
+          "long_about": "Check that the changed test files detect the production change against a base ref. Runs project code.\n\nSelects the runner test files that changed against the merge base of `--base` and `HEAD`, with the changes of the worktree. Runs each file three times on the head code, then three times on the base code with the head version of the test file. A test is `fail-to-pass` only when each head run passes and each base run fails with an assertion. Exits with code 1 when a test fails on the head code, or when no test is `fail-to-pass` while production files changed. Pass the base ref with `--base` (default: the base ref that `fallow mutation` detects).",
+          "hidden": false,
+          "usage": "fallow mutation verify-tests [OPTIONS]",
+          "always_json": false,
+          "exit_codes": [],
+          "positionals": [],
+          "options": [],
+          "subcommands": []
+        },
+        {
           "name": "export",
           "path": "mutation export",
           "aliases": [],
