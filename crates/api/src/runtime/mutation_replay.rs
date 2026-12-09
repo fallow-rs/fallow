@@ -44,9 +44,9 @@ const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest time limit of one call. The companion refuses a longer one.
 const MAX_CALL_TIMEOUT: Duration = Duration::from_mins(10);
 /// The fixed `Date.now()` of each call: 2026-01-01T00:00:00Z.
-const REPLAY_CLOCK_MS: i64 = 1_767_225_600_000;
+pub(super) const REPLAY_CLOCK_MS: i64 = 1_767_225_600_000;
 /// The seed of `Math.random` in each call.
-const REPLAY_SEED: i64 = 1;
+pub(super) const REPLAY_SEED: i64 = 1;
 /// The time of the worker start, the setup files and the module load of one
 /// replay call, on top of its call timeout.
 const REPLAY_CALL_MARGIN: Duration = Duration::from_secs(20);
@@ -273,10 +273,30 @@ fn start_companion(
     options: &MutationReplayOptions,
     instrumented: &str,
 ) -> ProgrammaticResult<Box<dyn CompanionLink>> {
+    let files = [RunFile {
+        path: &options.file,
+        code: instrumented,
+    }];
+    start_replay_companion(
+        planned,
+        options.runtime.as_deref(),
+        options.runner_timeout,
+        &files,
+    )
+}
+
+/// Writes the run directory with `files`, starts the companion, and sends
+/// `init`. A replay can call an export of each file in the run directory.
+pub(super) fn start_replay_companion(
+    planned: &Planned,
+    runtime: Option<&Path>,
+    runner_timeout: Option<Duration>,
+    files: &[RunFile<'_>],
+) -> ProgrammaticResult<Box<dyn CompanionLink>> {
     let manifest = manifest()
         .map_err(|message| mutation_error("FALLOW_MUTATION_PROTOCOL_INVALID", message))?;
     let runner = planned.runner;
-    let runtime = discover_runtime(options.runtime.as_deref(), runner.runtimes())
+    let runtime = discover_runtime(runtime, runner.runtimes())
         .map_err(|message| runtime_error(runner, message))?;
     let cache_error =
         |message: String| mutation_error("FALLOW_MUTATION_CACHE_WRITE_FAILED", message);
@@ -284,11 +304,7 @@ fn start_companion(
     let mutation_cache = planned.cache_dir.join("mutation");
     let companion = install(&mutation_cache, COMPANION_FILES)
         .map_err(|message| mutation_error("FALLOW_MUTATION_COMPANION_INTEGRITY", message))?;
-    let files = [RunFile {
-        path: &options.file,
-        code: instrumented,
-    }];
-    let run_dir = write_run_dir(&mutation_cache, &files, Some(&companion)).map_err(cache_error)?;
+    let run_dir = write_run_dir(&mutation_cache, files, Some(&companion)).map_err(cache_error)?;
     let root = planned.resolved.root().to_path_buf();
     let init = InitRequest {
         root: root.to_string_lossy().into_owned(),
@@ -316,7 +332,7 @@ fn start_companion(
         }
         SpawnFailure::Fault(fault) => link_error("start", &fault),
     })?;
-    let runner_timeout = options.runner_timeout.unwrap_or(DEFAULT_RUNNER_TIMEOUT);
+    let runner_timeout = runner_timeout.unwrap_or(DEFAULT_RUNNER_TIMEOUT);
     if let Err(error) = start(&mut link, init, runner.name(), runner_timeout) {
         link.shutdown();
         return Err(error);

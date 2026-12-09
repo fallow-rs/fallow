@@ -380,6 +380,7 @@ Options:
       --candidates <PATH>                     Raw fallow similar-code JSON document
       --verdicts <PATH>                       Versioned verdict JSON document
       --require-verdict-for-each-candidate    Fail unless every candidate has a safe verdict match
+      --check-runtime                         Check each equivalence claim on recorded inputs (runs project code)
   -f, --format <FORMAT>                       Output format: human or json [default: human]
       --pretty                                Indent JSON output
   -q, --quiet                                 Suppress progress output

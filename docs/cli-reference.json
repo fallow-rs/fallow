@@ -8714,6 +8714,31 @@
               "conflicts_with": [],
               "negates": null,
               "negated_by": null
+            },
+            {
+              "id": "check_runtime",
+              "long": "--check-runtime",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Call both functions of each verdict with `behaviorally_equivalent: true` on their recorded inputs and report a contradiction. Runs project code and needs a `fallow mutation --record-args values` run",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
             }
           ],
           "subcommands": []

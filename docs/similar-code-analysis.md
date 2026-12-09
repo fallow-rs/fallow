@@ -96,7 +96,8 @@ source windows plus deterministic context where available: graph relationship,
 entry-point reachability, callers, callees, CODEOWNERS ownership, recent churn,
 related tests, and overlap with deterministic clone groups. Missing evidence is
 reported explicitly. Runtime evidence is reserved in the contract but is not
-requested in version 1.
+requested in version 1. The review can check equivalence claims at runtime;
+see [Runtime check of equivalence claims](#runtime-check-of-equivalence-claims).
 
 Write a separate verdict document:
 
@@ -141,6 +142,60 @@ The three judgment axes remain independent. `refactor_safe: true` requires
 Unknown judgments use `null`. The domain outcome is one of
 `same-responsibility`, `related-but-distinct`, `intentional-duplication`,
 `unrelated`, or `needs-human-review`.
+
+## Runtime check of equivalence claims
+
+`fallow similar-code review --check-runtime` checks each matched verdict with
+`behaviorally_equivalent: true` against recorded inputs. It uses the inputs
+that `fallow mutation --record-args values` stored in the gitignored cache
+directory, and the replay request of the mutation runner companion with no
+active mutant.
+
+The check runs a claim only when each gate passes:
+
+- Both functions still match the location and `source_sha256` of the
+  candidate document.
+- Both functions are top-level exported functions. A method is not checked.
+- Both functions declare the same number of parameters.
+- Both functions have a `values` recording from the last 7 days. The record
+  pass of a large test suite can need a longer `--setup-timeout`.
+- A recorded input of one function has a shape that the other function also
+  received.
+
+The check takes up to 3 such inputs from each function, sorted by input id.
+It calls each function 4 times for each input, each call in a fresh module
+instance with the fixed clock and `Math.random` seed of the replay. A result
+is stable when all calls of one function give the same outcome and value.
+When the stable results differ, the check calls both functions again with a
+clock one day later and the next seed. The difference is a contradiction only
+when both functions give the same results again. A result that reads the
+clock or `Math.random`, also through a value that the load of its module drew
+first, is `unstable` instead.
+
+A module that does not load, or a replay process that ends before its call
+returns, is no result of the function. The claim is then `not-checked`.
+
+Each checked candidate gets a `runtime_check` object:
+
+- `contradicted`: both functions gave a stable result for `input_id`, and the
+  results differ. `left` and `right` hold the outcome and a short text of
+  each result. Fallow reports the contradiction and does not say which
+  function is right.
+- `no-contradiction-found`: each input gave the same stable result on both
+  functions. This is no proof of equivalence.
+- `unstable`: a function gave different results for the same input, or its
+  result changed with the clock or the seed.
+- `timeout`: a call did not end before the 5 second call timeout.
+- `not-checked`: a gate failed, a module did not load, or the test runner or
+  the companion did not start. `reason` says why. A runner that cannot start
+  does not stop the review: each claim gets `not-checked`.
+
+The envelope gets `runtime_check` with the fixed values of the check. The
+check reads no new inputs: it never generates arguments. It runs project
+code, so it stays opt-in. It never changes a verdict, an outcome, or the exit
+status. The output holds the input id and no argument values. The short
+text of a result or an error message can still hold data from the
+arguments, for example when a function returns its argument.
 
 ## Agent flow
 
@@ -254,6 +309,8 @@ Ownership is split as follows:
   vector persistence, and local transport.
 - `crates/api/src/runtime/similar_code.rs` owns orchestration, scope, inspect
   enrichment, and verdict joining.
+- `crates/api/src/runtime/similar_code_runtime.rs` owns the runtime check of
+  equivalence claims.
 - `crates/output/src/similar_code.rs` owns independent public envelopes.
 - `tools/similar-code-sidecar/` owns model setup and Candle inference.
 - `npm/fallow-similar-code*` owns exact-version companion distribution.

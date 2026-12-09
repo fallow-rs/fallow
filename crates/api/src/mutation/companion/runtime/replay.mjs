@@ -111,9 +111,21 @@ const isLoopTimeout = (error) => {
   }
 };
 
+/** The error of a module load, so that a call record can tell it apart. */
+class LoadFailure {
+  constructor(error) {
+    this.error = error;
+  }
+}
+
 /** Loads the module, calls the export and awaits a returned thenable. */
 const invoke = async (request, load) => {
-  const namespace = await load();
+  let namespace;
+  try {
+    namespace = await load();
+  } catch (error) {
+    throw new LoadFailure(error);
+  }
   const target = namespace?.[request.export];
   if (typeof target !== "function") return record("not_callable", target);
   const args = decodeValue(request.args);
@@ -123,7 +135,8 @@ const invoke = async (request, load) => {
 /**
  * Runs one call of one side. The load of the module counts as part of the
  * call, so a mutant in top-level code is active when the module evaluates,
- * and an error that the load throws is a `threw` outcome.
+ * and an error that the load throws is a `threw` outcome with
+ * `load_failed: true`. The export did not run in that call.
  */
 export const runCall = async (request, side, { load, control, beforeCall = () => {} }) => {
   const active = side === "mutant" ? request.mutant_id : null;
@@ -137,7 +150,13 @@ export const runCall = async (request, side, { load, control, beforeCall = () =>
   try {
     const call = control
       .runWithActive(active, () => invoke(request, load))
-      .catch((error) => (isLoopTimeout(error) ? record("timed_out") : record("threw", error)));
+      .catch((error) => {
+        if (error instanceof LoadFailure) {
+          if (isLoopTimeout(error.error)) return record("timed_out");
+          return { ...record("threw", error.error), load_failed: true };
+        }
+        return isLoopTimeout(error) ? record("timed_out") : record("threw", error);
+      });
     return await Promise.race([call, timeout]);
   } finally {
     realClearTimeout(timer);

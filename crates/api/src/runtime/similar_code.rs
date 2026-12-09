@@ -53,6 +53,7 @@ use crate::similar_code::{
 use crate::{ProgrammaticError, SimilarCodeInspectOptions, SimilarCodeOptions};
 
 use super::ProgrammaticResult;
+use super::similar_code_runtime::function_matches_snapshot_location;
 
 const MAX_FILES: usize = 20_000;
 const MAX_RUN_TIMEOUT_MS: u64 = 15 * 60 * 1_000;
@@ -364,6 +365,7 @@ pub fn review_similar_code(
                 verdict,
                 verdict_match,
                 outcome,
+                runtime_check: None,
             }
         })
         .collect();
@@ -376,6 +378,7 @@ pub fn review_similar_code(
             candidates_sha256: sha256_hex(candidate_json),
             verdicts_sha256: sha256_hex(verdict_json),
         },
+        runtime_check: None,
         candidates,
         completion: raw.completion,
         diagnostics,
@@ -960,24 +963,11 @@ fn inspect_side(
     })
 }
 
-fn function_matches_snapshot_location(
-    function: &ExtractedSimilarCodeFunction,
-    location: &SimilarCodeLocation,
-) -> bool {
-    function.location.file == location.path
-        && function.name == location.name
-        && function.location.start_line == location.start_line
-        && function.location.start_column_utf8.saturating_add(1) == location.start_column
-        && function.location.end_line == location.end_line
-        && function.location.end_column_utf8.saturating_add(1) == location.end_column
-        && hex(function.source_sha256.as_bytes()) == location.source_sha256
-}
-
 #[expect(
     clippy::filetype_is_file,
     reason = "exact inspect accepts only regular source files and rejects every special file"
 )]
-fn read_inspect_source(path: &Path, display_path: &str) -> ProgrammaticResult<String> {
+pub(super) fn read_inspect_source(path: &Path, display_path: &str) -> ProgrammaticResult<String> {
     let metadata = std::fs::symlink_metadata(path).map_err(|error| {
         inspect_source_error(format!("failed to inspect source {display_path}: {error}"))
     })?;
@@ -1616,7 +1606,7 @@ fn map_candidate(
     })
 }
 
-fn output_location(function: &ExtractedSimilarCodeFunction) -> SimilarCodeLocation {
+pub(super) fn output_location(function: &ExtractedSimilarCodeFunction) -> SimilarCodeLocation {
     SimilarCodeLocation {
         path: function.location.file.clone(),
         name: function.name.clone(),
@@ -1838,7 +1828,7 @@ fn generation(
     }
 }
 
-fn raw_enrichment_availability() -> SimilarCodeEnrichmentAvailability {
+pub(super) fn raw_enrichment_availability() -> SimilarCodeEnrichmentAvailability {
     SimilarCodeEnrichmentAvailability {
         graph_relationship: SimilarCodeEnrichmentState::NotRequested,
         entry_point_reachability: SimilarCodeEnrichmentState::NotRequested,
@@ -2019,7 +2009,7 @@ const fn exhausted_extraction_limit(
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(
         String::with_capacity(bytes.len().saturating_mul(2)),
         |mut output, byte| {

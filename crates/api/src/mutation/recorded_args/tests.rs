@@ -307,3 +307,16 @@ fn a_base64_key_with_a_slash_and_key_sized_random_bytes_count_as_secrets() {
     assert!(secret_reason(&small).is_none());
     assert!(secret_reason(&json!("/usr/local/lib/node_modules/some-package")).is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_store_file_that_is_a_symbolic_link_reads_as_empty() {
+    let other = tempfile::tempdir().expect("other");
+    let functions = [function("src/a.ts#add", vec![vec![json!(2)]])];
+    store(other.path(), RecordArgsMode::Values, &functions, NOW).expect("store");
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::create_dir_all(dir.path().join("mutation")).expect("mutation dir");
+    std::os::unix::fs::symlink(store_path(other.path()), store_path(dir.path())).expect("link");
+    assert!(load(other.path(), "src/a.ts#add", NOW).is_some());
+    assert!(load(dir.path(), "src/a.ts#add", NOW).is_none());
+}

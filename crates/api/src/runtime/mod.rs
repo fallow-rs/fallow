@@ -38,6 +38,7 @@ mod mutation_test_run_read;
 mod mutation_witness;
 mod mutation_workers;
 mod similar_code;
+mod similar_code_runtime;
 mod trace;
 mod type_aware_config;
 
@@ -76,6 +77,7 @@ pub use similar_code::{
     inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
     run_similar_code, select_similar_code_candidate_snapshot,
 };
+pub use similar_code_runtime::check_similar_code_review_runtime;
 pub use trace::{
     TraceCloneBenchmarkResult, benchmark_trace_clone_compact_json,
     benchmark_trace_graph_family_compact_json, run_trace_clone, run_trace_dependency,

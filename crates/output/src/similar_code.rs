@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::root_envelopes::serialize_named_json_output;
+use crate::similar_code_runtime::{SimilarCodeRuntimeCheck, SimilarCodeRuntimeCheckParameters};
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
 use serde::{Deserialize, Serialize};
 
@@ -892,6 +893,10 @@ pub struct SimilarCodeReviewedCandidate {
     pub verdict_match: SimilarCodeVerdictMatch,
     /// Domain outcome. Unverified or ambiguous entries use `needs-human-review`.
     pub outcome: SimilarCodeDomainOutcome,
+    /// The runtime check of a verdict with `behaviorally_equivalent: true`.
+    /// Present only with `--check-runtime`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_check: Option<SimilarCodeRuntimeCheck>,
 }
 
 /// Digests that make the review join reproducible without exposing source.
@@ -918,6 +923,10 @@ pub struct SimilarCodeReviewOutput {
     pub generation: SimilarCodeGeneration,
     /// Input document provenance for this deterministic join.
     pub review: SimilarCodeReviewProvenance,
+    /// The fixed values of the runtime check. Present only with
+    /// `--check-runtime`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_check: Option<SimilarCodeRuntimeCheckParameters>,
     /// Raw candidates joined with verdicts in candidate order.
     pub candidates: Vec<SimilarCodeReviewedCandidate>,
     /// Typed completion and boundedness accounting.
@@ -934,6 +943,8 @@ struct SimilarCodeReviewOutputWire {
     elapsed_ms: u64,
     generation: SimilarCodeGeneration,
     review: SimilarCodeReviewProvenance,
+    #[serde(default)]
+    runtime_check: Option<SimilarCodeRuntimeCheckParameters>,
     candidates: Vec<SimilarCodeReviewedCandidate>,
     completion: SimilarCodeCompletion,
     diagnostics: Vec<SimilarCodeDiagnostic>,
@@ -951,6 +962,7 @@ impl<'de> Deserialize<'de> for SimilarCodeReviewOutput {
             elapsed_ms: ElapsedMs(wire.elapsed_ms),
             generation: wire.generation,
             review: wire.review,
+            runtime_check: wire.runtime_check,
             candidates: wire.candidates,
             completion: wire.completion,
             diagnostics: wire.diagnostics,

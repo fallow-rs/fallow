@@ -8,15 +8,16 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use fallow_api::{
     AnalysisOptions, SimilarCodeCandidateSnapshot, SimilarCodeInspectOptions, SimilarCodeOptions,
-    inspect_similar_code, parse_similar_code_candidate_snapshot, review_similar_code,
-    run_similar_code, select_similar_code_candidate_snapshot,
+    check_similar_code_review_runtime, inspect_similar_code, parse_similar_code_candidate_snapshot,
+    review_similar_code, run_similar_code, select_similar_code_candidate_snapshot,
 };
 use fallow_config::OutputFormat;
 use fallow_output::{
     SimilarCodeCacheClearOutput, SimilarCodeCacheClearSchemaVersion, SimilarCodeCompletionStatus,
     SimilarCodeDiagnosticDomain, SimilarCodeDomainOutcome, SimilarCodeInspectOutput,
     SimilarCodeOutput, SimilarCodeReviewOutput, SimilarCodeReviewedCandidate,
-    SimilarCodeStatusOutput, SimilarCodeStatusSchemaVersion, SimilarCodeVerdictMatch,
+    SimilarCodeRuntimeCheck, SimilarCodeRuntimeCheckStatus, SimilarCodeStatusOutput,
+    SimilarCodeStatusSchemaVersion, SimilarCodeVerdictMatch,
     serialize_similar_code_cache_clear_json_output, serialize_similar_code_inspect_json_output,
     serialize_similar_code_json_output, serialize_similar_code_review_json_output,
     serialize_similar_code_status_json_output,
@@ -70,6 +71,9 @@ pub enum SimilarCodeSubcommand {
         /// Exit with an error if any candidate has no matching verdict.
         #[arg(long)]
         require_verdict_for_each_candidate: bool,
+        /// Call both functions of each verdict with `behaviorally_equivalent: true` on their recorded inputs and report a contradiction. Runs project code and needs a `fallow mutation --record-args values` run.
+        #[arg(long)]
+        check_runtime: bool,
     },
     /// Manage the per-project vector cache without touching downloaded model files.
     Cache {
@@ -158,10 +162,12 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
             candidates,
             verdicts,
             require_verdict_for_each_candidate,
+            check_runtime,
         }) => run_review(
             &candidates,
             &verdicts,
             require_verdict_for_each_candidate,
+            check_runtime.then_some(&similar_code_options.analysis),
             input.output,
             input.json_style,
         ),
@@ -443,6 +449,7 @@ fn run_review(
     candidates: &Path,
     verdicts: &Path,
     require_all: bool,
+    runtime_check: Option<&AnalysisOptions>,
     output: OutputFormat,
     json_style: JsonStyle,
 ) -> ExitCode {
@@ -468,7 +475,14 @@ fn run_review(
             );
         }
     };
-    match review_similar_code(&candidate_json, &verdict_json, require_all) {
+    let reviewed =
+        review_similar_code(&candidate_json, &verdict_json, require_all).map(|mut review| {
+            if let Some(analysis) = runtime_check {
+                check_similar_code_review_runtime(&mut review, analysis);
+            }
+            review
+        });
+    match reviewed {
         Ok(review) => emit_review(review, output, json_style),
         Err(error) => failure(
             &error.message,
@@ -834,6 +848,37 @@ fn render_reviewed_candidate(rendered: &mut String, reviewed: &SimilarCodeReview
     );
     let _ = writeln!(rendered, "  Outcome: {}", outcome_label(reviewed.outcome));
     let _ = writeln!(rendered, "  Rationale: {rationale}");
+    if let Some(check) = &reviewed.runtime_check {
+        render_runtime_check(rendered, check);
+    }
+}
+
+fn render_runtime_check(rendered: &mut String, check: &SimilarCodeRuntimeCheck) {
+    let status = match check.status {
+        SimilarCodeRuntimeCheckStatus::Contradicted => "contradicted",
+        SimilarCodeRuntimeCheckStatus::NoContradictionFound => "no contradiction found",
+        SimilarCodeRuntimeCheckStatus::Unstable => "unstable",
+        SimilarCodeRuntimeCheckStatus::Timeout => "timeout",
+        SimilarCodeRuntimeCheckStatus::NotChecked => "not checked",
+    };
+    // The reason of `no-contradiction-found` starts with the status and
+    // holds the counts, so it replaces the status line.
+    if let (SimilarCodeRuntimeCheckStatus::NoContradictionFound, Some(reason)) =
+        (check.status, &check.reason)
+    {
+        let _ = writeln!(rendered, "  Runtime check: {reason}");
+        return;
+    }
+    let _ = writeln!(rendered, "  Runtime check: {status}");
+    if let (Some(input_id), Some(left), Some(right)) = (&check.input_id, &check.left, &check.right)
+    {
+        let _ = writeln!(rendered, "    Input {input_id}");
+        let _ = writeln!(rendered, "    Left:  {}", left.text);
+        let _ = writeln!(rendered, "    Right: {}", right.text);
+    }
+    if let Some(reason) = &check.reason {
+        let _ = writeln!(rendered, "    {reason}");
+    }
 }
 
 const fn judgment_label(value: Option<bool>) -> &'static str {
@@ -895,9 +940,11 @@ fn programmatic_failure(
 #[cfg(test)]
 mod tests {
     use fallow_output::{
-        SimilarCodeDomainOutcome, SimilarCodeEnrichmentAvailability, SimilarCodeEnrichmentState,
-        SimilarCodeLocation, SimilarCodeReviewedCandidate, SimilarCodeSimilarityBand,
-        SimilarCodeVerdict, SimilarCodeVerdictMatch, SimilarCodeVerificationStatus,
+        MutationReplayOutcome, SimilarCodeDomainOutcome, SimilarCodeEnrichmentAvailability,
+        SimilarCodeEnrichmentState, SimilarCodeLocation, SimilarCodeReviewedCandidate,
+        SimilarCodeRuntimeCheck, SimilarCodeRuntimeCheckStatus, SimilarCodeRuntimeSide,
+        SimilarCodeSimilarityBand, SimilarCodeVerdict, SimilarCodeVerdictMatch,
+        SimilarCodeVerificationStatus,
     };
 
     use super::{
@@ -976,6 +1023,7 @@ mod tests {
             verdict,
             verdict_match,
             outcome,
+            runtime_check: None,
         }
     }
 
@@ -1117,6 +1165,54 @@ mod tests {
         assert!(output.contains("Refactor safe: unknown"));
         assert!(output.contains("Outcome: needs-human-review"));
         assert!(output.contains("Rationale: no safely matched verdict"));
+    }
+
+    #[test]
+    fn human_review_block_shows_the_runtime_check_with_both_results_of_a_contradiction() {
+        let mut reviewed = reviewed_candidate(
+            None,
+            SimilarCodeVerdictMatch::CandidateId,
+            SimilarCodeDomainOutcome::SameResponsibility,
+        );
+        let side = |text: &str| SimilarCodeRuntimeSide {
+            outcome: MutationReplayOutcome::Returned,
+            text: text.to_owned(),
+        };
+        reviewed.runtime_check = Some(SimilarCodeRuntimeCheck {
+            status: SimilarCodeRuntimeCheckStatus::Contradicted,
+            inputs_checked: 1,
+            input_id: Some("a1b2c3d4e5f6".to_owned()),
+            left: Some(side("-2")),
+            right: Some(side("-3")),
+            reason: None,
+        });
+        let mut output = String::new();
+        render_reviewed_candidate(&mut output, &reviewed);
+        assert!(
+            output.ends_with(
+                "  Runtime check: contradicted\n    Input a1b2c3d4e5f6\n    Left:  -2\n    Right: -3\n"
+            ),
+            "{output}"
+        );
+
+        reviewed.runtime_check = Some(SimilarCodeRuntimeCheck {
+            status: SimilarCodeRuntimeCheckStatus::NoContradictionFound,
+            inputs_checked: 2,
+            input_id: None,
+            left: None,
+            right: None,
+            reason: Some(
+                "no contradiction found (2 recorded inputs, 4 calls of each function)".to_owned(),
+            ),
+        });
+        let mut output = String::new();
+        render_reviewed_candidate(&mut output, &reviewed);
+        assert!(
+            output.ends_with(
+                "  Runtime check: no contradiction found (2 recorded inputs, 4 calls of each function)\n"
+            ),
+            "{output}"
+        );
     }
 
     #[test]

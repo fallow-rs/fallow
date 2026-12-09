@@ -2058,6 +2058,14 @@ export type SimilarCodeDomainOutcome = ("same-responsibility" | "related-but-dis
  */
 export type SimilarCodeVerdictMatch = ("candidate-id" | "review-key" | "unverified" | "ambiguous-review-key")
 /**
+ * The result of the runtime check of one equivalence claim.
+ */
+export type SimilarCodeRuntimeCheckStatus = ("contradicted" | "no-contradiction-found" | "unstable" | "timeout" | "not-checked")
+/**
+ * The outcome of one replay call.
+ */
+export type MutationReplayOutcome = ("returned" | "threw" | "timed_out" | "not_callable")
+/**
  * Version singleton for local-provider status output.
  */
 export type SimilarCodeStatusSchemaVersion = "1"
@@ -2172,10 +2180,6 @@ export type MutationReplayInputSource = ("argument" | "recorded")
  * The side of one replay call.
  */
 export type MutationReplaySide = ("original" | "mutant")
-/**
- * The outcome of one replay call.
- */
-export type MutationReplayOutcome = ("returned" | "threw" | "timed_out" | "not_callable")
 /**
  * Version singleton for the open tasks of a mutation report.
  */
@@ -22729,6 +22733,11 @@ elapsed_ms: ElapsedMs
 generation: SimilarCodeGeneration
 review: SimilarCodeReviewProvenance
 /**
+ * The fixed values of the runtime check. Present only with
+ * `--check-runtime`.
+ */
+runtime_check?: (SimilarCodeRuntimeCheckParameters | null)
+/**
  * Raw candidates joined with verdicts in candidate order.
  */
 candidates: SimilarCodeReviewedCandidate[]
@@ -22756,6 +22765,49 @@ candidates_sha256: string
 verdicts_sha256: string
 }
 /**
+ * The fixed values of the runtime check, so that a second run can repeat
+ * it.
+ */
+export interface SimilarCodeRuntimeCheckParameters {
+/**
+ * The calls of each function for one input. Each call starts a fresh
+ * module instance.
+ */
+calls_per_function: number
+/**
+ * The time limit of one call in milliseconds.
+ */
+call_timeout_ms: number
+/**
+ * The fixed `Date.now()` value at the start of each call.
+ */
+clock_ms: number
+/**
+ * The fixed seed of `Math.random` in each call.
+ */
+seed: number
+/**
+ * The `Date.now()` value of the second request that confirms a
+ * contradiction. A result that changes with the clock is no
+ * contradiction.
+ */
+confirmation_clock_ms: number
+/**
+ * The seed of `Math.random` in the second request that confirms a
+ * contradiction.
+ */
+confirmation_seed: number
+/**
+ * The most recorded inputs of each function that the check runs.
+ */
+max_inputs_per_function: number
+/**
+ * The most candidates that the check runs, in candidate order. The
+ * next candidates get `not-checked`.
+ */
+max_candidates: number
+}
+/**
  * One candidate joined with its separate verdict, if safely matched.
  */
 export interface SimilarCodeReviewedCandidate {
@@ -22766,6 +22818,11 @@ candidate: SimilarCodeCandidate
 verdict?: (SimilarCodeVerdict | null)
 verdict_match: SimilarCodeVerdictMatch
 outcome: SimilarCodeDomainOutcome
+/**
+ * The runtime check of a verdict with `behaviorally_equivalent: true`.
+ * Present only with `--check-runtime`.
+ */
+runtime_check?: (SimilarCodeRuntimeCheck | null)
 }
 /**
  * Separate verdict input for one immutable candidate.
@@ -22796,6 +22853,48 @@ outcome: SimilarCodeDomainOutcome
  * Bounded explanation grounded in the inspected sources.
  */
 rationale: string
+}
+/**
+ * The runtime check of one candidate whose verdict claims
+ * `behaviorally_equivalent: true`.
+ */
+export interface SimilarCodeRuntimeCheck {
+status: SimilarCodeRuntimeCheckStatus
+/**
+ * The recorded inputs that ran on both functions.
+ */
+inputs_checked: number
+/**
+ * The recorded input of a contradiction, an unstable result, or a
+ * timeout. The argument values stay in the gitignored cache directory.
+ */
+input_id?: (string | null)
+/**
+ * The result of the left function for `input_id`. Present only for a
+ * contradiction.
+ */
+left?: (SimilarCodeRuntimeSide | null)
+/**
+ * The result of the right function for `input_id`. Present only for a
+ * contradiction.
+ */
+right?: (SimilarCodeRuntimeSide | null)
+/**
+ * Why the check did not run or gave no comparison. Absent for a
+ * contradiction.
+ */
+reason?: (string | null)
+}
+/**
+ * How one function ended for the input of a contradiction.
+ */
+export interface SimilarCodeRuntimeSide {
+outcome: MutationReplayOutcome
+/**
+ * A short text of the returned or thrown value, at most 200
+ * characters.
+ */
+text: string
 }
 /**
  * Machine-readable readiness of the exact local companion and pinned model.

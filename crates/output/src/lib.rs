@@ -104,6 +104,7 @@ mod sarif;
 mod saved_health;
 mod security;
 mod similar_code;
+mod similar_code_runtime;
 mod static_str;
 mod suppressions;
 mod trace_envelopes;
@@ -515,6 +516,10 @@ pub use similar_code::{
     serialize_similar_code_cache_clear_json_output, serialize_similar_code_inspect_json_output,
     serialize_similar_code_json_output, serialize_similar_code_review_json_output,
     serialize_similar_code_status_json_output,
+};
+pub use similar_code_runtime::{
+    SimilarCodeRuntimeCheck, SimilarCodeRuntimeCheckParameters, SimilarCodeRuntimeCheckStatus,
+    SimilarCodeRuntimeSide,
 };
 pub use suppressions::{
     SuppressionInventoryEntry, SuppressionInventoryFile, SuppressionInventoryLevel,

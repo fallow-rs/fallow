@@ -27420,6 +27420,17 @@
           "description": "Input document provenance for this deterministic join.",
           "$ref": "#/definitions/SimilarCodeReviewProvenance"
         },
+        "runtime_check": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SimilarCodeRuntimeCheckParameters"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The fixed values of the runtime check. Present only with\n`--check-runtime`."
+        },
         "candidates": {
           "type": "array",
           "items": {
@@ -28824,6 +28835,17 @@
         "outcome": {
           "description": "Domain outcome. Unverified or ambiguous entries use `needs-human-review`.",
           "$ref": "#/definitions/SimilarCodeDomainOutcome"
+        },
+        "runtime_check": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SimilarCodeRuntimeCheck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The runtime check of a verdict with `behaviorally_equivalent: true`.\nPresent only with `--check-runtime`."
         }
       },
       "required": [
@@ -42409,6 +42431,156 @@
         "reason"
       ],
       "description": "A changed function that has no `reverted-change` mutant."
+    },
+    "SimilarCodeRuntimeCheckParameters": {
+      "type": "object",
+      "properties": {
+        "calls_per_function": {
+          "type": "integer",
+          "description": "The calls of each function for one input. Each call starts a fresh\nmodule instance."
+        },
+        "call_timeout_ms": {
+          "type": "integer",
+          "description": "The time limit of one call in milliseconds."
+        },
+        "clock_ms": {
+          "type": "integer",
+          "description": "The fixed `Date.now()` value at the start of each call."
+        },
+        "seed": {
+          "type": "integer",
+          "description": "The fixed seed of `Math.random` in each call."
+        },
+        "confirmation_clock_ms": {
+          "type": "integer",
+          "description": "The `Date.now()` value of the second request that confirms a\ncontradiction. A result that changes with the clock is no\ncontradiction."
+        },
+        "confirmation_seed": {
+          "type": "integer",
+          "description": "The seed of `Math.random` in the second request that confirms a\ncontradiction."
+        },
+        "max_inputs_per_function": {
+          "type": "integer",
+          "description": "The most recorded inputs of each function that the check runs."
+        },
+        "max_candidates": {
+          "type": "integer",
+          "description": "The most candidates that the check runs, in candidate order. The\nnext candidates get `not-checked`."
+        }
+      },
+      "required": [
+        "calls_per_function",
+        "call_timeout_ms",
+        "clock_ms",
+        "seed",
+        "confirmation_clock_ms",
+        "confirmation_seed",
+        "max_inputs_per_function",
+        "max_candidates"
+      ],
+      "description": "The fixed values of the runtime check, so that a second run can repeat\nit."
+    },
+    "SimilarCodeRuntimeCheck": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "description": "The result of the check.",
+          "$ref": "#/definitions/SimilarCodeRuntimeCheckStatus"
+        },
+        "inputs_checked": {
+          "type": "integer",
+          "description": "The recorded inputs that ran on both functions."
+        },
+        "input_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The recorded input of a contradiction, an unstable result, or a\ntimeout. The argument values stay in the gitignored cache directory."
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SimilarCodeRuntimeSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result of the left function for `input_id`. Present only for a\ncontradiction."
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SimilarCodeRuntimeSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result of the right function for `input_id`. Present only for a\ncontradiction."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the check did not run or gave no comparison. Absent for a\ncontradiction."
+        }
+      },
+      "required": [
+        "status",
+        "inputs_checked"
+      ],
+      "description": "The runtime check of one candidate whose verdict claims\n`behaviorally_equivalent: true`."
+    },
+    "SimilarCodeRuntimeCheckStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "contradicted",
+          "description": "Both functions gave a stable result for one recorded input, and the\ntwo results differ. The check does not say which function is right."
+        },
+        {
+          "type": "string",
+          "const": "no-contradiction-found",
+          "description": "Each checked input gave the same stable result on both functions.\nThis is no proof of equivalence."
+        },
+        {
+          "type": "string",
+          "const": "unstable",
+          "description": "A function gave different results for the same input, so the check\ncannot compare the two functions."
+        },
+        {
+          "type": "string",
+          "const": "timeout",
+          "description": "A call did not end before the call timeout."
+        },
+        {
+          "type": "string",
+          "const": "not-checked",
+          "description": "The check did not run. `reason` says why."
+        }
+      ],
+      "description": "The result of the runtime check of one equivalence claim."
+    },
+    "SimilarCodeRuntimeSide": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "description": "How the call ended.",
+          "$ref": "#/definitions/MutationReplayOutcome"
+        },
+        "text": {
+          "type": "string",
+          "description": "A short text of the returned or thrown value, at most 200\ncharacters."
+        }
+      },
+      "required": [
+        "outcome",
+        "text"
+      ],
+      "description": "How one function ended for the input of a contradiction."
     }
   }
 }

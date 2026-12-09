@@ -208,3 +208,35 @@ test("a value whose text cannot be read still returns", async () => {
   );
   assert.equal(thrown.outcome, "threw");
 });
+
+test("a module that does not load gives a threw record with load_failed", async () => {
+  const control = installFallowMutation();
+  control.enableContext(new AsyncLocalStorage());
+  const request = {
+    export: "f",
+    args: [],
+    mutant_id: "m1",
+    call_timeout_ms: 1000,
+    clock_ms: 0,
+    seed: 1,
+  };
+  const failed = await runCall(request, "original", {
+    control,
+    load: async () => {
+      throw new Error("Cannot find package 'gone'");
+    },
+  });
+  assert.equal(failed.outcome, "threw");
+  assert.equal(failed.load_failed, true);
+  assert.equal(failed.text, "Error: Cannot find package 'gone'");
+  const thrown = await runCall(request, "original", {
+    control,
+    load: async () => ({
+      f: () => {
+        throw new Error("from the export");
+      },
+    }),
+  });
+  assert.equal(thrown.outcome, "threw");
+  assert.equal(thrown.load_failed, undefined);
+});

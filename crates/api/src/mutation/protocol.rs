@@ -468,6 +468,10 @@ pub struct ReplayCall {
     /// A short text of the value for people.
     #[serde(default)]
     pub text: String,
+    /// True when the load of the module threw, so the export did not run.
+    /// The outcome is then `threw`.
+    #[serde(default)]
+    pub load_failed: bool,
 }
 
 /// The body of a `replay_result` response.
