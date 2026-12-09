@@ -535,10 +535,10 @@ pub struct RenamedFile {
 /// [`try_get_changed_files_with_toplevel`]. A rename committed as `a -> b` and
 /// then made as `b -> c` is composed into one `a -> c` entry.
 ///
-/// A move can also span the two ranges: a commit deletes a file and the
-/// working tree adds it at a new path. Only when the committed range deletes a
-/// file and the working tree adds one, a diff of the working tree against the
-/// merge base adds each such move. The two range queries keep precedence:
+/// A move can also span the two ranges, for example a commit that deletes a
+/// file and a working tree that adds it at a new path. When both ranges change
+/// a file, a diff of the working tree against the merge base adds each such
+/// move. The two range queries keep precedence:
 /// each range has its own rename limit, and a later rewrite of a renamed file
 /// stays a rename. The spanning diff is best effort: when it fails, for
 /// example on a blob that a partial clone did not fetch, the range renames
@@ -579,7 +579,7 @@ pub fn try_get_renamed_files(
         (committed, working)
     });
     let (committed, working) = (committed?, working?);
-    let may_span = committed.deletes_a_file && working.adds_a_file;
+    let may_span = committed.changes_a_file && working.changes_a_file;
     let mut renames = committed.renames;
     let mut index_by_to: FxHashMap<PathBuf, usize> = renames
         .iter()
@@ -654,12 +654,11 @@ fn resolve_merge_base(root: &Path, git_ref: &str) -> Result<String, ChangedFiles
     Ok(merge_base)
 }
 
-/// The renames of one `--name-status -z` diff, and whether it deletes or
-/// adds a file.
+/// The renames of one `--name-status -z` diff, and whether it changes a
+/// file.
 struct NameStatus {
     renames: Vec<RenamedFile>,
-    deletes_a_file: bool,
-    adds_a_file: bool,
+    changes_a_file: bool,
 }
 
 /// Run a `--name-status -z` diff and collect its `R` (rename) pairs.
@@ -685,13 +684,13 @@ fn collect_git_name_status(
         .filter(|field| !field.is_empty());
     let mut status = NameStatus {
         renames: Vec::new(),
-        deletes_a_file: false,
-        adds_a_file: false,
+        changes_a_file: false,
     };
     while let Some(code) = fields.next() {
         let Some(first_path) = fields.next() else {
             break;
         };
+        status.changes_a_file = true;
         match code.first() {
             Some(b'R') => {
                 let Some(second_path) = fields.next() else {
@@ -707,8 +706,6 @@ fn collect_git_name_status(
             Some(b'C') => {
                 let _ = fields.next();
             }
-            Some(b'D') => status.deletes_a_file = true,
-            Some(b'A') => status.adds_a_file = true,
             _ => {}
         }
     }
@@ -1113,6 +1110,10 @@ pub(crate) fn filter_duplication_by_path_scope(
 }
 
 #[cfg(test)]
+#[path = "changed_files_rename_tests.rs"]
+mod rename_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fallow_types::{
@@ -1466,99 +1467,6 @@ mod tests {
         );
         let diff = try_get_changed_diff(&root, "base").expect("changed diff");
         assert!(diff.contains("b/HEAD"), "{diff}");
-    }
-
-    /// A commit that deletes a file and an index that adds it at a new path
-    /// form one move.
-    #[test]
-    fn a_move_across_a_commit_and_the_index_is_a_rename() {
-        let repo = tempfile::tempdir().expect("tempdir");
-        let root = dunce::canonicalize(repo.path()).expect("canonical root");
-        for args in [
-            &["init", "--quiet", "-b", "main"][..],
-            &["config", "user.email", "test@example.com"][..],
-            &["config", "user.name", "Test User"][..],
-            &["config", "commit.gpgsign", "false"][..],
-        ] {
-            run_git(&root, args);
-        }
-        let content = "export const value = 1;\nexport const other = 2;\n";
-        std::fs::write(root.join("a.ts"), content).expect("initial file");
-        run_git(&root, &["add", "."]);
-        run_git(&root, &["commit", "--quiet", "-m", "base"]);
-        run_git(&root, &["branch", "base"]);
-        run_git(&root, &["rm", "--quiet", "a.ts"]);
-        run_git(&root, &["commit", "--quiet", "-m", "delete"]);
-        std::fs::write(root.join("b.ts"), content).expect("moved file");
-        run_git(&root, &["add", "b.ts"]);
-
-        assert_eq!(
-            try_get_renamed_files(&root, "base").expect("renamed files"),
-            vec![RenamedFile {
-                from: root.join("a.ts"),
-                to: root.join("b.ts")
-            }]
-        );
-    }
-
-    /// The range queries keep a rename that the spanning diff loses: an
-    /// unstaged move registered with `git add -N`, and a committed rename whose
-    /// file a later change rewrites.
-    #[test]
-    fn the_range_renames_keep_precedence_over_the_spanning_diff() {
-        let repo = tempfile::tempdir().expect("tempdir");
-        let root = dunce::canonicalize(repo.path()).expect("canonical root");
-        for args in [
-            &["init", "--quiet", "-b", "main"][..],
-            &["config", "user.email", "test@example.com"][..],
-            &["config", "user.name", "Test User"][..],
-            &["config", "commit.gpgsign", "false"][..],
-        ] {
-            run_git(&root, args);
-        }
-        let content = "export const value = 1;\nexport const other = 2;\n";
-        std::fs::write(root.join("a.ts"), content).expect("first file");
-        std::fs::write(root.join("c.ts"), content.replace('1', "3")).expect("second file");
-        run_git(&root, &["add", "."]);
-        run_git(&root, &["commit", "--quiet", "-m", "base"]);
-        run_git(&root, &["branch", "base"]);
-        run_git(&root, &["mv", "a.ts", "b.ts"]);
-        run_git(&root, &["commit", "--quiet", "-m", "rename"]);
-        std::fs::write(root.join("b.ts"), "// rewritten\nexport const value = 9;\n")
-            .expect("rewrite");
-        std::fs::rename(root.join("c.ts"), root.join("d.ts")).expect("unstaged move");
-        run_git(&root, &["add", "-N", "d.ts"]);
-
-        let mut renames = try_get_renamed_files(&root, "base").expect("renamed files");
-        renames.sort_by(|a, b| a.from.cmp(&b.from));
-        assert_eq!(
-            renames,
-            vec![
-                RenamedFile {
-                    from: root.join("a.ts"),
-                    to: root.join("b.ts")
-                },
-                RenamedFile {
-                    from: root.join("c.ts"),
-                    to: root.join("d.ts")
-                },
-            ]
-        );
-    }
-
-    /// A failed spanning diff keeps the range renames.
-    #[test]
-    fn a_failed_spanning_diff_keeps_the_range_renames() {
-        let repo = tempfile::tempdir().expect("tempdir");
-        let root = dunce::canonicalize(repo.path()).expect("canonical root");
-        run_git(&root, &["init", "--quiet", "-b", "main"]);
-        let mut renames = vec![RenamedFile {
-            from: root.join("a.ts"),
-            to: root.join("b.ts"),
-        }];
-        let before = renames.clone();
-        add_spanning_renames(&root, &root, "no-such-ref", &mut renames);
-        assert_eq!(renames, before);
     }
 
     /// A `diff.external` program of the user prints its own diff format, so
