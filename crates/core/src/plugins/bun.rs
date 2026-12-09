@@ -70,33 +70,29 @@ pub(super) fn preload_files(root: &Path) -> Vec<PathBuf> {
 }
 
 fn extract_preload_entries(value: &toml::Table, config_path: &Path, root: &Path) -> Vec<String> {
-    let mut entries = Vec::new();
-
-    if let Some(arr) = value.get("preload").and_then(toml::Value::as_array) {
-        for item in arr {
-            if let Some(raw) = item.as_str()
-                && let Some(path) = config_parser::normalize_config_path(raw, config_path, root)
-            {
-                entries.push(path);
-            }
-        }
-    }
-
-    if let Some(test) = value.get("test").and_then(toml::Value::as_table)
-        && let Some(arr) = test.get("preload").and_then(toml::Value::as_array)
-    {
-        for item in arr {
-            if let Some(raw) = item.as_str()
-                && let Some(path) = config_parser::normalize_config_path(raw, config_path, root)
-            {
-                entries.push(path);
-            }
-        }
-    }
-
+    let test_preload = value
+        .get("test")
+        .and_then(toml::Value::as_table)
+        .and_then(|test| test.get("preload"));
+    let mut entries: Vec<String> = [value.get("preload"), test_preload]
+        .into_iter()
+        .flatten()
+        .flat_map(preload_values)
+        .filter_map(|raw| config_parser::normalize_config_path(raw, config_path, root))
+        .collect();
     entries.sort();
     entries.dedup();
     entries
+}
+
+/// The paths of one `preload` value. Bun accepts one string or a list of
+/// strings.
+fn preload_values(value: &toml::Value) -> Vec<&str> {
+    match value {
+        toml::Value::String(path) => vec![path.as_str()],
+        toml::Value::Array(items) => items.iter().filter_map(toml::Value::as_str).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn extract_test_root(value: &toml::Table, config_path: &Path, root: &Path) -> Option<String> {
@@ -166,6 +162,29 @@ preload = ["./src/test-preload.ts"]
                 Path::new("/repo").join("src/test-preload.ts"),
             ],
             "bun runs each preload file before the tests, the same role as a Vitest setup file"
+        );
+    }
+
+    /// Bun accepts `preload` as one string or as a list of strings.
+    #[test]
+    fn a_preload_string_is_a_setup_file() {
+        let result = BunPlugin.resolve_config(
+            Path::new("/repo/bunfig.toml"),
+            r#"
+preload = "./src/global-preload.ts"
+
+[test]
+preload = "./test/setup.ts"
+"#,
+            Path::new("/repo"),
+        );
+
+        assert_eq!(
+            result.setup_files,
+            vec![
+                Path::new("/repo").join("src/global-preload.ts"),
+                Path::new("/repo").join("test/setup.ts"),
+            ]
         );
     }
 
