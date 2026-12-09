@@ -1,5 +1,8 @@
 mod banned_deps;
 mod gdp;
+mod prover_leaks;
+mod tsconfig_leaves;
+mod tsconfig_soundness;
 
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
@@ -169,19 +172,23 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     } else {
         &[]
     });
-    let files_by_path: FxHashMap<String, FileId> = if producer_rules_enabled {
-        graph
-            .modules()
-            .iter()
-            .filter_map(|node| {
-                let relative = node.path.strip_prefix(&config.root).ok()?;
-                Some((relative.to_string_lossy().replace('\\', "/"), node.file_id))
-            })
-            .collect()
+    let files_by_path = if producer_rules_enabled {
+        relative_paths(graph, config)
     } else {
         FxHashMap::default()
     };
     let producer_targets = gdp::resolve_producer_targets(&rules, &mut origins, &files_by_path);
+    let paths_by_id: FxHashMap<FileId, String> = files_by_path
+        .into_iter()
+        .map(|(path, file_id)| (file_id, path))
+        .collect();
+    let prover_leaks = prover_leaks::collect_provers(
+        &rules,
+        &producer_targets,
+        &mut origins,
+        modules,
+        &paths_by_id,
+    );
     let mut kind_sites = Vec::new();
     for node in graph.modules() {
         let zone = *zones_by_file.entry(node.file_id).or_insert_with(|| {
@@ -207,10 +214,20 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
                 origins: &mut origins,
                 targets: &producer_targets,
                 kind_sites: &mut kind_sites,
+                prover_leaks: &prover_leaks,
             },
         );
     }
     gdp::collect_duplicate_kind_violations(&rules, kind_sites, suppressions, &mut violations);
+    tsconfig_soundness::collect_tsconfig_violations(
+        &tsconfig_soundness::SoundnessInput {
+            graph,
+            config,
+            rules: &rules,
+            zones_by_file: &zones_by_file,
+        },
+        &mut violations,
+    );
 
     for (index, rule) in rules.iter().enumerate() {
         if !rule.rule.files.is_empty() && scoped_file_counts[index] == 0 {
@@ -224,6 +241,18 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     }
 
     violations
+}
+
+/// The project-root-relative path of each module, with `/` separators.
+fn relative_paths(graph: &ModuleGraph, config: &ResolvedConfig) -> FxHashMap<String, FileId> {
+    graph
+        .modules()
+        .iter()
+        .filter_map(|node| {
+            let relative = node.path.strip_prefix(&config.root).ok()?;
+            Some((relative.to_string_lossy().replace('\\', "/"), node.file_id))
+        })
+        .collect()
 }
 
 /// Inputs threaded into the per-node policy scan: the node, the compiled rules,
@@ -246,6 +275,7 @@ struct ProducerScan<'s, 'a> {
     origins: &'s mut gdp::ProofOrigins<'a>,
     targets: &'s gdp::ProducerTargets,
     kind_sites: &'s mut Vec<gdp::KindSite>,
+    prover_leaks: &'s prover_leaks::ProverLeaks,
 }
 
 /// Evaluate applicable rules for one analyzed module, bumping scope counts and
@@ -286,6 +316,26 @@ fn collect_node_policy_violations(
         producers.kind_sites,
         &input.config.root,
     );
+    if !producers.prover_leaks.is_empty()
+        && let Ok(relative) = node.path.strip_prefix(&input.config.root)
+    {
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        prover_leaks::collect_prover_leak_violations(
+            &mut PolicyCollectionInput {
+                in_scope: &scope.in_scope,
+                module,
+                node,
+                master: scope.master,
+                declared_deps: input.declared_deps,
+                suppressions: input.suppressions,
+                line_offsets_by_file: input.line_offsets_by_file,
+                violations: input.violations,
+            },
+            producers.origins,
+            producers.prover_leaks,
+            &relative,
+        );
+    }
     collect_banned_imports(&mut PolicyCollectionInput {
         in_scope: &scope.in_scope,
         module,

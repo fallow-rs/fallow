@@ -1839,6 +1839,7 @@ fn create_unscoped_banned_effect_input() -> ConfigInput {
             allowed_files: Vec::new(),
             unique_kinds: None,
             strict_provenance: false,
+            no_exported_provers: None,
             proof_kinds: Vec::new(),
             ignore_type_only: false,
             files: Vec::new(),

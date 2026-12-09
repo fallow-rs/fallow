@@ -51,8 +51,14 @@ impl PolicyViolationFinding {
         let is_manifest = is_banned_dependency
             && violation.path.file_name().and_then(|name| name.to_str()) == Some("package.json");
         let what = policy_kind_noun(violation.kind);
-        let description = policy_fix_description(&violation, is_manifest, what);
-        let note = policy_fix_note(&violation, is_banned_dependency, is_manifest, what);
+        let proof_shape = ProofFindingShape::of(&violation);
+        let description = proof_shape
+            .fix_description(&violation)
+            .unwrap_or_else(|| policy_fix_description(&violation, is_manifest, what));
+        let note = proof_shape.fix_note().map_or_else(
+            || policy_fix_note(&violation, is_banned_dependency, is_manifest, what),
+            str::to_owned,
+        );
         let mut actions = vec![IssueAction::Fix(FixAction {
             kind: FixActionType::ResolvePolicyViolation,
             auto_fixable: false,
@@ -61,7 +67,7 @@ impl PolicyViolationFinding {
             available_in_catalogs: None,
             suggested_target,
         })];
-        if !is_manifest {
+        if !is_manifest && proof_shape != ProofFindingShape::Tsconfig {
             push_suppression_actions(&mut actions, &violation, is_banned_dependency);
         }
         Self {
@@ -69,6 +75,66 @@ impl PolicyViolationFinding {
             violation,
             actions,
             introduced: None,
+        }
+    }
+}
+
+/// The proof producer findings whose fix differs from moving a factory call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProofFindingShape {
+    /// An export or re-export of a prover (`noExportedProvers`).
+    ProverExport,
+    /// A `tsconfig.json` option that breaks proof type soundness. A JSON
+    /// config cannot hold a suppression comment.
+    Tsconfig,
+    /// Any other finding.
+    Other,
+}
+
+impl ProofFindingShape {
+    fn of(violation: &PolicyViolation) -> Self {
+        if !matches!(
+            violation.kind,
+            PolicyRuleKind::GdpProofProducer | PolicyRuleKind::ProofProducer
+        ) {
+            return Self::Other;
+        }
+        let matched = violation.matched.as_str();
+        if matched.starts_with("exported prover ") || matched.starts_with("re-exported prover ") {
+            Self::ProverExport
+        } else if matched.starts_with("compilerOptions.")
+            && violation
+                .path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+        {
+            Self::Tsconfig
+        } else {
+            Self::Other
+        }
+    }
+
+    fn fix_description(self, violation: &PolicyViolation) -> Option<String> {
+        let action = match self {
+            Self::ProverExport => "Remove this export of a prover",
+            Self::Tsconfig => "Turn on the compiler option",
+            Self::Other => return None,
+        };
+        Some(match &violation.message {
+            Some(message) => format!("{action}: {message}"),
+            None => action.to_owned(),
+        })
+    }
+
+    const fn fix_note(self) -> Option<&'static str> {
+        match self {
+            Self::ProverExport => Some(
+                "The check follows static exports and unambiguous re-exports to a top-level `const` that keeps a factory call result. Keep the prover private to its module.",
+            ),
+            Self::Tsconfig => Some(
+                "A `tsconfig.json` file does not support fallow suppression comments. To exempt this config, add the files that it governs to the rule `exclude` globs, or set `policy-violation` to `off` for the config path in `overrides`.",
+            ),
+            Self::Other => None,
         }
     }
 }
@@ -161,4 +227,69 @@ fn push_suppression_actions(
         description: file_desc.to_string(),
         comment: format!("// fallow-ignore-file {suppress_token}"),
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::results::PolicyViolationSeverity;
+
+    fn proof_violation(path: &str, matched: &str) -> PolicyViolation {
+        PolicyViolation {
+            path: PathBuf::from(path),
+            line: 1,
+            col: 0,
+            pack: "proofs".to_owned(),
+            rule_id: "trusted".to_owned(),
+            kind: PolicyRuleKind::GdpProofProducer,
+            matched: matched.to_owned(),
+            severity: PolicyViolationSeverity::Warn,
+            message: Some("message".to_owned()),
+        }
+    }
+
+    fn fix_description(finding: &PolicyViolationFinding) -> &str {
+        match &finding.actions[0] {
+            IssueAction::Fix(fix) => &fix.description,
+            other => panic!("first action is not a fix: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tsconfig_finding_offers_no_suppression_comment() {
+        let finding = PolicyViolationFinding::with_actions(proof_violation(
+            "tsconfig.json",
+            "compilerOptions.strictNullChecks off",
+        ));
+        assert_eq!(finding.actions.len(), 1);
+        assert_eq!(
+            fix_description(&finding),
+            "Turn on the compiler option: message"
+        );
+    }
+
+    #[test]
+    fn prover_export_finding_names_the_export_and_keeps_suppressions() {
+        let finding = PolicyViolationFinding::with_actions(proof_violation(
+            "src/proofs/admin.ts",
+            "exported prover Admin",
+        ));
+        assert_eq!(finding.actions.len(), 3);
+        assert_eq!(
+            fix_description(&finding),
+            "Remove this export of a prover: message"
+        );
+    }
+
+    #[test]
+    fn producer_call_finding_keeps_the_generic_fix() {
+        let finding = PolicyViolationFinding::with_actions(proof_violation(
+            "src/index.ts",
+            "@gdp-ts/core.defineProof(\"X\")",
+        ));
+        assert_eq!(finding.actions.len(), 3);
+        assert!(fix_description(&finding).starts_with("Replace the `@gdp-ts/core"));
+    }
 }

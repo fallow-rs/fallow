@@ -178,8 +178,8 @@ impl EffectKind {
 /// `callees` applies only to `banned-call` rules; `specifiers`,
 /// `allowNames` and `ignoreTypeOnly` apply only to `banned-import` rules; `effects` applies
 /// only to `banned-effect` rules; `exports` applies only to `banned-export`
-/// rules. `allowedFiles`, `proofKinds`, `uniqueKinds` and `strictProvenance`
-/// apply only to `proof-producer` and `gdp-proof-producer` rules; `factories`
+/// rules. `allowedFiles`, `proofKinds`, `uniqueKinds`, `strictProvenance`
+/// and `noExportedProvers` apply only to `proof-producer` and `gdp-proof-producer` rules; `factories`
 /// applies only to `proof-producer` rules. `zones` can scope any rule kind to files classified into one of the
 /// named boundary zones. Setting a field on the wrong kind is a load error
 /// (fail loud, never silently ignore policy).
@@ -268,6 +268,17 @@ pub struct RulePackRule {
     /// factory export. Defaults to `false`: such calls pass.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub strict_provenance: bool,
+    /// Report each export of a prover: the value that a factory call returns
+    /// and that a top-level `const` keeps, such as
+    /// `export const Admin = defineProof("Admin")`. The rule also reports
+    /// each re-export outside `allowedFiles` that forwards a prover, also
+    /// through `export *` and barrel chains. A prover mints proofs without
+    /// the check, so a trusted module exports only the proof type and the
+    /// check function. Defaults to `true` for `gdp-proof-producer` and
+    /// `false` for `proof-producer`, because a brand constructor that a
+    /// factory returns is often the checked public API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_exported_provers: Option<bool>,
     /// When `true`, type-only imports (`import type ...` and type-only
     /// re-exports) are ignored by `banned-import`; type-only exports are
     /// ignored by `banned-export`. Defaults to `false`: type-only sites are
@@ -336,6 +347,16 @@ impl RulePackRule {
     pub fn checks_unique_kinds(&self) -> bool {
         self.unique_kinds
             .unwrap_or(self.kind == RulePackRuleKind::ProofProducer)
+    }
+
+    /// Whether an enabled proof producer rule reports exported provers.
+    #[must_use]
+    pub fn checks_exported_provers(&self) -> bool {
+        self.kind.is_proof_producer()
+            && self.severity != Some(Severity::Off)
+            && self
+                .no_exported_provers
+                .unwrap_or(self.kind == RulePackRuleKind::GdpProofProducer)
     }
 }
 
@@ -767,6 +788,7 @@ fn validate_rule(rule: &RulePackRule, path: &Path, errors: &mut Vec<RulePackErro
             ("proofKinds", !rule.proof_kinds.is_empty()),
             ("uniqueKinds", rule.unique_kinds.is_some()),
             ("strictProvenance", rule.strict_provenance),
+            ("noExportedProvers", rule.no_exported_provers.is_some()),
         ] {
             if is_set {
                 errors.push(err(format!(

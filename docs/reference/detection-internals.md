@@ -69,6 +69,38 @@ error by suppressing a downstream detector.
   allowed call never reads a suppression, so a comment above it stays stale.
   Arbitrary wrappers stay outside the check, and ambiguous origins pass
   unless the rule sets `strictProvenance`.
+  A rule with `noExportedProvers` first collects its provers: each
+  top-level declarator whose whole initializer is a factory call of the
+  rule (an `InitializerCall` import binding reference). The rule reports
+  each value export of a prover. A forward pass then starts at each such
+  export and follows the re-export edges that point at the exporting
+  module (`crates/core/src/analyze/policy/prover_leaks.rs`). It keeps an
+  edge only when the origin of the new export path in the re-exporting
+  module is the prover, so a shadowing local export, two conflicting star
+  exports and `default` through `export *` stop the walk, as at runtime.
+  `export * as ns` adds a path segment, up to four segments, and the pass
+  stops after 100,000 kept edges, because namespace cycles in an untrusted
+  project can multiply the paths. The rule
+  reports each kept edge outside `allowedFiles`. It needs the import
+  binding references after resolution, so `release_resolution_payloads`
+  keeps them while such a rule is on. `export default factory()`, a
+  reassigned `let` prover, and provers of a factory that the same file
+  declares stay outside the check.
+  Each proof producer rule also checks the `tsconfig.json` options that
+  keep phantom proof types apart: `strictNullChecks` and
+  `strictFunctionTypes`, each defaulting to `strict`
+  (`crates/core/src/analyze/policy/tsconfig_soundness.rs`). An unset
+  `strict` is on for TypeScript 6 and later. The installed `typescript`
+  package or the nearest `package.json` range gives the version; with no
+  version, the check counts `strict` as on. The check reads the nearest
+  `tsconfig.json` of each TypeScript file in the rule scope, up to the
+  project root, and stops at a Deno config. A solution-style config
+  (`files: []`) stands for the leaf configs of its `references` tree
+  inside the root, and the check reports a leaf only when its `files` or
+  `include` patterns hold a file in the rule scope
+  (`crates/core/src/analyze/policy/tsconfig_leaves.rs`). A config whose
+  `extends` chain does not resolve is skipped, because the missing parent
+  can set `strict`.
   Import rules follow re-export chains. A named or default import or
   re-export through a barrel is judged against the zone of the module that
   declares the symbol, and `to_path` is that origin module. The optional
