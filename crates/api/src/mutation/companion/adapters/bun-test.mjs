@@ -5,6 +5,13 @@ import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
+import {
+  asList,
+  isPlainObject,
+  projectConfig,
+  quoteBunOption,
+  tomlTable,
+} from "../runtime/bun-config.mjs";
 import { CHILD_ENV, overlayErrorsPath } from "../runtime/child.mjs";
 import {
   hasProjectLoader,
@@ -265,16 +272,6 @@ const bunArgs = (file, junit, config, { timeoutMs = DRY_RUN_TIMEOUT_MS, pattern,
 ];
 
 /**
- * Quotes one BUN_OPTIONS argument. Bun splits BUN_OPTIONS at each space
- * outside quotes, so a path with a space needs quotes. Gives null for a value
- * that holds both quote characters.
- */
-const quoteBunOption = (value) => {
-  if (!value.includes('"')) return `"${value}"`;
-  return value.includes("'") ? null : `'${value}'`;
-};
-
-/**
  * The BUN_OPTIONS of a `bun test` process: a preload of the start file of
  * the subprocess preload, and then the project value. Each Bun process that a
  * test starts reads BUN_OPTIONS, so it serves the instrumented files with the
@@ -342,116 +339,6 @@ const childEnv = (workDir, hits, mutantId) => {
   return env;
 };
 
-const isPlainObject = (value) => {
-  if (typeof value !== "object" || value === null) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
-
-/**
- * A float stays a float: `String(1e20)` has no exponent, and TOML reads that
- * text as an integer outside the 64-bit range.
- */
-const tomlNumber = (value) => {
-  if (Number.isNaN(value)) return "nan";
-  if (!Number.isFinite(value)) return value > 0 ? "inf" : "-inf";
-  return Number.isSafeInteger(value) || !Number.isInteger(value)
-    ? String(value)
-    : value.toExponential();
-};
-
-/** JSON escapes the control characters below U+0020, and TOML also needs U+007F. */
-const tomlString = (value) => JSON.stringify(value).replaceAll("\x7f", "\\u007F");
-
-/** A date or time of TOML, as `Bun.TOML.parse` gives it (a `Temporal` value). */
-const TOML_DATE_TIME =
-  /^(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/u;
-
-const tomlDateTime = (value) => {
-  const text = String(value);
-  return TOML_DATE_TIME.test(text) ? text : null;
-};
-
-const tomlArray = (items) => {
-  const values = items.map(tomlValue);
-  return values.includes(null) ? null : `[${values.join(", ")}]`;
-};
-
-const tomlTable = (entries, separator) => {
-  const pairs = entries.map(([key, value]) => [tomlString(key), tomlValue(value)]);
-  if (pairs.some(([, value]) => value === null)) return null;
-  return pairs.map(([key, value]) => `${key} = ${value}`).join(separator);
-};
-
-const tomlInlineTable = (value) => {
-  const entries = Object.entries(value);
-  if (entries.length === 0) return "{}";
-  const text = tomlTable(entries, ", ");
-  return text === null ? null : `{ ${text} }`;
-};
-
-const tomlObject = (value) => {
-  if (Array.isArray(value)) return tomlArray(value);
-  return isPlainObject(value) ? tomlInlineTable(value) : tomlDateTime(value);
-};
-
-/**
- * The TOML text of a value of `Bun.TOML.parse`, with each table as an inline
- * table. Gives null for a value with no TOML text here.
- */
-const tomlValue = (value) => {
-  switch (typeof value) {
-    case "string":
-      return tomlString(value);
-    case "boolean":
-    case "bigint":
-      return String(value);
-    case "number":
-      return tomlNumber(value);
-    case "object":
-      return value === null ? null : tomlObject(value);
-    default:
-      return null;
-  }
-};
-
-/**
- * Splits BUN_OPTIONS into arguments as Bun does: at each space outside
- * quotes. A quote pair around a whole argument is removed.
- */
-const bunOptionArgs = (options) =>
-  [...options.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/gu)].map(
-    ([, double, single, bare]) => double ?? single ?? bare,
-  );
-
-/**
- * The config file that a `--config=<path>` option of BUN_OPTIONS names, or
- * undefined for none. The last option wins. Bun 1.4.3 reads no other form of
- * the option from BUN_OPTIONS (`-c` and `--config <path>` have no effect).
- */
-const optionsConfig = (options) =>
-  bunOptionArgs(options)
-    .map((arg) => /^--config=(.+)$/su.exec(arg)?.[1])
-    .findLast((path) => path !== undefined);
-
-/**
- * The parsed project config of a folder, `{}` for no file, or null when it
- * does not parse. A `--config=` option of BUN_OPTIONS names the file, else the
- * `bunfig.toml` of the folder. The `--config` of the adapter replaces either.
- */
-const projectConfig = (dir) => {
-  const path = resolve(dir, optionsConfig(process.env.BUN_OPTIONS ?? "") ?? BUNFIG);
-  if (!existsSync(path)) return {};
-  try {
-    const config = Bun.TOML.parse(readFileSync(path, "utf8"));
-    return isPlainObject(config) ? config : null;
-  } catch {
-    return null;
-  }
-};
-
-const asList = (value) => (value === undefined ? [] : [value].flat());
-
 /**
  * Writes the config file of the `bun test` processes of a folder to `target`.
  * The file is the project config with the preload of the adapter first in
@@ -467,7 +354,7 @@ const asList = (value) => (value === undefined ? [] : [value].flat());
  * the copy keeps their meaning.
  */
 const writeBunConfig = (dir, target) => {
-  const config = projectConfig(dir);
+  const config = projectConfig(dir, process.env.BUN_OPTIONS ?? "");
   if (config === null) return null;
   const test = config.test ?? {};
   if (!isPlainObject(test)) return null;

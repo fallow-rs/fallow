@@ -1,3 +1,4 @@
+import { withChildSpawnConfig } from "./bun-config.mjs";
 import { serveBunOverlay } from "./bun-overlay.mjs";
 import { CHILD_TOKEN_ENV, readOverlay } from "./child.mjs";
 import { reportChildHitsAtExit } from "./child-coverage.mjs";
@@ -20,7 +21,25 @@ const PARAMS = Symbol.for("fallow.mutation.subprocessParams");
 const params = globalThis[PARAMS] ?? {};
 delete globalThis[PARAMS];
 
+/**
+ * Gives each Bun child of this process the child config of its own working
+ * folder (see `withChildConfig`). The BUN_OPTIONS of this process can name
+ * the child config of another folder.
+ */
+const wrapBunSpawn = () => {
+  const startEnv = { ...process.env };
+  const wrap = (original) =>
+    function (command, options) {
+      return Array.isArray(command)
+        ? original.call(this, command, withChildSpawnConfig(options, command, startEnv))
+        : original.call(this, withChildSpawnConfig(command, command?.cmd, startEnv), options);
+    };
+  Bun.spawn = wrap(Bun.spawn);
+  Bun.spawnSync = wrap(Bun.spawnSync);
+};
+
 const start = (overlayPath) => {
+  wrapBunSpawn();
   const mutation = installFallowMutation();
   mutation.setActive(params.active ?? null);
   const loaded = serveBunOverlay(readOverlay(overlayPath));
