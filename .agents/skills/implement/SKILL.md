@@ -23,7 +23,8 @@ Deliver the requested change through the native Fallow lifecycle.
    owner. Report the issue, its status and any linked pull request to the
    maintainer as an open decision, with a recommended answer. Otherwise set
    the issue to `In progress` before you start, and record its number in
-   the plan of step 3 (see `docs/development/issue-status.md`).
+   the plan of step 3, or in the session report for a small change (see
+   `docs/development/issue-status.md`).
 3. Write the acceptance criteria and verification plan to the gitignored
    `.plans/<task>.md`. Write the logs, builds, clones, probes and drafts of
    the task to `.plans/<task>/`, not to the top of `.plans/`. A small change
@@ -43,8 +44,8 @@ Deliver the requested change through the native Fallow lifecycle.
 6. Create an implementation branch and ready pull request before tracked edits.
    Other sessions and contributors find the claim on the work through the
    open pull request. Record the URL of each pull request of the objective,
-   in every repository, in `.plans/<task>.md` when you open it. `sweep`
-   checks this list.
+   in every repository, in `.plans/<task>.md` when you open it. A small
+   change records it in the session report. `sweep` checks this list.
 7. Implement in pipeline order and keep generated contracts, public docs, and
    companion repositories synchronized. Follow the "Test evidence" section
    of `docs/development/quality-gates.md`. For a bug, get a command that fails

@@ -58,6 +58,10 @@ A change to runtime behavior, a public contract, a CI workflow, a skill, or
 more than one crate is not small. Say in the report which steps a small
 change skipped.
 
+A small change has no plan file, so its final report lists each pull request
+and each issue of the objective. `review` and `sweep` read the plan file when
+it exists, else that list in the session report.
+
 An objective is done only when all of these are true:
 
 - every pull request of the objective is merged to `main`, and the CI of the
@@ -116,6 +120,8 @@ ownership and high-value paths. Important invariants:
 - Run the local build (`cargo run --bin fallow --`), not an installed `fallow`.
   The Claude Bash guard hook refuses an installed binary.
 - Pass `--format json --quiet` and read flags from `fallow <command> --help`.
+- Apply a fix only after a `fix --dry-run` preview and an approval of that
+  preview. Then run `fix --yes` in a non-interactive process.
 - The released skill `npm/fallow/skills/fallow/SKILL.md` holds the full agent
   CLI contract: fix previews, exit codes, and `gate_outcomes`.
 

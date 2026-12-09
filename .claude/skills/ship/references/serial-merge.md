@@ -110,8 +110,9 @@ directory. The rebase runs in a fresh worktree, so untracked files of the
 checkout do not get into the manifest. The script runs the same merge
 comparison outside that file. Then add `--repo fallow-rs/docs` to the
 pull request wait command. For the merged docs commit, run
-`node <fallow>/scripts/ship-wait-checks.mjs --commit <full sha> --min-checks <count> --follow-main`
-in a docs checkout, without `--repo`. `--follow-main` reads `origin/main`
+`node <fallow>/scripts/ship-wait-checks.mjs --commit <full sha> --follow-main`
+in a docs checkout, without `--repo` and without `--min-checks` (path
+filters decide which workflows a push starts). `--follow-main` reads `origin/main`
 of the working directory, so the script refuses it together with `--repo`.
 
 The rebase scripts do not change the checkout where they run. They add a

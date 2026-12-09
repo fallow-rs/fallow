@@ -48,8 +48,12 @@ shows the correct gate for the `inject` callee.
 Use when: the diff gates a callee on an import from a Node builtin, for example
 `register` from `node:module`.
 
-Accept both `node:M` and the bare `M`. Node still resolves the bare form. Use
-one helper that checks both sources.
+When Node resolves the builtin without the prefix, accept both `node:M` and
+the bare `M`, and use one helper that checks both sources. Some builtins
+exist only with the prefix, for example `node:test`, `node:sqlite`, and
+`node:sea`. For those, accept only `node:M`: a bare `test` is an npm package.
+`is_builtin_module` in `crates/core/src/analyze/predicates/import.rs` holds
+the list.
 
 ## Plugin discovery phases
 

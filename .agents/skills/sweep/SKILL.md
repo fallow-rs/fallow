@@ -8,8 +8,10 @@ description: Audit the current Fallow session for missed work, incomplete verifi
 In this repository, use this sweep instead of a general sweep workflow. Run it
 at the end of every objective, without a prompt from the maintainer.
 
-1. Re-read the user's full request, active plan, diff, and live pull-request
-   state.
+1. Re-read the user's full request, the plan file (when it exists), the
+   diff, and live pull-request state. Without a plan file, the issue and
+   pull request lists of steps 6 and 7 come from the session report (see
+   "Size of a change" in `AGENTS.md`).
 2. Map every acceptance criterion to authoritative evidence.
 3. Check for missed consumers, output formats, filters, docs, skills, schemas,
    CI scripts, companion repositories, and private/public boundaries.
@@ -35,17 +37,16 @@ at the end of every objective, without a prompt from the maintainer.
    `/tmp`, or in the chat does not track a follow-up. Give each new
    `fallow-rs/fallow` issue a status, `Todo` or `Backlog`, as
    `triage-issue` does.
-6. Check the status of each issue in the list of `.plans/<task>.md` (see
+6. Check the status of each issue in the list of step 1 (see
    `docs/development/issue-status.md`). An open issue that stays
    `In progress` or `In review` with no open pull request of any author
    goes back to `Todo` or `Backlog`. This happens after a partial fix with
    `Refs #N`, and after a pull request closes without a merge. Do not
    change an issue that another owner works on.
-7. Check each pull request in the list of `.plans/<task>.md` (or of this
-   session, when the task has no plan file) with
+7. Check each pull request in the list of step 1 with
    `gh pr view <url> --json state,mergeCommit`. When the merged-commit wait
    of `ship` already confirmed green CI for a merge commit in this session,
-   use that result.
+   and that wait ran without `--min-checks`, use that result.
    For each other merge commit, run
    `node scripts/ship-wait-checks.mjs --commit <sha> --follow-main` (for a
    companion repository, use the commands of the ship skill). Each pull

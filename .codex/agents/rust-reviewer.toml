@@ -56,8 +56,10 @@ condition the diff meets.
 
 Mark a finding `BLOCK` when it shows one of these defects:
 - Unsafe code without a justification
-- Missing `--all-targets` in test or clippy commands (benchmark-only crates
-  are the exception: their targets are opt-in)
+- Missing `--all-targets` in a Clippy command (benchmark-only crates are the
+  exception: their targets are opt-in). Workspace test commands use the
+  explicit target list in `docs/development/quality-gates.md`, not
+  `--all-targets`.
 - `HashMap` or `HashSet` instead of `FxHashMap` or `FxHashSet`
 - Panicking code (`unwrap` or `expect`) on user-facing paths
 
