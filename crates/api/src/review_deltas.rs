@@ -31,7 +31,7 @@
 use std::path::Path;
 
 use fallow_types::output_dead_code::{BoundaryViolationFinding, CircularDependencyFinding};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::audit_keys::relative_key_path;
 
@@ -84,6 +84,19 @@ pub fn public_export_keys_for(
     fallow_engine::project_analysis::public_export_keys_for_graph(graph, config, workspaces, root)
 }
 
+/// Compute the workspace consumers of each public export of a retained graph.
+#[must_use]
+pub fn public_export_consumers_for(
+    graph: &fallow_engine::module_graph::RetainedModuleGraph,
+    config: &fallow_config::ResolvedConfig,
+    workspaces: &[fallow_config::WorkspaceInfo],
+    root: &Path,
+) -> FxHashMap<String, Vec<String>> {
+    fallow_engine::project_analysis::public_export_consumers_for_graph(
+        graph, config, workspaces, root,
+    )
+}
+
 /// Compute the head-minus-base delta key set, sorted for deterministic output.
 #[must_use]
 #[expect(
@@ -94,6 +107,27 @@ pub fn introduced_keys(head: &FxHashSet<String>, base: &FxHashSet<String>) -> Ve
     let mut introduced: Vec<String> = head.difference(base).cloned().collect();
     introduced.sort_unstable();
     introduced
+}
+
+/// The public exports that the base exposed and the head no longer exposes,
+/// sorted by key, each with its base workspace consumers.
+#[must_use]
+#[expect(
+    clippy::implicit_hasher,
+    reason = "callers always pass FxHashSet; generalizing the hasher adds noise for no in-tree benefit"
+)]
+pub fn public_api_removals(
+    head: &FxHashSet<String>,
+    base: &FxHashSet<String>,
+    base_consumers: &FxHashMap<String, Vec<String>>,
+) -> Vec<fallow_output::PublicApiRemoval> {
+    introduced_keys(base, head)
+        .into_iter()
+        .map(|export| fallow_output::PublicApiRemoval {
+            consumers: base_consumers.get(&export).cloned().unwrap_or_default(),
+            export,
+        })
+        .collect()
 }
 
 #[cfg(test)]

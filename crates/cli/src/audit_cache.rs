@@ -80,7 +80,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 27 adds the split facts of the files with a complexity finding,
 /// which the cleared-complexity comparison reads. A version-26 snapshot has
 /// none, so a cleared finding would get no facts.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 27;
+/// Version 28 adds the workspace consumers of each public export. A
+/// version-27 snapshot has none, so a removed export would list no consumers.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 28;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -127,6 +129,8 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) boundary_edges: Vec<String>,
     pub(super) cycles: Vec<String>,
     pub(super) public_api: Vec<String>,
+    /// Workspace consumers of each public export, sorted by key.
+    pub(super) public_api_consumers: Vec<(String, Vec<String>)>,
     /// Branching totals per root-relative path, sorted by path so the encoded
     /// bytes are stable for identical input.
     pub(super) branching: Vec<CachedFileBranching>,
@@ -235,6 +239,8 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         boundary_edges: cached.boundary_edges.into_iter().collect(),
         cycles: cached.cycles.into_iter().collect(),
         public_api: cached.public_api.into_iter().collect(),
+        public_api_consumers: cached.public_api_consumers.into_iter().collect(),
+        public_api_in_every_base: None,
         branching: cached
             .branching
             .into_iter()
@@ -302,6 +308,15 @@ pub(super) fn cached_from_snapshot(
         boundary_edges: sorted_keys(&snapshot.boundary_edges),
         cycles: sorted_keys(&snapshot.cycles),
         public_api: sorted_keys(&snapshot.public_api),
+        public_api_consumers: {
+            let mut consumers: Vec<(String, Vec<String>)> = snapshot
+                .public_api_consumers
+                .iter()
+                .map(|(key, files)| (key.clone(), files.clone()))
+                .collect();
+            consumers.sort_unstable();
+            consumers
+        },
         branching: sorted_branching(&snapshot.branching),
         split_facts: sorted_split_facts(&snapshot.split_facts),
         dupe_groups: snapshot

@@ -42,6 +42,7 @@ mod audit_focus_components_tests;
 mod audit_introduced_clone_rule_tests;
 mod audit_moved_code_tests;
 mod audit_orphaned_code_tests;
+mod audit_public_api_removed_tests;
 mod audit_quiet_tests;
 mod audit_review_attribution_tests;
 mod audit_scope_line_tests;

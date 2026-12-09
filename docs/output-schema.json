@@ -21750,9 +21750,13 @@
           "type": "integer",
           "description": "Number of public API exports added by the changeset. Zero means the\nchangeset adds no public API exports."
         },
+        "exports_removed": {
+          "type": "integer",
+          "description": "Number of public API exports removed by the changeset. Omitted when\nthe changeset removes no public API exports."
+        },
         "api_width_delta": {
           "type": "integer",
-          "description": "Widening-only public API delta, currently equal to `exports_added`.\nRemoved exports are not represented, so zero means no public API exports\nwere added."
+          "description": "Net public API delta: `exports_added` minus `exports_removed`. Zero\ncan hide an addition that a removal offsets, so read the two counts."
         },
         "boundaries_touched": {
           "type": "array",
@@ -21767,7 +21771,7 @@
         "api_width_delta",
         "boundaries_touched"
       ],
-      "description": "Stage 1 of the brief: graph-derived orientation facts.\n\n`boundaries_touched` is derived from the run's boundary-violation zones.\n`exports_added` and `api_width_delta` both report the exports-aware public\nAPI widening count. Removed exports are not represented in this\nwidening-only signal. The set of modules the changed code reaches is Stage\n3's `impact_closure`, which owns both its magnitude and its paths."
+      "description": "Stage 1 of the brief: graph-derived orientation facts.\n\n`boundaries_touched` is derived from the run's boundary-violation zones.\n`exports_added` and `exports_removed` count the exports-aware public API\nexports that the changeset adds and removes. `api_width_delta` is their\ndifference. The set of modules the changed code reaches is Stage\n3's `impact_closure`, which owns both its magnitude and its paths."
     },
     "ImpactClosureFacts": {
       "type": "object",
@@ -21887,6 +21891,13 @@
             "type": "string"
           },
           "description": "Exports-aware public-API surface delta: the public-export keys\n(`<rel_path>::<name>`) added vs base, resolved through `package.json`\n`exports` + re-export reachability. A symbol re-exported only through an\ninternal barrel NOT in `exports` is absent here (zero delta); one\nreachable through an `exports` path is present (exactly one)."
+        },
+        "public_api_removed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PublicApiRemoval"
+          },
+          "description": "Exports-aware public-API exports that the base exposed and the head no\nlonger exposes, sorted by key. Each entry names the files of other\nworkspace packages that imported the export at the base. A removal\nbreaks external consumers of a published package. Omitted when empty."
         },
         "dependency_added": {
           "type": "array",
@@ -44196,6 +44207,27 @@
         }
       ],
       "description": "The result of one authored mutant of a law."
+    },
+    "PublicApiRemoval": {
+      "type": "object",
+      "properties": {
+        "export": {
+          "type": "string",
+          "description": "The public-export key (`<rel_path>::<name>`) in the same form as\n`public_api_added`. A renamed entry carries its head path."
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Root-relative files of other workspace packages that imported the\nexport at the base, sorted. Empty when no workspace file imported it;\nconsumers outside the repository are not visible."
+        }
+      },
+      "required": [
+        "export",
+        "consumers"
+      ],
+      "description": "One public export that a change removed from a published package."
     }
   }
 }

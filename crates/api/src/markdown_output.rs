@@ -2652,13 +2652,7 @@ fn walkthrough_fact(
 }
 
 fn walkthrough_introduced(file: &str, guide: &fallow_output::StandardWalkthroughGuide) -> bool {
-    let deltas = &guide.digest.deltas;
-    deltas
-        .boundary_introduced
-        .iter()
-        .chain(deltas.cycle_introduced.iter())
-        .chain(deltas.public_api_added.iter())
-        .any(|entry| entry.contains(file))
+    guide.digest.deltas.introduces_file(file)
 }
 
 fn walkthrough_bus_factor(file: &str, guide: &fallow_output::StandardWalkthroughGuide) -> bool {

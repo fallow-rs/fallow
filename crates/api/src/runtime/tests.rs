@@ -2182,3 +2182,25 @@ fn programmatic_architecture_reads_the_selectors_not_the_filters() {
         requested("circular-dependencies", "--cycles")
     );
 }
+
+#[test]
+fn decision_base_public_api_follows_a_renamed_entry() {
+    let public_api: rustc_hash::FxHashSet<String> =
+        std::iter::once("lib/old.ts::widget".to_string()).collect();
+    let consumers: rustc_hash::FxHashMap<String, Vec<String>> = std::iter::once((
+        "lib/old.ts::widget".to_string(),
+        vec!["app/a.ts".to_string()],
+    ))
+    .collect();
+    let old_paths: rustc_hash::FxHashMap<String, String> =
+        std::iter::once(("lib/new.ts".to_string(), "lib/old.ts".to_string())).collect();
+
+    let (keys, consumers) =
+        super::decision_surface::base_public_api_on_head_paths(&public_api, &consumers, &old_paths);
+
+    assert!(keys.contains("lib/new.ts::widget"), "{keys:?}");
+    assert_eq!(
+        consumers.get("lib/new.ts::widget"),
+        Some(&vec!["app/a.ts".to_string()])
+    );
+}

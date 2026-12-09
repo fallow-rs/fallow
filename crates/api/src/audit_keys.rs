@@ -455,6 +455,18 @@ pub fn remap_keys_for_renames(
         .collect()
 }
 
+/// Move a public-export key (`<rel_path>::<name>`) onto the renamed path of
+/// its entry. Only the path part moves: an export name never names a file.
+pub(crate) fn remap_public_export_key(key: &str, renames: &FxHashMap<String, String>) -> String {
+    key.split_once("::")
+        .and_then(|(path, name)| {
+            renames
+                .get(path)
+                .map(|renamed| format!("{renamed}::{name}"))
+        })
+        .unwrap_or_else(|| key.to_string())
+}
+
 pub(crate) fn remap_key_for_renames(key: &str, renames: &FxHashMap<String, String>) -> String {
     let renamed = |segment: &str| {
         if segment.contains('|') {

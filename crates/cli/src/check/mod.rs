@@ -451,6 +451,10 @@ pub struct CheckResult {
     /// against the base snapshot's `public_api` set to produce the public-API
     /// surface delta.
     pub public_api_keys: Option<rustc_hash::FxHashSet<String>>,
+    /// Workspace consumers of each public export, keyed like
+    /// `public_api_keys`. Computed only for an audit base on the brief path,
+    /// where it names the files that a removed export affects.
+    pub public_api_consumers: Option<rustc_hash::FxHashMap<String, Vec<String>>>,
     /// Partition + order for the review brief's stage 2: the by-module
     /// units the changed files cluster into, plus a dependency-sensible review
     /// order. Computed from the retained graph on the brief path against the
@@ -1007,6 +1011,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         brief_churn: None,
         brief_mutation_survivors: None,
         public_api_keys: None,
+        public_api_consumers: None,
         partition_order: None,
         focus_facts: None,
         export_lines: None,

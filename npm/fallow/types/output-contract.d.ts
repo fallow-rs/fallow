@@ -20494,9 +20494,9 @@ review_effort: ReviewEffort
  * Stage 1 of the brief: graph-derived orientation facts.
  *
  * `boundaries_touched` is derived from the run's boundary-violation zones.
- * `exports_added` and `api_width_delta` both report the exports-aware public
- * API widening count. Removed exports are not represented in this
- * widening-only signal. The set of modules the changed code reaches is Stage
+ * `exports_added` and `exports_removed` count the exports-aware public API
+ * exports that the changeset adds and removes. `api_width_delta` is their
+ * difference. The set of modules the changed code reaches is Stage
  * 3's `impact_closure`, which owns both its magnitude and its paths.
  */
 export interface GraphFacts {
@@ -20506,9 +20506,13 @@ export interface GraphFacts {
  */
 exports_added: number
 /**
- * Widening-only public API delta, currently equal to `exports_added`.
- * Removed exports are not represented, so zero means no public API exports
- * were added.
+ * Number of public API exports removed by the changeset. Omitted when
+ * the changeset removes no public API exports.
+ */
+exports_removed?: number
+/**
+ * Net public API delta: `exports_added` minus `exports_removed`. Zero
+ * can hide an addition that a removal offsets, so read the two counts.
  */
 api_width_delta: number
 /**
@@ -20909,6 +20913,13 @@ cycle_introduced: string[]
  */
 public_api_added: string[]
 /**
+ * Exports-aware public-API exports that the base exposed and the head no
+ * longer exposes, sorted by key. Each entry names the files of other
+ * workspace packages that imported the export at the base. A removal
+ * breaks external consumers of a published package. Omitted when empty.
+ */
+public_api_removed?: PublicApiRemoval[]
+/**
  * Third-party dependencies a changed `package.json` declares that the base
  * manifest did not, as `<manifest>::<name>` keys. Every dependency section
  * participates. Always present, empty when no manifest changed.
@@ -20932,6 +20943,22 @@ workspace_dependency_added?: string[]
  * base, as `<manifest>::<name>` keys. Omitted when empty.
  */
 workspace_package_added?: string[]
+}
+/**
+ * One public export that a change removed from a published package.
+ */
+export interface PublicApiRemoval {
+/**
+ * The public-export key (`<rel_path>::<name>`) in the same form as
+ * `public_api_added`. A renamed entry carries its head path.
+ */
+export: string
+/**
+ * Root-relative files of other workspace packages that imported the
+ * export at the base, sorted. Empty when no workspace file imported it;
+ * consumers outside the repository are not visible.
+ */
+consumers: string[]
 }
 /**
  * One weakening signal: a category, the file it was detected in, and a short

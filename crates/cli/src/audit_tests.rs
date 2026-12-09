@@ -2450,6 +2450,12 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         boundary_edges: std::iter::once("ui->-db".to_string()).collect(),
         cycles: std::iter::once("a.ts|b.ts".to_string()).collect(),
         public_api: std::iter::once("src/index.ts::foo".to_string()).collect(),
+        public_api_consumers: std::iter::once((
+            "src/index.ts::foo".to_string(),
+            vec!["packages/app/src/main.ts".to_string()],
+        ))
+        .collect(),
+        public_api_in_every_base: None,
         accepted_dupe_groups: vec![fallow_api::diff_risk::clones::AcceptedCloneGroup {
             key: "dup:0bbbe8b1:2".to_string(),
             instances: vec![
@@ -2549,6 +2555,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
     assert_eq!(decoded.boundary_edges, snapshot.boundary_edges);
     assert_eq!(decoded.cycles, snapshot.cycles);
     assert_eq!(decoded.public_api, snapshot.public_api);
+    assert_eq!(decoded.public_api_consumers, snapshot.public_api_consumers);
     assert_eq!(
         decoded.own_config_unused_code,
         snapshot.own_config_unused_code
@@ -3032,6 +3039,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         boundary_edges: vec![],
         cycles: vec![],
         public_api: vec![],
+        public_api_consumers: vec![],
         own_config_unused_code: None,
     };
     let cache_dir = audit_base_snapshot_cache_dir(&cache_root);

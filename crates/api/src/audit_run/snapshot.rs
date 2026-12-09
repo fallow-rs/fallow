@@ -11,7 +11,8 @@ use crate::AuditProgrammaticKeySnapshot;
 use crate::audit_keys::{
     ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
     dead_code_audit_ledger, dead_code_keys, relative_key_path,
-    remap_complexity_baseline_for_renames, remap_keys_for_renames, styling_keys,
+    remap_complexity_baseline_for_renames, remap_keys_for_renames, remap_public_export_key,
+    styling_keys,
 };
 use crate::review_deltas::{boundary_edge_keys, cycle_keys};
 
@@ -61,6 +62,16 @@ pub struct AuditKeySnapshot {
     /// Exports-aware public-export keys (`<rel_path>::<name>`). Empty unless
     /// the surface computed them from the retained module graph.
     pub public_api: FxHashSet<String>,
+    /// Workspace consumers of each public export, keyed like `public_api`.
+    /// A consumer is a root-relative base path of a file in another package
+    /// than the entry point. Keys without a consumer are absent. These stay
+    /// the consumers of the primary base: an inherited base does not add any.
+    pub public_api_consumers: FxHashMap<String, Vec<String>>,
+    /// The public-export keys that the primary base and every inherited base
+    /// expose. `None` until a base is absorbed, which means `public_api`. A
+    /// key that an inherited base dropped was removed upstream, not by the
+    /// change.
+    pub public_api_in_every_base: Option<FxHashSet<String>>,
     /// Branching totals per root-relative path. Threshold-blind and
     /// suppression-blind, so a threshold override or an ignore comment cannot
     /// move the head-versus-base comparison.
@@ -84,6 +95,15 @@ pub struct AuditKeySnapshot {
 }
 
 impl AuditKeySnapshot {
+    /// The public-export keys that a removal compares against: the keys of
+    /// the primary base that every inherited base also exposes.
+    #[must_use]
+    pub fn public_api_removal_base(&self) -> &FxHashSet<String> {
+        self.public_api_in_every_base
+            .as_ref()
+            .unwrap_or(&self.public_api)
+    }
+
     /// Take the attribution keys of one set of analyses.
     #[must_use]
     pub fn from_view(view: &AuditAnalysesView<'_>) -> Self {
@@ -104,6 +124,8 @@ impl AuditKeySnapshot {
             snapshot.boundary_edges = boundary_edge_keys(&dead_code.results.boundary_violations);
             snapshot.cycles = cycle_keys(&dead_code.results.circular_dependencies, dead_code.root);
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();
+            snapshot.public_api_consumers =
+                dead_code.public_api_consumers.cloned().unwrap_or_default();
             snapshot.own_config_unused_code = dead_code.own_config_unused_code.cloned();
         }
         if let Some(health) = view.health.as_ref() {
@@ -213,6 +235,12 @@ impl AuditKeySnapshot {
         self.dupes.extend(inherited.dupes);
         self.boundary_edges.extend(inherited.boundary_edges);
         self.cycles.extend(inherited.cycles);
+        let mut in_every_base = self
+            .public_api_in_every_base
+            .take()
+            .unwrap_or_else(|| self.public_api.clone());
+        in_every_base.retain(|key| inherited.public_api.contains(key));
+        self.public_api_in_every_base = Some(in_every_base);
         self.public_api.extend(inherited.public_api);
         self.inherited_health.push(inherited.health);
         self.inherited_health.extend(inherited.inherited_health);
@@ -273,7 +301,18 @@ impl AuditKeySnapshot {
         self.styling = remap_keys_for_renames(&self.styling, &rename_map);
         self.dupes = remap_keys_for_renames(&self.dupes, &rename_map);
         self.cycles = remap_keys_for_renames(&self.cycles, &rename_map);
-        self.public_api = remap_keys_for_renames(&self.public_api, &rename_map);
+        self.public_api = self
+            .public_api
+            .iter()
+            .map(|key| remap_public_export_key(key, &rename_map))
+            .collect();
+        // The consumer paths stay base paths: they name the files that
+        // imported the export at the base.
+        self.public_api_consumers = self
+            .public_api_consumers
+            .drain()
+            .map(|(key, consumers)| (remap_public_export_key(&key, &rename_map), consumers))
+            .collect();
         // The branching payload is keyed by a bare path, not by an opaque key
         // string, so it needs its own remap.
         self.branching = self
