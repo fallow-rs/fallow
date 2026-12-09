@@ -768,8 +768,67 @@ function with an `outcome`:
 The witness search of `--record-args values` takes the `reverted-change`
 survivors before the other survivors. When the replay of a survivor does not run
 each recorded input, the survivor gets no witness, so its outcome is
-`survived`, not `no_difference_found`. Precision on real fix commits is not
+`survived`, not `no_difference_found`. The search of a `reverted-change`
+survivor runs each recorded input in the cache, not the first 3. An input
+whose module load throws, or whose base body throws a `ReferenceError` for a
+name that the head file no longer declares, is no witness: the search goes
+on to the next input. Precision on real fix commits is not
 measured yet, so the operator stays opt-in.
+
+### Divergences
+
+`--divergences` replays the recorded inputs of each changed function on its
+base body and on its head body. It needs a changed scope,
+`--operators reverted-change` and `--record-args values`. Without them the
+run exits 2, and `--plan` refuses it. It is a flag only, because
+`--record-args` is a flag only.
+
+The base body runs in the head file, like each `reverted-change` mutant. The
+rest of the file and each import stay at head. A divergence is therefore the
+behavior change of this function alone. When the change also edits a
+constant or a helper that the function reads, the real base revision can
+give another result than the base body in the head file.
+
+- Each `reverted-change` mutant runs, whatever its test result: a change that
+  a test detects also lists its divergences. A pruned or pending mutant does
+  not run.
+- Each recorded input in the cache runs 3 times on each body, with the fixed
+  clock and seed of the replay. The record pass keeps the first calls of each
+  function, so an input that only a later test passes is not in the cache.
+- An input is a divergence when each call of a side gives the same result and
+  the two sides differ. These inputs count in `inputs_unstable` and are never
+  a divergence:
+  - the calls of one side differ, or a call does not end before the call
+    timeout;
+  - the module load throws, or the export is not a function, so no body ran;
+  - the base body throws a `ReferenceError` for an undeclared name that the
+    head body does not throw. The base body then reads a name that the head
+    file no longer declares, for example a helper that the change removed.
+    With `--typecheck`, the mutant of such a change is `compile_error`.
+- A divergence is a behavior change, not a defect: an intended change
+  diverges too. Read `outcome` next to it. An `unprotected` change with a
+  divergence is a behavior change that no test pins.
+- The run replays at most 50 changed functions, in report order. A function
+  gets the replay fields only when each of its recorded inputs ran, also
+  when the time budget ends first.
+- The replay needs the inputs of this run. When the run cannot write its
+  recording to the cache, no change gets the replay fields and the witness
+  search does not run.
+- The score, the exit codes and `schema_version` do not change.
+
+Each entry of `reverted_changes.changes` then has these fields:
+
+| Field | Meaning |
+|---|---|
+| `divergences` | each recorded input with another result, by `input_id`: `input_id`, `export`, `base` and `head` |
+| `inputs_replayed` | the recorded inputs that ran on both bodies |
+| `inputs_unstable` | the recorded inputs without a comparable result |
+
+`base` and `head` have `outcome` (`returned`, `threw`, `timed_out` or
+`not_callable`), `value` in the replay encoding with sorted keys, and `text`.
+When the calls of a side give different display texts, `text` is the
+canonical value, so a repeat run gives the same bytes. The values come
+from project code, so keep the report local when the inputs are private.
 
 ## Mutants per line
 

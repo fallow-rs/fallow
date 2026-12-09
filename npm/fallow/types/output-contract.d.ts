@@ -24607,6 +24607,55 @@ outcome: MutationRevertOutcome
  * ran.
  */
 inputs_checked?: (number | null)
+/**
+ * The recorded inputs with a different result on each side, by input id.
+ */
+divergences?: MutationDivergence[]
+/**
+ * The recorded inputs that ran on both bodies.
+ */
+inputs_replayed?: number
+/**
+ * The recorded inputs without a comparable result: the calls of one side
+ * gave different results, a call did not end before its timeout, the
+ * module load threw or the export is not a function, or the base body
+ * threw a `ReferenceError` because it reads a name that the head file no
+ * longer declares. Such an input is never a divergence.
+ */
+inputs_unstable?: number
+}
+/**
+ * One recorded input that gives a different result on the base body and on
+ * the head body. A divergence is a behavior change, never a defect: an
+ * intended change diverges too.
+ */
+export interface MutationDivergence {
+/**
+ * The id of the recorded input.
+ */
+input_id: string
+/**
+ * The export that the replay called.
+ */
+export: string
+base: MutationWitnessSide
+head: MutationWitnessSide
+}
+/**
+ * The result of one side of a witness.
+ */
+export interface MutationWitnessSide {
+outcome: MutationReplayOutcome
+/**
+ * The returned or thrown value in the replay encoding.
+ */
+value: (null | boolean | number | string | unknown[] | {
+
+})
+/**
+ * A short text of the value for people.
+ */
+text: string
 }
 /**
  * A changed function that has no `reverted-change` mutant.
@@ -25390,22 +25439,6 @@ original?: (MutationWitnessSide | null)
  * The result on the mutant.
  */
 mutant?: (MutationWitnessSide | null)
-}
-/**
- * The result of one side of a witness.
- */
-export interface MutationWitnessSide {
-outcome: MutationReplayOutcome
-/**
- * The returned or thrown value in the replay encoding.
- */
-value: (null | boolean | number | string | unknown[] | {
-
-})
-/**
- * A short text of the value for people.
- */
-text: string
 }
 /**
  * The envelope of `fallow mutation claims`: the verdict of each claim of

@@ -1,8 +1,9 @@
 //! The steps after the mutant runs that add facts to the results: the type
-//! check of the survivors, the survivor causes, the stored recorded inputs
-//! and the witness search.
+//! check of the survivors, the survivor causes, the stored recorded inputs,
+//! the witness search and the divergence replay.
 
 use super::mutation::{Execution, Planned};
+use super::mutation_divergence::replay_divergences;
 use super::mutation_observe::apply_causes;
 use super::mutation_record::settle_recording;
 use super::mutation_witness::search_witnesses;
@@ -14,12 +15,16 @@ pub(super) struct AfterRun {
     pub(super) typecheck: TypecheckStep,
     pub(super) recording: Option<fallow_output::MutationRecordingOutput>,
     pub(super) survivor_causes: Option<fallow_output::MutationSurvivorCausesOutput>,
+    /// The base and head replay of each `reverted-change` mutant, by mutant
+    /// id. Empty without `divergences`.
+    pub(super) divergences: std::collections::BTreeMap<String, fallow_output::MutationRevertReplay>,
 }
 
 /// Type-checks the survivors, gives them their causes, stores the recorded
-/// inputs, then searches the witnesses of the open tasks, because the
-/// search reads the stored inputs. The end snapshot of the worktree comes
-/// after this step, because the witness replays run project code too.
+/// inputs, then searches the witnesses of the open tasks and replays the
+/// divergences, because both read the stored inputs. The end snapshot of
+/// the worktree comes after this step, because the replays run project code
+/// too.
 pub(super) fn after_run_passes(
     options: &MutationRunOptions,
     planned: &Planned,
@@ -34,7 +39,12 @@ pub(super) fn after_run_passes(
     );
     let survivor_causes = apply_causes(execution.observe.as_ref(), results);
     let recording = settle_recording(options, &planned.cache_dir, execution.record.as_ref());
-    if let Some(search) = &execution.witness {
+    // The replays read the stored inputs. When this run could not store its
+    // own, the cache holds the inputs of an earlier run, which describe other
+    // code.
+    let saved = recording.as_ref().is_some_and(|recording| recording.saved);
+    let search = execution.witness.as_ref().filter(|_| saved);
+    if let Some(search) = search {
         search_witnesses(
             search,
             &planned.plan,
@@ -43,10 +53,21 @@ pub(super) fn after_run_passes(
             results,
         );
     }
+    let divergences = match search {
+        Some(search) if options.divergences => replay_divergences(
+            search,
+            &planned.plan,
+            planned.resolved.root(),
+            &planned.cache_dir,
+            results,
+        ),
+        _ => std::collections::BTreeMap::new(),
+    };
     AfterRun {
         typecheck,
         recording,
         survivor_causes,
+        divergences,
     }
 }
 
@@ -75,4 +96,21 @@ pub(super) fn scored_results<'p>(
         });
     }
     (plan, results, after, authored)
+}
+
+/// The `reverted_changes` section of the run, with the divergence replay of
+/// each change that has one.
+pub(super) fn reverted_section(
+    planned: &Planned,
+    plan: &fallow_engine::mutation::MutationPlan,
+    results: &[fallow_output::MutantResult],
+    divergences: std::collections::BTreeMap<String, fallow_output::MutationRevertReplay>,
+) -> Option<fallow_output::MutationRevertedChanges> {
+    crate::mutation::report::reverted_changes(
+        plan,
+        results,
+        planned.operators.as_deref(),
+        planned.base_ref.as_deref(),
+    )
+    .map(|section| section.with_replays(divergences))
 }

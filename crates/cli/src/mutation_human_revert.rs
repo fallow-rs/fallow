@@ -2,13 +2,18 @@
 
 use std::fmt::Write as _;
 
-use fallow_output::{MutationRevertOutcome, MutationRevertedChange, MutationRevertedChanges};
+use fallow_output::{
+    MutationReplayOutcome, MutationRevertOutcome, MutationRevertReplay, MutationRevertedChange,
+    MutationRevertedChanges, MutationWitnessSide,
+};
 
 use crate::report::colorize::Colorize as _;
 use crate::report::{Level, build_section_header, format_path};
 
 /// The most changed functions that the section lists.
 const MAX_CHANGES_SHOWN: usize = 20;
+/// The most divergences that the section lists below one change.
+const MAX_DIVERGENCES_SHOWN: usize = 3;
 
 const fn outcome_text(outcome: MutationRevertOutcome) -> &'static str {
     match outcome {
@@ -57,6 +62,63 @@ fn change_line(change: &MutationRevertedChange) -> String {
     text
 }
 
+/// Writes the divergences of one change: the base and head result of each
+/// recorded input whose results differ.
+fn render_divergences(out: &mut String, replay: &MutationRevertReplay) {
+    for divergence in replay.divergences.iter().take(MAX_DIVERGENCES_SHOWN) {
+        let _ = writeln!(
+            out,
+            "    divergence on input {}: base {}, head {}",
+            divergence.input_id,
+            side_text(&divergence.base),
+            side_text(&divergence.head)
+        );
+    }
+    if replay.divergences.len() > MAX_DIVERGENCES_SHOWN {
+        let hidden = replay.divergences.len() - MAX_DIVERGENCES_SHOWN;
+        let _ = writeln!(
+            out,
+            "    {}",
+            format!("... and {hidden} more divergences in the JSON report").dimmed()
+        );
+    }
+    let compared = replay
+        .inputs_replayed
+        .saturating_sub(replay.inputs_unstable);
+    if replay.divergences.is_empty() && compared > 0 {
+        let _ = writeln!(
+            out,
+            "    {}",
+            format!("no divergence on {compared} recorded {}", inputs(compared)).dimmed()
+        );
+    }
+    if replay.inputs_unstable > 0 {
+        let _ = writeln!(
+            out,
+            "    {}",
+            format!(
+                "{} recorded {} without a comparable result",
+                replay.inputs_unstable,
+                inputs(replay.inputs_unstable)
+            )
+            .dimmed()
+        );
+    }
+}
+
+const fn inputs(count: u32) -> &'static str {
+    if count == 1 { "input" } else { "inputs" }
+}
+
+fn side_text(side: &MutationWitnessSide) -> String {
+    match side.outcome {
+        MutationReplayOutcome::Returned => format!("returned {}", side.text),
+        MutationReplayOutcome::Threw => format!("threw {}", side.text),
+        MutationReplayOutcome::TimedOut => "timed out".to_owned(),
+        MutationReplayOutcome::NotCallable => "not callable".to_owned(),
+    }
+}
+
 /// Writes the section. It stays outside the score, so its header names the
 /// changed functions, not the mutants.
 pub fn render_reverted_changes(out: &mut String, section: &MutationRevertedChanges) {
@@ -96,6 +158,9 @@ pub fn render_reverted_changes(out: &mut String, section: &MutationRevertedChang
         let _ = writeln!(out, "  {}", change_line(change));
         if change.outcome != MutationRevertOutcome::Detected {
             let _ = writeln!(out, "    {}", format!("id {}", change.mutant_id).dimmed());
+        }
+        if let Some(replay) = &change.replay {
+            render_divergences(out, replay);
         }
     }
     if changes.len() > MAX_CHANGES_SHOWN {
@@ -139,7 +204,65 @@ mod tests {
             status: MutantStatus::Survived,
             outcome,
             inputs_checked: (outcome == MutationRevertOutcome::NoDifferenceFound).then_some(2),
+            replay: None,
         }
+    }
+
+    fn side(value: i64) -> MutationWitnessSide {
+        MutationWitnessSide {
+            outcome: MutationReplayOutcome::Returned,
+            value: serde_json::json!(value),
+            text: value.to_string(),
+        }
+    }
+
+    #[test]
+    fn each_divergence_shows_its_input_and_both_results() {
+        colored::control::set_override(false);
+        let mut detected = change("add", 1, MutationRevertOutcome::Detected);
+        detected.replay = Some(MutationRevertReplay {
+            divergences: vec![fallow_output::MutationDivergence {
+                input_id: "in-1".to_owned(),
+                export: "add".to_owned(),
+                base: side(-1),
+                head: side(5),
+            }],
+            inputs_replayed: 2,
+            inputs_unstable: 1,
+        });
+        let mut unclear = change("unclear", 7, MutationRevertOutcome::Detected);
+        unclear.replay = Some(MutationRevertReplay {
+            inputs_replayed: 1,
+            inputs_unstable: 1,
+            ..MutationRevertReplay::default()
+        });
+        let mut same = change("same", 5, MutationRevertOutcome::NoDifferenceFound);
+        same.replay = Some(MutationRevertReplay {
+            inputs_replayed: 2,
+            ..MutationRevertReplay::default()
+        });
+        let section = MutationRevertedChanges {
+            counts: MutationRevertCounts::default(),
+            changes: vec![detected, same, unclear],
+            skipped: Vec::new(),
+            note: None,
+        };
+        let mut out = String::new();
+        render_reverted_changes(&mut out, &section);
+        let lines: Vec<&str> = out.lines().skip(3).map(str::trim_end).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "  src/a.ts:5 same  no difference found: likely a refactor (2 inputs)",
+                "    id id-same",
+                "    no divergence on 2 recorded inputs",
+                "  src/a.ts:1 add  detected",
+                "    divergence on input in-1: base returned -1, head returned 5",
+                "    1 recorded input without a comparable result",
+                "  src/a.ts:7 unclear  detected",
+                "    1 recorded input without a comparable result",
+            ]
+        );
     }
 
     #[test]

@@ -42538,6 +42538,21 @@
             "null"
           ],
           "description": "The recorded inputs that the witness replay ran. Absent when no replay\nran."
+        },
+        "divergences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationDivergence"
+          },
+          "description": "The recorded inputs with a different result on each side, by input id."
+        },
+        "inputs_replayed": {
+          "type": "integer",
+          "description": "The recorded inputs that ran on both bodies."
+        },
+        "inputs_unstable": {
+          "type": "integer",
+          "description": "The recorded inputs without a comparable result: the calls of one side\ngave different results, a call did not end before its timeout, the\nmodule load threw or the export is not a function, or the base body\nthrew a `ReferenceError` because it reads a name that the head file no\nlonger declares. Such an input is never a divergence."
         }
       },
       "required": [
@@ -43440,6 +43455,34 @@
         "not_confirmed"
       ],
       "description": "The number of claims for each verdict."
+    },
+    "MutationDivergence": {
+      "type": "object",
+      "properties": {
+        "input_id": {
+          "type": "string",
+          "description": "The id of the recorded input."
+        },
+        "export": {
+          "type": "string",
+          "description": "The export that the replay called."
+        },
+        "base": {
+          "description": "The result with the base body. Each call of this side gave this result.",
+          "$ref": "#/definitions/MutationWitnessSide"
+        },
+        "head": {
+          "description": "The result with the head body. Each call of this side gave this result.",
+          "$ref": "#/definitions/MutationWitnessSide"
+        }
+      },
+      "required": [
+        "input_id",
+        "export",
+        "base",
+        "head"
+      ],
+      "description": "One recorded input that gives a different result on the base body and on\nthe head body. A divergence is a behavior change, never a defect: an\nintended change diverges too."
     }
   }
 }

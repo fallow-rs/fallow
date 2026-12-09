@@ -44,7 +44,8 @@ pub struct Previous {
     #[serde(default)]
     retry_scope: Option<MutationRetryScopeOutput>,
     /// The `reverted_changes` section of the earlier report. The merge keeps
-    /// its skipped functions, because a recheck reads no base text.
+    /// its skipped functions and its divergence replays, because a recheck
+    /// reads no base text.
     #[serde(default)]
     reverted_changes: Option<PreviousReverts>,
 }
@@ -53,6 +54,26 @@ pub struct Previous {
 struct PreviousReverts {
     #[serde(default)]
     skipped: Vec<fallow_output::MutationRevertSkipOutput>,
+    #[serde(default)]
+    changes: Vec<PreviousRevertChange>,
+}
+
+/// One change of the earlier section. Only a change with a replay has the
+/// replay fields.
+#[derive(Debug, Deserialize)]
+struct PreviousRevertChange {
+    mutant_id: String,
+    #[serde(flatten)]
+    replay: Option<fallow_output::MutationRevertReplay>,
+}
+
+impl PreviousReverts {
+    fn replays(&self) -> std::collections::BTreeMap<String, fallow_output::MutationRevertReplay> {
+        self.changes
+            .iter()
+            .filter_map(|change| Some((change.mutant_id.clone(), change.replay.clone()?)))
+            .collect()
+    }
 }
 
 /// One file of the earlier report. A report of an older version can lack
@@ -130,11 +151,14 @@ pub fn merge(
     report.summary = MutationSummary::from_results(&report.mutants);
     let earlier_section = previous.reverted_changes.as_ref();
     if report.reverted_changes.is_some() || earlier_section.is_some() {
-        report.reverted_changes = Some(fallow_output::MutationRevertedChanges::from_results(
-            &report.mutants,
-            earlier_section.map_or_else(Vec::new, |section| section.skipped.clone()),
-            None,
-        ));
+        report.reverted_changes = Some(
+            fallow_output::MutationRevertedChanges::from_results(
+                &report.mutants,
+                earlier_section.map_or_else(Vec::new, |section| section.skipped.clone()),
+                None,
+            )
+            .with_replays(earlier_section.map_or_else(Default::default, PreviousReverts::replays)),
+        );
     }
     fallow_output::MutationSurvivorCausesOutput::recount(
         &mut report.survivor_causes,
@@ -418,4 +442,28 @@ pub(super) fn move_in_function(
         group.survived.push(mutant.location.mutant_id.clone());
     }
     group.score = group.counts.score();
+}
+
+#[cfg(test)]
+mod revert_replay_tests {
+    use super::*;
+
+    /// A recheck reads no base text, so the merge must carry the replay of
+    /// each earlier change, and a change without replay fields gets none.
+    #[test]
+    fn the_earlier_section_gives_the_replay_of_each_change_that_had_one() {
+        let previous = Previous::parse(
+            br#"{"reverted_changes": {"skipped": [], "changes": [
+                {"mutant_id": "with", "divergences": [{"input_id": "i1", "export": "f",
+                  "base": {"outcome": "returned", "value": 4, "text": "4"},
+                  "head": {"outcome": "returned", "value": 6, "text": "6"}}],
+                 "inputs_replayed": 1, "inputs_unstable": 0},
+                {"mutant_id": "without"}
+            ]}}"#,
+        );
+        let replays = previous.reverted_changes.expect("the section").replays();
+        assert_eq!(replays.keys().collect::<Vec<_>>(), vec!["with"]);
+        assert_eq!(replays["with"].divergences[0].input_id, "i1");
+        assert_eq!(replays["with"].inputs_replayed, 1);
+    }
 }
