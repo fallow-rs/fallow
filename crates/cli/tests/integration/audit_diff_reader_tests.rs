@@ -624,3 +624,90 @@ fn a_shared_diff_rename_decides_a_manifest_move() {
     );
     assert_only_the_control_is_new(&audit_output(dir, Some(&diff)));
 }
+
+/// A package that moves onto the path of a retired package keeps the
+/// manifest it moved from: only the dependency that the move adds is new.
+#[test]
+fn a_package_moved_onto_a_retired_path_keeps_its_own_base() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    let manifest = |name: &str, dependencies: &str| {
+        format!(
+            "{{\n  \"name\": \"{name}\",\n  \"main\": \"src/index.ts\",\n  \"dependencies\": {{\n{dependencies}\n  }}\n}}\n"
+        )
+    };
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    for (package, name) in [
+        ("shared", "@acme/shared"),
+        ("kept", "@acme/kept"),
+        ("new", "@acme/new"),
+    ] {
+        fs::create_dir_all(dir.join(format!("packages/{package}/src"))).unwrap();
+        fs::write(
+            dir.join(format!("packages/{package}/package.json")),
+            manifest(name, ""),
+        )
+        .unwrap();
+        fs::write(
+            dir.join(format!("packages/{package}/src/index.ts")),
+            "export const value = () => 1;\n",
+        )
+        .unwrap();
+    }
+    fs::create_dir_all(dir.join("packages/app/src")).unwrap();
+    fs::write(
+        dir.join("packages/app/package.json"),
+        manifest("@acme/app", "    \"@acme/kept\": \"workspace:*\""),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/app/src/index.ts"),
+        "export const app = () => 1;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("packages/web/src")).unwrap();
+    fs::write(
+        dir.join("packages/web/package.json"),
+        manifest("@acme/web", "    \"@acme/new\": \"workspace:*\""),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/web/src/index.ts"),
+        "export const web = () => 1;\n",
+    )
+    .unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-b", "feature"]);
+    git(dir, &["rm", "-r", "-q", "packages/web"]);
+    commit_all(dir, "retire web");
+    git(dir, &["mv", "packages/app", "packages/web"]);
+    fs::write(
+        dir.join("packages/web/package.json"),
+        manifest(
+            "@acme/app",
+            "    \"@acme/kept\": \"workspace:*\",\n    \"@acme/shared\": \"workspace:*\"",
+        ),
+    )
+    .unwrap();
+    git(dir, &["add", "-A"]);
+    let renames = git_capture(dir, &["diff", "--cached", "--name-status", "-M", "HEAD"]);
+    assert!(
+        renames.contains("packages/app/package.json\tpackages/web/package.json"),
+        "fixture: git must report the staged move, got:\n{renames}"
+    );
+
+    // Only the advisory is under test; the fixture has unused dependencies.
+    let audit = audit_json(dir, &["--only", "dupes"]);
+    assert_eq!(
+        audit["workspace_changes"],
+        serde_json::json!({
+            "workspace_dependency_added": ["packages/web/package.json::@acme/shared"],
+        }),
+        "{audit}"
+    );
+}

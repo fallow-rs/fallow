@@ -250,18 +250,21 @@ fn diff_key_path(root: &Path, diff: &fallow_output::DiffIndex, key: &str) -> Opt
     Some(base.join(key))
 }
 
-/// The base text of a changed manifest: at its head path, else at its
-/// pre-rename path.
+/// The base text of a changed manifest: at its pre-rename path when it moved,
+/// else at its head path. A package that moves onto the path of a retired
+/// package keeps the manifest it moved from.
 fn read_base(reader: &mut BaseFileReader, base_commit: &str, path: &BasePath<'_>) -> BaseRead {
     let mut read = |abs: &Path| match abs.strip_prefix(path.git_root) {
         Ok(relative) => reader.read(base_commit, relative),
         Err(_) => BaseRead::Missing,
     };
-    match read(path.abs) {
-        BaseRead::Missing => {}
-        found => return found,
+    if let Some(old) = path.old.as_deref() {
+        match read(old) {
+            BaseRead::Missing => {}
+            found => return found,
+        }
     }
-    path.old.as_deref().map_or(BaseRead::Missing, read)
+    read(path.abs)
 }
 
 #[cfg(test)]
