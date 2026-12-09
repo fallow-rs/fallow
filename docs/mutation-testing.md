@@ -3938,8 +3938,9 @@ mutants document of the run with `--mutants <file>`
   report. The recheck section lists the entry with `authored_id`. The merged
   report keeps the earlier entry of each other authored mutant while its file
   keeps its digest; otherwise the file joins `stale_files`.
-- An edit with no switch host stays `not-switchable`. A whole-file run of
-  such an edit is a separate design.
+- An edit with no switch host stays `not-switchable`. Issue
+  [#6084](https://github.com/fallow-rs/fallow/issues/6084) tracks a
+  whole-file run of such an edit.
 
 ## Claim validation
 
