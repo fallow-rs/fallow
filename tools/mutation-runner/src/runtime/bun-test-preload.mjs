@@ -3,7 +3,7 @@ import { basename } from "node:path";
 
 import { afterAll, afterEach, beforeEach } from "bun:test";
 
-import { withChildSpawnConfig } from "./bun-config.mjs";
+import { withChildSpawnArgs } from "./bun-config.mjs";
 import { serveBunOverlay } from "./bun-overlay.mjs";
 import { CHILD_ENV, CHILD_TOKEN_ENV, readOverlay, takeChildEnv } from "./child.mjs";
 import { createChildHooks } from "./child-coverage.mjs";
@@ -75,17 +75,16 @@ const childHooks = () => {
 /**
  * Wraps `Bun.spawn` and `Bun.spawnSync`. Each call gets the options of
  * `prepare` and then the child config of its working folder (see
- * `withChildConfig`, issue #6037). `trackSpawn` and `trackSpawnSync` get
+ * `withChildSpawnArgs`, issues #6037 and #6058). `trackSpawn` and `trackSpawnSync` get
  * the result of each Bun or Node child.
  */
 const wrapBunSpawn = (prepare, trackSpawn, trackSpawnSync) => {
-  const withConfig = (options, argv) => withChildSpawnConfig(prepare(options), argv, startEnv);
   const wrap = (original, track) =>
     function (command, options) {
       const argv = Array.isArray(command) ? command : command?.cmd;
       const args = Array.isArray(command)
-        ? [command, withConfig(options, argv)]
-        : [withConfig(command, argv), options];
+        ? withChildSpawnArgs(command, prepare(options), startEnv)
+        : withChildSpawnArgs(prepare(command), options, startEnv);
       const result = original.apply(this, args);
       if (Array.isArray(argv) && isRuntime(argv[0])) track(result);
       return result;
