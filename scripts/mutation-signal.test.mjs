@@ -1,27 +1,36 @@
 import assert from "node:assert/strict";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
+import { makeTempDir } from "./lib/temp-dir.mjs";
 import {
   addedLines,
   checkFixtureRuns,
   classifyCommit,
   confirmFlagged,
+  countTestImports,
   detectRunner,
   errorClass,
   factA,
   factB,
   factC,
+  filterPatch,
   installCommands,
+  isInside,
+  isolatedEnv,
   isSourceFile,
   isTestFile,
   packageDirectory,
   parseArgs,
   parseLog,
   redactPaths,
+  runKey,
   runnableTests,
   selectCommits,
   summarize,
   summarizeRepeats,
+  testVerdict,
   wilson,
   withVerdicts,
 } from "./mutation-signal.mjs";
@@ -44,7 +53,11 @@ test("classifyCommit needs a fix subject, a source file and a test file", () => 
   assert.equal(classifyCommit({ subject: "fix: a", files }), "fix-with-test");
   assert.equal(classifyCommit({ subject: "fix(core)!: a", files }), "fix-with-test");
   assert.equal(classifyCommit({ subject: "Fix a", files }), "fix-with-test");
+  assert.equal(classifyCommit({ subject: "Fixing BitSet.select", files }), "fix-with-test");
+  assert.equal(classifyCommit({ subject: "Fixes #12", files }), "fix-with-test");
+  assert.equal(classifyCommit({ subject: "fixed a", files }), "fix-with-test");
   assert.equal(classifyCommit({ subject: "fixture: a", files }), "other");
+  assert.equal(classifyCommit({ subject: "fixup! a", files }), "other");
   assert.equal(classifyCommit({ subject: "feat: a", files }), "other");
   assert.equal(classifyCommit({ subject: "fix: a", files: ["src/a.ts"] }), "fix-without-test");
   assert.equal(classifyCommit({ subject: "fix: a", files: ["test/a.test.ts"] }), "other");
@@ -96,12 +109,40 @@ test("selectCommits leaves out merges and late commits and caps the oldest first
   assert.equal(selection.fixWithoutTest, 1);
 });
 
-test("detectRunner reads the runner that fallow mutation supports", () => {
-  assert.equal(detectRunner({ devDependencies: { vitest: "4" } }), "vitest");
-  assert.equal(detectRunner({ scripts: { test: "bun test" } }), "bun-test");
-  assert.equal(detectRunner({ scripts: { test: "node --test test/" } }), "node-test");
-  assert.equal(detectRunner({ scripts: { test: "jest" }, devDependencies: { jest: "29" } }), null);
-  assert.equal(detectRunner({}), null);
+test("detectRunner follows the auto selection order of fallow mutation", () => {
+  const none = { vitest: 0, bun: 0, node: 0 };
+  assert.equal(detectRunner({ devDependencies: { vitest: "4" } }, { ...none, node: 9 }), "vitest");
+  assert.equal(detectRunner({}, { vitest: 2, bun: 0, node: 2 }), "vitest");
+  assert.equal(detectRunner({}, { vitest: 0, bun: 2, node: 2 }), "bun-test");
+  assert.equal(detectRunner({}, { vitest: 0, bun: 1, node: 2 }), "node-test");
+  assert.equal(detectRunner({ devDependencies: { "vite-plus": "1" } }, none), "vitest");
+  assert.equal(detectRunner({}, none, new Set(["bun.lock"])), "bun-test");
+  const marked = {
+    scripts: {
+      test: "npm run test:specs && npm run test:unit",
+      "test:unit": "node --test --test-reporter=spec test/unit/*.test.js",
+    },
+  };
+  assert.equal(detectRunner(marked, none), "node-test");
+  assert.equal(detectRunner({ scripts: { test: "npx borp --coverage" } }, none), "node-test");
+  assert.equal(
+    detectRunner({ scripts: { test: "jest" }, devDependencies: { jest: "29" } }, none),
+    null,
+  );
+  assert.equal(detectRunner(null, none), null);
+});
+
+test("countTestImports counts each test file once per test module", () => {
+  const grep = [
+    "abc:test/a.test.ts:from 'vitest'",
+    'abc:test/a.test.ts:from "vitest"',
+    "abc:test/b.test.ts:import 'node:test'",
+    "abc:src/helper.ts:from 'vitest'",
+    "abc:test/c.test.ts:from 'vite-plus/test'",
+    "abc:test/d.test.ts:require('bun:test')",
+  ].join("\n");
+  assert.deepEqual(countTestImports(grep), { vitest: 2, bun: 1, node: 1 });
+  assert.deepEqual(countTestImports(""), { vitest: 0, bun: 0, node: 0 });
 });
 
 test("packageDirectory picks the nearest shared package or the root", () => {
@@ -140,9 +181,40 @@ test("addedLines gives the new-side line numbers of each file", () => {
   assert.deepEqual([...lines.get("src/a.ts")], [2, 3]);
 });
 
-test("factA counts only mutants on changed lines", () => {
+test("filterPatch keeps renamed sources under their parent name", () => {
+  const patch = [
+    "diff --git a/src/new.ts b/src/old.ts",
+    "similarity index 90%",
+    "rename from src/new.ts",
+    "rename to src/old.ts",
+    "--- a/src/new.ts",
+    "+++ b/src/old.ts",
+    "@@ -1 +1 @@",
+    "-a",
+    "+b",
+    "diff --git a/test/a.test.ts b/test/a.test.ts",
+    "--- a/test/a.test.ts",
+    "+++ b/test/a.test.ts",
+    "@@ -1 +1 @@",
+    "-x",
+    "+y",
+    "",
+  ].join("\n");
+  const kept = filterPatch(patch, (path) => !path.startsWith("test/"));
+  assert.match(kept, /\+\+\+ b\/src\/old\.ts/u);
+  assert.doesNotMatch(kept, /a\.test\.ts/u);
+  assert.deepEqual([...addedLines(kept).keys()], ["src/old.ts"]);
+});
+
+test("factA decides a miss only when each mutant on the lines is detected", () => {
   const lines = new Map([["src/a.ts", new Set([2, 3])]]);
-  const mutant = (id, line, status) => ({ mutant_id: id, file: "src/a.ts", line, status });
+  const mutant = (id, line, status, extra = {}) => ({
+    mutant_id: id,
+    file: "src/a.ts",
+    line,
+    status,
+    ...extra,
+  });
   const report = (mutants) => ({ completion: { status: "complete" }, mutants });
   assert.equal(
     factA(report([mutant("m1", 2, "survived"), mutant("m2", 9, "killed")]), lines).verdict,
@@ -153,30 +225,55 @@ test("factA counts only mutants on changed lines", () => {
     factA(report([mutant("m1", 2, "killed"), mutant("m2", 9, "survived")]), lines).verdict,
     "miss",
   );
+  assert.equal(
+    factA(report([mutant("m1", 2, "killed"), mutant("m2", 3, "runtime_error")]), lines).verdict,
+    "undecided",
+  );
   assert.equal(factA(report([mutant("m1", 2, "pending")]), lines).verdict, "undecided");
   assert.equal(factA(report([mutant("m1", 9, "survived")]), lines).verdict, "no-mutants");
-  const result = factA(report([mutant("m2", 3, "killed"), mutant("m1", 2, "survived")]), lines);
+  const result = factA(
+    report([
+      mutant("m2", 3, "killed", {
+        killed_by: "test/a.test.ts::case",
+        killing_tests: ["test/b.test.ts::x"],
+      }),
+      mutant("m1", 2, "survived"),
+    ]),
+    lines,
+  );
   assert.deepEqual(result.counts, { killed: 1, survived: 1 });
   assert.deepEqual(result.statuses, { m1: "survived", m2: "killed" });
+  assert.deepEqual(result.killers, { m2: ["test/a.test.ts", "test/b.test.ts"] });
 });
 
-test("confirmFlagged checks whether the tests of the fix kill a flagged mutant", () => {
+test("confirmFlagged needs a changed test file among the killers", () => {
   const a = { verdict: "hit", statuses: { m1: "survived", m2: "no_coverage", m3: "killed" } };
-  assert.equal(confirmFlagged({ verdict: "miss", statuses: {} }, null), null);
-  assert.deepEqual(confirmFlagged(a, null), { verdict: "error" });
-  assert.deepEqual(confirmFlagged(a, { verdict: "error", reason: "x" }), { verdict: "error" });
-  assert.deepEqual(
-    confirmFlagged(a, { statuses: { m1: "survived", m2: "timeout", m3: "killed" } }),
-    {
-      verdict: "confirmed",
-      flagged: 2,
-      killed_by_new_tests: 1,
-    },
-  );
-  assert.deepEqual(confirmFlagged(a, { statuses: { m1: "survived", m3: "killed" } }), {
+  const changed = ["test/new.test.ts"];
+  assert.equal(confirmFlagged({ verdict: "miss", statuses: {} }, null, changed), null);
+  assert.deepEqual(confirmFlagged(a, null, changed), { verdict: "error" });
+  assert.deepEqual(confirmFlagged(a, { verdict: "error", reason: "x" }, changed), {
+    verdict: "error",
+  });
+  const byNew = {
+    statuses: { m1: "survived", m2: "timeout", m3: "killed" },
+    killers: { m2: ["test/new.test.ts"], m3: ["test/old.test.ts"] },
+  };
+  assert.deepEqual(confirmFlagged(a, byNew, changed), {
+    verdict: "confirmed",
+    flagged: 2,
+    killed_by_changed_tests: 1,
+  });
+  const byOld = {
+    statuses: { m1: "killed", m2: "survived" },
+    killers: { m1: ["test/old.test.ts"] },
+  };
+  assert.deepEqual(confirmFlagged(a, byOld, changed), {
     verdict: "unconfirmed",
     flagged: 2,
-    killed_by_new_tests: 0,
+    killed_by_changed_tests: 0,
+  });
+  assert.deepEqual(confirmFlagged(a, { statuses: { m3: "killed" }, killers: {} }, changed), {
+    verdict: "error",
   });
 });
 
@@ -192,6 +289,23 @@ test("factB and factC derive the verdicts from the test runs", () => {
   assert.equal(factC({ revert: "fail", fix: "fail", placebo: "fail" }), "fails-on-fix");
   assert.equal(factC({ revert: "error", fix: "pass", placebo: "fail" }), "error");
   assert.equal(factC({ revert: "fail", fix: "timeout", placebo: "fail" }), "error");
+});
+
+test("testVerdict separates a run that could not start from a failing test", () => {
+  const run = (status, output, extra = {}) =>
+    testVerdict({ status, signal: null, output, ...extra });
+  assert.equal(run(0, "ok"), "pass");
+  assert.equal(run(1, "AssertionError: expected 1 to be 2"), "fail");
+  assert.equal(
+    run(1, "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/w/js-yaml/dist/js-yaml.mjs'"),
+    "error",
+  );
+  assert.equal(run(1, 'Error: Failed to resolve entry for package "seroval"'), "error");
+  assert.equal(run(1, "failed to load config from /w/vitest.config.ts"), "error");
+  assert.equal(run(1, "No test files found, exiting with code 1"), "error");
+  assert.equal(run(1, 'Failed to resolve import "./new-helper" from "test/a.test.ts"'), "fail");
+  assert.equal(run(null, "", { signal: "SIGTERM" }), "timeout");
+  assert.equal(run(null, "", { error: { code: "ENOENT" } }), "error");
 });
 
 test("errorClass sorts the messages of failed runs", () => {
@@ -233,9 +347,44 @@ test("redactPaths hides the work directory and the home directory", () => {
   );
 });
 
+test("isolatedEnv removes the Git variables that override git -C", () => {
+  assert.deepEqual(
+    isolatedEnv({
+      GIT_DIR: "/repo/.git",
+      GIT_WORK_TREE: "/repo",
+      GIT_INDEX_FILE: "x",
+      PATH: "/bin",
+    }),
+    { PATH: "/bin" },
+  );
+});
+
+test("isInside compares real paths, not path prefixes", () => {
+  const root = makeTempDir("mutation-signal-inside-");
+  const repo = join(root, "repo");
+  mkdirSync(join(repo, "..scratch"), { recursive: true });
+  mkdirSync(join(root, "outside"), { recursive: true });
+  symlinkSync(repo, join(root, "alias"));
+  assert.equal(isInside(repo, join(repo, "..scratch")), true);
+  assert.equal(isInside(repo, join(root, "alias", "work")), true);
+  assert.equal(isInside(repo, repo), true);
+  assert.equal(isInside(repo, join(root, "outside")), false);
+  assert.equal(isInside(repo, join(root, "outside", "not-yet-made")), false);
+});
+
+test("runKey changes with each input that a saved result depends on", () => {
+  const base = { fallowVersion: "3.55.0", timeBudget: "10m", repeats: 3 };
+  const key = JSON.stringify(runKey(base));
+  assert.equal(JSON.stringify(runKey({ ...base })), key);
+  assert.notEqual(JSON.stringify(runKey({ ...base, fallowVersion: "3.56.0" })), key);
+  assert.notEqual(JSON.stringify(runKey({ ...base, timeBudget: "5m" })), key);
+  assert.notEqual(JSON.stringify(runKey({ ...base, repeats: 2 })), key);
+});
+
 test("runnableTests prefers named test files over helpers", () => {
   assert.deepEqual(runnableTests(["test/helpers.ts", "test/a.test.ts"]), ["test/a.test.ts"]);
   assert.deepEqual(runnableTests(["test/a.js"]), ["test/a.js"]);
+  assert.deepEqual(runnableTests([]), []);
 });
 
 test("installCommands follows the lockfile and the package manager", () => {
@@ -281,7 +430,10 @@ test("summarize counts verdicts and rates over measured commits", () => {
         { status: "unsupported-runner" },
       ],
     },
+    { fix_with_test: 0, fix_without_test: 2, commits: [] },
   ]);
+  assert.equal(summary.projects, 2);
+  assert.equal(summary.projects_with_selection, 1);
   assert.equal(summary.selected, 4);
   assert.deepEqual(summary.status, { measured: 3, "unsupported-runner": 1 });
   assert.equal(summary.rates.a_hit_of_decided.total, 2);
@@ -298,21 +450,26 @@ test("summarizeRepeats flags any change of a verdict or a mutant status", () => 
     sha: "s",
     a: { verdict: "hit", statuses: { m1: "survived" } },
     b: "killed",
-    tests: { fix: "pass" },
+    c: "fail-to-pass",
+    tests: { revert: "fail", fix: "pass", placebo: "fail" },
   };
   const same = {
     a: { verdict: "hit", statuses: { m1: "survived" } },
-    tests: { revert: "fail", fix: "pass" },
+    tests: { revert: "fail", fix: "pass", placebo: "fail" },
   };
   assert.equal(summarizeRepeats("p", first, [same, same]).stable, true);
   const flipped = {
     a: { verdict: "miss", statuses: { m1: "killed" } },
-    tests: { revert: "fail", fix: "pass" },
+    tests: { revert: "fail", fix: "pass", placebo: "fail" },
   };
   const summary = summarizeRepeats("p", first, [same, flipped]);
   assert.equal(summary.stable, false);
   assert.deepEqual(summary.mutant_status_differences, [0, 1]);
   assert.deepEqual(summary.a_verdicts, ["hit", "hit", "miss"]);
+  const placeboFlip = { ...same, tests: { revert: "fail", fix: "pass", placebo: "pass" } };
+  const control = summarizeRepeats("p", first, [same, placeboFlip]);
+  assert.equal(control.stable, false);
+  assert.deepEqual(control.c_verdicts, ["fail-to-pass", "fail-to-pass", "placebo-flip"]);
 });
 
 test("checkFixtureRuns needs identical runs and the expected values", () => {

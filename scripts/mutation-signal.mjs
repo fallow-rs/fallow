@@ -18,9 +18,17 @@
 // `node_modules` directory changes the module resolution of a project.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The public corpus: manifests with a repository `url` and a `cutoff` commit. */
@@ -39,7 +47,9 @@ const SELECTION = {
   // The last committer date of a selected commit. Upstream branches move, so
   // a fixed date keeps the selection the same on a later run.
   until: "2026-12-09T00:00:00Z",
-  subject: /^fix\b/iu,
+  // `fix`, `fixes`, `fixed` or `fixing` as the first word, in any case. A
+  // prefix such as `fixture` is not a fix.
+  subject: /^fix(?:e[ds]|ing)?\b/iu,
   // The oldest commits after the cutoff come first. The cap keeps one large
   // project from dominating the corpus.
   maxPerProject: 5,
@@ -126,17 +136,80 @@ export const selectCommits = (commits) => {
   };
 };
 
+const hasDependency = (pkg, name) =>
+  ["dependencies", "devDependencies", "optionalDependencies"].some(
+    (field) => pkg?.[field]?.[name] !== undefined,
+  );
+
 /**
- * The test runner that `fallow mutation` would detect, from `package.json`.
- * Returns null for a runner that `fallow mutation` does not support.
+ * The runner that the `auto` selection of `fallow mutation` picks, in its
+ * order (`crates/api/src/mutation/runner_select.rs`):
+ *
+ * 1. A `vitest` dependency.
+ * 2. The test module that the most test files import (a tie goes to Vitest,
+ *    then `bun test`).
+ * 3. A `vite-plus` dependency.
+ * 4. A Bun file at the package root.
+ * 5. A `node --test` or `borp` command in a script.
+ *
+ * Returns null where the selection falls back to Vitest without a Vitest
+ * dependency: such a run cannot start.
+ * @param {object | null} pkg the `package.json` of the package
+ * @param {{ vitest: number, bun: number, node: number }} imports test files per test module
+ * @param {Set<string>} rootFiles the file names at the package root
  */
-export const detectRunner = (pkg) => {
-  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-  const test = pkg.scripts?.test ?? "";
-  if ("vitest" in deps || /\bvitest\b/u.test(test)) return "vitest";
-  if (/\bbun test\b/u.test(test)) return "bun-test";
-  if (/\bnode\b[^&|;]*--test\b/u.test(test)) return "node-test";
+export const detectRunner = (
+  pkg,
+  imports = { vitest: 0, bun: 0, node: 0 },
+  rootFiles = new Set(),
+) => {
+  if (hasDependency(pkg, "vitest")) return "vitest";
+  const most = Math.max(imports.vitest, imports.bun, imports.node);
+  if (most > 0) {
+    if (imports.vitest === most) return "vitest";
+    return imports.bun === most ? "bun-test" : "node-test";
+  }
+  if (hasDependency(pkg, "vite-plus")) return "vitest";
+  if (["bunfig.toml", "bun.lock", "bun.lockb"].some((name) => rootFiles.has(name))) {
+    return "bun-test";
+  }
+  const scripts = Object.values(pkg?.scripts ?? {}).filter((script) => typeof script === "string");
+  if (
+    scripts.some((script) => script.includes("node --test") || /(?:^|[\s/])borp\b/u.test(script))
+  ) {
+    return "node-test";
+  }
   return null;
+};
+
+/** The `git grep -E` pattern of an import of a test module. */
+const TEST_MODULE_PATTERN =
+  "(from|import|require)[ (]*[\"'](vitest|vite-plus/test|bun:test|node:test)[\"']";
+
+/**
+ * Counts the test files that import each test module, from
+ * `git grep -o -E TEST_MODULE_PATTERN <revision>` output
+ * (`<revision>:<path>:<match>` lines). Only test files count.
+ */
+export const countTestImports = (grepOutput) => {
+  const modules = new Map();
+  for (const line of grepOutput.split("\n")) {
+    const match = /^[^:]+:(.+?):.*?["'](vitest|vite-plus\/test|bun:test|node:test)["']/u.exec(line);
+    if (match === null || !isTestFile(match[1])) continue;
+    const key = {
+      vitest: "vitest",
+      "vite-plus/test": "vitest",
+      "bun:test": "bun",
+      "node:test": "node",
+    }[match[2]];
+    if (!modules.has(key)) modules.set(key, new Set());
+    modules.get(key).add(match[1]);
+  }
+  return {
+    vitest: modules.get("vitest")?.size ?? 0,
+    bun: modules.get("bun")?.size ?? 0,
+    node: modules.get("node")?.size ?? 0,
+  };
 };
 
 /** Wilson 95% interval of `hits` out of `total`, rounded to 3 places. */
@@ -156,19 +229,39 @@ export const wilson = (hits, total) => {
   };
 };
 
+/**
+ * The environment of each child process without the `GIT_*` variables. A
+ * variable such as `GIT_DIR` from a Git hook overrides `git -C`, so a forced
+ * checkout or clean could reach the repository that runs this script.
+ */
+export const isolatedEnv = (env = process.env) =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("GIT_")));
+
 const git = (dir, args, options = {}) =>
   execFileSync("git", ["-C", dir, ...args], {
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
+    env: isolatedEnv(),
     ...options,
   });
 
-/** Clones a repository without blobs, or fetches it when the clone exists. */
+/** Runs git and returns its result without a throw on a nonzero exit. */
+const gitTry = (dir, args) =>
+  spawnSync("git", ["-C", dir, ...args], {
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    env: isolatedEnv(),
+  });
+
+/** Clones a repository without blobs when the clone does not exist. */
 const ensureClone = (url, dir) => {
   if (existsSync(join(dir, ".git"))) return;
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync("git", ["clone", "--quiet", "--filter=blob:none", url, dir], { stdio: "inherit" });
+  execFileSync("git", ["clone", "--quiet", "--filter=blob:none", url, dir], {
+    stdio: "inherit",
+    env: isolatedEnv(),
+  });
 };
 
 /** Reads each manifest of the pinned oracles commit, sorted by name. */
@@ -207,7 +300,7 @@ export const packageDirectory = (files, tree) => {
 };
 
 const readJsonAt = (dir, revision, path) => {
-  const result = spawnSync("git", ["-C", dir, "show", `${revision}:${path}`], { encoding: "utf8" });
+  const result = gitTry(dir, ["show", `${revision}:${path}`]);
   if (result.status !== 0) return null;
   try {
     return JSON.parse(result.stdout);
@@ -216,20 +309,37 @@ const readJsonAt = (dir, revision, path) => {
   }
 };
 
+/** The runner of the package at `pkg` in `revision`, as `fallow mutation --root <pkg>` picks it. */
+const runnerAt = (dir, revision, pkg) => {
+  const prefix = pkg === "" ? "" : `${pkg}/`;
+  const grep = gitTry(dir, [
+    "grep",
+    "-o",
+    "-E",
+    TEST_MODULE_PATTERN,
+    revision,
+    "--",
+    pkg === "" ? "." : pkg,
+  ]);
+  const rootFiles = new Set(
+    [...treeFiles(dir, revision)]
+      .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
+      .map((path) => path.slice(prefix.length)),
+  );
+  return detectRunner(
+    readJsonAt(dir, revision, `${prefix}package.json`),
+    countTestImports(grep.stdout ?? ""),
+    rootFiles,
+  );
+};
+
 /** Adds the package directory, the runner and the file sets to a selected commit. */
 const describeCommit = (dir, commit) => {
   const parent = commit.parents[0];
   const sources = commit.files.filter(isSourceFile);
   const tests = commit.files.filter(isTestFile);
   const pkg = packageDirectory([...sources, ...tests], treeFiles(dir, commit.sha));
-  const manifests = [pkg === "" ? "package.json" : `${pkg}/package.json`, "package.json"];
-  const runner =
-    manifests
-      .map((path) => readJsonAt(dir, parent, path))
-      .filter((manifest) => manifest !== null)
-      .map(detectRunner)
-      .find((name) => name !== null) ?? null;
-  return { ...commit, parent, sources, tests, pkg, runner };
+  return { ...commit, parent, sources, tests, pkg, runner: runnerAt(dir, parent, pkg) };
 };
 
 /** The selection of one project, each selected commit with its runner. */
@@ -298,26 +408,42 @@ export const addedLines = (patch) => {
   return files;
 };
 
+/** The test files that killed a mutant, from `killed_by` and `killing_tests` (`<file>::<name>`). */
+const killerFiles = (mutant) =>
+  [
+    ...new Set(
+      [mutant.killed_by, ...(mutant.killing_tests ?? [])]
+        .filter(Boolean)
+        .map((id) => String(id).split("::")[0]),
+    ),
+  ].toSorted();
+
 /**
  * Fact (a): the mutants of the parent on the lines that the fix changes.
- * `hit` means at least one of them is `survived` or `no_coverage`.
+ * - `hit`: at least one of them is `survived` or `no_coverage`.
+ * - `miss`: each of them is `killed` or `timeout`.
+ * - `undecided`: no `hit`, and at least one has another status (for example
+ *   `runtime_error` or `pending`).
+ * - `no-mutants`: no mutant is on these lines.
  */
 export const factA = (report, lines) => {
   const onLines = report.mutants.filter((mutant) => lines.get(mutant.file)?.has(mutant.line));
   const counts = {};
   for (const mutant of onLines) counts[mutant.status] = (counts[mutant.status] ?? 0) + 1;
-  const flagged = onLines.filter((mutant) => COVERED_NOT_KILLED.has(mutant.status)).length;
-  const killed = onLines.filter((mutant) => KILLED.has(mutant.status)).length;
-  let verdict = "no-mutants";
-  if (flagged > 0) verdict = "hit";
-  else if (killed > 0) verdict = "miss";
-  else if (onLines.length > 0) verdict = "undecided";
+  let verdict = "undecided";
+  if (onLines.length === 0) verdict = "no-mutants";
+  else if (onLines.some((mutant) => COVERED_NOT_KILLED.has(mutant.status))) verdict = "hit";
+  else if (onLines.every((mutant) => KILLED.has(mutant.status))) verdict = "miss";
+  const sorted = onLines.toSorted((a, b) => a.mutant_id.localeCompare(b.mutant_id));
   return {
     verdict,
     counts,
     completion: report.completion?.status ?? null,
-    statuses: Object.fromEntries(
-      onLines.map((mutant) => [mutant.mutant_id, mutant.status]).toSorted(),
+    statuses: Object.fromEntries(sorted.map((mutant) => [mutant.mutant_id, mutant.status])),
+    killers: Object.fromEntries(
+      sorted
+        .filter((mutant) => KILLED.has(mutant.status))
+        .map((mutant) => [mutant.mutant_id, killerFiles(mutant)]),
     ),
   };
 };
@@ -371,7 +497,7 @@ const runLogged = (log, command, args, { cwd, timeout, env = {} }) => {
     timeout,
     encoding: "utf8",
     maxBuffer: 512 * 1024 * 1024,
-    env: { ...process.env, CI: "1", HUSKY: "0", FORCE_COLOR: "0", NO_COLOR: "1", ...env },
+    env: { ...isolatedEnv(), CI: "1", HUSKY: "0", FORCE_COLOR: "0", NO_COLOR: "1", ...env },
   });
   mkdirSync(dirname(log), { recursive: true });
   writeFileSync(
@@ -468,42 +594,64 @@ const findBin = (ctx, name) => {
   }
 };
 
+/**
+ * Output that shows a test run that could not start: no test file, a missing
+ * build artifact or dependency, or a config that did not load. Such a run
+ * says nothing about the code, so it is `error` and not `fail`.
+ */
+const SETUP_FAILURES = [
+  /No test files found|Could not find test files/iu,
+  /(?:Cannot find module|ERR_MODULE_NOT_FOUND|Failed to load url|Failed to resolve import)[^\n]*(?:\/dist\/|node_modules|\/build\/|\/lib\/)/u,
+  /Failed to resolve entry for package|failed to load config|Startup Error/u,
+];
+
+/** The verdict of one test run from its exit and its output. */
+export const testVerdict = ({ status, signal, error, output }) => {
+  if (error?.code === "ETIMEDOUT" || signal === "SIGTERM") return "timeout";
+  if (error !== undefined && error !== null) return "error";
+  if (status === 0) return "pass";
+  return SETUP_FAILURES.some((pattern) => pattern.test(output)) ? "error" : "fail";
+};
+
 /** Runs the given test files with the runner of the commit. */
 const runTests = (ctx, files, label) => {
+  if (files.length === 0) return "error";
   const relativeFiles = files.map((file) => relative(ctx.pkgDir, join(ctx.dir, file)));
-  let command;
-  let args;
-  if (ctx.runner === "vitest") {
-    command = findBin(ctx, "vitest");
-    args = ["run", ...relativeFiles];
-  } else if (ctx.runner === "bun-test") {
-    command = "bun";
-    args = ["test", ...relativeFiles.map((file) => `./${file}`)];
-  } else {
-    command = process.execPath;
-    args = ["--test", ...relativeFiles];
-  }
+  const commands = {
+    vitest: () => [findBin(ctx, "vitest"), ["run", ...relativeFiles]],
+    "bun-test": () => ["bun", ["test", ...relativeFiles.map((file) => `./${file}`)]],
+    "node-test": () => [process.execPath, ["--test", ...relativeFiles]],
+  };
+  const [command, args] = commands[ctx.runner]();
   if (command === null) return "error";
   const result = runLogged(join(ctx.logs, `${label}.log`), command, args, {
     cwd: ctx.pkgDir,
     timeout: TEST_TIMEOUT_MS,
   });
-  if (result.error?.code === "ETIMEDOUT" || result.signal === "SIGTERM") return "timeout";
-  if (result.error !== undefined) return "error";
-  if (/No test files found|Could not find test files/iu.test(`${result.stdout}${result.stderr}`)) {
-    return "error";
-  }
-  return result.status === 0 ? "pass" : "fail";
+  return testVerdict({ ...result, output: `${result.stdout ?? ""}${result.stderr ?? ""}` });
 };
+
+/**
+ * Keeps the file sections of a unified diff whose new-side path passes
+ * `keep`. The diff runs from the fix to its parent, so the new side is the
+ * parent: a file that the fix renamed keeps its parent name.
+ */
+export const filterPatch = (patch, keep) =>
+  patch
+    .split(/^(?=diff --git )/mu)
+    .filter((section) => {
+      const path = /^\+\+\+ b\/(.+)$/mu.exec(section)?.[1];
+      return path !== undefined && keep(path);
+    })
+    .join("");
 
 /** Runs `fallow mutation` on the parent, scoped to the lines that the fix changes. */
 const runMutation = (ctx, commit, options, label) => {
-  const scoped = commit.sources.filter((path) => ctx.parentFiles.has(path));
   const prefix = commit.pkg === "" ? [] : [`--relative=${commit.pkg}`];
-  const patch =
-    scoped.length === 0
-      ? ""
-      : git(ctx.dir, ["diff", "-M", "-C", ...prefix, commit.sha, commit.parent, "--", ...scoped]);
+  const patch = filterPatch(
+    git(ctx.dir, ["diff", "-M", "-C", ...prefix, commit.sha, commit.parent]),
+    (path) => isSourceFile(commit.pkg === "" ? path : `${commit.pkg}/${path}`),
+  );
   const lines = addedLines(patch);
   const lineCount = [...lines.values()].reduce((sum, set) => sum + set.size, 0);
   if (lineCount === 0) return { verdict: "no-mutants", reason: "insertion-only" };
@@ -551,20 +699,18 @@ const measureCommit = (ctx, commit, options, suffix = "") => {
   const fixFiles = treeFiles(ctx.dir, commit.sha);
   const tests = commit.tests.filter((path) => fixFiles.has(path));
   const runnable = runnableTests(tests);
-  ctx.parentFiles = treeFiles(ctx.dir, commit.parent);
   const withFixTests = (revision) => {
     checkout(ctx.dir, revision);
     if (tests.length > 0) git(ctx.dir, ["checkout", "--quiet", commit.sha, "--", ...tests]);
   };
-  const grandparent = spawnSync(
-    "git",
-    ["-C", ctx.dir, "rev-parse", "--verify", "--quiet", `${commit.parent}^`],
-    {
-      encoding: "utf8",
-    },
-  ).stdout.trim();
+  const grandparent = gitTry(ctx.dir, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `${commit.parent}^`,
+  ]).stdout.trim();
   let placebo = "none";
-  if (suffix === "" && grandparent !== "") {
+  if (grandparent !== "") {
     withFixTests(grandparent);
     placebo = ensureInstalled(ctx, grandparent)
       ? runTests(ctx, runnable, `${label}-placebo`)
@@ -584,28 +730,42 @@ const measureCommit = (ctx, commit, options, suffix = "") => {
   return {
     install: "ok",
     a,
-    confirmed: confirmFlagged(a, withTests),
+    confirmed: confirmFlagged(
+      a,
+      withTests,
+      tests.map((path) => (commit.pkg === "" ? path : relative(commit.pkg, path))),
+    ),
     tests: { revert, fix, placebo },
   };
 };
 
 /**
- * Whether the tests of the fix, added to the parent, kill a mutant that fact
- * (a) flagged. `confirmed` means at least one flagged mutant (`survived` or
- * `no_coverage` with the old tests) is `killed` or `timeout` with the tests of
- * the fix. A test that fails on the parent is a baseline failure there and
- * kills no mutant, so only the tests of the fix that pass on the parent can
- * confirm. This fact does not confirm the defect itself.
+ * Whether a test file that the fix changed, added to the parent, kills a
+ * mutant that fact (a) flagged. `confirmed` means at least one flagged mutant
+ * (`survived` or `no_coverage` with the old tests) is `killed` or `timeout`
+ * with a changed test file among its killers. A flagged mutant that the second
+ * run does not report is not compared. A test that fails on the parent is a
+ * baseline failure there and kills no mutant, so only the changed tests that
+ * pass on the parent can confirm. This fact does not confirm the defect.
+ * @param {string[]} testFiles the changed test files, relative to the package
  */
-export const confirmFlagged = (a, withTests) => {
+export const confirmFlagged = (a, withTests, testFiles) => {
   if (a.verdict !== "hit") return null;
   if (withTests === null || withTests.statuses === undefined) return { verdict: "error" };
-  const flagged = Object.entries(a.statuses).filter(([, status]) => COVERED_NOT_KILLED.has(status));
-  const killed = flagged.filter(([id]) => KILLED.has(withTests.statuses[id])).length;
+  const changed = new Set(testFiles);
+  const compared = Object.entries(a.statuses).filter(
+    ([id, status]) => COVERED_NOT_KILLED.has(status) && withTests.statuses[id] !== undefined,
+  );
+  if (compared.length === 0) return { verdict: "error" };
+  const killed = compared.filter(
+    ([id]) =>
+      KILLED.has(withTests.statuses[id]) &&
+      (withTests.killers?.[id] ?? []).some((file) => changed.has(file)),
+  ).length;
   return {
     verdict: killed > 0 ? "confirmed" : "unconfirmed",
-    flagged: flagged.length,
-    killed_by_new_tests: killed,
+    flagged: compared.length,
+    killed_by_changed_tests: killed,
   };
 };
 
@@ -634,7 +794,7 @@ const describeResult = (commit, measured) => ({
 /** Prepares a clean worktree of a project. */
 const projectContext = (options, row) => {
   const dir = join(options.workdir, "work", row.manifest.name);
-  spawnSync("git", ["-C", row.dir, "worktree", "remove", "--force", dir]);
+  gitTry(row.dir, ["worktree", "remove", "--force", dir]);
   rmSync(dir, { recursive: true, force: true });
   git(row.dir, ["worktree", "prune"]);
   git(row.dir, ["worktree", "add", "--quiet", "--detach", dir, "HEAD"]);
@@ -647,11 +807,33 @@ const projectContext = (options, row) => {
 };
 
 const releaseContext = (ctx) => {
-  spawnSync("git", ["-C", ctx.repo, "worktree", "remove", "--force", ctx.dir]);
+  gitTry(ctx.repo, ["worktree", "remove", "--force", ctx.dir]);
   rmSync(ctx.dir, { recursive: true, force: true });
 };
 
 const resultPath = (options, name) => join(options.workdir, "results", `${name}.json`);
+
+/**
+ * The inputs that a saved result depends on. A saved result with another key
+ * is measured again, so the ledger never joins old observations to new
+ * metadata.
+ */
+export const runKey = (options) => ({
+  fallow_version: options.fallowVersion,
+  time_budget: options.timeBudget,
+  oracles: ORACLES.commit,
+  until: SELECTION.until,
+  subject: String(SELECTION.subject),
+  max_per_project: SELECTION.maxPerProject,
+  repeats: options.repeats,
+});
+
+/** Reads a saved result when its key matches the current inputs. */
+const readSaved = (options, path) => {
+  if (options.fresh || !existsSync(path)) return null;
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  return JSON.stringify(saved.key) === JSON.stringify(runKey(options)) ? saved : null;
+};
 
 /** Measures each selected commit of one project and saves the result. */
 const measureProject = (options, row) => {
@@ -674,6 +856,7 @@ const measureProject = (options, row) => {
     releaseContext(ctx);
   }
   const result = {
+    key: runKey(options),
     project: row.manifest.name,
     url: row.manifest.url,
     cutoff: row.manifest.cutoff,
@@ -700,7 +883,8 @@ const measureRepeats = (options, rows, results) => {
     .slice(0, options.repeatCommits);
   return picks.map(({ result, commit }) => {
     const saved = resultPath(options, join("repeats", commit.sha));
-    if (!options.fresh && existsSync(saved)) return JSON.parse(readFileSync(saved, "utf8"));
+    const previous = readSaved(options, saved);
+    if (previous !== null) return previous;
     const row = byProject.get(result.project);
     const selected = row.selected.find((candidate) => candidate.sha === commit.sha);
     const ctx = projectContext(options, row);
@@ -715,7 +899,7 @@ const measureRepeats = (options, rows, results) => {
     } finally {
       releaseContext(ctx);
     }
-    const summary = summarizeRepeats(result.project, commit, runs);
+    const summary = { key: runKey(options), ...summarizeRepeats(result.project, commit, runs) };
     mkdirSync(dirname(saved), { recursive: true });
     writeFileSync(saved, `${JSON.stringify(summary, null, 2)}\n`);
     return summary;
@@ -734,6 +918,7 @@ export const summarizeRepeats = (project, first, runs) => {
     runs: runs.length + 1,
     a_verdicts: [first.a.verdict, ...runs.map((run) => run.a?.verdict ?? "error")],
     b_verdicts: [first.b, ...runs.map((run) => factB(run.tests ?? {}))],
+    c_verdicts: [first.c, ...runs.map((run) => factC(run.tests ?? {}))],
     fix_results: [first.tests.fix, ...runs.map((run) => run.tests?.fix ?? "error")],
     mutant_status_differences: statusDiffs,
     stable:
@@ -742,6 +927,7 @@ export const summarizeRepeats = (project, first, runs) => {
         (run) =>
           run.a?.verdict === first.a.verdict &&
           factB(run.tests ?? {}) === first.b &&
+          factC(run.tests ?? {}) === first.c &&
           run.tests?.fix === first.tests.fix,
       ),
   };
@@ -789,6 +975,7 @@ export const summarize = (results) => {
   ).length;
   return {
     projects: results.length,
+    projects_with_selection: results.filter((result) => result.commits.length > 0).length,
     fix_with_test: results.reduce((sum, result) => sum + result.fix_with_test, 0),
     fix_without_test: results.reduce((sum, result) => sum + result.fix_without_test, 0),
     selected: commits.length,
@@ -991,10 +1178,27 @@ export const parseArgs = (argv) => {
   return options;
 };
 
+/** The real path of `path`, or of its nearest existing ancestor joined with the rest. */
+const realPath = (path) => {
+  const absolute = resolve(path);
+  if (existsSync(absolute)) return realpathSync(absolute);
+  const parent = dirname(absolute);
+  return parent === absolute ? absolute : join(realPath(parent), basename(absolute));
+};
+
+/**
+ * True when `dir` is `repo` or below it, after symlinks resolve. A name such
+ * as `..scratch` inside the repository is inside it.
+ */
+export const isInside = (repo, dir) => {
+  const rel = relative(realPath(repo), realPath(dir));
+  return !(rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel));
+};
+
 /** Fails when the work directory is inside the Fallow checkout. */
 const assertOutsideRepo = (workdir) => {
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  if (!relative(repo, workdir).startsWith("..")) {
+  if (isInside(repo, workdir)) {
     throw new Error(
       `--workdir must be outside ${repo}: an ancestor node_modules changes resolution`,
     );
@@ -1032,14 +1236,14 @@ const selectionRow = (row) =>
 const measureAll = (options, rows) =>
   rows
     .filter((row) => !row.error)
-    .map((row) => {
-      const saved = resultPath(options, row.manifest.name);
-      if (!options.fresh && existsSync(saved)) return JSON.parse(readFileSync(saved, "utf8"));
-      return measureProject(options, row);
-    });
+    .map(
+      (row) =>
+        readSaved(options, resultPath(options, row.manifest.name)) ?? measureProject(options, row),
+    );
 
 const main = () => {
   const options = parseArgs(process.argv.slice(2));
+  options.fallowVersion = fallowVersion(options.bin);
   assertOutsideRepo(options.workdir);
   mkdirSync(options.workdir, { recursive: true });
   const rows = selectAll(options);
@@ -1059,14 +1263,14 @@ const main = () => {
   const ledger = {
     schema_version: 1,
     issue: "https://github.com/fallow-rs/fallow/issues/5992",
-    fallow_version: fallowVersion(options.bin),
+    fallow_version: options.fallowVersion,
     measured_on: new Date().toISOString().slice(0, 10),
     oracles: ORACLES,
     selection: {
       until: SELECTION.until,
       subject: String(SELECTION.subject),
       max_per_project: SELECTION.maxPerProject,
-      rule: "first-parent non-merge commits after the cutoff, oldest first, with a fix subject, a changed source file and a changed test file",
+      rule: "first-parent non-merge commits after the cutoff, oldest first, with fix, fixes, fixed or fixing as the first word of the subject, a changed source file and a changed test file",
     },
     errors: rows
       .filter((row) => row.error)
