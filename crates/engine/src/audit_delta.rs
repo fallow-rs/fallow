@@ -192,6 +192,10 @@ impl AuditDeadCodeDeltaState {
     }
 }
 
+/// Narrow the rules of the in-memory base run, and return `false` when that
+/// run cannot serve the delta. The `low-signal-test` detector reads each test
+/// file from disk, so in memory it would see the HEAD text in place of the
+/// base text. The caller then uses the base worktree.
 fn configure_base_delta_rules(
     base_config: &mut ResolvedConfig,
     head_results: Option<&AnalysisResults>,
