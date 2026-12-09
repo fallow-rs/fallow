@@ -2,12 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{RulePackRuleKind, RulePackSymbol};
-use fallow_types::extract::{ImportedCallSite, ImportedName, ReExportInfo};
+use fallow_config::{GDP_PACKAGE, RulePackRuleKind, RulePackSymbol};
+use fallow_types::extract::{
+    ArgAt, ArgFact, CallTarget, ImportedCallSite, ImportedName, LiteralValue, ModuleInfo,
+    ReExportInfo,
+};
 use fallow_types::results::PolicyViolationSeverity;
 
 use crate::discover::FileId;
 use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
+use crate::suppress::SuppressionContext;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
@@ -21,7 +25,7 @@ const MAX_PROVENANCE_DEPTH: usize = 128;
 type SymbolKey = (FileId, Vec<String>);
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) enum Origin {
+enum Origin {
     External(String, Vec<String>),
     Local(FileId, Vec<String>),
     Missing,
@@ -41,21 +45,18 @@ impl Origin {
 
 pub(super) struct ProofOrigins<'a> {
     modules: FxHashMap<FileId, &'a ResolvedModule>,
-    /// Factory packages whose own workspace package counts as the external package.
-    packages: FxHashSet<String>,
     memo: FxHashMap<SymbolKey, Origin>,
     active: FxHashSet<SymbolKey>,
     sites: FxHashMap<SymbolKey, Origin>,
 }
 
 impl<'a> ProofOrigins<'a> {
-    pub(super) fn new(modules: &'a [ResolvedModule], packages: FxHashSet<String>) -> Self {
+    pub(super) fn new(modules: &'a [ResolvedModule]) -> Self {
         Self {
             modules: modules
                 .iter()
                 .map(|module| (module.file_id, module))
                 .collect(),
-            packages,
             memo: FxHashMap::default(),
             active: FxHashSet::default(),
             sites: FxHashMap::default(),
@@ -134,7 +135,9 @@ impl<'a> ProofOrigins<'a> {
         symbol: &[String],
         depth: usize,
     ) -> Origin {
-        if matches!(target, ResolveResult::InternalPackageModule { package_name, .. } if package_name == source && self.packages.contains(source))
+        // The `@gdp-ts/core` repository imports its own package API. This
+        // keeps the origin that `gdp-proof-producer` has always matched.
+        if matches!(target, ResolveResult::InternalPackageModule { package_name, .. } if source == GDP_PACKAGE && package_name == GDP_PACKAGE)
         {
             return Origin::External(source.to_owned(), symbol.to_vec());
         }
@@ -153,6 +156,46 @@ impl<'a> ProofOrigins<'a> {
             // so their raw written package name alone cannot prove provenance.
             _ => Origin::Unknown,
         }
+    }
+
+    /// The origins of `symbol` in each workspace or self package module that
+    /// an import or re-export of the exact `specifier` reaches. A factory
+    /// named by a package that the project builds itself has these origins,
+    /// because fallow traces such imports into the package source.
+    fn workspace_package_origins(&mut self, specifier: &str, symbol: &[String]) -> Vec<Origin> {
+        let mut files: Vec<FileId> = self
+            .modules
+            .values()
+            .flat_map(|module| {
+                let imports = module
+                    .resolved_imports
+                    .iter()
+                    .map(|import| (&import.info.source, &import.target));
+                let re_exports = module
+                    .re_exports
+                    .iter()
+                    .map(|re_export| (&re_export.info.source, &re_export.target));
+                imports.chain(re_exports)
+            })
+            .filter_map(|(source, target)| match target {
+                ResolveResult::InternalPackageModule { file_id, .. } if source == specifier => {
+                    Some(*file_id)
+                }
+                _ => None,
+            })
+            .collect();
+        files.sort_unstable_by_key(|file_id| file_id.0);
+        files.dedup();
+        let mut found = Vec::new();
+        for file_id in files {
+            let origin = self.export_origin(file_id, symbol, 0);
+            if matches!(origin, Origin::External(..) | Origin::Local(..))
+                && !found.contains(&origin)
+            {
+                found.push(origin);
+            }
+        }
+        found
     }
 
     fn export_origin(&mut self, file_id: FileId, symbol: &[String], depth: usize) -> Origin {
@@ -277,7 +320,12 @@ fn is_whole_module_reexport(info: &ReExportInfo) -> bool {
 
 /// One configured factory resolved to the origin that its calls must reach.
 struct FactoryTarget {
-    origin: Origin,
+    /// The origins that a call of the factory reaches. A `package` factory
+    /// has the npm package origin, plus the declaring module when the
+    /// project builds the package itself. Empty when a `module` factory does
+    /// not resolve to one export: the target then only names ambiguous calls
+    /// for `strictProvenance`.
+    origins: Vec<Origin>,
     label: String,
     /// Last segment of the export path, compared with ambiguous callees.
     last_segment: String,
@@ -286,15 +334,9 @@ struct FactoryTarget {
 /// The resolved factories of every proof producer rule, by compiled rule index.
 pub(super) struct ProducerTargets {
     by_rule: FxHashMap<usize, Vec<FactoryTarget>>,
-}
-
-/// The packages that factories of the producer rules name.
-pub(super) fn factory_packages(rules: &[CompiledRule<'_>]) -> FxHashSet<String> {
-    rules
-        .iter()
-        .flat_map(|rule| rule.rule.proof_factories())
-        .filter_map(|factory| factory.package)
-        .collect()
+    /// Modules that declare a `module` factory. Calls inside such a module are
+    /// not imported calls, so the scan reads them from the call facts.
+    declaring_files: FxHashSet<FileId>,
 }
 
 /// Resolve the factories of every proof producer rule. A `module` factory is
@@ -310,7 +352,7 @@ pub(super) fn resolve_producer_targets(
         if !rule.rule.kind.is_proof_producer() {
             continue;
         }
-        let targets = rule
+        let targets: Vec<FactoryTarget> = rule
             .rule
             .proof_factories()
             .iter()
@@ -318,7 +360,19 @@ pub(super) fn resolve_producer_targets(
             .collect();
         by_rule.insert(index, targets);
     }
-    ProducerTargets { by_rule }
+    let declaring_files = by_rule
+        .values()
+        .flatten()
+        .flat_map(|target| &target.origins)
+        .filter_map(|origin| match origin {
+            Origin::Local(file_id, _) => Some(*file_id),
+            _ => None,
+        })
+        .collect();
+    ProducerTargets {
+        by_rule,
+        declaring_files,
+    }
 }
 
 fn resolve_factory(
@@ -328,31 +382,41 @@ fn resolve_factory(
     files_by_path: &FxHashMap<String, FileId>,
 ) -> Option<FactoryTarget> {
     let symbol = factory.export_path();
-    let origin = match (&factory.package, &factory.module) {
-        (Some(package), _) => Origin::External(package.clone(), symbol.clone()),
-        (None, Some(module)) => {
-            let module = module.trim_start_matches("./").replace('\\', "/");
-            let origin = files_by_path
-                .get(&module)
-                .map_or(Origin::Missing, |&file_id| {
+    let found_origins = match (&factory.package, &factory.module) {
+        (Some(package), _) => {
+            let mut found = vec![Origin::External(package.clone(), symbol.clone())];
+            // `gdp-proof-producer` keeps its findings: it matches only the
+            // package origin.
+            if rule.rule.kind == RulePackRuleKind::ProofProducer {
+                found.extend(origins.workspace_package_origins(package, &symbol));
+            }
+            found
+        }
+        (None, Some(_)) => {
+            let origin = factory
+                .normalized_module()
+                .and_then(|module| files_by_path.get(&module).copied())
+                .map_or(Origin::Missing, |file_id| {
                     origins.module_export_origin(file_id, &symbol)
                 });
-            if !matches!(origin, Origin::External(..) | Origin::Local(..)) {
+            if matches!(origin, Origin::External(..) | Origin::Local(..)) {
+                vec![origin]
+            } else {
                 tracing::warn!(
                     "rule pack '{}': rule '{}' names factory `{}`, which fallow cannot resolve to \
-                     one analyzed export; the rule does not check this factory",
+                     one analyzed export; the rule checks only ambiguous calls of this factory \
+                     when `strictProvenance` is on",
                     rule.pack,
                     rule.rule.id,
                     factory.label()
                 );
-                return None;
+                Vec::new()
             }
-            origin
         }
         (None, None) => return None,
     };
     Some(FactoryTarget {
-        origin,
+        origins: found_origins,
         label: factory.label(),
         last_segment: symbol.last().cloned().unwrap_or_default(),
     })
@@ -362,6 +426,7 @@ fn resolve_factory(
 /// runs after every file has been scanned.
 pub(super) struct KindSite {
     rule: usize,
+    file_id: FileId,
     kind: String,
     label: String,
     path: PathBuf,
@@ -383,7 +448,10 @@ fn match_site<'t>(
     origin: &Origin,
     site: &ImportedCallSite,
 ) -> SiteMatch<'t> {
-    if let Some(target) = targets.iter().find(|target| target.origin == *origin) {
+    if let Some(target) = targets
+        .iter()
+        .find(|target| target.origins.contains(origin))
+    {
         return SiteMatch::Factory(target);
     }
     if *origin == Origin::Unknown {
@@ -450,6 +518,68 @@ fn ownership_text(
     }
 }
 
+/// How a rule treats a call site: a traced factory call, an ambiguous call
+/// that a `strictProvenance` rule reports, or `SiteMatch::None` when the rule
+/// ignores the call.
+fn admitted_site<'t>(
+    rule: &CompiledRule<'_>,
+    targets: &'t [FactoryTarget],
+    origin: &Origin,
+    site: &ImportedCallSite,
+) -> SiteMatch<'t> {
+    let matched = match match_site(targets, origin, site) {
+        SiteMatch::Ambiguous if !rule.rule.strict_provenance => return SiteMatch::None,
+        matched => matched,
+    };
+    let kinds = &rule.rule.proof_kinds;
+    let kind_admitted = kinds.is_empty()
+        || site
+            .first_argument
+            .as_ref()
+            .is_some_and(|kind| kinds.contains(kind));
+    if kind_admitted {
+        matched
+    } else {
+        SiteMatch::None
+    }
+}
+
+/// The calls of the factories that a module declares itself. They are not
+/// imported calls, so they come from the call facts of the module.
+fn local_factory_sites(module: &ModuleInfo, file_id: FileId) -> Vec<(ImportedCallSite, Origin)> {
+    let Some(facts) = module.function_contracts.as_deref() else {
+        return Vec::new();
+    };
+    facts
+        .call_sites()
+        .filter_map(|(target, _, site)| {
+            let CallTarget::Local(index) = target else {
+                return None;
+            };
+            let declaration = facts.declarations.get(usize::try_from(index).ok()?)?;
+            let name = declaration.binding_name.to_string();
+            let first_argument = match site.arg_at(0) {
+                ArgAt::Fact(ArgFact::Literal(LiteralValue::String(kind))) => Some(kind.to_string()),
+                _ => None,
+            };
+            let call = ImportedCallSite {
+                local_name: name.clone(),
+                member_path: String::new(),
+                first_argument,
+                span_start: site.span_start,
+            };
+            Some((call, Origin::Local(file_id, vec![name])))
+        })
+        .collect()
+}
+
+/// The per-file state that the producer scan shares across rules.
+struct SiteScan<'s, 'i> {
+    input: &'s mut PolicyCollectionInput<'i>,
+    kind_sites: &'s mut Vec<KindSite>,
+    relative: &'s str,
+}
+
 pub(super) fn collect_producer_violations(
     input: &mut PolicyCollectionInput<'_>,
     origins: &mut ProofOrigins<'_>,
@@ -468,79 +598,115 @@ pub(super) fn collect_producer_violations(
         return;
     };
     let relative = relative.to_string_lossy().replace('\\', "/");
-    for site in input.module.imported_call_sites.iter() {
-        let origin = origins.site_origin(input.node.file_id, site);
+    let file_id = input.node.file_id;
+    let local_sites = if targets.declaring_files.contains(&file_id) {
+        local_factory_sites(input.module, file_id)
+    } else {
+        Vec::new()
+    };
+    let mut sites: Vec<(&ImportedCallSite, Origin)> = input
+        .module
+        .imported_call_sites
+        .iter()
+        .map(|site| (site, origins.site_origin(file_id, site)))
+        .collect();
+    sites.extend(
+        local_sites
+            .iter()
+            .map(|(site, origin)| (site, origin.clone())),
+    );
+    let in_scope = input.in_scope;
+    let mut scan = SiteScan {
+        input,
+        kind_sites,
+        relative: &relative,
+    };
+    for (site, origin) in &sites {
         if matches!(origin, Origin::Missing) {
             continue;
         }
-        for (index, rule) in input.in_scope {
-            let Some(rule_targets) = targets.by_rule.get(index) else {
-                continue;
-            };
-            let target = match match_site(rule_targets, &origin, site) {
-                SiteMatch::Factory(target) => Some(target),
-                SiteMatch::Ambiguous if rule.rule.strict_provenance => None,
-                SiteMatch::Ambiguous | SiteMatch::None => continue,
-            };
-            if !rule.rule.proof_kinds.is_empty()
-                && !site
-                    .first_argument
-                    .as_ref()
-                    .is_some_and(|kind| rule.rule.proof_kinds.contains(kind))
-            {
-                continue;
+        for (index, rule) in in_scope {
+            if let Some(rule_targets) = targets.by_rule.get(index) {
+                check_rule_site(&mut scan, *index, rule, rule_targets, site, origin);
             }
-            let (line, col) = byte_offset_to_line_col(
-                input.line_offsets_by_file,
-                input.node.file_id,
-                site.span_start,
-            );
-            let severity = wire_severity(rule.effective_severity(input.master));
-            let suppressed = input.suppressions.is_policy_suppressed(
-                input.node.file_id,
-                line,
-                rule.pack,
-                &rule.rule.id,
-            );
-            if let (Some(target), Some(kind)) = (target, &site.first_argument)
-                && rule.rule.checks_unique_kinds()
-            {
-                kind_sites.push(KindSite {
-                    rule: *index,
-                    kind: kind.clone(),
-                    label: target.label.clone(),
-                    path: input.node.path.clone(),
-                    relative: relative.clone(),
-                    line,
-                    col,
-                    severity: severity.filter(|_| !suppressed),
-                });
-            }
-            if rule
-                .allowed_files
-                .iter()
-                .any(|matcher| matcher.is_match(&relative))
-                || suppressed
-            {
-                continue;
-            }
-            let Some(severity) = severity else {
-                continue;
-            };
-            let (matched, default_message) = ownership_text(target, site, &rule.rule.allowed_files);
-            input.violations.push(PolicyViolation {
-                path: input.node.path.clone(),
-                line,
-                col,
-                pack: rule.pack.to_owned(),
-                rule_id: rule.rule.id.clone(),
-                kind: output_kind(rule.rule.kind),
-                matched,
-                severity,
-                message: rule.rule.message.clone().or(Some(default_message)),
-            });
         }
     }
+}
+
+fn check_rule_site(
+    scan: &mut SiteScan<'_, '_>,
+    index: usize,
+    rule: &CompiledRule<'_>,
+    targets: &[FactoryTarget],
+    site: &ImportedCallSite,
+    origin: &Origin,
+) {
+    let target = match admitted_site(rule, targets, origin, site) {
+        SiteMatch::Factory(target) => Some(target),
+        SiteMatch::Ambiguous => None,
+        SiteMatch::None => return,
+    };
+    let input = &mut *scan.input;
+    let file_id = input.node.file_id;
+    let (line, col) = byte_offset_to_line_col(input.line_offsets_by_file, file_id, site.span_start);
+    let severity = wire_severity(rule.effective_severity(input.master));
+    if let (Some(target), Some(kind)) = (target, &site.first_argument)
+        && rule.rule.checks_unique_kinds()
+    {
+        scan.kind_sites.push(KindSite {
+            rule: index,
+            file_id,
+            kind: kind.clone(),
+            label: target.label.clone(),
+            path: input.node.path.clone(),
+            relative: scan.relative.to_owned(),
+            line,
+            col,
+            severity,
+        });
+    }
+    // An allowed call never reads a suppression, so a comment above it stays
+    // stale for the stale-suppression check.
+    if rule
+        .allowed_files
+        .iter()
+        .any(|matcher| matcher.is_match(scan.relative))
+    {
+        return;
+    }
+    let Some(severity) = severity else {
+        return;
+    };
+    if input
+        .suppressions
+        .is_policy_suppressed(file_id, line, rule.pack, &rule.rule.id)
+    {
+        return;
+    }
+    let (matched, default_message) = ownership_text(target, site, &rule.rule.allowed_files);
+    input.violations.push(PolicyViolation {
+        path: input.node.path.clone(),
+        line,
+        col,
+        pack: rule.pack.to_owned(),
+        rule_id: rule.rule.id.clone(),
+        kind: output_kind(rule.rule.kind),
+        matched,
+        severity,
+        message: rule.rule.message.clone().or(Some(default_message)),
+    });
+}
+
+fn duplicate_message(argument: &str, others: &[String], rule: &CompiledRule<'_>) -> String {
+    let mut message = format!(
+        "Proof kind {argument} is also created at {}. Create each proof kind in one place.",
+        others.join(", ")
+    );
+    if let Some(custom) = &rule.rule.message {
+        message.push(' ');
+        message.push_str(custom);
+    }
+    message
 }
 
 /// Other sites named in one duplicate message, so a kind created at many
@@ -553,6 +719,7 @@ const MAX_LISTED_DUPLICATES: usize = 3;
 pub(super) fn collect_duplicate_kind_violations(
     rules: &[CompiledRule<'_>],
     mut kind_sites: Vec<KindSite>,
+    suppressions: &SuppressionContext<'_>,
     violations: &mut Vec<PolicyViolation>,
 ) {
     kind_sites.sort_by(|a, b| {
@@ -574,6 +741,11 @@ pub(super) fn collect_duplicate_kind_violations(
             let Some(severity) = site.severity else {
                 continue;
             };
+            // A suppressed site still counts for the other sites of its kind.
+            if suppressions.is_policy_suppressed(site.file_id, site.line, rule.pack, &rule.rule.id)
+            {
+                continue;
+            }
             let mut others: Vec<String> = group
                 .iter()
                 .filter(|other| !std::ptr::eq(*other, site))
@@ -596,11 +768,7 @@ pub(super) fn collect_duplicate_kind_violations(
                 kind: output_kind(rule.rule.kind),
                 matched: format!("duplicate {}({argument})", site.label),
                 severity,
-                message: Some(format!(
-                    "Proof kind {argument} is also created at {}. Create each proof kind in \
-                     one place.",
-                    others.join(", ")
-                )),
+                message: Some(duplicate_message(&argument, &others, rule)),
             });
         }
     }

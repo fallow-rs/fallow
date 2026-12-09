@@ -84,14 +84,31 @@ pub struct RulePackSymbol {
 }
 
 impl RulePackSymbol {
-    /// A display label: `<package>.<export>` or `<module>#<export>`.
+    /// A display label: `<package>.<export>` or `<module>#<export>`, with the
+    /// normalized module path.
     #[must_use]
     pub fn label(&self) -> String {
         match (&self.package, &self.module) {
             (Some(package), _) => format!("{package}.{}", self.export),
-            (None, Some(module)) => format!("{module}#{}", self.export),
+            (None, Some(_)) => format!(
+                "{}#{}",
+                self.normalized_module().unwrap_or_default(),
+                self.export
+            ),
             (None, None) => self.export.clone(),
         }
+    }
+
+    /// The `module` path with `\\` as `/` and without empty or `.`
+    /// segments, as fallow compares it with project-root-relative paths.
+    #[must_use]
+    pub fn normalized_module(&self) -> Option<String> {
+        let module = self.module.as_deref()?.replace('\\', "/");
+        let segments: Vec<&str> = module
+            .split('/')
+            .filter(|segment| !segment.is_empty() && *segment != ".")
+            .collect();
+        Some(segments.join("/"))
     }
 
     /// The export name followed by its member path.
@@ -300,6 +317,18 @@ impl RulePackRule {
             | RulePackRuleKind::BannedEffect
             | RulePackRuleKind::BannedExport => Vec::new(),
         }
+    }
+
+    /// Whether the rule needs the calls that a module makes of its own
+    /// functions: a `proof-producer` rule with a `module` factory.
+    #[must_use]
+    pub fn reads_local_factory_calls(&self) -> bool {
+        self.kind == RulePackRuleKind::ProofProducer
+            && self.severity != Some(Severity::Off)
+            && self
+                .factories
+                .iter()
+                .any(|factory| factory.module.is_some())
     }
 
     /// Whether a proof producer rule reports duplicate proof kinds.
@@ -824,7 +853,8 @@ fn validate_factory(
         }
         (None, Some(module))
             if module.trim().is_empty()
-                || module.starts_with('/')
+                || module.starts_with(['/', '\\'])
+                || module.as_bytes().get(1) == Some(&b':')
                 || module.split(['/', '\\']).any(|segment| segment == "..")
                 || module.contains('*') =>
         {
@@ -1123,6 +1153,11 @@ mod tests {
             (
                 serde_json::json!({"id": "r", "kind": "proof-producer", "allowedFiles": ["src/**"],
                     "factories": [{"module": "../outside.ts", "export": "x"}]}),
+                "project-root-relative file path",
+            ),
+            (
+                serde_json::json!({"id": "r", "kind": "proof-producer", "allowedFiles": ["src/**"],
+                    "factories": [{"module": "C:\\client\\src\\a.ts", "export": "x"}]}),
                 "project-root-relative file path",
             ),
             (

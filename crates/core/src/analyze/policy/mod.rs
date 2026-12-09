@@ -164,14 +164,11 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     let mut zones_by_file: FxHashMap<FileId, Option<&str>> = FxHashMap::default();
 
     let producer_rules_enabled = rules.iter().any(|rule| rule.rule.kind.is_proof_producer());
-    let mut origins = gdp::ProofOrigins::new(
-        if producer_rules_enabled {
-            resolved_modules
-        } else {
-            &[]
-        },
-        gdp::factory_packages(&rules),
-    );
+    let mut origins = gdp::ProofOrigins::new(if producer_rules_enabled {
+        resolved_modules
+    } else {
+        &[]
+    });
     let files_by_path: FxHashMap<String, FileId> = if producer_rules_enabled {
         graph
             .modules()
@@ -213,7 +210,7 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
             },
         );
     }
-    gdp::collect_duplicate_kind_violations(&rules, kind_sites, &mut violations);
+    gdp::collect_duplicate_kind_violations(&rules, kind_sites, suppressions, &mut violations);
 
     for (index, rule) in rules.iter().enumerate() {
         if !rule.rule.files.is_empty() && scoped_file_counts[index] == 0 {

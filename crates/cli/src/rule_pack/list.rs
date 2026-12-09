@@ -48,8 +48,17 @@ fn emit_json(config: &ResolvedConfig, json_style: crate::json_style::JsonStyle) 
                         if rule.kind.is_proof_producer() {
                             output["allowedFiles"] = json!(rule.allowed_files);
                             output["proofKinds"] = json!(rule.proof_kinds);
-                            output["uniqueKinds"] = json!(rule.checks_unique_kinds());
-                            output["strictProvenance"] = json!(rule.strict_provenance);
+                            if rule.kind == RulePackRuleKind::ProofProducer {
+                                output["uniqueKinds"] = json!(rule.checks_unique_kinds());
+                                output["strictProvenance"] = json!(rule.strict_provenance);
+                            } else {
+                                if let Some(unique_kinds) = rule.unique_kinds {
+                                    output["uniqueKinds"] = json!(unique_kinds);
+                                }
+                                if rule.strict_provenance {
+                                    output["strictProvenance"] = json!(true);
+                                }
+                            }
                         }
                         output
                     }).collect::<Vec<_>>(),
