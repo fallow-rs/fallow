@@ -176,8 +176,11 @@ const childTestFile = (cwd, args, expected, spawn = "argv") =>
     `  const cwd = \`\${import.meta.dir}/../${cwd}\`;`,
     `  const cmd = [process.execPath, ...${JSON.stringify(args)}];`,
     SPAWN[spawn],
-    '  expect(child.stderr.toString()).toBe("");',
-    `  expect(child.stdout.toString().trim()).toBe(${JSON.stringify(expected)});`,
+    // A nested `bun test` writes its report to stderr and its version to stdout.
+    args[0] === "test"
+      ? "  expect(child.exitCode).toBe(0);"
+      : '  expect(child.stderr.toString()).toBe("");',
+    `  expect(child.stdout.toString().trim().split("\\n").at(-1)).toBe(${JSON.stringify(expected)});`,
     "});",
     "",
   ].join("\n");
@@ -186,6 +189,8 @@ const childTestFile = (cwd, args, expected, spawn = "argv") =>
 const SPAWN = {
   argv: "  const child = Bun.spawnSync(cmd, { cwd });",
   "null env": "  const child = Bun.spawnSync({ cmd, cwd, env: null });",
+  "node:child_process":
+    '  const child = require("node:child_process").spawnSync(cmd[0], cmd.slice(1), { cwd });',
   shell: `  const child = Bun.spawnSync(["sh", "-c", 'cd pkg && exec "$0" "$@"', ...cmd], { cwd });`,
 };
 
@@ -261,8 +266,9 @@ const CHILD_CASES = [
     killed: true,
   },
   {
-    // A shell can start Bun in another folder, so it gets no child config.
-    // The child then loads the original file, as before issue #6037.
+    // A shell can start Bun in another folder, so it gets no child config,
+    // and Bun has no other config file for it (issue #6058). The child then
+    // loads the original file.
     name: "a Bun child process of a shell in another folder",
     bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
     files: {
@@ -273,6 +279,47 @@ const CHILD_CASES = [
     },
     test: childTestFile(".", ["child.ts"], "pkg,false,true", "shell"),
     killed: false,
+  },
+  {
+    name: "a Bun child process of node:child_process",
+    bunfig: DEFINE,
+    files: {
+      "pkg/bunfig.toml": `preload = ["./setup.ts"]\n${DEFINE}`,
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "pkg";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile("pkg", ["child.ts"], "pkg,false,true", "node:child_process"),
+    killed: true,
+  },
+  {
+    name: "a Bun child process with a --config option",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: {
+      "setup.ts": 'globalThis.MARK = "root";\n',
+      "pkg/custom.toml": `preload = ["./setup.ts"]\n${DEFINE}`,
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "custom";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile("pkg", ["--config=./custom.toml", "child.ts"], "custom,false,true"),
+    killed: true,
+  },
+  {
+    name: "a nested bun test process with a [test] preload",
+    bunfig: DEFINE,
+    files: {
+      "pkg/bunfig.toml": `${DEFINE}[test]\npreload = ["./setup.ts"]\n`,
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "nested";\n',
+      "pkg/nested.test.ts": [
+        'import { test } from "bun:test";',
+        'import { inRange } from "../src/a";',
+        'test("nested", () => {',
+        '  console.log([String(globalThis.MARK), inRange(0), inRange(5)].join(","));',
+        "});",
+        "",
+      ].join("\n"),
+    },
+    test: childTestFile("pkg", ["test", "./nested.test.ts"], "nested,false,true"),
+    killed: true,
   },
   {
     name: "a Bun child process with a null env",

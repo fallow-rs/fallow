@@ -1,4 +1,6 @@
-import { withChildSpawnConfig } from "./bun-config.mjs";
+import { afterAll } from "bun:test";
+
+import { withChildSpawnArgs } from "./bun-config.mjs";
 import { serveBunOverlay } from "./bun-overlay.mjs";
 import { CHILD_TOKEN_ENV, readOverlay } from "./child.mjs";
 import { reportChildHitsAtExit } from "./child-coverage.mjs";
@@ -23,19 +25,30 @@ delete globalThis[PARAMS];
 
 /**
  * Gives each Bun child of this process the child config of its own working
- * folder (see `withChildConfig`). The BUN_OPTIONS of this process can name
+ * folder (see `withChildSpawnArgs`). The BUN_OPTIONS of this process can name
  * the child config of another folder.
  */
 const wrapBunSpawn = () => {
   const startEnv = { ...process.env };
   const wrap = (original) =>
     function (command, options) {
-      return Array.isArray(command)
-        ? original.call(this, command, withChildSpawnConfig(options, command, startEnv))
-        : original.call(this, withChildSpawnConfig(command, command?.cmd, startEnv), options);
+      return original.apply(this, withChildSpawnArgs(command, options, startEnv));
     };
   Bun.spawn = wrap(Bun.spawn);
   Bun.spawnSync = wrap(Bun.spawnSync);
+};
+
+/**
+ * Registers `report` at the end of this process. A nested `bun test` process
+ * emits no `exit` event, so it runs `report` in an `afterAll` hook, after the
+ * `afterAll` hooks of the test files. Outside `bun test`, `afterAll` throws.
+ */
+const onProcessEnd = (report) => {
+  try {
+    afterAll(report);
+  } catch {
+    process.on("exit", report);
+  }
 };
 
 const start = (overlayPath) => {
@@ -43,10 +56,15 @@ const start = (overlayPath) => {
   const mutation = installFallowMutation();
   mutation.setActive(params.active ?? null);
   const loaded = serveBunOverlay(readOverlay(overlayPath));
-  reportChildHitsAtExit(overlayPath, process.env[CHILD_TOKEN_ENV] ?? null, () => {
-    const { hits, staticHits } = mutation.finishTest();
-    return { hits: [...new Set([...hits, ...staticHits])], loaded: [...loaded] };
-  });
+  reportChildHitsAtExit(
+    overlayPath,
+    process.env[CHILD_TOKEN_ENV] ?? null,
+    () => {
+      const { hits, staticHits } = mutation.finishTest();
+      return { hits: [...new Set([...hits, ...staticHits])], loaded: [...loaded] };
+    },
+    onProcessEnd,
+  );
 };
 
 if (typeof params.overlay === "string" && params.parent !== String(process.ppid)) {

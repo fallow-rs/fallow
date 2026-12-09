@@ -2395,6 +2395,34 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
   instrumented file. The value is quoted, so a path with a space works. The
   test process also reads `BUN_OPTIONS`. Its parent is the companion, so the
   subprocess preload does nothing there.
+- A Bun child runs the preloads of its config before the preloads of
+  `BUN_OPTIONS`: a `bun test` child runs `[test] preload`, and another Bun
+  child runs the top-level `preload` (measured on Bun 1.4.3). A config
+  preload that imports a source file then loads the original file. So the
+  test process and each Bun child wrap `Bun.spawn` and `Bun.spawnSync`. For
+  each Bun child, the wrapper reads the config of the working folder of the
+  child, or the file of a `--config=<path>` option. When that config has a
+  preload, the wrapper writes a copy with the start file first in each
+  preload list (`withChildSpawnArgs` in
+  `tools/mutation-runner/src/runtime/bun-config.mjs`, issues #6037 and
+  #6058). The copy goes to `BUN_OPTIONS` as `--config=<copy>`. A
+  `--config=<path>` option of the command line wins over `BUN_OPTIONS`, so
+  the wrapper changes that option to the path of the copy.
+- Bun runs `node:child_process` through the `Bun.spawn` and `Bun.spawnSync`
+  globals at call time, so the wrapper also covers a Bun child of
+  `node:child_process`.
+- The wrapper changes only a command whose program is Bun. A shell, or
+  another program that starts Bun, can start Bun in another folder, so its
+  Bun child gets no copy. When the config of that child has a preload that
+  imports a source file, the child runs the original code. Bun reads no
+  other config file that the wrapper can give such a child: `--config`
+  replaces the config of the folder, and Bun 1.4.3 reads no global
+  `.bunfig.toml` for `bun run` or `bun test`. To mutate the code of such a
+  child, start Bun directly with `Bun.spawn`, `Bun.spawnSync` or
+  `node:child_process` without `shell`, and set the folder with `cwd`.
+- A nested `bun test` child emits no `exit` event, so the subprocess preload
+  writes the hits of that child in an `afterAll` hook. Outside `bun test`,
+  `afterAll` throws, and the preload uses the `exit` event.
 - In a dry run, a Bun child gets the token of its test in the
   `FALLOW_MUTATION_CHILD_TOKEN` variable. `Bun.spawn` and `Bun.spawnSync`
   without an `env` option give a child the environment of the process start,

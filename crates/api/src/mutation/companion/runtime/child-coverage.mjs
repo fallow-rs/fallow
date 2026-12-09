@@ -35,8 +35,15 @@ const RUN_SUFFIX = ".run";
  * `{ hits, loaded }`. A child with no hit and no loaded path writes no file.
  * The file is written under a temporary name and then renamed, so the test
  * process never reads a part of a file. The run marker goes after the file.
+ * `onEnd(report)` registers the write at the end of the process; the default
+ * is the `exit` event.
  */
-export const reportChildHitsAtExit = (overlayPath, token, collect) => {
+export const reportChildHitsAtExit = (
+  overlayPath,
+  token,
+  collect,
+  onEnd = (report) => process.on("exit", report),
+) => {
   if (overlayPath === null || token === null || !TOKEN.test(token)) return;
   const dir = childHitsPath(overlayPath);
   const path = join(dir, `${token}.${randomUUID()}`);
@@ -46,7 +53,7 @@ export const reportChildHitsAtExit = (overlayPath, token, collect) => {
   } catch {
     // Without a marker, a lost hits file does not show.
   }
-  process.on("exit", () => {
+  onEnd(() => {
     try {
       const { hits, loaded } = collect();
       if (hits.length > 0 || loaded.length > 0) {
