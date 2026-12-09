@@ -49,9 +49,6 @@ pub enum MutationVerifyTestFileStatus {
     /// No head run reported a test: the file did not load, a run passed the
     /// timeout, or the file has no test. `head_runs` tells which.
     NoTests,
-    /// No file outside the selected test files changed, so the base code is
-    /// the head code and no test ran.
-    NotRun,
 }
 
 /// The result of one run of a test file that reported no test.
@@ -78,7 +75,8 @@ pub struct MutationVerifyTestResult {
     /// The runs of the test on the head code.
     pub head: MutationClaimSide,
     /// The runs of the test on the base code with the head test file. Absent
-    /// when the head runs already give the verdict.
+    /// when the head runs already give the verdict, or when no production
+    /// file changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<MutationClaimSide>,
 }
@@ -129,10 +127,10 @@ pub struct MutationVerifyTestsSummary {
     pub timeout: usize,
     /// The count of `flaky` tests.
     pub flaky: usize,
-    /// True when no test file was selected, when no production file
-    /// changed, or when each test passes on the head code, each file reports
-    /// tests, and at least one test is `fail-to-pass`. The command exits
-    /// with code 1 when this is false.
+    /// True when no test file was selected, or when each test passes on the
+    /// head code, each file reports tests, and at least one test is
+    /// `fail-to-pass` or no production file changed. The command exits with
+    /// code 1 when this is false.
     pub passed: bool,
 }
 
@@ -148,8 +146,9 @@ pub struct MutationVerifyTestsOutput {
     pub base: MutationVerifyTestsBase,
     /// The count of runs on each side of a test.
     pub runs_per_side: usize,
-    /// False when each changed file is a selected test file. Then the base
-    /// code is the head code and no test runs.
+    /// False when each file that differs from the base commit is a selected
+    /// test file. Then the base code is the head code: the tests run only on
+    /// the head code, and each test that passes there is `passes-on-base`.
     pub production_changed: bool,
     /// The project paths that the test runs changed. Empty when the runs
     /// changed nothing.

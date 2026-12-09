@@ -143,24 +143,171 @@ fn a_test_change_that_misses_the_production_change_fails_the_gate() {
 }
 
 #[test]
-fn a_test_only_change_runs_no_test_and_bad_refs_exit_2() {
+fn a_test_only_change_runs_on_head_only_and_bad_refs_exit_2() {
     let (_dir, root) = project();
     commit(&root, &[("test/ratio.test.mjs", NEW_TEST)]);
     let output = verify(&root, "base").expect("verify");
     assert!(!output.production_changed);
-    assert_eq!(output.test_files.len(), 1);
     assert_eq!(
-        output.test_files[0].status,
-        MutationVerifyTestFileStatus::NotRun
+        verdicts(&output),
+        [
+            (
+                "test/ratio.test.mjs::ratio is symmetric".to_owned(),
+                V::FailsOnHead
+            ),
+            (
+                "test/ratio.test.mjs::ratio of equal values".to_owned(),
+                V::PassesOnBase
+            ),
+        ],
+        "a red test-only change runs on head"
     );
-    assert!(output.summary.passed);
+    assert!(!output.summary.passed);
+    assert!(
+        output.test_files[0]
+            .tests
+            .iter()
+            .all(|test| test.base.is_none())
+    );
+
+    write(
+        &root,
+        "test/ratio.test.mjs",
+        OLD_TEST.replace("(3, 3)", "(5, 5)").as_str(),
+    );
+    let green = verify(&root, "base").expect("verify");
+    assert_eq!(
+        green.test_files[0].status,
+        MutationVerifyTestFileStatus::Ran
+    );
+    assert!(green.summary.passed);
 
     let unchanged = verify(&root, "HEAD").expect("verify");
-    assert!(unchanged.test_files.is_empty());
-    assert!(unchanged.summary.passed);
+    assert_eq!(
+        unchanged.test_files.len(),
+        1,
+        "the worktree change is selected"
+    );
 
     for base in ["no-such-ref", "--output=x", " "] {
         let error = verify(&root, base).expect_err("invalid base");
         assert_eq!(error.exit_code, 2, "{base}: {error:?}");
+        assert_eq!(
+            error.code.as_deref(),
+            Some("FALLOW_MUTATION_VERIFY_TESTS_INVALID"),
+            "{base}: {error:?}"
+        );
     }
+}
+
+#[test]
+fn a_throw_outside_the_tests_is_an_error_not_a_pass() {
+    let (_dir, root) = project();
+    let test = format!(
+        "{NEW_TEST}\nimport {{ after }} from \"node:test\";\nafter(() => {{\n  throw new Error(\"broken teardown\");\n}});\n"
+    );
+    commit(
+        &root,
+        &[("src/ratio.mjs", FIXED), ("test/ratio.test.mjs", &test)],
+    );
+    let output = verify(&root, "base").expect("verify");
+    assert!(
+        verdicts(&output)
+            .iter()
+            .all(|(_, verdict)| *verdict == V::SetupOrImportError),
+        "{:?}",
+        verdicts(&output)
+    );
+    assert!(!output.summary.passed);
+}
+
+#[test]
+fn a_production_change_that_the_worktree_undoes_does_not_count() {
+    let (_dir, root) = project();
+    commit(&root, &[("src/ratio.mjs", FIXED)]);
+    write(&root, "src/ratio.mjs", BROKEN);
+    write(
+        &root,
+        "test/ratio.test.mjs",
+        OLD_TEST.replace("(3, 3)", "(5, 5)").as_str(),
+    );
+    let output = verify(&root, "base").expect("verify");
+    assert!(!output.production_changed);
+    assert!(output.summary.passed);
+}
+
+#[test]
+fn a_worktree_link_that_replaces_a_source_file_runs_its_target() {
+    let (_dir, root) = project();
+    commit(&root, &[("test/ratio.test.mjs", NEW_TEST)]);
+    write(&root, "src/fixed.mjs", FIXED);
+    fs::remove_file(root.join("src/ratio.mjs")).expect("remove");
+    std::os::unix::fs::symlink("fixed.mjs", root.join("src/ratio.mjs")).expect("link");
+    let output = verify(&root, "base").expect("verify");
+    assert_eq!(
+        verdicts(&output),
+        [
+            (
+                "test/ratio.test.mjs::ratio is symmetric".to_owned(),
+                V::FailToPass
+            ),
+            (
+                "test/ratio.test.mjs::ratio of equal values".to_owned(),
+                V::PassesOnBase
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_workspace_package_runs_the_code_of_each_side() {
+    let (_dir, root) = project();
+    write(
+        &root,
+        "package.json",
+        r#"{"name":"p","private":true,"type":"module","workspaces":["packages/*"],"scripts":{"test":"node --test test/"}}"#,
+    );
+    write(&root, ".gitignore", "node_modules/\n");
+    write(
+        &root,
+        "packages/lib/package.json",
+        r#"{"name":"lib","type":"module","main":"index.mjs"}"#,
+    );
+    write(&root, "packages/lib/index.mjs", BROKEN);
+    fs::create_dir_all(root.join("node_modules")).expect("node_modules");
+    std::os::unix::fs::symlink("../packages/lib", root.join("node_modules/lib")).expect("link");
+    commit(&root, &[]);
+    git(&root, &["branch", "-f", "base"]);
+    commit(
+        &root,
+        &[
+            ("packages/lib/index.mjs", FIXED),
+            (
+                "test/lib.test.mjs",
+                &NEW_TEST.replace("\"../src/ratio.mjs\"", "\"lib\""),
+            ),
+        ],
+    );
+    let output = verify(&root, "base").expect("verify");
+    assert_eq!(
+        verdicts(&output),
+        [
+            (
+                "test/lib.test.mjs::ratio is symmetric".to_owned(),
+                V::FailToPass
+            ),
+            (
+                "test/lib.test.mjs::ratio of equal values".to_owned(),
+                V::PassesOnBase
+            ),
+        ],
+        "the base side imports the base version of the workspace package"
+    );
+    assert!(
+        fs::symlink_metadata(root.join("node_modules/lib"))
+            .expect("link")
+            .file_type()
+            .is_symlink(),
+        "the project link stays as it was"
+    );
 }

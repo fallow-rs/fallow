@@ -2251,7 +2251,7 @@ export type MutationVerifyTestsSchemaVersion = "1"
 /**
  * Whether the test file ran.
  */
-export type MutationVerifyTestFileStatus = ("ran" | "no-tests" | "not-run")
+export type MutationVerifyTestFileStatus = ("ran" | "no-tests")
 /**
  * The verdict of one test.
  */
@@ -25794,8 +25794,9 @@ base: MutationVerifyTestsBase
  */
 runs_per_side: number
 /**
- * False when each changed file is a selected test file. Then the base
- * code is the head code and no test runs.
+ * False when each file that differs from the base commit is a selected
+ * test file. Then the base code is the head code: the tests run only on
+ * the head code, and each test that passes there is `passes-on-base`.
  */
 production_changed: boolean
 /**
@@ -25863,10 +25864,10 @@ timeout: number
  */
 flaky: number
 /**
- * True when no test file was selected, when no production file
- * changed, or when each test passes on the head code, each file reports
- * tests, and at least one test is `fail-to-pass`. The command exits
- * with code 1 when this is false.
+ * True when no test file was selected, or when each test passes on the
+ * head code, each file reports tests, and at least one test is
+ * `fail-to-pass` or no production file changed. The command exits with
+ * code 1 when this is false.
  */
 passed: boolean
 }
@@ -25900,7 +25901,8 @@ verdict: MutationVerifyTestVerdict
 head: MutationClaimSide
 /**
  * The runs of the test on the base code with the head test file. Absent
- * when the head runs already give the verdict.
+ * when the head runs already give the verdict, or when no production
+ * file changed.
  */
 base?: (MutationClaimSide | null)
 }

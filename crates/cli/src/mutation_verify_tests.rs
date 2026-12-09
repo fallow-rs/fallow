@@ -77,7 +77,10 @@ pub(super) fn render_text(output: &MutationVerifyTestsOutput) -> String {
     let mut text = if output.test_files.is_empty() {
         format!("Mutation verify-tests: no runner test file changed against {base}\n")
     } else if !output.production_changed {
-        format!("Mutation verify-tests: only test files changed against {base}, so no test ran\n")
+        format!(
+            "Mutation verify-tests: only test files changed against {base}, so the tests ran on HEAD only ({} runs)\n",
+            output.runs_per_side
+        )
     } else {
         format!(
             "Mutation verify-tests: {} of {} tests fail on {base} and pass on HEAD ({} runs on each side)\n",

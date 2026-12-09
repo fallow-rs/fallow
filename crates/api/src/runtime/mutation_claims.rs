@@ -227,6 +227,7 @@ impl ClaimInputs<'_> {
             self.planned,
             changed,
             SNAPSHOT_FAILED,
+            claims_error,
         )
     }
 

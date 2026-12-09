@@ -227,7 +227,9 @@ pub(super) fn copy_into(toplevel: &Path, snapshot: &Path, relative: &Path) -> Re
     };
     let write_error =
         |error: std::io::Error| format!("cannot copy `{}`: {error}", relative.display());
-    match fs::symlink_metadata(&source) {
+    // `fs::metadata` follows a link, so a worktree file that a link replaced
+    // gets the content that the runtime reads through the link.
+    match fs::metadata(&source) {
         Ok(metadata) if metadata.is_file() => {
             if let Some(parent) = destination.parent() {
                 fs::create_dir_all(parent).map_err(write_error)?;
@@ -290,18 +292,20 @@ pub(super) fn create_snapshot(
 }
 
 /// A snapshot of `HEAD` with the files of `changed` copied from the
-/// worktree: the current code in another directory.
+/// worktree: the current code in another directory. `code` is the error
+/// code of a snapshot that git cannot create, and `copy_error` gives the
+/// error of a file that cannot be copied.
 pub(super) fn current_snapshot(
     root: &Path,
     toplevel: &Path,
     planned: &Planned,
     changed: &[PathBuf],
     code: &'static str,
+    copy_error: fn(String) -> crate::ProgrammaticError,
 ) -> ProgrammaticResult<TemporaryBaseWorktree> {
     let snapshot = create_snapshot(root, "HEAD", planned, code)?;
     for path in changed {
-        copy_into(toplevel, snapshot.path(), path)
-            .map_err(|message| mutation_error(code, message))?;
+        copy_into(toplevel, snapshot.path(), path).map_err(copy_error)?;
     }
     Ok(snapshot)
 }

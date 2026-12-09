@@ -87,7 +87,7 @@ pub fn summarize(
         }
     }
     summary.passed =
-        files.is_empty() || !production_changed || (head_green && summary.fail_to_pass > 0);
+        files.is_empty() || (head_green && (summary.fail_to_pass > 0 || !production_changed));
     summary
 }
 
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn the_gate_needs_a_green_head_and_one_fail_to_pass_test() {
-        use MutationVerifyTestFileStatus::{NoTests, NotRun, Ran};
+        use MutationVerifyTestFileStatus::{NoTests, Ran};
         let green: &[MutationClaimRunOutcome] = &[Pass; 3];
         let red: &[MutationClaimRunOutcome] = &[Assertion; 3];
         let flip = file(Ran, &[(V::FailToPass, green), (V::PassesOnBase, green)]);
@@ -187,6 +187,10 @@ mod tests {
             "a test that does not load on the base code does not fail the gate"
         );
         assert!(summarize(&[], true).passed);
-        assert!(summarize(&[file(NotRun, &[])], false).passed);
+        assert!(summarize(&[file(Ran, &[(V::PassesOnBase, green)])], false).passed);
+        assert!(
+            !summarize(&[file(Ran, &[(V::FailsOnHead, red)])], false).passed,
+            "a test-only change still needs a green head"
+        );
     }
 }

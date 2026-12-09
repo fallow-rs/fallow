@@ -9,12 +9,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use fallow_engine::changed_files::{resolve_git_toplevel, try_get_changed_files_with_toplevel};
+use fallow_engine::changed_files::resolve_git_toplevel;
 use fallow_engine::repo_refs::{TemporaryBaseWorktree, base_analysis_root};
 use fallow_output::{
     MutationClaimRunOutcome, MutationVerifyFileRun, MutationVerifyTestFile,
-    MutationVerifyTestFileStatus, MutationVerifyTestResult, MutationVerifyTestsBase,
-    MutationVerifyTestsOutput, MutationVerifyTestsSchemaVersion,
+    MutationVerifyTestFileStatus, MutationVerifyTestResult, MutationVerifyTestVerdict,
+    MutationVerifyTestsBase, MutationVerifyTestsOutput, MutationVerifyTestsSchemaVersion,
 };
 use fallow_types::envelope::ToolVersion;
 
@@ -55,8 +55,20 @@ fn run_file(
         .collect()
 }
 
+/// The outcome of `test_id` in one run. An error outside each test, such
+/// as a throw in an `after` hook, makes a pass or an assertion failure of
+/// that run an `error`: the run does not show that the test alone passed or
+/// failed.
 fn outcome(run: &DryRun, test_id: &str) -> MutationClaimRunOutcome {
     match run {
+        DryRun::Ran(result) if !result.unhandled_errors.is_empty() => {
+            match run_outcome(result, test_id) {
+                MutationClaimRunOutcome::Pass | MutationClaimRunOutcome::Assertion => {
+                    MutationClaimRunOutcome::Error
+                }
+                other => other,
+            }
+        }
         DryRun::Ran(result) => run_outcome(result, test_id),
         DryRun::Timeout => MutationClaimRunOutcome::Timeout,
         DryRun::Error => MutationClaimRunOutcome::Error,
@@ -83,10 +95,11 @@ fn file_run(run: &DryRun) -> MutationVerifyFileRun {
 }
 
 /// The two snapshots of a check. The base snapshot holds the head version
-/// of each selected test file.
+/// of each selected test file. It is absent when no production file
+/// changed: then the base code is the head code.
 struct Sides {
     head: TemporaryBaseWorktree,
-    base: TemporaryBaseWorktree,
+    base: Option<TemporaryBaseWorktree>,
 }
 
 struct Check<'a> {
@@ -112,11 +125,12 @@ impl Check<'_> {
             .iter()
             .map(|id| side(head_runs.iter().map(|run| outcome(run, id)).collect()))
             .collect();
-        let base_runs = if heads.iter().any(|head| head_verdict(head).is_none()) {
-            let base_root = base_analysis_root(self.root, self.sides.base.path());
-            run_file(&self.context, &base_root, file, Side::Other)?
-        } else {
-            Vec::new()
+        let base_runs = match &self.sides.base {
+            Some(base) if heads.iter().any(|head| head_verdict(head).is_none()) => {
+                let base_root = base_analysis_root(self.root, base.path());
+                run_file(&self.context, &base_root, file, Side::Other)?
+            }
+            _ => Vec::new(),
         };
         let tests = ids
             .into_iter()
@@ -125,6 +139,12 @@ impl Check<'_> {
                 Some(verdict) => MutationVerifyTestResult {
                     test_id,
                     verdict,
+                    head,
+                    base: None,
+                },
+                None if self.sides.base.is_none() => MutationVerifyTestResult {
+                    test_id,
+                    verdict: MutationVerifyTestVerdict::PassesOnBase,
                     head,
                     base: None,
                 },
@@ -154,19 +174,74 @@ fn toplevel_relative(root: &Path, toplevel: &Path, file: &str) -> PathBuf {
         .map_or_else(|_| PathBuf::from(file), |prefix| prefix.join(file))
 }
 
-fn not_run(
-    selected: &[String],
-    status: MutationVerifyTestFileStatus,
-) -> Vec<MutationVerifyTestFile> {
-    selected
-        .iter()
-        .map(|file| MutationVerifyTestFile {
-            file: file.clone(),
-            status,
-            tests: Vec::new(),
-            head_runs: Vec::new(),
-        })
-        .collect()
+/// Refuses a `--base` that is empty, starts with `-`, or names no commit,
+/// before the plan runs.
+fn check_base_ref(options: &MutationVerifyTestsOptions, base: &str) -> ProgrammaticResult<()> {
+    if base.trim().is_empty() || base.starts_with('-') {
+        return Err(verify_tests_error(
+            "`--base` must be a non-empty ref that does not start with `-`",
+        ));
+    }
+    let cwd = match &options.analysis.root {
+        Some(root) => root.clone(),
+        None => std::env::current_dir().map_err(|error| {
+            verify_tests_error(format!("cannot read the working directory: {error}"))
+        })?,
+    };
+    let toplevel = resolve_git_toplevel(&cwd).map_err(|error| {
+        verify_tests_error(format!(
+            "verify-tests needs a git repository: {}",
+            error.describe()
+        ))
+    })?;
+    let spec = format!("{base}^{{commit}}");
+    let output = git_output(
+        &toplevel,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &spec,
+        ],
+    )
+    .map_err(verify_tests_error)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(verify_tests_error(format!(
+            "`--base {base}` is not a commit of this repository"
+        )))
+    }
+}
+
+/// The paths, relative to the toplevel, whose content in the worktree
+/// differs from `commit`: changed, deleted and untracked files that git
+/// does not ignore. A change that a later commit or the worktree undoes is
+/// not listed.
+fn changed_since(toplevel: &Path, commit: &str) -> ProgrammaticResult<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for args in [
+        &["diff", "--name-only", "-z", "--no-renames", commit, "--"][..],
+        &["ls-files", "--others", "--exclude-standard", "-z"][..],
+    ] {
+        let output = git_output(toplevel, args).map_err(verify_tests_error)?;
+        if !output.status.success() {
+            return Err(verify_tests_error(format!(
+                "git {} failed: {}",
+                args[0],
+                stderr_line(&output)
+            )));
+        }
+        paths.extend(
+            output
+                .stdout
+                .split(|byte| *byte == 0)
+                .filter(|entry| !entry.is_empty())
+                .map(|entry| PathBuf::from(String::from_utf8_lossy(entry).into_owned())),
+        );
+    }
+    Ok(paths)
 }
 
 /// Checks whether the test files that changed against `options.base` fail
@@ -181,18 +256,14 @@ fn not_run(
 /// # Errors
 ///
 /// Returns `FALLOW_MUTATION_VERIFY_TESTS_INVALID` (exit 2) for a base ref
-/// that has no merge base with `HEAD` or a project outside a git
-/// repository, before any test runs. Returns a runner error when the runner
+/// that is not a commit or has no merge base with `HEAD`, or a project
+/// outside a git repository, before any test runs. Returns a runner error when the runner
 /// does not start on the head code.
 pub fn verify_mutation_tests(
     options: &MutationVerifyTestsOptions,
 ) -> ProgrammaticResult<MutationVerifyTestsOutput> {
-    if let Some(base) = &options.base
-        && (base.trim().is_empty() || base.starts_with('-'))
-    {
-        return Err(verify_tests_error(
-            "`--base` must be a non-empty ref that does not start with `-`",
-        ));
+    if let Some(base) = &options.base {
+        check_base_ref(options, base)?;
     }
     let run_options = MutationRunOptions {
         analysis: options.analysis.clone(),
@@ -222,11 +293,13 @@ pub fn verify_mutation_tests(
     let commit = merge_base(&toplevel, base)?;
     let real_root = dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
     let selected = planned.plan.changed_test_files.clone();
-    let selected_paths: BTreeSet<PathBuf> =
-        selected.iter().map(|file| real_root.join(file)).collect();
-    let changed = try_get_changed_files_with_toplevel(&root, &toplevel, base)
-        .map_err(|error| verify_tests_error(error.describe()))?;
-    let production_changed = changed.iter().any(|path| !selected_paths.contains(path));
+    let selected_paths: BTreeSet<PathBuf> = selected
+        .iter()
+        .map(|file| toplevel_relative(&real_root, &toplevel, file))
+        .collect();
+    let production_changed = changed_since(&toplevel, &commit)?
+        .iter()
+        .any(|path| !selected_paths.contains(path));
     let mut output = MutationVerifyTestsOutput {
         schema_version: MutationVerifyTestsSchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
@@ -243,22 +316,24 @@ pub fn verify_mutation_tests(
     if selected.is_empty() {
         return Ok(output);
     }
-    if !production_changed {
-        output.test_files = not_run(&selected, MutationVerifyTestFileStatus::NotRun);
-        output.summary = summarize(&output.test_files, production_changed);
-        return Ok(output);
-    }
     let worktree = worktree_changed_paths(&toplevel).map_err(verify_tests_error)?;
-    let head = current_snapshot(&root, &toplevel, &planned, &worktree, SNAPSHOT_FAILED)?;
-    let base_snapshot = create_snapshot(&root, &commit, &planned, SNAPSHOT_FAILED)?;
-    for file in &selected {
-        copy_into(
-            &toplevel,
-            base_snapshot.path(),
-            &toplevel_relative(&real_root, &toplevel, file),
-        )
-        .map_err(verify_tests_error)?;
-    }
+    let head = current_snapshot(
+        &root,
+        &toplevel,
+        &planned,
+        &worktree,
+        SNAPSHOT_FAILED,
+        verify_tests_error,
+    )?;
+    let base_snapshot = if production_changed {
+        let snapshot = create_snapshot(&root, &commit, &planned, SNAPSHOT_FAILED)?;
+        for file in &selected_paths {
+            copy_into(&toplevel, snapshot.path(), file).map_err(verify_tests_error)?;
+        }
+        Some(snapshot)
+    } else {
+        None
+    };
     let check = Check {
         root: &root,
         context: run_context(&planned, options.runtime.as_deref(), options.runner_timeout)?,

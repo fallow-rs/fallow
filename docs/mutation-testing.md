@@ -4029,15 +4029,25 @@ without the fix?
 - The snapshots are the exact snapshots of `fallow mutation claims`. Both
   sides run in a snapshot, so both sides see the same kind of checkout, and
   the command makes both snapshots before the first test runs.
-- When each changed file is a selected test file, the base code is the head
-  code. Then no test runs, each file gets the status `not-run`, and
-  `production_changed` is false.
+- `production_changed` compares the worktree with the merge base, so a
+  change that a later commit or the worktree undoes does not count. When
+  each file that differs is a selected test file, the base code is the head
+  code and `production_changed` is false. Then the tests run only on the
+  head side, and each test that passes there is `passes-on-base`.
+- A package manager links a workspace package in `node_modules` with a
+  relative link. In each snapshot, the command links such a package to its
+  copy inside the snapshot, so a test that imports the package by name runs
+  the code of that side. Other dependencies stay linked to the worktree.
+- A worktree file that a symbolic link replaced gets the content of the
+  link target in the head snapshot.
 
 Each selected file runs 3 times on the head side, as a dry run in a new
 companion. The test ids of the head runs are the tests of the file. A file
 whose head runs report no test gets the status `no-tests`, and `head_runs`
 tells for each run whether it reported no test, passed the timeout, or gave
-no result. When a test passes on each head run, the file runs 3 times on
+no result. A run that reports an error outside each test, such as a throw
+in an `after` hook, gives each passed or failed test of that run the outcome
+`error`. When a test passes on each head run, the file runs 3 times on
 the base side. The first rule that matches gives the verdict of a test:
 
 1. `fails-on-head`: each head run failed with an assertion.
@@ -4053,11 +4063,12 @@ The deciding side is the head side for rules 1 to 4 when a head run did not
 pass, and the base side otherwise. `base` is absent when the base side did
 not run.
 
-`summary.passed` is the gate. It is true when no file was selected, when
-`production_changed` is false, or when each test passes on each head run,
-each file reports tests, and at least one test is `fail-to-pass`. The command
-exits with code 1 when `summary.passed` is false, and with code 2 for a base
-ref that has no merge base with `HEAD` (`FALLOW_MUTATION_VERIFY_TESTS_INVALID`)
+`summary.passed` is the gate. It is true when no file was selected, or
+when each test passes on each head run, each file reports tests, and at
+least one test is `fail-to-pass` or `production_changed` is false. The
+command exits with code 1 when `summary.passed` is false, and with code 2
+for a base ref that is not a commit or has no merge base with `HEAD`
+(`FALLOW_MUTATION_VERIFY_TESTS_INVALID`)
 or a snapshot that git cannot make
 (`FALLOW_MUTATION_VERIFY_TESTS_SNAPSHOT_FAILED`). The output kind is
 `mutation-verify-tests` with its own `schema_version` `"1"`. The files come

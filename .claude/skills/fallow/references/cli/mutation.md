@@ -89,8 +89,8 @@ fallow mutation verify-tests --base origin/main --format json --quiet
 Use this after you write a regression test for a fix. The command selects the runner test files that changed against the merge base of `--base` and `HEAD` (with the worktree changes). It runs each file 3 times on the head code, then 3 times on the base code with the head test file. Other changed files, such as fixtures and test helpers, stay at the base version.
 
 - Read `test_files[].tests[].verdict`: `fail-to-pass` (the test detects the change), `passes-on-base`, `fails-on-head`, `setup-or-import-error`, `timeout` or `flaky`. A test that imports an export that the base code does not have is `setup-or-import-error`, not `fail-to-pass`.
-- A file with `status` `no-tests` reported no test on the head code; `head_runs` tells why. With `production_changed` false, only test files changed, and no test runs (`status` `not-run`).
-- Exit code `1` when `summary.passed` is false: a test fails on the head code, a file reports no test, or no test is `fail-to-pass` while production files changed. Exit code `2` for an invalid base ref (`FALLOW_MUTATION_VERIFY_TESTS_INVALID`). No selected test file exits `0`.
+- A file with `status` `no-tests` reported no test on the head code; `head_runs` tells why. With `production_changed` false, only test files differ from the base, so the tests run on the head code only and a green test is `passes-on-base`.
+- Exit code `1` when `summary.passed` is false: a test does not pass on each head run, a file reports no test, or no test is `fail-to-pass` while production files changed. Exit code `2` for an invalid base ref (`FALLOW_MUTATION_VERIFY_TESTS_INVALID`). No selected test file exits `0`.
 - The human output prints one count for the `passes-on-base` tests of each file. The JSON output lists each test.
 - The command runs the project tests on the base code. Use only a base ref that you trust.
 
