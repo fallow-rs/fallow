@@ -77,6 +77,10 @@ pub struct MutationTask {
     /// `survived` task whose report has a cause.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<crate::mutation_cause::MutantCause>,
+    /// The entry of an authored mutant (`--mutants`). Absent for an operator
+    /// mutant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authored: Option<crate::MutationAuthoredRef>,
 }
 
 /// The number of tasks for each status.

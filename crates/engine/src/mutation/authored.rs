@@ -274,7 +274,14 @@ fn bind_one(
 /// The offset of the only match of `find` in `source`. Matches can overlap:
 /// `aa` occurs twice in `aaa`, so the second search starts one character
 /// after the start of the first match.
-fn unique_match(source: &str, find: &str) -> Result<usize, AuthoredRejection> {
+/// The byte offset of the only match of `find` in `source`. Two matches
+/// count also when they overlap (`aa` occurs twice in `aaa`).
+///
+/// # Errors
+///
+/// Returns `NoMatch` without a match, and `MultipleMatches` for an empty
+/// `find` or a second match.
+pub fn unique_match(source: &str, find: &str) -> Result<usize, AuthoredRejection> {
     if find.is_empty() {
         return Err(AuthoredRejection::MultipleMatches);
     }

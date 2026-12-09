@@ -39,7 +39,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-pub use authored::{AuthoredOutcome, AuthoredRejection, AuthoredRequest, instrument_authored};
+pub use authored::{
+    AuthoredOutcome, AuthoredRejection, AuthoredRequest, instrument_authored, unique_match,
+};
 pub use fallow_mutation::{
     FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutationError, MutationOptions,
     Operator, Outline, OutlineBody, RESERVED_PREFIX, RevertSkipReason, SourceKind, function_probe,

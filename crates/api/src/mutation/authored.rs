@@ -166,14 +166,27 @@ pub fn requests(specs: &[AuthoredMutantSpec]) -> Vec<AuthoredRequest> {
 }
 
 /// The digest of one patch: the file path, the find text and the
-/// replacement, each with its length.
-fn patch_sha256(spec: &AuthoredMutantSpec) -> String {
+/// replacement, each with its length. It is the `patch_sha256` of the
+/// report entry, so a reader can check that a document entry is the patch
+/// of the run.
+#[must_use]
+pub fn authored_patch_sha256(spec: &AuthoredMutantSpec) -> String {
     let mut buffer = Vec::new();
     for text in [&spec.source, &spec.find, &spec.replace] {
         buffer.extend_from_slice(&(text.len() as u64).to_le_bytes());
         buffer.extend_from_slice(text.as_bytes());
     }
     sha256_hex(&buffer)
+}
+
+/// The byte span of the `find` text of `spec` in `source`, the file text
+/// without a byte order mark: the region that the run replaced. `None`
+/// when the text does not occur exactly once.
+#[must_use]
+pub fn authored_region(spec: &AuthoredMutantSpec, source: &str) -> Option<(u32, u32)> {
+    let start = fallow_engine::mutation::unique_match(source, &spec.find).ok()?;
+    let end = start + spec.find.len();
+    Some((u32::try_from(start).ok()?, u32::try_from(end).ok()?))
 }
 
 const fn not_applied(rejection: AuthoredRejection) -> AuthoredNotAppliedReason {
@@ -217,6 +230,7 @@ fn run_facts(result: MutantResult) -> AuthoredMutantRun {
         mutant_id: result.location.mutant_id,
         line: result.location.line,
         column: result.location.column,
+        span: Some(result.location.span),
         function: result.location.function,
         killed_by: result.killed_by,
         covering_tests,
@@ -280,7 +294,7 @@ pub fn split<'p>(
                 author: spec.author.clone(),
                 intent: spec.intent.clone(),
                 file: spec.source.clone(),
-                patch_sha256: patch_sha256(spec),
+                patch_sha256: authored_patch_sha256(spec),
                 source_sha256: outcome.and_then(|outcome| outcome.source_sha256.clone()),
                 status,
                 reason,
@@ -381,13 +395,13 @@ mod tests {
             source_sha256: None,
         };
         assert_eq!(
-            patch_sha256(&spec("ab", "c")),
-            patch_sha256(&spec("ab", "c"))
+            authored_patch_sha256(&spec("ab", "c")),
+            authored_patch_sha256(&spec("ab", "c"))
         );
         assert_ne!(
-            patch_sha256(&spec("ab", "c")),
-            patch_sha256(&spec("a", "bc"))
+            authored_patch_sha256(&spec("ab", "c")),
+            authored_patch_sha256(&spec("a", "bc"))
         );
-        assert_eq!(patch_sha256(&spec("ab", "c")).len(), 64);
+        assert_eq!(authored_patch_sha256(&spec("ab", "c")).len(), 64);
     }
 }

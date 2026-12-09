@@ -2193,7 +2193,7 @@ export type MutationInspectStatus = ("fresh" | "stale")
 /**
  * Why an inspect packet is stale.
  */
-export type MutationStaleReason = ("file-missing" | "no-digest" | "source-changed" | "mutant-not-reproduced")
+export type MutationStaleReason = ("file-missing" | "no-digest" | "source-changed" | "mutant-not-reproduced" | "patch-missing" | "patch-changed")
 /**
  * Where the arguments of a replay come from.
  */
@@ -24466,6 +24466,10 @@ line: number
 previous_status: MutantStatus
 status: MutantStatus
 outcome: MutationRecheckOutcome
+/**
+ * The `id` of an authored mutant. Absent for an operator mutant.
+ */
+authored_id?: (string | null)
 }
 /**
  * The compare facts of a `--compare` run.
@@ -24860,6 +24864,14 @@ line: number
  */
 column: number
 /**
+ * The byte span of the `find` text in the file, after a leading byte
+ * order mark. Absent in a report of version 3.56.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+span?: ([number, number] | null)
+/**
  * The name of the enclosing function, when the syntax gives one.
  */
 function?: (string | null)
@@ -25199,6 +25211,10 @@ test_reach?: (MutantTestReach | null)
  */
 replay?: (MutationReplayOutput | null)
 /**
+ * The entry of an authored mutant. Absent for an operator mutant.
+ */
+authored?: (MutationAuthoredRef | null)
+/**
  * Output discriminator. The root envelope always has the value `mutation-inspect`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation-inspect"
@@ -25312,6 +25328,25 @@ value: (null | boolean | number | string | unknown[] | {
  * A short text of the value for people, at most 200 characters.
  */
 text: string
+}
+/**
+ * The authored entry of a task or an inspect packet: the facts that the
+ * author wrote.
+ */
+export interface MutationAuthoredRef {
+/**
+ * The `id` of the entry. `--verdicts`, `--recheck --mutant` and
+ * `inspect` take this id.
+ */
+id: string
+/**
+ * The `author` of the entry.
+ */
+author: string
+/**
+ * The `intent` of the entry: what the edit breaks.
+ */
+intent: string
 }
 /**
  * The envelope of `fallow mutation tasks`: the open tasks of one saved
@@ -25465,6 +25500,11 @@ witness?: (MutationTaskWitness | null)
  * `survived` task whose report has a cause.
  */
 cause?: (MutantCause | null)
+/**
+ * The entry of an authored mutant (`--mutants`). Absent for an operator
+ * mutant.
+ */
+authored?: (MutationAuthoredRef | null)
 }
 /**
  * The witness of a task: the reference of the report, and the values from

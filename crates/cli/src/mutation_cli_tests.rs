@@ -296,7 +296,7 @@ fn a_recheck_never_samples_whatever_the_config_and_the_flags_say() {
     });
     let report_path = dir.path().join("report.json");
     std::fs::write(&report_path, serde_json::to_vec(&report).unwrap()).unwrap();
-    let selection = recheck::select(&report_path, dir.path(), &[]).unwrap();
+    let selection = recheck::select(&report_path, dir.path(), &[], None).unwrap();
 
     let config = MutationConfig {
         mutants_per_line: Some(2),
@@ -613,7 +613,7 @@ fn a_recheck_drops_the_configured_minimum_so_its_report_has_no_gate_object() {
     let cli = input(dir.path(), MutationArgs::default(), config);
     let mut options = run_options(&cli).unwrap();
     assert_eq!(apply_recheck(&cli, &mut options, None).unwrap(), Some(80.0));
-    let selection = recheck::select(&path, dir.path(), &[]).unwrap();
+    let selection = recheck::select(&path, dir.path(), &[], None).unwrap();
     let min_score = apply_recheck(&cli, &mut options, Some(&selection)).unwrap();
     assert_eq!(min_score, None);
     let rechecked = gated(report(Vec::new(), Vec::new()), min_score);
@@ -1536,6 +1536,7 @@ fn inspect_marks_each_line_of_a_multi_line_mutant() {
         kill_matrix_complete: false,
         test_reach: None,
         replay: None,
+        authored: None,
     };
     let text = plain(&render_inspect(&packet));
     let diff: Vec<&str> = text.lines().skip(2).take(5).collect();
@@ -1688,6 +1689,7 @@ fn inspect_packet(
         kill_matrix_complete: false,
         test_reach: None,
         replay: None,
+        authored: None,
     }
 }
 
@@ -2712,12 +2714,11 @@ fn the_mutants_document_conflicts_with_a_plan_and_fails_closed_before_a_run() {
         #[command(flatten)]
         args: MutationArgs,
     }
-    for other in ["--plan", "--recheck"] {
-        assert!(
-            Command::try_parse_from(["mutation", "--mutants", "authored.json", other]).is_err(),
-            "--mutants with {other}"
-        );
-    }
+    assert!(Command::try_parse_from(["mutation", "--mutants", "authored.json", "--plan"]).is_err());
+    // A recheck takes the document to run the authored mutants of the report.
+    assert!(
+        Command::try_parse_from(["mutation", "--mutants", "authored.json", "--recheck"]).is_ok()
+    );
     let dir = tempfile::tempdir().expect("dir");
     let document = dir.path().join("authored.json");
     std::fs::write(
@@ -2736,4 +2737,95 @@ fn the_mutants_document_conflicts_with_a_plan_and_fails_closed_before_a_run() {
         Some("FALLOW_MUTATION_AUTHORED_INVALID")
     );
     assert_eq!(error.exit_code, 2);
+}
+
+#[test]
+fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
+    use fallow_output::{AuthoredMutantResult, AuthoredMutantRun, AuthoredMutantStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let source = "export const add = (a, b) => a + b;\n";
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/add.js"), source).unwrap();
+    let sha = crate::mutation_inspect::sha256_hex(source.as_bytes());
+    let spec = |id: &str| fallow_api::AuthoredMutantSpec {
+        id: id.to_owned(),
+        source: "src/add.js".to_owned(),
+        find: "a + b".to_owned(),
+        replace: "a - b".to_owned(),
+        intent: "i".to_owned(),
+        author: "reviewer".to_owned(),
+        source_sha256: None,
+    };
+    let entry = |id: &str, status: AuthoredMutantStatus| AuthoredMutantResult {
+        id: id.to_owned(),
+        author: "reviewer".to_owned(),
+        intent: "i".to_owned(),
+        file: "src/add.js".to_owned(),
+        patch_sha256: fallow_api::authored_patch_sha256(&spec(id)),
+        source_sha256: Some(sha.clone()),
+        status,
+        reason: None,
+        result: Some(AuthoredMutantRun {
+            mutant_id: format!("{id}-mutant"),
+            line: 1,
+            column: 29,
+            span: Some((29, 34)),
+            function: None,
+            killed_by: None,
+            covering_tests: Vec::new(),
+        }),
+    };
+    // A kill whose test file is gone does not carry, and an entry without a
+    // run result carries without a count.
+    let mut lost_kill = entry("lost-kill", AuthoredMutantStatus::Killed);
+    lost_kill.result.as_mut().unwrap().killed_by = Some("test/gone.test.js::t".to_owned());
+    let mut not_applied = entry("z-no-match", AuthoredMutantStatus::DoesNotApply);
+    not_applied.result = None;
+    not_applied.reason = Some(fallow_output::AuthoredNotAppliedReason::NoMatch);
+    let saved = serde_json::json!({
+        "kind": "mutation",
+        "mutants": [],
+        "files": [{ "path": "src/add.js", "source_sha256": sha }],
+        "authored": { "mutants": [
+            entry("rerun", AuthoredMutantStatus::Survived),
+            entry("kept", AuthoredMutantStatus::Survived),
+            lost_kill,
+            not_applied,
+        ] },
+    });
+    let path = dir.path().join("report.json");
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let document = [spec("rerun"), spec("kept")]
+        .into_iter()
+        .map(|spec| (spec.id.clone(), spec))
+        .collect();
+    let selection =
+        recheck::select(&path, dir.path(), &["rerun".to_owned()], Some(&document)).unwrap();
+    let mut run = report(Vec::new(), Vec::new());
+    run.authored = Some(fallow_output::MutationAuthoredOutput::new(vec![entry(
+        "rerun",
+        AuthoredMutantStatus::Killed,
+    )]));
+
+    let recheck = selection.merge_into(&mut run);
+
+    let authored = run.authored.as_ref().unwrap();
+    let statuses: Vec<_> = authored
+        .mutants
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.status))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("kept", AuthoredMutantStatus::Survived),
+            ("rerun", AuthoredMutantStatus::Killed),
+            ("z-no-match", AuthoredMutantStatus::DoesNotApply)
+        ]
+    );
+    assert_eq!(recheck.carried, 1);
+    assert!(recheck.stale_files.is_empty());
+    assert_eq!(recheck.killed, 1);
+    assert_eq!(recheck.mutants[0].authored_id.as_deref(), Some("rerun"));
+    assert_eq!(recheck.mutants[0].mutant_id, "rerun-mutant");
 }

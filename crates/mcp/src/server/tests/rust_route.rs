@@ -173,6 +173,7 @@ async fn mutation_inspect_on_a_rust_root_reads_the_cache_only() {
     let params = MutationInspectParams {
         mutant_id: "m-1".into(),
         report: None,
+        mutants: None,
         root: Some(fixture.root()),
         config: None,
         allow_remote_extends: None,

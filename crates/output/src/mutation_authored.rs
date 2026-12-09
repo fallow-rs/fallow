@@ -6,10 +6,10 @@
 //! holds a digest of each patch, never its text. An entry holds no time and
 //! no cache fact, so a repeat run of the same inputs gives the same bytes.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The status of one authored mutant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AuthoredMutantStatus {
@@ -40,7 +40,7 @@ pub enum AuthoredMutantStatus {
 }
 
 /// Why an authored edit does not apply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum AuthoredNotAppliedReason {
@@ -69,7 +69,7 @@ pub enum AuthoredNotAppliedReason {
 }
 
 /// The run facts of an applied authored mutant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AuthoredMutantRun {
     /// The mutant id of the run.
@@ -78,6 +78,10 @@ pub struct AuthoredMutantRun {
     pub line: u32,
     /// The 0-based byte column of the edit.
     pub column: u32,
+    /// The byte span of the `find` text in the file, after a leading byte
+    /// order mark. Absent in a report of version 3.56.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<(u32, u32)>,
     /// The name of the enclosing function, when the syntax gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
@@ -89,7 +93,7 @@ pub struct AuthoredMutantRun {
 }
 
 /// One authored mutant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AuthoredMutantResult {
     /// The `id` of the entry.
@@ -117,8 +121,22 @@ pub struct AuthoredMutantResult {
     pub result: Option<AuthoredMutantRun>,
 }
 
+/// The authored entry of a task or an inspect packet: the facts that the
+/// author wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationAuthoredRef {
+    /// The `id` of the entry. `--verdicts`, `--recheck --mutant` and
+    /// `inspect` take this id.
+    pub id: String,
+    /// The `author` of the entry.
+    pub author: String,
+    /// The `intent` of the entry: what the edit breaks.
+    pub intent: String,
+}
+
 /// The number of authored mutants for each status.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AuthoredMutantCounts {
     /// All authored entries.
@@ -134,7 +152,7 @@ pub struct AuthoredMutantCounts {
 }
 
 /// The authored mutants of a run. They do not count in `summary`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationAuthoredOutput {
     /// The totals.

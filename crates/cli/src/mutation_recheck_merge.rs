@@ -352,10 +352,21 @@ fn killing_test_files_exist(
     if !matches!(mutant.status, MutantStatus::Killed | MutantStatus::Timeout) {
         return true;
     }
-    mutant
-        .killed_by
-        .iter()
-        .chain(&mutant.killing_tests)
+    test_files_exist(
+        root,
+        mutant.killed_by.iter().chain(&mutant.killing_tests),
+        static_test_files,
+    )
+}
+
+/// Whether the test file of each test id of `tests` still exists under
+/// `root`. A test id without a known test file does not count.
+pub(super) fn test_files_exist<'t>(
+    root: &Path,
+    tests: impl Iterator<Item = &'t String>,
+    static_test_files: &[String],
+) -> bool {
+    tests
         .filter_map(|id| test_file_of(id, static_test_files))
         .all(|file| report_relative_path(&file).is_ok_and(|relative| root.join(relative).is_file()))
 }

@@ -81,7 +81,7 @@ mod mutation;
 mod mutation_authored;
 pub use mutation_authored::{
     AuthoredMutantCounts, AuthoredMutantResult, AuthoredMutantRun, AuthoredMutantStatus,
-    AuthoredNotAppliedReason, MutationAuthoredOutput,
+    AuthoredNotAppliedReason, MutationAuthoredOutput, MutationAuthoredRef,
 };
 mod mutation_cache;
 mod mutation_cause;

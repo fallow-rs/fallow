@@ -60,7 +60,8 @@ use fallow_types::path_guard::CacheTarget;
 use std::time::Duration;
 
 pub use authored::{
-    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, parse_authored_mutants, validate_authored_mutants,
+    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, authored_patch_sha256, authored_region,
+    parse_authored_mutants, validate_authored_mutants,
 };
 pub use claims::MAX_CLAIMS_INPUT_BYTES;
 pub use fallow_engine::mutation::Operator;

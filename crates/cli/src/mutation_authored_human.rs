@@ -4,6 +4,8 @@ use std::fmt::Write as _;
 
 use fallow_output::{AuthoredMutantStatus, MutationAuthoredOutput};
 
+use crate::mutation_authored_saved::printable;
+
 const fn status_label(status: AuthoredMutantStatus) -> &'static str {
     match status {
         AuthoredMutantStatus::DoesNotApply => "does not apply",
@@ -18,14 +20,6 @@ const fn status_label(status: AuthoredMutantStatus) -> &'static str {
         AuthoredMutantStatus::Equivalent => "equivalent",
         AuthoredMutantStatus::NotKilledByTarget => "not killed by target",
     }
-}
-
-/// `text` without control characters, so a document cannot send terminal
-/// escape sequences.
-fn printable(text: &str) -> String {
-    text.chars()
-        .filter(|character| !character.is_control())
-        .collect()
 }
 
 /// The section text: the counts, then one line for each entry. The authored

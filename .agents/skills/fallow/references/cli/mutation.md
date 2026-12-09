@@ -62,8 +62,12 @@ An authored mutant is an edit that you write, for example a retry that skips its
 - Read the `authored` section, not `mutants`. Authored mutants do not count in `summary`, `functions`, the score or the exit code.
 - `authored.mutants[].status` is a run status (`killed`, `survived`, ...) or `does_not_apply`. A `survived` entry is behavior that no test protects. Write a test that fails on that edit.
 - For `does_not_apply`, read `reason`: `no-match` and `multiple-matches` (the `find` text must occur exactly once, overlapping matches count), `source-changed`, `parse-error`, `type-error` (with `--typecheck`, also for an edit that a test killed), `not-switchable` (for example an edit of a top-level declaration), `unsupported-file`, `file-skipped`, `out-of-scope` (the scope of the run does not select the file; pass the file as a path).
-- The report holds `patch_sha256`, never the `find` or `replace` text. `result` holds `mutant_id`, `line`, `column`, `function`, `killed_by` and `covering_tests` of an applied entry. A repeat run gives the same bytes.
-- `--mutants` does not combine with `--plan` or `--recheck`. `tasks`, `inspect` and `--verdicts` do not read authored mutants.
+- The report holds `patch_sha256`, never the `find` or `replace` text. `result` holds `mutant_id`, `line`, `column`, `span`, `function`, `killed_by` and `covering_tests` of an applied entry. A repeat run gives the same bytes.
+- `fallow mutation tasks --mutants authored.json` lists each `survived` or `no_coverage` authored mutant as a task with `operator: "authored"` and an `authored` object (`id`, `author`, `intent`). The code comes from the document. Without the document, or with an entry whose `patch_sha256` differs, the task has no code and `stale_reason` is `patch-missing` or `patch-changed`.
+- `fallow mutation inspect <id> --mutants authored.json` takes the entry `id` or the `mutant_id` of an authored mutant.
+- `fallow mutation --recheck --mutants authored.json` runs each open authored mutant again, also with `--mutant <id>`. Each entry must have the `patch_sha256` of the report (else exit `2`, `FALLOW_MUTATION_AUTHORED_INVALID`), and its file the `source_sha256` of the report (else `FALLOW_MUTATION_SOURCE_CHANGED`). The report keeps the earlier result of each other authored mutant.
+- In `--verdicts`, a `review_key` can be the entry `id` or the `mutant_id` of an authored mutant. The verdict changes only the `authored` section.
+- `--mutants` does not combine with `--plan`.
 
 ## `mutation claims`: Check a defect claim against a control
 
