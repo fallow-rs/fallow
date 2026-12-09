@@ -59,16 +59,6 @@ impl EdgeKinds {
     }
 }
 
-/// The import targets of a package specifier that name the package source.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PackageSource {
-    /// Only a workspace or self package module.
-    PackageModules,
-    /// Any project file, also a file that a tsconfig `paths` entry maps the
-    /// exact specifier to when no package link exists.
-    ProjectFiles,
-}
-
 pub(super) struct ProofOrigins<'a> {
     modules: FxHashMap<FileId, &'a ResolvedModule>,
     edges: EdgeKinds,
@@ -238,16 +228,16 @@ impl<'a> ProofOrigins<'a> {
         }
     }
 
-    /// The origins of `symbol` in each project module that an import or
-    /// re-export of the exact `specifier` reaches, of the kind that `source`
-    /// admits. A factory named by a package that the project builds itself
-    /// has these origins, because fallow traces such imports into the
-    /// package source.
+    /// The origins of `symbol` in each workspace or self package module that
+    /// an import or re-export of the exact `specifier` reaches. A factory
+    /// named by a package that the project builds itself has these origins,
+    /// because fallow traces such imports into the package source. A project
+    /// file that only a tsconfig `paths` entry maps the specifier to is not
+    /// a package module: another compilation can map the same name.
     pub(super) fn workspace_package_origins(
         &mut self,
         specifier: &str,
         symbol: &[String],
-        source: PackageSource,
     ) -> Vec<Origin> {
         let mut files: Vec<FileId> = self
             .modules
@@ -263,11 +253,11 @@ impl<'a> ProofOrigins<'a> {
                     .map(|re_export| (&re_export.info.source, &re_export.target));
                 imports.chain(re_exports)
             })
-            .filter(|(written, _)| *written == specifier)
-            .filter_map(|(_, target)| match (target, source) {
-                (ResolveResult::InternalPackageModule { file_id, .. }, _) => Some(*file_id),
-                (_, PackageSource::ProjectFiles) => target.internal_file_id(),
-                (_, PackageSource::PackageModules) => None,
+            .filter_map(|(source, target)| match target {
+                ResolveResult::InternalPackageModule { file_id, .. } if source == specifier => {
+                    Some(*file_id)
+                }
+                _ => None,
             })
             .collect();
         files.sort_unstable_by_key(|file_id| file_id.0);
@@ -491,11 +481,7 @@ fn resolve_factory(
             // `gdp-proof-producer` keeps its findings: it matches only the
             // package origin.
             if rule.rule.kind == RulePackRuleKind::ProofProducer {
-                found.extend(origins.workspace_package_origins(
-                    package,
-                    &symbol,
-                    PackageSource::PackageModules,
-                ));
+                found.extend(origins.workspace_package_origins(package, &symbol));
             }
             found
         }

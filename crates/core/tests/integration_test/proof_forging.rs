@@ -640,8 +640,51 @@ fn proof_forging_alias_depth_does_not_depend_on_union_order() {
 }
 
 #[test]
-fn proof_forging_finds_a_workspace_package_that_tsconfig_paths_resolve() {
-    let results = analyze_gdp_project(
+fn proof_forging_does_not_follow_a_package_that_only_tsconfig_paths_map() {
+    let rule = serde_json::json!([{
+        "id":"brands",
+        "kind":"gdp-proof-producer",
+        "allowedFiles":["src/proofs/**"],
+        "proofTypes":[{"package":"demo-proof","export":"LibraryProof"}]
+    }]);
+    // A test tsconfig maps the package name to an application module. The
+    // production code imports that module by a relative path.
+    let separate = analyze_gdp_project(
+        &[
+            ("package.json", r#"{"name":"example","private":true}"#),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"strict":true,"moduleResolution":"bundler"},"include":["src"]}"#,
+            ),
+            (
+                "tests/tsconfig.json",
+                r#"{"extends":"../tsconfig.json","compilerOptions":{"paths":{"demo-proof":["../src/catalog.ts"]}},"include":["."]}"#,
+            ),
+            (
+                "tests/setup.ts",
+                "import type { LibraryProof } from 'demo-proof';\n\
+                 export type Caption = LibraryProof['caption'];\n",
+            ),
+            (
+                "src/catalog.ts",
+                "export interface LibraryProof { caption: string }\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { LibraryProof } from './catalog';\n\
+                 export const caption = {} as LibraryProof;\n",
+            ),
+        ],
+        rule.clone(),
+    );
+    assert!(
+        matched_by_file(&separate).is_empty(),
+        "{:?}",
+        matched_by_file(&separate)
+    );
+    // Without a package link, a workspace package that only tsconfig `paths`
+    // maps to its source is a documented limit.
+    let unlinked = analyze_gdp_project(
         &[
             (
                 "package.json",
@@ -665,16 +708,12 @@ fn proof_forging_finds_a_workspace_package_that_tsconfig_paths_resolve() {
                  export const forged = {} as LibraryProof;\n",
             ),
         ],
-        serde_json::json!([{
-            "id":"brands",
-            "kind":"gdp-proof-producer",
-            "allowedFiles":["src/proofs/**"],
-            "proofTypes":[{"package":"demo-proof","export":"LibraryProof"}]
-        }]),
+        rule,
     );
-    assert_eq!(
-        matched_by_file(&results),
-        [pair("src/index.ts", "forged proof LibraryProof (as)")]
+    assert!(
+        matched_by_file(&unlinked).is_empty(),
+        "{:?}",
+        matched_by_file(&unlinked)
     );
 }
 

@@ -20,7 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::discover::FileId;
 use crate::resolve::ResolvedImport;
 
-use super::gdp::{Origin, PackageSource, ProofOrigins};
+use super::gdp::{Origin, ProofOrigins};
 use super::{
     CompiledRule, PolicyCollectionInput, PolicyViolation, byte_offset_to_line_col, wire_severity,
 };
@@ -250,10 +250,9 @@ fn add_library_type(
     let path = symbol.export_path();
     if let Some(package) = &symbol.package {
         types.packages.insert(package.clone());
-        // A workspace package resolves to its source, also through a
-        // tsconfig `paths` entry, so its types have local origins.
-        for origin in origins.workspace_package_origins(package, &path, PackageSource::ProjectFiles)
-        {
+        // An import of a workspace package resolves to the package source,
+        // so its types have local origins.
+        for origin in origins.workspace_package_origins(package, &path) {
             if let Origin::Local(file_id, _) = &origin {
                 types.modules.insert(*file_id);
             }
