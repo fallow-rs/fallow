@@ -5,11 +5,10 @@
 )]
 
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::Value;
 
-use crate::common::{copy_fixture, parse_json, run_fallow_in_root};
+use crate::common::{commit_all, copy_fixture, git, parse_json, run_fallow_in_root};
 
 const FIXTURE: &str = "low-signal-tests";
 
@@ -21,19 +20,6 @@ fn dead_code(root: &Path, extra: &[&str]) -> Value {
 
 fn write_config(root: &Path, config: &str) {
     std::fs::write(root.join(".fallowrc.json"), config).expect("write config");
-}
-
-fn git(root: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .env("GIT_AUTHOR_NAME", "Test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.com")
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.com")
-        .status()
-        .expect("run git");
-    assert!(status.success(), "git {args:?} failed");
 }
 
 #[test]
@@ -208,8 +194,7 @@ fn audit_marks_new_low_signal_test_as_introduced_and_gates_at_error() {
         r#"{ "rules": { "low-signal-tests": "error" } }"#,
     );
     git(dir.path(), &["init", "-q", "-b", "main"]);
-    git(dir.path(), &["add", "."]);
-    git(dir.path(), &["commit", "-q", "--no-gpg-sign", "-m", "base"]);
+    commit_all(dir.path(), "base");
     git(dir.path(), &["checkout", "-q", "-b", "feat/add-test"]);
 
     // Append a new smoke test to src/critical.test.ts while leaving the existing one intact.
@@ -227,11 +212,7 @@ describe("auth", () => {
 });
 "#;
     std::fs::write(dir.path().join("src/critical.test.ts"), updated).expect("update test file");
-    git(dir.path(), &["add", "."]);
-    git(
-        dir.path(),
-        &["commit", "-q", "--no-gpg-sign", "-m", "add smoke test"],
-    );
+    commit_all(dir.path(), "add smoke test");
 
     let output = run_fallow_in_root(
         "audit",
