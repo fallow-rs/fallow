@@ -65,6 +65,21 @@ An authored mutant is an edit that you write, for example a retry that skips its
 - The report holds `patch_sha256`, never the `find` or `replace` text. `result` holds `mutant_id`, `line`, `column`, `function`, `killed_by` and `covering_tests` of an applied entry. A repeat run gives the same bytes.
 - `--mutants` does not combine with `--plan` or `--recheck`. `tasks`, `inspect` and `--verdicts` do not read authored mutants.
 
+## `mutation claims`: Check a defect claim against a control
+
+```bash
+fallow mutation claims --claims claims.json --format json --quiet
+```
+
+A claim names a test that fails on the current code, a control on which the test must pass, and a quoted authority. The document is `{"schema_version": "1", "claims": [...]}`. Each claim has `id`, `test` (`file` and the runner test `id`, as in `killed_by`), `authority` (`file`, 1-based `line`, `text`) and `control` with exactly one key: `ref` (a git ref) or `patch` (a root-relative patch that must not change the test file). An invalid document, a path outside the root, a missing test file, a ref that is not a commit and a patch that does not apply exit `2` with `FALLOW_MUTATION_CLAIMS_INVALID` before a test runs.
+
+- The test runs 3 times on the current code, 3 times on the control and 3 times on a placebo: the current code in a separate checkout. A `ref` control runs the test file of the worktree on the code of the ref.
+- Read `claims[].verdict`. The first rule that matches decides: `error-not-assertion`, `passes-on-current`, `unstable`, `fails-on-control`, `stale-authority`, `placebo-flip`, `confirmed`.
+- Report a defect only for `confirmed`. `placebo-flip` means the result depends on the checkout (for example an ignored file), not on the code. `stale-authority` means the quoted text does not start on the cited line.
+- A test can write project files. `changed_paths` lists each path that the runs changed. Fallow itself writes no project file.
+- The exit code is `0` for each valid document. The command changes no mutation score and no gate. A repeat run gives the same bytes.
+- The command runs the tests on the code of the control ref. Use only a ref that you trust.
+
 ## Static survivors: Find the test file for an assertion
 
 A mutant with `static_mutant: true` runs while a module loads, for example in `export const LABEL = "x"`. Each test that loads the module covers it, so `covering_tests` can list hundreds of tests. Do not read `covering_tests` to choose a test file for such a survivor. Read `test_reach` in the run report, in `fallow mutation tasks` or in `fallow mutation inspect`:

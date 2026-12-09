@@ -6,6 +6,7 @@
 //! [`crate::run_mutation`] and [`crate::plan_mutation`].
 
 pub(crate) mod authored;
+pub(crate) mod claims;
 pub(crate) mod companion;
 pub(crate) mod companion_temp;
 pub(crate) mod discovery;
@@ -36,6 +37,8 @@ mod cache_model;
 #[cfg(all(test, unix))]
 mod e2e_authored_tests;
 #[cfg(all(test, unix))]
+mod e2e_claims_tests;
+#[cfg(all(test, unix))]
 mod e2e_reach_default_tests;
 #[cfg(all(test, unix))]
 mod e2e_revert_tests;
@@ -53,6 +56,7 @@ use std::time::Duration;
 pub use authored::{
     AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, parse_authored_mutants, validate_authored_mutants,
 };
+pub use claims::MAX_CLAIMS_INPUT_BYTES;
 pub use fallow_engine::mutation::Operator;
 pub use last_report::{
     MutationWitnessStore, last_mutation_report_path, mutation_witness_store,
@@ -352,6 +356,24 @@ pub enum MutationProgress {
 /// Receives the [`MutationProgress`] events of a run. The scheduler sends
 /// the mutant events from its worker threads.
 pub type MutationProgressSink<'a> = &'a (dyn Fn(MutationProgress) + Sync);
+
+/// Options of [`crate::validate_mutation_claims`].
+#[derive(Debug, Clone, Default)]
+pub struct MutationClaimsOptions {
+    /// Shared project, config and cache options.
+    pub analysis: AnalysisOptions,
+    /// The bytes of the claim document.
+    pub document: Vec<u8>,
+    /// The JavaScript runtime, as for a run.
+    pub runtime: Option<PathBuf>,
+    /// The config file of the test runner, as for a run.
+    pub runner_config: Option<PathBuf>,
+    /// The selected Vitest projects, as for a run.
+    pub runner_projects: Vec<String>,
+    /// The timeout of the companion `init` and of each run of a test file.
+    /// `None` uses 120 seconds.
+    pub runner_timeout: Option<Duration>,
+}
 
 /// Options of [`crate::run_mutation`] and [`crate::plan_mutation`].
 #[derive(Debug, Clone, Default)]

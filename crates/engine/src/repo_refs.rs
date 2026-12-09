@@ -99,19 +99,12 @@ impl TemporaryBaseWorktree {
         base_ref: &str,
         workspace_patterns: &[String],
     ) -> EngineResult<Self> {
-        sweep_orphan_audit_worktrees(repo_root);
-        let path = base_worktree_path()?;
-        create_detached_base_worktree(repo_root, &path, base_ref)?;
-        if let Err(error) = deregister_base_worktree(repo_root, &path) {
-            remove_registered_worktree(repo_root, &path);
-            let _ = fs::remove_dir_all(&path);
-            return Err(EngineError::new(format!(
-                "could not deregister the temporary worktree for base ref `{base_ref}`: {error}"
-            )));
-        }
-        let worktree = Self { path };
-        materialize_base_dependency_context(repo_root, &worktree.path, workspace_patterns);
-        Ok(worktree)
+        Self::create_with(
+            repo_root,
+            base_ref,
+            workspace_patterns,
+            BlobMaterializationMode::StubBinaries,
+        )
     }
 
     /// Path to the detached worktree.
@@ -610,32 +603,12 @@ pub fn create_detached_base_worktree(
     destination: &Path,
     base_ref: &str,
 ) -> EngineResult<()> {
-    if !destination.is_absolute() {
-        return Err(EngineError::new(format!(
-            "base worktree destination must be absolute: {}",
-            destination.display()
-        )));
-    }
-
-    register_no_checkout_worktree(repo_root, destination, base_ref)?;
-    let result = make_worktree_root_private(destination)
-        .and_then(|()| resolve_registered_commit(destination, base_ref))
-        .and_then(|commit| {
-            populate_worktree_index(destination, &commit)?;
-            materialize_committed_tree(
-                repo_root,
-                destination,
-                &commit,
-                BlobMaterializationMode::StubBinaries,
-            )
-        })
-        .and_then(|()| write_raw_materialization_marker(destination));
-    if let Err(error) = result {
-        remove_registered_worktree(repo_root, destination);
-        let _ = fs::remove_dir_all(destination);
-        return Err(error);
-    }
-    Ok(())
+    create_detached_worktree_with(
+        repo_root,
+        destination,
+        base_ref,
+        BlobMaterializationMode::StubBinaries,
+    )
 }
 
 #[path = "repo_refs_base_root.rs"]
@@ -646,6 +619,8 @@ mod binary;
 mod linked_worktree;
 #[path = "repo_refs_scope.rs"]
 mod scope;
+#[path = "repo_refs_snapshot.rs"]
+mod snapshot;
 pub use base_root::{BaseAnalysisRoot, resolve_base_analysis_root};
 use binary::{
     BatchBlobReader, BlobMaterializationMode, BlobMaterializeEntry,
@@ -657,6 +632,7 @@ pub use linked_worktree::{
 };
 use scope::materialization_scope;
 pub use scope::materialization_scope_key;
+use snapshot::create_detached_worktree_with;
 
 /// Return whether a linked worktree was completely materialized by the raw
 /// object path used by [`create_detached_base_worktree`].

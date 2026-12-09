@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Fallow JSON Output Schemas",
-  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
+  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
   "oneOf": [
     {
       "$ref": "#/definitions/FallowOutput"
@@ -11025,6 +11025,26 @@
                 "kind": {
                   "type": "string",
                   "const": "mutation-tasks"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        },
+        {
+          "description": "`fallow mutation claims --format json`. The verdict of each defect claim of a\nclaim document: the runs of its test on the current code, the control and the\nplacebo, and the check of its cited authority. Runs project code.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/MutationClaimsOutput"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "mutation-claims"
                 }
               },
               "required": [
@@ -43023,6 +43043,403 @@
         "covering_tests"
       ],
       "description": "The run facts of an applied authored mutant."
+    },
+    "MutationClaimsInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "description": "Independent claim document schema version.",
+          "$ref": "#/definitions/MutationClaimsInputSchemaVersion"
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationClaimInput"
+          },
+          "description": "The claims. Each `id` occurs one time."
+        }
+      },
+      "required": [
+        "schema_version",
+        "claims"
+      ],
+      "description": "A versioned claim document for `fallow mutation claims --claims <file>`."
+    },
+    "MutationClaimsInputSchemaVersion": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "1",
+          "description": "The first version."
+        }
+      ],
+      "description": "Version singleton for a claim document."
+    },
+    "MutationClaimInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A unique id of the claim."
+        },
+        "test": {
+          "description": "The test.",
+          "$ref": "#/definitions/MutationClaimTest"
+        },
+        "authority": {
+          "description": "The cited authority.",
+          "$ref": "#/definitions/MutationClaimAuthority"
+        },
+        "control": {
+          "description": "The control.",
+          "$ref": "#/definitions/MutationClaimControl"
+        }
+      },
+      "required": [
+        "id",
+        "test",
+        "authority",
+        "control"
+      ],
+      "description": "One defect claim: a test that fails on the current code, the control on\nwhich it passes, and the authority that the claim cites."
+    },
+    "MutationClaimTest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The project-root-relative path of the test file."
+        },
+        "id": {
+          "type": "string",
+          "description": "The test id, as the runner names the test: the names of the\nenclosing suites and the test, joined with ` > `."
+        }
+      },
+      "required": [
+        "file",
+        "id"
+      ],
+      "description": "The test of a claim."
+    },
+    "MutationClaimAuthority": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The project-root-relative path of the file that holds the text."
+        },
+        "line": {
+          "type": "integer",
+          "description": "The 1-based line where the text starts."
+        },
+        "text": {
+          "type": "string",
+          "description": "The quoted text. It can span more than one line."
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "text"
+      ],
+      "description": "The text that the claim cites as its authority."
+    },
+    "MutationClaimControl": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref"
+          ],
+          "additionalProperties": false,
+          "description": "A git ref, for example the commit that fixes the defect."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "patch": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "patch"
+          ],
+          "additionalProperties": false,
+          "description": "The project-root-relative path of a patch that `git apply` applies\nto the current code. The patch must not change the test file."
+        }
+      ],
+      "description": "The control of a claim: the code on which the test must pass. The\nobject has exactly one key, `ref` or `patch`."
+    },
+    "MutationClaimsOutput": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "Independent schema version.",
+          "$ref": "#/definitions/MutationClaimsSchemaVersion"
+        },
+        "version": {
+          "description": "The Fallow version.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "runs_per_side": {
+          "type": "integer",
+          "description": "The runs of the test on each side of a claim."
+        },
+        "changed_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The paths of the project, relative to the git toplevel and sorted,\nthat the test runs on the current code changed. Fallow writes no\nproject file, so a path here is a write of a test. Absent when no\npath changed."
+        },
+        "summary": {
+          "description": "The counts of the verdicts.",
+          "$ref": "#/definitions/MutationClaimsSummary"
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationClaimResult"
+          },
+          "description": "The claims, sorted by id."
+        },
+        "kind": {
+          "type": "string",
+          "const": "mutation-claims",
+          "description": "Output discriminator. The root envelope always has the value `mutation-claims`. An envelope nested in another envelope has no `kind`."
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "runs_per_side",
+        "summary",
+        "claims"
+      ],
+      "description": "The envelope of `fallow mutation claims`: the verdict of each claim of\none claim document. It runs the test of each claim."
+    },
+    "MutationClaimsSchemaVersion": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "1",
+          "description": "The first version."
+        }
+      ],
+      "description": "Version singleton for the verdicts of a claim document."
+    },
+    "MutationClaimResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The id of the claim in the document."
+        },
+        "verdict": {
+          "description": "The verdict.",
+          "$ref": "#/definitions/MutationClaimVerdict"
+        },
+        "test_file": {
+          "type": "string",
+          "description": "The project-root-relative path of the test file."
+        },
+        "test_id": {
+          "type": "string",
+          "description": "The test id, as the runner names the test."
+        },
+        "control_kind": {
+          "description": "The kind of control.",
+          "$ref": "#/definitions/MutationClaimControlKind"
+        },
+        "authority_found": {
+          "type": "boolean",
+          "description": "True when the quoted text of the authority starts on the cited line."
+        },
+        "current": {
+          "description": "The runs on the current code.",
+          "$ref": "#/definitions/MutationClaimSide"
+        },
+        "control": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationClaimSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The runs on the control. Absent when the runs on the current code\nalready decide the verdict."
+        },
+        "placebo": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationClaimSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The runs on the placebo. Absent when an earlier check decides the\nverdict."
+        }
+      },
+      "required": [
+        "id",
+        "verdict",
+        "test_file",
+        "test_id",
+        "control_kind",
+        "authority_found",
+        "current"
+      ],
+      "description": "The verdict of one claim with its evidence."
+    },
+    "MutationClaimVerdict": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "error-not-assertion",
+          "description": "A run on the current code failed, and the failure was not an\nassertion: an error, a timeout, or a test that did not run."
+        },
+        {
+          "type": "string",
+          "const": "passes-on-current",
+          "description": "Each run on the current code passed."
+        },
+        {
+          "type": "string",
+          "const": "unstable",
+          "description": "The runs of the current code or of the control gave different\nresults."
+        },
+        {
+          "type": "string",
+          "const": "fails-on-control",
+          "description": "Each run on the control failed."
+        },
+        {
+          "type": "string",
+          "const": "stale-authority",
+          "description": "The quoted text of the authority does not start on the cited line."
+        },
+        {
+          "type": "string",
+          "const": "placebo-flip",
+          "description": "A run on the placebo did not fail with an assertion. The placebo is\nthe current code in a separate checkout, so the result of the test\ndepends on the checkout, not on the code. Only the kind of the\nfailure counts, not its message."
+        },
+        {
+          "type": "string",
+          "const": "confirmed",
+          "description": "Each check passed."
+        }
+      ],
+      "description": "The verdict of one claim. The first rule that matches decides, in this\norder."
+    },
+    "MutationClaimRunOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "The test passed."
+        },
+        {
+          "type": "string",
+          "const": "assertion",
+          "description": "The test failed with an assertion."
+        },
+        {
+          "type": "string",
+          "const": "error",
+          "description": "The test failed with an error that is not an assertion."
+        },
+        {
+          "type": "string",
+          "const": "timeout",
+          "description": "The test or its run did not end in time."
+        },
+        {
+          "type": "string",
+          "const": "missing",
+          "description": "The run gave no result for the test id: the test file did not load,\nthe test does not exist, or the runner skipped the test."
+        }
+      ],
+      "description": "The result of one run of the test of a claim."
+    },
+    "MutationClaimSide": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationClaimRunOutcome"
+          },
+          "description": "The result of each run."
+        },
+        "passes": {
+          "type": "integer",
+          "description": "The runs that passed."
+        },
+        "assertion_failures": {
+          "type": "integer",
+          "description": "The runs that failed with an assertion."
+        },
+        "error_failures": {
+          "type": "integer",
+          "description": "The runs that gave another result: an error, a timeout or a missing\ntest."
+        }
+      },
+      "required": [
+        "runs",
+        "passes",
+        "assertion_failures",
+        "error_failures"
+      ],
+      "description": "The runs of one side of a claim, in run order."
+    },
+    "MutationClaimControlKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "ref",
+          "description": "The control is the code of a git ref."
+        },
+        {
+          "type": "string",
+          "const": "patch",
+          "description": "The control is the current code with a patch applied."
+        }
+      ],
+      "description": "The kind of control of a claim."
+    },
+    "MutationClaimsSummary": {
+      "type": "object",
+      "properties": {
+        "claims": {
+          "type": "integer",
+          "description": "The number of claims."
+        },
+        "confirmed": {
+          "type": "integer",
+          "description": "The claims with the verdict `confirmed`."
+        },
+        "not_confirmed": {
+          "type": "integer",
+          "description": "The claims with another verdict."
+        }
+      },
+      "required": [
+        "claims",
+        "confirmed",
+        "not_confirmed"
+      ],
+      "description": "The number of claims for each verdict."
     }
   }
 }

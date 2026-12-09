@@ -224,6 +224,7 @@ pub use markdown_output::{
 pub use mutation::{
     AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, parse_authored_mutants, validate_authored_mutants,
 };
+pub use mutation::{MAX_CLAIMS_INPUT_BYTES, MutationClaimsOptions};
 pub use mutation::{
     MutationProgress, MutationProgressSink, MutationReplayOptions, MutationRunOptions,
     MutationRunScope, apply_mutation_verdicts, validate_mutation_verdicts,
@@ -256,7 +257,7 @@ pub use runtime::{
     run_duplication, run_feature_flags, run_health, run_health_with_runner, run_mutation,
     run_mutation_with_progress, run_similar_code, run_trace_clone, run_trace_dependency,
     run_trace_error, run_trace_export, run_trace_file, run_trace_import_path,
-    select_similar_code_candidate_snapshot, serialize_health_report_json,
+    select_similar_code_candidate_snapshot, serialize_health_report_json, validate_mutation_claims,
 };
 pub use runtime::{
     CONFIG_BASELINE_MISSING, TYPE_AWARE_CONFIG_UNSUPPORTED, layers_turn_on_type_aware,

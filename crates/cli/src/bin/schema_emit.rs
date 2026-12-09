@@ -54,18 +54,16 @@ use fallow_output::{
     HotspotSummary, ImpactCounts, ImpactReport, ImpactReportSchemaVersion, ImpactTrendDirection,
     InspectEvidence, InspectEvidenceScope, InspectEvidenceSection, InspectFileIdentity,
     InspectIdentity, InspectOutput, InspectSectionStatus, InspectSymbolIdentity,
-    InspectTargetDescriptor, LargeFunctionEntry, MutationInspectOutput, MutationPlanOutput,
-    MutationReport, MutationTasksOutput, MutationVerdictInput, OwnershipMetrics,
-    RecommendationCategory, RefactoringTarget, RefactoringTargetFinding, RejectedJudgment,
-    RequestName, ResolutionEvent, ReviewBriefSchemaVersion, ReviewCheckConclusion, ReviewComment,
-    ReviewDirection, ReviewEffort, ReviewEnvelopeEvent, ReviewEnvelopeSchema,
-    ReviewEnvelopeSummary, ReviewEnvelopeWireOutput, ReviewProvider, ReviewReconcileOutput,
-    ReviewReconcileSchema, RiskClass, RiskProfile, RuntimeCoverageReport, SecurityBlindSpotFile,
-    SecurityBlindSpotGroup, SecurityBlindSpotsOutput, SecurityBlindSpotsSchemaVersion,
-    SecurityBlindSpotsSummary, SecurityGateVerdict, SecurityReachabilityCounts,
-    SecurityRuntimeStateCounts, SecuritySchemaVersion, SecuritySeverityCounts, SecuritySummary,
-    SecuritySurvivor, SecuritySurvivorsOutput, SecuritySurvivorsSchemaVersion,
-    SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
+    InspectTargetDescriptor, LargeFunctionEntry, OwnershipMetrics, RecommendationCategory,
+    RefactoringTarget, RefactoringTargetFinding, RejectedJudgment, RequestName, ResolutionEvent,
+    ReviewBriefSchemaVersion, ReviewCheckConclusion, ReviewComment, ReviewDirection, ReviewEffort,
+    ReviewEnvelopeEvent, ReviewEnvelopeSchema, ReviewEnvelopeSummary, ReviewEnvelopeWireOutput,
+    ReviewProvider, ReviewReconcileOutput, ReviewReconcileSchema, RiskClass, RiskProfile,
+    RuntimeCoverageReport, SecurityBlindSpotFile, SecurityBlindSpotGroup, SecurityBlindSpotsOutput,
+    SecurityBlindSpotsSchemaVersion, SecurityBlindSpotsSummary, SecurityGateVerdict,
+    SecurityReachabilityCounts, SecurityRuntimeStateCounts, SecuritySchemaVersion,
+    SecuritySeverityCounts, SecuritySummary, SecuritySurvivor, SecuritySurvivorsOutput,
+    SecuritySurvivorsSchemaVersion, SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
     SecurityUnresolvedCalleeReasonCount, SecurityUnresolvedCalleeSample,
     SecurityUnresolvedCalleeTopFile, SecurityVerifierVerdict, SecurityVerifierVerdictStatus,
     SimilarCodeCacheClearOutput, SimilarCodeInspectOutput, SimilarCodeOutput,
@@ -666,7 +664,7 @@ fn derived_definitions() -> Map<String, Value> {
     register_security_definitions(&mut generator);
     register_suppression_inventory_definitions(&mut generator);
     register_similar_code_definitions(&mut generator);
-    register_mutation_definitions(&mut generator);
+    mutation_names::register_mutation_definitions(&mut generator);
     let _ = generator.subschema_for::<FallowOutput>();
     register_list_boundaries_definitions(&mut generator);
     register_health_action_definitions(&mut generator);
@@ -1025,15 +1023,6 @@ fn register_suppression_inventory_definitions(generator: &mut schemars::SchemaGe
     let _ = generator.subschema_for::<SuppressionKindCount>();
     let _ = generator.subschema_for::<SuppressionInventorySummary>();
     let _ = generator.subschema_for::<SuppressionInventoryOutput>();
-}
-
-/// Register the independent mutation report, plan, inspect, and verdict contracts.
-fn register_mutation_definitions(generator: &mut schemars::SchemaGenerator) {
-    let _ = generator.subschema_for::<MutationReport>();
-    let _ = generator.subschema_for::<MutationPlanOutput>();
-    let _ = generator.subschema_for::<MutationInspectOutput>();
-    let _ = generator.subschema_for::<MutationTasksOutput>();
-    let _ = generator.subschema_for::<MutationVerdictInput>();
 }
 
 /// Register the independent similar-code candidate, inspect, and review contracts.
@@ -1472,6 +1461,11 @@ const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
         &["MutationTasksOutput"],
         "`fallow mutation tasks --format json`. The open tasks of a saved report as one\nbatch: each `survived` and `no_coverage` mutant with its source lines before\nand after the mutation. Runs no project code.",
     ),
+    (
+        "mutation-claims",
+        &["MutationClaimsOutput"],
+        "`fallow mutation claims --format json`. The verdict of each defect claim of a\nclaim document: the runs of its test on the current code, the control and the\nplacebo, and the check of its cited authority. Runs project code.",
+    ),
 ];
 
 /// Schemars emits internally tagged newtype variants as `$ref` plus sibling
@@ -1900,6 +1894,7 @@ mod drift_tests {
         ("MutationPlan", "MutationPlanOutput"),
         ("MutationInspect", "MutationInspectOutput"),
         ("MutationTasks", "MutationTasksOutput"),
+        ("MutationClaims", "MutationClaimsOutput"),
     ];
 
     #[expect(
@@ -1949,6 +1944,7 @@ mod drift_tests {
             FallowOutput::MutationPlan(_) => "MutationPlan",
             FallowOutput::MutationInspect(_) => "MutationInspect",
             FallowOutput::MutationTasks(_) => "MutationTasks",
+            FallowOutput::MutationClaims(_) => "MutationClaims",
         }
     }
 

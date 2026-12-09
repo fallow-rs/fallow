@@ -472,6 +472,7 @@ pub enum FallowOutput<
     MutationPlan,
     MutationInspect,
     MutationTasks,
+    MutationClaims,
 > {
     /// `fallow audit --format json`.
     #[serde(rename = "audit")]
@@ -596,6 +597,9 @@ pub enum FallowOutput<
     /// `fallow mutation tasks --format json`.
     #[serde(rename = "mutation-tasks")]
     MutationTasks(MutationTasks),
+    /// `fallow mutation claims --format json`.
+    #[serde(rename = "mutation-claims")]
+    MutationClaims(MutationClaims),
 }
 
 #[cfg(test)]

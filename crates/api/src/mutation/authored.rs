@@ -64,7 +64,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The root-relative path of `source` with forward slashes, or `None` for a
 /// path that is absolute or that leaves the root.
-fn normalize_source(source: &str) -> Option<String> {
+pub(super) fn normalize_source(source: &str) -> Option<String> {
     let source = source.replace('\\', "/");
     if source.starts_with('/') || source.get(1..2) == Some(":") {
         return None;
