@@ -76,11 +76,13 @@ fn gdp_rule_pack_test_reports_independent_rules_and_unreachable_producers() {
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let report = parse_json(&output);
     assert_eq!(report["kind"], "rule-pack-test");
+    // `noExportedProvers` is on for `gdp-proof-producer`, so each rule also
+    // reports the two exported provers in `src/auth/`.
     assert_eq!(
         report["rules"],
         json!([
-            {"pack":"gdp","rule_id":"trusted-producers","kind":"gdp-proof-producer","severity":"warn","findings":3},
-            {"pack":"gdp","rule_id":"delete-owner","kind":"gdp-proof-producer","severity":"error","findings":3}
+            {"pack":"gdp","rule_id":"trusted-producers","kind":"gdp-proof-producer","severity":"warn","findings":5},
+            {"pack":"gdp","rule_id":"delete-owner","kind":"gdp-proof-producer","severity":"error","findings":5}
         ])
     );
     let findings = report["findings"].as_array().expect("findings array");
@@ -100,6 +102,10 @@ fn gdp_rule_pack_test_reports_independent_rules_and_unreachable_producers() {
         locations,
         [
             ("src/auth/other.ts", "delete-owner", 2, "error"),
+            ("src/auth/other.ts", "delete-owner", 2, "error"),
+            ("src/auth/other.ts", "trusted-producers", 2, "warn"),
+            ("src/auth/project.ts", "delete-owner", 2, "error"),
+            ("src/auth/project.ts", "trusted-producers", 2, "warn"),
             ("src/hidden.ts", "delete-owner", 2, "error"),
             ("src/hidden.ts", "trusted-producers", 2, "warn"),
             ("src/index.ts", "delete-owner", 2, "error"),
@@ -191,10 +197,16 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
         })
         .collect();
     identities.sort_unstable();
+    // `noExportedProvers` is on for `gdp-proof-producer`, so each rule also
+    // reports the exported provers in `src/auth/`.
     assert_eq!(
         identities,
         [
             ("src/auth/other.ts", "delete-owner", 2),
+            ("src/auth/other.ts", "delete-owner", 2),
+            ("src/auth/other.ts", "trusted-producers", 2),
+            ("src/auth/project.ts", "delete-owner", 2),
+            ("src/auth/project.ts", "trusted-producers", 2),
             ("src/hidden.ts", "delete-owner", 2),
             ("src/hidden.ts", "trusted-producers", 2),
             ("src/index.ts", "trusted-producers", 3),
@@ -249,7 +261,13 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
         .as_array()
         .expect("policy findings")
         .iter()
-        .find(|finding| finding["rule_id"] == "delete-owner")
+        // The rule also reports exported provers; this test reads the call.
+        .find(|finding| {
+            finding["rule_id"] == "delete-owner"
+                && finding["matched"]
+                    .as_str()
+                    .is_some_and(|matched| matched.starts_with("@gdp-ts/core.defineProof"))
+        })
         .expect("owner violation");
     assert!(
         owner["matched"]
