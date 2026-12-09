@@ -24,8 +24,8 @@ const MAX_PROVENANCE_DEPTH: usize = 128;
 
 type SymbolKey = (FileId, Vec<String>);
 
-#[derive(Clone, PartialEq, Eq)]
-enum Origin {
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum Origin {
     External(String, Vec<String>),
     Local(FileId, Vec<String>),
     Missing,
@@ -63,7 +63,19 @@ impl<'a> ProofOrigins<'a> {
         }
     }
 
-    fn site_origin(&mut self, file_id: FileId, site: &ImportedCallSite) -> Origin {
+    /// The resolved module of `file_id`.
+    pub(super) fn module(&self, file_id: FileId) -> Option<&'a ResolvedModule> {
+        self.modules.get(&file_id).copied()
+    }
+
+    /// Every resolved module, in file order.
+    pub(super) fn sorted_modules(&self) -> Vec<&'a ResolvedModule> {
+        let mut modules: Vec<&'a ResolvedModule> = self.modules.values().copied().collect();
+        modules.sort_unstable_by_key(|module| module.file_id.0);
+        modules
+    }
+
+    pub(super) fn site_origin(&mut self, file_id: FileId, site: &ImportedCallSite) -> Origin {
         let mut path = vec![site.local_name.clone()];
         if !site.member_path.is_empty() {
             path.extend(site.member_path.split('.').map(str::to_owned));
@@ -128,7 +140,7 @@ impl<'a> ProofOrigins<'a> {
         self.target_origin(&import.info.source, &import.target, &symbol, depth)
     }
 
-    fn target_origin(
+    pub(super) fn target_origin(
         &mut self,
         source: &str,
         target: &ResolveResult,
@@ -319,7 +331,7 @@ fn is_whole_module_reexport(info: &ReExportInfo) -> bool {
 }
 
 /// One configured factory resolved to the origin that its calls must reach.
-struct FactoryTarget {
+pub(super) struct FactoryTarget {
     /// The origins that a call of the factory reaches. A `package` factory
     /// has the npm package origin, plus the declaring module when the
     /// project builds the package itself. Empty when a `module` factory does
@@ -333,7 +345,7 @@ struct FactoryTarget {
 
 /// The resolved factories of every proof producer rule, by compiled rule index.
 pub(super) struct ProducerTargets {
-    by_rule: FxHashMap<usize, Vec<FactoryTarget>>,
+    pub(super) by_rule: FxHashMap<usize, Vec<FactoryTarget>>,
     /// Modules that declare a `module` factory. Calls inside such a module are
     /// not imported calls, so the scan reads them from the call facts.
     declaring_files: FxHashSet<FileId>,
@@ -437,7 +449,7 @@ pub(super) struct KindSite {
 }
 
 /// How a call site relates to the factories of one rule.
-enum SiteMatch<'t> {
+pub(super) enum SiteMatch<'t> {
     Factory(&'t FactoryTarget),
     Ambiguous,
     None,
@@ -479,7 +491,7 @@ fn written_callee(site: &ImportedCallSite) -> String {
     }
 }
 
-fn output_kind(kind: RulePackRuleKind) -> PolicyRuleKind {
+pub(super) fn output_kind(kind: RulePackRuleKind) -> PolicyRuleKind {
     if kind == RulePackRuleKind::GdpProofProducer {
         PolicyRuleKind::GdpProofProducer
     } else {
@@ -521,7 +533,7 @@ fn ownership_text(
 /// How a rule treats a call site: a traced factory call, an ambiguous call
 /// that a `strictProvenance` rule reports, or `SiteMatch::None` when the rule
 /// ignores the call.
-fn admitted_site<'t>(
+pub(super) fn admitted_site<'t>(
     rule: &CompiledRule<'_>,
     targets: &'t [FactoryTarget],
     origin: &Origin,

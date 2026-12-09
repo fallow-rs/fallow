@@ -1374,6 +1374,17 @@ impl ResolvedConfig {
             })
     }
 
+    /// Whether a rule pack rule reports exported provers. Such a rule reads
+    /// the import binding references of each module, so analysis keeps them.
+    #[must_use]
+    pub fn reads_prover_exports(&self) -> bool {
+        self.rule_packs.iter().any(|pack| {
+            pack.rules
+                .iter()
+                .any(crate::rule_pack::RulePackRule::checks_exported_provers)
+        })
+    }
+
     /// Whether the run reads the feature flag facts of the modules. Only a
     /// surface that reports feature flags sets
     /// [`Self::feature_flags_requested`]; no rule reads them.

@@ -1476,10 +1476,10 @@ fn rule_enabled(config: &ResolvedConfig) -> bool {
 /// Release the extraction payload that resolution copied, before analysis.
 ///
 /// The rule reads `import_binding_references` to find each import of a
-/// function that is not a plain call, so the references stay while the rule
-/// is on.
+/// function that is not a plain call, and a proof producer rule reads them to
+/// find provers, so the references stay while either is on.
 pub fn release_resolution_payloads(modules: &mut [ModuleInfo], config: &ResolvedConfig) {
-    let keep_references = rule_enabled(config);
+    let keep_references = rule_enabled(config) || config.reads_prover_exports();
     for module in modules {
         let references =
             keep_references.then(|| std::sync::Arc::clone(&module.import_binding_references));

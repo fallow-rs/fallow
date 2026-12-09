@@ -129,14 +129,14 @@ fn master_off_disables_the_evaluator_entirely() {
 }
 
 /// Public analysis seam for proof policies, including files without an entry path.
-fn analyze_gdp_project(
+pub fn analyze_gdp_project(
     files: &[(&str, &str)],
     rules: serde_json::Value,
 ) -> fallow_types::results::AnalysisResults {
     analyze_gdp_project_with_config(files, rules, |_| {})
 }
 
-fn analyze_gdp_project_with_config(
+pub fn analyze_gdp_project_with_config(
     files: &[(&str, &str)],
     rules: serde_json::Value,
     configure: impl FnOnce(&mut FallowConfig),
@@ -568,7 +568,7 @@ fn gdp_producer_does_not_mistake_a_tsconfig_alias_for_the_core_package() {
             ("src/fake.ts", "export const defineProof = (kind) => kind;"),
             (
                 "tsconfig.json",
-                r#"{"compilerOptions":{"baseUrl":".","paths":{"@gdp-ts/core":["src/fake.ts"]}}}"#,
+                r#"{"compilerOptions":{"strict":true,"baseUrl":".","paths":{"@gdp-ts/core":["src/fake.ts"]}}}"#,
             ),
         ],
         rules,
@@ -741,7 +741,7 @@ fn gdp_producer_accepts_identical_imports_across_embedded_script_blocks() {
     );
 }
 
-fn matched_by_file(results: &fallow_types::results::AnalysisResults) -> Vec<(String, String)> {
+pub fn matched_by_file(results: &fallow_types::results::AnalysisResults) -> Vec<(String, String)> {
     let mut matched: Vec<(String, String)> = results
         .policy_violations
         .iter()

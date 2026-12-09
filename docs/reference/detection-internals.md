@@ -69,6 +69,27 @@ error by suppressing a downstream detector.
   allowed call never reads a suppression, so a comment above it stays stale.
   Arbitrary wrappers stay outside the check, and ambiguous origins pass
   unless the rule sets `strictProvenance`.
+  A rule with `noExportedProvers` first collects its provers: each
+  top-level `const` whose whole initializer is a factory call of the rule
+  (an `InitializerCall` import binding reference). The rule then reports
+  each value export of a prover, and each value re-export outside
+  `allowedFiles` whose origin is a prover
+  (`crates/core/src/analyze/policy/prover_leaks.rs`). A star re-export does
+  not name what it forwards, so the scan probes it with every exported
+  name of a prover, including the names that renaming re-exports give.
+  The rule needs the import binding references after resolution, so
+  `release_resolution_payloads` keeps them while such a rule is on.
+  `export default factory()` and provers of a factory that the same file
+  declares stay outside the check.
+  Each proof producer rule also checks the `tsconfig.json` options that
+  keep phantom proof types apart: `strictNullChecks` and
+  `strictFunctionTypes`, each defaulting to `strict`
+  (`crates/core/src/analyze/policy/tsconfig_soundness.rs`). The check reads
+  the nearest `tsconfig.json` of each TypeScript file in the rule scope, up
+  to the project root, and stops at a Deno config. A solution-style config
+  (`files: []`) stands for the configs inside the root that it references.
+  A config whose `extends` chain does not resolve is skipped, because the
+  missing parent can set `strict`.
   Import rules follow re-export chains. A named or default import or
   re-export through a barrel is judged against the zone of the module that
   declares the symbol, and `to_path` is that origin module. The optional
