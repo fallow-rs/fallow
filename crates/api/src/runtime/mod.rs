@@ -41,6 +41,7 @@ mod mutation_scope;
 mod mutation_test_run;
 mod mutation_test_run_facts;
 mod mutation_test_run_read;
+mod mutation_test_sides;
 mod mutation_witness;
 mod mutation_workers;
 mod similar_code;
