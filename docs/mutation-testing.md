@@ -2422,7 +2422,10 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
   `node:child_process` without `shell`, and set the folder with `cwd`.
 - A nested `bun test` child emits no `exit` event, so the subprocess preload
   writes the hits of that child in an `afterAll` hook. Outside `bun test`,
-  `afterAll` throws, and the preload uses the `exit` event.
+  `afterAll` throws, and the preload uses the `exit` event. Bun runs the
+  `afterAll` hooks of the preloads in the order of the preloads, and the
+  start file is the first preload. So a hit in an `afterAll` hook of a
+  project preload of that child comes after the write, and is lost.
 - In a dry run, a Bun child gets the token of its test in the
   `FALLOW_MUTATION_CHILD_TOKEN` variable. `Bun.spawn` and `Bun.spawnSync`
   without an `env` option give a child the environment of the process start,

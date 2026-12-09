@@ -53,8 +53,14 @@ const tomlArray = (items) => {
   return values.includes(null) ? null : `[${values.join(", ")}]`;
 };
 
+/**
+ * The TOML text of the entries of a table. TOML has no null, so an entry with
+ * a null value (from a JSON config) is left out.
+ */
 export const tomlTable = (entries, separator) => {
-  const pairs = entries.map(([key, value]) => [tomlString(key), tomlValue(value)]);
+  const pairs = entries
+    .filter(([, value]) => value !== null)
+    .map(([key, value]) => [tomlString(key), tomlValue(value)]);
   if (pairs.some(([, value]) => value === null)) return null;
   return pairs.map(([key, value]) => `${key} = ${value}`).join(separator);
 };
@@ -112,12 +118,12 @@ const optionsConfig = (options) =>
 
 /**
  * The parsed config file at `path`, `{}` for no file, or null when it does
- * not parse. Bun reads a `.json` config file as JSON with comments and
- * trailing commas, and any other file as TOML.
+ * not parse. Bun reads a `.json` or `.jsonc` config file as JSON with
+ * comments and trailing commas, and any other file as TOML.
  */
 const readConfig = (path) => {
   if (!existsSync(path)) return {};
-  const parse = /\.json$/iu.test(path) ? Bun.JSONC.parse : Bun.TOML.parse;
+  const parse = /\.jsonc?$/iu.test(path) ? Bun.JSONC.parse : Bun.TOML.parse;
   try {
     const config = parse(readFileSync(path, "utf8"));
     return isPlainObject(config) ? config : null;
@@ -235,6 +241,61 @@ const isBun = (command) =>
   (command === process.execPath || /^bun(?:\.exe)?$/iu.test(basename(command)));
 
 /**
+ * The options of `bun` that take their value as the next argument (measured
+ * on Bun 1.4.3). The scan skips that value, so a value such as the path of
+ * `--preload ./setup.ts` is not the entry file.
+ */
+const VALUE_OPTIONS = new Set([
+  "--conditions",
+  "--console-depth",
+  "--cpu-prof-dir",
+  "--cpu-prof-interval",
+  "--cpu-prof-name",
+  "--cron-period",
+  "--cron-title",
+  "--define",
+  "--disable-warning",
+  "--dns-result-order",
+  "--drop",
+  "--elide-lines",
+  "--env-file",
+  "--eval",
+  "--extension-order",
+  "--feature",
+  "--fetch-preconnect",
+  "--filter",
+  "--heap-prof-dir",
+  "--heap-prof-interval",
+  "--heap-prof-name",
+  "--import",
+  "--install",
+  "--jsx-factory",
+  "--jsx-fragment",
+  "--jsx-import-source",
+  "--jsx-runtime",
+  "--loader",
+  "--main-fields",
+  "--max-http-header-size",
+  "--port",
+  "--preload",
+  "--print",
+  "--redirect-warnings",
+  "--require",
+  "--shell",
+  "--title",
+  "--tsconfig-override",
+  "--unhandled-rejections",
+  "--user-agent",
+  "--watch-kill-signal",
+  "-F",
+  "-d",
+  "-e",
+  "-l",
+  "-p",
+  "-r",
+]);
+
+/**
  * The `--cwd` and `--config=` options of a Bun command line. `cwd` and
  * `config` are undefined when the command line has no such option, and
  * `configIndex` is the index of the last `--config=` option.
@@ -255,6 +316,8 @@ const argvOptions = (argv) => {
       index += 1;
     } else if (arg.startsWith("--cwd=")) {
       found.cwd = arg.slice("--cwd=".length);
+    } else if (VALUE_OPTIONS.has(arg)) {
+      index += 1;
     } else if (arg.startsWith("--config=")) {
       found.config = arg.slice("--config=".length);
       found.configIndex = index;

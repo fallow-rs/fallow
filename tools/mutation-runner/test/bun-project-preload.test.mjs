@@ -304,6 +304,46 @@ const CHILD_CASES = [
     killed: true,
   },
   {
+    name: "a Bun child process with a --preload value before a --config option",
+    bunfig: DEFINE,
+    files: {
+      "pkg/custom.toml": `preload = ["./setup.ts"]\n${DEFINE}`,
+      "pkg/noop.ts": "",
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "custom";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile(
+      "pkg",
+      ["--preload", "./noop.ts", "--config=./custom.toml", "child.ts"],
+      "custom,false,true",
+    ),
+    killed: true,
+  },
+  {
+    name: "a Bun child process with a --config option of a JSON file with a null value",
+    bunfig: DEFINE,
+    files: {
+      "pkg/custom.json":
+        '{"preload": ["./setup.ts"], "ignored": null, "define": {"globalThis.FLAG": "\'set\'"}}',
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "custom";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile("pkg", ["--config=./custom.json", "child.ts"], "custom,false,true"),
+    killed: true,
+  },
+  {
+    name: "a Bun child process with a --config option of a .jsonc file",
+    bunfig: DEFINE,
+    files: {
+      "pkg/custom.jsonc":
+        '{\n  // a comment\n  "preload": ["./setup.ts"],\n  "define": {"globalThis.FLAG": "\'set\'"},\n}\n',
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "custom";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile("pkg", ["--config=./custom.jsonc", "child.ts"], "custom,false,true"),
+    killed: true,
+  },
+  {
     name: "a nested bun test process with a [test] preload",
     bunfig: DEFINE,
     files: {
