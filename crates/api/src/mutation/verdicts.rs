@@ -205,6 +205,7 @@ pub fn apply_mutation_verdicts(
                 if status != MutantStatus::Equivalent {
                     report.mutants[index].status = MutantStatus::Equivalent;
                     report.mutants[index].equivalence_hint = None;
+                    report.mutants[index].cause = None;
                     if !fallow_output::is_reverted_change(&report.mutants[index]) {
                         move_in_function(report, index, status);
                     }
@@ -234,6 +235,10 @@ pub fn apply_mutation_verdicts(
             section.note,
         ));
     }
+    fallow_output::MutationSurvivorCausesOutput::recount(
+        &mut report.survivor_causes,
+        &report.mutants,
+    );
     report.withhold_target_first_scores();
     if let Some(typecheck) = report.typecheck.as_mut() {
         typecheck.hinted = report
@@ -307,6 +312,8 @@ mod tests {
             equivalence_hint: None,
             witness: None,
             timeout_cause: None,
+            failure_kind: None,
+            cause: None,
         }
     }
 
@@ -369,6 +376,7 @@ mod tests {
             gate_outcomes: None,
             recording: None,
             reverted_changes: None,
+            survivor_causes: None,
             journal_run_id: None,
         }
     }

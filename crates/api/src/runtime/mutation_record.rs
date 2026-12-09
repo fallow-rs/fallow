@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::mutation::{plan_with_wraps, run_files};
+use super::mutation::{PlanVariant, plan_with_wraps, run_files};
 use super::mutation_witness::WitnessSearch;
 use crate::mutation::MutationRunOptions;
 use crate::mutation::RecordArgsMode;
@@ -35,7 +35,7 @@ pub(super) fn record_pass(
         })
     };
     // The same scope with the wraps gives the same mutants and files.
-    let Ok(wrapped) = plan_with_wraps(options, |_, _| Ok(()), true) else {
+    let Ok(wrapped) = plan_with_wraps(options, |_, _| Ok(()), PlanVariant::Record) else {
         return failed("the plan of the record pass failed");
     };
     let files = run_files(&wrapped.plan);

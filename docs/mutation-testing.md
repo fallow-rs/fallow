@@ -4113,6 +4113,70 @@ that succeeded. The end check of the worktree comes after the search,
 because the replays run project code. Two runs in one cache directory at
 the same time can replace the witnesses of each other.
 
+## Survivor causes
+
+`fallow mutation --survivor-causes` runs an observe pass after the mutant
+runs. The pass says why a test did not detect a `survived` mutant. It never
+changes a status, the score or the exit code.
+
+- The observe pass is one more dry run of each test file in a new
+  companion, from its own run directory. Only the files of this pass hold
+  the observers. The test results of the pass count for nothing, and no
+  result cache key changes.
+- An observer goes on each expression site with the purity of the
+  logging-only rule: no call, no construction, no assignment, no update,
+  no `delete`, no `await`, no `yield` and no function. At each evaluation,
+  the observer evaluates each mutant of the site at the same program state,
+  compares the value with the original value, and gives the original value
+  back to the code. A getter, a proxy or a `valueOf` method can still run
+  code, with the same accepted risk as the logging-only rule. A statement
+  site gets no observer.
+- The compare uses `Object.is`: `NaN` equals `NaN`, and `0` and `-0` differ.
+  A `negate-condition` mutant sits on a condition or on an operand of `&&`
+  or `||`, where only the truthiness decides the branch, so its observer
+  compares truthiness.
+- Only the passing tests of the observe pass give facts. An observation
+  outside each test, also in the last `afterAll` hook of a file, counts as
+  the module load. A runner that gives concurrent tests the union of their
+  hits can name a concurrent test of the same file in `infected_by`.
+- The observers send their facts as hit ids that start with `o`, so each
+  runner supports the pass with no new request.
+- Each `survived` mutant of an observed site gets `cause`:
+  - `not-observed`: in a test, the mutant gave another value or threw, and
+    the test passed. `wanted` is `assertion`. `infected_by` lists up to 3 of
+    these tests, sorted.
+  - `branch-never-taken`: the mutant replaces a boolean expression (a
+    condition or a comparison) with `true` or `false`, and the expression
+    had that value at each evaluation. `wanted` is `true-condition` or
+    `false-condition`: the value that no test gave.
+  - `not-infected`: the mutant gave the original value at each evaluation.
+    `wanted` is `different-value`. `operands` lists up to 3 observed operand
+    pairs of a binary or logical expression: the smallest in text order, so
+    the order of the evaluations does not change them. A pair holds only
+    numbers, booleans, `null`, `undefined` and big integers with a text of
+    at most 32 characters, so a string never goes into the report.
+- A survivor with no observation has no `cause`. `survivor_causes` counts
+  the `classified` and the `unclassified` survivors, and its `error` says
+  why the pass gave no observation, for example the end of the time budget.
+- The observe pass compares values at the program state of the original
+  code. A mutant that changes the state of a later evaluation can behave
+  differently in a mutant run, so a cause is a hint, not a proof.
+
+Each `killed` mutant also has `failure_kind`: `assertion`, `error` or
+`timeout`, from the run that decided its status. A kill by `error` (a
+thrown error that is not an assertion, also at module load) can come from a
+crash of the changed code and not from a check of its result.
+`summary.killed_by_error` counts these mutants. They still count as killed
+in the score. The result cache and the journal keep no `failure_kind`, so a
+`cached` or `resumed` kill has none, and `killed_by_error` does not count
+it. A kill that a `--recheck` carries from the earlier report keeps its
+`failure_kind`, so `killed_by_error` counts it when that kind is `error`.
+
+A verdict that makes a survivor `equivalent` removes its `cause`, and a
+`--recheck` merge counts the causes of the merged report again.
+`fallow mutation tasks` copies the `cause` of a survived task into the
+task.
+
 ## Export
 
 `export` writes a saved `mutation` report in the open

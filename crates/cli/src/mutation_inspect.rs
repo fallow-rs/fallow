@@ -127,6 +127,10 @@ pub struct SavedMutant {
     /// does not know reads as absent.
     #[serde(default, deserialize_with = "lenient")]
     pub test_reach: Option<fallow_output::MutantTestReach>,
+    /// The survivor cause of a `--survivor-causes` run. A cause with a
+    /// value that this build does not know reads as absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub cause: Option<fallow_output::MutantCause>,
     #[serde(default)]
     pub prune_reason: Option<String>,
     #[serde(default)]
@@ -281,12 +285,14 @@ pub fn reproduce(
             operators: operators.clone(),
             ranges: None,
             record_exports: false,
+            observe: false,
             ..MutationOptions::default()
         },
         MutationOptions {
             operators,
             ranges: Some(vec![span]),
             record_exports: false,
+            observe: false,
             ..MutationOptions::default()
         },
     ];

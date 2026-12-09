@@ -454,6 +454,8 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
         equivalence_hint: None,
         witness: None,
         timeout_cause: None,
+        failure_kind: None,
+        cause: None,
     }
 }
 
@@ -501,6 +503,7 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
         gate_outcomes: None,
         recording: None,
         reverted_changes: None,
+        survivor_causes: None,
         journal_run_id: None,
     }
 }

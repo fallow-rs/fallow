@@ -23,6 +23,7 @@ mod emit;
 mod exports;
 mod id;
 mod logging_only;
+mod observe;
 mod operator;
 mod outline;
 mod outline_held;
@@ -94,6 +95,11 @@ pub struct MutationOptions {
     /// runtime can record its arguments. The wraps do not change the mutant
     /// ids. A script block of a component gets no wrap.
     pub record_exports: bool,
+    /// Give each pure expression site an observer: the original branch also
+    /// evaluates each mutant of the site and reports to the runtime whether
+    /// the two values differ. See `observe.rs`. The observers do not change
+    /// the mutant ids.
+    pub observe: bool,
     /// The ids of mutants that the output leaves out. The text of an excluded
     /// mutant stays as in the original, and the ids of the other mutants do
     /// not change.
@@ -111,6 +117,7 @@ impl Default for MutationOptions {
             operators: Operator::DEFAULT.to_vec(),
             ranges: None,
             record_exports: false,
+            observe: false,
             excluded: std::collections::BTreeSet::new(),
             base_source: None,
         }
@@ -325,10 +332,12 @@ const fn is_identifier_byte(byte: u8) -> bool {
 /// The name prefix that the instrumentation reserves.
 ///
 /// The prelude declares [`ACTIVE_FUNCTION`] and [`HIT_FUNCTION`] at the top
-/// level of each instrumented file. A source that declares a binding with one
-/// of these two names, at any scope, gives [`MutationError::ReservedName`],
-/// because that binding would replace or shadow the prelude function. Other
-/// names with this prefix do not give an error now. Do not use names with
+/// level of each instrumented file, and a record plan or an observe plan
+/// adds the record wrap or [`OBSERVE_FUNCTION`]. A source that declares a
+/// binding with the name of one of these functions, at any scope, gives
+/// [`MutationError::ReservedName`] in each plan, because that binding would
+/// replace or shadow the prelude function. Other names with this prefix do
+/// not give an error now. Do not use names with
 /// this prefix in project code, because a later prelude can use them.
 pub const RESERVED_PREFIX: &str = "__fallow_m_";
 
@@ -347,6 +356,14 @@ pub const ACTIVE_FUNCTION: &str = "__fallow_m_a";
 /// before the original branch runs. The function calls
 /// `globalThis.__fallowMutation.c(id)` when the runtime object is set.
 pub const HIT_FUNCTION: &str = "__fallow_m_c";
+
+/// The prelude function of the observers of an observe plan.
+///
+/// The original branch of a pure expression site calls
+/// `__fallow_m_o(value, operands, id, mutant, ...)` and gets `value` back.
+/// The function passes the call to `globalThis.__fallowMutation.o` when the
+/// runtime has it. See `observe.rs`.
+pub const OBSERVE_FUNCTION: &str = "__fallow_m_o";
 
 /// Finds the mutants in `source` and returns the instrumented text.
 ///
@@ -444,6 +461,7 @@ fn instrument_text(
         .unwrap_or_default();
     // A component block has no module exports to wrap.
     let record = options.record_exports && input.role.is_none();
+    let observers = observe::observers(&parsed.program, options.observe);
     let probed = input
         .probe
         .map(|key| (reach::probes(&parsed.program, source, key), key));
@@ -464,23 +482,9 @@ fn instrument_text(
             if options.excluded.contains(&id) {
                 continue;
             }
-            let (line, column) = line_column(&line_starts, candidate.region.0);
-            emit_mutants.push(emit::EmitMutant {
-                id: id.0.clone(),
-                region: candidate.region,
-                replacement: candidate.replacement.clone(),
-            });
-            mutants.push(Mutant {
-                id,
-                operator: candidate.operator,
-                span: candidate.region,
-                line,
-                column,
-                original: slice(source, candidate.region).to_owned(),
-                replacement: candidate.replacement,
-                enclosing_function: site.function.clone(),
-                change: candidate.change,
-            });
+            let (emit_mutant, mutant) = site_mutant(source, &line_starts, &site, candidate, id);
+            emit_mutants.push(emit_mutant);
+            mutants.push(mutant);
         }
         if emit_mutants.is_empty() {
             continue;
@@ -489,6 +493,10 @@ fn instrument_text(
             span: site.span,
             statement: site.statement,
             mutants: emit_mutants,
+            observer: observers
+                .get(&site.span)
+                .filter(|_| !site.statement)
+                .copied(),
         });
     }
     mutants.sort_by_key(|mutant| mutant.span);
@@ -496,7 +504,10 @@ fn instrument_text(
         &parsed.program,
         input,
         probed.as_ref(),
-        record,
+        Wraps {
+            record,
+            observe: options.observe,
+        },
         emit_sites.is_empty(),
     );
     let top_level = if record {
@@ -534,6 +545,35 @@ fn instrument_text(
         reverts_skipped: reverts.skipped,
     };
     Ok((instrumented, outline))
+}
+
+/// The emitted form and the reported form of one kept candidate of `site`.
+fn site_mutant(
+    source: &str,
+    line_starts: &[u32],
+    site: &collect::Site,
+    candidate: collect::Candidate,
+    id: MutantId,
+) -> (emit::EmitMutant, Mutant) {
+    let (line, column) = line_column(line_starts, candidate.region.0);
+    let emit_mutant = emit::EmitMutant {
+        id: id.0.clone(),
+        region: candidate.region,
+        replacement: candidate.replacement.clone(),
+        truthy: candidate.operator == Operator::NegateCondition,
+    };
+    let mutant = Mutant {
+        id,
+        operator: candidate.operator,
+        span: candidate.region,
+        line,
+        column,
+        original: slice(source, candidate.region).to_owned(),
+        replacement: candidate.replacement,
+        enclosing_function: site.function.clone(),
+        change: candidate.change,
+    };
+    (emit_mutant, mutant)
 }
 
 /// The argument recording wraps of the exported functions that hold a mutant.
@@ -693,6 +733,7 @@ fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) ->
                 && (name == ACTIVE_FUNCTION
                     || name == HIT_FUNCTION
                     || name == RECORD_FUNCTION
+                    || name == OBSERVE_FUNCTION
                     || self.probe_names.iter().any(|probe| probe == name))
             {
                 self.found = Some(name.to_owned());
@@ -729,6 +770,10 @@ const RECORD_FUNCTION: &str = "__fallow_m_w";
 
 const RECORD_PRELUDE: &str = " function __fallow_m_w(k, f) { const m = globalThis.__fallowMutation; return m && m.w ? m.w(k, f) : f; }";
 
+/// The prelude part of the observers (see `observe.rs`). It follows
+/// [`PRELUDE`] only in an observe plan.
+const OBSERVE_PRELUDE: &str = " function __fallow_m_o(v, p, ...r) { const m = globalThis.__fallowMutation; return m && m.o ? m.o(v, p, r) : v; }";
+
 const TS_NOCHECK: &str = "// @ts-nocheck";
 
 /// The `// @ts-nocheck` comment goes after the hashbang and the leading
@@ -750,8 +795,11 @@ fn header_insertions(
     let prelude_text = match header {
         Header::Comment => String::new(),
         Header::ProbesOnly => probe_prelude.to_owned(),
-        Header::Prelude { record: true } => format!("{PRELUDE}{RECORD_PRELUDE}{probe_prelude}"),
-        Header::Prelude { record: false } => format!("{PRELUDE}{probe_prelude}"),
+        Header::Prelude(wraps) => {
+            let record = if wraps.record { RECORD_PRELUDE } else { "" };
+            let observe = if wraps.observe { OBSERVE_PRELUDE } else { "" };
+            format!("{PRELUDE}{record}{observe}{probe_prelude}")
+        }
     };
     let offset = leading_end(program, source);
     let line_break_follows = source
@@ -796,7 +844,7 @@ fn header_insertions(
 }
 
 /// The header insertions of `input`: the comment, the prelude with the
-/// record wrap when `record` is true, and the probe prelude of `probed`.
+/// optional parts of `wraps`, and the probe prelude of `probed`.
 ///
 /// A probed text with no mutant site (`no_sites`) and no wrap calls no
 /// mutant prelude function. Each worker compiles each probed copy that it
@@ -805,13 +853,13 @@ fn text_header(
     program: &oxc_ast::ast::Program<'_>,
     input: &TextInput<'_>,
     probed: Option<&((Vec<reach::Probe>, Outline), &str)>,
-    record: bool,
+    wraps: Wraps,
     no_sites: bool,
 ) -> Vec<emit::Insertion> {
-    let header = match (input.prelude, probed.is_some() && no_sites && !record) {
+    let header = match (input.prelude, probed.is_some() && no_sites && !wraps.record) {
         (false, _) => Header::Comment,
         (true, true) => Header::ProbesOnly,
-        (true, false) => Header::Prelude { record },
+        (true, false) => Header::Prelude(wraps),
     };
     // The probe prelude follows the other prelude functions on the prelude
     // line, so the first source line keeps its columns.
@@ -828,9 +876,18 @@ enum Header {
     Comment,
     /// The comment and the probe prelude, with no mutant prelude functions.
     ProbesOnly,
-    /// The comment and the prelude functions, with the record wrap when
-    /// `record` is true.
-    Prelude { record: bool },
+    /// The comment and the prelude functions, with the optional parts of
+    /// `Wraps`.
+    Prelude(Wraps),
+}
+
+/// The optional prelude functions of a text.
+#[derive(Debug, Clone, Copy)]
+struct Wraps {
+    /// The record wrap of the exported functions.
+    record: bool,
+    /// The observer function of an observe plan.
+    observe: bool,
 }
 
 /// The end of the hashbang and of the comments before the first token.

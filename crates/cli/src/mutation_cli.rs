@@ -218,6 +218,12 @@ pub struct MutationArgs {
     /// (by key name or by entropy) is not kept.
     #[arg(long, value_name = "MODE", value_enum, help_heading = "Detection")]
     pub record_args: Option<RecordArgsFlag>,
+    /// Run the tests once more after the mutant runs, and give each survived
+    /// mutant of a pure expression an advisory `cause`: no test took the
+    /// other branch, the change never changed the value, or no assertion saw
+    /// the changed value. The cause never changes the status or the score.
+    #[arg(long, help_heading = "Detection")]
+    pub survivor_causes: bool,
     /// Select the dry-run test files by recorded function reach (off by
     /// default). `on` records in the cache which functions each test file
     /// enters, and leaves a test file out of a later dry run when its record
@@ -589,6 +595,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
             Some(RecordArgsFlag::Shapes) => fallow_api::mutation::RecordArgsMode::Shapes,
             Some(RecordArgsFlag::Values) => fallow_api::mutation::RecordArgsMode::Values,
         },
+        survivor_causes: input.args.survivor_causes,
         reach_selection,
         reach_selection_source,
         retry_scope: retry_scope(input),

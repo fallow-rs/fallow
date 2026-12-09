@@ -444,6 +444,9 @@ pub struct MutationRunOptions {
     /// Record the arguments of the changed exported functions in a record
     /// pass after the mutant runs. Off by default.
     pub record_args: RecordArgsMode,
+    /// Run an observe pass after the mutant runs and give each `survived`
+    /// mutant of a pure expression site an advisory `cause`. Off by default.
+    pub survivor_causes: bool,
     /// The selection of the dry-run test files by recorded function reach.
     /// Off by default.
     pub reach_selection: ReachSelectionMode,

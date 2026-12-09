@@ -1206,6 +1206,7 @@ export const createAdapter = async (init) => {
     for (const id of fileStaticProbes(testModule, entries)) summary.staticHits.add(id);
     const meta = testModule.meta();
     for (const id of metaList(meta, "fallowChildStatics")) summary.staticHits.add(id);
+    for (const id of metaList(meta, "fallowTailStatics")) summary.staticHits.add(id);
     for (const source of metaList(meta, "fallowChildLoaded")) loaded.add(source);
     if (meta.fallowChildLost === true) summary.incomplete.add(file);
     Object.assign(summary.hits, Object.fromEntries(attributeHits(entries)));

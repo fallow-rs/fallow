@@ -128,6 +128,10 @@ pub struct MutationPlanRequest {
     /// Wrap each exported function that holds a planned mutant, so that a
     /// recording dry run can record its arguments.
     pub record_exports: bool,
+    /// Give each pure expression site an observer that compares the value
+    /// of the original code with the value of each mutant of the site. Only
+    /// the survivor cause pass loads a plan with observers.
+    pub observe: bool,
     /// Add entry probes to the instrumented files and give a probed copy of
     /// each other script file that a test file reaches (see
     /// [`MutationPlan::probes`]).
@@ -154,6 +158,7 @@ impl MutationPlanRequest {
             skip_component_files: false,
             mutant_ids: None,
             record_exports: false,
+            observe: false,
             probes: false,
             base_sources: std::sync::Arc::new(BTreeMap::new()),
         }

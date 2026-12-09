@@ -195,6 +195,7 @@ fn task(
         covering_test_files,
         test_reach: mutant.test_reach.clone(),
         witness: None,
+        cause: mutant.cause.clone(),
     }
 }
 

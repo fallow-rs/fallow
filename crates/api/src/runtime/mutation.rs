@@ -23,11 +23,13 @@ use fallow_output::{
 use fallow_types::envelope::ElapsedMs;
 use rustc_hash::FxHashSet;
 
+use super::mutation_after_run::{AfterRun, after_run_passes};
 use super::mutation_cache::{dry_run_cache, key_files, open_result_cache, store_results};
-use super::mutation_record::{record_and_search, settle_recording};
+use super::mutation_observe::{ObservePass, observe_pass};
+use super::mutation_record::record_and_search;
 use super::mutation_runner_options::{runner_config, runner_projects};
 use super::mutation_test_run_facts::TestRunFacts;
-use super::mutation_witness::{WitnessSearch, search_witnesses};
+use super::mutation_witness::WitnessSearch;
 use crate::ProgrammaticError;
 use crate::analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
 use crate::mutation::companion::{COMPANION_FILES, install};
@@ -55,7 +57,6 @@ use crate::mutation::scheduler::{
 };
 use crate::mutation::setup_timeout::longer_setup_timeout;
 use crate::mutation::transport::ProcessSpawner;
-use crate::mutation::typecheck::typecheck_survivors;
 use crate::mutation::worktree::{Exclusions, WorktreeSnapshot, canonical_path, snapshot};
 use crate::mutation::{
     MutationProgress, MutationProgressSink, MutationRunOptions, MutationRunScope,
@@ -320,17 +321,30 @@ pub(super) fn plan_for(
     options: &MutationRunOptions,
     before_plan: impl FnOnce(&Path, &Path) -> ProgrammaticResult<()>,
 ) -> ProgrammaticResult<Planned> {
-    plan_with_wraps(options, before_plan, false)
+    plan_with_wraps(options, before_plan, PlanVariant::Run)
 }
 
-/// [`plan_for`] with the argument recording wraps when `record_exports` is
-/// set. Only the record pass loads a plan with wraps: a wrap changes the
-/// inferred name of a function value, so the dry run and the mutant runs
-/// load the plan without them.
+/// The instrumentation of a plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PlanVariant {
+    /// The plan of the dry run and the mutant runs, with the reach probes
+    /// when reach selection is on.
+    Run,
+    /// The plan of the record pass, with the argument recording wraps.
+    Record,
+    /// The plan of the observe pass of `--survivor-causes`, with the
+    /// observers of the pure expression sites.
+    Observe,
+}
+
+/// [`plan_for`] with the extra instrumentation of `variant`. Only the pass
+/// of a variant loads its plan: a wrap changes the inferred name of a
+/// function value, so the dry run and the mutant runs load the plan without
+/// wraps and observers.
 pub(super) fn plan_with_wraps(
     options: &MutationRunOptions,
     before_plan: impl FnOnce(&Path, &Path) -> ProgrammaticResult<()>,
-    record_exports: bool,
+    variant: PlanVariant,
 ) -> ProgrammaticResult<Planned> {
     validate(options)?;
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
@@ -366,8 +380,9 @@ pub(super) fn plan_with_wraps(
         skip_component_files: false,
         mutant_ids: (!options.mutant_ids.is_empty())
             .then(|| options.mutant_ids.iter().cloned().collect()),
-        record_exports,
-        probes: !record_exports
+        record_exports: variant == PlanVariant::Record,
+        observe: variant == PlanVariant::Observe,
+        probes: variant == PlanVariant::Run
             && super::mutation_reach::enabled(options, configured)
             && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root()),
         base_sources: Arc::new(BTreeMap::new()),
@@ -804,7 +819,7 @@ pub(super) fn schedule_plan(plan: &MutationPlan) -> SchedulePlan {
 }
 
 /// The facts of a started run that the report reads.
-struct Execution {
+pub(super) struct Execution {
     outcome: Option<ScheduleOutcome>,
     runner: Option<MutationRunnerOutput>,
     cache: Option<MutationCacheOutput>,
@@ -813,10 +828,12 @@ struct Execution {
     journal_run_id: Option<String>,
     setup_ms: u64,
     /// The record pass of `--record-args`. `None` without recording.
-    record: Option<RecordPass>,
+    pub(super) record: Option<RecordPass>,
     /// The companion facts of the witness search of `--record-args
     /// values`. `None` otherwise.
-    witness: Option<WitnessSearch>,
+    pub(super) witness: Option<WitnessSearch>,
+    /// The observe pass of `--survivor-causes`. `None` without the flag.
+    pub(super) observe: Option<ObservePass>,
 }
 
 impl Execution {
@@ -831,29 +848,9 @@ impl Execution {
             setup_ms: 0,
             record: None,
             witness: None,
+            observe: None,
         }
     }
-}
-
-/// Stores the recorded inputs, then searches the witnesses of the open
-/// tasks, because the search reads the stored inputs.
-fn recording_and_witnesses(
-    options: &MutationRunOptions,
-    planned: &Planned,
-    execution: &Execution,
-    results: &mut [fallow_output::MutantResult],
-) -> Option<fallow_output::MutationRecordingOutput> {
-    let recording = settle_recording(options, &planned.cache_dir, execution.record.as_ref());
-    if let Some(search) = &execution.witness {
-        search_witnesses(
-            search,
-            &planned.plan,
-            planned.resolved.root(),
-            &planned.cache_dir,
-            results,
-        );
-    }
-    recording
 }
 
 /// The instrumented files of `plan` as the run directory takes them.
@@ -1247,10 +1244,12 @@ fn execute(
     let cache = store_results(caches, options, &mut outcome, test_run.as_deref());
     let journal_run_id = Some(run_journal.journal.run_id().to_owned());
     let resume = settle_journal(options, run_journal, &mut outcome);
+    let observe = observe_pass(options, &outcome, &spawner, &config, &mutation_cache);
     let (record, witness) = record_and_search(options, &outcome, spawner, &config, &mutation_cache);
     Ok(Execution {
         record,
         witness,
+        observe,
         outcome: Some(outcome),
         runner,
         cache,
@@ -1409,15 +1408,11 @@ pub fn run_mutation_with_progress(
     let plan = &planned.plan;
     let outcome = execution.outcome.as_ref();
     let mut results = mutant_results(plan, outcome);
-    let typecheck = typecheck_survivors(
-        options.typecheck,
-        planned.resolved.root(),
-        plan,
-        &mut results,
-    );
-    let recording = recording_and_witnesses(options, &planned, &execution, &mut results);
-    // The end snapshot comes after the witness replays, because they run
-    // project code too.
+    let AfterRun {
+        typecheck,
+        recording,
+        survivor_causes,
+    } = after_run_passes(options, &planned, &execution, &mut results);
     let WorktreeEnd {
         changed_paths,
         check_error,
@@ -1477,6 +1472,7 @@ pub fn run_mutation_with_progress(
         gate_outcomes: None,
         recording,
         reverted_changes: None,
+        survivor_causes,
         journal_run_id: execution.journal_run_id,
     };
     report.reverted_changes = reverted_changes(

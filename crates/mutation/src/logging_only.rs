@@ -147,7 +147,7 @@ fn is_pure_argument(argument: &Argument<'_>) -> bool {
 /// An expression without a call, a construction, an assignment, an update,
 /// a `delete`, an `await`, a `yield` or a function. Reads, literals and
 /// operators are pure.
-fn is_pure(expression: &Expression<'_>) -> bool {
+pub fn is_pure(expression: &Expression<'_>) -> bool {
     match expression {
         Expression::Identifier(_)
         | Expression::ThisExpression(_)

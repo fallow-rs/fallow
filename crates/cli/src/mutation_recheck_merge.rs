@@ -136,6 +136,10 @@ pub fn merge(
             None,
         ));
     }
+    fallow_output::MutationSurvivorCausesOutput::recount(
+        &mut report.survivor_causes,
+        &report.mutants,
+    );
     Merged {
         carried,
         stale_files,

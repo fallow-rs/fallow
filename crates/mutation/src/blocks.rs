@@ -118,6 +118,7 @@ pub fn instrument_blocks(
                 .as_ref()
                 .map(|ranges| local_ranges(ranges, block.span)),
             record_exports: false,
+            observe: false,
             excluded: options.excluded.clone(),
             base_source: None,
         };

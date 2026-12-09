@@ -94,6 +94,24 @@ The mutants stay out of `summary`, `functions`, the `mutation-min-score` gate, `
 
 The `outcome` is `detected`, `unprotected`, `no_difference_found`, `survived`, `compile_error`, `no_coverage` or `inconclusive`. An `unprotected` change has a recorded input that gives a different result on the base body; read the `witness` of the mutant in the run report. A `no_difference_found` change is often a refactor. A surviving mutant reports an unprotected behavior change, not a defect.
 
+## `mutation --survivor-causes`: Why a survivor survived
+
+```bash
+fallow mutation --changed-since main --survivor-causes --format json --quiet
+```
+
+After the mutant runs, Fallow runs the tests once more with no active mutant. At each pure expression site (no call, assignment, update or `await`), the run compares the original value with the value of each mutant. Each `survived` mutant of such a site gets `cause`:
+
+| `cause.kind` | `cause.wanted` | Next test |
+|---|---|---|
+| `branch-never-taken` | `true-condition` or `false-condition` | A test where the condition has that value |
+| `not-infected` | `different-value` | Inputs where the original and the changed expression differ. `operands` lists up to 3 observed pairs that did not differ (numbers, booleans, `null`, `undefined` only) |
+| `not-observed` | `assertion` | An assertion on the result in a test of `infected_by`: that test already changed the value |
+
+`cause` is advisory. It never changes a status, the score or the exit code. `fallow mutation tasks` copies it into each survived task. A survivor of an impure site has no `cause`; `survivor_causes.unclassified` counts them, and `survivor_causes.error` says why the pass gave no observation.
+
+Each `killed` mutant also has `failure_kind`: `assertion`, `error` or `timeout`. A kill by `error` can come from a crash of the changed code, not from a check of its result. `summary.killed_by_error` counts them; a cached or resumed kill has no `failure_kind`.
+
 ## `mutation test-run`: Dry-run facts from the test step
 
 ```bash

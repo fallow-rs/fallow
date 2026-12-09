@@ -23,6 +23,61 @@ const hasMutantHit = (ids) => {
   return false;
 };
 
+// The most operand pairs that one test, or the module load of one file,
+// reports for one observed mutant: the smallest ones in text order, so the
+// order of the evaluations does not change the report.
+const PAIR_LIMIT = 3;
+
+// The longest text of one operand of a pair. A longer operand gives no pair.
+const MAX_OPERAND_TEXT = 32;
+
+/**
+ * The text of one operand of an observed pair, or null for a value that
+ * the report must not hold. Only numbers, booleans, `null`, `undefined` and
+ * big integers count: a string can hold a secret.
+ */
+const operandText = (value) => {
+  const text = primitiveText(value);
+  return text !== null && text.length <= MAX_OPERAND_TEXT ? text : null;
+};
+
+const primitiveText = (value) => {
+  switch (typeof value) {
+    case "number":
+      return Object.is(value, -0) ? "-0" : String(value);
+    case "boolean":
+    case "undefined":
+      return String(value);
+    case "bigint":
+      return `${value}n`;
+    default:
+      return value === null ? "null" : null;
+  }
+};
+
+/**
+ * True when `mutant` gives `value`, with `Object.is`: NaN equals NaN, and
+ * `0` and `-0` differ, because `1 / x` shows the sign. A throw is another
+ * value. With `truthy`, the site is a condition, and only the truthiness
+ * decides the branch.
+ */
+const sameValue = (mutant, value, truthy) => {
+  try {
+    const changed = mutant();
+    return truthy ? Boolean(changed) === Boolean(value) : Object.is(changed, value);
+  } catch {
+    return false;
+  }
+};
+
+/** True for an observation id that the late path takes: no operand pair. */
+const isLateFact = (id) => id.startsWith("o") && !id.includes(":p:");
+
+// An observer id that starts with this prefix is a condition mutant: the
+// emitter marks a `negate-condition` mutant, whose site only decides a
+// branch or a short circuit.
+const TRUTHY_PREFIX = "?";
+
 // The longest JSON text of one recorded input. A longer input is not kept.
 const MAX_RECORD_TEXT = 16_384;
 
@@ -93,6 +148,9 @@ const createRuntime = () => {
     loopSpent: 0,
     testStarted: 0,
     evaluations: 0,
+    // The count of operand pairs of each observed mutant in the current test,
+    // or in the module load of the current file.
+    pairs: new Map(),
     // An `AsyncLocalStorage` of a replay. A replay call runs in a store with
     // its own active mutant, so a timer or a promise of one call reads the
     // mutant of that call, also when it runs during a later call.
@@ -192,7 +250,64 @@ const createRuntime = () => {
     if (state.running > 0) state.hits.add(id);
     else {
       state.staticHits.add(id);
-      if (state.lateStaticProbe !== null && id.startsWith("r")) state.lateStaticProbe(id);
+      // An observation after the last test of a file goes the same way as a
+      // late probe: the file gets it, not a test. An operand pair does not:
+      // the late path keeps each id it gets, so it cannot drop a pair that a
+      // smaller pair replaces, and the pairs are only examples.
+      if (state.lateStaticProbe !== null && (id.startsWith("r") || isLateFact(id))) {
+        state.lateStaticProbe(id);
+      }
+    }
+  };
+  // The observation ids of the survivor cause pass. Each id starts with
+  // `o`, so no reader takes it for a reach probe:
+  // `o<id>:e` the mutant gave the original value, `o<id>:d` it gave another
+  // value or threw, `o<id>:t` and `o<id>:f` the original value was `true`
+  // or `false` (truthy or falsy for a condition mutant), and
+  // `o<id>:p:<left>|<right>` the operands of an evaluation where the mutant
+  // gave the original value.
+  const pair = (id, operands) => {
+    const values = operands();
+    const left = operandText(values[0]);
+    const right = operandText(values[1]);
+    if (left === null || right === null) return;
+    const key = `o${id}:p:${left}|${right}`;
+    // The order of the report: left operand text, then right operand text,
+    // as the API sorts the decoded pairs. A NUL sorts before each character,
+    // so `1` comes before `10`.
+    const order = `${left}\0${right}`;
+    const kept = state.pairs.get(id) ?? [];
+    if (kept.some((entry) => entry.key === key)) return;
+    if (kept.length >= PAIR_LIMIT) {
+      const largest = kept[kept.length - 1];
+      if (order > largest.order) return;
+      kept.pop();
+      (state.running > 0 ? state.hits : state.staticHits).delete(largest.key);
+    }
+    kept.push({ key, order });
+    kept.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
+    state.pairs.set(id, kept);
+    hit(key);
+  };
+  const observeOne = (marked, mutant, value, operands) => {
+    const truthy = marked.startsWith(TRUTHY_PREFIX);
+    const id = truthy ? marked.slice(TRUTHY_PREFIX.length) : marked;
+    const same = sameValue(mutant, value, truthy);
+    hit(`o${id}:${same ? "e" : "d"}`);
+    if (truthy || typeof value === "boolean") hit(`o${id}:${value ? "t" : "f"}`);
+    if (!same || typeof operands !== "function") return;
+    try {
+      pair(id, operands);
+    } catch {
+      // A pair that cannot be read is lost.
+    }
+  };
+  const observe = (value, operands, rest) => {
+    for (let index = 0; index + 1 < rest.length; index += 2) {
+      const [id, mutant] = [rest[index], rest[index + 1]];
+      if (typeof id === "string" && typeof mutant === "function") {
+        observeOne(id, mutant, value, operands);
+      }
     }
   };
   // `g` is the epoch of the reach probes. The prelude calls `r` with a
@@ -222,6 +337,17 @@ const createRuntime = () => {
       } catch {
         // A hit that cannot be recorded is lost. The test result stays.
       }
+    },
+    // An observer of the survivor cause pass. Only a run with no active
+    // mutant observes. The original value always goes back to the code.
+    o: (value, operands, rest) => {
+      if (state.active !== null || state.context !== null) return value;
+      try {
+        observe(value, operands, rest);
+      } catch {
+        // An observation that cannot be recorded is lost.
+      }
+      return value;
     },
     // A reach probe. Only a run with no active mutant reads the probes, so
     // a mutant run does not record them.
@@ -291,6 +417,7 @@ const createRuntime = () => {
       state.running = 0;
       state.loopSpent = 0;
       state.seen = false;
+      state.pairs = new Map();
       state.files += 1;
       nextEpoch();
     },
@@ -304,6 +431,7 @@ const createRuntime = () => {
       if (state.running === 0) {
         state.testStarted = readClock() ?? 0;
         state.evaluations = 0;
+        state.pairs = new Map();
       }
       state.running += 1;
       nextEpoch();
@@ -312,6 +440,14 @@ const createRuntime = () => {
     // finished test, for example in the last `afterAll` hook of a file. A
     // probe id starts with `r`; a mutant id has only hex digits, and the
     // mutant ids stay for the next test as before.
+    // Takes the observation ids of the survivor cause pass outside each test
+    // since the last finished test, for example in the last `afterAll` hook
+    // of a file. They are static hits of the file, not hits of a test.
+    takeStaticObservations: () => {
+      const observations = [...state.staticHits].filter((id) => id.startsWith("o"));
+      for (const id of observations) state.staticHits.delete(id);
+      return observations;
+    },
     takeStaticProbes: () => {
       const probes = [...state.staticHits].filter((id) => id.startsWith("r"));
       for (const id of probes) state.staticHits.delete(id);
@@ -336,6 +472,7 @@ const createRuntime = () => {
       }
       state.hits = new Set();
       state.staticHits = new Set();
+      if (state.running === 0) state.pairs = new Map();
       nextEpoch();
       return result;
     },

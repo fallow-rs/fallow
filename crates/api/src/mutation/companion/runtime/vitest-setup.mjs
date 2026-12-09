@@ -248,6 +248,7 @@ if (typeof vitest.aroundAll === "function" && activeMutant() === null) {
     await runSuite();
     if (suite?.meta === undefined) return;
     suite.meta.fallowTailProbes = mutation.takeStaticProbes();
+    suite.meta.fallowTailStatics = mutation.takeStaticObservations();
     // The Node children outside each test, and the children that exit after
     // their test, give their hits to the file. A child that left no hits
     // makes the record of the file incomplete.

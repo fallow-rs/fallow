@@ -1435,6 +1435,16 @@
           ]
         },
         {
+          "name": "--survivor-causes",
+          "type": "bool",
+          "required": false,
+          "description": "Run the tests once more after the mutant runs, and give each survived mutant of a pure expression an advisory `cause`: no test took the other branch, the change never changed the value, or no assertion saw the changed value. The cause never changes the status or the score",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--reach-selection",
           "type": "string",
           "required": false,

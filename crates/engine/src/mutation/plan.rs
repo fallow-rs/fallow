@@ -228,6 +228,7 @@ pub(super) fn build_staged(
                 .unwrap_or_else(|| Operator::DEFAULT.to_vec()),
             ranges: None,
             record_exports: request.record_exports,
+            observe: request.observe,
             ..MutationOptions::default()
         },
         test_entries: FxHashMap::default(),

@@ -198,6 +198,10 @@ pub struct MutantOutcome {
     /// What stopped the run that gave a `timeout` status. The cache and the
     /// journal store no timeout, so each timeout comes from a run.
     pub timeout_cause: Option<MutantTimeoutCause>,
+    /// How the deciding run of a `killed` mutant detected it. `None` for
+    /// each other status, for a stored result, and when the runner did not
+    /// state the kind.
+    pub failure_kind: Option<MutantFailureKind>,
 }
 
 impl MutantOutcome {
@@ -215,6 +219,7 @@ impl MutantOutcome {
             cached: false,
             resumed: false,
             timeout_cause: None,
+            failure_kind: None,
         }
     }
 }
@@ -1522,6 +1527,9 @@ fn record(
     outcome.results.insert(
         job.id,
         MutantOutcome {
+            failure_kind: attempt
+                .failure_kind
+                .filter(|_| attempt.status == MutantStatus::Killed),
             status: attempt.status,
             killing_tests: attempt.killing_tests,
             kill_matrix_complete: attempt.kill_matrix_complete,
