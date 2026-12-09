@@ -6,6 +6,7 @@ use fallow_config::{
     PackageJson, ResolvedConfig, TsconfigOutputMap, TsconfigOutputResolution, WorkspaceInfo,
 };
 use fallow_types::discover::FileId;
+use fallow_types::extract::ImportedName;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_graph::resolve::{OUTPUT_DIRS, directory_index_entry, output_entry_to_source_path};
@@ -61,6 +62,86 @@ pub fn public_export_keys_for_graph(
     let public_entries =
         public_api_package_entry_points(graph, config, root_pkg.as_ref(), workspaces);
     graph.public_export_keys(&public_entries, root)
+}
+
+/// Workspace consumers of each public export of a retained project graph,
+/// keyed like [`public_export_keys_for_graph`].
+///
+/// A consumer is a file of another package that imports the export name from
+/// the entry point module, for example through the package specifier. A file
+/// inside the same package can import the declaration directly, so it does not
+/// depend on the public surface. Namespace imports and re-exports do not
+/// name the export, so they do not count. A key with no workspace consumer is
+/// absent. Each consumer list holds root-relative paths, sorted.
+#[must_use]
+pub fn public_export_consumers_for_graph(
+    graph: &RetainedModuleGraph,
+    config: &ResolvedConfig,
+    workspaces: &[WorkspaceInfo],
+    root: &Path,
+) -> FxHashMap<String, Vec<String>> {
+    let root_pkg = fallow_config::load_dir_package_json(&config.root);
+    let public_entries =
+        public_api_package_entry_points(graph, config, root_pkg.as_ref(), workspaces);
+    let graph = graph.as_graph();
+    let modules = graph.modules();
+    let public_keys = graph.public_export_keys(&public_entries, root);
+    let package_of = |file: FileId| -> Option<&Path> {
+        let path = &modules.get(file.0 as usize)?.path;
+        workspaces
+            .iter()
+            .map(|workspace| workspace.root.as_path())
+            .filter(|package_root| path.starts_with(package_root))
+            .max_by_key(|package_root| package_root.as_os_str().len())
+    };
+    let mut consumers: FxHashMap<String, Vec<String>> = FxHashMap::default();
+    for entry in &public_entries {
+        let Some(entry_module) = modules.get(entry.0 as usize) else {
+            continue;
+        };
+        let entry_rel = relative_key(&entry_module.path, root);
+        let entry_package = package_of(*entry);
+        let importers = graph
+            .reverse_deps
+            .get(entry.0 as usize)
+            .map_or(&[][..], Vec::as_slice);
+        for importer in importers {
+            if package_of(*importer) == entry_package {
+                continue;
+            }
+            let Some(importer_module) = modules.get(importer.0 as usize) else {
+                continue;
+            };
+            let importer_rel = relative_key(&importer_module.path, root);
+            let names = graph
+                .outgoing_edge_summaries(*importer)
+                .filter(|edge| edge.target == *entry)
+                .flat_map(|edge| edge.symbols)
+                .filter_map(|symbol| match &symbol.imported_name {
+                    ImportedName::Named(name) => Some(name.as_str()),
+                    ImportedName::Default => Some("default"),
+                    ImportedName::Namespace | ImportedName::SideEffect => None,
+                });
+            for name in names {
+                let key = format!("{entry_rel}::{name}");
+                if public_keys.contains(&key) {
+                    consumers.entry(key).or_default().push(importer_rel.clone());
+                }
+            }
+        }
+    }
+    for files in consumers.values_mut() {
+        files.sort_unstable();
+        files.dedup();
+    }
+    consumers
+}
+
+fn relative_key(path: &Path, root: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 /// Resolve exports-aware package entry points to their source paths for

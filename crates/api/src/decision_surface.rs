@@ -176,6 +176,9 @@ pub struct DecisionInputs<'a> {
     /// no recorded importers (a genuinely new file). The display number; distinct
     /// from `affected_not_shown` (the project-wide ranking proxy).
     pub internal_consumers: &'a dyn Fn(&str) -> u64,
+    /// Whether a root-relative path is a changed file of the diff. A removal
+    /// decision counts only the consumers outside the diff.
+    pub in_diff: &'a dyn Fn(&str) -> bool,
     /// The decision cap (default 4, clamped to [3, 5] by the caller).
     pub cap: usize,
 }
@@ -258,6 +261,15 @@ fn public_api_question(count: usize) -> String {
     )
 }
 
+/// Frame the public-API removal decision (one per change).
+fn public_api_removal_question(count: usize) -> String {
+    format!(
+        "This change removes {count} export{} from the public API surface. Is this a planned breaking change with a major version, or should the export{} stay with a deprecation?",
+        if count == 1 { "" } else { "s" },
+        if count == 1 { "" } else { "s" }
+    )
+}
+
 /// Frame a coordination-gap (contract consumed outside the diff) decision.
 fn coordination_question(changed_file: &str, symbols: &[String], consumers: u64) -> String {
     format!(
@@ -306,6 +318,18 @@ fn public_api_tradeoff(count: usize, consumers: u64) -> String {
         if count == 1 { "" } else { "s" },
         modules_word(consumers),
         agrees("consume", consumers)
+    )
+}
+
+/// The named structural sacrifice for the public-API removal decision, as a
+/// FACT. `consumers` counts the workspace files that imported a removed export
+/// at the base; external consumers of a published package are not visible.
+fn public_api_removal_tradeoff(count: usize, consumers: u64) -> String {
+    format!(
+        "Removes {count} maintained contract{}; {consumers} workspace {} imported {} at the base, and external consumers break without a visible count.",
+        if count == 1 { "" } else { "s" },
+        if consumers == 1 { "file" } else { "files" },
+        if count == 1 { "it" } else { "them" }
     )
 }
 
@@ -386,6 +410,9 @@ fn build_decision(spec: DecisionSpec, inputs: &DecisionInputs<'_>) -> Decision {
 /// `|`-joined `<path>::<name>` components (boundary zone-pair keys carry no path).
 /// Returns the rebuilt, re-sorted key iff at least one path moved, else `None`.
 fn remap_key_paths(key: &str, rename_old_path: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if let Some(removed) = key.strip_prefix("removed:") {
+        return remap_key_paths(removed, rename_old_path).map(|old| format!("removed:{old}"));
+    }
     let mut moved = false;
     let mut parts: Vec<String> = key
         .split('|')
@@ -608,6 +635,7 @@ fn append_boundary_decisions(decisions: &mut Vec<Decision>, inputs: &DecisionInp
 }
 
 fn append_public_api_decision(decisions: &mut Vec<Decision>, inputs: &DecisionInputs<'_>) {
+    append_public_api_removal_decision(decisions, inputs);
     if !inputs.deltas.public_api_added.is_empty() {
         // The candidate key is the full sorted added-key set joined: one stable
         // id per change, never one-per-symbol (kills the 111-export noise).
@@ -638,6 +666,48 @@ fn append_public_api_decision(decisions: &mut Vec<Decision>, inputs: &DecisionIn
             inputs,
         ));
     }
+}
+
+/// One decision for all public exports that the change removes (R1: one per
+/// change, never one per symbol).
+fn append_public_api_removal_decision(decisions: &mut Vec<Decision>, inputs: &DecisionInputs<'_>) {
+    let removed = &inputs.deltas.public_api_removed;
+    let Some(first) = removed.first() else {
+        return;
+    };
+    let key = removed
+        .iter()
+        .map(|removal| removal.export.as_str())
+        .collect::<Vec<_>>()
+        .join("|");
+    let mut consumers: Vec<&str> = removed
+        .iter()
+        .flat_map(|removal| removal.consumers.iter().map(String::as_str))
+        .filter(|consumer| !(inputs.in_diff)(consumer))
+        .collect();
+    consumers.sort_unstable();
+    consumers.dedup();
+    let consumer_count = consumers.len() as u64;
+    let anchor_file = first
+        .export
+        .split("::")
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    decisions.push(build_decision(
+        DecisionSpec {
+            category: DecisionCategory::PublicApiContract,
+            candidate_key: format!("removed:{key}"),
+            question: public_api_removal_question(removed.len()),
+            tradeoff: public_api_removal_tradeoff(removed.len(), consumer_count),
+            anchor_file,
+            anchor_line: 0,
+            blast: consumer_count,
+            internal_consumer_count: consumer_count,
+            reversibility_weight: None,
+        },
+        inputs,
+    ));
 }
 
 fn append_coordination_decisions(decisions: &mut Vec<Decision>, inputs: &DecisionInputs<'_>) {
@@ -739,6 +809,7 @@ mod tests {
             boundary_introduced: boundary.iter().map(|s| (*s).to_string()).collect(),
             cycle_introduced: Vec::new(),
             public_api_added: public_api.iter().map(|s| (*s).to_string()).collect(),
+            public_api_removed: Vec::new(),
             dependency_added: Vec::new(),
             dependency_major_bumped: Vec::new(),
             workspace_dependency_added: Vec::new(),
@@ -773,6 +844,7 @@ mod tests {
             head_source,
             rename_old_path: &no_source,
             internal_consumers: &no_consumers,
+            in_diff: &|_| false,
             cap,
         }
     }
@@ -834,6 +906,7 @@ mod tests {
             head_source: &no_source,
             rename_old_path: &no_source,
             internal_consumers: &no_consumers,
+            in_diff: &|_| false,
             cap: 4,
         });
         assert_eq!(
@@ -1108,6 +1181,7 @@ mod tests {
             head_source: &no_source,
             rename_old_path: &no_source,
             internal_consumers: &seven,
+            in_diff: &|_| false,
             cap: 4,
         });
         let dec = surface
@@ -1182,6 +1256,7 @@ mod tests {
             head_source: &no_source,
             rename_old_path: &rename,
             internal_consumers: &no_consumers,
+            in_diff: &|_| false,
             cap: 4,
         });
         assert_eq!(surface.decisions.len(), 1);
@@ -1195,6 +1270,64 @@ mod tests {
             Some(derive_signal_id(
                 DecisionCategory::PublicApiContract,
                 "contract:src/old.ts"
+            ))
+        );
+    }
+
+    fn removal_deltas(consumers: &[&str]) -> ReviewDeltas {
+        let mut d = deltas(&[], &[]);
+        d.public_api_removed = vec![fallow_output::PublicApiRemoval {
+            export: "packages/lib/src/new.ts::widget".to_string(),
+            consumers: consumers.iter().map(|s| (*s).to_string()).collect(),
+        }];
+        d
+    }
+
+    fn removal_surface(
+        d: &ReviewDeltas,
+        in_diff: &dyn Fn(&str) -> bool,
+        rename: &dyn Fn(&str) -> Option<String>,
+    ) -> DecisionSurface {
+        let routing = empty_routing();
+        extract_decision_surface(&DecisionInputs {
+            deltas: d,
+            boundary_anchors: &[],
+            coordination: &[],
+            dependency_anchors: &[],
+            public_api_anchor_line: 0,
+            affected_not_shown: 0,
+            routing: &routing,
+            head_source: &no_source,
+            rename_old_path: rename,
+            internal_consumers: &no_consumers,
+            in_diff,
+            cap: 4,
+        })
+    }
+
+    #[test]
+    fn removal_decision_counts_only_consumers_outside_the_diff() {
+        let d = removal_deltas(&["packages/app/src/a.ts", "packages/app/src/b.ts"]);
+        let migrated = |rel: &str| rel == "packages/app/src/a.ts";
+        let surface = removal_surface(&d, &migrated, &no_source);
+        assert_eq!(surface.decisions.len(), 1);
+        assert_eq!(surface.decisions[0].internal_consumer_count, 1);
+        assert_eq!(surface.decisions[0].blast, 1);
+    }
+
+    #[test]
+    fn removal_decision_on_a_renamed_entry_carries_a_previous_signal_id() {
+        let d = removal_deltas(&[]);
+        let rename = |rel: &str| -> Option<String> {
+            (rel == "packages/lib/src/new.ts").then(|| "packages/lib/src/old.ts".to_string())
+        };
+        let surface = removal_surface(&d, &|_| false, &rename);
+        assert_eq!(surface.decisions.len(), 1);
+        assert_eq!(
+            surface.decisions[0].previous_signal_id,
+            Some(derive_signal_id(
+                DecisionCategory::PublicApiContract,
+                "removed:packages/lib/src/old.ts::widget"
             ))
         );
     }

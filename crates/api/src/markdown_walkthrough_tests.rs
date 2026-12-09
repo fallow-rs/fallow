@@ -57,6 +57,7 @@ fn guide_with_question(file: &str, question: &str) -> StandardWalkthroughGuide {
         },
         graph_facts: GraphFacts {
             exports_added: 0,
+            exports_removed: 0,
             api_width_delta: 0,
             boundaries_touched: Vec::new(),
         },

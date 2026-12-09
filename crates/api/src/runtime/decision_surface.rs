@@ -75,8 +75,21 @@ pub fn run_decision_surface(
         &manifest_pairs,
         Some(&workspaces),
     );
-    let deltas = build_decision_deltas(&head, &base, &dependency_anchors, workspace_packages);
-    let surface = build_surface(options, &head, &deltas, &dependency_anchors, &old_paths);
+    let deltas = build_decision_deltas(
+        &head,
+        &base,
+        &old_paths,
+        &dependency_anchors,
+        workspace_packages,
+    );
+    let surface = build_surface(
+        options,
+        &head,
+        &deltas,
+        &dependency_anchors,
+        &old_paths,
+        &changed_files,
+    );
 
     Ok(DecisionSurfaceProgrammaticOutput {
         surface,
@@ -97,6 +110,7 @@ pub(super) struct DecisionAnalysis {
     root: PathBuf,
     pub(super) results: fallow_types::results::AnalysisResults,
     public_api: FxHashSet<String>,
+    public_api_consumers: FxHashMap<String, Vec<String>>,
     impact_closure: Option<fallow_engine::module_graph::ImpactClosurePaths>,
     export_lines: Option<FxHashMap<String, Vec<(String, u32)>>>,
     internal_consumers: Option<FxHashMap<String, u64>>,
@@ -110,6 +124,7 @@ pub(super) struct DecisionAnalysis {
 
 struct DecisionGraphSignals {
     public_api: FxHashSet<String>,
+    public_api_consumers: FxHashMap<String, Vec<String>>,
     impact_closure: Option<fallow_engine::module_graph::ImpactClosurePaths>,
     export_lines: Option<FxHashMap<String, Vec<(String, u32)>>>,
     internal_consumers: Option<FxHashMap<String, u64>>,
@@ -224,6 +239,7 @@ pub(super) fn run_decision_analysis(
         root,
         results: output.results,
         public_api: graph_signals.public_api,
+        public_api_consumers: graph_signals.public_api_consumers,
         impact_closure: graph_signals.impact_closure,
         export_lines: graph_signals.export_lines,
         internal_consumers: graph_signals.internal_consumers,
@@ -248,6 +264,19 @@ fn decision_graph_signals(
             root,
         )
     });
+    // Only a removal reads consumers, and only from the base side, which
+    // runs without a changed-file set.
+    let public_api_consumers =
+        graph
+            .filter(|_| changed_files.is_none())
+            .map_or_else(FxHashMap::default, |graph| {
+                crate::review_deltas::public_export_consumers_for(
+                    graph,
+                    session.config(),
+                    session.workspaces(),
+                    root,
+                )
+            });
     let impact_closure = graph.and_then(|graph| {
         changed_files.and_then(|files| {
             fallow_engine::module_graph::impact_closure_for_changed_paths(graph, root, files)
@@ -271,6 +300,7 @@ fn decision_graph_signals(
 
     DecisionGraphSignals {
         public_api,
+        public_api_consumers,
         impact_closure,
         export_lines,
         internal_consumers,
@@ -346,6 +376,7 @@ struct DecisionSnapshot {
     boundary_edges: FxHashSet<String>,
     cycles: FxHashSet<String>,
     public_api: FxHashSet<String>,
+    public_api_consumers: FxHashMap<String, Vec<String>>,
     /// Base text of each changed manifest, keyed by root-relative path.
     manifests: FxHashMap<String, String>,
 }
@@ -360,17 +391,50 @@ fn snapshot_from_decision_analysis(analysis: &DecisionAnalysis) -> DecisionSnaps
             &analysis.root,
         ),
         public_api: analysis.public_api.clone(),
+        public_api_consumers: analysis.public_api_consumers.clone(),
         manifests: FxHashMap::default(),
     }
+}
+
+/// Move the base public-export keys onto the head path of each renamed file,
+/// so a `git mv` of an entry is neither an addition nor a removal.
+/// `old_paths` maps a head path to its base path. The consumer paths stay base
+/// paths: they name the files that imported the export at the base.
+pub(super) fn base_public_api_on_head_paths(
+    public_api: &FxHashSet<String>,
+    consumers: &FxHashMap<String, Vec<String>>,
+    old_paths: &FxHashMap<String, String>,
+) -> (FxHashSet<String>, FxHashMap<String, Vec<String>>) {
+    let head_path_of: FxHashMap<String, String> = old_paths
+        .iter()
+        .map(|(head_path, base_path)| (base_path.clone(), head_path.clone()))
+        .collect();
+    let public_api = public_api
+        .iter()
+        .map(|key| crate::audit_keys::remap_public_export_key(key, &head_path_of))
+        .collect();
+    let consumers = consumers
+        .iter()
+        .map(|(key, files)| {
+            (
+                crate::audit_keys::remap_public_export_key(key, &head_path_of),
+                files.clone(),
+            )
+        })
+        .collect();
+    (public_api, consumers)
 }
 
 fn build_decision_deltas(
     head: &DecisionAnalysis,
     base: &DecisionSnapshot,
+    old_paths: &FxHashMap<String, String>,
     dependency_anchors: &[crate::decision_surface::DependencyAnchor],
     workspace_packages: Vec<String>,
 ) -> ReviewDeltas {
     let head_snapshot = snapshot_from_decision_analysis(head);
+    let (base_public_api, base_public_api_consumers) =
+        base_public_api_on_head_paths(&base.public_api, &base.public_api_consumers, old_paths);
     let mut deltas = fallow_output::ReviewDeltas {
         boundary_introduced: crate::review_deltas::introduced_keys(
             &head_snapshot.boundary_edges,
@@ -382,7 +446,12 @@ fn build_decision_deltas(
         ),
         public_api_added: crate::review_deltas::introduced_keys(
             &head_snapshot.public_api,
-            &base.public_api,
+            &base_public_api,
+        ),
+        public_api_removed: crate::review_deltas::public_api_removals(
+            &head_snapshot.public_api,
+            &base_public_api,
+            &base_public_api_consumers,
         ),
         dependency_added: Vec::new(),
         dependency_major_bumped: Vec::new(),
@@ -400,6 +469,7 @@ fn build_surface(
     deltas: &ReviewDeltas,
     dependency_anchors: &[crate::decision_surface::DependencyAnchor],
     old_paths: &FxHashMap<String, String>,
+    changed_files: &FxHashSet<PathBuf>,
 ) -> fallow_output::DecisionSurface {
     let boundary_anchors = boundary_anchors(head, deltas);
     let mut coordination = coordination_anchors(head.impact_closure.as_ref());
@@ -420,6 +490,11 @@ fn build_surface(
     let root = head.root.clone();
     let head_source = move |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
     let rename_old_path = |rel: &str| old_paths.get(rel).cloned();
+    // A consumer path is a base path. A renamed file is in the diff under its
+    // head path, so its base path counts too.
+    let rename_sources: FxHashSet<&str> = old_paths.values().map(String::as_str).collect();
+    let in_diff =
+        |rel: &str| rename_sources.contains(rel) || changed_files.contains(&head.root.join(rel));
     let internal_consumers_map = head.internal_consumers.as_ref();
     let internal_consumers = |rel: &str| -> u64 {
         internal_consumers_map
@@ -438,6 +513,7 @@ fn build_surface(
         head_source: &head_source,
         rename_old_path: &rename_old_path,
         internal_consumers: &internal_consumers,
+        in_diff: &in_diff,
         cap: options.max_decisions.unwrap_or(DEFAULT_DECISION_CAP),
     })
 }

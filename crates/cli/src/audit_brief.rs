@@ -43,21 +43,26 @@ const RISK_MEDIUM_LINES: i64 = 100;
 /// The honest-scope note stamped on every coordination-gap entry (ADR-001).
 const COORDINATION_GAP_NOTE: &str = "syntactic attention pointer, not a correctness proof";
 
-/// Build the deltas from head sets vs a base set, sorted for determinism.
+/// Build the deltas from head sets vs the base snapshot, sorted for
+/// determinism. An addition compares against every base, a removal against
+/// the keys that every base exposes.
 #[must_use]
 pub fn build_review_deltas(
     head_boundary: &FxHashSet<String>,
-    base_boundary: &FxHashSet<String>,
     head_cycles: &FxHashSet<String>,
-    base_cycles: &FxHashSet<String>,
     head_public_api: &FxHashSet<String>,
-    base_public_api: &FxHashSet<String>,
+    base: &fallow_api::audit_run::AuditKeySnapshot,
 ) -> ReviewDeltas {
     use crate::audit::review_deltas::introduced_keys;
     ReviewDeltas {
-        boundary_introduced: introduced_keys(head_boundary, base_boundary),
-        cycle_introduced: introduced_keys(head_cycles, base_cycles),
-        public_api_added: introduced_keys(head_public_api, base_public_api),
+        boundary_introduced: introduced_keys(head_boundary, &base.boundary_edges),
+        cycle_introduced: introduced_keys(head_cycles, &base.cycles),
+        public_api_added: introduced_keys(head_public_api, &base.public_api),
+        public_api_removed: crate::audit::review_deltas::public_api_removals(
+            head_public_api,
+            base.public_api_removal_base(),
+            &base.public_api_consumers,
+        ),
         dependency_added: Vec::new(),
         dependency_major_bumped: Vec::new(),
         workspace_dependency_added: Vec::new(),
@@ -127,6 +132,7 @@ pub fn derive_graph_facts(results: &AnalysisResults) -> GraphFacts {
 
     GraphFacts {
         exports_added: 0,
+        exports_removed: 0,
         api_width_delta: 0,
         boundaries_touched,
     }
@@ -417,6 +423,9 @@ fn build_partition_facts(result: &AuditResult) -> PartitionFacts {
 
 #[path = "audit_brief_branching.rs"]
 mod branching;
+#[path = "audit_brief_deltas_human.rs"]
+mod deltas_human;
+use deltas_human::print_deltas_human;
 #[path = "audit_brief_focus.rs"]
 mod focus;
 use focus::build_focus_map;
@@ -443,14 +452,18 @@ pub fn build_brief_output_with_diff(
     let mut graph_facts = result.check.as_ref().map_or_else(
         || GraphFacts {
             exports_added: 0,
+            exports_removed: 0,
             api_width_delta: 0,
             boundaries_touched: Vec::new(),
         },
         |check| derive_graph_facts(&check.results),
     );
     let added = deltas.public_api_added.len();
+    let removed = deltas.public_api_removed.len();
     graph_facts.exports_added = added;
-    graph_facts.api_width_delta = i64::try_from(added).unwrap_or(i64::MAX);
+    graph_facts.exports_removed = removed;
+    graph_facts.api_width_delta =
+        i64::try_from(added).unwrap_or(i64::MAX) - i64::try_from(removed).unwrap_or(i64::MAX);
     let partition = build_partition_facts(result);
     let impact_closure = build_impact_closure_facts(result, diff_index);
     let focus = build_focus_map(result, &deltas, diff_index);
@@ -1311,49 +1324,6 @@ fn focus_lines(focus: &crate::audit_focus::FocusMap, show_deprioritized: bool) -
 fn print_focus_human(focus: &crate::audit_focus::FocusMap, show_deprioritized: bool) {
     for line in focus_lines(focus, show_deprioritized) {
         eprintln!("{line}");
-    }
-}
-
-/// Print the diff-aware deltas (6.A): boundary/cycle introduced and the
-/// exports-aware public-API surface delta (batch-consolidated per R1). Caller
-/// has already gated on `!quiet`.
-fn print_deltas_human(deltas: &ReviewDeltas) {
-    for edge in &deltas.boundary_introduced {
-        eprintln!("  new boundary edge: {edge} (not present at base)");
-    }
-    for cycle in &deltas.cycle_introduced {
-        eprintln!("  new circular dependency: {cycle} (not present at base)");
-    }
-    if !deltas.public_api_added.is_empty() {
-        eprintln!(
-            "  public API surface widened by {} export{} (exports-aware)",
-            deltas.public_api_added.len(),
-            crate::report::plural(deltas.public_api_added.len()),
-        );
-    }
-    for line in crate::audit::manifest_deltas::workspace_change_lines(
-        &deltas.workspace_package_added,
-        &deltas.workspace_dependency_added,
-    ) {
-        eprintln!("{line}");
-    }
-    if !deltas.dependency_added.is_empty() {
-        eprintln!(
-            "  new third-party dependenc{}: {}",
-            if deltas.dependency_added.len() == 1 {
-                "y"
-            } else {
-                "ies"
-            },
-            crate::audit::manifest_deltas::dependency_key_names(&deltas.dependency_added)
-        );
-    }
-    if !deltas.dependency_major_bumped.is_empty() {
-        eprintln!(
-            "  major version bump{}: {}",
-            crate::report::plural(deltas.dependency_major_bumped.len()),
-            crate::audit::manifest_deltas::dependency_key_names(&deltas.dependency_major_bumped)
-        );
     }
 }
 

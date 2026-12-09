@@ -910,6 +910,7 @@ impl AuditAnalyses for StubAnalyses {
                 type_aware: None,
                 syntactic_keys: None,
                 public_api: None,
+                public_api_consumers: None,
                 own_config_unused_code: None,
             }),
             ..AuditAnalysesView::default()
@@ -1364,4 +1365,86 @@ fn early_diff_risk_matches_deferred_diff_risk_on_all_gate_and_reused_head() {
         assert_eq!(early.outcome.diff_risk, deferred.outcome.diff_risk);
         assert_eq!(early.outcome.verdict, deferred.outcome.verdict);
     }
+}
+
+fn public_api_snapshot(keys: &[&str], consumers: &[(&str, &[&str])]) -> AuditKeySnapshot {
+    AuditKeySnapshot {
+        public_api: keys.iter().map(|key| (*key).to_string()).collect(),
+        public_api_consumers: consumers
+            .iter()
+            .map(|(key, files)| {
+                (
+                    (*key).to_string(),
+                    files.iter().map(|file| (*file).to_string()).collect(),
+                )
+            })
+            .collect(),
+        ..AuditKeySnapshot::default()
+    }
+}
+
+#[test]
+fn removal_base_holds_only_keys_that_every_base_exposes() {
+    let mut primary = public_api_snapshot(
+        &["lib/index.ts::kept", "lib/index.ts::upstream"],
+        &[("lib/index.ts::kept", &["app/a.ts"])],
+    );
+    // The default branch dropped `upstream` and has another consumer of
+    // `kept`. Neither belongs to the change under review.
+    let inherited = public_api_snapshot(
+        &["lib/index.ts::kept"],
+        &[("lib/index.ts::kept", &["app/b.ts"])],
+    );
+
+    primary.absorb_inherited(inherited);
+
+    let removal_base: Vec<&String> = primary.public_api_removal_base().iter().collect();
+    assert_eq!(removal_base, ["lib/index.ts::kept"]);
+    assert!(primary.public_api.contains("lib/index.ts::upstream"));
+    assert_eq!(
+        primary.public_api_consumers.get("lib/index.ts::kept"),
+        Some(&vec!["app/a.ts".to_string()])
+    );
+}
+
+#[test]
+fn rename_remap_moves_public_keys_but_keeps_base_consumer_paths() {
+    let root = Path::new("/repo");
+    let mut snapshot = public_api_snapshot(
+        &["lib/old.ts::widget"],
+        &[("lib/old.ts::widget", &["app/old.ts"])],
+    );
+    let renames = vec![
+        fallow_engine::changed_files::RenamedFile {
+            from: root.join("lib/old.ts"),
+            to: root.join("lib/new.ts"),
+        },
+        fallow_engine::changed_files::RenamedFile {
+            from: root.join("app/old.ts"),
+            to: root.join("app/new.ts"),
+        },
+    ];
+
+    snapshot.remap_for_renames(&renames, root);
+
+    assert!(snapshot.public_api.contains("lib/new.ts::widget"));
+    assert_eq!(
+        snapshot.public_api_consumers.get("lib/new.ts::widget"),
+        Some(&vec!["app/old.ts".to_string()])
+    );
+}
+
+#[test]
+fn rename_remap_never_rewrites_the_export_name_of_a_public_key() {
+    let root = Path::new("/repo");
+    let mut snapshot = public_api_snapshot(&["lib.ts::version"], &[]);
+    let renames = vec![fallow_engine::changed_files::RenamedFile {
+        from: root.join("version"),
+        to: root.join("VERSION.txt"),
+    }];
+
+    snapshot.remap_for_renames(&renames, root);
+
+    let keys: Vec<&String> = snapshot.public_api.iter().collect();
+    assert_eq!(keys, ["lib.ts::version"]);
 }

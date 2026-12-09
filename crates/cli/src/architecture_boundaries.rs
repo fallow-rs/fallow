@@ -820,10 +820,9 @@ fn decision_surface_reuses_session_workspace_metadata() {
     );
 
     let audit = read_source_without_line_comments("crates/cli/src/audit.rs").expect("read audit");
+    let deltas = read_source_without_line_comments("crates/cli/src/audit_review_deltas.rs");
     assert!(
-        audit.contains(
-            "review_deltas::public_export_keys_for(graph, &check.config, &check.workspaces, root)"
-        ),
+        deltas.is_ok_and(|s| s.contains("keys_for(graph, &check.config, &check.workspaces, root)")),
         "audit brief must route public API key selection through review deltas"
     );
     assert!(

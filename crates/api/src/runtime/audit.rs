@@ -314,6 +314,7 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
                     .and_then(|meta| meta.type_aware.as_ref()),
                 syntactic_keys: None,
                 public_api: None,
+                public_api_consumers: None,
                 own_config_unused_code: self.own_config_unused_code.as_ref(),
             }),
             duplication: duplication.as_ref().map(|duplication| DuplicationView {

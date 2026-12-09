@@ -35,7 +35,7 @@ use super::{
     compute_brief_internal_consumers, compute_brief_package_importers,
     compute_brief_partition_order, compute_brief_search_gaps, compute_brief_test_adjacency,
     compute_brief_test_reach, compute_brief_test_reach_base_exports, diff_touched_exports,
-    public_api_keys_from_check, review_deltas, shared_diff,
+    review_deltas, shared_diff,
 };
 use crate::check::{ArchitectureSelection, IssueFilters, RunHandover};
 use crate::health::HealthResult;
@@ -121,7 +121,10 @@ fn populate_head_brief_facts(
     check.impact_closure = compute_brief_impact_closure(opts.root, check, changed_files);
     check.brief_churn = fallow_api::routing::audit_churn(opts.root, &check.config);
     check.co_change_gaps = compute_brief_co_change_gaps(opts, check, changed_files);
-    check.public_api_keys = Some(public_api_keys_from_check(Some(check), opts.root));
+    check.public_api_keys = Some(review_deltas::public_api_keys_from_check(
+        Some(check),
+        opts.root,
+    ));
     check.partition_order = compute_brief_partition_order(opts.root, check, changed_files);
     check.focus_facts = compute_brief_focus_facts(opts.root, check, changed_files);
     check.export_lines = compute_brief_export_lines(opts.root, check, changed_files);
@@ -555,6 +558,7 @@ fn compute_in_memory_base_snapshot(
         results: base_results,
         config: base_config,
         public_api: base_public_api,
+        public_api_consumers: base_public_api_consumers,
         shared_parse,
     } = prepare_base_dead_code(opts, &base_opts, base_dead_code, ws_roots.as_ref(), focus);
 
@@ -583,6 +587,7 @@ fn compute_in_memory_base_snapshot(
             type_aware: None,
             syntactic_keys: None,
             public_api: base_public_api.as_ref(),
+            public_api_consumers: base_public_api_consumers.as_ref(),
             own_config_unused_code: None,
         }),
         duplication: base_dupes.as_ref().map(|analysis| DuplicationView {
@@ -602,6 +607,7 @@ struct PreparedBaseDeadCode {
     results: fallow_types::results::AnalysisResults,
     config: fallow_config::ResolvedConfig,
     public_api: Option<FxHashSet<String>>,
+    public_api_consumers: Option<rustc_hash::FxHashMap<String, Vec<String>>>,
     shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
 }
 
@@ -645,6 +651,14 @@ fn prepare_base_dead_code(
             &config.root,
         )
     });
+    let public_api_consumers = opts.brief.then(|| {
+        review_deltas::public_export_consumers_for(
+            &base_dead_code.graph,
+            &config,
+            &base_dead_code.workspaces,
+            &config.root,
+        )
+    });
     let shared_parse = opts
         .analyses
         .health
@@ -665,6 +679,7 @@ fn prepare_base_dead_code(
         results,
         config,
         public_api,
+        public_api_consumers,
         shared_parse,
     }
 }

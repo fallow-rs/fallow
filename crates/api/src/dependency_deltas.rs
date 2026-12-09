@@ -622,6 +622,7 @@ mod tests {
                 head_source: &|_: &str| None,
                 rename_old_path: &|_: &str| None,
                 internal_consumers: &|_: &str| 0,
+                in_diff: &|_| false,
                 cap: 4,
             },
         );
@@ -675,6 +676,7 @@ mod tests {
                 head_source: &|_: &str| None,
                 rename_old_path: &|_: &str| None,
                 internal_consumers: &|_: &str| 0,
+                in_diff: &|_| false,
                 cap: 4,
             },
         );

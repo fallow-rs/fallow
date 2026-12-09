@@ -308,25 +308,6 @@ with `env -u {var} fallow audit` to confirm."
     None
 }
 
-/// Compute the exports-aware public-export key set from a check result's retained
-/// graph. Returns an empty set when the graph was not retained (off the brief
-/// path) so non-brief base snapshots stay cheap. Reuses the check session's
-/// workspaces so the exports-aware entry resolution (R4) does not rescan.
-fn public_api_keys_from_check(check: Option<&CheckResult>, root: &Path) -> FxHashSet<String> {
-    let Some(check) = check else {
-        return FxHashSet::default();
-    };
-    let Some(graph) = check
-        .shared_parse
-        .as_ref()
-        .and_then(|sp| sp.analysis_output.as_ref())
-        .and_then(|out| out.graph.as_ref())
-    else {
-        return FxHashSet::default();
-    };
-    review_deltas::public_export_keys_for(graph, &check.config, &check.workspaces, root)
-}
-
 #[cfg(test)]
 use std::time::SystemTime;
 
@@ -434,6 +415,7 @@ fn analyses_view<'a>(
             type_aware: check.type_aware_meta.as_ref(),
             syntactic_keys: check.syntactic_dead_code_keys.as_ref(),
             public_api: check.public_api_keys.as_ref(),
+            public_api_consumers: check.public_api_consumers.as_ref(),
             own_config_unused_code: None,
         }),
         duplication: dupes.map(DupesResult::audit_view),
@@ -671,7 +653,13 @@ fn run_audit_base_analyses(
     if opts.brief
         && let Some(check) = check.as_mut()
     {
-        check.public_api_keys = Some(public_api_keys_from_check(Some(check), base_root));
+        check.public_api_keys = Some(review_deltas::public_api_keys_from_check(
+            Some(check),
+            base_root,
+        ));
+        check.public_api_consumers = Some(review_deltas::public_api_consumers_from_check(
+            check, base_root,
+        ));
     }
     let shared_parse = if share_dead_code_parse_with_health {
         check.as_mut().and_then(|r| r.shared_parse.take())
@@ -1710,6 +1698,17 @@ fn compute_audit_brief_data_with_lookups(
             )
         });
     let rename_old_path = |rel: &str| diff_rename_old_path(diff_evidence.diff_index.as_ref(), rel);
+    // A consumer path is a base path. A renamed file is in the diff under its
+    // head path, so its base path counts too.
+    let rename_sources: FxHashSet<String> = input
+        .changed_files
+        .iter()
+        .filter_map(|path| path.strip_prefix(input.opts.root).ok())
+        .filter_map(|rel| rename_old_path(&rel.to_string_lossy().replace('\\', "/")))
+        .collect();
+    let in_diff = |rel: &str| {
+        rename_sources.contains(rel) || input.changed_files.contains(&input.opts.root.join(rel))
+    };
     let (security_step_signals, routing, dependency_anchors, workspace_packages_added) = preloaded
         .unwrap_or_else(|| {
             let anchors = input.manifests.dependency_anchors(
@@ -1745,6 +1744,7 @@ fn compute_audit_brief_data_with_lookups(
             dependency_anchors: &dependency_anchors,
             head_source,
             rename_old_path: &rename_old_path,
+            in_diff: &in_diff,
         },
     ));
 
@@ -1788,6 +1788,7 @@ struct DecisionSurfaceLookups<'a> {
     dependency_anchors: &'a [crate::audit_decision_surface::DependencyAnchor],
     head_source: &'a dyn Fn(&str) -> Option<String>,
     rename_old_path: &'a dyn Fn(&str) -> Option<String>,
+    in_diff: &'a dyn Fn(&str) -> bool,
 }
 
 fn compute_decision_surface_with_lookups(
@@ -1859,6 +1860,7 @@ fn compute_decision_surface_with_lookups(
         head_source: lookups.head_source,
         rename_old_path: lookups.rename_old_path,
         internal_consumers: &internal_consumers,
+        in_diff: lookups.in_diff,
         cap: opts.max_decisions,
     })
 }
@@ -1950,11 +1952,9 @@ fn compute_review_deltas(
         let head_public_api = check.public_api_keys.clone().unwrap_or_default();
         crate::audit_brief::build_review_deltas(
             &head_boundary,
-            &base.boundary_edges,
             &head_cycles,
-            &base.cycles,
             &head_public_api,
-            &base.public_api,
+            base,
         )
     })
 }

@@ -550,6 +550,7 @@ mod tests {
             boundary_introduced: vec!["ui->-db".to_string()],
             cycle_introduced: Vec::new(),
             public_api_added: Vec::new(),
+            public_api_removed: Vec::new(),
             dependency_added: Vec::new(),
             dependency_major_bumped: Vec::new(),
             workspace_dependency_added: Vec::new(),
@@ -574,6 +575,7 @@ mod tests {
             head_source: &no_source,
             rename_old_path: &no_source,
             internal_consumers: &|_: &str| 0u64,
+            in_diff: &|_| false,
             cap: 4,
         });
         let real_id = derive_signal_id(DecisionCategory::CouplingBoundary, "ui->-db");
@@ -933,6 +935,7 @@ mod tests {
             },
             graph_facts: crate::audit_brief::GraphFacts {
                 exports_added: 0,
+                exports_removed: 0,
                 api_width_delta: 0,
                 boundaries_touched: Vec::new(),
             },

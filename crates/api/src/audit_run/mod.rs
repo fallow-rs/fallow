@@ -39,7 +39,7 @@ use fallow_engine::repo_refs::{BaseAnalysisRoot, resolve_base_analysis_root};
 use fallow_output::HealthReport;
 use fallow_types::duplicates::CloneGroup;
 use fallow_types::results::AnalysisResults;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use base_files::{
     BaseFileReader, BaseRead, InMemoryBaseFiles, can_reuse_current_as_base, export_names_at_base,
@@ -84,6 +84,9 @@ pub struct DeadCodeView<'a> {
     pub syntactic_keys: Option<&'a FxHashSet<String>>,
     /// Exports-aware public-export keys, when the surface computed them.
     pub public_api: Option<&'a FxHashSet<String>>,
+    /// Workspace consumers of each public export, when the surface computed
+    /// them (see [`AuditKeySnapshot::public_api_consumers`]).
+    pub public_api_consumers: Option<&'a FxHashMap<String, Vec<String>>>,
     /// Keys of the unused files and unused exports that a base side reports
     /// under the config of the base commit, when the change touched the config
     /// (see [`AuditKeySnapshot::own_config_unused_code`]).

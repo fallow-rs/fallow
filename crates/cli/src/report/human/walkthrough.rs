@@ -313,15 +313,9 @@ fn push_decision_badges(badges: &mut Vec<String>, file: &str, guide: &StandardWa
 }
 
 /// Whether `file` is named in any "introduced vs base" delta (a new boundary
-/// edge, a new cycle, or an added public-API export).
+/// edge, a new cycle, or an added or removed public-API export).
 fn introduced_here(file: &str, guide: &StandardWalkthroughGuide) -> bool {
-    let deltas = &guide.digest.deltas;
-    deltas
-        .boundary_introduced
-        .iter()
-        .chain(deltas.cycle_introduced.iter())
-        .chain(deltas.public_api_added.iter())
-        .any(|entry| entry.contains(file))
+    guide.digest.deltas.introduces_file(file)
 }
 
 /// Whether the routed expert for `file` is a single contributor (bus-factor-1).
@@ -621,6 +615,7 @@ mod tests {
             },
             graph_facts: fallow_output::GraphFacts {
                 exports_added: 0,
+                exports_removed: 0,
                 api_width_delta: 0,
                 boundaries_touched: Vec::new(),
             },

@@ -99,9 +99,9 @@ pub struct DiffTriage {
 /// Stage 1 of the brief: graph-derived orientation facts.
 ///
 /// `boundaries_touched` is derived from the run's boundary-violation zones.
-/// `exports_added` and `api_width_delta` both report the exports-aware public
-/// API widening count. Removed exports are not represented in this
-/// widening-only signal. The set of modules the changed code reaches is Stage
+/// `exports_added` and `exports_removed` count the exports-aware public API
+/// exports that the changeset adds and removes. `api_width_delta` is their
+/// difference. The set of modules the changed code reaches is Stage
 /// 3's `impact_closure`, which owns both its magnitude and its paths.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -109,9 +109,12 @@ pub struct GraphFacts {
     /// Number of public API exports added by the changeset. Zero means the
     /// changeset adds no public API exports.
     pub exports_added: usize,
-    /// Widening-only public API delta, currently equal to `exports_added`.
-    /// Removed exports are not represented, so zero means no public API exports
-    /// were added.
+    /// Number of public API exports removed by the changeset. Omitted when
+    /// the changeset removes no public API exports.
+    #[serde(default, skip_serializing_if = "crate::check::is_zero")]
+    pub exports_removed: usize,
+    /// Net public API delta: `exports_added` minus `exports_removed`. Zero
+    /// can hide an addition that a removal offsets, so read the two counts.
     pub api_width_delta: i64,
     /// Architecture boundary zones touched by the changeset, deduped and sorted.
     /// Derived from the run's boundary-violation findings.
@@ -413,6 +416,12 @@ pub struct ReviewDeltas {
     /// internal barrel NOT in `exports` is absent here (zero delta); one
     /// reachable through an `exports` path is present (exactly one).
     pub public_api_added: Vec<String>,
+    /// Exports-aware public-API exports that the base exposed and the head no
+    /// longer exposes, sorted by key. Each entry names the files of other
+    /// workspace packages that imported the export at the base. A removal
+    /// breaks external consumers of a published package. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_api_removed: Vec<PublicApiRemoval>,
     /// Third-party dependencies a changed `package.json` declares that the base
     /// manifest did not, as `<manifest>::<name>` keys. Every dependency section
     /// participates. Always present, empty when no manifest changed.
@@ -431,6 +440,40 @@ pub struct ReviewDeltas {
     /// base, as `<manifest>::<name>` keys. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_package_added: Vec<String>,
+}
+
+impl ReviewDeltas {
+    /// Whether `file` (root-relative) is named by an introduced delta: a new
+    /// boundary edge, a new cycle, or an added or removed public export.
+    #[must_use]
+    pub fn introduces_file(&self, file: &str) -> bool {
+        self.boundary_introduced
+            .iter()
+            .chain(self.cycle_introduced.iter())
+            .any(|entry| entry.contains(file))
+            || self
+                .public_api_added
+                .iter()
+                .chain(
+                    self.public_api_removed
+                        .iter()
+                        .map(|removal| &removal.export),
+                )
+                .any(|key| key.split_once("::").is_some_and(|(path, _)| path == file))
+    }
+}
+
+/// One public export that a change removed from a published package.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PublicApiRemoval {
+    /// The public-export key (`<rel_path>::<name>`) in the same form as
+    /// `public_api_added`. A renamed entry carries its head path.
+    pub export: String,
+    /// Root-relative files of other workspace packages that imported the
+    /// export at the base, sorted. Empty when no workspace file imported it;
+    /// consumers outside the repository are not visible.
+    pub consumers: Vec<String>,
 }
 
 /// Advisory workspace changes of an audit: new workspace packages and new
@@ -846,6 +889,7 @@ mod tests {
             },
             graph_facts: GraphFacts {
                 exports_added: 0,
+                exports_removed: 0,
                 api_width_delta: 0,
                 boundaries_touched: Vec::new(),
             },
@@ -883,6 +927,18 @@ mod tests {
         .expect("brief output should serialize")
     }
 
+    #[test]
+    fn introduces_file_matches_a_public_api_key_by_exact_path() {
+        let deltas = ReviewDeltas {
+            public_api_removed: vec![PublicApiRemoval {
+                export: "packages/lib/index.ts::x".to_string(),
+                consumers: Vec::new(),
+            }],
+            ..ReviewDeltas::default()
+        };
+        assert!(deltas.introduces_file("packages/lib/index.ts"));
+        assert!(!deltas.introduces_file("index.ts"));
+    }
     #[test]
     fn review_brief_json_output_assembles_typed_wire_contract() {
         let value = brief_wire_value(None);

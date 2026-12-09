@@ -98,7 +98,7 @@ impl CheckEnvelope {
     clippy::trivially_copy_pass_by_ref,
     reason = "serde `skip_serializing_if` passes the field by reference"
 )]
-const fn is_zero(count: &usize) -> bool {
+pub const fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
