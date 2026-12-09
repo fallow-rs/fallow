@@ -147,14 +147,14 @@ const NOTE_EXAMPLE_CAP: usize = 5;
 /// dotdir itself is level 0. Two levels reach the conventional
 /// `<dotdir>/<group>/<file>` layout (`.claude/hooks/probe.mjs`) with one level
 /// of headroom, and stop well above a vendored toolchain tree.
-const DOTDIR_SCAN_MAX_DEPTH: usize = 2;
+pub(super) const DOTDIR_SCAN_MAX_DEPTH: usize = 2;
 
 /// Directory entries the bounded scan reads across all levels of ONE skipped
 /// dotdir. The ceiling this buys is a SYSCALL count, not a wall-clock figure:
 /// a directory-heavy dotdir spends budget on subdirectories that each cost an
 /// opendir of their own, so 256 entries can still mean 257 directory reads and
 /// several milliseconds. State the bound in syscalls, never in milliseconds.
-const DOTDIR_SCAN_MAX_ENTRIES: usize = 256;
+pub(super) const DOTDIR_SCAN_MAX_ENTRIES: usize = 256;
 
 /// Directory entries the bounded scan reads across ALL skipped dotdirs in one
 /// walk. [`DOTDIR_SCAN_MAX_ENTRIES`] bounds a single directory and nothing
@@ -469,7 +469,7 @@ fn summarize_paths_open_ended(root: &Path, examples: &[&PathBuf]) -> String {
 /// to agree with the file set the run would actually analyze. Combined mode's
 /// two walks can therefore disagree, which the documented union semantics of
 /// the combined root already cover.
-fn is_excluded_from_analysis(
+pub(super) fn is_excluded_from_analysis(
     config: &ResolvedConfig,
     production_excludes: Option<&globset::GlobSet>,
     path: &Path,
@@ -482,83 +482,10 @@ fn is_excluded_from_analysis(
 /// True when `path` carries an extension that puts it in the module graph the
 /// advisory describes. See [`DOTDIR_MODULE_EXTENSIONS`] for why this is
 /// narrower than [`has_source_extension`].
-fn has_module_extension(path: &Path) -> bool {
+pub(super) fn has_module_extension(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
         .is_some_and(|ext| DOTDIR_MODULE_EXTENSIONS.contains(&ext))
-}
-
-/// Depth- and entry-capped search for one reportable source file, stopping at
-/// the first hit. Never a recursive walk of an unbounded tree: the ceiling is
-/// `1 + DOTDIR_SCAN_MAX_ENTRIES` directory reads for one dotdir, and
-/// [`DOTDIR_SCAN_TOTAL_ENTRIES`] across the whole walk.
-///
-/// Runs on `fallow_config::source_walk_builder`, the git settings of the
-/// source walk, rather than a bare `read_dir`, because "the project has not excluded it" has
-/// to mean what git means. Only the DIRECTORY form of a gitignore rule
-/// (`.build-tools/`) prunes a dotdir before the walk's own filter sees it: the
-/// `dir/**`, `dir/*`, `**/dir/**` and file-level (`*.ts`) forms all leave the
-/// directory reaching this scan with every file inside it ignored, and a cache
-/// directory that ignores itself through its own nested `.gitignore` does the
-/// same. Reporting those would advertise two remedies that both do nothing,
-/// since a re-rooted `fallow --root <dir>` still reads the parent repository's
-/// gitignore and would find no files either.
-///
-/// Accepted tradeoff: for a dotdir with more than [`DOTDIR_SCAN_MAX_ENTRIES`]
-/// entries whose only source file sits past the budget, the verdict is
-/// readdir-order dependent, so the advisory can flap between runs. The
-/// alternative is unbounded I/O, and the consequence of a flap is a missing
-/// advisory line, never a changed analysis. No test may depend on that
-/// boundary.
-fn scan_for_reportable_source(
-    config: &ResolvedConfig,
-    production_excludes: Option<&globset::GlobSet>,
-    dir: &Path,
-    budget: &mut usize,
-) -> bool {
-    let mut builder = fallow_config::source_walk_builder(dir, |entry| {
-        if entry.depth() == 0 || !entry.file_type().is_some_and(|ft| ft.is_dir()) {
-            return true;
-        }
-        entry
-            .file_name()
-            .to_str()
-            .is_none_or(|name| !SCRIPT_SCOPE_DENYLIST.contains(&name) && name != "node_modules")
-    });
-    builder
-        .follow_links(false)
-        .max_depth(Some(DOTDIR_SCAN_MAX_DEPTH + 1))
-        .threads(1);
-
-    let mut per_dotdir = DOTDIR_SCAN_MAX_ENTRIES;
-    for entry in builder.build() {
-        if per_dotdir == 0 || *budget == 0 {
-            return false;
-        }
-        per_dotdir -= 1;
-        *budget -= 1;
-        let Ok(entry) = entry else {
-            continue;
-        };
-        // Regular files only. A symlink is never followed out of the scan, and
-        // a fifo or a socket named `pipe.ts` is not source either.
-        #[expect(
-            clippy::filetype_is_file,
-            reason = "regular files only is the point: !is_dir() would readmit fifos and sockets"
-        )]
-        let is_regular_file = entry
-            .file_type()
-            .is_some_and(|file_type| file_type.is_file());
-        if !is_regular_file {
-            continue;
-        }
-        if has_module_extension(entry.path())
-            && !is_excluded_from_analysis(config, production_excludes, entry.path())
-        {
-            return true;
-        }
-    }
-    false
 }
 
 /// Path components whose subtrees never earn the skipped-source-dotdir
@@ -712,7 +639,14 @@ fn report_skipped_source_dotdirs(
         .iter()
         .copied()
         .take(DOTDIR_SCAN_MAX_CANDIDATES)
-        .filter(|dir| scan_for_reportable_source(config, production_excludes, dir, &mut budget))
+        .filter(|dir| {
+            super::dotdir_scan::scan_for_reportable_source(
+                config,
+                production_excludes,
+                dir,
+                &mut budget,
+            )
+        })
         .collect();
     // Either ceiling can stop the scan with candidates left unexamined, so the
     // count is a floor rather than a total whenever one of them binds.

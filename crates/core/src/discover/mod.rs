@@ -1,4 +1,5 @@
 mod default_index;
+mod dotdir_scan;
 mod entry_points;
 mod entry_report;
 mod infrastructure;
