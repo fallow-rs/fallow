@@ -274,6 +274,17 @@
           ],
           "description": "Facts about each complexity finding that the change cleared: the\ncognitive total of the function with its single-use helpers read\ninline, on base and on head, and the data coupling of each new helper.\nFacts only: no entry is a finding, and none changes the verdict or the\nexit code. Absent when no base comparison ran or the change cleared no\ncomplexity finding."
         },
+        "workspace_changes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorkspaceChangesReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "New workspace packages and new internal workspace dependencies of the\nchange, read from the changed `package.json` files. Advisory: no entry\nchanges the verdict or the exit code. Absent when the change added\nneither."
+        },
         "workspace_diagnostics": {
           "type": "array",
           "items": {
@@ -42149,6 +42160,26 @@
         }
       ],
       "description": "Where the path of a loaded baseline came from.\n\nSerialized as snake_case in `baseline_staleness.source`. The value set is\nopen: a later release can add a source."
+    },
+    "WorkspaceChangesReport": {
+      "type": "object",
+      "properties": {
+        "workspace_package_added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Workspace packages whose `package.json` did not exist at base, as\n`<manifest>::<name>` keys. Omitted when empty."
+        },
+        "workspace_dependency_added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Internal workspace dependencies that a changed `package.json` declares\nand the base manifest did not (`workspace:` protocol or a discovered\nworkspace package name), as `<manifest>::<name>` keys. Omitted when\nempty."
+        }
+      },
+      "description": "Advisory workspace changes of an audit: new workspace packages and new\ninternal workspace dependencies. Facts only: no entry is a finding, and\nnone changes the verdict or the exit code."
     },
     "MutantTimeoutCause": {
       "oneOf": [

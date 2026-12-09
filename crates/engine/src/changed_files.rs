@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fallow_types::results::{AnalysisResults, SecurityFinding};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::duplicates::{self, DuplicationReport};
 use crate::result_scope::{
@@ -434,20 +434,20 @@ impl<'a> ChangedFilesBatch<'a> {
 }
 
 const WORKING_TREE_DIFF_ARGS: &[&str] = &["diff", "--name-only", "-z", "HEAD", "--"];
-const UNTRACKED_FILES_ARGS: &[&str] = &[
-    "ls-files",
-    "--full-name",
-    "--others",
-    "--exclude-standard",
-    "-z",
-];
-const STAGED_RENAMES_ARGS: &[&str] = &[
+const WORKING_TREE_RENAMES_ARGS: &[&str] = &[
     "diff",
     "--name-status",
     "-z",
     "--find-renames",
     "HEAD",
     "--",
+];
+const UNTRACKED_FILES_ARGS: &[&str] = &[
+    "ls-files",
+    "--full-name",
+    "--others",
+    "--exclude-standard",
+    "-z",
 ];
 
 /// Get changed files and the git toplevel used to resolve them.
@@ -530,11 +530,22 @@ pub struct RenamedFile {
 
 /// Detect renamed files between a git ref's merge base and the current tree.
 ///
-/// Covers the committed range (`<ref>...HEAD`) plus renames staged against
-/// `HEAD`, mirroring the tracked scope of [`try_get_changed_files_with_toplevel`].
-/// A rename committed as `a -> b` and then staged as `b -> c` is composed into
-/// one `a -> c` entry. Copies are intentionally not reported: a copy leaves
-/// the original in place, so findings on the copy are genuinely new.
+/// Covers the committed range (`<ref>...HEAD`) plus renames between `HEAD`
+/// and the working tree, mirroring the tracked scope of
+/// [`try_get_changed_files_with_toplevel`]. A rename committed as `a -> b` and
+/// then made as `b -> c` is composed into one `a -> c` entry.
+///
+/// A move can also span the two ranges, for example a commit that deletes a
+/// file and a working tree that adds it at a new path. When both ranges change
+/// a file, a diff of the working tree against the merge base adds each such
+/// move. The two range queries keep precedence:
+/// each range has its own rename limit, and a later rewrite of a renamed file
+/// stays a rename. The spanning diff is best effort: when it fails, for
+/// example on a blob that a partial clone did not fetch, the range renames
+/// stay.
+///
+/// Copies are intentionally not reported: a copy leaves the original in
+/// place, so findings on the copy are genuinely new.
 ///
 /// # Errors
 ///
@@ -546,9 +557,10 @@ pub fn try_get_renamed_files(
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
     let range = format!("{git_ref}...HEAD");
-    let (committed, staged) = std::thread::scope(|scope| {
-        let staged = scope.spawn(|| collect_git_rename_pairs(root, &toplevel, STAGED_RENAMES_ARGS));
-        let committed = collect_git_rename_pairs(
+    let (committed, working) = std::thread::scope(|scope| {
+        let working =
+            scope.spawn(|| collect_git_name_status(root, &toplevel, WORKING_TREE_RENAMES_ARGS));
+        let committed = collect_git_name_status(
             root,
             &toplevel,
             &[
@@ -561,20 +573,92 @@ pub fn try_get_renamed_files(
                 "--",
             ],
         );
-        let staged = staged
+        let working = working
             .join()
             .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-        (committed, staged)
+        (committed, working)
     });
-    let mut renames = committed?;
-    for pair in staged? {
-        if let Some(chained) = renames.iter_mut().find(|rename| rename.to == pair.from) {
-            chained.to = pair.to;
+    let (committed, working) = (committed?, working?);
+    let may_span = committed.changes_a_file && working.changes_a_file;
+    let mut renames = committed.renames;
+    let mut index_by_to: FxHashMap<PathBuf, usize> = renames
+        .iter()
+        .enumerate()
+        .map(|(index, rename)| (rename.to.clone(), index))
+        .collect();
+    for pair in working.renames {
+        if let Some(index) = index_by_to.remove(&pair.from) {
+            index_by_to.insert(pair.to.clone(), index);
+            renames[index].to = pair.to;
         } else {
+            index_by_to.insert(pair.to.clone(), renames.len());
             renames.push(pair);
         }
     }
+    if may_span {
+        add_spanning_renames(root, &toplevel, git_ref, &mut renames);
+    }
     Ok(renames)
+}
+
+/// Add each move of the working tree against the merge base whose source and
+/// destination no range rename uses. Best effort: a failed query adds nothing.
+fn add_spanning_renames(
+    root: &Path,
+    toplevel: &Path,
+    git_ref: &str,
+    renames: &mut Vec<RenamedFile>,
+) {
+    let Ok(merge_base) = resolve_merge_base(root, git_ref) else {
+        return;
+    };
+    let Ok(spanning) = collect_git_name_status(
+        root,
+        toplevel,
+        &[
+            "diff",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            "--end-of-options",
+            &merge_base,
+            "--",
+        ],
+    ) else {
+        return;
+    };
+    let mut sources: FxHashSet<PathBuf> = renames.iter().map(|r| r.from.clone()).collect();
+    let mut destinations: FxHashSet<PathBuf> = renames.iter().map(|r| r.to.clone()).collect();
+    for pair in spanning.renames {
+        if !sources.contains(&pair.from) && !destinations.contains(&pair.to) {
+            sources.insert(pair.from.clone());
+            destinations.insert(pair.to.clone());
+            renames.push(pair);
+        }
+    }
+}
+
+/// The merge base of `git_ref` and `HEAD`.
+fn resolve_merge_base(root: &Path, git_ref: &str) -> Result<String, ChangedFilesError> {
+    let output = spawn_output(&mut git_command(root, &["merge-base", git_ref, "HEAD"]))
+        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    if !output.status.success() {
+        return Err(changed_files_error_from_output(&output));
+    }
+    let merge_base = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if merge_base.is_empty() {
+        return Err(ChangedFilesError::GitFailed(
+            "git merge-base returned empty output".to_owned(),
+        ));
+    }
+    Ok(merge_base)
+}
+
+/// The renames of one `--name-status -z` diff, and whether it changes a
+/// file.
+struct NameStatus {
+    renames: Vec<RenamedFile>,
+    changes_a_file: bool,
 }
 
 /// Run a `--name-status -z` diff and collect its `R` (rename) pairs.
@@ -582,11 +666,11 @@ pub fn try_get_renamed_files(
 /// The `-z` stream alternates status and path fields separated by NUL; rename
 /// and copy statuses (`R<score>` / `C<score>`) carry two path fields (old then
 /// new), every other status carries one.
-fn collect_git_rename_pairs(
+fn collect_git_name_status(
     cwd: &Path,
     toplevel: &Path,
     args: &[&str],
-) -> Result<Vec<RenamedFile>, ChangedFilesError> {
+) -> Result<NameStatus, ChangedFilesError> {
     let output = spawn_output(&mut git_command(cwd, args))
         .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
 
@@ -598,17 +682,21 @@ fn collect_git_rename_pairs(
         .stdout
         .split(|byte| *byte == 0)
         .filter(|field| !field.is_empty());
-    let mut renames = Vec::new();
-    while let Some(status) = fields.next() {
+    let mut status = NameStatus {
+        renames: Vec::new(),
+        changes_a_file: false,
+    };
+    while let Some(code) = fields.next() {
         let Some(first_path) = fields.next() else {
             break;
         };
-        match status.first() {
+        status.changes_a_file = true;
+        match code.first() {
             Some(b'R') => {
                 let Some(second_path) = fields.next() else {
                     break;
                 };
-                renames.push(RenamedFile {
+                status.renames.push(RenamedFile {
                     from: toplevel.join(git_path_from_bytes(first_path)),
                     to: toplevel.join(git_path_from_bytes(second_path)),
                 });
@@ -621,7 +709,7 @@ fn collect_git_rename_pairs(
             _ => {}
         }
     }
-    Ok(renames)
+    Ok(status)
 }
 
 /// Return the raw git diff from a ref's merge base through the working tree.
@@ -660,19 +748,7 @@ fn changed_diff(
 ) -> Result<String, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
-    let merge_base_output = spawn_output(&mut git_command(root, &["merge-base", git_ref, "HEAD"]))
-        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
-    if !merge_base_output.status.success() {
-        return Err(changed_files_error_from_output(&merge_base_output));
-    }
-    let merge_base = String::from_utf8_lossy(&merge_base_output.stdout)
-        .trim()
-        .to_owned();
-    if merge_base.is_empty() {
-        return Err(ChangedFilesError::GitFailed(
-            "git merge-base returned empty output".to_owned(),
-        ));
-    }
+    let merge_base = resolve_merge_base(root, git_ref)?;
 
     let mut args = vec!["diff"];
     args.extend(PATCH_DIFF_ARGS);
@@ -1032,6 +1108,10 @@ pub(crate) fn filter_duplication_by_path_scope(
         .retain(|finding| scope.contains(&finding.path));
     duplicates::refresh_scoped_report(report, root);
 }
+
+#[cfg(test)]
+#[path = "changed_files_rename_tests.rs"]
+mod rename_tests;
 
 #[cfg(test)]
 mod tests {

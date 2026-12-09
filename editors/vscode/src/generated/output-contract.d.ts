@@ -2280,6 +2280,13 @@ diff_risk?: (DiffRiskReport | null)
  */
 cleared_complexity?: (ClearedComplexityReport | null)
 /**
+ * New workspace packages and new internal workspace dependencies of the
+ * change, read from the changed `package.json` files. Advisory: no entry
+ * changes the verdict or the exit code. Absent when the change added
+ * neither.
+ */
+workspace_changes?: (WorkspaceChangesReport | null)
+/**
  * The run notices of the audit, such as a flag without effect or an
  * environment variable whose value the run ignores. The sub-analysis
  * sections carry the other workspace diagnostics. Absent when the run
@@ -14030,6 +14037,25 @@ writes_to_outer_binding: boolean
  * The helper returns two or more distinct string or number literals.
  */
 status_code_return: boolean
+}
+/**
+ * Advisory workspace changes of an audit: new workspace packages and new
+ * internal workspace dependencies. Facts only: no entry is a finding, and
+ * none changes the verdict or the exit code.
+ */
+export interface WorkspaceChangesReport {
+/**
+ * Workspace packages whose `package.json` did not exist at base, as
+ * `<manifest>::<name>` keys. Omitted when empty.
+ */
+workspace_package_added?: string[]
+/**
+ * Internal workspace dependencies that a changed `package.json` declares
+ * and the base manifest did not (`workspace:` protocol or a discovered
+ * workspace package name), as `<manifest>::<name>` keys. Omitted when
+ * empty.
+ */
+workspace_dependency_added?: string[]
 }
 /**
  * Envelope emitted by `fallow explain <issue-type> --format json`.

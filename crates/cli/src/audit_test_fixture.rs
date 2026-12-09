@@ -46,6 +46,7 @@ pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult 
         review_deltas: None,
         weakening_signals: Vec::new(),
         diff_risk: fallow_output::DiffRiskReport::default(),
+        workspace_changes: fallow_output::WorkspaceChangesReport::default(),
         routing: None,
         ownership: None,
         decision_surface: None,

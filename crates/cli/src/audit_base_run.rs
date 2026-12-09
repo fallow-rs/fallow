@@ -121,7 +121,7 @@ impl CliAuditBackend<'_> {
             base_run: self.base_run(),
             base_ref,
             changed_files: focus,
-            workspace_patterns: self.workspace_patterns(),
+            workspace_patterns: self.config_workspace_patterns(),
             head: self.head,
             type_aware: self.type_aware,
         }

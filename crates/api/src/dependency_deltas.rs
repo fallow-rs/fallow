@@ -246,32 +246,35 @@ pub fn dependency_anchors_from_manifests_with_workspaces(
             &pair.head,
             workspaces.and_then(|lookup| lookup.names_for(&pair.manifest)),
         );
-        if !deltas.added.is_empty() {
-            anchors.push(to_anchor(
-                &pair.manifest,
-                DependencyChangeKind::Added,
-                &deltas.added,
-                package_importers,
-            ));
-        }
-        if !deltas.workspace_added.is_empty() {
-            anchors.push(to_anchor(
-                &pair.manifest,
-                DependencyChangeKind::WorkspaceAdded,
-                &deltas.workspace_added,
-                package_importers,
-            ));
-        }
-        if !deltas.major_bumped.is_empty() {
-            anchors.push(to_anchor(
-                &pair.manifest,
-                DependencyChangeKind::MajorBump,
-                &deltas.major_bumped,
-                package_importers,
-            ));
-        }
+        push_manifest_anchors(&mut anchors, &pair.manifest, &deltas, package_importers);
     }
     anchors
+}
+
+/// Project the dependency deltas of one manifest onto its anchors, one per
+/// kind that has entries, in the order added, workspace added, major bump.
+#[expect(
+    clippy::implicit_hasher,
+    reason = "fallow standardizes on FxHashMap; the importer map is always built by the engine with the fallow hasher"
+)]
+pub fn push_manifest_anchors(
+    anchors: &mut Vec<DependencyAnchor>,
+    manifest: &str,
+    deltas: &ManifestDependencyDeltas,
+    package_importers: Option<&FxHashMap<String, PackageImporters>>,
+) {
+    for (kind, entries) in [
+        (DependencyChangeKind::Added, &deltas.added),
+        (
+            DependencyChangeKind::WorkspaceAdded,
+            &deltas.workspace_added,
+        ),
+        (DependencyChangeKind::MajorBump, &deltas.major_bumped),
+    ] {
+        if !entries.is_empty() {
+            anchors.push(to_anchor(manifest, kind, entries, package_importers));
+        }
+    }
 }
 
 /// Return `<manifest>::<name>` keys for newly added workspace packages whose

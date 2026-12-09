@@ -118,10 +118,9 @@ fn a_moved_manifest_adds_no_dependency_on_the_typed_decision_route() {
     );
 }
 
-#[test]
-fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
-    let tmp = TempDir::new().expect("temp dir");
-    let dir = tmp.path();
+/// A workspace repository whose `head` branch adds the internal edge
+/// `@acme/app -> @acme/shared` and the new workspace package `@acme/billing`.
+fn workspace_change_fixture(dir: &std::path::Path) {
     fs::create_dir_all(dir.join("packages/shared/src")).unwrap();
     fs::create_dir_all(dir.join("packages/app/src")).unwrap();
     fs::write(
@@ -178,6 +177,13 @@ fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
     )
     .unwrap();
     commit_all(dir, "add workspace edge and billing package");
+}
+
+#[test]
+fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
 
     // 1. fallow audit --brief --format json
     let brief_json_out = Command::new(fallow_bin())
@@ -242,16 +248,92 @@ fn workspace_package_and_workspace_edge_surface_in_audit_brief_and_audit() {
         "brief human must not report third-party dependency:\n{brief_stderr}"
     );
 
-    // 3. fallow audit --format json: the brief owns the workspace advisories.
-    let audit_json_out = Command::new(fallow_bin())
+    // 3. fallow audit --format json reports the same advisories in
+    // `workspace_changes`, and they do not fail the default gate.
+    let audit = audit_json(dir, &[]);
+    assert_eq!(audit["workspace_changes"], expected_workspace_changes());
+
+    // 4. fallow audit (human output) prints the advisory section.
+    let audit_human_out = Command::new(fallow_bin())
+        .args(["audit", "--base", "main"])
+        .current_dir(dir)
+        .output()
+        .expect("audit human runs");
+    assert!(audit_human_out.status.success());
+    let audit_stdout = String::from_utf8_lossy(&audit_human_out.stdout);
+    assert!(
+        audit_stdout
+            .contains("new workspace package: @acme/billing (packages/billing/package.json)")
+            && audit_stdout
+                .contains("new workspace dependency: @acme/shared (packages/app/package.json)"),
+        "audit human must report the workspace changes:\n{audit_stdout}"
+    );
+}
+
+fn expected_workspace_changes() -> Value {
+    serde_json::json!({
+        "workspace_package_added": ["packages/billing/package.json::@acme/billing"],
+        "workspace_dependency_added": ["packages/app/package.json::@acme/shared"],
+    })
+}
+
+fn audit_json(dir: &std::path::Path, extra: &[&str]) -> Value {
+    let output = Command::new(fallow_bin())
         .args(["audit", "--base", "main", "--format", "json"])
+        .args(extra)
         .current_dir(dir)
         .output()
         .expect("audit json runs");
     assert!(
-        audit_json_out.status.success(),
-        "advisory workspace changes must not fail the default gate: stderr={}",
-        String::from_utf8_lossy(&audit_json_out.stderr)
+        output.status.success(),
+        "advisory workspace changes must not fail the audit {extra:?}: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("audit JSON")
+}
+
+/// The workspace changes come from the shared audit runner, not from the
+/// dead-code result or the base snapshot.
+#[test]
+fn workspace_changes_survive_domain_selection_and_the_all_gate() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
+    for extra in [
+        &["--skip", "dead-code"][..],
+        &["--only", "dupes"][..],
+        &["--gate", "all"][..],
+    ] {
+        let audit = audit_json(dir, extra);
+        assert_eq!(
+            audit["workspace_changes"],
+            expected_workspace_changes(),
+            "audit {extra:?} must keep the workspace changes: {audit}"
+        );
+    }
+}
+
+/// The typed audit (the route of the MCP `audit` tool) reports the same
+/// workspace changes as the CLI.
+#[test]
+fn typed_audit_reports_the_cli_workspace_changes() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
+    let output = fallow_api::run_audit(&fallow_api::AuditOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(dir.to_path_buf()),
+            ..Default::default()
+        },
+        base: Some("main".to_string()),
+        ..Default::default()
+    })
+    .expect("typed audit runs");
+    let typed = fallow_api::serialize_audit_programmatic_json(output).expect("typed audit JSON");
+    assert_eq!(typed["workspace_changes"], expected_workspace_changes());
+    assert_eq!(
+        typed["workspace_changes"],
+        audit_json(dir, &[])["workspace_changes"]
     );
 }
 
@@ -304,5 +386,328 @@ fn a_manifest_renamed_from_a_template_file_is_a_new_workspace_package() {
         brief["deltas"]["workspace_package_added"],
         serde_json::json!(["packages/billing/package.json::@acme/billing"]),
         "a manifest renamed from a template is a new workspace package: {brief}"
+    );
+}
+
+/// Git gives both manifest versions, so the brief reports the manifest
+/// deltas also under the `all` gate, which makes no base snapshot.
+#[test]
+fn the_all_gate_brief_keeps_the_workspace_deltas() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
+    let brief = audit_json(dir, &["--brief", "--gate", "all"]);
+    assert_eq!(
+        brief["deltas"]["workspace_package_added"],
+        serde_json::json!(["packages/billing/package.json::@acme/billing"]),
+        "{brief}"
+    );
+    assert_eq!(
+        brief["deltas"]["workspace_dependency_added"],
+        serde_json::json!(["packages/app/package.json::@acme/shared"]),
+        "{brief}"
+    );
+}
+
+/// A workspace selection limits the workspace changes to its manifests.
+#[test]
+fn a_workspace_selection_limits_the_workspace_changes() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
+    let audit = audit_json(dir, &["--workspace", "@acme/app"]);
+    assert_eq!(
+        audit["workspace_changes"],
+        serde_json::json!({
+            "workspace_dependency_added": ["packages/app/package.json::@acme/shared"],
+        }),
+        "{audit}"
+    );
+}
+
+/// The base manifest is the merge-base version. A base branch that removed an
+/// edge after the fork does not make that edge new on the feature branch.
+#[test]
+fn a_base_branch_that_moved_on_adds_no_workspace_dependency() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("packages/shared/src")).unwrap();
+    fs::create_dir_all(dir.join("packages/app/src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/shared/package.json"),
+        r#"{"name":"@acme/shared","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/shared/src/index.ts"),
+        "export const shared = () => 42;\n",
+    )
+    .unwrap();
+    let app = |description: &str, dependency: bool| {
+        let dependencies = if dependency {
+            r#"{"@acme/shared":"workspace:*"}"#
+        } else {
+            "{}"
+        };
+        format!(
+            r#"{{"name":"@acme/app","description":"{description}","main":"src/index.ts","dependencies":{dependencies}}}"#
+        )
+    };
+    fs::write(dir.join("packages/app/package.json"), app("one", true)).unwrap();
+    fs::write(
+        dir.join("packages/app/src/index.ts"),
+        "import { shared } from '@acme/shared';\nexport const app = () => shared();\n",
+    )
+    .unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-b", "head"]);
+    fs::write(dir.join("packages/app/package.json"), app("two", true)).unwrap();
+    commit_all(dir, "describe the app");
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("packages/app/package.json"), app("one", false)).unwrap();
+    commit_all(dir, "drop the edge on main");
+    git(dir, &["checkout", "head"]);
+
+    let audit = audit_json(dir, &[]);
+    assert!(audit["workspace_changes"].is_null(), "{audit}");
+}
+
+/// Move `packages/app` to `packages/web` across a commit (the manifest
+/// deletion) and the index (the manifest at its new path), and add the new
+/// workspace package `@acme/extra` as a positive control.
+fn split_move_fixture(dir: &std::path::Path) {
+    workspace_change_fixture(dir);
+    let manifest = fs::read_to_string(dir.join("packages/app/package.json")).unwrap();
+    git(dir, &["branch", "-m", "head", "feature"]);
+    git(dir, &["checkout", "-b", "move"]);
+    git(dir, &["rm", "-q", "packages/app/package.json"]);
+    commit_all(dir, "remove the app manifest");
+    fs::create_dir_all(dir.join("packages/web")).unwrap();
+    fs::write(dir.join("packages/web/package.json"), &manifest).unwrap();
+    git(dir, &["mv", "packages/app/src", "packages/web/src"]);
+    git(dir, &["add", "packages/web/package.json"]);
+    add_extra_package(dir);
+}
+
+fn add_extra_package(dir: &std::path::Path) {
+    fs::create_dir_all(dir.join("packages/extra/src")).unwrap();
+    fs::write(
+        dir.join("packages/extra/package.json"),
+        r#"{"name":"@acme/extra","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/extra/src/index.ts"),
+        "export const extra = () => 1;\n",
+    )
+    .unwrap();
+    git(dir, &["add", "packages/extra"]);
+}
+
+/// The workspace changes of a run over `split_move_fixture`: only the
+/// positive control is new.
+fn assert_only_the_control_is_new(output: &std::process::Output) {
+    assert!(
+        output.status.success(),
+        "audit must succeed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let audit: Value = serde_json::from_slice(&output.stdout).expect("audit JSON");
+    assert_eq!(audit["kind"], "audit", "{audit}");
+    assert_eq!(
+        audit["workspace_changes"],
+        serde_json::json!({
+            "workspace_package_added": ["packages/extra/package.json::@acme/extra"],
+        }),
+        "a moved package and its existing edges are not new: {audit}"
+    );
+}
+
+/// A move that spans a commit and the index keeps the package old.
+#[test]
+fn a_move_across_a_commit_and_the_index_keeps_a_package_old() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    split_move_fixture(dir);
+    assert_only_the_control_is_new(&audit_output(dir, None));
+}
+
+fn audit_output(dir: &std::path::Path, diff: Option<&str>) -> std::process::Output {
+    let mut command = Command::new(fallow_bin());
+    command
+        .args(["audit", "--base", "feature", "--format", "json"])
+        .current_dir(dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if diff.is_some() {
+        command
+            .arg("--diff-stdin")
+            .stdin(std::process::Stdio::piped());
+    }
+    let mut child = command.spawn().expect("audit runs");
+    if let Some(diff) = diff {
+        use std::io::Write as _;
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(diff.as_bytes())
+            .expect("write diff");
+    }
+    child.wait_with_output().expect("audit output")
+}
+
+/// The diff of `--diff-stdin` decides the move of a manifest that it
+/// touches. Git pairs the new manifest with a deleted template of the same
+/// text, so without the diff the package reads as new. The supplied diff,
+/// limited to `packages/`, pairs it with the old manifest.
+#[test]
+fn a_shared_diff_rename_decides_a_manifest_move() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
+    let manifest = fs::read_to_string(dir.join("packages/app/package.json")).unwrap();
+    let moved = manifest.replace(
+        "\"main\": \"src/index.ts\",",
+        "\"main\": \"src/index.ts\",\n  \"private\": true,",
+    );
+    assert_ne!(moved, manifest, "fixture: the moved manifest must differ");
+    fs::create_dir_all(dir.join("fixtures")).unwrap();
+    fs::write(dir.join("fixtures/template.json"), &moved).unwrap();
+    commit_all(dir, "add a template");
+    git(dir, &["branch", "-m", "head", "feature"]);
+    git(dir, &["checkout", "-b", "move"]);
+    git(
+        dir,
+        &[
+            "rm",
+            "-q",
+            "packages/app/package.json",
+            "fixtures/template.json",
+        ],
+    );
+    fs::create_dir_all(dir.join("packages/web")).unwrap();
+    fs::write(dir.join("packages/web/package.json"), &moved).unwrap();
+    git(dir, &["mv", "packages/app/src", "packages/web/src"]);
+    git(dir, &["add", "packages/web/package.json"]);
+    add_extra_package(dir);
+
+    let git_pairing = git_capture(dir, &["diff", "--cached", "-M", "--name-status", "feature"]);
+    assert!(
+        git_pairing.contains("fixtures/template.json\tpackages/web/package.json"),
+        "fixture: git must pair the manifest with the template, got:\n{git_pairing}"
+    );
+    let without_diff: Value =
+        serde_json::from_slice(&audit_output(dir, None).stdout).expect("audit JSON");
+    assert!(
+        without_diff["workspace_changes"]["workspace_package_added"]
+            .as_array()
+            .is_some_and(|added| added
+                .iter()
+                .any(|key| key == "packages/web/package.json::@acme/app")),
+        "fixture: without the diff the package reads as new: {without_diff}"
+    );
+
+    let diff = git_capture(
+        dir,
+        &["diff", "--cached", "-M", "feature", "--", "packages/"],
+    );
+    assert!(
+        diff.contains("rename from packages/app/package.json"),
+        "fixture: the supplied diff must pair the old manifest, got:\n{diff}"
+    );
+    assert_only_the_control_is_new(&audit_output(dir, Some(&diff)));
+}
+
+/// A package that moves onto the path of a retired package keeps the
+/// manifest it moved from: only the dependency that the move adds is new.
+#[test]
+fn a_package_moved_onto_a_retired_path_keeps_its_own_base() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    let manifest = |name: &str, dependencies: &str| {
+        format!(
+            "{{\n  \"name\": \"{name}\",\n  \"main\": \"src/index.ts\",\n  \"dependencies\": {{\n{dependencies}\n  }}\n}}\n"
+        )
+    };
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    for (package, name) in [
+        ("shared", "@acme/shared"),
+        ("kept", "@acme/kept"),
+        ("new", "@acme/new"),
+    ] {
+        fs::create_dir_all(dir.join(format!("packages/{package}/src"))).unwrap();
+        fs::write(
+            dir.join(format!("packages/{package}/package.json")),
+            manifest(name, ""),
+        )
+        .unwrap();
+        fs::write(
+            dir.join(format!("packages/{package}/src/index.ts")),
+            "export const value = () => 1;\n",
+        )
+        .unwrap();
+    }
+    fs::create_dir_all(dir.join("packages/app/src")).unwrap();
+    fs::write(
+        dir.join("packages/app/package.json"),
+        manifest("@acme/app", "    \"@acme/kept\": \"workspace:*\""),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/app/src/index.ts"),
+        "export const app = () => 1;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("packages/web/src")).unwrap();
+    fs::write(
+        dir.join("packages/web/package.json"),
+        manifest("@acme/web", "    \"@acme/new\": \"workspace:*\""),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/web/src/index.ts"),
+        "export const web = () => 1;\n",
+    )
+    .unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+    git(dir, &["checkout", "-b", "feature"]);
+    git(dir, &["rm", "-r", "-q", "packages/web"]);
+    commit_all(dir, "retire web");
+    git(dir, &["mv", "packages/app", "packages/web"]);
+    fs::write(
+        dir.join("packages/web/package.json"),
+        manifest(
+            "@acme/app",
+            "    \"@acme/kept\": \"workspace:*\",\n    \"@acme/shared\": \"workspace:*\"",
+        ),
+    )
+    .unwrap();
+    git(dir, &["add", "-A"]);
+    let renames = git_capture(dir, &["diff", "--cached", "--name-status", "-M", "HEAD"]);
+    assert!(
+        renames.contains("packages/app/package.json\tpackages/web/package.json"),
+        "fixture: git must report the staged move, got:\n{renames}"
+    );
+
+    // Only the advisory is under test; the fixture has unused dependencies.
+    let audit = audit_json(dir, &["--only", "dupes"]);
+    assert_eq!(
+        audit["workspace_changes"],
+        serde_json::json!({
+            "workspace_dependency_added": ["packages/web/package.json::@acme/shared"],
+        }),
+        "{audit}"
     );
 }

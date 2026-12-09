@@ -86,6 +86,12 @@ When a change clears a complexity finding, the JSON has a top-level `cleared_com
 
 These are facts and not findings. Both flags are also true for good refactors: a parser that becomes two passes keeps its total. The object does not change the verdict or the exit code, and it needs no action by itself. It is absent when the audit has no base, or when the change cleared no complexity finding. The comparison reads one file and matches names as text. A function that shares its name with another function of its file is not in `functions`; `not_compared` counts such functions.
 
+## Workspace changes
+
+When a change adds a workspace package or internal workspace dependency, `fallow audit --format json` and the MCP `audit` tool include `workspace_changes`. `workspace_package_added` lists `<manifest>::<name>` keys for workspace packages whose `package.json` did not exist at base, such as `packages/billing/package.json::@acme/billing`. `workspace_dependency_added` lists `<manifest>::<name>` keys for internal workspace dependencies that a changed manifest adds, such as `packages/app/package.json::@acme/shared`. Internal dependencies match the `workspace:` protocol or a discovered workspace package name. The output omits each empty list, and omits `workspace_changes` when both lists are empty.
+
+Human `fallow audit` prints a "Workspace changes" section to stdout, with one line for the added packages and one line for the added dependencies. The runner discovers workspaces from the manifests and `workspaces.patterns`, so the section also appears with `--skip dead-code`, `--only dupes`, and `--gate all`. These entries are advisory: they do not change the verdict, the exit code, SARIF, or CodeClimate. With `--workspace` or `--changed-workspaces`, the lists cover only the manifests of the selected workspaces. `fallow audit --brief` reports the same keys in `deltas.workspace_package_added` and `deltas.workspace_dependency_added`, also with `--gate all`.
+
 ## JSON contract: which fields are severity-aware
 
 | Field | Severity-aware? | What it counts |

@@ -1,101 +1,89 @@
-//! Manifest deltas of `fallow audit --brief`: dependency anchors, newly
-//! added workspace packages, and their human lines.
+//! Human lines of the manifest deltas of `fallow audit` and
+//! `fallow audit --brief`. The shared audit runner reads the manifests
+//! (`fallow_api::audit_run::AuditManifestDeltas`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::check::CheckResult;
-use fallow_api::audit_run::{BaseFileReader, BaseRead};
+use fallow_api::audit_run::{AuditManifestDeltas, ManifestReadInput};
+use fallow_config::WorkspaceInfo;
+use fallow_engine::workspace_scope::WorkspaceScope;
 use rustc_hash::FxHashSet;
 
-use crate::base_worktree::git_toplevel;
+use super::AuditOptions;
+use crate::audit_brief::ReviewDeltas;
+use crate::audit_decision_surface::DependencyAnchor;
+use crate::check::CheckResult;
 
-/// Read every changed `package.json` at head and at base (through the batch
-/// git reader) and project the pairs onto dependency anchors and newly added
-/// workspace packages through the shared builders in
-/// `fallow_api::dependency_deltas`, so the CLI and the typed runtime cannot
-/// drift. Manifest keys are root-relative like every other anchor; the git read
-/// uses the repository-relative path. Best-effort like the weakening scan: an
-/// unreadable manifest yields nothing, and a base-reader error stops the scan.
-pub(super) fn compute_manifest_deltas(
-    root: &Path,
-    base_ref: &str,
-    changed_files: &FxHashSet<PathBuf>,
+/// The workspace selection of the audit (`--workspace`,
+/// `--changed-workspaces`). The head run already reported an invalid
+/// selection, so an error selects every workspace.
+pub(super) fn selected_workspaces(
+    opts: &AuditOptions<'_>,
+    workspaces: &[WorkspaceInfo],
+) -> Option<WorkspaceScope> {
+    fallow_engine::workspace_scope::resolve_workspace_scope(
+        opts.root,
+        opts.workspace,
+        opts.changed_workspaces,
+        workspaces,
+    )
+    .ok()
+    .flatten()
+}
+
+/// The dependency anchors and the new workspace packages of the review-brief
+/// benchmark corpus, read outside the timed path. Queries renames only when a
+/// manifest changed.
+pub(super) fn preloaded_manifest_deltas(
+    opts: &AuditOptions<'_>,
     check: Option<&CheckResult>,
-    rename_old_path: &dyn Fn(&str) -> Option<String>,
-) -> (
-    Vec<crate::audit_decision_surface::DependencyAnchor>,
-    Vec<String>,
-) {
-    use fallow_api::dependency_deltas::{
-        ManifestPair, WorkspaceLookup, dependency_anchors_from_manifests_with_workspaces,
-        is_manifest_path, workspace_package_deltas_from_manifests,
+    changed_files: &FxHashSet<PathBuf>,
+    base_ref: &str,
+) -> (Vec<DependencyAnchor>, Vec<String>) {
+    let renames = if changed_files
+        .iter()
+        .any(|path| path.ends_with("package.json"))
+    {
+        fallow_api::audit_run::renamed_files(opts.root, base_ref)
+    } else {
+        Vec::new()
     };
-
-    let Some(git_root) = git_toplevel(root) else {
-        return (Vec::new(), Vec::new());
-    };
-    let root_prefix = root
-        .strip_prefix(&git_root)
-        .unwrap_or_else(|_| Path::new(""));
-    let mut manifests: Vec<(String, PathBuf, &PathBuf)> = Vec::new();
-    for abs in changed_files {
-        let (Ok(root_relative), Ok(git_relative)) =
-            (abs.strip_prefix(root), abs.strip_prefix(&git_root))
-        else {
-            continue;
-        };
-        let manifest = root_relative.to_string_lossy().replace('\\', "/");
-        if is_manifest_path(&manifest) {
-            manifests.push((manifest, git_relative.to_path_buf(), abs));
-        }
-    }
-    if manifests.is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-    manifests.sort();
-    let Some(mut reader) = BaseFileReader::spawn(root) else {
-        return (Vec::new(), Vec::new());
-    };
-
-    let mut pairs = Vec::new();
-    for (manifest, git_relative, abs) in manifests {
-        let Ok(head) = std::fs::read_to_string(abs) else {
-            continue;
-        };
-        let mut base = match reader.read(base_ref, &git_relative) {
-            BaseRead::Content(base) => Some(base),
-            BaseRead::Missing => None,
-            BaseRead::Error => break,
-        };
-        // A manifest that moved with its package (`git mv packages/a
-        // packages/b`) is not new: read it at its pre-rename path so its
-        // dependency list is diffed, not reported wholesale as added.
-        // Git also pairs a new manifest with any file of similar text, such
-        // as a template JSON. Only a manifest source keeps the package old.
-        if base.is_none()
-            && let Some(old) = rename_old_path(&manifest).filter(|old| is_manifest_path(old))
-        {
-            base = match reader.read(base_ref, &root_prefix.join(old)) {
-                BaseRead::Content(base) => Some(base),
-                BaseRead::Missing => None,
-                BaseRead::Error => break,
-            };
-        }
-        pairs.push(ManifestPair {
-            manifest,
-            base,
-            head,
-        });
-    }
-    let package_importers = check.and_then(|c| c.package_importers.as_ref());
-    let workspaces = check.map(|c| WorkspaceLookup::new(&c.workspaces, root));
-    let anchors = dependency_anchors_from_manifests_with_workspaces(
-        &pairs,
-        package_importers,
-        workspaces.as_ref(),
+    let manifests = AuditManifestDeltas::read(
+        &ManifestReadInput {
+            root: opts.root,
+            base_ref,
+            changed_files,
+            renames: &renames,
+            shared_diff: None,
+        },
+        || super::audit_workspace_patterns(opts),
+        |workspaces| selected_workspaces(opts, workspaces),
     );
-    let workspace_packages = workspace_package_deltas_from_manifests(&pairs, workspaces.as_ref());
-    (anchors, workspace_packages)
+    (
+        manifests.dependency_anchors(check.and_then(|check| check.package_importers.as_ref())),
+        manifests.workspace_packages_added(),
+    )
+}
+
+/// Write the manifest keys onto the brief deltas. Git gives both manifest
+/// versions, so the keys need no base snapshot: without one, a manifest
+/// change still creates the deltas. Returns whether a base snapshot built the
+/// deltas, because the graph deltas and the decisions on them need one.
+pub(super) fn fill_review_deltas(
+    review_deltas: &mut Option<ReviewDeltas>,
+    dependency_anchors: &[DependencyAnchor],
+    workspace_packages_added: Vec<String>,
+) -> bool {
+    let has_base_snapshot = review_deltas.is_some();
+    if has_base_snapshot || !dependency_anchors.is_empty() || !workspace_packages_added.is_empty() {
+        let deltas = review_deltas.get_or_insert_with(Default::default);
+        fallow_api::dependency_deltas::fill_dependency_delta_keys(deltas, dependency_anchors);
+        fallow_api::dependency_deltas::fill_workspace_package_delta_keys(
+            deltas,
+            workspace_packages_added,
+        );
+    }
+    has_base_snapshot
 }
 
 /// The human lines of the advisory workspace changes: new workspace packages
