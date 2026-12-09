@@ -539,6 +539,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
                         attempts: Vec::new(),
                         cached,
                         resumed: false,
+                        timeout_cause: None,
                     },
                 )
             })

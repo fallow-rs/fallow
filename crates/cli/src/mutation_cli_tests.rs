@@ -453,6 +453,7 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
         type_error_codes: Vec::new(),
         equivalence_hint: None,
         witness: None,
+        timeout_cause: None,
     }
 }
 
@@ -2677,3 +2678,6 @@ mod reach_line;
 
 #[path = "mutation_cli_watchdog_tests.rs"]
 mod watchdog_note;
+
+#[path = "mutation_cli_timeout_cause_tests.rs"]
+mod timeout_cause;

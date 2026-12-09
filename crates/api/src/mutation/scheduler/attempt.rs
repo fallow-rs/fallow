@@ -1,6 +1,6 @@
 //! The constructors of an [`Attempt`].
 
-use fallow_output::{MutantFailureKind, MutantStatus};
+use fallow_output::{MutantFailureKind, MutantStatus, MutantTimeoutCause};
 
 use super::super::protocol::RunResult;
 use super::classification::{kill_kind, matrix_evidence};
@@ -25,6 +25,7 @@ impl Attempt {
             dropped_tests: Vec::new(),
             settled: false,
             no_result: false,
+            timeout_cause: None,
         }
     }
 
@@ -42,6 +43,7 @@ impl Attempt {
             dropped_tests,
             settled: true,
             no_result: false,
+            timeout_cause: None,
         }
     }
 
@@ -50,9 +52,12 @@ impl Attempt {
         killed_by: Option<String>,
         duration_ms: Option<u64>,
     ) -> Self {
-        let failure_kind = match status {
-            MutantStatus::Timeout => Some(MutantFailureKind::Timeout),
-            _ => None,
+        let (failure_kind, timeout_cause) = match status {
+            MutantStatus::Timeout => (
+                Some(MutantFailureKind::Timeout),
+                Some(MutantTimeoutCause::Clock),
+            ),
+            _ => (None, None),
         };
         Self {
             status,
@@ -65,6 +70,7 @@ impl Attempt {
             dropped_tests: Vec::new(),
             settled: false,
             no_result: false,
+            timeout_cause,
         }
     }
 
@@ -89,6 +95,15 @@ impl Attempt {
             killing_tests,
             kill_matrix_complete,
             failure_kind: kind.or(decided.failure_kind),
+            // A runtime with no thread CPU clock checks the loop budget on
+            // the wall clock and sends no `loop_timeout`.
+            timeout_cause: decided.timeout_cause.map(|cause| {
+                if result.loop_timeout {
+                    MutantTimeoutCause::LoopCheck
+                } else {
+                    cause
+                }
+            }),
             settled: status == MutantStatus::Timeout
                 && result.loop_timeout
                 && job.loop_settles

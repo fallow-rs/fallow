@@ -2121,6 +2121,10 @@ export type MutantEquivalenceHint = ("type-non-nullish" | "constant-parameter")
  */
 export type MutationReplayVerdict = ("witness" | "no_witness_found" | "unstable" | "timeout" | "not_callable" | "not_replayable")
 /**
+ * What stopped a run that timed out.
+ */
+export type MutantTimeoutCause = ("loop_check" | "clock")
+/**
  * Why the type check did not check a survivor.
  */
 export type MutationTypecheckSkipReason = ("no-project" | "not-type-checked" | "source-changed" | "file-missing" | "unsupported-file")
@@ -23484,6 +23488,14 @@ sampled_out: number
  * They are part of `counts.pending`.
  */
 mutant_time_capped: number
+/**
+ * The `timeout` mutants with the `timeout_cause` `clock`. They are part
+ * of `counts.timeout` and count as detected in `score`. Host load can
+ * cause a clock timeout, so this count shows how much of the score
+ * depends on the wall clock. A report from a version before this field
+ * has no such field, so it reads as 0.
+ */
+clock_timeouts?: number
 }
 /**
  * One mutant of a run.
@@ -23678,6 +23690,13 @@ equivalence_hint?: (MutantEquivalenceHint | null)
  * of its export.
  */
 witness?: (MutantWitness | null)
+/**
+ * What stopped the run that gave a `timeout` status: the loop check of
+ * the mutant switch, or a clock. Absent for each other status, and for
+ * a `timeout` of a report from a version before this field. A retried
+ * timeout has the cause of its retry.
+ */
+timeout_cause?: (MutantTimeoutCause | null)
 }
 /**
  * The edit of a mutant, without project text.

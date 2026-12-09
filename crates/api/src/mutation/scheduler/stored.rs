@@ -110,6 +110,7 @@ fn stored_outcome(
         attempts: Vec::new(),
         cached: source == StoredSource::Cache,
         resumed: source == StoredSource::Journal,
+        timeout_cause: None,
     }
 }
 

@@ -293,6 +293,13 @@ fn summary_line(report: &MutationReport) -> String {
         "killed {}  survived {}  timeout {}",
         counts.killed, counts.survived, counts.timeout
     );
+    if let Some(points) = clock_points(report) {
+        let _ = write!(
+            line,
+            " ({} by the clock, {points:.1} points of the score)",
+            report.summary.clock_timeouts
+        );
+    }
     for (label, count) in [
         ("pending", counts.pending),
         ("equivalent", counts.equivalent),
@@ -317,6 +324,20 @@ fn summary_line(report: &MutationReport) -> String {
     }
     let _ = write!(line, "  {}", completion_text(report));
     line
+}
+
+/// The score points that the clock timeouts give: the score falls by this
+/// much when each of them is a survivor. `None` with no clock timeout and in
+/// a mode with no score.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "mutant counts are far below 2^52"
+)]
+fn clock_points(report: &MutationReport) -> Option<f64> {
+    let counts = &report.summary.counts;
+    let scored = counts.killed + counts.timeout + counts.survived;
+    (report.summary.clock_timeouts > 0 && report.summary.score.is_some() && scored > 0)
+        .then(|| report.summary.clock_timeouts as f64 * 100.0 / scored as f64)
 }
 
 fn mutant_head(mutant: &MutantResult) -> String {

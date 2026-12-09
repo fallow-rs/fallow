@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fallow_output::{MutantAttempt, MutantFailureKind, MutantStatus};
+use fallow_output::{MutantAttempt, MutantFailureKind, MutantStatus, MutantTimeoutCause};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::manifest::RunnerRange;
@@ -191,6 +191,9 @@ pub struct MutantOutcome {
     /// True when the result comes from the journal of an interrupted run.
     /// The mutant did not run.
     pub resumed: bool,
+    /// What stopped the run that gave a `timeout` status. The cache and the
+    /// journal store no timeout, so each timeout comes from a run.
+    pub timeout_cause: Option<MutantTimeoutCause>,
 }
 
 impl MutantOutcome {
@@ -207,6 +210,7 @@ impl MutantOutcome {
             attempts: Vec::new(),
             cached: false,
             resumed: false,
+            timeout_cause: None,
         }
     }
 }
@@ -501,6 +505,8 @@ struct Attempt {
     /// retry can then tell host load from a hang, so no load check settles
     /// the timeout (issue #5528).
     no_result: bool,
+    /// What stopped a `timeout` run. `None` for each other status.
+    timeout_cause: Option<MutantTimeoutCause>,
 }
 
 /// A companion that has sent `ready`, with a dry run or a taken test index.
@@ -1523,6 +1529,9 @@ fn record(
             attempts: Vec::new(),
             cached: false,
             resumed: false,
+            timeout_cause: attempt
+                .timeout_cause
+                .filter(|_| attempt.status == MutantStatus::Timeout),
         },
     );
 }

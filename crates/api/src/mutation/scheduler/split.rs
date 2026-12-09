@@ -177,6 +177,15 @@ impl Split {
                 && attempts
                     .iter()
                     .any(|(_, attempt)| same_status(attempt) && attempt.no_result),
+            // A loop check of one part detects the mutant on the CPU clock,
+            // whatever stopped the other parts.
+            timeout_cause: if attempts.iter().any(|(_, attempt)| {
+                same_status(attempt) && attempt.timeout_cause == Some(MutantTimeoutCause::LoopCheck)
+            }) {
+                Some(MutantTimeoutCause::LoopCheck)
+            } else {
+                decisive.timeout_cause
+            },
             ..decisive
         }
     }
@@ -650,6 +659,28 @@ mod tests {
             merged.no_result,
             "the part that the watchdog stopped gave no result"
         );
+    }
+
+    #[test]
+    fn a_timeout_has_the_loop_check_cause_when_any_part_has_it() {
+        for (loop_part, clock_part) in [("c::t", "a::t"), ("a::t", "c::t")] {
+            let loop_check = Attempt {
+                settled: true,
+                timeout_cause: Some(MutantTimeoutCause::LoopCheck),
+                ..of(MutantStatus::Timeout)
+            };
+            let (split, started) = split_of(2);
+            assert!(split.end(loop_part, Some(loop_check), started).is_none());
+            let (_, merged, _) = split
+                .end(clock_part, Some(of(MutantStatus::Timeout)), started)
+                .expect("ended");
+            assert!(merged.settled);
+            assert_eq!(
+                merged.timeout_cause,
+                Some(MutantTimeoutCause::LoopCheck),
+                "the loop check of {loop_part} detects the mutant on its own"
+            );
+        }
     }
 
     #[test]
