@@ -395,12 +395,7 @@ fn target_origins(
                 return;
             }
             let symbol: Vec<String> = member_path.split('.').map(str::to_owned).collect();
-            let Some(import) = origins.module(at.file_id).and_then(|module| {
-                module
-                    .resolved_imports
-                    .iter()
-                    .find(|import| import.info.source == **specifier)
-            }) else {
+            let Some(import) = origins.import_by_source(at.file_id, specifier) else {
                 return;
             };
             origins.resolved_import_symbol_origin(import, &symbol)

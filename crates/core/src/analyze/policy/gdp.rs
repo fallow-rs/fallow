@@ -75,6 +75,9 @@ pub(super) struct ProofOrigins<'a> {
     memo: FxHashMap<SymbolKey, Origin>,
     active: FxHashSet<SymbolKey>,
     sites: FxHashMap<SymbolKey, Origin>,
+    /// The first resolved import of each specifier, by module. Built on the
+    /// first lookup in a module.
+    imports_by_source: FxHashMap<FileId, FxHashMap<&'a str, &'a ResolvedImport>>,
 }
 
 impl<'a> ProofOrigins<'a> {
@@ -88,7 +91,28 @@ impl<'a> ProofOrigins<'a> {
             memo: FxHashMap::default(),
             active: FxHashSet::default(),
             sites: FxHashMap::default(),
+            imports_by_source: FxHashMap::default(),
         }
+    }
+
+    /// The first resolved import of `source` in `file_id`.
+    pub(super) fn import_by_source(
+        &mut self,
+        file_id: FileId,
+        source: &str,
+    ) -> Option<&'a ResolvedImport> {
+        let module = self.modules.get(&file_id).copied()?;
+        self.imports_by_source
+            .entry(file_id)
+            .or_insert_with(|| {
+                let mut index = FxHashMap::default();
+                for import in &module.resolved_imports {
+                    index.entry(import.info.source.as_str()).or_insert(import);
+                }
+                index
+            })
+            .get(source)
+            .copied()
     }
 
     /// The resolved module of `file_id`.
