@@ -220,9 +220,10 @@ struct ProofExports {
 /// The names that a module exports, also through named re-exports, through
 /// the modules that its star re-exports (`export *` and `export type *`)
 /// reach, and through the modules of its namespace re-exports
-/// (`export * as N`). A star re-export never forwards `default`. The names
-/// of a namespace re-export resolve from its target module, so `N.Part`
-/// has the origin of `Part` in that module. A namespace re-export of a
+/// (`export * as N`), also when a named export forwards such a namespace
+/// from another module. A star re-export never forwards `default`. The
+/// names of a namespace re-export resolve from its target module, so
+/// `N.Part` has the origin of `Part` in that module. A namespace re-export of a
 /// package forwards each export of the package. A star re-export of a
 /// package forwards the names that the analysis checks one by one, because
 /// fallow does not read the export names of a package.
@@ -259,6 +260,32 @@ fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
                 .filter(|name| with_default || name != "default")
                 .map(|name| (base, name)),
         );
+        // A named export can forward a namespace: an exported namespace
+        // import, or a named re-export of a namespace re-export.
+        let named = module
+            .exports
+            .iter()
+            .map(|export| export.name.to_string())
+            .chain(
+                module
+                    .re_exports
+                    .iter()
+                    .filter(|re_export| {
+                        re_export.info.exported_name != "*"
+                            && !super::gdp::is_whole_module_reexport(&re_export.info)
+                    })
+                    .map(|re_export| re_export.info.exported_name.clone()),
+            );
+        for name in named.filter(|name| with_default || name != "default") {
+            let Some((source, target)) = origins.namespace_target(current, &name) else {
+                continue;
+            };
+            if let Some(target) = target.internal_file_id() {
+                work.push((target, target, true));
+            } else if super::gdp::names_npm_package(source, target) {
+                exports.namespace_packages.push(source.to_owned());
+            }
+        }
         for re_export in module
             .re_exports
             .iter()

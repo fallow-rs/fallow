@@ -105,6 +105,52 @@ impl<'a> ProofOrigins<'a> {
             .copied()
     }
 
+    /// The specifier and the target of the namespace that the export `name`
+    /// of `file_id` forwards: a namespace re-export (`export * as N from
+    /// './m'`), an exported namespace import (`import * as N from './m';
+    /// export { N }`), or a named re-export or import of such an export.
+    /// `None` for another export.
+    pub(super) fn namespace_target(
+        &self,
+        file_id: FileId,
+        name: &str,
+    ) -> Option<(&'a str, &'a ResolveResult)> {
+        let edges = self.edges;
+        let mut current = file_id;
+        let mut name = name.to_owned();
+        for _ in 0..MAX_PROVENANCE_DEPTH {
+            let module = self.modules.get(&current).copied()?;
+            let (target, imported) = if let Some(re_export) =
+                module.re_exports.iter().find(|re_export| {
+                    edges.follows(re_export.info.is_type_only)
+                        && re_export.info.exported_name == name
+                }) {
+                if is_whole_module_reexport(&re_export.info) {
+                    return Some((&re_export.info.source, &re_export.target));
+                }
+                (&re_export.target, re_export.info.imported_name.clone())
+            } else {
+                let export = module.exports.iter().find(|export| {
+                    edges.follows(export.is_type_only) && export.name.matches_str(&name)
+                })?;
+                let local = export.local_name.as_deref().unwrap_or(name.as_str());
+                let import = module.resolved_imports.iter().find(|import| {
+                    import.info.local_name == local && edges.follows(import.info.is_type_only)
+                })?;
+                match &import.info.imported_name {
+                    ImportedName::Namespace => {
+                        return Some((&import.info.source, &import.target));
+                    }
+                    ImportedName::Named(imported) => (&import.target, imported.clone()),
+                    ImportedName::Default | ImportedName::SideEffect => return None,
+                }
+            };
+            current = target.internal_file_id()?;
+            name = imported;
+        }
+        None
+    }
+
     /// The resolved module of `file_id`.
     pub(super) fn module(&self, file_id: FileId) -> Option<&'a ResolvedModule> {
         self.modules.get(&file_id).copied()

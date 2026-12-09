@@ -814,3 +814,38 @@ fn proof_forging_protects_only_the_package_names_that_an_allowed_star_forwards()
         ]
     );
 }
+
+#[test]
+fn proof_forging_follows_a_named_forward_of_a_namespace_re_export() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            ("src/catalog.ts", "export interface Part { part: 1 }\n"),
+            ("src/local.ts", "export interface Item { item: 1 }\n"),
+            (
+                "src/middle.ts",
+                "export type * as Catalog from './catalog';\n",
+            ),
+            (
+                "src/proofs/index.ts",
+                "import type * as Local from '../local';\n\
+                 export type { Catalog } from '../middle';\n\
+                 export type { Local };\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { Catalog, Local } from './proofs';\n\
+                 export const part = {} as Catalog.Part;\n\
+                 export const item = {} as Local.Item;\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [
+            pair("src/index.ts", "forged proof Catalog.Part (as)"),
+            pair("src/index.ts", "forged proof Local.Item (as)"),
+        ]
+    );
+}
