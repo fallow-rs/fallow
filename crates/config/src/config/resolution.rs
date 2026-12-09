@@ -1377,14 +1377,15 @@ impl ResolvedConfig {
             })
     }
 
-    /// Whether a rule pack rule reports exported provers. Such a rule reads
-    /// the import binding references of each module, so analysis keeps them.
+    /// Whether a rule pack rule reports exported provers or forged proof
+    /// types. Such a rule reads the proof facts of each module, so analysis
+    /// keeps them.
     #[must_use]
-    pub fn reads_prover_exports(&self) -> bool {
+    pub fn reads_proof_facts(&self) -> bool {
         self.rule_packs.iter().any(|pack| {
             pack.rules
                 .iter()
-                .any(crate::rule_pack::RulePackRule::checks_exported_provers)
+                .any(|rule| rule.checks_exported_provers() || rule.checks_proof_forging())
         })
     }
 

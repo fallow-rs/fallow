@@ -1,5 +1,6 @@
 mod banned_deps;
 mod gdp;
+mod proof_forging;
 mod prover_leaks;
 mod tsconfig_leaves;
 mod tsconfig_soundness;
@@ -166,32 +167,7 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     let mut scoped_file_counts: Vec<usize> = vec![0; rules.len()];
     let mut zones_by_file: FxHashMap<FileId, Option<&str>> = FxHashMap::default();
 
-    let producer_rules_enabled = rules.iter().any(|rule| rule.rule.kind.is_proof_producer());
-    let mut origins = gdp::ProofOrigins::new(
-        if producer_rules_enabled {
-            resolved_modules
-        } else {
-            &[]
-        },
-        gdp::EdgeKinds::Values,
-    );
-    let files_by_path = if producer_rules_enabled {
-        relative_paths(graph, config)
-    } else {
-        FxHashMap::default()
-    };
-    let producer_targets = gdp::resolve_producer_targets(&rules, &mut origins, &files_by_path);
-    let paths_by_id: FxHashMap<FileId, String> = files_by_path
-        .into_iter()
-        .map(|(path, file_id)| (file_id, path))
-        .collect();
-    let prover_leaks = prover_leaks::collect_provers(
-        &rules,
-        &producer_targets,
-        &mut origins,
-        modules,
-        &paths_by_id,
-    );
+    let mut producers = producer_state(&rules, graph, config, modules, resolved_modules);
     let mut kind_sites = Vec::new();
     for node in graph.modules() {
         let zone = *zones_by_file.entry(node.file_id).or_insert_with(|| {
@@ -214,10 +190,13 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
                 violations: &mut violations,
             },
             &mut ProducerScan {
-                origins: &mut origins,
-                targets: &producer_targets,
+                origins: &mut producers.origins,
+                targets: &producers.targets,
                 kind_sites: &mut kind_sites,
-                prover_leaks: &prover_leaks,
+                prover_leaks: &producers.prover_leaks,
+                type_origins: &mut producers.type_origins,
+                proof_types: &producers.proof_types,
+                files_by_path: &producers.files_by_path,
             },
         );
     }
@@ -244,6 +223,58 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     }
 
     violations
+}
+
+/// The proof producer state that the per-file scan reads.
+struct ProducerState<'a> {
+    origins: gdp::ProofOrigins<'a>,
+    /// Origins that also follow type-only edges, for proof type references.
+    type_origins: gdp::ProofOrigins<'a>,
+    targets: gdp::ProducerTargets,
+    prover_leaks: prover_leaks::ProverLeaks,
+    proof_types: proof_forging::ProofTypes,
+    files_by_path: FxHashMap<String, FileId>,
+}
+
+/// Resolve the factories, provers and proof types of the proof producer
+/// rules. Without such a rule, the state is empty and reads no module.
+fn producer_state<'a>(
+    rules: &[CompiledRule<'_>],
+    graph: &ModuleGraph,
+    config: &ResolvedConfig,
+    modules: &[ModuleInfo],
+    resolved_modules: &'a [ResolvedModule],
+) -> ProducerState<'a> {
+    let producer_rules_enabled = rules.iter().any(|rule| rule.rule.kind.is_proof_producer());
+    let forging_rules_enabled = rules.iter().any(|rule| rule.rule.checks_proof_forging());
+    let modules_if = |enabled: bool| if enabled { resolved_modules } else { &[] };
+    let mut origins =
+        gdp::ProofOrigins::new(modules_if(producer_rules_enabled), gdp::EdgeKinds::Values);
+    let files_by_path = if producer_rules_enabled {
+        relative_paths(graph, config)
+    } else {
+        FxHashMap::default()
+    };
+    let targets = gdp::resolve_producer_targets(rules, &mut origins, &files_by_path);
+    let mut type_origins = gdp::ProofOrigins::new(
+        modules_if(forging_rules_enabled),
+        gdp::EdgeKinds::ValuesAndTypes,
+    );
+    let proof_types = proof_forging::collect_proof_types(rules, &mut type_origins, &files_by_path);
+    let paths_by_id: FxHashMap<FileId, String> = files_by_path
+        .iter()
+        .map(|(path, file_id)| (*file_id, path.clone()))
+        .collect();
+    let prover_leaks =
+        prover_leaks::collect_provers(rules, &targets, &mut origins, modules, &paths_by_id);
+    ProducerState {
+        origins,
+        type_origins,
+        targets,
+        prover_leaks,
+        proof_types,
+        files_by_path,
+    }
 }
 
 /// The project-root-relative path of each module, with `/` separators.
@@ -279,6 +310,10 @@ struct ProducerScan<'s, 'a> {
     targets: &'s gdp::ProducerTargets,
     kind_sites: &'s mut Vec<gdp::KindSite>,
     prover_leaks: &'s prover_leaks::ProverLeaks,
+    /// Origins that also follow type-only edges, for proof type references.
+    type_origins: &'s mut gdp::ProofOrigins<'a>,
+    proof_types: &'s proof_forging::ProofTypes,
+    files_by_path: &'s FxHashMap<String, FileId>,
 }
 
 /// Evaluate applicable rules for one analyzed module, bumping scope counts and
@@ -319,23 +354,31 @@ fn collect_node_policy_violations(
         producers.kind_sites,
         &input.config.root,
     );
-    if !producers.prover_leaks.is_empty()
+    if (!producers.prover_leaks.is_empty() || !producers.proof_types.is_empty())
         && let Ok(relative) = node.path.strip_prefix(&input.config.root)
     {
         let relative = relative.to_string_lossy().replace('\\', "/");
+        let mut collection = PolicyCollectionInput {
+            in_scope: &scope.in_scope,
+            module,
+            node,
+            master: scope.master,
+            declared_deps: input.declared_deps,
+            suppressions: input.suppressions,
+            line_offsets_by_file: input.line_offsets_by_file,
+            violations: input.violations,
+        };
         prover_leaks::collect_prover_leak_violations(
-            &mut PolicyCollectionInput {
-                in_scope: &scope.in_scope,
-                module,
-                node,
-                master: scope.master,
-                declared_deps: input.declared_deps,
-                suppressions: input.suppressions,
-                line_offsets_by_file: input.line_offsets_by_file,
-                violations: input.violations,
-            },
+            &mut collection,
             producers.origins,
             producers.prover_leaks,
+            &relative,
+        );
+        proof_forging::collect_forging_violations(
+            &mut collection,
+            producers.type_origins,
+            producers.proof_types,
+            producers.files_by_path,
             &relative,
         );
     }

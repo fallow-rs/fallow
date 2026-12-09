@@ -10,7 +10,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 528;
+pub(super) const CACHE_VERSION: u32 = 529;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -56,7 +56,7 @@ macro_rules! assert_cached_type_size {
     };
 }
 
-assert_cached_type_size!(CachedModule, 1704);
+assert_cached_type_size!(CachedModule, 1712);
 assert_cached_type_size!(CachedNamespaceObjectAlias, 72);
 // The call facts blob of `CachedModule` encodes these types. A blob that an
 // older shape wrote does not decode, and the entry then parses again on each
@@ -296,6 +296,8 @@ pub struct CachedModule {
     /// Import binding references for `fallow trace --dependency`. Round-trips
     /// so the dependency usage trace sees them on warm-cache loads.
     pub import_binding_references: Vec<fallow_types::extract::ImportBindingReference>,
+    /// Call declarators and proof forging sites for proof producer rules.
+    pub proof_facts: Option<Box<fallow_types::extract::ProofFacts>>,
     /// Misplaced `"use client"` / `"use server"` directive sites.
     /// Round-trips so the `misplaced-directive` detector sees them on
     /// warm-cache loads.

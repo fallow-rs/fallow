@@ -70,8 +70,12 @@ error by suppressing a downstream detector.
   Arbitrary wrappers stay outside the check, and ambiguous origins pass
   unless the rule sets `strictProvenance`.
   A rule with `noExportedProvers` first collects its provers: each
-  top-level declarator whose whole initializer is a factory call of the
-  rule (an `InitializerCall` import binding reference). The rule reports
+  top-level `const` declarator whose whole initializer is a factory call of
+  the rule, and the factory call of `export default <call>`. The extractor
+  records these call positions in `ModuleInfo::proof_facts`. The call can
+  be an imported call site or a call of a `module` factory that the same
+  module declares. A `let` or `var` binding is not a prover, because code
+  can assign it again. The rule reports
   each value export of a prover. A forward pass then starts at each such
   export and follows the re-export edges that point at the exporting
   module (`crates/core/src/analyze/policy/prover_leaks.rs`). It keeps an
@@ -81,11 +85,30 @@ error by suppressing a downstream detector.
   `export * as ns` adds a path segment, up to four segments, and the pass
   stops after 100,000 kept edges, because namespace cycles in an untrusted
   project can multiply the paths. The rule
-  reports each kept edge outside `allowedFiles`. It needs the import
-  binding references after resolution, so `release_resolution_payloads`
-  keeps them while such a rule is on. `export default factory()`, a
-  reassigned `let` prover, and provers of a factory that the same file
-  declares stay outside the check.
+  reports each kept edge outside `allowedFiles`.
+  A rule with `noProofForging` reports each site outside `allowedFiles`
+  that forges a proof type (`crates/core/src/analyze/policy/proof_forging.rs`).
+  The proof types are the exports of the modules in `allowedFiles`, also
+  named re-exports, and the `proofTypes` entries. A `gdp-proof-producer`
+  rule adds `@gdp-ts/core` `Proof` and `Named`. The extractor records each
+  type reference in a forging position: the target type of `x as T` and
+  `<T>x`, the type of `let x!: T`, the type of an ambient variable, and the
+  return type of `declare function`. A parameter type of a function type
+  and a `typeof` query do not make a value of the type, so the extractor
+  skips them. It also records each `declare module "<specifier>"` with a
+  body. The analysis resolves each reference with a second `ProofOrigins`
+  that also follows type-only imports, exports and re-exports
+  (`EdgeKinds::ValuesAndTypes`). A module augmentation forges a proof when
+  its specifier is the package of a listed proof type, or when it resolves
+  to a module in `allowedFiles` or to a module that declares a listed proof
+  type. An import of the same specifier in the file gives the resolved
+  module; else a relative specifier resolves against the file directory.
+  `satisfies`, a non-null `!`, `any` and object spread stay outside the
+  check. A local type alias of a proof type and an `import("...")` type
+  also stay outside the check: the extractor records only the root name of
+  a type reference. Both checks read `ModuleInfo::proof_facts` after
+  resolution, so `release_resolution_payloads` keeps the facts while such a
+  rule is on.
   Each proof producer rule also checks the `tsconfig.json` options that
   keep phantom proof types apart: `strictNullChecks` and
   `strictFunctionTypes`, each defaulting to `strict`

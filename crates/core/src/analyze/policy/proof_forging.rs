@@ -1,0 +1,315 @@
+//! Forged proof types of proof producer rules (`noProofForging`).
+//!
+//! A proof type is an export of a module in `allowedFiles`, or a library
+//! type that the rule lists in `proofTypes`. Code outside `allowedFiles` can
+//! make a value of a proof type without the check in four ways: a type
+//! assertion, a definite assignment, an ambient declaration, and a module
+//! augmentation of the declaring module. The extractor records the type
+//! references in those positions. This pass resolves each reference through
+//! imports and re-exports, also type-only ones, and reports the references
+//! whose origin is a proof type of the rule.
+
+use std::path::Path;
+
+use fallow_config::RulePackSymbol;
+use fallow_types::extract::{ProofTypeForm, ProofTypeSite};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::discover::FileId;
+
+use super::gdp::{Origin, ProofOrigins};
+use super::{
+    CompiledRule, PolicyCollectionInput, PolicyViolation, byte_offset_to_line_col, wire_severity,
+};
+
+/// The proof types of each rule that reports forged proof types.
+pub(super) struct ProofTypes {
+    /// Proof type origins by compiled rule index.
+    by_rule: FxHashMap<usize, RuleProofTypes>,
+}
+
+struct RuleProofTypes {
+    origins: FxHashSet<Origin>,
+    /// The modules in `allowedFiles` and the modules that declare a listed
+    /// proof type. A module augmentation of one of them forges a proof.
+    modules: FxHashSet<FileId>,
+    /// The packages of the listed library proof types.
+    packages: FxHashSet<String>,
+}
+
+impl ProofTypes {
+    pub(super) fn is_empty(&self) -> bool {
+        self.by_rule.is_empty()
+    }
+}
+
+/// Resolve the proof types of every rule that reports forged proof types.
+pub(super) fn collect_proof_types(
+    rules: &[CompiledRule<'_>],
+    origins: &mut ProofOrigins<'_>,
+    files_by_path: &FxHashMap<String, FileId>,
+) -> ProofTypes {
+    let mut by_rule = FxHashMap::default();
+    for (index, rule) in rules.iter().enumerate() {
+        if !rule.rule.checks_proof_forging() {
+            continue;
+        }
+        let mut types = RuleProofTypes {
+            origins: FxHashSet::default(),
+            modules: FxHashSet::default(),
+            packages: FxHashSet::default(),
+        };
+        let mut allowed: Vec<FileId> = files_by_path
+            .iter()
+            .filter(|(path, _)| {
+                rule.allowed_files
+                    .iter()
+                    .any(|matcher| matcher.is_match(path.as_str()))
+            })
+            .map(|(_, file_id)| *file_id)
+            .collect();
+        allowed.sort_unstable_by_key(|file_id| file_id.0);
+        for file_id in allowed {
+            types.modules.insert(file_id);
+            for name in export_names(origins, file_id) {
+                insert_known(
+                    &mut types.origins,
+                    origins.module_export_origin(file_id, &[name]),
+                );
+            }
+        }
+        for symbol in rule.rule.library_proof_types() {
+            add_library_type(&mut types, &symbol, origins, files_by_path);
+        }
+        by_rule.insert(index, types);
+    }
+    ProofTypes { by_rule }
+}
+
+/// The names that a module exports, also through named re-exports. A star
+/// re-export names no export, so it adds none.
+fn export_names(origins: &ProofOrigins<'_>, file_id: FileId) -> Vec<String> {
+    let Some(module) = origins.module(file_id) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = module
+        .exports
+        .iter()
+        .map(|export| export.name.to_string())
+        .chain(
+            module
+                .re_exports
+                .iter()
+                .filter(|re_export| re_export.info.exported_name != "*")
+                .map(|re_export| re_export.info.exported_name.clone()),
+        )
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+fn insert_known(set: &mut FxHashSet<Origin>, origin: Origin) {
+    if matches!(origin, Origin::External(..) | Origin::Local(..)) {
+        set.insert(origin);
+    }
+}
+
+fn add_library_type(
+    types: &mut RuleProofTypes,
+    symbol: &RulePackSymbol,
+    origins: &mut ProofOrigins<'_>,
+    files_by_path: &FxHashMap<String, FileId>,
+) {
+    let path = symbol.export_path();
+    if let Some(package) = &symbol.package {
+        types.packages.insert(package.clone());
+        types
+            .origins
+            .insert(Origin::External(package.clone(), path));
+    } else if let Some(file_id) = symbol
+        .normalized_module()
+        .and_then(|module| files_by_path.get(&module).copied())
+    {
+        types.modules.insert(file_id);
+        insert_known(
+            &mut types.origins,
+            origins.module_export_origin(file_id, &path),
+        );
+    }
+}
+
+/// Report the forged proof types in one file.
+pub(super) fn collect_forging_violations(
+    input: &mut PolicyCollectionInput<'_>,
+    origins: &mut ProofOrigins<'_>,
+    proof_types: &ProofTypes,
+    files_by_path: &FxHashMap<String, FileId>,
+    relative: &str,
+) {
+    let Some(facts) = input.module.proof_facts.as_deref() else {
+        return;
+    };
+    if facts.type_sites.is_empty() {
+        return;
+    }
+    let file_id = input.node.file_id;
+    let site_origins: Vec<Option<Origin>> = facts
+        .type_sites
+        .iter()
+        .map(|site| {
+            (site.form != ProofTypeForm::ModuleAugmentation)
+                .then(|| origins.reference_origin(file_id, &site.root_name, &site.member_path))
+        })
+        .collect();
+    for (index, rule) in input.in_scope {
+        let Some(types) = proof_types.by_rule.get(index) else {
+            continue;
+        };
+        if rule
+            .allowed_files
+            .iter()
+            .any(|matcher| matcher.is_match(relative))
+        {
+            continue;
+        }
+        let Some(severity) = wire_severity(rule.effective_severity(input.master)) else {
+            continue;
+        };
+        for (site, origin) in facts.type_sites.iter().zip(&site_origins) {
+            let forged = match origin {
+                Some(origin) => types.origins.contains(origin),
+                None => augments_proof_module(input, origins, types, files_by_path, relative, site),
+            };
+            if !forged {
+                continue;
+            }
+            let (line, col) =
+                byte_offset_to_line_col(input.line_offsets_by_file, file_id, site.span_start);
+            if input
+                .suppressions
+                .is_policy_suppressed(file_id, line, rule.pack, &rule.rule.id)
+            {
+                continue;
+            }
+            let name = site.written_name();
+            input.violations.push(PolicyViolation {
+                path: input.node.path.clone(),
+                line,
+                col,
+                pack: rule.pack.to_owned(),
+                rule_id: rule.rule.id.clone(),
+                kind: super::gdp::output_kind(rule.rule.kind),
+                matched: format!("forged proof {name} ({})", form_label(site.form)),
+                severity,
+                message: rule.rule.message.clone().or_else(|| {
+                    Some(format!(
+                        "Do not forge the proof type `{name}` outside the allowed producer \
+                         files: {}. Get the proof from its check function.",
+                        rule.rule.allowed_files.join(", ")
+                    ))
+                }),
+            });
+        }
+    }
+}
+
+const fn form_label(form: ProofTypeForm) -> &'static str {
+    match form {
+        ProofTypeForm::As => "as",
+        ProofTypeForm::TypeAssertion => "type assertion",
+        ProofTypeForm::DefiniteAssignment => "definite assignment",
+        ProofTypeForm::DeclareVariable => "declare const",
+        ProofTypeForm::DeclareFunction => "declare function",
+        ProofTypeForm::ModuleAugmentation => "declare module",
+    }
+}
+
+/// Whether a module augmentation names a module that declares proof types
+/// of the rule, or the package of a listed library proof type.
+fn augments_proof_module(
+    input: &PolicyCollectionInput<'_>,
+    origins: &ProofOrigins<'_>,
+    types: &RuleProofTypes,
+    files_by_path: &FxHashMap<String, FileId>,
+    relative: &str,
+    site: &ProofTypeSite,
+) -> bool {
+    let specifier = &*site.root_name;
+    if types.packages.contains(specifier) {
+        return true;
+    }
+    augmented_file(input, origins, files_by_path, relative, specifier)
+        .is_some_and(|file_id| types.modules.contains(&file_id))
+}
+
+/// The project file that a module augmentation names. An import or a
+/// re-export of the same specifier in the file gives the resolved target,
+/// also for a path alias. Else a relative specifier resolves against the
+/// directory of the file, with the TypeScript and JavaScript extensions.
+fn augmented_file(
+    input: &PolicyCollectionInput<'_>,
+    origins: &ProofOrigins<'_>,
+    files_by_path: &FxHashMap<String, FileId>,
+    relative: &str,
+    specifier: &str,
+) -> Option<FileId> {
+    if let Some(module) = origins.module(input.node.file_id) {
+        let resolved = module
+            .resolved_imports
+            .iter()
+            .filter(|import| import.info.source == specifier)
+            .map(|import| &import.target)
+            .chain(
+                module
+                    .re_exports
+                    .iter()
+                    .filter(|re_export| re_export.info.source == specifier)
+                    .map(|re_export| &re_export.target),
+            )
+            .find_map(crate::resolve::ResolveResult::internal_file_id);
+        if resolved.is_some() {
+            return resolved;
+        }
+    }
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return None;
+    }
+    let directory = Path::new(relative)
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
+    let joined = normalize(
+        &directory
+            .join(specifier)
+            .to_string_lossy()
+            .replace('\\', "/"),
+    )?;
+    let stem = ["js", "jsx", "mjs", "cjs"]
+        .iter()
+        .find_map(|extension| joined.strip_suffix(&format!(".{extension}")))
+        .unwrap_or(&joined);
+    let mut candidates = vec![joined.clone()];
+    for extension in ["ts", "tsx", "mts", "cts", "d.ts", "js", "jsx", "mjs", "cjs"] {
+        candidates.push(format!("{stem}.{extension}"));
+        candidates.push(format!("{joined}/index.{extension}"));
+    }
+    candidates
+        .iter()
+        .find_map(|candidate| files_by_path.get(candidate).copied())
+}
+
+/// The path without `.` segments and with each `..` applied. `None` when a
+/// `..` leaves the project root.
+fn normalize(path: &str) -> Option<String> {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            segment => segments.push(segment),
+        }
+    }
+    Some(segments.join("/"))
+}

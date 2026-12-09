@@ -360,6 +360,7 @@ mod tests {
             command_invocations: _,
             imported_call_sites: _,
             import_binding_references: _,
+            proof_facts: _,
             misplaced_directives: _,
             inline_server_action_exports: _,
             di_key_sites: _,

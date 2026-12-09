@@ -225,6 +225,10 @@ pub struct ModuleInfo {
     /// call sites, plus admitted calls that initialize a top-level declarator.
     /// Sorted by `span_start`. Read by `fallow trace --dependency`.
     pub import_binding_references: Arc<[ImportBindingReference]>,
+    /// Top-level call declarators, the default export call, and the type
+    /// references that can forge a proof. Read by proof producer rules.
+    /// `None` when the module has none of these facts.
+    pub proof_facts: Option<Box<ProofFacts>>,
     /// `"use client"` / `"use server"` directive strings written as expression
     /// statements in `program.body` (misplaced, NOT in the leading
     /// prologue), so the RSC bundler silently ignores them. One entry per
@@ -523,6 +527,7 @@ impl ModuleInfo {
             command_invocations: Vec::new(),
             imported_call_sites: Arc::default(),
             import_binding_references: Arc::default(),
+            proof_facts: None,
             misplaced_directives: Vec::new(),
             inline_server_action_exports: Vec::new(),
             di_key_sites: Vec::new(),
@@ -611,6 +616,7 @@ impl ModuleInfo {
         Self::release_boxed_slice(&mut self.bin_path_references);
         Self::release_arc_slice(&mut self.whole_object_uses);
         Self::release_arc_slice(&mut self.import_binding_references);
+        self.proof_facts = None;
         Self::release_vec(&mut self.unused_import_bindings);
         Self::release_vec(&mut self.type_referenced_import_bindings);
         Self::release_vec(&mut self.value_referenced_import_bindings);
@@ -1314,7 +1320,7 @@ const _: () = assert!(std::mem::size_of::<SemanticFact>() == 80);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SinkSite>() == 224);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1664);
+const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 1672);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ImportBindingReference>() == 64);
 #[cfg(target_pointer_width = "64")]
@@ -1421,6 +1427,9 @@ pub struct SourceParseDegradation {
 #[path = "extract_effect.rs"]
 mod effect;
 pub use effect::*;
+#[path = "extract_proof.rs"]
+mod proof;
+pub use proof::{CallDeclarator, ProofFacts, ProofTypeForm, ProofTypeSite};
 #[path = "extract_calls.rs"]
 mod calls;
 pub use calls::*;

@@ -5,6 +5,7 @@ mod extractor_state;
 mod factory_resolution;
 mod member_access_records;
 mod module_info_assembly;
+mod proof_sites;
 pub use dynamic_import_shapes::extract_import_from_callable;
 use dynamic_import_shapes::*;
 mod bound_member_accesses;
@@ -1177,6 +1178,8 @@ pub(crate) struct ModuleInfoExtractor {
     /// Value references to runtime ESM import bindings, set by the semantic
     /// pass. `import_index` points into `imports`.
     import_binding_references: Vec<ImportBindingReference>,
+    /// Provers and proof forging sites for proof producer rules.
+    proof_facts: fallow_types::extract::ProofFacts,
     /// Call evidence of plain functions, set by the semantic pass.
     /// `CallTarget::Import` points into `imports`.
     function_contracts: fallow_types::extract::FunctionContractFacts,

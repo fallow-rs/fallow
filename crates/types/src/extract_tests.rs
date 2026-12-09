@@ -447,6 +447,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         command_invocations: Vec::new(),
         imported_call_sites: Arc::default(),
         import_binding_references: Arc::default(),
+        proof_facts: None,
         misplaced_directives: Vec::new(),
         inline_server_action_exports: Vec::new(),
         di_key_sites: Vec::new(),

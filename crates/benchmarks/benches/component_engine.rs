@@ -184,6 +184,8 @@ fn create_guard_fixture() -> GuardFixture {
             unique_kinds: None,
             strict_provenance: false,
             no_exported_provers: None,
+            no_proof_forging: None,
+            proof_types: Vec::new(),
             proof_kinds: Vec::new(),
             ignore_type_only: false,
             files: vec![format!("src/team-{rule_index}/**")],

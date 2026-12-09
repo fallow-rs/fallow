@@ -246,6 +246,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_react_router_href_bindings(program);
         self.record_program_prologue(program);
         self.record_program_function_facts(program);
+        self.record_program_proof_declarators(program);
         self.record_local_function_return_types(program);
         self.preseed_direct_object_binding_targets(&program.body);
         self.record_module_vars(&program.body);
@@ -513,6 +514,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_function(&mut self, func: &Function<'a>, flags: ScopeFlags) {
+        self.record_function_proof_sites(func);
         let constructor_function = self.active_constructor_function.replace(func.span);
         let function_this = self.enter_function_this(func);
         self.record_next_function_param_sources(func);
@@ -927,6 +929,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // module declaration. Track the depth so export visitors skip
         // file-level recording inside the body (issue #2349).
         self.record_module_augmentation(decl);
+        self.record_module_augmentation_site(decl);
         self.ambient_module_depth += 1;
         let body_statements = decl.body.as_ref().map(|block| &block.body);
         self.with_module_body_binding_scope(body_statements, None, |visitor| {
@@ -1106,6 +1109,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // the function-body walk (below) can push the component stack with the
         // binding name. Runs before the body is walked. No-op on non-JSX files.
         self.react_prescan_variable_declaration(decl);
+        self.record_variable_proof_sites(decl);
         // Export-wrapped declarations miss the statement pre-scan, so seed their direct
         // object targets here too. Ordinary declarations are idempotent: target sets dedupe.
         self.preseed_direct_object_binding_declaration(decl);
@@ -1126,7 +1130,19 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
     fn visit_ts_as_expression(&mut self, expr: &TSAsExpression<'a>) {
         self.record_exported_handler_env(&expr.expression, &expr.type_annotation);
+        self.record_proof_type_sites(
+            fallow_types::extract::ProofTypeForm::As,
+            &expr.type_annotation,
+        );
         walk::walk_ts_as_expression(self, expr);
+    }
+
+    fn visit_ts_type_assertion(&mut self, expr: &TSTypeAssertion<'a>) {
+        self.record_proof_type_sites(
+            fallow_types::extract::ProofTypeForm::TypeAssertion,
+            &expr.type_annotation,
+        );
+        walk::walk_ts_type_assertion(self, expr);
     }
 
     fn visit_object_property(&mut self, prop: &ObjectProperty<'a>) {

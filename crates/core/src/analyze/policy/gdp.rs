@@ -94,9 +94,20 @@ impl<'a> ProofOrigins<'a> {
     }
 
     pub(super) fn site_origin(&mut self, file_id: FileId, site: &ImportedCallSite) -> Origin {
-        let mut path = vec![site.local_name.clone()];
-        if !site.member_path.is_empty() {
-            path.extend(site.member_path.split('.').map(str::to_owned));
+        self.reference_origin(file_id, &site.local_name, &site.member_path)
+    }
+
+    /// The origin of a reference in `file_id` to the binding `local`, with a
+    /// dot-separated `member_path` that can be empty.
+    pub(super) fn reference_origin(
+        &mut self,
+        file_id: FileId,
+        local: &str,
+        member_path: &str,
+    ) -> Origin {
+        let mut path = vec![local.to_owned()];
+        if !member_path.is_empty() {
+            path.extend(member_path.split('.').map(str::to_owned));
         }
         let key = (file_id, path);
         if let Some(origin) = self.sites.get(&key) {
@@ -107,7 +118,7 @@ impl<'a> ProofOrigins<'a> {
             .get(&file_id)
             .copied()
             .map_or(Origin::Unknown, |module| {
-                self.local_import_origin(module, &site.local_name, &key.1[1..], 0)
+                self.local_import_origin(module, local, &key.1[1..], 0)
             });
         self.sites.insert(key, origin.clone());
         origin
@@ -371,6 +382,13 @@ pub(super) struct ProducerTargets {
     declaring_files: FxHashSet<FileId>,
 }
 
+impl ProducerTargets {
+    /// Whether `file_id` declares a `module` factory of a rule.
+    pub(super) fn declares_factory(&self, file_id: FileId) -> bool {
+        self.declaring_files.contains(&file_id)
+    }
+}
+
 /// Resolve the factories of every proof producer rule. A `module` factory is
 /// followed through re-exports, so a call that reaches the declaring module
 /// through another barrel still matches.
@@ -578,7 +596,10 @@ pub(super) fn admitted_site<'t>(
 
 /// The calls of the factories that a module declares itself. They are not
 /// imported calls, so they come from the call facts of the module.
-fn local_factory_sites(module: &ModuleInfo, file_id: FileId) -> Vec<(ImportedCallSite, Origin)> {
+pub(super) fn local_factory_sites(
+    module: &ModuleInfo,
+    file_id: FileId,
+) -> Vec<(ImportedCallSite, Origin)> {
     let Some(facts) = module.function_contracts.as_deref() else {
         return Vec::new();
     };
@@ -631,7 +652,7 @@ pub(super) fn collect_producer_violations(
     };
     let relative = relative.to_string_lossy().replace('\\', "/");
     let file_id = input.node.file_id;
-    let local_sites = if targets.declaring_files.contains(&file_id) {
+    let local_sites = if targets.declares_factory(file_id) {
         local_factory_sites(input.module, file_id)
     } else {
         Vec::new()

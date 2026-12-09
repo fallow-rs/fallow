@@ -371,6 +371,8 @@ mod policy_violations;
 mod private_type_leaks;
 #[path = "integration_test/production_mode.rs"]
 mod production_mode;
+#[path = "integration_test/proof_forging.rs"]
+mod proof_forging;
 #[path = "integration_test/proof_soundness.rs"]
 mod proof_soundness;
 #[path = "integration_test/prop_drilling.rs"]
