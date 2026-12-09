@@ -233,6 +233,13 @@ pub struct MutationArgs {
     /// but a survivor is weaker evidence. Overrides `mutation.retryScope`.
     #[arg(long, value_name = "SCOPE", value_enum, help_heading = "Run")]
     pub retry_scope: Option<RetryScopeFlag>,
+    /// Dry-run the test files a second time before the mutant runs (off by
+    /// default). A test that gives another result or reaches other mutants in
+    /// the second dry run becomes a baseline failure with a
+    /// `nondeterministic:` message, so it decides no mutant status. Costs one
+    /// more dry run.
+    #[arg(long, help_heading = "Run")]
+    pub repeat_dry_run: bool,
     /// Exit with code 1 when the mutation score is below this percentage.
     #[arg(long, value_name = "0-100", help_heading = "Gates")]
     pub min_score: Option<f64>,
@@ -586,6 +593,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
         reach_selection_source,
         retry_scope: retry_scope(input),
         mutant_time_cap,
+        repeat_dry_run: input.args.repeat_dry_run,
     })
 }
 

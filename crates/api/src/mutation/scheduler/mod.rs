@@ -45,6 +45,7 @@ mod timeout_check;
 pub use time_cap::CappedMutant;
 use time_cap::JobStart;
 mod reach_select;
+mod repeat_dry;
 pub use reach_select::{
     KeptBy, ReachConfig, ReachLookup, ReachOutcome, ReachSelection, ShareProbes, is_probe,
 };
@@ -167,6 +168,9 @@ pub struct ScheduleConfig {
     pub retry_scope: RetryScope,
     /// The cap of the estimated test time of one mutant (issue #5501).
     pub mutant_time_cap: Option<Duration>,
+    /// Dry-run the test files a second time and make each test that does
+    /// not repeat its result or its hits a baseline failure (issue #5994).
+    pub repeat_dry_run: bool,
 }
 
 /// The result of one mutant.
@@ -1886,6 +1890,12 @@ pub fn run_schedule_with_progress(
         phase.links,
     )?;
     facts.foreign_durations = foreign_durations;
+    if let Err(error) =
+        repeat_dry::repeat_dry_run(spawner, config, &dry_files, &phase.result, &mut facts)
+    {
+        shutdown_all(links);
+        return Err(error);
+    }
     let index = TestIndex::new(runner.caps, &phase.result);
     runner.index = index.as_ref();
     let context = JobContext {

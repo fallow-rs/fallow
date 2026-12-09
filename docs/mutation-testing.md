@@ -1559,6 +1559,16 @@ mutant. Their results decide no mutant status.
 
 - A test that fails in the first dry run never covers a mutant. Its message
   is the first error of the test, in the shape that the next item describes.
+- `--repeat-dry-run` (off by default) dry-runs the test files a second
+  time, in new companions, before the mutant runs (issue #5994). A test
+  that passed in the first dry run and does not pass in the second, or
+  that reaches other mutants, is nondeterministic. Its result in a mutant
+  run can change from run to run, so it becomes a baseline failure and
+  decides no mutant status. Its message starts with `nondeterministic:`.
+  A mutant that only such tests reach is `no_coverage`. The flag costs one
+  more dry run, and it does nothing after the `--time-budget` deadline.
+  Use it before a score gate on a project with flaky tests, and to find
+  the tests that make repeated runs differ (see Measure the flaky rate).
 - A test that fails in a control run (see Run-path self-check) is also a
   baseline failure. Its message says that the test fails in a mutant run
   with no active mutant but passed in the dry run of its whole file. A test

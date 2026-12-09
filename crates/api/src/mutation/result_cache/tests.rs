@@ -776,6 +776,9 @@ fn each_run_option_has_a_result_key_decision() {
         retry_scope: _,
         // Not keyed: the cache never stores a mutant that the cap cut.
         mutant_time_cap: _,
+        // Not keyed: a test that the second dry run drops leaves the
+        // covering tests, and `key` hashes the covering tests.
+        repeat_dry_run: _,
         // Keyed: `key` holds the runtime version of the companion.
         runtime: _,
         // Keyed: `key_files` adds the file to the support files.

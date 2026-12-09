@@ -1223,6 +1223,7 @@ fn execute(
         reach: super::mutation_reach::schedule_config(options, plan, dry_cache.as_ref()),
         retry_scope: options.retry_scope,
         mutant_time_cap: options.mutant_time_cap.resolve(options.kill_matrix),
+        repeat_dry_run: options.repeat_dry_run,
     };
     let spawner = ProcessSpawner {
         runtime: runtime.path.clone(),
