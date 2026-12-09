@@ -168,32 +168,8 @@ fn forward_provers(
     origins: &mut ProofOrigins<'_>,
 ) -> FxHashMap<FileId, Vec<Forward>> {
     let modules = origins.sorted_modules();
-    let mut importers: FxHashMap<FileId, Vec<(FileId, &ResolvedReExport)>> = FxHashMap::default();
-    let mut work: Vec<(FileId, Vec<String>, Origin)> = Vec::new();
-    for module in &modules {
-        for re_export in module
-            .re_exports
-            .iter()
-            .filter(|re_export| !re_export.info.is_type_only)
-        {
-            if let Some(target) = re_export.target.internal_file_id() {
-                importers
-                    .entry(target)
-                    .or_default()
-                    .push((module.file_id, re_export));
-            }
-        }
-        for export in module.exports.iter().filter(|export| !export.is_type_only) {
-            let (exported, local) = export_names(export);
-            let origin = Origin::Local(module.file_id, vec![local]);
-            if by_rule
-                .values()
-                .any(|provers| provers.contains_key(&origin))
-            {
-                work.push((module.file_id, vec![exported], origin));
-            }
-        }
-    }
+    let importers = re_export_importers(&modules);
+    let mut work = prover_exports(&modules, by_rule);
     let mut seen: FxHashSet<(FileId, Vec<String>)> = work
         .iter()
         .map(|(file, path, _)| (*file, path.clone()))
@@ -232,6 +208,51 @@ fn forward_provers(
         list.sort_by(|a, b| (a.span_start, &a.path).cmp(&(b.span_start, &b.path)));
     }
     forwards
+}
+
+/// The value re-exports that point at each module, with the module that
+/// holds each one.
+fn re_export_importers<'m>(
+    modules: &[&'m crate::resolve::ResolvedModule],
+) -> FxHashMap<FileId, Vec<(FileId, &'m ResolvedReExport)>> {
+    let mut importers: FxHashMap<FileId, Vec<(FileId, &ResolvedReExport)>> = FxHashMap::default();
+    for module in modules {
+        for re_export in module
+            .re_exports
+            .iter()
+            .filter(|re_export| !re_export.info.is_type_only)
+        {
+            if let Some(target) = re_export.target.internal_file_id() {
+                importers
+                    .entry(target)
+                    .or_default()
+                    .push((module.file_id, re_export));
+            }
+        }
+    }
+    importers
+}
+
+/// Each value export of a prover, as the module, the exported name and the
+/// prover origin.
+fn prover_exports(
+    modules: &[&crate::resolve::ResolvedModule],
+    by_rule: &FxHashMap<usize, FxHashMap<Origin, Prover>>,
+) -> Vec<(FileId, Vec<String>, Origin)> {
+    let mut exports = Vec::new();
+    for module in modules {
+        for export in module.exports.iter().filter(|export| !export.is_type_only) {
+            let (exported, local) = export_names(export);
+            let origin = Origin::Local(module.file_id, vec![local]);
+            if by_rule
+                .values()
+                .any(|provers| provers.contains_key(&origin))
+            {
+                exports.push((module.file_id, vec![exported], origin));
+            }
+        }
+    }
+    exports
 }
 
 /// The export path in the re-exporting module of a value that the target
