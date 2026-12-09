@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Fallow JSON Output Schemas",
-  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
+  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
   "oneOf": [
     {
       "$ref": "#/definitions/FallowOutput"
@@ -11065,6 +11065,26 @@
                 "kind": {
                   "type": "string",
                   "const": "mutation-laws"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        },
+        {
+          "description": "`fallow mutation verify-tests --format json`. The verdict of each test of the\ntest files that changed against a base ref: its runs on the head code and on\nthe base code with the head test file. Runs project code.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/MutationVerifyTestsOutput"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "mutation-verify-tests"
                 }
               },
               "required": [
@@ -44228,6 +44248,282 @@
         "consumers"
       ],
       "description": "One public export that a change removed from a published package."
+    },
+    "MutationVerifyTestsOutput": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "The version of this document.",
+          "$ref": "#/definitions/MutationVerifyTestsSchemaVersion"
+        },
+        "version": {
+          "description": "The Fallow version.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "base": {
+          "description": "The base code of the check.",
+          "$ref": "#/definitions/MutationVerifyTestsBase"
+        },
+        "runs_per_side": {
+          "type": "integer",
+          "description": "The count of runs on each side of a test."
+        },
+        "production_changed": {
+          "type": "boolean",
+          "description": "False when each file that differs from the base commit is a selected\ntest file. Then the base code is the head code: the tests run only on\nthe head code, and each test that passes there is `passes-on-base`."
+        },
+        "changed_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The project paths that the test runs changed. Empty when the runs\nchanged nothing."
+        },
+        "summary": {
+          "description": "The counts and the gate result.",
+          "$ref": "#/definitions/MutationVerifyTestsSummary"
+        },
+        "test_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationVerifyTestFile"
+          },
+          "description": "The changed test files, in path order."
+        },
+        "kind": {
+          "type": "string",
+          "const": "mutation-verify-tests",
+          "description": "Output discriminator. The root envelope always has the value `mutation-verify-tests`. An envelope nested in another envelope has no `kind`."
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "base",
+        "runs_per_side",
+        "production_changed",
+        "summary",
+        "test_files"
+      ],
+      "description": "`fallow mutation verify-tests --format json`."
+    },
+    "MutationVerifyTestsSchemaVersion": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "1",
+          "description": "Version 1."
+        }
+      ],
+      "description": "The version of the `mutation-verify-tests` document."
+    },
+    "MutationVerifyTestsBase": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "The ref of `--base`, as given."
+        },
+        "commit": {
+          "type": "string",
+          "description": "The merge base of the ref and `HEAD`: the commit of the base code."
+        }
+      },
+      "required": [
+        "ref",
+        "commit"
+      ],
+      "description": "The base code of the check."
+    },
+    "MutationVerifyTestsSummary": {
+      "type": "object",
+      "properties": {
+        "test_files": {
+          "type": "integer",
+          "description": "The count of selected test files."
+        },
+        "tests": {
+          "type": "integer",
+          "description": "The count of tests with a verdict."
+        },
+        "fail_to_pass": {
+          "type": "integer",
+          "description": "The count of `fail-to-pass` tests."
+        },
+        "passes_on_base": {
+          "type": "integer",
+          "description": "The count of `passes-on-base` tests."
+        },
+        "fails_on_head": {
+          "type": "integer",
+          "description": "The count of `fails-on-head` tests."
+        },
+        "setup_or_import_error": {
+          "type": "integer",
+          "description": "The count of `setup-or-import-error` tests."
+        },
+        "timeout": {
+          "type": "integer",
+          "description": "The count of `timeout` tests."
+        },
+        "flaky": {
+          "type": "integer",
+          "description": "The count of `flaky` tests."
+        },
+        "passed": {
+          "type": "boolean",
+          "description": "True when no test file was selected, or when each test passes on the\nhead code, each file reports tests, and at least one test is\n`fail-to-pass` or no production file changed. The command exits with\ncode 1 when this is false."
+        }
+      },
+      "required": [
+        "test_files",
+        "tests",
+        "fail_to_pass",
+        "passes_on_base",
+        "fails_on_head",
+        "setup_or_import_error",
+        "timeout",
+        "flaky",
+        "passed"
+      ],
+      "description": "The counts of the check."
+    },
+    "MutationVerifyTestFile": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The path of the test file, relative to the project root."
+        },
+        "status": {
+          "description": "Whether the file ran.",
+          "$ref": "#/definitions/MutationVerifyTestFileStatus"
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationVerifyTestResult"
+          },
+          "description": "The verdict of each test of the file, in test id order."
+        },
+        "head_runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationVerifyFileRun"
+          },
+          "description": "The head runs of a file with the status `no-tests`."
+        }
+      },
+      "required": [
+        "file",
+        "status",
+        "tests"
+      ],
+      "description": "The results of one changed test file."
+    },
+    "MutationVerifyTestFileStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "ran",
+          "description": "The head runs reported tests, and `tests` holds their verdicts."
+        },
+        {
+          "type": "string",
+          "const": "no-tests",
+          "description": "No head run reported a test: the file did not load, a run passed the\ntimeout, or the file has no test. `head_runs` tells which."
+        }
+      ],
+      "description": "Whether the test file ran."
+    },
+    "MutationVerifyFileRun": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "no_tests",
+          "description": "The run ended and reported no test."
+        },
+        {
+          "type": "string",
+          "const": "timeout",
+          "description": "The run passed the runner timeout."
+        },
+        {
+          "type": "string",
+          "const": "error",
+          "description": "The companion gave no result."
+        }
+      ],
+      "description": "The result of one run of a test file that reported no test."
+    },
+    "MutationVerifyTestResult": {
+      "type": "object",
+      "properties": {
+        "test_id": {
+          "type": "string",
+          "description": "The id of the test, `<file>::<full name>`."
+        },
+        "verdict": {
+          "description": "The verdict of the test.",
+          "$ref": "#/definitions/MutationVerifyTestVerdict"
+        },
+        "head": {
+          "description": "The runs of the test on the head code.",
+          "$ref": "#/definitions/MutationClaimSide"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationClaimSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The runs of the test on the base code with the head test file. Absent\nwhen the head runs already give the verdict, or when no production\nfile changed."
+        }
+      },
+      "required": [
+        "test_id",
+        "verdict",
+        "head"
+      ],
+      "description": "The verdict of one test and the runs that give it."
+    },
+    "MutationVerifyTestVerdict": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "fail-to-pass",
+          "description": "Each head run passes and each base run fails with an assertion: the\ntest detects the production change."
+        },
+        {
+          "type": "string",
+          "const": "passes-on-base",
+          "description": "Each head run and each base run passes: the test does not detect the\nproduction change."
+        },
+        {
+          "type": "string",
+          "const": "fails-on-head",
+          "description": "Each head run fails with an assertion."
+        },
+        {
+          "type": "string",
+          "const": "setup-or-import-error",
+          "description": "A run on one side fails outside an assertion: the test file does not\nload, a setup hook throws, or the test is missing or skipped."
+        },
+        {
+          "type": "string",
+          "const": "timeout",
+          "description": "A run on one side passes the runner timeout."
+        },
+        {
+          "type": "string",
+          "const": "flaky",
+          "description": "The runs on one side pass and fail with an assertion."
+        }
+      ],
+      "description": "The verdict of one test."
     }
   }
 }

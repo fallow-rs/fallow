@@ -1658,6 +1658,7 @@ mod tests {
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
+            changed_test_files: Vec::new(),
             authored: Vec::new(),
         };
         assert!(
@@ -1700,6 +1701,7 @@ mod tests {
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
+            changed_test_files: Vec::new(),
             authored: Vec::new(),
         }
     }

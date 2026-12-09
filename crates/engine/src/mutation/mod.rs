@@ -491,6 +491,11 @@ pub struct MutationPlan {
     /// tests, so no runner starts. Empty for the other scopes.
     #[serde(skip)]
     pub skipped_tests: Vec<SkippedTest>,
+    /// The runner test files that the diff of a changed-code scope adds or
+    /// changes, sorted by root-relative path. A deleted file is not on disk,
+    /// so it is not listed. Empty for the other scopes.
+    #[serde(skip)]
+    pub changed_test_files: Vec<String>,
     /// The files that the test files reach through static imports, sorted.
     /// [`MutationPlan::test_file_reach`] indexes into this list.
     #[serde(skip)]

@@ -223,6 +223,11 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
         &["MutationLawsOutput"],
         "`fallow mutation laws --format json`. The calibration of each law of a law\ndocument and the verdict of each of its cases, with the result of each authored\nmutant that the law must catch. Runs project code.",
     ),
+    (
+        "mutation-verify-tests",
+        &["MutationVerifyTestsOutput"],
+        "`fallow mutation verify-tests --format json`. The verdict of each test of the\ntest files that changed against a base ref: its runs on the head code and on\nthe base code with the head test file. Runs project code.",
+    ),
 ];
 
 /// Name the `kind` discriminator in the definition of each root envelope, so

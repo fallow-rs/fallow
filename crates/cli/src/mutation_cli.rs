@@ -145,6 +145,18 @@ pub enum MutationSubcommand {
         #[arg(long, value_name = "PATH")]
         laws: PathBuf,
     },
+    /// Check that the changed test files detect the production change
+    /// against a base ref. Runs project code.
+    ///
+    /// Selects the runner test files that changed against the merge base of
+    /// `--base` and `HEAD`, with the changes of the worktree. Runs each file
+    /// three times on the head code, then three times on the base code with
+    /// the head version of the test file. A test is `fail-to-pass` only when
+    /// each head run passes and each base run fails with an assertion. Exits
+    /// with code 1 when a test fails on the head code, or when no test is
+    /// `fail-to-pass` while production files changed. Pass the base ref with
+    /// `--base` (default: the base ref that `fallow mutation` detects).
+    VerifyTests,
     /// Write a saved report in the open `mutation-testing-report-schema`
     /// format. Runs no code.
     ///
@@ -867,11 +879,14 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
         );
     }
     if input.args.plan
-        && let Some(MutationSubcommand::Claims { .. } | MutationSubcommand::Laws { .. }) =
-            &input.subcommand
+        && let Some(
+            MutationSubcommand::Claims { .. }
+            | MutationSubcommand::Laws { .. }
+            | MutationSubcommand::VerifyTests,
+        ) = &input.subcommand
     {
         return crate::error::emit_input_error_with_style(
-            "--plan runs no project code, and `fallow mutation claims` and `fallow mutation laws` run project code; leave out --plan",
+            "--plan runs no project code, and `fallow mutation claims`, `laws` and `verify-tests` run project code; leave out --plan",
             output,
             style,
         );
@@ -881,6 +896,9 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
     }
     if let Some(MutationSubcommand::Laws { laws }) = &input.subcommand {
         return laws::run_laws(input, laws);
+    }
+    if matches!(&input.subcommand, Some(MutationSubcommand::VerifyTests)) {
+        return verify_tests::run_verify_tests(input);
     }
     if let Some(MutationSubcommand::Inspect {
         mutant_id,
@@ -1721,6 +1739,9 @@ mod claims;
 
 #[path = "mutation_laws.rs"]
 mod laws;
+
+#[path = "mutation_verify_tests.rs"]
+mod verify_tests;
 
 /// Writes the saved report as a `mutation-testing-report-schema` document.
 /// The document is JSON with both `--format human` and `--format json`.

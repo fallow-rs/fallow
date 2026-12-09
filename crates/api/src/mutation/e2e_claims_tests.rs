@@ -377,3 +377,25 @@ fn git_status(root: &Path) -> String {
         .expect("git status");
     String::from_utf8(output.stdout).expect("utf8")
 }
+
+/// A changed file that a tracked link holds cannot be copied into the
+/// placebo snapshot. The claim is refused with the claims error code.
+#[test]
+fn a_changed_tracked_link_is_refused_with_the_claims_code() {
+    let (_dir, root) = project();
+    write(&root, "linked.txt", "");
+    std::os::unix::fs::symlink("linked.txt", root.join("link.txt")).expect("link");
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "link"]);
+    fs::remove_file(root.join("link.txt")).expect("remove");
+    std::os::unix::fs::symlink("docs/spec.md", root.join("link.txt")).expect("link");
+    let error = refused(
+        &root,
+        &claim("link", "ratio is symmetric", 4, r#"{"ref":"HEAD~2"}"#),
+    );
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_CLAIMS_INVALID")
+    );
+    assert_eq!(error.exit_code, 2);
+}

@@ -30,6 +30,7 @@ pub(crate) mod setup_timeout;
 pub(crate) mod transport;
 pub(crate) mod typecheck;
 pub(crate) mod verdicts;
+pub(crate) mod verify_tests;
 pub(crate) mod worktree;
 
 /// The model runs link `node_modules` with a Unix symlink.
@@ -48,6 +49,8 @@ mod e2e_revert_tests;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
 mod e2e_tests;
+#[cfg(all(test, unix))]
+mod e2e_verify_tests_tests;
 #[cfg(all(test, unix))]
 mod ignore_file_tests;
 
@@ -368,6 +371,25 @@ pub struct MutationClaimsOptions {
     pub analysis: AnalysisOptions,
     /// The bytes of the claim document.
     pub document: Vec<u8>,
+    /// The JavaScript runtime, as for a run.
+    pub runtime: Option<PathBuf>,
+    /// The config file of the test runner, as for a run.
+    pub runner_config: Option<PathBuf>,
+    /// The selected Vitest projects, as for a run.
+    pub runner_projects: Vec<String>,
+    /// The timeout of the companion `init` and of each run of a test file.
+    /// `None` uses 120 seconds.
+    pub runner_timeout: Option<Duration>,
+}
+
+/// Options of [`crate::verify_mutation_tests`].
+#[derive(Debug, Clone, Default)]
+pub struct MutationVerifyTestsOptions {
+    /// Shared project, config and cache options.
+    pub analysis: AnalysisOptions,
+    /// The base ref. The base code is the merge base of this ref and `HEAD`.
+    /// `None` detects the base ref the same way as a run.
+    pub base: Option<String>,
     /// The JavaScript runtime, as for a run.
     pub runtime: Option<PathBuf>,
     /// The config file of the test runner, as for a run.
