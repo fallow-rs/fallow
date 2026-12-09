@@ -7,6 +7,35 @@
 //! [`fallow_output::display_text`]), except the line end of the event.
 
 use std::io::{self, Write};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static DEFERRED_DEPTH: AtomicUsize = AtomicUsize::new(0);
+static DEFERRED_STDERR: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+/// Holds tracing stderr output until dropped, preserving warning order when
+/// discovery overlaps with ref resolution.
+pub struct DeferredTracingGuard;
+
+/// Buffer tracing events written through [`EscapedStderr`] until the returned
+/// guard drops, then flush them to stderr in order.
+#[must_use]
+pub fn defer_tracing_stderr() -> DeferredTracingGuard {
+    DEFERRED_DEPTH.fetch_add(1, Ordering::AcqRel);
+    DeferredTracingGuard
+}
+
+impl Drop for DeferredTracingGuard {
+    fn drop(&mut self) {
+        let mut buf = DEFERRED_STDERR
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if DEFERRED_DEPTH.fetch_sub(1, Ordering::AcqRel) == 1 && !buf.is_empty() {
+            let _ = io::stderr().write_all(&buf);
+            buf.clear();
+        }
+    }
+}
 
 /// A stderr writer for one log event at a time. With `ansi` on, the color
 /// sequences of the log formatter stay (see [`fallow_output::display_line`]);
@@ -40,7 +69,15 @@ fn escaped_event(event: &[u8], ansi: bool) -> Vec<u8> {
 
 impl Write for EscapedStderr {
     fn write(&mut self, event: &[u8]) -> io::Result<usize> {
-        io::stderr().write_all(&escaped_event(event, self.ansi))?;
+        let bytes = escaped_event(event, self.ansi);
+        if DEFERRED_DEPTH.load(Ordering::Acquire) > 0
+            && let Ok(mut buf) = DEFERRED_STDERR.lock()
+            && DEFERRED_DEPTH.load(Ordering::Acquire) > 0
+        {
+            buf.extend_from_slice(&bytes);
+            return Ok(event.len());
+        }
+        io::stderr().write_all(&bytes)?;
         Ok(event.len())
     }
 
@@ -51,7 +88,9 @@ impl Write for EscapedStderr {
 
 #[cfg(test)]
 mod tests {
-    use super::escaped_event;
+    use std::io::Write;
+
+    use super::{DEFERRED_STDERR, EscapedStderr, defer_tracing_stderr, escaped_event};
 
     #[test]
     fn an_event_keeps_its_line_end_and_escapes_other_line_breaks() {
@@ -72,6 +111,30 @@ mod tests {
         assert_eq!(
             escaped_event(event, false),
             b"\\u{001B}[33mWARN\\u{001B}[0m a\\rb\n".to_vec()
+        );
+    }
+
+    #[test]
+    fn defer_tracing_stderr_buffers_events_until_drop() {
+        let guard = defer_tracing_stderr();
+        let mut writer = EscapedStderr::new(false);
+        writer
+            .write_all(b"WARN discovery line\n")
+            .expect("buffer event");
+        {
+            let buf = DEFERRED_STDERR.lock().expect("lock deferred buffer");
+            assert!(
+                String::from_utf8_lossy(&buf).contains("WARN discovery line\n"),
+                "buffered tracing output should stay queued while guard is held"
+            );
+        }
+        drop(guard);
+        assert!(
+            DEFERRED_STDERR
+                .lock()
+                .expect("lock deferred buffer")
+                .is_empty(),
+            "dropping the last guard should drain the buffer"
         );
     }
 }

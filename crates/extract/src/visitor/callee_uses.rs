@@ -5,7 +5,7 @@ use fallow_types::extract::CalleeUse;
 use oxc_ast::ast::Expression;
 
 use super::ModuleInfoExtractor;
-use super::visit_impl::flatten_callee_path;
+use super::visit_impl::join_member_path;
 
 const STACK_PATH_CAP: usize = 128;
 
@@ -13,8 +13,8 @@ impl ModuleInfoExtractor {
     /// Record the statically flattenable callee path of a call or `new` site. Each site is
     /// kept, grouped under one entry per path and form, so a suppression comment covers one
     /// site only. Capture is unconditional because extraction is config-blind. Computed
-    /// members, dynamic dispatch, and optional-chaining callees flatten to `None` and stay
-    /// uncaptured (documented false negatives).
+    /// members and dynamic dispatch flatten to `None` and stay uncaptured (documented
+    /// false negatives). See [`flatten_callee_use_path`] for the accepted forms.
     pub(super) fn record_callee_use(
         &mut self,
         callee: &Expression<'_>,
@@ -49,7 +49,7 @@ impl ModuleInfoExtractor {
             _ => {}
         }
 
-        let Some(callee_path) = flatten_callee_path(callee) else {
+        let Some(callee_path) = flatten_callee_use_path(callee) else {
             return;
         };
         let index = if is_new {
@@ -89,4 +89,36 @@ impl ModuleInfoExtractor {
             is_new,
         });
     }
+}
+
+/// Flatten a callee to the dotted path that callee patterns match.
+///
+/// - The root is an identifier (`db.booking.update`) or `this`.
+/// - A chain on a field of `this` (`this.db.booking.update`) is accepted, so a
+///   `*.booking.update` pattern reaches a client that a class stores on `this`.
+/// - A direct member of `this` (`this.update`) returns `None`: it calls a method of the
+///   class itself, so a `*.update` pattern for an injected receiver must not match it.
+///   The security catalogue makes the same split (`is_this_member_path`).
+/// - Parentheses and TypeScript wrappers (`x!`, `x as T`, `x satisfies T`, `<T>x`) do not
+///   change the runtime callee, so the walk looks through them.
+fn flatten_callee_use_path(mut expr: &Expression<'_>) -> Option<String> {
+    let mut properties = Vec::new();
+    let root = loop {
+        crate::cost::walk_step();
+        match expr {
+            Expression::Identifier(ident) => break ident.name.as_str(),
+            Expression::ThisExpression(_) if properties.len() >= 2 => break "this",
+            Expression::StaticMemberExpression(member) => {
+                properties.push(member.property.name.as_str());
+                expr = &member.object;
+            }
+            Expression::ParenthesizedExpression(inner) => expr = &inner.expression,
+            Expression::TSNonNullExpression(inner) => expr = &inner.expression,
+            Expression::TSAsExpression(inner) => expr = &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => expr = &inner.expression,
+            Expression::TSTypeAssertion(inner) => expr = &inner.expression,
+            _ => return None,
+        }
+    };
+    Some(join_member_path(root, &properties))
 }

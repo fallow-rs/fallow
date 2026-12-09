@@ -31,8 +31,9 @@ use super::ProgrammaticResult;
 /// Returns a structured programmatic error for invalid options, config load
 /// failures, git changed-file failures, or analysis failures, and
 /// `FALLOW_CANCELLED` when the caller's cancellation token is set. The scan
-/// observes the token at its entry, on both sides of the parse loop, and at
-/// the stage boundaries of the dead-code correlation behind it.
+/// observes the token at its entry, after the session load, on both sides of
+/// the parse loop, and at the stage boundaries of the dead-code correlation
+/// behind it.
 pub fn run_feature_flags(
     options: &FeatureFlagsOptions,
 ) -> ProgrammaticResult<FeatureFlagsProgrammaticOutput> {
@@ -53,6 +54,7 @@ fn run_feature_flags_inner(
             .check_key_prefix(session.config().flags.vendor_key_prefix.as_deref())
             .map_err(flag_state_error)?;
     }
+    resolved.ensure_not_cancelled("feature-flag analysis")?;
     let scan = if options.retirement.is_some() {
         fallow_engine::flags::analyze_feature_flags_for_retirement(&session)
     } else {

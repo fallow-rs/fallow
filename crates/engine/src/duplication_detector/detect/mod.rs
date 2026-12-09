@@ -169,14 +169,15 @@ impl CloneDetector {
             }
         }
 
-        let (text, file_of, file_offsets, rank_time, concat_time) = rank_and_concatenate(files);
-
-        if text.is_empty() {
+        let Some((raw_groups, rank_time, concat_time, sa_time, lcp_time, extract_time)) =
+            (if concatenation::can_use_compact_indices(files) {
+                self.extract_raw_groups_typed::<i32, u32>(files, focus_file_ids)
+            } else {
+                self.extract_raw_groups_typed::<i64, usize>(files, focus_file_ids)
+            })
+        else {
             return empty_report(totals);
-        }
-
-        let (raw_groups, sa_time, lcp_time, extract_time) =
-            self.extract_raw_groups(&text, &file_of, &file_offsets, files, focus_file_ids);
+        };
         let raw_groups = if self.consistency_scope == ConsistencyScope::Disabled {
             raw_groups
         } else {
@@ -228,24 +229,29 @@ impl CloneDetector {
         }
     }
 
-    /// Run the suffix-array clone-extraction core (steps 3-5: suffix array, LCP,
-    /// extract) over the concatenated text, returning the raw groups and each
-    /// step's elapsed time for the completion trace.
-    fn extract_raw_groups(
+    /// Run steps 1-5 (rank-reduce, concatenate, suffix array, LCP, extract)
+    /// using the selected `(Symbol, Index)` width, dropping large detection
+    /// buffers before group building and serialization.
+    fn extract_raw_groups_typed<S: concatenation::ConcatSymbol, I: concatenation::SuffixIndex>(
         &self,
-        text: &[i64],
-        file_of: &[usize],
-        file_offsets: &[usize],
         files: &[FileData],
         focus_file_ids: Option<&[bool]>,
-    ) -> (
+    ) -> Option<(
         Vec<extraction::RawGroup>,
         std::time::Duration,
         std::time::Duration,
         std::time::Duration,
-    ) {
+        std::time::Duration,
+        std::time::Duration,
+    )> {
+        let (text, file_of, file_offsets, rank_time, concat_time) =
+            rank_and_concatenate::<S, I>(files);
+        if text.is_empty() {
+            return None;
+        }
+
         let t0 = std::time::Instant::now();
-        let sa = suffix_array::build_suffix_array(text);
+        let sa = suffix_array::build_suffix_array_typed::<S, I>(&text);
         let sa_time = t0.elapsed();
         tracing::debug!(
             elapsed_us = sa_time.as_micros(),
@@ -254,7 +260,8 @@ impl CloneDetector {
         );
 
         let t0 = std::time::Instant::now();
-        let lcp_arr = lcp::build_lcp(text, &sa);
+        let lcp_arr = lcp::build_lcp_typed::<S, I>(&text, &sa);
+        drop(text);
         let lcp_time = t0.elapsed();
         tracing::debug!(elapsed_us = lcp_time.as_micros(), "step4_lcp_array");
 
@@ -262,8 +269,8 @@ impl CloneDetector {
         let raw_groups = extraction::extract_clone_groups(&extraction::CloneGroupExtractionInput {
             sa: &sa,
             lcp: &lcp_arr,
-            file_of,
-            file_offsets,
+            file_of: &file_of,
+            file_offsets: &file_offsets,
             min_tokens: self.min_tokens,
             files,
             focus_file_ids,
@@ -276,7 +283,14 @@ impl CloneDetector {
             "step5_extract_groups"
         );
 
-        (raw_groups, sa_time, lcp_time, extract_time)
+        Some((
+            raw_groups,
+            rank_time,
+            concat_time,
+            sa_time,
+            lcp_time,
+            extract_time,
+        ))
     }
 }
 
@@ -319,27 +333,22 @@ fn build_detection_inputs(
     (files, totals, focus_file_ids)
 }
 
-/// Run the clone-detection front half (steps 1-2: rank-reduce then concatenate
-/// with sentinels), returning the concatenated text, file index maps, and each
-/// step's elapsed time for the completion trace.
-fn rank_and_concatenate(
+/// Run the clone-detection front half (fused rank-reduction and sentinel
+/// concatenation), returning the compact 32-bit text, file index maps, and
+/// elapsed durations for the completion trace.
+fn rank_and_concatenate<S: concatenation::ConcatSymbol, I: concatenation::SuffixIndex>(
     files: &[FileData],
 ) -> (
-    Vec<i64>,
-    Vec<usize>,
+    Vec<S>,
+    Vec<I>,
     Vec<usize>,
     std::time::Duration,
     std::time::Duration,
 ) {
     let t0 = std::time::Instant::now();
-    let ranked_files = ranking::rank_reduce(files);
+    let (mut text, file_of, file_offsets, unique_ranks) =
+        concatenation::rank_and_concatenate_typed::<S, I>(files);
     let rank_time = t0.elapsed();
-    let unique_ranks: usize = ranked_files
-        .iter()
-        .flat_map(|f| f.iter())
-        .copied()
-        .max()
-        .map_or(0, |m| m as usize + 1);
     tracing::debug!(
         elapsed_us = rank_time.as_micros(),
         unique_ranks,
@@ -347,8 +356,6 @@ fn rank_and_concatenate(
     );
 
     let t0 = std::time::Instant::now();
-    let (mut text, file_of, file_offsets) =
-        concatenation::concatenate_with_sentinels(&ranked_files);
     if files_may_have_boundaries(files) {
         boundary::isolate_boundaries(&mut text, files, &file_offsets);
     }

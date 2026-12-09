@@ -64,21 +64,46 @@ impl<'a> RoleMap<'a> {
 }
 
 /// Dual-namespace lexical scope stack for value and type bindings.
-#[derive(Default)]
 pub(super) struct LocalScopeStack<'a> {
+    enabled: bool,
     values: RoleMap<'a>,
     types: RoleMap<'a>,
 }
 
+impl Default for LocalScopeStack<'_> {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
+
 impl<'a> LocalScopeStack<'a> {
+    /// Create a lexical scope stack. When `enabled` is false, all scope
+    /// tracking methods are no-ops so runs that do not inspect
+    /// `IdentifierRole` skip scope maps and hoisting pre-scans.
+    pub(super) fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            values: RoleMap::default(),
+            types: RoleMap::default(),
+        }
+    }
+
     /// Push a new lexical scope checkpoint.
+    #[inline]
     pub(super) fn enter(&mut self) {
+        if !self.enabled {
+            return;
+        }
         self.values.enter();
         self.types.enter();
     }
 
     /// Pop the innermost lexical scope, restoring all shadowed bindings.
+    #[inline]
     pub(super) fn leave(&mut self) {
+        if !self.enabled {
+            return;
+        }
         self.values.leave();
         self.types.leave();
     }
@@ -86,33 +111,48 @@ impl<'a> LocalScopeStack<'a> {
     /// True when `name` resolves to a non-import, non-ambient local value binding.
     #[inline]
     pub(super) fn is_local_value(&self, name: &str) -> bool {
-        self.values.is_local(name)
+        self.enabled && self.values.is_local(name)
     }
 
     /// True when `name` resolves to a non-import, non-ambient local type binding.
     #[inline]
     pub(super) fn is_local_type(&self, name: &str) -> bool {
-        self.types.is_local(name)
+        self.enabled && self.types.is_local(name)
     }
 
     /// Record a value-only binding in the current scope.
+    #[inline]
     pub(super) fn declare_value(&mut self, name: &'a str, is_local: bool) {
+        if !self.enabled {
+            return;
+        }
         self.values.declare(name, is_local);
     }
 
     /// Record a type-only binding in the current scope.
+    #[inline]
     pub(super) fn declare_type(&mut self, name: &'a str, is_local: bool) {
+        if !self.enabled {
+            return;
+        }
         self.types.declare(name, is_local);
     }
 
     /// Record a dual value+type binding (class, enum, namespace, import).
+    #[inline]
     pub(super) fn declare_both(&mut self, name: &'a str, is_local: bool) {
+        if !self.enabled {
+            return;
+        }
         self.values.declare(name, is_local);
         self.types.declare(name, is_local);
     }
 
     /// Declare all value bindings introduced by a destructuring or identifier pattern.
     pub(super) fn declare_pattern(&mut self, pattern: &BindingPattern<'a>, is_local: bool) {
+        if !self.enabled {
+            return;
+        }
         match pattern {
             BindingPattern::BindingIdentifier(ident) => {
                 self.declare_value(ident.name.as_str(), is_local);
@@ -141,6 +181,9 @@ impl<'a> LocalScopeStack<'a> {
 
     /// Declare all value bindings introduced by a function parameter list.
     pub(super) fn declare_params(&mut self, params: &FormalParameters<'a>, is_local: bool) {
+        if !self.enabled {
+            return;
+        }
         for param in &params.items {
             self.declare_pattern(&param.pattern, is_local);
         }
@@ -155,6 +198,9 @@ impl<'a> LocalScopeStack<'a> {
         type_params: Option<&TSTypeParameterDeclaration<'a>>,
         is_local: bool,
     ) {
+        if !self.enabled {
+            return;
+        }
         if let Some(type_params) = type_params {
             for param in &type_params.params {
                 self.declare_type(param.name.name.as_str(), is_local);
@@ -169,6 +215,9 @@ impl<'a> LocalScopeStack<'a> {
         decl: &VariableDeclaration<'a>,
         is_local: bool,
     ) {
+        if !self.enabled {
+            return;
+        }
         let effective = is_local && !decl.declare;
         for declarator in &decl.declarations {
             self.declare_variable_declarator(declarator, effective);
@@ -211,6 +260,9 @@ impl<'a> LocalScopeStack<'a> {
         statements: &[Statement<'a>],
         is_local: bool,
     ) {
+        if !self.enabled {
+            return;
+        }
         self.declare_hoisted_vars(statements, is_local);
         self.declare_block_statements(statements, is_local);
     }
@@ -221,6 +273,9 @@ impl<'a> LocalScopeStack<'a> {
         statements: &[Statement<'a>],
         is_local: bool,
     ) {
+        if !self.enabled {
+            return;
+        }
         for stmt in statements {
             self.declare_statement(stmt, is_local);
         }

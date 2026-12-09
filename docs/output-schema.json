@@ -35532,6 +35532,17 @@
             }
           ],
           "description": "The replay of a recorded input. Present only after a `--record-args\nvalues` run, for a survived or uncovered mutant with a recorded input\nof its export."
+        },
+        "timeout_cause": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutantTimeoutCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What stopped the run that gave a `timeout` status: the loop check of\nthe mutant switch, or a clock. Absent for each other status, and for\na `timeout` of a report from a version before this field. A retried\ntimeout has the cause of its retry."
         }
       },
       "required": [
@@ -35657,6 +35668,10 @@
         "mutant_time_capped": {
           "type": "integer",
           "description": "The `pending` mutants that reached `--mutant-time-cap` with no kill.\nThey are part of `counts.pending`."
+        },
+        "clock_timeouts": {
+          "type": "integer",
+          "description": "The `timeout` mutants with the `timeout_cause` `clock`. They are part\nof `counts.timeout` and count as detected in `score`. Host load can\ncause a clock timeout, so this count shows how much of the score\ndepends on the wall clock. A report from a version before this field\nhas no such field, so it reads as 0."
         }
       },
       "required": [
@@ -42165,6 +42180,21 @@
         }
       },
       "description": "Advisory workspace changes of an audit: new workspace packages and new\ninternal workspace dependencies. Facts only: no entry is a finding, and\nnone changes the verdict or the exit code."
+    },
+    "MutantTimeoutCause": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "loop_check",
+          "description": "The mutant switch counted its calls in a test and, at a count check,\nfound the CPU time of the test thread over `loop_budget_ms`. Load from\nother processes on the host does not move that clock."
+        },
+        {
+          "type": "string",
+          "const": "clock",
+          "description": "A wall clock: the test timeout of the runner, the watchdog of the\ncompanion, or a loop check on a runtime with no thread CPU clock.\nHost load can cause such a timeout."
+        }
+      ],
+      "description": "What stopped a run that timed out."
     }
   }
 }

@@ -1,0 +1,4 @@
+### Fixed
+
+- **`fallow mutation` now runs its `bun test` preload before project preloads in `bunfig.toml` and `BUN_OPTIONS`.** Before, the `bun test` adapter passed its preload with `--preload`, which Bun ran after `[test] preload` in `bunfig.toml` and `BUN_OPTIONS`. When a project preload imported a source file, Bun loaded the original file before the Fallow load hook existed. Fallow then reported every mutant of that file as `no_coverage` and marked completion as `partial` with reason `unloaded-files`. Now the adapter writes a temporary config file with its preload first in `[test] preload` and passes that file with `--config`. The adapter copies the other settings of `bunfig.toml`, or of the file that a `--config=<path>` option in `BUN_OPTIONS` names. When that file fails to parse, the adapter uses `--preload`.
+  (Closes [#6030](https://github.com/fallow-rs/fallow/issues/6030))

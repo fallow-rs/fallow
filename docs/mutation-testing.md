@@ -759,6 +759,21 @@ select nothing for it. `--function-scope` (config key
   mutants never count in the coverage.
 - Both values are fractions from 0 to 1 in JSON. `--min-score` and
   `mutation.minScore` use percent.
+- A `timeout` mutant counts as detected. Its `timeout_cause` tells what
+  stopped the run that gave the status (issue #5994):
+  - `loop_check`: the loop check of the mutant switch stopped a test. The
+    check reads the CPU time of the test thread, so load from other
+    processes on the host does not move it (see Timeouts).
+  - `clock`: a wall clock stopped the run: the test timeout of the runner,
+    the watchdog, or a loop check on a runtime with no thread CPU clock.
+    Host load can cause such a timeout.
+  A retried timeout has the cause of its retry. A report from an older
+  version has no field.
+- `summary.clock_timeouts` counts the `timeout` mutants with the cause
+  `clock`. They stay in the score. The human score line adds the count and
+  the score points that they give, for example
+  `timeout 2 (1 by the clock, 25.0 points of the score)`. The score falls
+  by these points when each clock timeout is a survivor.
 - Only `completion.status: "complete"` makes an empty survivor list
   conclusive.
 - The runner can leave out a static test file, for example a test that only
@@ -2040,6 +2055,18 @@ itself, so the next mutant run gets the same process.
   synchronous module hook (`module.registerHooks`), so `import` and
   `require` both get the instrumented file. Node strips the types of a
   TypeScript file. `bun test` uses a `Bun.plugin` load hook.
+- `bun test` runs the `[test] preload` entries of `bunfig.toml` first, then
+  the preloads of `BUN_OPTIONS`, and then `--preload` of the command line
+  (measured on Bun 1.4.3). A load hook does not change a module that Bun
+  loaded before the hook existed. So the `bun test` adapter writes a config
+  file for each working folder: a copy of the project `bunfig.toml` with the
+  adapter preload first in `[test] preload`. It passes the file with
+  `--config`, and Bun then does not read the project file. Bun resolves the
+  relative paths of a config file from the working folder, so the copy keeps
+  their meaning. A `--config=<path>` option in `BUN_OPTIONS` names the
+  project file in place of `bunfig.toml`; Bun 1.4.3 reads no other form of
+  that option from `BUN_OPTIONS`. When the project file does not parse, the
+  adapter uses `--preload` instead (`writeBunConfig`, issue #6030).
 - The `node:test` adapter loads its preload with `--require`, not with
   `--import`. An `--import` flag makes Node load the test file through the
   ESM loader. That loader does not call a require hook such as
@@ -2152,7 +2179,7 @@ itself, so the next mutant run gets the same process.
 A test can assert only on the output of a child process, for example a CLI
 test. The Vitest and `node:test` adapters count the hits of a Node child for
 the test that started it. The `bun test` adapter counts the hits of a Bun
-child. The scheduler then selects that test for the mutants that the child
+child and of a Node child. The scheduler then selects that test for the mutants that the child
 reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
 
 - The dry run runs only the static test files of the plan: the test files
@@ -2206,16 +2233,39 @@ reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
   call without `env` gets that start environment with the token of the
   running test. A `node:child_process` child and a shell get the token from
   `process.env`. A grandchild keeps the variable of its parent.
-- The wrapper also tracks each Bun child that `Bun.spawn` or `Bun.spawnSync`
-  starts. A child that a signal ends makes the record of the test file
+- The wrapper also tracks each Bun or Node child that `Bun.spawn` or
+  `Bun.spawnSync` starts. A child that a signal ends makes the record of the test file
   incomplete, also when the signal comes before its run marker.
 - `bun test` emits no `exit` event, so the `bun test` preload takes the
   files of the file token in an `afterAll` hook. Bun runs that hook after the
   `afterAll` hooks of the test file.
 - A call with its own `env` option that leaves out `BUN_OPTIONS` starts a
   child without the preload, as a Node child without `NODE_OPTIONS` does.
-- A Node child of a `bun test` test gets no subprocess preload, so it loads
-  the original files and gives no hits.
+  A `Bun.spawn` or `Bun.spawnSync` call with its own `env` that forwards a
+  Fallow preload in `BUN_OPTIONS` or `NODE_OPTIONS` gets the token of the
+  running test. A `node:child_process` call with its own `env` gets no token.
+- The `bun test` adapter also adds the Node subprocess preload to
+  `NODE_OPTIONS` of each test process, after the project value (issue
+  #6031). Bun does not read `NODE_OPTIONS`, so only a Node child loads it.
+  The preload has no test token, because one test process runs many tests.
+  In a dry run, a Node child takes the token of its test from
+  `FALLOW_MUTATION_CHILD_TOKEN`, as a Bun child does.
+- The start file of the Node subprocess preload does nothing in a Node
+  version without `module.registerHooks` (Node 20, or Node 22 before 22.15).
+  A Node child of a `bun test` test can run such a version. That child loads
+  the original files and gives no hits. In Bun, the start file of the Bun
+  subprocess preload runs, because that preload uses a Bun plugin.
+- With an `--import` or loader flag of the project in `NODE_OPTIONS`, the
+  preload is an `--import` flag, and the start file cannot check the version.
+  The adapter then asks the `node` on `PATH` once. Without
+  `module.registerHooks`, the adapter adds no preload. A Node child that runs
+  another old Node version ends with an error.
+- A project `--import` that loads a source file before the preload runs
+  gives the original file to the Node child, as in the Vitest and `node:test`
+  adapters.
+- A Node child writes a copy that its overlay hook cannot serve for certain
+  to the error file of the overlay. The adapter reads that file after each
+  test process, and reports `overlay-incomplete`.
 
 ### Type tests
 

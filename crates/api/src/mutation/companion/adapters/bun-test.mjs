@@ -1,11 +1,16 @@
 // Generated from tools/mutation-runner/src/adapters/bun-test.mjs. Do not edit.
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
-import { CHILD_ENV } from "../runtime/child.mjs";
-import { writeStartFile } from "../runtime/subprocess-options.mjs";
+import { CHILD_ENV, overlayErrorsPath } from "../runtime/child.mjs";
+import {
+  hasProjectLoader,
+  subprocessPreloadFlag,
+  writeStartFile,
+} from "../runtime/subprocess-options.mjs";
 import {
   childProcessAdapter,
   createWorkDir,
@@ -25,6 +30,7 @@ import {
 const RUNNER_NAME = "bun-test";
 const PRELOAD = fileURLToPath(new URL("../runtime/bun-test-preload.mjs", import.meta.url));
 const SUBPROCESS_PRELOAD = new URL("../runtime/bun-subprocess-preload.mjs", import.meta.url);
+const NODE_SUBPROCESS_PRELOAD = new URL("../runtime/node-subprocess-preload.mjs", import.meta.url);
 const STDERR_TAIL_BYTES = 4000;
 const NO_MATCH = /matched 0 tests/u;
 /** The first line of an error in the Bun output, such as `error: load failure`. */
@@ -234,11 +240,20 @@ const joinHits = (tests, rows, randomized) => {
 
 const optionalArgs = (condition, args) => (condition ? args : []);
 
-/** The arguments of one `bun test` process. `file` is relative to its folder. */
-const bunArgs = (file, junit, { timeoutMs = DRY_RUN_TIMEOUT_MS, pattern, bail }) => [
+/**
+ * The arguments that load the preload of the adapter. With a generated config
+ * file, the preload runs before each project preload. Without one, the preload
+ * runs after the project preloads (see `writeBunConfig`).
+ */
+const preloadArgs = (config) => (config === null ? ["--preload", PRELOAD] : [`--config=${config}`]);
+
+/**
+ * The arguments of one `bun test` process. `file` is relative to its folder,
+ * and `config` is the path of the generated config file or null.
+ */
+const bunArgs = (file, junit, config, { timeoutMs = DRY_RUN_TIMEOUT_MS, pattern, bail }) => [
   "test",
-  "--preload",
-  PRELOAD,
+  ...preloadArgs(config),
   "--reporter=junit",
   `--reporter-outfile=${junit}`,
   "--timeout",
@@ -282,15 +297,187 @@ const bunOptions = (overlayPath, mutantId) => {
   return current.trim().length > 0 ? `${flag} ${current}` : flag;
 };
 
+/**
+ * The NODE_OPTIONS of a `bun test` process: the project value and then the
+ * Node subprocess preload with the active mutant. Bun does not read
+ * NODE_OPTIONS, so only a Node process that a test starts loads the preload
+ * (issue #6031). In a dry run, that process takes the token of its test from
+ * the environment (see `bun-test-preload.mjs`).
+ */
+let pathNodeHasHooks;
+
+/**
+ * True when the `node` on PATH has `module.registerHooks`. A loader flag of
+ * the project makes the preload an `--import` flag, and a Node version
+ * without that function ends at the import of the preload. A `--require`
+ * start file checks the version itself.
+ */
+const nodeHasHooks = () => {
+  pathNodeHasHooks ??=
+    spawnSync("node", ["-p", 'typeof require("node:module").registerHooks'], {
+      encoding: "utf8",
+      env: { ...process.env, NODE_OPTIONS: "" },
+    }).stdout?.trim() === "function";
+  return pathNodeHasHooks;
+};
+
+const nodeOptions = (overlayPath, mutantId) => {
+  const current = process.env.NODE_OPTIONS ?? "";
+  if (hasProjectLoader(current) && !nodeHasHooks()) return current;
+  const params = { overlay: overlayPath, active: mutantId };
+  return [current, subprocessPreloadFlag(NODE_SUBPROCESS_PRELOAD.href, params, current)]
+    .filter(Boolean)
+    .join(" ");
+};
+
 const childEnv = (workDir, hits, mutantId) => {
   const env = {
     ...process.env,
     [CHILD_ENV.overlay]: workDir.overlayPath,
     [CHILD_ENV.hits]: hits,
     BUN_OPTIONS: bunOptions(workDir.overlayPath, mutantId),
+    NODE_OPTIONS: nodeOptions(workDir.overlayPath, mutantId),
   };
   if (mutantId !== null) env[CHILD_ENV.active] = mutantId;
   return env;
+};
+
+const isPlainObject = (value) => {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+/**
+ * A float stays a float: `String(1e20)` has no exponent, and TOML reads that
+ * text as an integer outside the 64-bit range.
+ */
+const tomlNumber = (value) => {
+  if (Number.isNaN(value)) return "nan";
+  if (!Number.isFinite(value)) return value > 0 ? "inf" : "-inf";
+  return Number.isSafeInteger(value) || !Number.isInteger(value)
+    ? String(value)
+    : value.toExponential();
+};
+
+/** JSON escapes the control characters below U+0020, and TOML also needs U+007F. */
+const tomlString = (value) => JSON.stringify(value).replaceAll("\x7f", "\\u007F");
+
+/** A date or time of TOML, as `Bun.TOML.parse` gives it (a `Temporal` value). */
+const TOML_DATE_TIME =
+  /^(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/u;
+
+const tomlDateTime = (value) => {
+  const text = String(value);
+  return TOML_DATE_TIME.test(text) ? text : null;
+};
+
+const tomlArray = (items) => {
+  const values = items.map(tomlValue);
+  return values.includes(null) ? null : `[${values.join(", ")}]`;
+};
+
+const tomlTable = (entries, separator) => {
+  const pairs = entries.map(([key, value]) => [tomlString(key), tomlValue(value)]);
+  if (pairs.some(([, value]) => value === null)) return null;
+  return pairs.map(([key, value]) => `${key} = ${value}`).join(separator);
+};
+
+const tomlInlineTable = (value) => {
+  const entries = Object.entries(value);
+  if (entries.length === 0) return "{}";
+  const text = tomlTable(entries, ", ");
+  return text === null ? null : `{ ${text} }`;
+};
+
+const tomlObject = (value) => {
+  if (Array.isArray(value)) return tomlArray(value);
+  return isPlainObject(value) ? tomlInlineTable(value) : tomlDateTime(value);
+};
+
+/**
+ * The TOML text of a value of `Bun.TOML.parse`, with each table as an inline
+ * table. Gives null for a value with no TOML text here.
+ */
+const tomlValue = (value) => {
+  switch (typeof value) {
+    case "string":
+      return tomlString(value);
+    case "boolean":
+    case "bigint":
+      return String(value);
+    case "number":
+      return tomlNumber(value);
+    case "object":
+      return value === null ? null : tomlObject(value);
+    default:
+      return null;
+  }
+};
+
+/**
+ * Splits BUN_OPTIONS into arguments as Bun does: at each space outside
+ * quotes. A quote pair around a whole argument is removed.
+ */
+const bunOptionArgs = (options) =>
+  [...options.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/gu)].map(
+    ([, double, single, bare]) => double ?? single ?? bare,
+  );
+
+/**
+ * The config file that a `--config=<path>` option of BUN_OPTIONS names, or
+ * undefined for none. The last option wins. Bun 1.4.3 reads no other form of
+ * the option from BUN_OPTIONS (`-c` and `--config <path>` have no effect).
+ */
+const optionsConfig = (options) =>
+  bunOptionArgs(options)
+    .map((arg) => /^--config=(.+)$/su.exec(arg)?.[1])
+    .findLast((path) => path !== undefined);
+
+/**
+ * The parsed project config of a folder, `{}` for no file, or null when it
+ * does not parse. A `--config=` option of BUN_OPTIONS names the file, else the
+ * `bunfig.toml` of the folder. The `--config` of the adapter replaces either.
+ */
+const projectConfig = (dir) => {
+  const path = resolve(dir, optionsConfig(process.env.BUN_OPTIONS ?? "") ?? BUNFIG);
+  if (!existsSync(path)) return {};
+  try {
+    const config = Bun.TOML.parse(readFileSync(path, "utf8"));
+    return isPlainObject(config) ? config : null;
+  } catch {
+    return null;
+  }
+};
+
+const asList = (value) => (value === undefined ? [] : [value].flat());
+
+/**
+ * Writes the config file of the `bun test` processes of a folder to `target`.
+ * The file is the project config with the preload of the adapter first in
+ * `[test] preload`. Gives the path, or null when the project config does not
+ * parse or has a value with no TOML text here.
+ *
+ * Bun runs the `[test] preload` entries first, then the preloads of
+ * BUN_OPTIONS, and then `--preload` of the command line. A project preload
+ * that imports a source file before the adapter preload loads the original
+ * file, and Bun keeps that module for the test file (issue #6030). With
+ * `--config`, Bun does not read the `bunfig.toml` of the working folder.
+ * Bun resolves the relative paths of the file from the working folder, so
+ * the copy keeps their meaning.
+ */
+const writeBunConfig = (dir, target) => {
+  const config = projectConfig(dir);
+  if (config === null) return null;
+  const test = config.test ?? {};
+  if (!isPlainObject(test)) return null;
+  const text = tomlTable(
+    Object.entries({ ...config, test: { ...test, preload: [PRELOAD, ...asList(test.preload)] } }),
+    "\n",
+  );
+  if (text === null) return null;
+  writeFileSync(target, `${text}\n`);
+  return target;
 };
 
 const isRandomized = (dir) => {
@@ -315,18 +502,20 @@ const bunfigFolder = (root, file) => {
 
 /**
  * Gives the working folder of each test file, with the file path relative
- * to that folder and the random-order setting of its `bunfig.toml`.
+ * to that folder, the random-order setting of its `bunfig.toml`, and the
+ * generated config file of the folder in `workDir` (see `writeBunConfig`).
  */
-const runFolders = (root) => {
-  const randomized = new Map();
+const runFolders = (root, workDir) => {
+  const folders = new Map();
+  const folder = (dir) => {
+    const cwd = join(root, dir);
+    const config = writeBunConfig(cwd, join(workDir, `bunfig-${folders.size + 1}.toml`));
+    return { cwd, config, randomized: isRandomized(cwd) };
+  };
   return (file) => {
     const dir = bunfigFolder(root, file);
-    if (!randomized.has(dir)) randomized.set(dir, isRandomized(join(root, dir)));
-    return {
-      cwd: join(root, dir),
-      file: posix.relative(dir, file),
-      randomized: randomized.get(dir),
-    };
+    if (!folders.has(dir)) folders.set(dir, folder(dir));
+    return { ...folders.get(dir), file: posix.relative(dir, file) };
   };
 };
 
@@ -362,8 +551,8 @@ export const createAdapter = async (init) => {
   const root = resolve(init.root);
   const overlay = buildOverlay(root, init.run_dir, init.path_map);
   const testFiles = initTestFiles(root, init, TEST_FILE_PATTERNS);
-  const folderOf = runFolders(root);
   const workDir = createWorkDir("fallow-mutation-bun-", overlay);
+  const folderOf = runFolders(root, workDir.dir);
   Object.assign(process.env, init.options?.env ?? {});
   let processCount = 0;
 
@@ -372,13 +561,19 @@ export const createAdapter = async (init) => {
     const junit = join(workDir.dir, `junit-${processCount}.xml`);
     const hits = join(workDir.dir, `hits-${processCount}.jsonl`);
     const folder = folderOf(file);
+    // A Node child of a test writes a file that its overlay hook cannot serve
+    // for certain (see `overlay-hook.mjs`).
+    const errorsPath = overlayErrorsPath(workDir.overlayPath);
+    writeFileSync(errorsPath, "");
     const started = performance.now();
     try {
-      const exit = await spawnBun(bunArgs(folder.file, junit, options), {
+      const exit = await spawnBun(bunArgs(folder.file, junit, folder.config, options), {
         cwd: folder.cwd,
         env: childEnv(workDir, hits, options.mutantId),
       });
       const durationMs = performance.now() - started;
+      const incomplete = readFileSync(errorsPath, "utf8").trim();
+      if (incomplete.length > 0) throw new CompanionError("overlay-incomplete", incomplete);
       return fileResult({
         file,
         exit,

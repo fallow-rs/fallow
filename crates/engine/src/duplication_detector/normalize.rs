@@ -1,5 +1,8 @@
+use std::sync::OnceLock;
+
 use xxhash_rust::xxh3::xxh3_64;
 
+use super::token_types::{KeywordType, OperatorType, PunctuationType};
 use super::tokenize::{IdentifierRole, TokenKindRef, TokenStream};
 use fallow_config::{DetectionMode, NormalizationConfig, ResolvedNormalization};
 
@@ -98,21 +101,187 @@ pub(crate) fn normalize_and_hash_resolved(
     normalize_and_hash_plan(tokens, NormalizationPlan::from(normalization))
 }
 
+const KEYWORD_TABLE_LEN: usize = KeywordType::TsUnknown as usize + 1;
+const OPERATOR_TABLE_LEN: usize = OperatorType::In as usize + 1;
+const PUNCTUATION_TABLE_LEN: usize = PunctuationType::Dot as usize + 1;
+
+const TS_PRIMITIVE_KEYWORDS: [KeywordType; 8] = [
+    KeywordType::TsString,
+    KeywordType::TsNumber,
+    KeywordType::TsBoolean,
+    KeywordType::TsAny,
+    KeywordType::TsVoid,
+    KeywordType::TsUndefined,
+    KeywordType::TsNever,
+    KeywordType::TsUnknown,
+];
+
+/// Precomputed xxh3 hashes for fixed tokens in the default `"js"` namespace.
+struct JsHashTable {
+    keywords_unblinded: [u64; KEYWORD_TABLE_LEN],
+    keywords_blinded: [u64; KEYWORD_TABLE_LEN],
+    operators: [u64; OPERATOR_TABLE_LEN],
+    punctuations: [u64; PUNCTUATION_TABLE_LEN],
+    booleans: [u64; 2],
+    null: u64,
+    blinded_ident: u64,
+    blinded_string: u64,
+    blinded_numeric: u64,
+    blinded_template: u64,
+}
+
+impl JsHashTable {
+    fn get() -> &'static Self {
+        static TABLE: OnceLock<JsHashTable> = OnceLock::new();
+        TABLE.get_or_init(Self::build)
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "enum discriminants are verified to fit in u8"
+    )]
+    fn build() -> Self {
+        let blinded_ident = hash_namespaced("js", &[1, 0]);
+        let mut keywords_unblinded = [0_u64; KEYWORD_TABLE_LEN];
+        let mut keywords_blinded = [0_u64; KEYWORD_TABLE_LEN];
+        for i in 0..KEYWORD_TABLE_LEN {
+            let hash = hash_namespaced("js", &[0, i as u8]);
+            keywords_unblinded[i] = hash;
+            keywords_blinded[i] = hash;
+        }
+        for kw in TS_PRIMITIVE_KEYWORDS {
+            let idx = kw as usize;
+            if let Some(name) = kw.ts_primitive_name() {
+                keywords_unblinded[idx] = hash_namespaced_tagged("js", 1, name.as_bytes());
+                keywords_blinded[idx] = blinded_ident;
+            }
+        }
+
+        let mut operators = [0_u64; OPERATOR_TABLE_LEN];
+        for (i, slot) in operators.iter_mut().enumerate() {
+            *slot = hash_namespaced("js", &[8, i as u8]);
+        }
+
+        let mut punctuations = [0_u64; PUNCTUATION_TABLE_LEN];
+        for (i, slot) in punctuations.iter_mut().enumerate() {
+            *slot = hash_namespaced("js", &[9, i as u8]);
+        }
+
+        Self {
+            keywords_unblinded,
+            keywords_blinded,
+            operators,
+            punctuations,
+            booleans: [
+                hash_namespaced("js", &[4, 0]),
+                hash_namespaced("js", &[4, 1]),
+            ],
+            null: hash_namespaced("js", &[5]),
+            blinded_ident,
+            blinded_string: hash_namespaced("js", &[2, 0]),
+            blinded_numeric: hash_namespaced("js", &[3, 0]),
+            blinded_template: hash_namespaced("js", &[6, 0]),
+        }
+    }
+}
+
 /// Normalize and hash with an explicit engine [`NormalizationPlan`].
 #[must_use]
 pub fn normalize_and_hash_plan(tokens: &TokenStream, plan: NormalizationPlan) -> Vec<HashedToken> {
     let mut result = Vec::with_capacity(tokens.len());
+    let table = JsHashTable::get();
+    let js_keywords = if plan.identifiers == IdentifierBlinding::All {
+        &table.keywords_blinded
+    } else {
+        &table.keywords_unblinded
+    };
     let mut namespace = "js";
+    let mut is_js = true;
+    let mut scratch = [0_u8; 128];
+    scratch[0] = b'j';
+    scratch[1] = b's';
+    scratch[2] = 0;
 
     for token in tokens.iter() {
-        if let TokenKindRef::Boundary(name) = token.kind {
+        let hash = if let TokenKindRef::Boundary(name) = token.kind {
             namespace = name;
-        }
-        let hash = hash_token_plan(token.kind, plan, namespace);
+            is_js = name == "js";
+            let ns = name.as_bytes();
+            if ns.len() + 2 <= scratch.len() {
+                scratch[..ns.len()].copy_from_slice(ns);
+                scratch[ns.len()] = 0;
+            }
+            hash_tagged(10, ns)
+        } else if is_js {
+            hash_js_token_fast(token.kind, plan, table, js_keywords, &mut scratch)
+        } else {
+            hash_token_plan(token.kind, plan, namespace)
+        };
         result.push(HashedToken { hash });
     }
 
     result
+}
+
+/// Fast path for hashing tokens in the `"js"` namespace using precomputed fixed
+/// hashes and a pre-prefixed scratch buffer.
+#[inline]
+fn hash_js_token_fast(
+    kind: TokenKindRef<'_>,
+    plan: NormalizationPlan,
+    table: &JsHashTable,
+    js_keywords: &[u64; KEYWORD_TABLE_LEN],
+    scratch: &mut [u8; 128],
+) -> u64 {
+    match kind {
+        TokenKindRef::Keyword(kw) => js_keywords[kw as usize],
+        TokenKindRef::Identifier(name, role) => {
+            if plan.identifiers.blinds(role) {
+                table.blinded_ident
+            } else {
+                hash_js_tagged_scratch(scratch, 1, name.as_bytes())
+            }
+        }
+        TokenKindRef::StringLiteral(val) => {
+            if plan.ignore_string_values {
+                table.blinded_string
+            } else {
+                hash_js_tagged_scratch(scratch, 2, val.as_bytes())
+            }
+        }
+        TokenKindRef::NumericLiteral(val) => {
+            if plan.ignore_numeric_values {
+                table.blinded_numeric
+            } else {
+                hash_js_tagged_scratch(scratch, 3, val.as_bytes())
+            }
+        }
+        TokenKindRef::BooleanLiteral(val) => table.booleans[usize::from(val)],
+        TokenKindRef::NullLiteral => table.null,
+        TokenKindRef::TemplateLiteral(text) => {
+            if plan.ignore_string_values {
+                table.blinded_template
+            } else {
+                hash_js_tagged_scratch(scratch, 6, text.as_bytes())
+            }
+        }
+        TokenKindRef::RegExpLiteral(val) => hash_js_tagged_scratch(scratch, 7, val.as_bytes()),
+        TokenKindRef::Operator(op) => table.operators[op as usize],
+        TokenKindRef::Punctuation(p) => table.punctuations[p as usize],
+        TokenKindRef::Boundary(name) => hash_tagged(10, name.as_bytes()),
+    }
+}
+
+/// Hash `"js\0" + tag + payload` reusing the pre-prefixed scratch buffer.
+#[inline]
+fn hash_js_tagged_scratch(scratch: &mut [u8; 128], tag: u8, payload: &[u8]) -> u64 {
+    let total = 4 + payload.len();
+    if total <= scratch.len() {
+        scratch[3] = tag;
+        scratch[4..total].copy_from_slice(payload);
+        return hash_bytes(&scratch[..total]);
+    }
+    hash_namespaced_tagged("js", tag, payload)
 }
 
 /// Hash a single token using a [`NormalizationPlan`].
@@ -763,6 +932,246 @@ mod tests {
                     prop_assert_eq!(hashed.hash, alone[0].hash);
                 }
             }
+        }
+    }
+
+    const ALL_KEYWORDS: &[KeywordType] = &[
+        KeywordType::Var,
+        KeywordType::Let,
+        KeywordType::Const,
+        KeywordType::Function,
+        KeywordType::Return,
+        KeywordType::If,
+        KeywordType::Else,
+        KeywordType::For,
+        KeywordType::While,
+        KeywordType::Do,
+        KeywordType::Switch,
+        KeywordType::Case,
+        KeywordType::Break,
+        KeywordType::Continue,
+        KeywordType::Default,
+        KeywordType::Throw,
+        KeywordType::Try,
+        KeywordType::Catch,
+        KeywordType::Finally,
+        KeywordType::New,
+        KeywordType::Delete,
+        KeywordType::Typeof,
+        KeywordType::Instanceof,
+        KeywordType::In,
+        KeywordType::Of,
+        KeywordType::Void,
+        KeywordType::This,
+        KeywordType::Super,
+        KeywordType::Class,
+        KeywordType::Extends,
+        KeywordType::Import,
+        KeywordType::Export,
+        KeywordType::From,
+        KeywordType::As,
+        KeywordType::Async,
+        KeywordType::Await,
+        KeywordType::Yield,
+        KeywordType::Static,
+        KeywordType::Get,
+        KeywordType::Set,
+        KeywordType::Type,
+        KeywordType::Interface,
+        KeywordType::Enum,
+        KeywordType::Implements,
+        KeywordType::Abstract,
+        KeywordType::Declare,
+        KeywordType::Readonly,
+        KeywordType::Keyof,
+        KeywordType::Satisfies,
+        KeywordType::TsString,
+        KeywordType::TsNumber,
+        KeywordType::TsBoolean,
+        KeywordType::TsAny,
+        KeywordType::TsVoid,
+        KeywordType::TsUndefined,
+        KeywordType::TsNever,
+        KeywordType::TsUnknown,
+    ];
+
+    const ALL_OPERATORS: &[OperatorType] = &[
+        OperatorType::Assign,
+        OperatorType::Add,
+        OperatorType::Sub,
+        OperatorType::Mul,
+        OperatorType::Div,
+        OperatorType::Mod,
+        OperatorType::Exp,
+        OperatorType::Eq,
+        OperatorType::NEq,
+        OperatorType::StrictEq,
+        OperatorType::StrictNEq,
+        OperatorType::Lt,
+        OperatorType::Gt,
+        OperatorType::LtEq,
+        OperatorType::GtEq,
+        OperatorType::And,
+        OperatorType::Or,
+        OperatorType::Not,
+        OperatorType::BitwiseAnd,
+        OperatorType::BitwiseOr,
+        OperatorType::BitwiseXor,
+        OperatorType::BitwiseNot,
+        OperatorType::ShiftLeft,
+        OperatorType::ShiftRight,
+        OperatorType::UnsignedShiftRight,
+        OperatorType::NullishCoalescing,
+        OperatorType::OptionalChaining,
+        OperatorType::Spread,
+        OperatorType::Ternary,
+        OperatorType::Arrow,
+        OperatorType::Comma,
+        OperatorType::AddAssign,
+        OperatorType::SubAssign,
+        OperatorType::MulAssign,
+        OperatorType::DivAssign,
+        OperatorType::ModAssign,
+        OperatorType::ExpAssign,
+        OperatorType::AndAssign,
+        OperatorType::OrAssign,
+        OperatorType::NullishAssign,
+        OperatorType::BitwiseAndAssign,
+        OperatorType::BitwiseOrAssign,
+        OperatorType::BitwiseXorAssign,
+        OperatorType::ShiftLeftAssign,
+        OperatorType::ShiftRightAssign,
+        OperatorType::UnsignedShiftRightAssign,
+        OperatorType::Increment,
+        OperatorType::Decrement,
+        OperatorType::Instanceof,
+        OperatorType::In,
+    ];
+
+    const ALL_PUNCTUATIONS: &[PunctuationType] = &[
+        PunctuationType::OpenParen,
+        PunctuationType::CloseParen,
+        PunctuationType::OpenBrace,
+        PunctuationType::CloseBrace,
+        PunctuationType::OpenBracket,
+        PunctuationType::CloseBracket,
+        PunctuationType::Semicolon,
+        PunctuationType::Colon,
+        PunctuationType::Dot,
+    ];
+
+    #[test]
+    fn precomputed_js_hash_table_matches_reference_hashing() {
+        let mut tokens = Vec::new();
+        for &kw in ALL_KEYWORDS {
+            tokens.push(make_token(TokenKind::Keyword(kw)));
+        }
+        for &op in ALL_OPERATORS {
+            tokens.push(make_token(TokenKind::Operator(op)));
+        }
+        for &p in ALL_PUNCTUATIONS {
+            tokens.push(make_token(TokenKind::Punctuation(p)));
+        }
+        tokens.extend([
+            make_token(TokenKind::BooleanLiteral(false)),
+            make_token(TokenKind::BooleanLiteral(true)),
+            make_token(TokenKind::NullLiteral),
+            make_token(TokenKind::Identifier(
+                "localVar".into(),
+                IdentifierRole::Local,
+            )),
+            make_token(TokenKind::Identifier("Math".into(), IdentifierRole::Free)),
+            make_token(TokenKind::Identifier("prop".into(), IdentifierRole::Member)),
+            make_token(TokenKind::StringLiteral("hello".into())),
+            make_token(TokenKind::StringLiteral("x".repeat(200))),
+            make_token(TokenKind::NumericLiteral("42".into())),
+            make_token(TokenKind::TemplateLiteral("tpl".into())),
+            make_token(TokenKind::RegExpLiteral("/abc/gi".into())),
+            make_token(TokenKind::Boundary("markup".into())),
+            make_token(TokenKind::Keyword(KeywordType::Const)),
+            make_token(TokenKind::Identifier("div".into(), IdentifierRole::Member)),
+            make_token(TokenKind::Boundary("js".into())),
+            make_token(TokenKind::Keyword(KeywordType::TsString)),
+            make_token(TokenKind::Identifier("after".into(), IdentifierRole::Local)),
+        ]);
+        let ts = stream(&tokens);
+
+        for identifiers in [
+            IdentifierBlinding::None,
+            IdentifierBlinding::LocalsOnly,
+            IdentifierBlinding::All,
+        ] {
+            for ignore_string_values in [false, true] {
+                for ignore_numeric_values in [false, true] {
+                    let plan = NormalizationPlan {
+                        identifiers,
+                        ignore_string_values,
+                        ignore_numeric_values,
+                        consistent_identifiers: false,
+                    };
+                    let fast = normalize_and_hash_plan(&ts, plan);
+                    let mut ns = "js";
+                    let expected: Vec<u64> = ts
+                        .iter()
+                        .map(|tok| {
+                            if let TokenKindRef::Boundary(name) = tok.kind {
+                                ns = name;
+                            }
+                            hash_token_plan(tok.kind, plan, ns)
+                        })
+                        .collect();
+                    let actual: Vec<u64> = fast.iter().map(|t| t.hash).collect();
+                    assert_eq!(actual, expected, "mismatch for plan {plan:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn role_tracking_skip_matches_full_role_tracking_for_non_local_plans() {
+        let source = "\
+import { useState } from 'react';
+export function compute<T>(items: T[], require: (s: string) => T): T[] {
+  const local = require('./x');
+  const [count, setCount] = useState(0);
+  if (count > 0) {
+    var hoisted = items.length;
+    setCount(hoisted + Math.max(1, count));
+  }
+  return [...items, local];
+}
+";
+        let path = std::path::Path::new("sample.tsx");
+        let with_roles = crate::duplicates::tokenize::tokenize_file_with_role_tracking(
+            path,
+            source,
+            super::super::token_types::TypeStripping::None,
+            true,
+            true,
+        );
+        let without_roles = crate::duplicates::tokenize::tokenize_file_with_role_tracking(
+            path,
+            source,
+            super::super::token_types::TypeStripping::None,
+            true,
+            false,
+        );
+
+        for mode in [
+            DetectionMode::Strict,
+            DetectionMode::Mild,
+            DetectionMode::Weak,
+            DetectionMode::Semantic,
+        ] {
+            let a: Vec<u64> = normalize_and_hash(&with_roles.tokens, mode)
+                .into_iter()
+                .map(|t| t.hash)
+                .collect();
+            let b: Vec<u64> = normalize_and_hash(&without_roles.tokens, mode)
+                .into_iter()
+                .map(|t| t.hash)
+                .collect();
+            assert_eq!(a, b, "hashes must match for mode {mode:?}");
         }
     }
 }

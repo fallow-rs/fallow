@@ -207,6 +207,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         type_error_codes: Vec::new(),
         equivalence_hint: None,
         witness: None,
+        timeout_cause: None,
     };
     let scheduled = outcome.and_then(|outcome| outcome.results.get(mutant.mutant.id.as_str()));
     let capped = outcome.and_then(|outcome| outcome.capped.get(mutant.mutant.id.as_str()));
@@ -243,6 +244,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             attempts: result.attempts.clone(),
             cached: result.cached,
             resumed: result.resumed,
+            timeout_cause: result.timeout_cause,
             // Only target mode prunes a mutant after the dry run.
             prune_reason: (result.status == MutantStatus::Pruned)
                 .then(|| NO_TARGET_COVERAGE.to_owned()),
@@ -679,6 +681,7 @@ mod tests {
                             attempts: Vec::new(),
                             cached: false,
                             resumed: false,
+                            timeout_cause: None,
                         },
                     )
                 })

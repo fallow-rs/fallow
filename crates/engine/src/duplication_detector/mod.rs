@@ -12,6 +12,7 @@ pub mod deepdive;
 mod delta;
 pub mod detect;
 pub mod families;
+mod focused_stream;
 mod location;
 mod near;
 /// Token normalization and rolling-hash computation for detection modes that
@@ -41,7 +42,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use globset::{GlobSet, GlobSetBuilder};
-use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use cache::{TokenCache, TokenCacheEntry, TokenCacheMode};
@@ -55,7 +55,7 @@ use detect::{CloneDetector, ConsistencyScope};
 use normalize::{IdentifierBlinding, NormalizationPlan, normalize_and_hash_plan};
 pub use shared_parse::SharedParseTokens;
 use symlinks::{SymlinkMemo, mark_symlinked_instances};
-use tokenize::{TypeStripping, tokenize_file_with_options};
+use tokenize::TypeStripping;
 #[cfg(test)]
 pub use types::DetectionMode;
 pub use types::{DefaultIgnoreSkipCount, DefaultIgnoreSkips, DuplicatesConfig, DuplicationReport};
@@ -163,7 +163,8 @@ struct TokenizeCorpusInput<'a> {
     default_skip_counts: &'a [AtomicUsize],
     cache_root: Option<&'a Path>,
     shared_parse: Option<&'a SharedParseTokens>,
-    has_focus: bool,
+    focus_files: Option<&'a FxHashSet<PathBuf>>,
+    retain_full_corpus: bool,
     symlinks: &'a SymlinkMemo<'a>,
 }
 
@@ -211,7 +212,8 @@ fn find_duplicates_with_plan(
             default_skip_counts: &default_skip_counts,
             cache_root: None,
             shared_parse: None,
-            has_focus: false,
+            focus_files: None,
+            retain_full_corpus: false,
             symlinks: &symlinks,
         },
         normalization,
@@ -262,27 +264,35 @@ fn tokenize_corpus_for_duplicates_with_plan(
 
     let shared_parse = input
         .shared_parse
-        .filter(|shared| shared.serves(config, cache_root.is_some(), input.has_focus));
+        .filter(|shared| shared.serves(config, cache_root.is_some(), input.focus_files.is_some()));
     let read_started_ns = shared_parse.map_or_else(
         fallow_types::source_fingerprint::now_ns,
         SharedParseTokens::read_started_ns,
     );
-    let (file_data, small_files) = tokenize_duplication_files(
-        files,
-        &DuplicationTokenizeContext {
-            root: input.root,
-            config,
-            extra_ignores: input.extra_ignores,
-            default_skip_counts: input.default_skip_counts,
-            token_cache: token_cache.as_ref(),
-            token_cache_mode,
-            normalization,
-            type_stripping,
-            skip_imports,
-            shared_parse,
-            symlinks: input.symlinks,
-        },
-    );
+    let ctx = DuplicationTokenizeContext {
+        root: input.root,
+        config,
+        extra_ignores: input.extra_ignores,
+        default_skip_counts: input.default_skip_counts,
+        token_cache: token_cache.as_ref(),
+        token_cache_mode,
+        normalization,
+        type_stripping,
+        skip_imports,
+        shared_parse,
+        symlinks: input.symlinks,
+    };
+
+    if let Some(corpus) = focused_stream::maybe_tokenize_focused_streaming(
+        &input,
+        &ctx,
+        cache_root.is_some(),
+        shared_parse.is_some(),
+    ) {
+        return corpus;
+    }
+
+    let (file_data, small_files) = focused_stream::tokenize_duplication_files(files, &ctx);
 
     if let (Some(cache_root), Some(cache)) = (cache_root, token_cache) {
         save_duplication_token_cache(
@@ -617,7 +627,8 @@ pub fn detect_duplicates_sharing_parse_with_delta(
         default_skip_counts: &default_skip_counts,
         cache_root,
         shared_parse,
-        has_focus: focus_files.is_some(),
+        focus_files,
+        retain_full_corpus: delta_slot.is_some(),
         symlinks: &symlinks,
     });
     let (report, ignored_clone_groups) = if let Some(slot) = delta_slot {
@@ -651,27 +662,6 @@ pub fn detect_duplicates_sharing_parse_with_delta(
     }
 }
 
-/// Tokenize the files, and keep the `code-duplication` markers of the files
-/// too small to hold a clone.
-fn tokenize_duplication_files(
-    files: &[DiscoveredFile],
-    ctx: &DuplicationTokenizeContext<'_>,
-) -> (Vec<TokenizedFile>, Vec<(PathBuf, Vec<Suppression>)>) {
-    let outcomes: Vec<TokenizeOutcome> = files
-        .par_iter()
-        .filter_map(|file| tokenize_duplication_file(file, ctx))
-        .collect();
-    let mut tokenized = Vec::with_capacity(outcomes.len());
-    let mut small = Vec::new();
-    for outcome in outcomes {
-        match outcome {
-            TokenizeOutcome::Tokenized(file) => tokenized.push(*file),
-            TokenizeOutcome::TooSmall(path, markers) => small.push((path, markers)),
-        }
-    }
-    (tokenized, small)
-}
-
 fn tokenize_duplication_file(
     file: &DiscoveredFile,
     ctx: &DuplicationTokenizeContext<'_>,
@@ -699,7 +689,7 @@ fn tokenize_duplication_file(
             ctx.config.min_tokens,
         );
     }
-    let entry = duplication_token_cache_entry(file, ctx, cached_entry)?;
+    let entry = focused_stream::duplication_token_cache_entry(file, ctx, cached_entry)?;
     shared_parse::tokenized_file_from_entry(
         &file.path,
         entry,
@@ -726,21 +716,6 @@ fn should_skip_duplicate_file(file: &DiscoveredFile, ctx: &DuplicationTokenizeCo
         Some(IgnoreMatch::User) => true,
         None => false,
     }
-}
-
-fn duplication_token_cache_entry(
-    file: &DiscoveredFile,
-    ctx: &DuplicationTokenizeContext<'_>,
-    cached_entry: Option<TokenCacheEntry>,
-) -> Option<TokenCacheEntry> {
-    if let Some(entry) = cached_entry {
-        return Some(entry);
-    }
-
-    let raw = std::fs::read_to_string(&file.path).ok()?;
-    let source = without_byte_order_mark(&raw);
-    let file_tokens = tokenize_duplication_source(file, ctx, source);
-    Some(token_cache_entry(source, file_tokens, ctx.normalization))
 }
 
 /// The token cache entry of `source`: the tokens, their hashes, and the
@@ -786,7 +761,15 @@ fn tokenize_duplication_source(
     ctx: &DuplicationTokenizeContext<'_>,
     source: &str,
 ) -> tokenize::FileTokens {
-    tokenize_file_with_options(&file.path, source, ctx.type_stripping, ctx.skip_imports)
+    let track_roles = ctx.token_cache.is_some()
+        || ctx.normalization.identifiers == IdentifierBlinding::LocalsOnly;
+    tokenize::tokenize_file_with_role_tracking(
+        &file.path,
+        source,
+        ctx.type_stripping,
+        ctx.skip_imports,
+        track_roles,
+    )
 }
 
 /// How the token cache stores the tokens of one run.

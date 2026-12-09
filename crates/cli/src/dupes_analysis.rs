@@ -233,3 +233,63 @@ pub(super) fn resolve_change_scope_for_pre_discovered_files(
     }
     resolve_change_scope(opts, config, request, opts.run.workspaces())
 }
+
+type OpenedSessionResult = fallow_engine::EngineResult<fallow_engine::session::AnalysisSession>;
+
+/// Resolve `--changed-since` to a concrete file set up front so the focused
+/// fast path engages (shingle prefilter + extraction-time interval pruning)
+/// instead of a full-corpus scan followed by a redundant post-filter.
+///
+/// `opts.changed_files` is set by the audit driver; the standalone dupes CLI
+/// only sets `opts.changed_since`. Returns `None` when neither apply or when
+/// the git lookup fails (caller falls back to the full-corpus path).
+fn resolve_changed_since(
+    opts: &DupesOptions<'_>,
+) -> Option<rustc_hash::FxHashSet<std::path::PathBuf>> {
+    if opts.changed_files.is_some() {
+        return None;
+    }
+    let git_ref = opts.changed_since?;
+    crate::requests::resolve_changed_since(opts.root, git_ref)
+}
+
+/// Resolve `--changed-since` alongside workspace and file discovery when a
+/// standalone run needs both.
+pub(super) fn resolve_changed_since_and_session(
+    opts: &DupesOptions<'_>,
+    config: &ResolvedConfig,
+    has_pre_discovered: bool,
+) -> (
+    Option<rustc_hash::FxHashSet<std::path::PathBuf>>,
+    Option<OpenedSessionResult>,
+) {
+    let Some(git_ref) = opts
+        .changed_since
+        .filter(|_| !has_pre_discovered && opts.changed_files.is_none())
+    else {
+        return (resolve_changed_since(opts), None);
+    };
+    let root = opts.root;
+    // Defer tracing warnings from discovery until git ref resolution finishes
+    // so an invalid-ref warning always prints before discovery warnings.
+    let defer_logs = crate::log_writer::defer_tracing_stderr();
+    let (changed_result, session_res) = std::thread::scope(|scope| {
+        let changed_handle = std::thread::Builder::new()
+            .name("fallow-changed-since".to_owned())
+            .spawn_scoped(scope, move || {
+                fallow_engine::changed_files::changed_files(root, git_ref)
+            });
+        let session_res = crate::cli_production::open_session(opts.run, config);
+        let changed_result = match changed_handle {
+            Ok(handle) => match handle.join() {
+                Ok(result) => result,
+                Err(panic) => std::panic::resume_unwind(panic),
+            },
+            Err(_) => fallow_engine::changed_files::changed_files(root, git_ref),
+        };
+        (changed_result, session_res)
+    });
+    let changed = crate::requests::record_changed_since_result(git_ref, changed_result);
+    drop(defer_logs);
+    (changed, Some(session_res))
+}

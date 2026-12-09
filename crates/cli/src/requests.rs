@@ -88,7 +88,19 @@ pub fn warn_if_package_baselines_stood_down(scope: &ChangeScope) {
 /// fact past a `--quiet --format json` invocation, which is how both shipped
 /// CI integrations run fallow.
 pub fn resolve_changed_since(root: &Path, git_ref: &str) -> Option<FxHashSet<PathBuf>> {
-    match fallow_engine::changed_files::changed_files(root, git_ref) {
+    record_changed_since_result(
+        git_ref,
+        fallow_engine::changed_files::changed_files(root, git_ref),
+    )
+}
+
+/// Record the outcome of an already-executed `changed_files` lookup and emit
+/// the fallback warning on error.
+pub fn record_changed_since_result(
+    git_ref: &str,
+    result: Result<FxHashSet<PathBuf>, fallow_engine::changed_files::ChangedFilesError>,
+) -> Option<FxHashSet<PathBuf>> {
+    match result {
         Ok(files) => {
             record_changed_since_applied(git_ref, &files);
             Some(files)

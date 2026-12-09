@@ -1,0 +1,6 @@
+### Fixed
+
+- **`fallow mutation` now gives the active mutant to a Node child process of a `bun test` test.** Before, a Node child that a test started with `Bun.spawn`, `Bun.spawnSync` or `node:child_process` loaded the original source files. The dry run counted no hits from that child, so a test that asserted only on its output never killed a mutant. Now the `bun test` adapter adds the Node subprocess preload to `NODE_OPTIONS`, after the project value. Each Node child serves the instrumented files with the active mutant, and the dry run counts its hits for the test that started it.
+
+  The adapter also passes the test token to `Bun.spawn` or `Bun.spawnSync` calls whose `env` forwards the preload in `NODE_OPTIONS` or `BUN_OPTIONS`. When a Node child loads a source copy that matches two planned files, the adapter reports `overlay-incomplete`. On Node 20 or Node 22 before 22.15, the preload does nothing and the child loads the original files. With a project loader flag in `NODE_OPTIONS`, the adapter skips the Node preload when `node` on `PATH` has no `module.registerHooks`. A child that runs a different old Node version still ends with an error.
+  (Closes [#6031](https://github.com/fallow-rs/fallow/issues/6031))

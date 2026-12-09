@@ -529,6 +529,27 @@ pub struct MutantResult {
     /// of its export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub witness: Option<MutantWitness>,
+    /// What stopped the run that gave a `timeout` status: the loop check of
+    /// the mutant switch, or a clock. Absent for each other status, and for
+    /// a `timeout` of a report from a version before this field. A retried
+    /// timeout has the cause of its retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_cause: Option<MutantTimeoutCause>,
+}
+
+/// What stopped a run that timed out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MutantTimeoutCause {
+    /// The mutant switch counted its calls in a test and, at a count check,
+    /// found the CPU time of the test thread over `loop_budget_ms`. Load from
+    /// other processes on the host does not move that clock.
+    LoopCheck,
+    /// A wall clock: the test timeout of the runner, the watchdog of the
+    /// companion, or a loop check on a runtime with no thread CPU clock.
+    /// Host load can cause such a timeout.
+    Clock,
 }
 
 /// Why a survivor may be equivalent: a fact of the type check or of the
@@ -728,6 +749,13 @@ pub struct MutationSummary {
     /// The `pending` mutants that reached `--mutant-time-cap` with no kill.
     /// They are part of `counts.pending`.
     pub mutant_time_capped: usize,
+    /// The `timeout` mutants with the `timeout_cause` `clock`. They are part
+    /// of `counts.timeout` and count as detected in `score`. Host load can
+    /// cause a clock timeout, so this count shows how much of the score
+    /// depends on the wall clock. A report from a version before this field
+    /// has no such field, so it reads as 0.
+    #[serde(default)]
+    pub clock_timeouts: usize,
 }
 
 impl MutationSummary {
@@ -737,8 +765,14 @@ impl MutationSummary {
         let mut counts = MutationStatusCounts::default();
         let (mut covered, mut uncovered) = (0usize, 0usize);
         let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
+        let mut clock_timeouts = 0usize;
         for result in results {
             counts.add(result.status);
+            if result.status == MutantStatus::Timeout
+                && result.timeout_cause == Some(MutantTimeoutCause::Clock)
+            {
+                clock_timeouts += 1;
+            }
             if result.status == MutantStatus::Pending {
                 match result.pending_reason.as_deref() {
                     Some(SAMPLED_OUT_REASON) => sampled_out += 1,
@@ -769,6 +803,7 @@ impl MutationSummary {
             coverage: ratio(covered, covered + uncovered),
             sampled_out,
             mutant_time_capped,
+            clock_timeouts,
         }
     }
 }
