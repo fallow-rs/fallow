@@ -855,6 +855,7 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
             input.file_path,
             &input.module.dynamic_imports,
         ),
+        resolved_augmentations: resolve_augmentations(input.ctx, input.file_path, input.module),
         resolved_dynamic_patterns: resolve_dynamic_patterns(
             input.glob_matcher_cache,
             input.pattern_root,
@@ -885,6 +886,41 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
         missing_export_targets: Vec::new(),
         multiline_statement_spans: types::multiline_statement_spans(input.module),
     }
+}
+
+/// Resolve the specifier of each module augmentation that the proof facts of
+/// `module` record, with the resolver that resolves its imports.
+fn resolve_augmentations(
+    ctx: &ResolveContext<'_>,
+    file_path: &Path,
+    module: &ModuleInfo,
+) -> Vec<types::ResolvedImport> {
+    let Some(facts) = module.proof_facts.as_deref() else {
+        return Vec::new();
+    };
+    facts
+        .type_sites
+        .iter()
+        .filter(|site| site.form == fallow_types::extract::ProofTypeForm::ModuleAugmentation)
+        .filter_map(|site| match &site.target {
+            fallow_types::extract::ProofTypeTarget::Import { specifier, .. } => Some(specifier),
+            fallow_types::extract::ProofTypeTarget::Name { .. } => None,
+        })
+        .map(|specifier| types::ResolvedImport {
+            target: specifier::resolve_import_specifier(ctx, file_path, specifier, false),
+            info: fallow_types::extract::ImportInfo {
+                source: specifier.to_string(),
+                imported_name: fallow_types::extract::ImportedName::SideEffect,
+                local_name: String::new(),
+                is_type_only: true,
+                is_type_only_star: false,
+                from_style: false,
+                span: oxc_span::Span::default(),
+                source_span: oxc_span::Span::default(),
+                statement_span: oxc_span::Span::default(),
+            },
+        })
+        .collect()
 }
 
 fn is_auto_import_builtin(name: &str) -> bool {

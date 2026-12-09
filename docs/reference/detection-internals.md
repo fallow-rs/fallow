@@ -72,7 +72,9 @@ error by suppressing a downstream detector.
   A rule with `noExportedProvers` first collects its provers: each
   top-level `const` declarator whose whole initializer is a factory call of
   the rule, and the factory call of `export default <call>`. The extractor
-  records these call positions in `ModuleInfo::proof_facts`. The call can
+  records these call positions in `ModuleInfo::proof_facts`. It skips a
+  call whose callee starts with another call, such as
+  `defineProof("A").prove(x)`, because both calls start at one byte. The call can
   be an imported call site or a call of a `module` factory that the same
   module declares. A `let` or `var` binding is not a prover, because code
   can assign it again. The rule reports
@@ -90,25 +92,41 @@ error by suppressing a downstream detector.
   that forges a proof type (`crates/core/src/analyze/policy/proof_forging.rs`).
   The proof types are the exports of the modules in `allowedFiles`, also
   named re-exports, and the `proofTypes` entries. A `gdp-proof-producer`
-  rule adds `@gdp-ts/core` `Proof` and `Named`. The extractor records each
-  type reference in a forging position: the target type of `x as T` and
-  `<T>x`, the type of `let x!: T`, the type of an ambient variable, and the
-  return type of `declare function`. A parameter type of a function type
-  and a `typeof` query do not make a value of the type, so the extractor
-  skips them. It also records each `declare module "<specifier>"` with a
+  rule adds `@gdp-ts/core` `Proof` and `Named`. The exports of an allowed
+  module include the names that its star re-exports (`export *` and
+  `export type *`) reach. A `package` entry also matches the source of a
+  workspace package with that name. An origin whose path starts with a
+  proof type, such as a type in an exported proof namespace, is a proof
+  type too. The forging forms are the target type of `x as T` and `<T>x`,
+  the type of `let x!: T`, the type of an ambient variable, and the return
+  type of a function declaration without a body: `declare function`, a
+  function in a declaration file, and an overload signature. The extractor
+  records a type reference only in a position that makes a value of the
+  type (`crates/extract/src/visitor/proof_sites.rs`): the type itself,
+  union and intersection members, parenthesized types, array and tuple
+  elements, a `readonly` array, the return type of a function type, and
+  the type arguments of `Promise`, `Array` and similar wrappers. `keyof`,
+  indexed access, `typeof`, conditional and mapped types, object type
+  literals, parameter types and the arguments of other generic types are
+  not such positions. The semantic pass keeps a reference only when its
+  root resolves to a module-scope binding, so a type parameter or an inner
+  declaration that shadows a proof type does not count. The extractor also
+  records each module-scope type alias with such references, each
+  `import("...")` type, and each `declare module "<specifier>"` with a
   body. The analysis resolves each reference with a second `ProofOrigins`
   that also follows type-only imports, exports and re-exports
-  (`EdgeKinds::ValuesAndTypes`). A module augmentation forges a proof when
-  its specifier is the package of a listed proof type, or when it resolves
-  to a module in `allowedFiles` or to a module that declares a listed proof
-  type. An import of the same specifier in the file gives the resolved
-  module; else a relative specifier resolves against the file directory.
-  `satisfies`, a non-null `!`, `any` and object spread stay outside the
-  check. A local type alias of a proof type and an `import("...")` type
-  also stay outside the check: the extractor records only the root name of
-  a type reference. Both checks read `ModuleInfo::proof_facts` after
-  resolution, so `release_resolution_payloads` keeps the facts while such a
-  rule is on.
+  (`EdgeKinds::ValuesAndTypes`), and follows type aliases up to 16 deep. An
+  import type resolves through the import that the extractor records for
+  it. The resolve stage resolves each augmentation specifier with the
+  import resolver (`ResolvedModule::resolved_augmentations`), so a
+  tsconfig path alias works. These targets are not graph edges. A module
+  augmentation forges a proof when its specifier is the package of a
+  listed proof type, or when it resolves to a module in `allowedFiles` or
+  to a module that declares a listed proof type. `satisfies`, a non-null
+  `!`, `any`, object spread and `typeof` of a value stay outside the
+  check: the type of a value needs type information. Both checks read
+  `ModuleInfo::proof_facts` after resolution, so
+  `release_resolution_payloads` keeps the facts while such a rule is on.
   Each proof producer rule also checks the `tsconfig.json` options that
   keep phantom proof types apart: `strictNullChecks` and
   `strictFunctionTypes`, each defaulting to `strict`

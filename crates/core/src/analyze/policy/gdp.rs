@@ -154,6 +154,16 @@ impl<'a> ProofOrigins<'a> {
         origin
     }
 
+    /// The origin of `symbol` in the module that `import` resolves to, such
+    /// as the target of an import type `import("./proofs").Admin`.
+    pub(super) fn resolved_import_symbol_origin(
+        &mut self,
+        import: &ResolvedImport,
+        symbol: &[String],
+    ) -> Origin {
+        self.target_origin(&import.info.source, &import.target, symbol, 0)
+    }
+
     fn import_origin(
         &mut self,
         import: &ResolvedImport,
@@ -203,7 +213,11 @@ impl<'a> ProofOrigins<'a> {
     /// an import or re-export of the exact `specifier` reaches. A factory
     /// named by a package that the project builds itself has these origins,
     /// because fallow traces such imports into the package source.
-    fn workspace_package_origins(&mut self, specifier: &str, symbol: &[String]) -> Vec<Origin> {
+    pub(super) fn workspace_package_origins(
+        &mut self,
+        specifier: &str,
+        symbol: &[String],
+    ) -> Vec<Origin> {
         let mut files: Vec<FileId> = self
             .modules
             .values()

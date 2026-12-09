@@ -11,6 +11,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
     // and each resolver below reads only its own spans.
     let mut module_binding_candidates = extractor.computed_enum_key_reference_spans();
     module_binding_candidates.extend(extractor.namespace_whole_object_use_candidates());
+    module_binding_candidates.extend(extractor.proof_root_candidates().iter().copied());
     let subclass_candidates = extractor.subclass_reference_candidates();
     let callback_candidates = extractor.callback_capture_reference_candidates();
     let imported_call_candidates = extractor.imported_call_reference_candidates();
@@ -36,6 +37,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
     );
     extractor.resolve_computed_enum_key_uses(&semantic_usage.module_binding_reference_spans);
     extractor.resolve_namespace_whole_object_uses(&semantic_usage.module_binding_reference_spans);
+    extractor.retain_module_scope_proof_roots(&semantic_usage.module_binding_reference_spans);
     extractor.set_subclass_binding_provenance(
         std::mem::take(&mut semantic_usage.subclass_binding_reference_spans),
         std::mem::take(&mut semantic_usage.subclass_namespace_reference_spans),

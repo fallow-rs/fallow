@@ -7,13 +7,19 @@
 pub struct ProofFacts {
     /// Top-level declarators whose whole initializer is a call, such as
     /// `const Admin = defineProof("Admin")`. Parentheses and TypeScript
-    /// expression wrappers around the call do not change the fact.
+    /// expression wrappers around the call do not change the fact. A call
+    /// on the result of another call, such as `defineProof("A").prove(x)`,
+    /// is not recorded: it starts at the same byte as the inner call.
     pub call_declarators: Vec<CallDeclarator>,
-    /// Start byte of the call that `export default <call>` exports.
+    /// Start byte of the call that `export default <call>` exports, with
+    /// the same limit as `call_declarators`.
     pub default_export_call: Option<u32>,
     /// The type references in positions that can forge a proof type, and
     /// the module augmentations. Sorted by `span_start`.
     pub type_sites: Vec<ProofTypeSite>,
+    /// The module-scope type aliases whose body names a type in a position
+    /// that makes a value of that type, such as `type Copy = Admin`.
+    pub type_aliases: Vec<ProofTypeAlias>,
 }
 
 impl ProofFacts {
@@ -23,6 +29,7 @@ impl ProofFacts {
         self.call_declarators.is_empty()
             && self.default_export_call.is_none()
             && self.type_sites.is_empty()
+            && self.type_aliases.is_empty()
     }
 }
 
@@ -50,10 +57,38 @@ pub enum ProofTypeForm {
     /// The type of an ambient variable: `declare const x: T`, also `let`
     /// and `var`.
     DeclareVariable,
-    /// The return type of an ambient function: `declare function f(): T`.
+    /// The return type of a function declaration without a body:
+    /// `declare function f(): T`, a function in a declaration file, or an
+    /// overload signature.
     DeclareFunction,
     /// A module augmentation: `declare module "specifier" { ... }`.
     ModuleAugmentation,
+}
+
+/// The type that a proof type site or a type alias names.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub enum ProofTypeTarget {
+    /// A type name such as `Admin` or `Proofs.Admin`. The root resolves to
+    /// a module-scope binding: the extractor drops a root that a type
+    /// parameter or an inner declaration shadows.
+    Name {
+        /// The root identifier, such as `Proofs` in `Proofs.Admin`.
+        root: Box<str>,
+        /// Dot-separated qualified members after the root, empty for a
+        /// plain name.
+        member_path: Box<str>,
+        /// Start byte of the root identifier.
+        root_start: u32,
+    },
+    /// An import type such as `import("./proofs").Admin`, or the module that
+    /// a module augmentation names (with an empty member path).
+    Import {
+        /// The module specifier.
+        specifier: Box<str>,
+        /// Dot-separated qualified members after the import, empty when the
+        /// import type has no qualifier.
+        member_path: Box<str>,
+    },
 }
 
 /// One type reference in a position that can forge a proof type, or one
@@ -62,25 +97,48 @@ pub enum ProofTypeForm {
 pub struct ProofTypeSite {
     /// The syntax that holds the reference.
     pub form: ProofTypeForm,
-    /// The root identifier of the type name, such as `Proofs` in
-    /// `Proofs.Admin`. For [`ProofTypeForm::ModuleAugmentation`], the module
-    /// specifier.
-    pub root_name: Box<str>,
-    /// Dot-separated qualified members after the root, empty for a plain
-    /// name.
-    pub member_path: Box<str>,
-    /// Start byte of the type name, or of the module augmentation.
+    /// The type that the site names.
+    pub target: ProofTypeTarget,
+    /// Start byte of the type name, of the import type, or of the module
+    /// augmentation.
     pub span_start: u32,
 }
 
 impl ProofTypeSite {
-    /// The written type name: the root and its member path.
+    /// The written type name: the root and its member path, the import
+    /// type, or the specifier of a module augmentation.
     #[must_use]
     pub fn written_name(&self) -> String {
-        if self.member_path.is_empty() {
-            self.root_name.to_string()
-        } else {
-            format!("{}.{}", self.root_name, self.member_path)
+        match &self.target {
+            ProofTypeTarget::Name {
+                root, member_path, ..
+            } if member_path.is_empty() => root.to_string(),
+            ProofTypeTarget::Name {
+                root, member_path, ..
+            } => format!("{root}.{member_path}"),
+            ProofTypeTarget::Import { specifier, .. }
+                if self.form == ProofTypeForm::ModuleAugmentation =>
+            {
+                specifier.to_string()
+            }
+            ProofTypeTarget::Import {
+                specifier,
+                member_path,
+            } if member_path.is_empty() => format!("import('{specifier}')"),
+            ProofTypeTarget::Import {
+                specifier,
+                member_path,
+            } => format!("import('{specifier}').{member_path}"),
         }
     }
+}
+
+/// A module-scope type alias whose body names other types in positions that
+/// make a value of those types.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct ProofTypeAlias {
+    /// The alias name.
+    pub name: Box<str>,
+    /// The types that the alias body names in those positions.
+    pub targets: Vec<ProofTypeTarget>,
 }

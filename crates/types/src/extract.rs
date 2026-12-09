@@ -1429,7 +1429,9 @@ mod effect;
 pub use effect::*;
 #[path = "extract_proof.rs"]
 mod proof;
-pub use proof::{CallDeclarator, ProofFacts, ProofTypeForm, ProofTypeSite};
+pub use proof::{
+    CallDeclarator, ProofFacts, ProofTypeAlias, ProofTypeForm, ProofTypeSite, ProofTypeTarget,
+};
 #[path = "extract_calls.rs"]
 mod calls;
 pub use calls::*;

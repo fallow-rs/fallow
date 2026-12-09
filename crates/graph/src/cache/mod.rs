@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 146;
+pub const GRAPH_CACHE_VERSION: u32 = 147;
 
 /// Cached form of a resolved target.
 ///
@@ -342,6 +342,8 @@ pub struct CachedResolvedModule {
     resolved_imports: Vec<CachedResolvedImport>,
     /// Literal dynamic import edges after resolution.
     resolved_dynamic_imports: Vec<CachedResolvedImport>,
+    /// Module augmentation targets after resolution.
+    resolved_augmentations: Vec<CachedResolvedImport>,
     /// Re-export source edges after resolution.
     re_exports: Vec<CachedResolvedReExport>,
     /// Dynamic import pattern targets, aligned with current extracted patterns.
@@ -364,6 +366,11 @@ impl CachedResolvedModule {
                 .collect::<Option<Vec<_>>>()?,
             resolved_dynamic_imports: module
                 .resolved_dynamic_imports
+                .iter()
+                .map(|import| CachedResolvedImport::from_resolved(import, key_by_file_id))
+                .collect::<Option<Vec<_>>>()?,
+            resolved_augmentations: module
+                .resolved_augmentations
                 .iter()
                 .map(|import| CachedResolvedImport::from_resolved(import, key_by_file_id))
                 .collect::<Option<Vec<_>>>()?,
@@ -659,6 +666,12 @@ fn restore_cached_resolved_module(
             .collect::<Option<Vec<_>>>()?,
         resolved_dynamic_imports: entry
             .resolved_dynamic_imports
+            .iter()
+            .cloned()
+            .map(|import| import.into_resolved(&indexes.file_ids))
+            .collect::<Option<Vec<_>>>()?,
+        resolved_augmentations: entry
+            .resolved_augmentations
             .iter()
             .cloned()
             .map(|import| import.into_resolved(&indexes.file_ids))

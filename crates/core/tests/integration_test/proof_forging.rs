@@ -250,3 +250,260 @@ fn gdp_producer_does_not_treat_a_let_binding_as_a_prover() {
         matched_by_file(&results)
     );
 }
+
+const BRAND_PROOF: (&str, &str) = (
+    "src/proofs/brand.ts",
+    "export interface Brand { readonly __brand: 'Brand' }\n\
+     export function check(value: unknown): Brand | null {\n\
+       return value ? (value as Brand) : null;\n\
+     }\n",
+);
+
+fn brand_rule() -> serde_json::Value {
+    serde_json::json!([{"id":"brands","kind":"gdp-proof-producer","allowedFiles":["src/proofs/**"]}])
+}
+
+fn brand_project(extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut files = vec![
+        STRICT_TSCONFIG,
+        BRAND_PROOF,
+        ("src/index.ts", "export { check } from './proofs/brand';\n"),
+    ];
+    files.extend_from_slice(extra);
+    matched_by_file(&analyze_gdp_project(&files, brand_rule()))
+}
+
+#[test]
+fn gdp_producer_does_not_treat_a_call_on_a_factory_result_as_a_prover() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "src/proofs/checked.ts",
+                "import { defineProof } from '@gdp-ts/core';\n\
+                 export default defineProof('Checked').prove(42);\n",
+            ),
+            (
+                "src/proofs/value.ts",
+                "import { defineProof } from '@gdp-ts/core';\n\
+                 export const checked = defineProof('Value').prove(42);\n",
+            ),
+            (
+                "src/index.ts",
+                "export { checked } from './proofs/value';\n\
+                 export { default as fromDefault } from './proofs/checked';\n",
+            ),
+        ],
+        gdp_rule(),
+    );
+    assert!(
+        matched_by_file(&results).is_empty(),
+        "{:?}",
+        matched_by_file(&results)
+    );
+}
+
+#[test]
+fn proof_forging_ignores_names_that_shadow_the_imported_proof_type() {
+    assert_eq!(
+        brand_project(&[(
+            "src/use.ts",
+            "import type { Brand } from './proofs/brand';\n\
+             export function generic<Brand>(item: unknown) { return item as Brand; }\n\
+             export function alias(item: unknown) { type Brand = { id: string }; return item as Brand; }\n\
+             export function shape(item: unknown) { interface Brand { id: string } return item as Brand; }\n\
+             export class Box<Brand> { read(item: unknown) { return item as Brand; } }\n\
+             export const real = {} as Brand;\n",
+        )]),
+        [pair("src/use.ts", "forged proof Brand (as)")]
+    );
+}
+
+#[test]
+fn proof_forging_reports_only_type_positions_that_make_a_proof_value() {
+    assert_eq!(
+        brand_project(&[(
+            "src/use.ts",
+            "import type { Brand } from './proofs/brand';\n\
+             type Sink<T> = (value: T) => void;\n\
+             export const key = '__brand' as keyof Brand;\n\
+             export const field = 'Brand' as Brand['__brand'];\n\
+             export const sink = (() => {}) as Sink<Brand>;\n\
+             export const conditional = 1 as Brand extends object ? 1 : 2;\n\
+             export const mapped = {} as { [K in keyof Brand]: string };\n\
+             export const literal = {} as { inner: Brand };\n\
+             export const query = {} as typeof field;\n\
+             export const array = [] as Brand[];\n\
+             export const tuple = [] as unknown as readonly [string, Brand];\n\
+             export const promise = null as unknown as Promise<Brand>;\n\
+             export const union = null as unknown as (Brand | null);\n",
+        )]),
+        [
+            pair("src/use.ts", "forged proof Brand (as)"),
+            pair("src/use.ts", "forged proof Brand (as)"),
+            pair("src/use.ts", "forged proof Brand (as)"),
+            pair("src/use.ts", "forged proof Brand (as)"),
+        ]
+    );
+}
+
+#[test]
+fn proof_forging_follows_type_star_re_exports_and_namespace_members() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "src/types.ts",
+                "export interface FromStar { readonly star: 1 }\n",
+            ),
+            ("src/proofs/index.ts", "export type * from '../types';\n"),
+            (
+                "src/proofs/vocabulary.ts",
+                "export namespace Vocabulary { export interface Nested { readonly nested: 1 } }\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { FromStar } from './proofs';\n\
+                 import type { Vocabulary } from './proofs/vocabulary';\n\
+                 export const star = {} as FromStar;\n\
+                 export const nested = {} as Vocabulary.Nested;\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [
+            pair("src/index.ts", "forged proof FromStar (as)"),
+            pair("src/index.ts", "forged proof Vocabulary.Nested (as)"),
+        ]
+    );
+}
+
+#[test]
+fn proof_forging_finds_listed_proof_types_of_a_workspace_package() {
+    let results = analyze_gdp_project(
+        &[
+            (
+                "package.json",
+                r#"{"name":"workspace-proof-policy","type":"module","workspaces":["packages/*"],"dependencies":{"@gdp-ts/core":"*","demo-proof":"*"}}"#,
+            ),
+            STRICT_TSCONFIG,
+            (
+                "packages/demo-proof/package.json",
+                r#"{"name":"demo-proof","type":"module","exports":"./src/index.ts"}"#,
+            ),
+            (
+                "packages/demo-proof/src/index.ts",
+                "export interface LibraryProof { readonly library: 1 }\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { LibraryProof } from 'demo-proof';\n\
+                 export const forged = {} as LibraryProof;\n",
+            ),
+        ],
+        serde_json::json!([{
+            "id":"brands",
+            "kind":"gdp-proof-producer",
+            "allowedFiles":["src/proofs/**"],
+            "proofTypes":[{"package":"demo-proof","export":"LibraryProof"}]
+        }]),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [pair("src/index.ts", "forged proof LibraryProof (as)")]
+    );
+}
+
+#[test]
+fn proof_forging_resolves_a_module_augmentation_through_tsconfig_paths() {
+    let results = analyze_gdp_project(
+        &[
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"strict":true,"baseUrl":".","paths":{"@local/*":["./src/*"]}}}"#,
+            ),
+            BRAND_PROOF,
+            (
+                "src/augment.ts",
+                "export {};\n\
+                 declare module '@local/proofs/brand' {\n\
+                   interface Brand { extra?: number }\n\
+                 }\n",
+            ),
+            (
+                "src/index.ts",
+                "import './augment';\nexport { check } from './proofs/brand';\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [pair(
+            "src/augment.ts",
+            "forged proof @local/proofs/brand (declare module)"
+        )]
+    );
+}
+
+#[test]
+fn proof_forging_follows_type_aliases_and_import_types() {
+    assert_eq!(
+        brand_project(&[
+            (
+                "src/aliases.ts",
+                "import type { Brand } from './proofs/brand';\nexport type Exported = Brand;\n",
+            ),
+            (
+                "src/use.ts",
+                "import type { Brand } from './proofs/brand';\n\
+                 import type { Exported } from './aliases';\n\
+                 type Copy = Brand;\n\
+                 type Twice = Copy | null;\n\
+                 type Plain = { id: string };\n\
+                 export const copy = {} as Copy;\n\
+                 export const twice = {} as Twice;\n\
+                 export const imported = {} as import('./proofs/brand').Brand;\n\
+                 export const exported = {} as Exported;\n\
+                 export const plain = {} as Plain;\n",
+            ),
+        ]),
+        [
+            pair("src/use.ts", "forged proof Copy (as)"),
+            pair("src/use.ts", "forged proof Exported (as)"),
+            pair("src/use.ts", "forged proof Twice (as)"),
+            pair(
+                "src/use.ts",
+                "forged proof import('./proofs/brand').Brand (as)"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn proof_forging_treats_bodyless_function_declarations_as_ambient() {
+    assert_eq!(
+        brand_project(&[
+            (
+                "src/external.d.ts",
+                "import type { Brand } from './proofs/brand';\n\
+                 export function get(): Brand;\n\
+                 export declare function other(): Brand;\n",
+            ),
+            (
+                "src/overload.ts",
+                "import type { Brand } from './proofs/brand';\n\
+                 export function make(value: string): Brand;\n\
+                 export function make(value: unknown): unknown { return value; }\n\
+                 export abstract class Source { abstract next(): Brand; }\n",
+            ),
+        ]),
+        [
+            pair("src/external.d.ts", "forged proof Brand (declare function)"),
+            pair("src/external.d.ts", "forged proof Brand (declare function)"),
+            pair("src/overload.ts", "forged proof Brand (declare function)"),
+        ]
+    );
+}

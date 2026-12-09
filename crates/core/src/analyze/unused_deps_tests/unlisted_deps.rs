@@ -160,6 +160,7 @@ fn builtin_modules_not_reported_as_unlisted() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        resolved_augmentations: Vec::new(),
         multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -228,6 +229,7 @@ fn virtual_modules_not_reported_as_unlisted() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        resolved_augmentations: Vec::new(),
         multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -491,6 +493,7 @@ fn unlisted_dep_detected_across_multiple_files() {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            resolved_augmentations: Vec::new(),
             multiline_statement_spans: Box::default(),
         },
         ResolvedModule {
@@ -527,6 +530,7 @@ fn unlisted_dep_detected_across_multiple_files() {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            resolved_augmentations: Vec::new(),
             multiline_statement_spans: Box::default(),
         },
     ];
@@ -599,6 +603,7 @@ fn dynamic_import_unlisted_dep_has_import_site() {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        resolved_augmentations: Vec::new(),
         multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
@@ -1198,6 +1203,7 @@ fn build_workspace_case(spec: &WorkspaceCaseSpec<'_>, is_type_only: bool) -> Wor
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        resolved_augmentations: Vec::new(),
         multiline_statement_spans: Box::default(),
     }];
     let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);

@@ -260,7 +260,8 @@ fn producer_state<'a>(
         modules_if(forging_rules_enabled),
         gdp::EdgeKinds::ValuesAndTypes,
     );
-    let proof_types = proof_forging::collect_proof_types(rules, &mut type_origins, &files_by_path);
+    let proof_types =
+        proof_forging::collect_proof_types(rules, &mut type_origins, modules, &files_by_path);
     let paths_by_id: FxHashMap<FileId, String> = files_by_path
         .iter()
         .map(|(path, file_id)| (*file_id, path.clone()))

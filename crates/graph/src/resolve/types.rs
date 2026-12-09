@@ -255,6 +255,11 @@ pub struct ResolvedModule {
     pub resolved_imports: Vec<ResolvedImport>,
     /// All dynamic imports with resolved targets.
     pub resolved_dynamic_imports: Vec<ResolvedImport>,
+    /// The module augmentations (`declare module "x" { ... }`) with resolved
+    /// targets, as type-only side-effect imports. Proof producer rules read
+    /// them. They are not graph edges: an augmentation does not load the
+    /// module that it names.
+    pub resolved_augmentations: Vec<ResolvedImport>,
     /// Dynamic import patterns and their matched target files.
     pub resolved_dynamic_patterns: Vec<(fallow_types::extract::DynamicImportPattern, Vec<FileId>)>,
     /// Static member accesses (e.g., `Status.Active`).
@@ -363,6 +368,7 @@ impl Default for ResolvedModule {
             re_exports: vec![],
             resolved_imports: vec![],
             resolved_dynamic_imports: vec![],
+            resolved_augmentations: vec![],
             resolved_dynamic_patterns: vec![],
             member_accesses: Arc::default(),
             semantic_facts: Arc::default(),

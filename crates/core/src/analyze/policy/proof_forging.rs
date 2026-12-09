@@ -1,31 +1,44 @@
 //! Forged proof types of proof producer rules (`noProofForging`).
 //!
-//! A proof type is an export of a module in `allowedFiles`, or a library
-//! type that the rule lists in `proofTypes`. Code outside `allowedFiles` can
-//! make a value of a proof type without the check in four ways: a type
-//! assertion, a definite assignment, an ambient declaration, and a module
-//! augmentation of the declaring module. The extractor records the type
-//! references in those positions. This pass resolves each reference through
-//! imports and re-exports, also type-only ones, and reports the references
-//! whose origin is a proof type of the rule.
+//! A proof type is an export of a module in `allowedFiles`, also through
+//! named and star re-exports, or a library type that the rule lists in
+//! `proofTypes`. Code outside `allowedFiles` can make a value of a proof
+//! type without the check in four ways: a type assertion, a definite
+//! assignment, an ambient declaration, and a module augmentation of the
+//! declaring module. The extractor records the type references in those
+//! positions. This pass resolves each reference through imports, re-exports
+//! (also type-only ones), module-scope type aliases and import types, and
+//! reports the references whose origin is a proof type of the rule or a
+//! member of one, such as a type in a proof namespace.
 
 use std::path::Path;
 
 use fallow_config::RulePackSymbol;
-use fallow_types::extract::{ProofTypeForm, ProofTypeSite};
+use fallow_types::extract::{ModuleInfo, ProofTypeForm, ProofTypeSite, ProofTypeTarget};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
+use crate::resolve::ResolvedImport;
 
 use super::gdp::{Origin, ProofOrigins};
 use super::{
     CompiledRule, PolicyCollectionInput, PolicyViolation, byte_offset_to_line_col, wire_severity,
 };
 
+/// The most type aliases that the resolution of one site follows in a row.
+const MAX_ALIAS_DEPTH: usize = 16;
+
+/// The most export names that the scan of the star re-exports of one
+/// allowed module collects.
+const MAX_STAR_NAMES: usize = 10_000;
+
 /// The proof types of each rule that reports forged proof types.
 pub(super) struct ProofTypes {
     /// Proof type origins by compiled rule index.
     by_rule: FxHashMap<usize, RuleProofTypes>,
+    /// The targets of each module-scope type alias that names a type in a
+    /// value position, by module and alias name.
+    aliases: FxHashMap<(FileId, Box<str>), Vec<ProofTypeTarget>>,
 }
 
 struct RuleProofTypes {
@@ -35,6 +48,27 @@ struct RuleProofTypes {
     modules: FxHashSet<FileId>,
     /// The packages of the listed library proof types.
     packages: FxHashSet<String>,
+}
+
+impl RuleProofTypes {
+    /// Whether `origin` is a proof type, or a member of one: a type in an
+    /// exported proof namespace has the namespace as a path prefix.
+    fn contains(&self, origin: &Origin) -> bool {
+        if self.origins.contains(origin) {
+            return true;
+        }
+        match origin {
+            Origin::Local(file_id, path) => (1..path.len()).any(|end| {
+                self.origins
+                    .contains(&Origin::Local(*file_id, path[..end].to_vec()))
+            }),
+            Origin::External(package, path) => (1..path.len()).any(|end| {
+                self.origins
+                    .contains(&Origin::External(package.clone(), path[..end].to_vec()))
+            }),
+            Origin::Missing | Origin::Unknown => false,
+        }
+    }
 }
 
 impl ProofTypes {
@@ -47,6 +81,7 @@ impl ProofTypes {
 pub(super) fn collect_proof_types(
     rules: &[CompiledRule<'_>],
     origins: &mut ProofOrigins<'_>,
+    modules: &[ModuleInfo],
     files_by_path: &FxHashMap<String, FileId>,
 ) -> ProofTypes {
     let mut by_rule = FxHashMap::default();
@@ -83,27 +118,70 @@ pub(super) fn collect_proof_types(
         }
         by_rule.insert(index, types);
     }
-    ProofTypes { by_rule }
+    let aliases = if by_rule.is_empty() {
+        FxHashMap::default()
+    } else {
+        type_aliases(modules)
+    };
+    ProofTypes { by_rule, aliases }
 }
 
-/// The names that a module exports, also through named re-exports. A star
-/// re-export names no export, so it adds none.
+fn type_aliases(modules: &[ModuleInfo]) -> FxHashMap<(FileId, Box<str>), Vec<ProofTypeTarget>> {
+    let mut aliases = FxHashMap::default();
+    for module in modules {
+        let Some(facts) = module.proof_facts.as_deref() else {
+            continue;
+        };
+        for alias in &facts.type_aliases {
+            aliases
+                .entry((module.file_id, alias.name.clone()))
+                .or_insert_with(Vec::new)
+                .extend(alias.targets.iter().cloned());
+        }
+    }
+    aliases
+}
+
+/// The names that a module exports, also through named re-exports and
+/// through the modules that its star re-exports (`export *` and
+/// `export type *`) reach. A star re-export never forwards `default`.
 fn export_names(origins: &ProofOrigins<'_>, file_id: FileId) -> Vec<String> {
-    let Some(module) = origins.module(file_id) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = module
-        .exports
-        .iter()
-        .map(|export| export.name.to_string())
-        .chain(
+    let mut names: Vec<String> = Vec::new();
+    let mut visited: FxHashSet<FileId> = FxHashSet::default();
+    let mut work = vec![(file_id, true)];
+    while let Some((current, is_root)) = work.pop() {
+        if !visited.insert(current) || names.len() > MAX_STAR_NAMES {
+            continue;
+        }
+        let Some(module) = origins.module(current) else {
+            continue;
+        };
+        names.extend(
+            module
+                .exports
+                .iter()
+                .map(|export| export.name.to_string())
+                .chain(
+                    module
+                        .re_exports
+                        .iter()
+                        .filter(|re_export| re_export.info.exported_name != "*")
+                        .map(|re_export| re_export.info.exported_name.clone()),
+                )
+                .filter(|name| is_root || name != "default"),
+        );
+        work.extend(
             module
                 .re_exports
                 .iter()
-                .filter(|re_export| re_export.info.exported_name != "*")
-                .map(|re_export| re_export.info.exported_name.clone()),
-        )
-        .collect();
+                .filter(|re_export| {
+                    re_export.info.exported_name == "*"
+                        && super::gdp::is_whole_module_reexport(&re_export.info)
+                })
+                .filter_map(|re_export| re_export.target.internal_file_id())
+                .map(|target| (target, false)),
+        );
+    }
     names.sort_unstable();
     names.dedup();
     names
@@ -124,6 +202,14 @@ fn add_library_type(
     let path = symbol.export_path();
     if let Some(package) = &symbol.package {
         types.packages.insert(package.clone());
+        // A workspace package resolves to its source, so its types have
+        // local origins.
+        for origin in origins.workspace_package_origins(package, &path) {
+            if let Origin::Local(file_id, _) = &origin {
+                types.modules.insert(*file_id);
+            }
+            types.origins.insert(origin);
+        }
         types
             .origins
             .insert(Origin::External(package.clone(), path));
@@ -154,12 +240,26 @@ pub(super) fn collect_forging_violations(
         return;
     }
     let file_id = input.node.file_id;
-    let site_origins: Vec<Option<Origin>> = facts
+    let site_origins: Vec<Option<Vec<Origin>>> = facts
         .type_sites
         .iter()
         .map(|site| {
-            (site.form != ProofTypeForm::ModuleAugmentation)
-                .then(|| origins.reference_origin(file_id, &site.root_name, &site.member_path))
+            (site.form != ProofTypeForm::ModuleAugmentation).then(|| {
+                let mut found = Vec::new();
+                let mut visited = FxHashSet::default();
+                target_origins(
+                    origins,
+                    &proof_types.aliases,
+                    TargetAt {
+                        file_id,
+                        target: &site.target,
+                        depth: 0,
+                    },
+                    &mut visited,
+                    &mut found,
+                );
+                found
+            })
         })
         .collect();
     for (index, rule) in input.in_scope {
@@ -178,7 +278,7 @@ pub(super) fn collect_forging_violations(
         };
         for (site, origin) in facts.type_sites.iter().zip(&site_origins) {
             let forged = match origin {
-                Some(origin) => types.origins.contains(origin),
+                Some(found) => found.iter().any(|origin| types.contains(origin)),
                 None => augments_proof_module(input, origins, types, files_by_path, relative, site),
             };
             if !forged {
@@ -214,6 +314,69 @@ pub(super) fn collect_forging_violations(
     }
 }
 
+/// A type target and the module that names it.
+#[derive(Clone, Copy)]
+struct TargetAt<'t> {
+    file_id: FileId,
+    target: &'t ProofTypeTarget,
+    depth: usize,
+}
+
+/// Push the origin of `at.target`, and the origins of the types that a type
+/// alias with that origin names, followed through each alias in turn.
+fn target_origins(
+    origins: &mut ProofOrigins<'_>,
+    aliases: &FxHashMap<(FileId, Box<str>), Vec<ProofTypeTarget>>,
+    at: TargetAt<'_>,
+    visited: &mut FxHashSet<(FileId, Box<str>)>,
+    found: &mut Vec<Origin>,
+) {
+    let origin = match at.target {
+        ProofTypeTarget::Name {
+            root, member_path, ..
+        } => origins.reference_origin(at.file_id, root, member_path),
+        ProofTypeTarget::Import {
+            specifier,
+            member_path,
+        } => {
+            if member_path.is_empty() {
+                return;
+            }
+            let symbol: Vec<String> = member_path.split('.').map(str::to_owned).collect();
+            let Some(import) = origins.module(at.file_id).and_then(|module| {
+                module
+                    .resolved_imports
+                    .iter()
+                    .find(|import| import.info.source == **specifier)
+            }) else {
+                return;
+            };
+            origins.resolved_import_symbol_origin(import, &symbol)
+        }
+    };
+    if let Origin::Local(alias_file, path) = &origin
+        && let [name] = path.as_slice()
+        && at.depth < MAX_ALIAS_DEPTH
+        && let Some(targets) = aliases.get(&(*alias_file, name.as_str().into()))
+        && visited.insert((*alias_file, name.as_str().into()))
+    {
+        for target in targets {
+            target_origins(
+                origins,
+                aliases,
+                TargetAt {
+                    file_id: *alias_file,
+                    target,
+                    depth: at.depth + 1,
+                },
+                visited,
+                found,
+            );
+        }
+    }
+    found.push(origin);
+}
+
 const fn form_label(form: ProofTypeForm) -> &'static str {
     match form {
         ProofTypeForm::As => "as",
@@ -235,17 +398,20 @@ fn augments_proof_module(
     relative: &str,
     site: &ProofTypeSite,
 ) -> bool {
-    let specifier = &*site.root_name;
-    if types.packages.contains(specifier) {
+    let ProofTypeTarget::Import { specifier, .. } = &site.target else {
+        return false;
+    };
+    if types.packages.contains(&**specifier) {
         return true;
     }
     augmented_file(input, origins, files_by_path, relative, specifier)
         .is_some_and(|file_id| types.modules.contains(&file_id))
 }
 
-/// The project file that a module augmentation names. An import or a
-/// re-export of the same specifier in the file gives the resolved target,
-/// also for a path alias. Else a relative specifier resolves against the
+/// The project file that a module augmentation names. The resolve stage
+/// resolves the augmentation specifier with the import resolver, also for a
+/// path alias. An import or a re-export of the same specifier in the file
+/// gives the same target. Else a relative specifier resolves against the
 /// directory of the file, with the TypeScript and JavaScript extensions.
 fn augmented_file(
     input: &PolicyCollectionInput<'_>,
@@ -256,9 +422,10 @@ fn augmented_file(
 ) -> Option<FileId> {
     if let Some(module) = origins.module(input.node.file_id) {
         let resolved = module
-            .resolved_imports
+            .resolved_augmentations
             .iter()
-            .filter(|import| import.info.source == specifier)
+            .chain(&module.resolved_imports)
+            .filter(|import: &&ResolvedImport| import.info.source == specifier)
             .map(|import| &import.target)
             .chain(
                 module
