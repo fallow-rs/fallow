@@ -16,6 +16,15 @@
 //!   last trace hop, and the names of the env secrets that the server module
 //!   reads.
 //!
+//! A transitive client-server leak also gets a group id (`secg1:<hash>`). It
+//! hashes the rule, the path of the cause hop, the path of the last hop and
+//! the names of the env secrets. The cause hop is the module that brings the
+//! leak into the client cone: the secret-source hop of a secret leak, or the
+//! hop before the sink of a server-only import. The path of the client file is
+//! not part of the group id, so every client file that reaches the sink
+//! through one module has the same group id. A direct leak has no cause hop
+//! other than the client file, so it gets no group id.
+//!
 //! A finding without such a name gets no stable id. Examples are a sink in
 //! template markup and a sink whose span does not parse.
 //!
@@ -28,7 +37,7 @@
 
 use std::path::Path;
 
-use fallow_types::results::{SecurityFinding, SecurityFindingKind};
+use fallow_types::results::{SecurityFinding, SecurityFindingKind, TraceHop};
 use fallow_types::security_stable_id::SecurityStableIdInput;
 use rustc_hash::FxHashMap;
 
@@ -65,6 +74,56 @@ pub fn security_rule_id(finding: &SecurityFinding) -> String {
 /// The version prefix of every stable security id. A change to the hash
 /// inputs moves this prefix, so an old id never matches a new candidate.
 pub const STABLE_SECURITY_ID_SCHEME: &str = "sec1";
+
+/// The version prefix of every group id of a client-server leak.
+pub const STABLE_SECURITY_GROUP_ID_SCHEME: &str = "secg1";
+
+/// The trace hop that brings a transitive client-server leak into the client
+/// cone, or `None` for a direct leak and for other finding kinds.
+///
+/// For a secret leak it is the last hop, the module that reads the secret.
+/// For a server-only import it is the hop before the sink, the module that
+/// imports the server-only code. A trace with only the client file before
+/// the sink has no shared cause hop.
+#[must_use]
+pub fn client_server_leak_cause_hop(finding: &SecurityFinding) -> Option<&TraceHop> {
+    if finding.kind != SecurityFindingKind::ClientServerLeak {
+        return None;
+    }
+    let len = finding.trace.len();
+    if finding.category.as_deref() == Some(SERVER_ONLY_CATEGORY) {
+        if len < 3 {
+            return None;
+        }
+        finding.trace.get(len - 2)
+    } else {
+        if len < 2 {
+            return None;
+        }
+        finding.trace.last()
+    }
+}
+
+/// The group id of a transitive client-server leak, or `None` when the
+/// finding has no cause hop.
+fn stable_security_group_id(finding: &SecurityFinding, root: &Path) -> Option<String> {
+    let cause = client_server_leak_cause_hop(finding)?;
+    let last = finding.trace.last()?;
+    let rule_id = security_rule_id(finding);
+    let cause_path = relative_path(&cause.path, root);
+    let last_path = relative_path(&last.path, root);
+    let mut parts: Vec<&str> = vec![
+        STABLE_SECURITY_GROUP_ID_SCHEME,
+        &rule_id,
+        &cause_path,
+        &last_path,
+    ];
+    if let Some(SecurityStableIdInput::SecretReads(reads)) = &finding.stable_id_input {
+        parts.extend(reads.iter().map(String::as_str));
+    }
+    let hash = fallow_types::identity::fnv1a64_parts(&parts);
+    Some(format!("{STABLE_SECURITY_GROUP_ID_SCHEME}:{hash}"))
+}
 
 /// The project-relative form of `path`, with `/` separators.
 fn relative_path(path: &Path, root: &Path) -> String {
@@ -138,7 +197,8 @@ struct GroupMember {
     index: Option<usize>,
 }
 
-/// Set the `stable_finding_id` of each finding in `findings`.
+/// Set the `stable_finding_id` and the `stable_group_id` of each finding in
+/// `findings`.
 ///
 /// `suppressed` holds the candidates that an inline comment hides. They get no
 /// id, but they keep their tiebreak position, so the id of each other finding
@@ -165,6 +225,7 @@ pub fn stamp_stable_security_finding_ids(
 
     for (index, finding) in findings.iter_mut().enumerate() {
         finding.stable_finding_id = None;
+        finding.stable_group_id = stable_security_group_id(finding, root);
         if let Some(base) = base_id(finding) {
             groups.entry(base).or_default().push(GroupMember {
                 line: finding.line,
@@ -220,6 +281,7 @@ mod tests {
         SecurityFinding {
             finding_id: String::new(),
             stable_finding_id: None,
+            stable_group_id: None,
             stable_id_input: input,
             kind: SecurityFindingKind::TaintedSink,
             category: Some(category.to_owned()),

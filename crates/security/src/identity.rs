@@ -75,6 +75,7 @@ mod tests {
         SecurityFinding {
             finding_id: String::new(),
             stable_finding_id: None,
+            stable_group_id: None,
             stable_id_input: None,
             kind,
             category: category.map(str::to_owned),

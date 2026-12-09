@@ -108,16 +108,38 @@ const SECRET_LEAK_CATEGORY: &str = "client-server-leak";
 /// consumers can tell "reaches server-only code" apart from "reads a secret".
 const SERVER_ONLY_CATEGORY: &str = "server-only-import";
 
-/// Build the machine-actionable suppress hint emitted on every finding. Single
-/// file-level suppress action (`auto_fixable: false`): there is no auto-fix
-/// because verifying the candidate is the agent's job, not fallow's.
+/// Build the machine-actionable suppress hint emitted on every finding: a
+/// file-level suppress action for the client file (`auto_fixable: false`).
+/// There is no auto-fix because verifying the candidate is the agent's job,
+/// not fallow's. A transitive leak also gets [`cause_suppress_action`].
 fn build_actions() -> Vec<IssueAction> {
-    vec![IssueAction::SuppressFile(SuppressFileAction {
+    vec![suppress_file_action(
+        "Suppress with a file-level comment at the top of the client file",
+    )]
+}
+
+fn suppress_file_action(description: &str) -> IssueAction {
+    IssueAction::SuppressFile(SuppressFileAction {
         kind: SuppressFileKind::SuppressFile,
         auto_fixable: false,
-        description: "Suppress with a file-level comment at the top of the client file".to_string(),
+        description: description.to_owned(),
         comment: format!("// fallow-ignore-file {SUPPRESS_KIND}"),
-    })]
+    })
+}
+
+/// The suppress action for the module that brings a transitive leak into the
+/// client cone. One comment there covers every client file that reaches the
+/// sink through that module.
+fn cause_suppress_action(finding: &SecurityFinding) -> Option<IssueAction> {
+    let cause = fallow_security::client_server_leak_cause_hop(finding)?;
+    let description = if cause.role == TraceHopRole::SecretSource {
+        "Suppress for every client file that reaches this secret: add the file-level \
+         comment at the top of the secret-source module in the trace"
+    } else {
+        "Suppress for every client file that reaches this sink through the shared module: \
+         add the file-level comment at the top of the last intermediate module in the trace"
+    };
+    Some(suppress_file_action(description))
 }
 
 fn build_client_server_leak_finding(
@@ -127,9 +149,10 @@ fn build_client_server_leak_finding(
 ) -> SecurityFinding {
     let category = candidate.sink.category.clone();
 
-    SecurityFinding {
+    let mut finding = SecurityFinding {
         finding_id: String::new(),
         stable_finding_id: None,
+        stable_group_id: None,
         stable_id_input: None,
         kind: SecurityFindingKind::ClientServerLeak,
         category,
@@ -152,7 +175,9 @@ fn build_client_server_leak_finding(
         taint_flow: None,
         runtime: None,
         attack_surface: None,
-    }
+    };
+    finding.actions.extend(cause_suppress_action(&finding));
+    finding
 }
 
 /// The React Server Components client-boundary directive.
@@ -511,7 +536,10 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
 
     while let Some(current) = queue.pop_front() {
         record_client_cone_module(scan, client_id, current, &mut result);
-        if current != client_id && scan.secret_sources.contains_key(&current) {
+        if current != client_id
+            && scan.secret_sources.contains_key(&current)
+            && !is_leak_cause_suppressed(scan, current)
+        {
             secret_order.push(current);
         }
         let excluded = scan
@@ -538,6 +566,16 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
         (!reads.is_empty()).then_some((secret_id, reads))
     });
     result
+}
+
+/// Whether a file-level `security-client-server-leak` suppression in `file_id`
+/// hides the leak that this module brings into a client cone: the secret that
+/// it reads, or the server-only module that it imports. The comment then works
+/// for every client file that reaches the module, so a shared module needs
+/// one comment, not one in each client file.
+fn is_leak_cause_suppressed(scan: &LeakScanInput<'_>, file_id: FileId) -> bool {
+    scan.suppressions
+        .is_file_suppressed(file_id, IssueKind::SecurityClientServerLeak)
 }
 
 /// The mutable state of one cone walk.
@@ -600,6 +638,11 @@ fn enqueue_client_cone_edges(
             // An all-action "use server" module: the bundler replaces the
             // import with action references, so the module and its imports
             // stay on the server.
+            continue;
+        }
+        if scan.server_only_sources.contains(&target) && is_leak_cause_suppressed(scan, current) {
+            // A file-level suppression in `current` covers the server-only
+            // module that it imports, for every client file that reaches it.
             continue;
         }
         if scan.secret_sources.contains_key(&target) {

@@ -169,6 +169,7 @@ mod tests {
         SecurityFinding {
             finding_id: String::new(),
             stable_finding_id: None,
+            stable_group_id: None,
             stable_id_input: None,
             candidate: fallow_api::editor_results::SecurityCandidate::default(),
             taint_flow: None,
@@ -203,6 +204,7 @@ mod tests {
         SecurityFinding {
             finding_id: String::new(),
             stable_finding_id: None,
+            stable_group_id: None,
             stable_id_input: None,
             candidate: fallow_api::editor_results::SecurityCandidate::default(),
             taint_flow: None,

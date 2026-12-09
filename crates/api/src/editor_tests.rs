@@ -1317,6 +1317,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
         security_findings: vec![super::editor_results::SecurityFinding {
             finding_id: String::new(),
             stable_finding_id: None,
+            stable_group_id: None,
             stable_id_input: None,
             candidate: super::editor_results::SecurityCandidate::default(),
             taint_flow: None,

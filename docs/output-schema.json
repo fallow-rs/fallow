@@ -15973,6 +15973,13 @@
           ],
           "description": "Line-independent id (`sec1:<hash>`, `~k` for repeats); a verdict may use it."
         },
+        "stable_group_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Line-independent id of the shared cause of a transitive client-server\nleak (`secg1:<hash>`). Candidates from different client files that reach\nthe sink through the same module have the same value; a verdict may use it."
+        },
         "kind": {
           "description": "The rule that produced this candidate.",
           "$ref": "#/definitions/SecurityFindingKind"

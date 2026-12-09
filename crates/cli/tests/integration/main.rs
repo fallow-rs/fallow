@@ -243,6 +243,7 @@ mod search_visibility_tests;
 mod security_cache_tests;
 mod security_env_read_location_tests;
 mod security_gate_tests;
+mod security_group_id_tests;
 mod security_override_tests;
 mod security_stable_id_tests;
 mod security_workflow_tests;

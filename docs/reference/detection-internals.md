@@ -872,6 +872,17 @@ error by suppressing a downstream detector.
   module that the cone can run, or at its first server-only import. The
   `secret-source` trace hop lists each of these reads in `secret_reads`, and `fallow security --gate new` keeps
   the finding when one of these lines is added.
+- A file-level `security-client-server-leak` suppression in a module that
+  is not the client root hides the leak that the module brings into a cone:
+  the cone walk skips the secrets that the module reads and its edges to
+  server-only modules. A secret that the cone reaches only through such an
+  edge is hidden too. The check runs only for a secret source and for an
+  edge to a server-only module, so a suppression is marked as used only when
+  it hides a leak. A cone that reaches the same sink through another,
+  unsuppressed module still reports it.
+- `fallow_security::client_server_leak_cause_hop` picks the shared hop of a
+  transitive leak (the secret source, or the hop before a server-only sink).
+  The `stable_group_id` and the second `suppress-file` action both use it.
 - A non-terminal hop of a `client-server-leak` trace points at the import of
   the next hop. `fallow security --gate new` keeps the finding when the line
   of an `intermediate` hop is on an added line, because an added import there

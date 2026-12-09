@@ -1160,6 +1160,7 @@ fn finding_ignore_retains_security_findings_and_blind_spot_diagnostics() {
         security_findings: vec![SecurityFinding {
             finding_id: "id".to_string(),
             stable_finding_id: None,
+            stable_group_id: None,
             stable_id_input: None,
             kind: SecurityFindingKind::TaintedSink,
             category: Some("dangerous-html".to_string()),
