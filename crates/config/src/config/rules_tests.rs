@@ -357,6 +357,7 @@ fn apply_partial_all_fields_set() {
         unused_protected_class_members: Some(Severity::Off),
         namespace_escapes: Some(Severity::Off),
         test_only_exports: Some(Severity::Off),
+        low_signal_tests: Some(Severity::Off),
         unused_store_members: Some(Severity::Off),
         unprovided_injects: Some(Severity::Off),
         unrendered_components: Some(Severity::Off),
@@ -470,7 +471,7 @@ fn severity_from_str_invalid_returns_error() {
 /// more. See the note on [`KNOWN_RULE_NAMES`].
 #[test]
 fn known_rule_names_list_length_is_pinned() {
-    assert_eq!(KNOWN_RULE_NAMES.len(), 139);
+    assert_eq!(KNOWN_RULE_NAMES.len(), 141);
 }
 
 /// The reverse of `known_rule_names_covers_every_struct_field`. That one
@@ -538,8 +539,8 @@ fn known_rule_names_covers_every_serde_alias_in_source() {
 
     assert_eq!(
         aliases_found.len(),
-        142,
-        "expected 142 source-level alias attrs (71 per struct); got {}: {:?}",
+        144,
+        "expected 144 source-level alias attrs (72 per struct); got {}: {:?}",
         aliases_found.len(),
         aliases_found
     );

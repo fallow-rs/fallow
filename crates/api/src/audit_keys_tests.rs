@@ -2052,6 +2052,7 @@ fn audit_ledger_errors_match_the_exit_code_rule_for_every_collection() {
         unused_protected_class_member_results(&root),
         namespace_escape_results(&root),
         test_only_export_results(&root),
+        low_signal_test_results(&root),
         production_and_directive_results(&root),
         AnalysisResults {
             prop_drilling_chains: vec![PropDrillingChainFinding::with_actions(PropDrillingChain {
@@ -2382,7 +2383,8 @@ fn a_renamed_cycle_member_sorts_like_the_head_key() {
 #[path = "audit_keys_member_tests.rs"]
 mod member_fixtures;
 use member_fixtures::{
-    namespace_escape_results, test_only_export_results, unused_protected_class_member_results,
+    low_signal_test_results, namespace_escape_results, test_only_export_results,
+    unused_protected_class_member_results,
 };
 
 /// `--fail-on-warnings` reads `has_counted_warnings`. An advisory

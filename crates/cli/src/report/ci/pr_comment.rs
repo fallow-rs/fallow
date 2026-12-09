@@ -759,6 +759,7 @@ mod tests {
             "fallow/unused-protected-class-member",
             "fallow/namespace-escape",
             "fallow/test-only-export",
+            "fallow/low-signal-test",
             "fallow/unused-store-member",
             "fallow/unresolved-import",
             "fallow/unlisted-dependency",

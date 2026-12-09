@@ -938,6 +938,9 @@ fn apply_core_dead_code_override_rules(results: &mut AnalysisResults, config: &R
             .test_only_exports
             != Severity::Off
     });
+    results
+        .low_signal_tests
+        .retain(|t| config.resolve_rules_for_path(&t.test.path).low_signal_tests != Severity::Off);
     results.unprovided_injects.retain(|f| {
         config
             .resolve_rules_for_path(&f.inject.path)
@@ -1163,6 +1166,9 @@ fn clear_base_core_dead_code(results: &mut AnalysisResults, rules: &RulesConfig)
     }
     if rules.test_only_exports == Severity::Off {
         results.test_only_exports.clear();
+    }
+    if rules.low_signal_tests == Severity::Off {
+        results.low_signal_tests.clear();
     }
     if rules.unprovided_injects == Severity::Off {
         results.unprovided_injects.clear();

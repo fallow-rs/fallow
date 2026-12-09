@@ -1492,6 +1492,7 @@ impl FallowConfig {
             }
         }
         health_errors.extend(config.circular_dependencies.allow_errors());
+        health_errors.extend(config.low_signal_tests.category_errors());
         health_errors.extend(config.banned_dependencies.validate_entries());
         if !health_errors.is_empty() {
             return Err(invalid(health_errors));
@@ -1710,26 +1711,12 @@ impl FallowConfig {
         }
     }
 
-    /// Validate the `ignoreExports` and `ignoreCatalogReferences` rule globs.
+    /// Validate the `ignoreExports`, `ignoreCatalogReferences`, and `lowSignalTests.keep` globs.
     fn validate_ignore_rule_globs(
         &self,
         errors: &mut Vec<super::glob_validation::GlobValidationError>,
     ) {
-        use super::glob_validation::compile_user_glob;
-
-        for rule in &self.ignore_exports {
-            if let Err(e) = compile_user_glob(&rule.file, "ignoreExports[].file") {
-                errors.push(e);
-            }
-        }
-
-        for rule in &self.ignore_catalog_references {
-            if let Some(consumer) = &rule.consumer
-                && let Err(e) = compile_user_glob(consumer, "ignoreCatalogReferences[].consumer")
-            {
-                errors.push(e);
-            }
-        }
+        self.validate_ignore_and_test_globs(errors);
     }
 
     /// Validate the `boundaries.zones[]` patterns/roots/autoDiscover and the

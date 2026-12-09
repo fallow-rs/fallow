@@ -347,6 +347,8 @@ pub struct ResolvedConfig {
     pub circular_dependencies: super::CircularDependenciesConfig,
     /// Effect library options, passed through unchanged.
     pub effect: super::EffectConfig,
+    /// Options for the `low-signal-tests` rule, passed through unchanged.
+    pub low_signal_tests: super::LowSignalTestsConfig,
     /// Clone-detection settings, passed through unchanged.
     pub duplicates: DuplicatesConfig,
     /// Explicit similar-code candidate settings, passed through unchanged.
@@ -1160,6 +1162,7 @@ impl FallowConfig {
             tailwind_ignore_patterns: compile_tailwind_ignores(&self.health),
             circular_dependencies: self.circular_dependencies,
             effect: self.effect,
+            low_signal_tests: self.low_signal_tests,
             duplicates: self.duplicates,
             similar_code: self.similar_code,
             mutation: self.mutation,

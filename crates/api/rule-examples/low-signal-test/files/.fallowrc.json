@@ -1,0 +1,5 @@
+{
+  "rules": {
+    "low-signal-tests": "warn"
+  }
+}

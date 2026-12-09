@@ -141,6 +141,7 @@ pub(super) fn reports_baseline_category(filters: &DeadCodeFilters, category: &st
         "unused_protected_class_members" => filters.unused_protected_class_members,
         "namespace_escapes" => filters.namespace_escapes,
         "test_only_exports" => filters.test_only_exports,
+        "low_signal_tests" => filters.low_signal_tests,
         "unused_store_members" => filters.unused_store_members,
         "unlisted_dependencies" => filters.unlisted_deps,
         "unlisted_binaries" => filters.unlisted_binaries,

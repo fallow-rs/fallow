@@ -159,6 +159,10 @@ pub struct CheckSummary {
     /// because the rule is `off` by default.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub test_only_exports: usize,
+    /// Low-signal test findings. Omitted when zero, because the rule is `off`
+    /// by default.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub low_signal_tests: usize,
     /// Unused store members.
     #[serde(default)]
     pub unused_store_members: usize,

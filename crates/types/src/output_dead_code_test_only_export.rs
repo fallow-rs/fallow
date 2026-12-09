@@ -3,6 +3,10 @@
 use super::*;
 use crate::results::TestOnlyExport;
 
+#[path = "output_dead_code_low_signal_test.rs"]
+mod low_signal_test;
+pub use low_signal_test::LowSignalTestFinding;
+
 /// Wire-shape envelope for a [`TestOnlyExport`] finding under the
 /// `test_only_exports` key.
 ///

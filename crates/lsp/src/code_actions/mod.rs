@@ -1,5 +1,6 @@
 mod absent_props;
 mod constant_parameters;
+mod low_signal_tests;
 mod namespace_escapes;
 mod quick_fix;
 mod suppress;
@@ -15,6 +16,7 @@ use ls_types::*;
 
 pub use absent_props::*;
 pub use constant_parameters::*;
+pub use low_signal_tests::*;
 pub use namespace_escapes::*;
 pub use quick_fix::*;
 pub use suppress::*;
@@ -119,6 +121,9 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
             ));
         }
         actions.extend(build_suppress_test_only_export_actions(
+            results, file_path, uri, range, source,
+        ));
+        actions.extend(build_suppress_low_signal_test_actions(
             results, file_path, uri, range, source,
         ));
     }

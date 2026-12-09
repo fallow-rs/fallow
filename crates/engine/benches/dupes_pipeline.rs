@@ -52,6 +52,7 @@ fn make_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
         circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
         effect: fallow_config::EffectConfig::default(),
+        low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
         duplicates: fallow_config::DuplicatesConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),

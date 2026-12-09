@@ -369,6 +369,24 @@ mod tests {
     }
 
     #[test]
+    fn low_signal_test_selection_matches_typed_and_fallback_paths() {
+        let params = AnalyzeParams {
+            issue_types: Some(vec!["low-signal-tests".to_string()]),
+            ..AnalyzeParams::default()
+        };
+        let options =
+            dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
+        assert!(options.filters.low_signal_tests);
+        assert!(!options.filters.test_only_exports);
+        let fallback_params = AnalyzeParams {
+            group_by: Some("directory".to_string()),
+            ..params
+        };
+        let args = build_analyze_args(&fallback_params).expect("args");
+        assert!(args.iter().any(|arg| arg == "--low-signal-tests"));
+    }
+
+    #[test]
     fn absent_component_prop_selection_matches_typed_and_fallback_paths() {
         let params = AnalyzeParams {
             issue_types: Some(vec!["absent-component-props".to_string()]),

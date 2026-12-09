@@ -184,6 +184,10 @@ fn section_dead_code_footer_text(title: &str) -> Option<(&'static str, &'static 
             "Exported values that only test, story, fixture or other test-side files use",
             "https://fallow.tools/docs/rules/test-only-export/",
         )),
+        "Low-signal tests" => Some((
+            "Tests with weak or noisy verification signal",
+            "https://fallow.tools/docs/rules/low-signal-test/",
+        )),
         "Unused store members" => Some((
             "Store state or actions never accessed by any consumer",
             "https://fallow.tools/docs/rules/unused-store-member/",
@@ -374,6 +378,7 @@ fn section_issue_kind(title: &str) -> Option<IssueKind> {
         "Unused protected class members" => IssueKind::UnusedProtectedClassMember,
         "Namespace escapes" => IssueKind::NamespaceEscape,
         "Test-only exports" => IssueKind::TestOnlyExport,
+        "Low-signal tests" => IssueKind::LowSignalTest,
         "Unused store members" => IssueKind::UnusedStoreMember,
         "Unresolved imports" => IssueKind::UnresolvedImport,
         "Unlisted dependencies" => IssueKind::UnlistedDependency,

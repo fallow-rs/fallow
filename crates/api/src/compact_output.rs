@@ -404,6 +404,16 @@ impl<'a> CompactLineBuilder<'a> {
                 export.export_name
             ));
         }
+        for finding in &self.results.low_signal_tests {
+            let test = &finding.test;
+            self.lines.push(format!(
+                "low-signal-test:{}:{}:{}:{}",
+                self.rel(&test.path),
+                test.line,
+                test.category,
+                test.evidence
+            ));
+        }
         for import in &self.results.unresolved_imports {
             self.lines.push(format!(
                 "unresolved-import:{}:{}:{}",

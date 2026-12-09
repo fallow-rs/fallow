@@ -557,6 +557,9 @@ macro_rules! visit_suppress_line_findings {
         for finding in &results.test_only_exports {
             $visit(&finding.export.path, finding.export.line, &finding.actions);
         }
+        for finding in &results.low_signal_tests {
+            $visit(&finding.test.path, finding.test.line, &finding.actions);
+        }
         for finding in &results.unresolved_imports {
             $visit(&finding.import.path, finding.import.line, &finding.actions);
         }
@@ -812,6 +815,9 @@ macro_rules! visit_suppress_line_findings_mut {
                 finding.export.line,
                 &mut finding.actions,
             );
+        }
+        for finding in &mut results.low_signal_tests {
+            $visit(&finding.test.path, finding.test.line, &mut finding.actions);
         }
         for finding in &mut results.unresolved_imports {
             $visit(
@@ -1312,6 +1318,7 @@ pub fn build_check_summary(results: &AnalysisResults) -> CheckSummary {
         unused_protected_class_members: results.unused_protected_class_members.len(),
         namespace_escapes: results.namespace_escapes.len(),
         test_only_exports: results.test_only_exports.len(),
+        low_signal_tests: results.low_signal_tests.len(),
         unused_store_members: results.unused_store_members.len(),
         unresolved_imports: results.unresolved_imports.len(),
         unlisted_dependencies: results.unlisted_dependencies.len(),

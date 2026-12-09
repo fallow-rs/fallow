@@ -193,6 +193,11 @@ where
                 .test_only_exports
                 .push(item.clone());
         }
+        for item in &results.low_signal_tests {
+            self.entry_for_path(&item.test.path)
+                .low_signal_tests
+                .push(item.clone());
+        }
         for item in &results.unresolved_imports {
             self.entry_for_path(&item.import.path)
                 .unresolved_imports

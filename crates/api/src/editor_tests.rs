@@ -445,6 +445,7 @@ fn merge_results_covers_all_fields() {
     assert_eq!(target.unused_protected_class_members.len(), 1);
     assert_eq!(target.namespace_escapes.len(), 1);
     assert_eq!(target.test_only_exports.len(), 1);
+    assert_eq!(target.low_signal_tests.len(), 1);
     assert_eq!(target.unused_store_members.len(), 1);
     assert_eq!(target.unresolved_imports.len(), 1);
     assert_eq!(target.unlisted_dependencies.len(), 1);
@@ -735,6 +736,16 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
                 ])
                 .expect("one importer"),
                 colocated_only: true,
+            },
+        )],
+        low_signal_tests: vec![super::editor_results::LowSignalTestFinding::with_actions(
+            super::editor_results::LowSignalTest {
+                path: "/f.test.ts".into(),
+                line: 4,
+                col: 2,
+                category: super::editor_results::LowSignalTestCategory::Smoke,
+                evidence: "no assertion".to_string(),
+                title_path: vec![Some("suite".to_string()), Some("case".to_string())],
             },
         )],
         unresolved_imports: vec![

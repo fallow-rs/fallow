@@ -168,6 +168,14 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/test-only-export",
     },
     RuleDef {
+        id: "fallow/low-signal-test",
+        category: "Dead code",
+        name: "Low-Signal Tests",
+        short: "Test provides weak or noisy verification signal",
+        full: "A test case in a test file that matches one of five categories: `smoke` (no assertion, or only weak existence or non-throw assertions), `mock-call-mirror` (only mock-call assertions), `real-timer-wait` (awaits real time without fake timers), `wall-clock-perf` (asserts elapsed wall-clock time), or `duplicate-table-case` (a `.each` table repeats an earlier row). Configure `lowSignalTests.categories` to select a subset of categories, and `lowSignalTests.keep` to exempt test files whose static import reach includes a matching source file. Production mode skips test files and reports no findings. Defaults to `off`.",
+        docs_path: "rules/low-signal-test",
+    },
+    RuleDef {
         id: "fallow/unused-namespace-member",
         category: "Dead code",
         name: "Unused Namespace Members",
@@ -900,7 +908,24 @@ fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
     })
 }
 
+fn test_rule_guide(id: &str) -> Option<RuleGuide> {
+    Some(match id {
+        "fallow/test-only-export" => RuleGuide {
+            example: "`src/price.ts` exports `legacyFormat`, which only `src/price.test.ts` imports and no production file calls.",
+            how_to_fix: "If the export is unused production code kept around only by its tests, remove both the export and those tests. If it is a test-only seam, test the behavior through the module's public functions and make the helper internal. If the export is intentional, add `// fallow-ignore-next-line test-only-export` above it. See also `unused-export`.",
+        },
+        "fallow/low-signal-test" => RuleGuide {
+            example: "`src/price.test.ts` defines a test `applies the discount` that calls `applyDiscount(100)` with no assertion.",
+            how_to_fix: "Add an assertion on the returned value or observable state, replace real timer waits with fake timers, or remove duplicate `.each` rows. To keep an intentional test, add `// fallow-ignore-next-line low-signal-test` above the reported line, or add a covered module glob to `lowSignalTests.keep`.",
+        },
+        _ => return None,
+    })
+}
+
 fn member_rule_guide(id: &str) -> Option<RuleGuide> {
+    if let Some(guide) = test_rule_guide(id) {
+        return Some(guide);
+    }
     Some(match id {
         "fallow/unused-enum-member" => RuleGuide {
             example: "`Status.Legacy` is declared in an exported enum, but nothing reads it.",
@@ -921,10 +946,6 @@ fn member_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/namespace-escape" => RuleGuide {
             example: "`src/index.ts` imports `import * as formats from \"./formats\"` and spreads `formats` into an object, preventing fallow from checking `formatDate` and `formatPrice`.",
             how_to_fix: "Access members directly (`formats.formatDate`) or switch to named imports so fallow can check the remaining exports. If you intentionally need the whole namespace object, add `// fallow-ignore-next-line namespace-escape` above the import.",
-        },
-        "fallow/test-only-export" => RuleGuide {
-            example: "`src/price.ts` exports `legacyFormat`, which only `src/price.test.ts` imports and no production file calls.",
-            how_to_fix: "If the export is unused production code kept around only by its tests, remove both the export and those tests. If it is a test-only seam, test the behavior through the module's public functions and make the helper internal. If the export is intentional, add `// fallow-ignore-next-line test-only-export` above it. See also `unused-export`.",
         },
         "fallow/unused-namespace-member" => RuleGuide {
             example: "`src/lib/legacy.ts` exports `namespace Legacy` with a member `unusedInner` that nothing reads as `Legacy.unusedInner`.",

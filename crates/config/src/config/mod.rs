@@ -301,6 +301,89 @@ impl CircularDependenciesConfig {
     }
 }
 
+/// Options for the `low-signal-tests` rule.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct LowSignalTestsConfig {
+    /// Categories to enable. When omitted, all five categories run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Vec<fallow_types::results::LowSignalTestCategory>>")]
+    pub categories: Option<Vec<String>>,
+    /// Root-relative source globs. A test file whose static import reach
+    /// includes a matching file produces no findings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<String>,
+}
+
+impl LowSignalTestsConfig {
+    /// True when no option is set, so serialization can omit the section.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.categories.is_none() && self.keep.is_empty()
+    }
+
+    /// Return config errors for any unknown category names, with suggestions.
+    #[must_use]
+    pub fn category_errors(&self) -> Vec<String> {
+        let Some(categories) = &self.categories else {
+            return Vec::new();
+        };
+        let mut errors = Vec::new();
+        for (index, raw) in categories.iter().enumerate() {
+            if fallow_types::results::LowSignalTestCategory::parse(raw).is_none() {
+                let suggestion = crate::levenshtein::closest_match(
+                    raw,
+                    fallow_types::results::LowSignalTestCategory::ALL_NAMES
+                        .iter()
+                        .copied(),
+                );
+                let hint = suggestion.map_or_else(
+                    || {
+                        format!(
+                            "valid categories: {}",
+                            fallow_types::results::LowSignalTestCategory::ALL_NAMES.join(", ")
+                        )
+                    },
+                    |match_name| format!("did you mean '{match_name}'?"),
+                );
+                errors.push(format!(
+                    "lowSignalTests.categories[{index}] has unknown category '{raw}' ({hint})"
+                ));
+            }
+        }
+        errors
+    }
+}
+
+impl FallowConfig {
+    pub(super) fn validate_ignore_and_test_globs(
+        &self,
+        errors: &mut Vec<glob_validation::GlobValidationError>,
+    ) {
+        use glob_validation::compile_user_glob;
+
+        for rule in &self.ignore_exports {
+            if let Err(e) = compile_user_glob(&rule.file, "ignoreExports[].file") {
+                errors.push(e);
+            }
+        }
+
+        for rule in &self.ignore_catalog_references {
+            if let Some(consumer) = &rule.consumer
+                && let Err(e) = compile_user_glob(consumer, "ignoreCatalogReferences[].consumer")
+            {
+                errors.push(e);
+            }
+        }
+
+        glob_validation::validate_user_globs(
+            &self.low_signal_tests.keep,
+            "lowSignalTests.keep",
+            errors,
+        );
+    }
+}
+
 /// Options for projects that use the Effect library.
 ///
 /// By default, Effect exports are reported like any other export.
@@ -573,6 +656,10 @@ pub struct FallowConfig {
     ///
     /// Also recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.
     pub effect: EffectConfig,
+
+    #[serde(default, skip_serializing_if = "LowSignalTestsConfig::is_default")]
+    /// Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
+    pub low_signal_tests: LowSignalTestsConfig,
 
     /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `error`).
     ///

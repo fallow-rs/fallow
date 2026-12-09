@@ -77,6 +77,7 @@ macro_rules! with_baseline_fields {
             unused_protected_class_members,
             namespace_escapes,
             test_only_exports,
+            low_signal_tests,
             unprovided_injects,
             unrendered_components,
             unused_component_props,
@@ -536,6 +537,9 @@ pub struct BaselineData {
     /// Test-only exports, keyed by the canonical finding identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     test_only_exports: Vec<String>,
+    /// Low-signal tests, keyed by the canonical finding identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    low_signal_tests: Vec<String>,
     /// Unprovided injects, keyed by `file:key_name`.
     #[serde(default)]
     unprovided_injects: Vec<String>,
@@ -747,6 +751,7 @@ impl BaselineData {
             unused_protected_class_members: member_imports.unused_protected_class_members,
             namespace_escapes: Vec::new(),
             test_only_exports: Vec::new(),
+            low_signal_tests: Vec::new(),
             unprovided_injects: member_imports.unprovided_injects,
             unrendered_components: member_imports.unrendered_components,
             unused_component_props: member_imports.unused_component_props,
@@ -798,64 +803,7 @@ impl BaselineData {
 
     /// Total number of entries across all categories.
     fn total_entries(&self) -> usize {
-        self.unused_files.len()
-            + self.unused_exports.len()
-            + self.unused_types.len()
-            + self.private_type_leaks.len()
-            + self.deprecated_exports_in_use.len()
-            + self.unused_dependencies.len()
-            + self.unused_dev_dependencies.len()
-            + self.circular_dependencies.len()
-            + self.re_export_cycles.len()
-            + self.package_cycles.len()
-            + self.unused_optional_dependencies.len()
-            + self.unused_enum_members.len()
-            + self.unused_class_members.len()
-            + self.unused_store_members.len()
-            + self.unused_namespace_members.len()
-            + self.unused_protected_class_members.len()
-            + self.namespace_escapes.len()
-            + self.test_only_exports.len()
-            + self.unprovided_injects.len()
-            + self.unrendered_components.len()
-            + self.unused_component_props.len()
-            + self.absent_component_props.len()
-            + self.constant_parameters.len()
-            + self.unused_component_emits.len()
-            + self.unused_component_inputs.len()
-            + self.unused_component_outputs.len()
-            + self.unused_svelte_events.len()
-            + self.unused_effect_layers.len()
-            + self.unused_tagged_errors.len()
-            + self.unproduced_catch_tags.len()
-            + self.unused_server_actions.len()
-            + self.unused_load_data_keys.len()
-            + self.unresolved_imports.len()
-            + self.unlisted_dependencies.len()
-            + self.unlisted_binaries.len()
-            + self.duplicate_exports.len()
-            + self.duplicate_export_aliases.len()
-            + self.type_only_dependencies.len()
-            + self.test_only_dependencies.len()
-            + self.dev_dependencies_in_production.len()
-            + self.boundary_violations.len()
-            + self.boundary_coverage_violations.len()
-            + self.boundary_call_violations.len()
-            + self.policy_violations.len()
-            + self.stale_suppressions.len()
-            + self.unused_catalog_entries.len()
-            + self.empty_catalog_groups.len()
-            + self.unresolved_catalog_references.len()
-            + self.unused_dependency_overrides.len()
-            + self.misconfigured_dependency_overrides.len()
-            + self.invalid_client_exports.len()
-            + self.mixed_client_server_barrels.len()
-            + self.misplaced_directives.len()
-            + self.route_collisions.len()
-            + self.dynamic_segment_name_conflicts.len()
-            + self.prop_drilling_chains.len()
-            + self.thin_wrappers.len()
-            + self.duplicate_prop_shapes.len()
+        self.count_entries()
     }
 }
 

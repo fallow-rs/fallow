@@ -67,6 +67,37 @@ pub(super) fn test_only_export_results(root: &Path) -> AnalysisResults {
     results
 }
 
+pub(super) fn low_signal_test_results(root: &Path) -> AnalysisResults {
+    let mut results = AnalysisResults::default();
+    results.low_signal_tests.push(
+        fallow_types::output_dead_code::LowSignalTestFinding::with_actions(
+            fallow_types::results::LowSignalTest {
+                path: root.join("src/price.test.ts"),
+                line: 12,
+                col: 2,
+                category: fallow_types::results::LowSignalTestCategory::Smoke,
+                evidence: "no assertion".to_string(),
+                title_path: vec![
+                    Some("checkout".to_string()),
+                    Some("applies the discount".to_string()),
+                ],
+            },
+        ),
+    );
+    results
+}
+
+#[test]
+fn dead_code_keys_cover_low_signal_test() {
+    let root = root();
+    let keys = dead_code_keys(&low_signal_test_results(&root), &root);
+    assert!(
+        keys.iter()
+            .any(|key| key.starts_with("low-signal-test:src/price.test.ts:")),
+        "{keys:?}"
+    );
+}
+
 #[test]
 fn dead_code_keys_cover_test_only_export() {
     let root = root();

@@ -18,6 +18,7 @@ impl IssueFilters {
             "--unused-protected-class-members" => self.unused_protected_class_members = true,
             "--namespace-escapes" => self.namespace_escapes = true,
             "--test-only-exports" => self.test_only_exports = true,
+            "--low-signal-tests" => self.low_signal_tests = true,
             "--unused-store-members" => self.unused_store_members = true,
             "--unprovided-injects" => self.unprovided_injects = true,
             "--unrendered-components" => self.unrendered_components = true,
@@ -92,6 +93,9 @@ impl IssueFilters {
         if self.test_only_exports && rules.test_only_exports == Severity::Off {
             rules.test_only_exports = Severity::Warn;
         }
+        if self.low_signal_tests && rules.low_signal_tests == Severity::Off {
+            rules.low_signal_tests = Severity::Warn;
+        }
     }
 
     /// When any filter is active, clear issue types that were NOT requested.
@@ -154,6 +158,9 @@ impl IssueFilters {
         }
         if !self.test_only_exports {
             results.test_only_exports.clear();
+        }
+        if !self.low_signal_tests {
+            results.low_signal_tests.clear();
         }
         if !self.unlisted_deps {
             results.unlisted_dependencies.clear();

@@ -1057,7 +1057,8 @@ fn build_unused_code_section(input: &mut UnusedCodeSectionInput<'_>) {
         || !input.results.unused_namespace_members.is_empty()
         || !input.results.unused_protected_class_members.is_empty()
         || !input.results.namespace_escapes.is_empty()
-        || !input.results.test_only_exports.is_empty();
+        || !input.results.test_only_exports.is_empty()
+        || !input.results.low_signal_tests.is_empty();
     if !has_unused_code {
         return;
     }
@@ -3175,6 +3176,9 @@ fn collect_dead_code_rules(
     for t in &results.test_only_exports {
         insert_matching_rule(rules, &t.export.path, root, resolver);
     }
+    for t in &results.low_signal_tests {
+        insert_matching_rule(rules, &t.test.path, root, resolver);
+    }
     for p in &results.constant_parameters {
         insert_matching_rule(rules, &p.parameter.path, root, resolver);
     }
@@ -3803,48 +3807,7 @@ fn check_summary_member_categories(
     results: &AnalysisResults,
     rules: &RulesConfig,
 ) -> Vec<(&'static str, usize, Level)> {
-    vec![
-        (
-            "Unused enum members",
-            results.unused_enum_members.len(),
-            severity_to_level(rules.unused_enum_members),
-        ),
-        (
-            "Unused class members",
-            results.unused_class_members.len(),
-            severity_to_level(rules.unused_class_members),
-        ),
-        (
-            "Unused store members",
-            results.unused_store_members.len(),
-            severity_to_level(rules.unused_store_members),
-        ),
-        (
-            "Unused namespace members",
-            results.unused_namespace_members.len(),
-            severity_to_level(rules.unused_namespace_members),
-        ),
-        (
-            "Unused protected class members",
-            results.unused_protected_class_members.len(),
-            severity_to_level(rules.unused_protected_class_members),
-        ),
-        (
-            "Namespace escapes",
-            results.namespace_escapes.len(),
-            severity_to_level(rules.namespace_escapes),
-        ),
-        (
-            "Test-only exports",
-            results.test_only_exports.len(),
-            severity_to_level(rules.test_only_exports),
-        ),
-        (
-            "Unresolved imports",
-            results.unresolved_imports.len(),
-            severity_to_level(rules.unresolved_imports),
-        ),
-    ]
+    members::check_summary_member_categories(results, rules)
 }
 
 fn check_summary_dependency_categories(

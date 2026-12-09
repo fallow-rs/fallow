@@ -16,7 +16,7 @@ use crate::output_dead_code::{
     CircularDependencyFinding, DeprecatedExportInUseFinding, DevDependencyInProductionFinding,
     DuplicateExportAliasFinding, DuplicateExportFinding, DuplicatePropShapeFinding,
     DynamicSegmentNameConflictFinding, EmptyCatalogGroupFinding, InvalidClientExportFinding,
-    MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
+    LowSignalTestFinding, MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
     MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
     PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
     RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding, ThinWrapperFinding,
@@ -50,6 +50,9 @@ pub use security_finding::SecurityFinding;
 #[path = "results_test_only_export.rs"]
 mod test_only_export;
 pub use test_only_export::TestOnlyExport;
+#[path = "results_low_signal_test.rs"]
+mod low_signal_test;
+pub use low_signal_test::{LowSignalTest, LowSignalTestCategory};
 #[path = "results_trace_hop.rs"]
 mod trace_hop;
 pub use trace_hop::{TraceHop, TraceHopRole, TraceSecretRead};
@@ -192,6 +195,10 @@ pub struct AnalysisResults {
     /// turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub test_only_exports: Vec<TestOnlyExportFinding>,
+    /// Low-signal test findings. The rule is `off` by default, so this array
+    /// is empty unless a config turns it on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub low_signal_tests: Vec<LowSignalTestFinding>,
     /// Store members (Pinia `state` / `getters` / `actions` key, or a
     /// setup-store returned key) declared but never accessed by any consumer
     /// project-wide. Wrapped in [`UnusedStoreMemberFinding`]: same inner
@@ -652,6 +659,7 @@ struct AnalysisResultsCoreMergeParts {
     unused_protected_class_members: Vec<UnusedProtectedClassMemberFinding>,
     namespace_escapes: Vec<NamespaceEscapeFinding>,
     test_only_exports: Vec<TestOnlyExportFinding>,
+    low_signal_tests: Vec<LowSignalTestFinding>,
     unused_store_members: Vec<UnusedStoreMemberFinding>,
     unresolved_imports: Vec<UnresolvedImportFinding>,
     boundary_violations: Vec<BoundaryViolationFinding>,
@@ -753,6 +761,7 @@ macro_rules! counted_analysis_result_fields {
             unused_protected_class_members => "unused_protected_class_members",
             namespace_escapes => "namespace_escapes",
             test_only_exports => "test_only_exports",
+            low_signal_tests => "low_signal_tests",
             unused_store_members => "unused_store_members",
             unresolved_imports => "unresolved_imports",
             unlisted_dependencies => "unlisted_dependencies",
@@ -829,6 +838,7 @@ impl_single_source_dead_code! {
     UnusedProtectedClassMemberFinding => member.path,
     NamespaceEscapeFinding => escape.path,
     TestOnlyExportFinding => export.path,
+    LowSignalTestFinding => test.path,
     UnusedStoreMemberFinding => member.path,
     UnresolvedImportFinding => import.path,
     UnprovidedInjectFinding => inject.path,
@@ -1134,6 +1144,7 @@ impl AnalysisResults {
             .extend(parts.unused_protected_class_members);
         self.namespace_escapes.extend(parts.namespace_escapes);
         self.test_only_exports.extend(parts.test_only_exports);
+        self.low_signal_tests.extend(parts.low_signal_tests);
         self.unused_store_members.extend(parts.unused_store_members);
         self.unresolved_imports.extend(parts.unresolved_imports);
         self.boundary_violations.extend(parts.boundary_violations);
@@ -1351,6 +1362,23 @@ impl AnalysisResults {
                     b.export.line,
                     b.export.col,
                     &b.export.export_name,
+                ))
+        });
+
+        self.low_signal_tests.sort_by(|a, b| {
+            (
+                &a.test.path,
+                a.test.line,
+                a.test.col,
+                a.test.category,
+                &a.test.evidence,
+            )
+                .cmp(&(
+                    &b.test.path,
+                    b.test.line,
+                    b.test.col,
+                    b.test.category,
+                    &b.test.evidence,
                 ))
         });
 

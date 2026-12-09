@@ -78,4 +78,7 @@ pub(super) fn collect_member_findings(
             Some(f.export.export_name.clone()),
         );
     }
+    for f in &results.low_signal_tests {
+        push(&f.test.path, "low-signal-test", Some(f.test.message()));
+    }
 }

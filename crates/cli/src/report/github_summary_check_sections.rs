@@ -172,6 +172,20 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             },
         },
         SectionSpec {
+            name: "Low-signal tests",
+            key: "low_signal_tests",
+            header: "Tests that provide weak or noisy verification signal.\n\n| File | Line | Category | Evidence |\n|------|-----:|----------|----------|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} | {} | {} |",
+                    code_cell(it, "path"),
+                    num(it, "line"),
+                    code_cell(it, "category"),
+                    code_cell(it, "evidence"),
+                )
+            },
+        },
+        SectionSpec {
             name: "Unused namespace members",
             key: "unused_namespace_members",
             header: "Exported members of an exported TypeScript namespace that no code reads.\n\n| File | Line | Namespace | Member |\n|------|-----:|-----------|--------|\n",

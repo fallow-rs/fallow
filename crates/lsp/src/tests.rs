@@ -623,6 +623,7 @@ fn diagnostic_issue_types_keep_user_order_and_labels() {
             "unused-protected-class-member",
             "namespace-escape",
             "test-only-export",
+            "low-signal-test",
             "unused-namespace-member",
             "unused-store-member",
             "unresolved-import",
