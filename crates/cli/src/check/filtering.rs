@@ -130,6 +130,9 @@ pub fn resolve_workspace_scope(
     workspace_patterns: &[String],
     output: OutputFormat,
 ) -> Result<Option<WorkspaceScope>, ExitCode> {
+    if workspace.is_none() && changed_workspaces.is_none() {
+        return Ok(None);
+    }
     let workspaces = fallow_engine::discover::discover_workspace_packages_with_patterns(
         root,
         workspace_patterns,
@@ -606,5 +609,17 @@ mod tests {
             .collect();
         assert!(paths.contains(&Path::new("/project/src/a.ts")));
         assert!(paths.contains(&Path::new("/project/src/b.ts")));
+    }
+
+    #[test]
+    fn resolve_workspace_scope_returns_none_without_workspace_flags() {
+        let result = resolve_workspace_scope(
+            Path::new("/nonexistent/root"),
+            None,
+            None,
+            &["packages/*".to_string()],
+            OutputFormat::Json,
+        );
+        assert!(matches!(result, Ok(None)));
     }
 }
