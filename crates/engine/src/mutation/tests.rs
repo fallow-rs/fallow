@@ -517,6 +517,105 @@ fn a_tests_dir_file_that_node_test_runs_is_a_static_test_file() {
 }
 
 #[test]
+fn runner_setup_files_are_not_static_test_files() {
+    let bun_dir = tempfile::tempdir().expect("temp dir");
+    let bun_root = dunce::canonicalize(bun_dir.path()).expect("canonical root");
+    std::fs::create_dir_all(bun_root.join("src")).expect("create src");
+    std::fs::create_dir_all(bun_root.join("test")).expect("create test");
+    std::fs::write(
+        bun_root.join("package.json"),
+        r#"{"name":"bun-preload","private":true,"type":"module","exports":"./src/a.ts","scripts":{"test":"bun test"},"devDependencies":{"@types/bun":"1.4.3"}}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        bun_root.join("bunfig.toml"),
+        "[test]\npreload = [\"./test/setup.ts\"]\n",
+    )
+    .expect("write bunfig.toml");
+    std::fs::write(
+        bun_root.join("test/setup.ts"),
+        "import \"../src/a\";\nimport \"../src/setup-only\";\n",
+    )
+    .expect("write setup.ts");
+    std::fs::write(
+        bun_root.join("src/a.ts"),
+        "export function inRange(n: number): boolean {\n  return n > 0 && n < 10;\n}\n",
+    )
+    .expect("write a.ts");
+    std::fs::write(
+        bun_root.join("src/setup-only.ts"),
+        "export function flag(n: number): boolean {\n  return n > 0;\n}\n",
+    )
+    .expect("write setup-only.ts");
+    std::fs::write(
+        bun_root.join("src/a.test.ts"),
+        "import { inRange } from \"./a\";\ninRange(5);\n",
+    )
+    .expect("write a.test.ts");
+
+    let bun_plan = plan_mutations_for_session(
+        &session(&bun_root),
+        &MutationPlanRequest::new(MutationScope::All),
+    )
+    .expect("bun plan succeeds");
+    let a_file = bun_plan
+        .files
+        .iter()
+        .find(|file| file.path == "src/a.ts")
+        .expect("src/a.ts is planned");
+    assert_eq!(a_file.static_test_files, vec!["src/a.test.ts"]);
+    assert_eq!(bun_plan.test_files, vec!["src/a.test.ts"]);
+    assert!(
+        bun_plan
+            .support_files
+            .iter()
+            .any(|path| path == "test/setup.ts"),
+        "bun preload file must remain a support file for cache keying: {:?}",
+        bun_plan.support_files
+    );
+    assert_eq!(
+        dispositions(&bun_plan).get("src/setup-only.ts"),
+        Some(&set(&[NO_COVERAGE])),
+        "a file reached only by a preload setup file has no test coverage"
+    );
+
+    let vitest_dir = tempfile::tempdir().expect("temp dir");
+    let vitest_root = dunce::canonicalize(vitest_dir.path()).expect("canonical root");
+    std::fs::create_dir_all(vitest_root.join("src/__tests__")).expect("create src/__tests__");
+    std::fs::write(
+        vitest_root.join("package.json"),
+        r#"{"name":"vitest-setup","private":true,"type":"module","devDependencies":{"vitest":"3.0.0"}}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        vitest_root.join("vitest.config.ts"),
+        "import { defineConfig } from 'vitest/config';\nexport default defineConfig({ test: { setupFiles: ['./src/__tests__/setup.test.ts'] } });\n",
+    )
+    .expect("write vitest.config.ts");
+    std::fs::write(
+        vitest_root.join("src/a.ts"),
+        "export function inRange(n: number): boolean {\n  return n > 0 && n < 10;\n}\n",
+    )
+    .expect("write a.ts");
+    std::fs::write(
+        vitest_root.join("src/__tests__/setup.test.ts"),
+        "import '../a';\n",
+    )
+    .expect("write setup.test.ts");
+    std::fs::write(
+        vitest_root.join("src/__tests__/a.test.ts"),
+        "import { inRange } from '../a';\ninRange(5);\n",
+    )
+    .expect("write a.test.ts");
+
+    assert_eq!(
+        session_static_tests(&vitest_root, "src/a.ts"),
+        vec!["src/__tests__/a.test.ts"],
+        "Vitest setupFiles must not appear in static_test_files even when matching a test pattern"
+    );
+}
+
+#[test]
 fn test_code_and_test_support_are_never_mutated() {
     let plan = plan_all(&fixture("mutation-plan"));
     let files: BTreeSet<&str> = plan

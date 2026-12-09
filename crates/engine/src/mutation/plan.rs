@@ -108,8 +108,8 @@ struct Context<'a> {
     /// with the `vi.mock` replacement mask of each test applied.
     test_entries: FxHashMap<FileId, Vec<FileId>>,
     /// The test-reachable files that only entry points reach that no test
-    /// runner executes: type tests, bench files and test helper modules. No
-    /// runner test covers them.
+    /// runner executes as tests: type tests, bench files, test helper modules
+    /// and runner setup files. No runner test covers them.
     runner_unreached: FxHashSet<FileId>,
     /// The test entry points of the graph that a test runner executes.
     runner_entries: FxHashSet<FileId>,
@@ -1327,15 +1327,19 @@ fn has_name_marker(name: &str) -> bool {
 /// `node --test` (`test.js`, `test-name.js`).
 const TEST_FILE_PREFIXES: &[&str] = &["test.", "test-"];
 
-/// The test entry points of the graph that a test runner executes.
+/// The test entry points of the graph that a test runner executes as tests.
+/// Runner setup files (`bunfig.toml` preload files, Vitest `setupFiles`) run
+/// before the tests rather than as listed test files, so they stay out.
 fn runner_entries(inputs: &MutationPlanInputs<'_>) -> FxHashSet<FileId> {
+    let setup_files =
+        super::reach::setup_module_ids(inputs.graph.as_graph(), inputs.root, inputs.setup_files);
     inputs
         .graph
         .as_graph()
         .test_entry_points
         .iter()
         .copied()
-        .filter(|&entry| is_runner_test_entry(inputs, entry))
+        .filter(|&entry| !setup_files.contains(&entry) && is_runner_test_entry(inputs, entry))
         .collect()
 }
 

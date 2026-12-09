@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use fallow_types::discover::FileId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::RUNNER_CONFIG_MODULES;
 use crate::graph::{ImportedSymbol, ModuleGraph};
@@ -235,14 +235,15 @@ fn config_modules(graph: &ModuleGraph, root: &Path) -> Vec<FileId> {
         .collect()
 }
 
-/// The setup files, the runner config modules at the root, and their
-/// reach, sorted. A setup path that matches no graph file adds nothing.
-pub(super) fn support_files(
+/// The graph files that `setup_files` resolve to. Each path may be absolute
+/// or relative to `root`, with or without a source extension. A path that
+/// matches no graph file adds nothing.
+pub(super) fn setup_module_ids(
     graph: &ModuleGraph,
     root: &Path,
     setup_files: &[PathBuf],
-) -> ReachedFiles {
-    let mut starts: Vec<FileId> = setup_files
+) -> FxHashSet<FileId> {
+    setup_files
         .iter()
         .map(|path| {
             if path.is_absolute() {
@@ -252,6 +253,18 @@ pub(super) fn support_files(
             }
         })
         .filter_map(|resolved| setup_module(graph, &resolved))
+        .collect()
+}
+
+/// The setup files, the runner config modules at the root, and their
+/// reach, sorted. A setup path that matches no graph file adds nothing.
+pub(super) fn support_files(
+    graph: &ModuleGraph,
+    root: &Path,
+    setup_files: &[PathBuf],
+) -> ReachedFiles {
+    let mut starts: Vec<FileId> = setup_module_ids(graph, root, setup_files)
+        .into_iter()
         .collect();
     starts.extend(config_modules(graph, root));
     if starts.is_empty() {
