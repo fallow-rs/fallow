@@ -40,6 +40,7 @@ pub const COMPANION_FILES: &[EmbeddedFile] = embedded!(
     "companion.mjs",
     "generated-protocol.mjs",
     "protocol.mjs",
+    "runtime/bun-config.mjs",
     "runtime/bun-overlay.mjs",
     "runtime/bun-subprocess-preload.mjs",
     "runtime/bun-test-preload.mjs",

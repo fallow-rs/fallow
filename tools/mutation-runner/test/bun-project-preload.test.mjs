@@ -163,3 +163,136 @@ describe("bun-test adapter with a project preload that imports a source file", {
     });
   }
 });
+
+/**
+ * A test that starts a Bun child process in `cwd`, relative to the project
+ * root, and expects `expected` on its output.
+ */
+const childTestFile = (cwd, args, expected) =>
+  [
+    'import { expect, test } from "bun:test";',
+    'import "./a";',
+    'test("inRange checks bounds", () => {',
+    `  const cwd = \`\${import.meta.dir}/../${cwd}\`;`,
+    `  const child = Bun.spawnSync([process.execPath, ...${JSON.stringify(args)}], { cwd });`,
+    '  expect(child.stderr.toString()).toBe("");',
+    `  expect(child.stdout.toString().trim()).toBe(${JSON.stringify(expected)});`,
+    "});",
+    "",
+  ].join("\n");
+
+/** Prints the marker of the preload that ran, and checks `src/a.ts`. */
+const childSource = (from) =>
+  `import { inRange } from "${from}";\nconsole.log([String(globalThis.MARK), inRange(0), inRange(5)].join(","));\n`;
+
+const DEFINE = '[define]\n"globalThis.FLAG" = "\'set\'"\n';
+
+/**
+ * A top-level preload of a project imports `src/a.ts` and sets a marker
+ * (issue #6037). Bun reads the config of the working folder of each child,
+ * so the marker shows which config the child used.
+ */
+const CHILD_CASES = [
+  {
+    name: "a Bun child process in the folder of the test run",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: {
+      "setup.ts": 'import "./src/a";\nglobalThis.MARK = "root";\n',
+      "src/child.ts": childSource("./a"),
+    },
+    test: childTestFile(".", ["src/child.ts"], "root,false,true"),
+    killed: true,
+  },
+  {
+    name: "a Bun child process in a folder with its own top-level preload",
+    bunfig: DEFINE,
+    files: {
+      "pkg/bunfig.toml": `preload = ["./setup.ts"]\n${DEFINE}`,
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "pkg";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile("pkg", ["child.ts"], "pkg,false,true"),
+    killed: true,
+  },
+  {
+    name: "a Bun child process in a folder with another top-level preload",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: {
+      "setup.ts": 'globalThis.MARK = "root";\n',
+      "pkg/bunfig.toml": `preload = ["./setup.ts"]\n${DEFINE}`,
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "pkg";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile("pkg", ["child.ts"], "pkg,false,true"),
+    killed: true,
+  },
+  {
+    name: "a Bun grandchild process in a folder with another top-level preload",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: {
+      "setup.ts": 'globalThis.MARK = "root";\n',
+      "spawner.ts":
+        'const r = Bun.spawnSync([process.execPath, "child.ts"], { cwd: "pkg" });\nprocess.stdout.write(r.stdout);\nprocess.stderr.write(r.stderr);\n',
+      "pkg/bunfig.toml": `preload = ["./setup.ts"]\n${DEFINE}`,
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "pkg";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile(".", ["spawner.ts"], "pkg,false,true"),
+    killed: true,
+  },
+  {
+    name: "a Bun child process in a folder with no config",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: { "setup.ts": 'globalThis.MARK = "root";\n' },
+    test: childTestFile("src", ["-e", "console.log(String(globalThis.MARK))"], "undefined"),
+    killed: false,
+  },
+];
+
+describe("bun-test adapter with a top-level preload that imports a source file", { skip }, () => {
+  let project;
+  let companion;
+  let nextId = 1;
+  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+
+  afterEach(async () => {
+    await request({ type: "shutdown" }).catch(() => {});
+    companion?.stop();
+    project?.cleanup();
+  });
+
+  for (const { name, bunfig, files, test: testFile, killed } of CHILD_CASES) {
+    test(`${name} uses the config of its own folder`, async () => {
+      project = createProject(bunfig, { ...files, [TEST_FILE]: testFile });
+      companion = startCompanion({ runtime: "bun" });
+      const ready = await request({
+        type: "init",
+        root: project.root,
+        runner: "bun-test",
+        config_path: null,
+        run_dir: project.runDir,
+        path_map: { "src/a.ts": "files/src/a.ts" },
+        options: { env: {} },
+      });
+      assert.equal(ready.type, "ready", JSON.stringify(ready));
+      const dryRun = await request({ type: "dry_run", test_files: [TEST_FILE] });
+      assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
+      assert.deepEqual(dryRun.unhandled_errors, []);
+      assert.deepEqual(
+        dryRun.tests.map(({ test_id, status }) => ({ test_id, status })),
+        [{ test_id: TEST_ID, status: "pass" }],
+        JSON.stringify(dryRun),
+      );
+      if (!killed) return;
+      assert.ok(dryRun.hits[TEST_ID]?.includes("e1"), JSON.stringify(dryRun.hits));
+      const result = await request({
+        type: "run",
+        mutant_id: "e1",
+        test_ids: [TEST_ID],
+        timeout_ms: 10_000,
+        bail: true,
+      });
+      assert.equal(result.status, "killed", JSON.stringify(result));
+    });
+  }
+});

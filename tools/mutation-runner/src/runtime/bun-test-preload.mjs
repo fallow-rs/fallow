@@ -3,6 +3,7 @@ import { basename } from "node:path";
 
 import { afterAll, afterEach, beforeEach } from "bun:test";
 
+import { withChildSpawnConfig } from "./bun-config.mjs";
 import { serveBunOverlay } from "./bun-overlay.mjs";
 import { CHILD_ENV, CHILD_TOKEN_ENV, readOverlay, takeChildEnv } from "./child.mjs";
 import { createChildHooks } from "./child-coverage.mjs";
@@ -15,6 +16,7 @@ const overlayPath = takeChildEnv(CHILD_ENV.overlay);
 const active = takeChildEnv(CHILD_ENV.active);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
 const loaded = serveBunOverlay(readOverlay(overlayPath));
+const startEnv = { ...process.env };
 
 const FALLOW_PRELOAD = /fallow-subprocess-[0-9a-f]{16}\.cjs|node-subprocess-preload\.mjs/u;
 
@@ -42,7 +44,6 @@ const isRuntime = (command) =>
  * marker still makes the record of the file incomplete.
  */
 const childHooks = () => {
-  const startEnv = { ...process.env };
   let token = null;
   // `bun test` emits no `exit` event. An `afterAll` hook of a preload runs
   // after the `afterAll` hooks of the test file.
@@ -61,26 +62,43 @@ const childHooks = () => {
     if (env === null || CHILD_TOKEN_ENV in env || !forwardsPreload(env)) return options;
     return { ...options, env: { ...env, [CHILD_TOKEN_ENV]: token } };
   };
+  wrapBunSpawn(
+    withToken,
+    (child) => hooks.watchChild(child.exited, () => child.signalCode),
+    (result) => hooks.watchChild(Promise.resolve(), () => result.signalCode ?? null),
+  );
+  return hooks;
+};
+
+/**
+ * Wraps `Bun.spawn` and `Bun.spawnSync`. Each call gets the options of
+ * `prepare` and then the child config of its working folder (see
+ * `withChildConfig`, issue #6037). `trackSpawn` and `trackSpawnSync` get
+ * the result of each Bun or Node child.
+ */
+const wrapBunSpawn = (prepare, trackSpawn, trackSpawnSync) => {
+  const withConfig = (options) => withChildSpawnConfig(prepare(options), startEnv);
   const wrap = (original, track) =>
     function (command, options) {
       const args = Array.isArray(command)
-        ? [command, withToken(options)]
-        : [withToken(command), options];
+        ? [command, withConfig(options)]
+        : [withConfig(command), options];
       const result = original.apply(this, args);
       const argv = Array.isArray(command) ? command : command?.cmd;
       if (Array.isArray(argv) && isRuntime(argv[0])) track(result);
       return result;
     };
   const { spawn, spawnSync } = Bun;
-  Bun.spawn = wrap(spawn, (child) => hooks.watchChild(child.exited, () => child.signalCode));
-  Bun.spawnSync = wrap(spawnSync, (result) =>
-    hooks.watchChild(Promise.resolve(), () => result.signalCode ?? null),
-  );
-  return hooks;
+  Bun.spawn = wrap(spawn, trackSpawn);
+  Bun.spawnSync = wrap(spawnSync, trackSpawnSync);
 };
 
 // A mutant run reads no hits, so it needs no token.
 const children = active === null && overlayPath !== null ? childHooks() : null;
+if (children === null && overlayPath !== null) {
+  const ignore = () => {};
+  wrapBunSpawn((options) => options, ignore, ignore);
+}
 
 // A Bun hook gets no test context. The adapter joins the lines to the test
 // results by their order.
