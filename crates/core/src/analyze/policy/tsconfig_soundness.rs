@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 
-use super::{CompiledRule, PolicyViolation, gdp, wire_severity};
+use super::{CompiledRule, PolicyViolation, gdp, tsconfig_leaves, wire_severity};
 
 const TSCONFIG: &str = "tsconfig.json";
 const DENO_CONFIGS: [&str; 2] = ["deno.json", "deno.jsonc"];
@@ -35,7 +35,8 @@ pub(super) struct SoundnessInput<'a> {
 }
 
 /// Report each option that a config turns off, once per config and proof
-/// producer rule whose scope covers a TypeScript file under that config.
+/// producer rule whose scope covers a TypeScript file that the config
+/// compiles.
 pub(super) fn collect_tsconfig_violations(
     input: &SoundnessInput<'_>,
     violations: &mut Vec<PolicyViolation>,
@@ -47,16 +48,38 @@ pub(super) fn collect_tsconfig_violations(
     {
         return;
     }
-    let mut weak: BTreeMap<PathBuf, (Vec<&'static str>, BTreeSet<usize>)> = BTreeMap::new();
-    for (tsconfig, indexes) in rules_by_config(input) {
-        for (checked, options) in weak_configs(&tsconfig, &input.config.root) {
-            weak.entry(checked)
-                .or_insert_with(|| (options, BTreeSet::new()))
-                .1
-                .extend(indexes.iter().copied());
+    let root = &input.config.root;
+    let mut by_checked: BTreeMap<PathBuf, BTreeSet<usize>> = BTreeMap::new();
+    for (tsconfig, files) in files_by_config(input) {
+        let leaves = tsconfig_leaves::solution_leaves(&tsconfig, root);
+        if leaves.is_empty() {
+            by_checked
+                .entry(tsconfig)
+                .or_default()
+                .extend(files.into_iter().flat_map(|(_, rules)| rules));
+            continue;
+        }
+        for leaf in leaves {
+            let Some(owner) = MergedTsconfig::read(&leaf)
+                .as_ref()
+                .and_then(tsconfig_leaves::ConfigFiles::new)
+            else {
+                continue;
+            };
+            let rules: BTreeSet<usize> = files
+                .iter()
+                .filter(|(file, _)| owner.compiles(file))
+                .flat_map(|(_, rules)| rules.iter().copied())
+                .collect();
+            if !rules.is_empty() {
+                by_checked.entry(leaf).or_default().extend(rules);
+            }
         }
     }
-    for (checked, (options, indexes)) in weak {
+    for (checked, indexes) in by_checked {
+        let Some(options) = weak_options(&checked, root) else {
+            continue;
+        };
         push_config_violations(
             input.config,
             input.rules,
@@ -68,18 +91,21 @@ pub(super) fn collect_tsconfig_violations(
     }
 }
 
-/// The proof producer rules that cover a TypeScript file under each
-/// nearest `tsconfig.json`.
-fn rules_by_config(input: &SoundnessInput<'_>) -> BTreeMap<PathBuf, BTreeSet<usize>> {
+/// Each TypeScript file in the scope of a proof producer rule, with those
+/// rules, grouped by the nearest `tsconfig.json`.
+fn files_by_config(input: &SoundnessInput<'_>) -> BTreeMap<PathBuf, Vec<(PathBuf, Vec<usize>)>> {
     let mut nearest = NearestConfigs::new(&input.config.root);
-    let mut by_config: BTreeMap<PathBuf, BTreeSet<usize>> = BTreeMap::new();
+    let mut by_config: BTreeMap<PathBuf, Vec<(PathBuf, Vec<usize>)>> = BTreeMap::new();
     for node in input.graph.modules() {
         let covering = covering_rules(input, node);
         if covering.is_empty() {
             continue;
         }
         if let Some(tsconfig) = node.path.parent().and_then(|dir| nearest.of(dir)) {
-            by_config.entry(tsconfig).or_default().extend(covering);
+            by_config
+                .entry(tsconfig)
+                .or_default()
+                .push((node.path.clone(), covering));
         }
     }
     by_config
@@ -150,10 +176,12 @@ fn push_config_violations(
                 kind: gdp::output_kind(rule.rule.kind),
                 matched: format!("compilerOptions.{option} off"),
                 severity,
-                message: Some(format!(
-                    "`{option}` is off for this config, so proof and brand types are not \
-                     sound. Set `strict` or `{option}` to true."
-                )),
+                message: rule.rule.message.clone().or_else(|| {
+                    Some(format!(
+                        "`{option}` is off for this config, so proof and brand types are not \
+                         sound. Set `strict` or `{option}` to true."
+                    ))
+                }),
             });
         }
     }
@@ -180,94 +208,23 @@ fn option_line_col(source: Option<&str>, option: &str) -> (u32, u32) {
     (1, 0)
 }
 
-/// The configs that `tsconfig` stands for, each with the soundness options
-/// that it turns off. A solution-style config (`files: []` with
-/// `references`) stands for the configs inside the project root that it
-/// references. A config that does not parse, or whose `extends` chain does
-/// not resolve, is skipped: a missing parent can set `strict`.
-fn weak_configs(tsconfig: &Path, root: &Path) -> Vec<(PathBuf, Vec<&'static str>)> {
-    let references = solution_references(tsconfig, root);
-    let checked: Vec<PathBuf> = if references.is_empty() {
-        vec![tsconfig.to_path_buf()]
-    } else {
-        references
+/// The soundness options that `config` turns off, or `None` when it turns
+/// none off. A config that does not parse, or whose `extends` chain does
+/// not resolve, counts as sound: a missing parent can set `strict`.
+fn weak_options(config: &Path, root: &Path) -> Option<Vec<&'static str>> {
+    let merged = MergedTsconfig::read(config).filter(MergedTsconfig::is_complete)?;
+    let flag = |name: &str| {
+        merged
+            .compiler_option(name)
+            .and_then(|value| value.value().as_bool())
     };
-    checked
+    let strict = flag("strict")
+        .unwrap_or_else(|| tsconfig_leaves::unset_strict_is_on(merged.config_dir(), root));
+    let off: Vec<&'static str> = SOUNDNESS_OPTIONS
         .into_iter()
-        .filter_map(|config| {
-            let merged = MergedTsconfig::read(&config)?;
-            if !merged.is_complete() {
-                return None;
-            }
-            let flag = |name: &str| {
-                merged
-                    .compiler_option(name)
-                    .and_then(|value| value.value().as_bool())
-            };
-            let strict = flag("strict") == Some(true);
-            let off: Vec<&'static str> = SOUNDNESS_OPTIONS
-                .into_iter()
-                .filter(|option| !flag(option).unwrap_or(strict))
-                .collect();
-            (!off.is_empty()).then_some((config, off))
-        })
-        .collect()
-}
-
-/// The referenced configs of a solution-style config, or an empty list for
-/// any other config.
-fn solution_references(tsconfig: &Path, root: &Path) -> Vec<PathBuf> {
-    let Some(value): Option<serde_json::Value> = fallow_types::read_guard::read_to_string_bounded(
-        tsconfig,
-        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
-    )
-    .ok()
-    .and_then(|source| {
-        fallow_config::jsonc::parse_to_value(source.trim_start_matches('\u{FEFF}')).ok()
-    }) else {
-        return Vec::new();
-    };
-    let is_solution = value
-        .get("files")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(Vec::is_empty);
-    let Some(dir) = tsconfig.parent().filter(|_| is_solution) else {
-        return Vec::new();
-    };
-    value
-        .get("references")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|reference| reference.get("path")?.as_str())
-        .map(|path| {
-            let target = normalize(&dir.join(path));
-            if target
-                .extension()
-                .is_some_and(|extension| extension == "json")
-            {
-                target
-            } else {
-                target.join(TSCONFIG)
-            }
-        })
-        .filter(|target| target.starts_with(root) && target.is_file())
-        .collect()
-}
-
-/// `path` with each `.` and `..` folded away, without a read of the disk.
-fn normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
+        .filter(|option| !flag(option).unwrap_or(strict))
+        .collect();
+    (!off.is_empty()).then_some(off)
 }
 
 /// The nearest `tsconfig.json` of each folder, up to the project root. A

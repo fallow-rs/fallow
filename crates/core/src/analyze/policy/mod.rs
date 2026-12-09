@@ -1,6 +1,7 @@
 mod banned_deps;
 mod gdp;
 mod prover_leaks;
+mod tsconfig_leaves;
 mod tsconfig_soundness;
 
 use rustc_hash::FxHashMap;

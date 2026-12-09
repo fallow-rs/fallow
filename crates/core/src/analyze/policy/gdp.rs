@@ -96,7 +96,7 @@ impl<'a> ProofOrigins<'a> {
     }
 
     /// The origin of an export of a project module, followed through re-exports.
-    fn module_export_origin(&mut self, file_id: FileId, symbol: &[String]) -> Origin {
+    pub(super) fn module_export_origin(&mut self, file_id: FileId, symbol: &[String]) -> Origin {
         self.export_origin(file_id, symbol, 0)
     }
 
@@ -324,7 +324,7 @@ fn symbol_path(symbol: &str, members: &[String]) -> Vec<String> {
 /// Whole-module export declarations retain the declaration span; quoted named
 /// `"*"` exports retain a narrower specifier span. Missing synthesized spans
 /// cannot establish which syntax produced the edge.
-fn is_whole_module_reexport(info: &ReExportInfo) -> bool {
+pub(super) fn is_whole_module_reexport(info: &ReExportInfo) -> bool {
     info.imported_name == "*"
         && info.statement_span.start < info.statement_span.end
         && info.span == info.statement_span

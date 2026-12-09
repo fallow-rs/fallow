@@ -161,16 +161,36 @@ fn proof_rule_reports_tsconfig_options_that_break_proof_soundness() {
     );
     assert_eq!(weak.policy_violations[0].violation.line, 4);
 
-    let loose = analyze_gdp_project(
-        &[("tsconfig.json", r#"{"compilerOptions":{}}"#), source],
-        rule.clone(),
-    );
+    let empty_config = ("tsconfig.json", r#"{"compilerOptions":{}}"#);
+    let typescript = |version: &'static str| {
+        (
+            "node_modules/typescript/package.json",
+            match version {
+                "5" => r#"{"name":"typescript","version":"5.4.2"}"#,
+                _ => r#"{"name":"typescript","version":"7.0.2"}"#,
+            },
+        )
+    };
+    let loose = analyze_gdp_project(&[empty_config, typescript("5"), source], rule.clone());
     assert_eq!(
         findings(&loose),
         [
             pair("tsconfig.json", "compilerOptions.strictFunctionTypes off"),
             pair("tsconfig.json", "compilerOptions.strictNullChecks off"),
         ]
+    );
+    // TypeScript 6 and later turn `strict` on when a config leaves it unset.
+    let modern = analyze_gdp_project(&[empty_config, typescript("7"), source], rule.clone());
+    assert!(
+        modern.policy_violations.is_empty(),
+        "{:?}",
+        modern.policy_violations
+    );
+    let unknown = analyze_gdp_project(&[empty_config, source], rule.clone());
+    assert!(
+        unknown.policy_violations.is_empty(),
+        "{:?}",
+        unknown.policy_violations
     );
 
     let solution = analyze_gdp_project(
@@ -228,5 +248,143 @@ fn tsconfig_soundness_follows_rule_scope() {
         results.policy_violations.is_empty(),
         "{:?}",
         results.policy_violations
+    );
+}
+
+#[test]
+fn tsconfig_soundness_follows_nested_solutions_to_the_owning_config() {
+    let rule = serde_json::json!([{"id":"trusted-producers","kind":"gdp-proof-producer","allowedFiles":["src/proofs/**"],"files":["src/**"]}]);
+    let results = analyze_gdp_project(
+        &[
+            (
+                "tsconfig.json",
+                r#"{"files":[],"references":[{"path":"./configs/group"},{"path":"./tsconfig.tools.json"}]}"#,
+            ),
+            (
+                "configs/group/tsconfig.json",
+                r#"{"files":[],"references":[{"path":"../../tsconfig.app.json"}]}"#,
+            ),
+            (
+                "tsconfig.app.json",
+                r#"{"compilerOptions":{"strict":true,"strictNullChecks":false},"include":["src"]}"#,
+            ),
+            (
+                "tsconfig.tools.json",
+                r#"{"compilerOptions":{"strict":false},"files":["tools/build.ts"]}"#,
+            ),
+            ("src/index.ts", "export const value = 1;\n"),
+            ("tools/build.ts", "export const build = 1;\n"),
+        ],
+        rule,
+    );
+    assert_eq!(
+        findings(&results),
+        [pair(
+            "tsconfig.app.json",
+            "compilerOptions.strictNullChecks off"
+        )]
+    );
+}
+
+#[test]
+fn tsconfig_finding_uses_the_rule_message() {
+    let results = analyze_gdp_project(
+        &[
+            ("tsconfig.json", r#"{"compilerOptions":{"strict":false}}"#),
+            ("src/index.ts", "export const value = 1;\n"),
+        ],
+        serde_json::json!([{"id":"trusted-producers","kind":"gdp-proof-producer","allowedFiles":["src/proofs/**"],"message":"custom"}]),
+    );
+    assert_eq!(results.policy_violations.len(), 2);
+    assert!(
+        results
+            .policy_violations
+            .iter()
+            .all(|finding| finding.violation.message.as_deref() == Some("custom"))
+    );
+}
+
+#[test]
+fn prover_forwarding_follows_runtime_export_visibility() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "src/proofs/producer.ts",
+                "import { defineProof } from '@gdp-ts/core';\n\
+                 const P = defineProof('P');\n\
+                 export default P;\n\
+                 export const A = defineProof('A');\n",
+            ),
+            ("src/proofs/other.ts", "export const A = 1;\n"),
+            ("src/proofs/api.ts", "export * as api from './producer';\n"),
+            (
+                "src/shadow.ts",
+                "export const A = 123;\nexport * from './proofs/producer';\n",
+            ),
+            (
+                "src/conflict.ts",
+                "export * from './proofs/producer';\nexport * from './proofs/other';\n",
+            ),
+            ("src/namespace.ts", "export { api } from './proofs/api';\n"),
+            (
+                "src/index.ts",
+                "export * from './shadow';\nexport * from './conflict';\nexport * from './namespace';\n",
+            ),
+        ],
+        serde_json::json!([{"id":"trusted-producers","kind":"gdp-proof-producer","allowedFiles":["src/proofs/**"]}]),
+    );
+    assert_eq!(
+        findings(&results),
+        // A namespace object holds the default export, so `api.default`
+        // forwards the prover. `export *` never forwards `default`.
+        [
+            pair("src/index.ts", "re-exported prover api.A"),
+            pair("src/index.ts", "re-exported prover api.default"),
+            pair("src/namespace.ts", "re-exported prover api.A"),
+            pair("src/namespace.ts", "re-exported prover api.default"),
+            pair("src/proofs/producer.ts", "exported prover A"),
+            pair("src/proofs/producer.ts", "exported prover default"),
+        ]
+    );
+}
+
+#[test]
+fn prover_forwarding_follows_long_renaming_chains() {
+    let mut files: Vec<(String, String)> =
+        vec![(STRICT_TSCONFIG.0.to_owned(), STRICT_TSCONFIG.1.to_owned())];
+    files.push((
+        "src/proofs/p0.ts".to_owned(),
+        "import { defineProof } from '@gdp-ts/core';\nexport const P0 = defineProof('P');\n"
+            .to_owned(),
+    ));
+    for index in 1..=30 {
+        files.push((
+            format!("src/proofs/p{index}.ts"),
+            format!(
+                "export {{ P{} as P{index} }} from './p{}';\n",
+                index - 1,
+                index - 1
+            ),
+        ));
+    }
+    files.push((
+        "src/index.ts".to_owned(),
+        "export * from './proofs/p30';\n".to_owned(),
+    ));
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let results = analyze_gdp_project(
+        &borrowed,
+        serde_json::json!([{"id":"trusted-producers","kind":"gdp-proof-producer","allowedFiles":["src/proofs/**"]}]),
+    );
+    assert_eq!(
+        findings(&results),
+        [
+            pair("src/index.ts", "re-exported prover P30"),
+            pair("src/proofs/p0.ts", "exported prover P0"),
+        ]
     );
 }
