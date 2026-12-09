@@ -1,8 +1,8 @@
 //! Forged proof types of proof producer rules (`noProofForging`).
 //!
 //! A proof type is an export of a module in `allowedFiles`, also through
-//! named and star re-exports, or a library type that the rule lists in
-//! `proofTypes`. Code outside `allowedFiles` can make a value of a proof
+//! named, star and namespace re-exports (also of a package), or a library
+//! type that the rule lists in `proofTypes`. Code outside `allowedFiles` can make a value of a proof
 //! type without the check in four ways: a type assertion, a definite
 //! assignment, an ambient declaration, and a module augmentation of the
 //! declaring module. The extractor records the type references in those
@@ -20,7 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::discover::FileId;
 use crate::resolve::ResolvedImport;
 
-use super::gdp::{Origin, ProofOrigins};
+use super::gdp::{Origin, PackageSource, ProofOrigins};
 use super::{
     CompiledRule, PolicyCollectionInput, PolicyViolation, byte_offset_to_line_col, wire_severity,
 };
@@ -46,8 +46,13 @@ struct RuleProofTypes {
     /// The modules in `allowedFiles` and the modules that declare a listed
     /// proof type. A module augmentation of one of them forges a proof.
     modules: FxHashSet<FileId>,
-    /// The packages of the listed library proof types.
+    /// The packages of the listed library proof types, and the packages
+    /// whose exports an allowed module forwards.
     packages: FxHashSet<String>,
+    /// The package specifiers whose exports an allowed module forwards with
+    /// a star or a namespace re-export. Each type of such a package is a
+    /// proof type.
+    forwarded_packages: FxHashSet<String>,
 }
 
 impl RuleProofTypes {
@@ -62,10 +67,13 @@ impl RuleProofTypes {
                 self.origins
                     .contains(&Origin::Local(*file_id, path[..end].to_vec()))
             }),
-            Origin::External(package, path) => (1..path.len()).any(|end| {
-                self.origins
-                    .contains(&Origin::External(package.clone(), path[..end].to_vec()))
-            }),
+            Origin::External(package, path) => {
+                self.forwarded_packages.contains(package)
+                    || (1..path.len()).any(|end| {
+                        self.origins
+                            .contains(&Origin::External(package.clone(), path[..end].to_vec()))
+                    })
+            }
             Origin::Missing | Origin::Unknown => false,
         }
     }
@@ -93,6 +101,7 @@ pub(super) fn collect_proof_types(
             origins: FxHashSet::default(),
             modules: FxHashSet::default(),
             packages: FxHashSet::default(),
+            forwarded_packages: FxHashSet::default(),
         };
         let mut allowed: Vec<FileId> = files_by_path
             .iter()
@@ -106,16 +115,30 @@ pub(super) fn collect_proof_types(
         allowed.sort_unstable_by_key(|file_id| file_id.0);
         for file_id in allowed {
             types.modules.insert(file_id);
-            for name in export_names(origins, file_id) {
+            let exports = proof_exports(origins, file_id);
+            for (base, name) in exports.names {
                 insert_known(
                     &mut types.origins,
-                    origins.module_export_origin(file_id, &[name]),
+                    origins.module_export_origin(base, &[name]),
                 );
             }
+            types.packages.extend(exports.packages.iter().cloned());
+            types.forwarded_packages.extend(exports.packages);
         }
         for symbol in rule.rule.library_proof_types() {
             add_library_type(&mut types, &symbol, origins, files_by_path);
         }
+        // A module augmentation of the module that declares a proof type can
+        // change the type, also when a barrel renames the export.
+        let declaring: Vec<FileId> = types
+            .origins
+            .iter()
+            .filter_map(|origin| match origin {
+                Origin::Local(file_id, _) => Some(*file_id),
+                _ => None,
+            })
+            .collect();
+        types.modules.extend(declaring);
         by_rule.insert(index, types);
     }
     let aliases = if by_rule.is_empty() {
@@ -142,21 +165,38 @@ fn type_aliases(modules: &[ModuleInfo]) -> FxHashMap<(FileId, Box<str>), Vec<Pro
     aliases
 }
 
-/// The names that a module exports, also through named re-exports and
-/// through the modules that its star re-exports (`export *` and
-/// `export type *`) reach. A star re-export never forwards `default`.
-fn export_names(origins: &ProofOrigins<'_>, file_id: FileId) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut visited: FxHashSet<FileId> = FxHashSet::default();
-    let mut work = vec![(file_id, true)];
-    while let Some((current, is_root)) = work.pop() {
-        if !visited.insert(current) || names.len() > MAX_STAR_NAMES {
+/// The exports of an allowed module, also through re-exports.
+struct ProofExports {
+    /// Each export name and the module that the name resolves from.
+    names: Vec<(FileId, String)>,
+    /// The package specifiers that a star or a namespace re-export forwards.
+    packages: Vec<String>,
+}
+
+/// The names that a module exports, also through named re-exports, through
+/// the modules that its star re-exports (`export *` and `export type *`)
+/// reach, and through the modules of its namespace re-exports
+/// (`export * as N`). A star re-export never forwards `default`. The names
+/// of a namespace re-export resolve from its target module, so `N.Part`
+/// has the origin of `Part` in that module. A star or a namespace re-export
+/// of a package forwards each export of the package.
+fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
+    let mut exports = ProofExports {
+        names: Vec::new(),
+        packages: Vec::new(),
+    };
+    let mut visited: FxHashSet<(FileId, FileId)> = FxHashSet::default();
+    // Each item is a module, the module that its names resolve from, and
+    // whether the module forwards `default`.
+    let mut work = vec![(file_id, file_id, true)];
+    while let Some((current, base, with_default)) = work.pop() {
+        if !visited.insert((current, base)) || exports.names.len() > MAX_STAR_NAMES {
             continue;
         }
         let Some(module) = origins.module(current) else {
             continue;
         };
-        names.extend(
+        exports.names.extend(
             module
                 .exports
                 .iter()
@@ -168,23 +208,31 @@ fn export_names(origins: &ProofOrigins<'_>, file_id: FileId) -> Vec<String> {
                         .filter(|re_export| re_export.info.exported_name != "*")
                         .map(|re_export| re_export.info.exported_name.clone()),
                 )
-                .filter(|name| is_root || name != "default"),
+                .filter(|name| with_default || name != "default")
+                .map(|name| (base, name)),
         );
-        work.extend(
-            module
-                .re_exports
-                .iter()
-                .filter(|re_export| {
-                    re_export.info.exported_name == "*"
-                        && super::gdp::is_whole_module_reexport(&re_export.info)
-                })
-                .filter_map(|re_export| re_export.target.internal_file_id())
-                .map(|target| (target, false)),
-        );
+        for re_export in module
+            .re_exports
+            .iter()
+            .filter(|re_export| super::gdp::is_whole_module_reexport(&re_export.info))
+        {
+            let is_star = re_export.info.exported_name == "*";
+            if let Some(target) = re_export.target.internal_file_id() {
+                work.push(if is_star {
+                    (target, base, false)
+                } else {
+                    (target, target, true)
+                });
+            } else if super::gdp::names_npm_package(&re_export.info.source, &re_export.target) {
+                exports.packages.push(re_export.info.source.clone());
+            }
+        }
     }
-    names.sort_unstable();
-    names.dedup();
-    names
+    exports
+        .names
+        .sort_unstable_by(|a, b| (a.0.0, &a.1).cmp(&(b.0.0, &b.1)));
+    exports.names.dedup();
+    exports
 }
 
 fn insert_known(set: &mut FxHashSet<Origin>, origin: Origin) {
@@ -202,9 +250,10 @@ fn add_library_type(
     let path = symbol.export_path();
     if let Some(package) = &symbol.package {
         types.packages.insert(package.clone());
-        // A workspace package resolves to its source, so its types have
-        // local origins.
-        for origin in origins.workspace_package_origins(package, &path) {
+        // A workspace package resolves to its source, also through a
+        // tsconfig `paths` entry, so its types have local origins.
+        for origin in origins.workspace_package_origins(package, &path, PackageSource::ProjectFiles)
+        {
             if let Origin::Local(file_id, _) = &origin {
                 types.modules.insert(*file_id);
             }
@@ -246,7 +295,7 @@ pub(super) fn collect_forging_violations(
         .map(|site| {
             (site.form != ProofTypeForm::ModuleAugmentation).then(|| {
                 let mut found = Vec::new();
-                let mut visited = FxHashSet::default();
+                let mut visited = FxHashMap::default();
                 target_origins(
                     origins,
                     &proof_types.aliases,
@@ -324,11 +373,14 @@ struct TargetAt<'t> {
 
 /// Push the origin of `at.target`, and the origins of the types that a type
 /// alias with that origin names, followed through each alias in turn.
+/// `visited` holds the smallest depth at which each alias was expanded. An
+/// alias expands again only at a smaller depth, so the order of the members
+/// of a union does not change the result.
 fn target_origins(
     origins: &mut ProofOrigins<'_>,
     aliases: &FxHashMap<(FileId, Box<str>), Vec<ProofTypeTarget>>,
     at: TargetAt<'_>,
-    visited: &mut FxHashSet<(FileId, Box<str>)>,
+    visited: &mut FxHashMap<(FileId, Box<str>), usize>,
     found: &mut Vec<Origin>,
 ) {
     let origin = match at.target {
@@ -358,7 +410,7 @@ fn target_origins(
         && let [name] = path.as_slice()
         && at.depth < MAX_ALIAS_DEPTH
         && let Some(targets) = aliases.get(&(*alias_file, name.as_str().into()))
-        && visited.insert((*alias_file, name.as_str().into()))
+        && expands_at(visited, (*alias_file, name.as_str().into()), at.depth)
     {
         for target in targets {
             target_origins(
@@ -375,6 +427,26 @@ fn target_origins(
         }
     }
     found.push(origin);
+}
+
+/// Record that the alias `key` expands at `depth`. False when the alias
+/// already expanded at the same or a smaller depth.
+fn expands_at(
+    visited: &mut FxHashMap<(FileId, Box<str>), usize>,
+    key: (FileId, Box<str>),
+    depth: usize,
+) -> bool {
+    match visited.get_mut(&key) {
+        Some(expanded) if *expanded <= depth => false,
+        Some(expanded) => {
+            *expanded = depth;
+            true
+        }
+        None => {
+            visited.insert(key, depth);
+            true
+        }
+    }
 }
 
 const fn form_label(form: ProofTypeForm) -> &'static str {

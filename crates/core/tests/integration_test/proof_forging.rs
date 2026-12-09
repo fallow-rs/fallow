@@ -548,6 +548,172 @@ fn proof_forging_follows_an_import_of_another_vue_script_block() {
 }
 
 #[test]
+fn proof_forging_protects_the_package_types_that_an_allowed_barrel_forwards() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "package.json",
+                r#"{"name":"gdp-policy-fixture","type":"module","dependencies":{"@gdp-ts/core":"*","ext-types":"*"}}"#,
+            ),
+            (
+                "node_modules/ext-types/package.json",
+                r#"{"name":"ext-types","version":"1.0.0","types":"index.d.ts"}"#,
+            ),
+            (
+                "node_modules/ext-types/index.d.ts",
+                "export interface Starred { starred: 1 }\nexport interface Named { named: 1 }\nexport interface Part { part: 1 }\n",
+            ),
+            (
+                "src/proofs/extern.ts",
+                "export type * from 'ext-types';\n\
+                 export type { Named } from 'ext-types';\n\
+                 export type * as External from 'ext-types';\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { Starred, Named, External } from './proofs/extern';\n\
+                 export const a = {} as Starred;\n\
+                 export const b = {} as Named;\n\
+                 export const c = {} as External.Part;\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [
+            pair("src/index.ts", "forged proof External.Part (as)"),
+            pair("src/index.ts", "forged proof Named (as)"),
+            pair("src/index.ts", "forged proof Starred (as)"),
+        ]
+    );
+}
+
+#[test]
+fn proof_forging_follows_a_named_namespace_re_export_of_an_allowed_barrel() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            ("src/catalog.ts", "export interface Part { part: 1 }\n"),
+            (
+                "src/proofs/index.ts",
+                "export type * as Catalog from '../catalog';\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { Catalog } from './proofs';\n\
+                 export const part = {} as Catalog.Part;\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [pair("src/index.ts", "forged proof Catalog.Part (as)")]
+    );
+}
+
+#[test]
+fn proof_forging_alias_depth_does_not_depend_on_union_order() {
+    let mut source = String::from(
+        "import type { Brand } from './proofs/brand';\n\
+         declare const x: unknown;\n\
+         type Shared = Brand;\n\
+         type Shared2 = Shared;\n\
+         type L1 = Shared2;\n",
+    );
+    source.extend((2..=14).map(|level| format!("type L{level} = L{};\n", level - 1)));
+    source.push_str(
+        "type LongFirst = L14 | Shared2;\n\
+         type ShortFirst = Shared2 | L14;\n\
+         export const long = x as LongFirst;\n\
+         export const short = x as ShortFirst;\n",
+    );
+    assert_eq!(
+        brand_project(&[("src/deep.ts", &source)]),
+        [
+            pair("src/deep.ts", "forged proof LongFirst (as)"),
+            pair("src/deep.ts", "forged proof ShortFirst (as)"),
+        ]
+    );
+}
+
+#[test]
+fn proof_forging_finds_a_workspace_package_that_tsconfig_paths_resolve() {
+    let results = analyze_gdp_project(
+        &[
+            (
+                "package.json",
+                r#"{"name":"workspace-proof-policy","type":"module","workspaces":["packages/*"],"dependencies":{"@gdp-ts/core":"*","demo-proof":"*"}}"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"strict":true,"moduleResolution":"bundler","paths":{"demo-proof":["./packages/demo-proof/index.ts"]}}}"#,
+            ),
+            (
+                "packages/demo-proof/package.json",
+                r#"{"name":"demo-proof","exports":"./index.ts"}"#,
+            ),
+            (
+                "packages/demo-proof/index.ts",
+                "export interface LibraryProof { readonly library: 1 }\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { LibraryProof } from 'demo-proof';\n\
+                 export const forged = {} as LibraryProof;\n",
+            ),
+        ],
+        serde_json::json!([{
+            "id":"brands",
+            "kind":"gdp-proof-producer",
+            "allowedFiles":["src/proofs/**"],
+            "proofTypes":[{"package":"demo-proof","export":"LibraryProof"}]
+        }]),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [pair("src/index.ts", "forged proof LibraryProof (as)")]
+    );
+}
+
+#[test]
+fn proof_forging_reports_an_augmentation_of_the_declaring_module_of_a_listed_type() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            ("src/base.ts", "export interface Base { a: 1 }\n"),
+            (
+                "src/proofs/aliasbarrel.ts",
+                "export type { Base as Protected } from '../base';\n",
+            ),
+            (
+                "src/aug-base.ts",
+                "export {};\ndeclare module './base' { interface Base { x?: number } }\n",
+            ),
+            (
+                "src/index.ts",
+                "import './aug-base';\nexport type { Protected } from './proofs/aliasbarrel';\n",
+            ),
+        ],
+        serde_json::json!([{
+            "id":"brands",
+            "kind":"gdp-proof-producer",
+            "allowedFiles":["src/trusted/**"],
+            "proofTypes":[{"module":"src/proofs/aliasbarrel.ts","export":"Protected"}]
+        }]),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [pair(
+            "src/aug-base.ts",
+            "forged proof ./base (declare module)"
+        )]
+    );
+}
+
+#[test]
 fn proof_forging_treats_a_const_without_initializer_as_ambient() {
     assert_eq!(
         brand_project(&[(

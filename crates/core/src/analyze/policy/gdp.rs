@@ -59,6 +59,16 @@ impl EdgeKinds {
     }
 }
 
+/// The import targets of a package specifier that name the package source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PackageSource {
+    /// Only a workspace or self package module.
+    PackageModules,
+    /// Any project file, also a file that a tsconfig `paths` entry maps the
+    /// exact specifier to when no package link exists.
+    ProjectFiles,
+}
+
 pub(super) struct ProofOrigins<'a> {
     modules: FxHashMap<FileId, &'a ResolvedModule>,
     edges: EdgeKinds,
@@ -195,28 +205,25 @@ impl<'a> ProofOrigins<'a> {
         if let Some(file_id) = target.internal_file_id() {
             return self.export_origin(file_id, symbol, depth + 1);
         }
-        match target {
-            ResolveResult::NpmPackage(package)
-                if source
-                    .strip_prefix(package.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) =>
-            {
-                Origin::External(source.to_owned(), symbol.to_vec())
-            }
-            // External files can be path mappings or unsupported module forms,
-            // so their raw written package name alone cannot prove provenance.
-            _ => Origin::Unknown,
+        // External files can be path mappings or unsupported module forms,
+        // so their raw written package name alone cannot prove provenance.
+        if names_npm_package(source, target) {
+            Origin::External(source.to_owned(), symbol.to_vec())
+        } else {
+            Origin::Unknown
         }
     }
 
-    /// The origins of `symbol` in each workspace or self package module that
-    /// an import or re-export of the exact `specifier` reaches. A factory
-    /// named by a package that the project builds itself has these origins,
-    /// because fallow traces such imports into the package source.
+    /// The origins of `symbol` in each project module that an import or
+    /// re-export of the exact `specifier` reaches, of the kind that `source`
+    /// admits. A factory named by a package that the project builds itself
+    /// has these origins, because fallow traces such imports into the
+    /// package source.
     pub(super) fn workspace_package_origins(
         &mut self,
         specifier: &str,
         symbol: &[String],
+        source: PackageSource,
     ) -> Vec<Origin> {
         let mut files: Vec<FileId> = self
             .modules
@@ -232,11 +239,11 @@ impl<'a> ProofOrigins<'a> {
                     .map(|re_export| (&re_export.info.source, &re_export.target));
                 imports.chain(re_exports)
             })
-            .filter_map(|(source, target)| match target {
-                ResolveResult::InternalPackageModule { file_id, .. } if source == specifier => {
-                    Some(*file_id)
-                }
-                _ => None,
+            .filter(|(written, _)| *written == specifier)
+            .filter_map(|(_, target)| match (target, source) {
+                (ResolveResult::InternalPackageModule { file_id, .. }, _) => Some(*file_id),
+                (_, PackageSource::ProjectFiles) => target.internal_file_id(),
+                (_, PackageSource::PackageModules) => None,
             })
             .collect();
         files.sort_unstable_by_key(|file_id| file_id.0);
@@ -366,6 +373,14 @@ fn symbol_path(symbol: &str, members: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Whether `target` is the npm package that the bare specifier `source`
+/// names, also with a subpath.
+pub(super) fn names_npm_package(source: &str, target: &ResolveResult) -> bool {
+    matches!(target, ResolveResult::NpmPackage(package) if source
+        .strip_prefix(package.as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+
 /// Whole-module export declarations retain the declaration span; quoted named
 /// `"*"` exports retain a narrower specifier span. Missing synthesized spans
 /// cannot establish which syntax produced the edge.
@@ -452,7 +467,11 @@ fn resolve_factory(
             // `gdp-proof-producer` keeps its findings: it matches only the
             // package origin.
             if rule.rule.kind == RulePackRuleKind::ProofProducer {
-                found.extend(origins.workspace_package_origins(package, &symbol));
+                found.extend(origins.workspace_package_origins(
+                    package,
+                    &symbol,
+                    PackageSource::PackageModules,
+                ));
             }
             found
         }
