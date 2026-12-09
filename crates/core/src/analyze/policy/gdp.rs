@@ -140,7 +140,7 @@ impl<'a> ProofOrigins<'a> {
         self.target_origin(&import.info.source, &import.target, &symbol, depth)
     }
 
-    pub(super) fn target_origin(
+    fn target_origin(
         &mut self,
         source: &str,
         target: &ResolveResult,
