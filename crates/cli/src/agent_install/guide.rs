@@ -94,9 +94,7 @@ fn install_agents_guide(ctx: &Ctx) -> StepReport {
     }
 
     match upsert_managed_block(&path, ctx.dry_run) {
-        Ok(AgentsOutcome::Inserted | AgentsOutcome::Replaced) => {
-            base.detail("fallow task map block")
-        }
+        Ok(AgentsOutcome::Inserted | AgentsOutcome::Replaced) => base.detail("fallow checks block"),
         Ok(AgentsOutcome::Unchanged) => base.with_status(StepStatus::Unchanged),
         Ok(AgentsOutcome::MalformedPreserved) => base
             .with_status(StepStatus::Refused)
@@ -201,7 +199,7 @@ fn uninstall_agents_guide(ctx: &Ctx) -> StepReport {
         };
     }
     match remove_managed_block(&path, ctx.dry_run) {
-        Ok(AgentsOutcome::Removed) => base.detail("fallow task map block removed; file kept"),
+        Ok(AgentsOutcome::Removed) => base.detail("fallow checks block removed; file kept"),
         Ok(AgentsOutcome::MalformedPreserved) => base
             .with_status(StepStatus::Refused)
             .reason(Reason::ManagedBlockMalformed)

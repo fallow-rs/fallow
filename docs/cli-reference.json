@@ -13688,8 +13688,8 @@
           "path": "agent install",
           "aliases": [],
           "help_group": null,
-          "about": "Set up fallow for the coding agents used in this project: the `AGENTS.md` task map (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate",
-          "long_about": "Set up fallow for the coding agents used in this project: the `AGENTS.md` task map (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate.\n\nFallow marks each managed file or block so `status` can report it, `uninstall` removes only managed content, and re-running produces identical output. Without `--harness`, fallow detects coding agents from the project, home directory, and session environment, and writes only shared files if none are detected.",
+          "about": "Set up fallow for the coding agents used in this project: the `AGENTS.md` guide (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate",
+          "long_about": "Set up fallow for the coding agents used in this project: the `AGENTS.md` guide (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate.\n\nFallow marks each managed file or block so `status` can report it, `uninstall` removes only managed content, and re-running produces identical output. Without `--harness`, fallow detects coding agents from the project, home directory, and session environment, and writes only shared files if none are detected.",
           "hidden": false,
           "usage": "fallow agent install [OPTIONS]",
           "always_json": false,
@@ -13790,7 +13790,7 @@
                 {
                   "name": "guide",
                   "aliases": [],
-                  "help": "`AGENTS.md` scaffold or task-map block, plus the `CLAUDE.md` import for Claude Code",
+                  "help": "`AGENTS.md` scaffold or checks block, plus the `CLAUDE.md` import for Claude Code",
                   "hidden": false
                 },
                 {

@@ -51,7 +51,7 @@ fn guide_scaffolds_agents_md_and_claude_import_then_stays_stable() {
     );
     let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
     assert!(agents.starts_with("<!-- fallow:agent-install v1 authored sha256="));
-    assert!(agents.contains("## Fallow task map"));
+    assert!(agents.contains("## Fallow checks"));
     let claude = std::fs::read_to_string(dir.path().join("CLAUDE.md")).unwrap();
     assert!(claude.contains("@AGENTS.md"));
 
@@ -71,7 +71,7 @@ fn guide_scaffolds_agents_md_and_claude_import_then_stays_stable() {
 }
 
 #[test]
-fn managed_agents_block_includes_pre_edit_orientation_and_complexity_rules() {
+fn managed_agents_block_states_the_gate_and_points_to_the_skill() {
     let dir = tempfile::tempdir().unwrap();
     let agents_path = dir.path().join("AGENTS.md");
     std::fs::write(&agents_path, "# Project agents\n").unwrap();
@@ -83,17 +83,21 @@ fn managed_agents_block_includes_pre_edit_orientation_and_complexity_rules() {
     );
     let agents = std::fs::read_to_string(&agents_path).unwrap();
     for required in [
-        "`fallow guard <files>`",
-        "`fallow trace <file>:<symbol>`",
-        "`fallow trace --path <from> <to>`",
-        "`fallow dead-code --type-aware --symbol-impact <file>:<export>`",
-        "end-of-change check",
-        "single-use helpers",
-        "`cleared_complexity.functions[].expanded_cognitive`",
+        "When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent`",
+        "`gate=new-only`",
+        "The `fallow` skill has the task map",
     ] {
         assert!(
             agents.contains(required),
             "managed AGENTS.md block missing: {required}"
+        );
+    }
+    // The pre-edit and complexity rules and the task map load with the skill,
+    // not in every session.
+    for absent in ["`fallow guard <files>`", "single-use helpers", "| Run |"] {
+        assert!(
+            !agents.contains(absent),
+            "managed AGENTS.md block repeats skill content: {absent}"
         );
     }
 }
@@ -113,7 +117,7 @@ fn guide_uninstall_deletes_authored_files_but_keeps_edited_ones() {
     assert!(!dir.path().join("CLAUDE.md").exists(), "{steps:?}");
     let kept = std::fs::read_to_string(&agents_path).unwrap();
     assert!(kept.contains("Keep me."));
-    assert!(!kept.contains("## Fallow task map"));
+    assert!(!kept.contains("## Fallow checks"));
 }
 
 #[test]
