@@ -223,7 +223,8 @@ pub use markdown_output::{
 };
 pub use mutation::MutationVerifyTestsOptions;
 pub use mutation::{
-    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, parse_authored_mutants, validate_authored_mutants,
+    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, authored_patch_sha256, authored_region,
+    parse_authored_mutants, validate_authored_mutants,
 };
 pub use mutation::{MAX_CLAIMS_INPUT_BYTES, MutationClaimsOptions};
 pub use mutation::{MAX_LAWS_INPUT_BYTES, MutationLawsOptions};

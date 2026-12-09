@@ -78,6 +78,7 @@ mod license;
 mod list;
 mod log_writer;
 mod migrate;
+mod mutation_authored_saved;
 mod mutation_cli;
 mod mutation_human;
 mod mutation_human_revert;

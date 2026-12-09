@@ -3815,6 +3815,10 @@ A verdict document replaces an inline suppression comment:
   enclosing function, the span in that function, the operator and the
   replacement. It stays the same until the function changes, so a separate
   `review_key` field would carry no extra information.
+- For an authored mutant (`--mutants`), `review_key` is the entry `id` or the
+  `mutant_id` of its result. The effects are the same, and a verdict for a
+  `does_not_apply` entry is `deferred`. The verdict changes only the
+  `authored` section, so the score stays the same.
 - A verdict for a `survived`, `no_coverage` or `flaky` mutant sets the status
   `equivalent`. A verdict for a killed, timed-out or `compile_error` mutant is
   `contradicted`, and the status stays. A verdict for a `pending`, `runtime_error` or `pruned`
@@ -3895,7 +3899,7 @@ A verdict document replaces an inline suppression comment:
   and the gates do not change. Each entry has `id`, `author`, `intent`,
   `file`, `patch_sha256` (over the path, `find` and `replace`),
   `source_sha256`, `status`, `reason` and `result`. `result` holds
-  `mutant_id`, `line`, `column`, `function`, `killed_by` and the sorted
+  `mutant_id`, `line`, `column`, `span`, `function`, `killed_by` and the sorted
   `covering_tests`: no time and no cache fact, so a repeat run gives the
   same bytes. The report never holds the `find` or `replace` text.
   `authored.counts` gives `total`, `detected`, `survived`,
@@ -3903,8 +3907,38 @@ A verdict document replaces an inline suppression comment:
 - `fallow_api::validate_authored_mutants` applies the document rules to
   entries that an API caller builds, and a run applies it too. The API plan
   refuses authored entries.
-- `--mutants` conflicts with `--plan` and `--recheck`. `inspect`, `tasks`,
-  `--recheck` and `--verdicts` do not read authored mutants.
+- `--mutants` conflicts with `--plan`.
+
+### Tasks, inspect and recheck of authored mutants
+
+The report holds no text of an authored edit. The readers take the authored
+mutants document of the run with `--mutants <file>`
+(`crates/cli/src/mutation_authored_saved.rs`):
+
+- A document entry is the patch of the report only when its
+  `patch_sha256` is the digest of the report entry. The code needs the
+  current file with the `source_sha256` of the report entry, and the `find`
+  text exactly once, at the `span` of the report. A report of version 3.56
+  has no `span`, so the binding of `find` gives it.
+- `fallow mutation tasks` lists each `survived` or `no_coverage` authored
+  mutant as a task with `operator: "authored"` and an `authored` object
+  (`id`, `author`, `intent`). Without the entry, the task is stale with
+  `patch-missing`. With another patch, it is stale with `patch-changed`.
+- `fallow mutation inspect <id>` takes the entry `id` or the `mutant_id`. The
+  packet has the `authored` object. A report of version 3.56 needs the
+  document for the span of a packet.
+- `fallow mutation --recheck --mutants <file>` selects each open authored
+  mutant, or the authored mutants of `--mutant`, by entry `id` or
+  `mutant_id`. Without `--mutants`, a recheck selects no authored mutant.
+  Before a test runs, each selected entry must have the patch of the report
+  (else exit 2, `FALLOW_MUTATION_AUTHORED_INVALID`), and its file the
+  `source_sha256` of the report (else `FALLOW_MUTATION_SOURCE_CHANGED`). The
+  run binds the entry to that digest, so the mutant id stays the id of the
+  report. The recheck section lists the entry with `authored_id`. The merged
+  report keeps the earlier entry of each other authored mutant while its file
+  keeps its digest; otherwise the file joins `stale_files`.
+- An edit with no switch host stays `not-switchable`. A whole-file run of
+  such an edit is a separate design.
 
 ## Claim validation
 

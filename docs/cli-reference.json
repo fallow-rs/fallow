@@ -9437,8 +9437,7 @@
           "help_heading": "Detection",
           "required": false,
           "conflicts_with": [
-            "--plan",
-            "--recheck"
+            "--plan"
           ],
           "negates": null,
           "negated_by": null
@@ -9932,6 +9931,35 @@
               "conflicts_with": [],
               "negates": null,
               "negated_by": null
+            },
+            {
+              "id": "authored_mutants",
+              "long": "--mutants",
+              "short": null,
+              "aliases": [],
+              "value_name": "PATH",
+              "value_names": [
+                "PATH"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "The authored mutants document of the run. The report holds no text of an authored edit, so the code of an authored mutant needs its entry",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [
+                "--replay"
+              ],
+              "negates": null,
+              "negated_by": null
             }
           ],
           "subcommands": []
@@ -9966,6 +9994,33 @@
               "default": null,
               "env": null,
               "help": "A saved `fallow mutation --format json` report (default: the report of the last run)",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "authored_mutants",
+              "long": "--mutants",
+              "short": null,
+              "aliases": [],
+              "value_name": "PATH",
+              "value_names": [
+                "PATH"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "The authored mutants document of the run. The report holds no text of an authored edit, so the code of an authored task needs its entry",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,
@@ -10759,8 +10814,7 @@
               "help_heading": "Detection",
               "required": false,
               "conflicts_with": [
-                "--plan",
-                "--recheck"
+                "--plan"
               ],
               "negates": null,
               "negated_by": null

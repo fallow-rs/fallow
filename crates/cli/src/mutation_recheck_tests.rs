@@ -44,7 +44,7 @@ fn without_ids_the_open_tasks_are_selected() {
     );
     let (dir, path) = project(&value);
 
-    let selection = select(&path, dir.path(), &[]).unwrap();
+    let selection = select(&path, dir.path(), &[], None).unwrap();
 
     assert_eq!(selection.mutant_ids(), ["a", "c"]);
     assert_eq!(selection.files(), [dir.path().join("src/add.js")]);
@@ -58,10 +58,10 @@ fn named_ids_select_any_status_and_an_unknown_id_is_refused() {
     );
     let (dir, path) = project(&value);
 
-    let selection = select(&path, dir.path(), &["b".to_owned()]).unwrap();
+    let selection = select(&path, dir.path(), &["b".to_owned()], None).unwrap();
     assert_eq!(selection.mutant_ids(), ["b"]);
 
-    let error = select(&path, dir.path(), &["b".to_owned(), "zz".to_owned()]).unwrap_err();
+    let error = select(&path, dir.path(), &["b".to_owned(), "zz".to_owned()], None).unwrap_err();
     assert_eq!(
         error.code.as_deref(),
         Some("FALLOW_MUTATION_UNKNOWN_MUTANT")
@@ -72,14 +72,14 @@ fn named_ids_select_any_status_and_an_unknown_id_is_refused() {
 #[test]
 fn a_report_without_open_tasks_and_a_changed_source_are_refused() {
     let (dir, path) = project(&report_value(&[mutant("a", 1, "killed")], &current_sha()));
-    let error = select(&path, dir.path(), &[]).unwrap_err();
+    let error = select(&path, dir.path(), &[], None).unwrap_err();
     assert_eq!(
         error.code.as_deref(),
         Some("FALLOW_MUTATION_NOTHING_TO_RECHECK")
     );
 
     let (dir, path) = project(&report_value(&[mutant("a", 1, "survived")], "0000"));
-    let error = select(&path, dir.path(), &[]).unwrap_err();
+    let error = select(&path, dir.path(), &[], None).unwrap_err();
     assert_eq!(
         error.code.as_deref(),
         Some("FALLOW_MUTATION_SOURCE_CHANGED")
@@ -261,4 +261,117 @@ fn a_report_without_spans_keeps_the_first_entry_of_the_key() {
     let older = callback_mutant("second", (36, 37), None, "pruned");
     merge::move_in_function(&mut functions, &older, MutantStatus::Killed);
     assert_eq!(functions[0].counts.killed, 1, "a mutant without a span");
+}
+
+fn authored_spec(id: &str, replace: &str) -> AuthoredMutantSpec {
+    AuthoredMutantSpec {
+        id: id.to_owned(),
+        source: "src/add.js".to_owned(),
+        find: "a + b".to_owned(),
+        replace: replace.to_owned(),
+        intent: "i".to_owned(),
+        author: "reviewer".to_owned(),
+        source_sha256: None,
+    }
+}
+
+fn authored_entry(id: &str, status: &str, sha: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "author": "reviewer", "intent": "i", "file": "src/add.js",
+        "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec(id, "a - b")),
+        "source_sha256": sha, "status": status,
+        "result": {
+            "mutant_id": format!("{id}-mutant"), "line": 1, "column": 29,
+            "span": [29, 34], "covering_tests": [],
+        },
+    })
+}
+
+fn authored_report(
+    operator: &[serde_json::Value],
+    authored: &[serde_json::Value],
+) -> serde_json::Value {
+    let mut value = report_value(operator, &current_sha());
+    value["authored"] = serde_json::json!({ "mutants": authored });
+    value
+}
+
+fn document(specs: &[AuthoredMutantSpec]) -> AuthoredDocument {
+    specs
+        .iter()
+        .map(|spec| (spec.id.clone(), spec.clone()))
+        .collect()
+}
+
+#[test]
+fn a_document_adds_the_open_authored_mutants_bound_to_the_report_digest() {
+    let value = authored_report(
+        &[mutant("a", 1, "survived")],
+        &[
+            authored_entry("open", "survived", &current_sha()),
+            authored_entry("done", "killed", &current_sha()),
+        ],
+    );
+    let (dir, path) = project(&value);
+    let doc = document(&[
+        authored_spec("open", "a - b"),
+        authored_spec("done", "a - b"),
+    ]);
+
+    let selection = select(&path, dir.path(), &[], Some(&doc)).unwrap();
+
+    assert_eq!(selection.mutant_ids(), ["a", "open-mutant"]);
+    let specs = selection.authored_specs();
+    assert_eq!(specs.len(), 1);
+    assert_eq!(specs[0].id, "open");
+    assert_eq!(
+        specs[0].source_sha256.as_deref(),
+        Some(current_sha().as_str())
+    );
+
+    let named = select(&path, dir.path(), &["done-mutant".to_owned()], Some(&doc)).unwrap();
+    assert_eq!(named.mutant_ids(), ["done-mutant"]);
+}
+
+#[test]
+fn an_authored_recheck_needs_the_document_patch_and_the_report_source() {
+    let value = authored_report(&[], &[authored_entry("open", "survived", &current_sha())]);
+    let (dir, path) = project(&value);
+
+    let error = select(&path, dir.path(), &[], None).unwrap_err();
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_NOTHING_TO_RECHECK")
+    );
+    assert!(
+        error
+            .help
+            .as_deref()
+            .unwrap_or_default()
+            .contains("--mutants"),
+        "{error:?}"
+    );
+
+    let error = select(&path, dir.path(), &["open".to_owned()], None).unwrap_err();
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_AUTHORED_INVALID")
+    );
+
+    let changed = document(&[authored_spec("open", "a * b")]);
+    let error = select(&path, dir.path(), &[], Some(&changed)).unwrap_err();
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_AUTHORED_INVALID")
+    );
+    assert!(error.message.contains("patch_sha256"), "{}", error.message);
+
+    let moved = authored_report(&[], &[authored_entry("open", "survived", "0000")]);
+    let (dir, path) = project(&moved);
+    let doc = document(&[authored_spec("open", "a - b")]);
+    let error = select(&path, dir.path(), &[], Some(&doc)).unwrap_err();
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_SOURCE_CHANGED")
+    );
 }

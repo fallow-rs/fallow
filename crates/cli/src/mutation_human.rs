@@ -1562,6 +1562,12 @@ const fn stale_text(reason: MutationStaleReason) -> &'static str {
         MutationStaleReason::NoDigest => "the report has no digest for the file",
         MutationStaleReason::SourceChanged => "the file changed after the report",
         MutationStaleReason::MutantNotReproduced => "the current file does not give this mutant",
+        MutationStaleReason::PatchMissing => {
+            "the report holds no text of an authored edit. Pass the authored mutants document of the run with --mutants <file>"
+        }
+        MutationStaleReason::PatchChanged => {
+            "the document entry is not the patch of the report. Pass the authored mutants document of the run"
+        }
     }
 }
 
@@ -1611,10 +1617,23 @@ pub fn render_inspect(packet: &MutationInspectOutput) -> String {
         let _ = write!(out, "  (report: {status})");
     }
     out.push('\n');
+    if let Some(authored) = &packet.authored {
+        let _ = writeln!(
+            out,
+            "Authored `{}` by {}: {}",
+            authored.id, authored.author, authored.intent
+        );
+    }
     match (&packet.code, packet.stale_reason) {
         (Some(code), _) => {
             write_diff_lines(&mut out, '-', location.line, &code.original_lines);
             write_diff_lines(&mut out, '+', location.line, &code.mutated_lines);
+        }
+        (
+            None,
+            Some(reason @ (MutationStaleReason::PatchMissing | MutationStaleReason::PatchChanged)),
+        ) => {
+            let _ = writeln!(out, "No code: {}.", stale_text(reason));
         }
         (None, Some(reason)) => {
             let _ = writeln!(

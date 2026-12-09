@@ -103,6 +103,11 @@ pub enum MutationSubcommand {
         /// 5s, at most 10m). A call past it is `timed_out`.
         #[arg(long = "call-timeout", value_name = "DURATION", requires = "replay")]
         call_timeout: Option<String>,
+        /// The authored mutants document of the run. The report holds no
+        /// text of an authored edit, so the code of an authored mutant needs
+        /// its entry.
+        #[arg(long = "mutants", value_name = "PATH", conflicts_with = "replay")]
+        authored_mutants: Option<PathBuf>,
     },
     /// List the open tasks of a saved report as one batch. Runs no code.
     ///
@@ -116,6 +121,11 @@ pub enum MutationSubcommand {
         /// of the last run).
         #[arg(long, value_name = "PATH")]
         report: Option<PathBuf>,
+        /// The authored mutants document of the run. The report holds no
+        /// text of an authored edit, so the code of an authored task needs
+        /// its entry.
+        #[arg(long = "mutants", value_name = "PATH")]
+        authored_mutants: Option<PathBuf>,
     },
     /// Check each defect claim of a claim document against its control.
     /// Runs project code.
@@ -320,7 +330,7 @@ pub struct MutationArgs {
     #[arg(
         long = "mutants",
         value_name = "PATH",
-        conflicts_with_all = ["plan", "recheck"],
+        conflicts_with = "plan",
         help_heading = "Detection"
     )]
     pub authored_mutants: Option<PathBuf>,
@@ -734,30 +744,10 @@ pub fn inspect_flags(input: &MutationCliInput<'_>) -> String {
 fn authored_mutants(
     input: &MutationCliInput<'_>,
 ) -> Result<Vec<fallow_api::AuthoredMutantSpec>, ProgrammaticError> {
-    input
-        .args
-        .authored_mutants
-        .as_deref()
-        .map_or_else(|| Ok(Vec::new()), read_authored_mutants)
-}
-
-/// Reads and checks the document of `--mutants`, so an invalid document
-/// stops the command before any test runs.
-fn read_authored_mutants(
-    path: &Path,
-) -> Result<Vec<fallow_api::AuthoredMutantSpec>, ProgrammaticError> {
-    let error = |message: String| {
-        ProgrammaticError::new(message, INPUT_EXIT_CODE)
-            .with_code("FALLOW_MUTATION_AUTHORED_INVALID")
-            .with_context("mutation.mutants")
-    };
-    let file = std::fs::File::open(path)
-        .map_err(|e| error(format!("failed to read {}: {e}", path.display())))?;
-    let mut bytes = Vec::new();
-    file.take(fallow_api::MAX_AUTHORED_INPUT_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| error(format!("failed to read {}: {e}", path.display())))?;
-    fallow_api::parse_authored_mutants(&bytes)
+    input.args.authored_mutants.as_deref().map_or_else(
+        || Ok(Vec::new()),
+        crate::mutation_authored_saved::read_authored_document,
+    )
 }
 
 fn read_verdicts(path: &Path) -> Result<Vec<u8>, ProgrammaticError> {
@@ -865,8 +855,12 @@ fn code_lookup(report: &MutationReport, root: &Path) -> CodeLookup {
 
 pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
     let (output, style) = (input.output, input.json_style);
-    if let Some(MutationSubcommand::Tasks { report }) = &input.subcommand {
-        return run_tasks(input, report.as_deref());
+    if let Some(MutationSubcommand::Tasks {
+        report,
+        authored_mutants,
+    }) = &input.subcommand
+    {
+        return run_tasks(input, report.as_deref(), authored_mutants.as_deref());
     }
     if let Some(MutationSubcommand::Export { report }) = &input.subcommand {
         return run_export(input, report.as_deref());
@@ -907,6 +901,7 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
         replay_args,
         replay_export,
         call_timeout,
+        authored_mutants,
     }) = &input.subcommand
     {
         let replay = replay.then(|| ReplayFlags {
@@ -914,7 +909,13 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
             export: replay_export.as_deref(),
             call_timeout: call_timeout.as_deref(),
         });
-        return run_inspect(input, mutant_id, report.as_deref(), replay);
+        return run_inspect(
+            input,
+            mutant_id,
+            report.as_deref(),
+            authored_mutants.as_deref(),
+            replay,
+        );
     }
     match run_inner(input) {
         Ok(code) => code,
@@ -1168,6 +1169,7 @@ fn apply_recheck(
     };
     options.scope = MutationRunScope::Paths(selection.files());
     options.mutant_ids = selection.mutant_ids();
+    options.authored = selection.authored_specs();
     options.test_changes_only = true;
     options.mutants_per_line = None;
     options.function_scope = false;
@@ -1189,7 +1191,13 @@ fn recheck_selection(
         ));
     }
     let (path, root) = inspect_report_path(input, input.args.report.as_deref())?;
-    recheck::select(&path, &root, &input.args.mutants).map(Some)
+    let document = input
+        .args
+        .authored_mutants
+        .as_deref()
+        .map(|path| crate::mutation_authored_saved::authored_document(Some(path)))
+        .transpose()?;
+    recheck::select(&path, &root, &input.args.mutants, document.as_ref()).map(Some)
 }
 
 /// Saves the report for `fallow mutation inspect` and gives its path. A
@@ -1611,12 +1619,14 @@ fn run_inspect(
     input: &MutationCliInput<'_>,
     mutant_id: &str,
     report: Option<&Path>,
+    authored_mutants: Option<&Path>,
     replay: Option<ReplayFlags<'_>>,
 ) -> ExitCode {
     let (output, style) = (input.output, input.json_style);
     let packet = inspect_report_path(input, report).and_then(|(path, root)| {
         let saved = crate::mutation_inspect::read_saved_report(&root, &path)?;
-        let mut packet = crate::mutation_inspect::inspect(&saved, mutant_id, &root)?;
+        let document = crate::mutation_authored_saved::authored_document(authored_mutants)?;
+        let mut packet = crate::mutation_inspect::inspect(&saved, mutant_id, &root, &document)?;
         if let Some(flags) = replay {
             add_replay(input, &mut packet, &root, flags)?;
         }
@@ -1660,7 +1670,11 @@ fn run_inspect(
 #[path = "mutation_tasks.rs"]
 mod tasks;
 
-fn run_tasks(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
+fn run_tasks(
+    input: &MutationCliInput<'_>,
+    report: Option<&Path>,
+    authored_mutants: Option<&Path>,
+) -> ExitCode {
     let (output, style) = (input.output, input.json_style);
     if !matches!(
         output,
@@ -1674,6 +1688,7 @@ fn run_tasks(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
     }
     let batch = inspect_report_path(input, report).and_then(|(path, root)| {
         let saved = crate::mutation_inspect::read_saved_report(&root, &path)?;
+        let document = crate::mutation_authored_saved::authored_document(authored_mutants)?;
         let analysis = AnalysisOptions {
             root: Some(root.clone()),
             config_path: input.config_path.map(Path::to_path_buf),
@@ -1690,7 +1705,7 @@ fn run_tasks(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
                 .as_ref()
                 .and_then(|store| store.values(mutant_id, input_id))
         };
-        tasks::tasks(&saved, &root, &values)
+        tasks::tasks(&saved, &root, &document, &values)
     });
     let batch = match batch {
         Ok(batch) => batch,

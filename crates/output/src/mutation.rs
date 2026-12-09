@@ -1418,6 +1418,9 @@ pub struct MutationRecheckMutant {
     pub status: MutantStatus,
     /// What the recheck shows.
     pub outcome: MutationRecheckOutcome,
+    /// The `id` of an authored mutant. Absent for an operator mutant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authored_id: Option<String>,
 }
 
 /// The recheck facts of a `--recheck` run.
@@ -1675,6 +1678,12 @@ pub enum MutationStaleReason {
     /// The file has the digest of the report, but the instrumentation does
     /// not give the mutant.
     MutantNotReproduced,
+    /// The report holds no text of an authored edit, and the command got no
+    /// authored mutants document (`--mutants`) with the entry.
+    PatchMissing,
+    /// The entry of the authored mutants document is not the patch of the
+    /// report: its `patch_sha256` differs.
+    PatchChanged,
 }
 
 /// The code of one mutant, from the current file.
@@ -1738,6 +1747,9 @@ pub struct MutationInspectOutput {
     /// The replay of the mutant. Present only with `--replay`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<MutationReplayOutput>,
+    /// The entry of an authored mutant. Absent for an operator mutant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authored: Option<crate::MutationAuthoredRef>,
 }
 
 /// Serialize a mutation report with its root discriminator.

@@ -6,6 +6,10 @@
 //! The source lines come from the current file, with the freshness rule of
 //! `inspect`: a file without the digest of the report gives a stale task
 //! without code.
+//!
+//! An open authored mutant (`--mutants`) is a task too. The report holds no
+//! text of its patch, so its lines need the authored mutants document of
+//! the run; without it, the task is stale with `patch-missing`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -17,6 +21,7 @@ use fallow_output::{
 };
 use fallow_types::envelope::ToolVersion;
 
+use crate::mutation_authored_saved::{AuthoredDocument, authored_code, authored_ref};
 use crate::mutation_human::{equivalence_hint_text, export_test_files_note};
 use crate::mutation_inspect::{
     SavedMutant, SavedReport, SavedWitness, mutant_code, report_input_error, report_relative_path,
@@ -28,6 +33,7 @@ use crate::mutation_inspect::{
 type CurrentFile = Option<(Vec<u8>, String)>;
 
 /// Builds the open tasks of `report` against the files below `root`.
+/// `document` holds the authored mutants document of the run, by `id`.
 ///
 /// # Errors
 ///
@@ -36,6 +42,7 @@ type CurrentFile = Option<(Vec<u8>, String)>;
 pub fn tasks(
     report: &SavedReport,
     root: &Path,
+    document: &AuthoredDocument,
     witness_values: &dyn Fn(&str, &str) -> Option<WitnessValues>,
 ) -> Result<MutationTasksOutput, fallow_api::ProgrammaticError> {
     if report.kind.as_deref() == Some("mutation-plan") {
@@ -62,6 +69,29 @@ pub fn tasks(
             })
         });
         tasks.push(task);
+    }
+    let authored = report
+        .authored
+        .as_ref()
+        .map(crate::mutation_authored_saved::SavedAuthored::entries)
+        .unwrap_or_default();
+    for entry in authored
+        .iter()
+        .filter(|entry| crate::mutation_authored_saved::is_open(entry))
+    {
+        let relative = report_relative_path(&entry.file)?;
+        let current = files.entry(entry.file.as_str()).or_insert_with(|| {
+            crate::mutation_inspect::read_report_source(root, relative).map(|bytes| {
+                let digest = sha256_hex(&bytes);
+                (bytes, digest)
+            })
+        });
+        tasks.extend(authored_task(
+            report,
+            entry,
+            document.get(&entry.id),
+            current.as_ref(),
+        ));
     }
     tasks.sort_by(|left, right| {
         (&left.file, left.line, left.column, &left.mutant_id).cmp(&(
@@ -98,11 +128,29 @@ fn run_scope(report: &SavedReport) -> Option<MutationTasksScope> {
         "paths" => MutationScopeKind::Paths,
         _ => return None,
     };
+    let authored = report
+        .authored
+        .as_ref()
+        .map(crate::mutation_authored_saved::SavedAuthored::entries)
+        .unwrap_or_default();
     let files: std::collections::BTreeSet<&str> = report
         .mutants
         .iter()
         .filter(|mutant| has_run_result(mutant))
         .map(|mutant| mutant.file.as_str())
+        .chain(
+            authored
+                .iter()
+                .filter(|entry| {
+                    entry.result.is_some()
+                        && !matches!(
+                            entry.status,
+                            fallow_output::AuthoredMutantStatus::Pruned
+                                | fallow_output::AuthoredMutantStatus::Pending
+                        )
+                })
+                .map(|entry| entry.file.as_str()),
+        )
         .collect();
     Some(MutationTasksScope {
         kind,
@@ -196,7 +244,51 @@ fn task(
         test_reach: mutant.test_reach.clone(),
         witness: None,
         cause: mutant.cause.clone(),
+        authored: None,
     }
+}
+
+/// The task of an open authored mutant. `None` for an entry without a run
+/// result or with a status that is no task.
+fn authored_task(
+    report: &SavedReport,
+    entry: &fallow_output::AuthoredMutantResult,
+    spec: Option<&fallow_api::AuthoredMutantSpec>,
+    current: Option<&(Vec<u8>, String)>,
+) -> Option<MutationTask> {
+    let result = entry.result.as_ref()?;
+    let status = crate::mutation_authored_saved::mutant_status(entry.status)?;
+    let code = authored_code(
+        current.map(|(bytes, _)| bytes.as_slice()),
+        current.map(|(_, digest)| digest.as_str()),
+        entry,
+        spec,
+    );
+    let (original_lines, mutated_lines, stale_reason) = match code {
+        Ok((_, code)) => (Some(code.original_lines), Some(code.mutated_lines), None),
+        Err(reason) => (None, None, Some(reason)),
+    };
+    let static_test_files = report
+        .saved_file(&entry.file)
+        .map_or(&[][..], |file| file.static_test_files.as_slice());
+    Some(MutationTask {
+        mutant_id: result.mutant_id.clone(),
+        file: entry.file.clone(),
+        line: result.line,
+        column: result.column,
+        operator: "authored".to_owned(),
+        function: result.function.clone(),
+        status,
+        original_lines,
+        mutated_lines,
+        equivalence_hint: None,
+        stale_reason,
+        covering_test_files: covering_test_files(&result.covering_tests, static_test_files),
+        test_reach: None,
+        witness: None,
+        cause: None,
+        authored: Some(authored_ref(entry)),
+    })
 }
 
 /// The test files of the covering test ids, sorted and unique. A test id is
@@ -388,10 +480,13 @@ fn item_body(task: &MutationTask) -> ItemBody {
             push_labeled(&mut body.code, "current: ", &original);
             push_labeled(&mut body.code, "changed: ", &mutated);
         }
-        _ => body.notes.push(format!(
-            "stale: {} changed after the run, so the code is not shown. Run `fallow mutation` again.",
-            task.file
-        )),
+        _ => body.notes.push(stale_note(task)),
+    }
+    if let Some(authored) = &task.authored {
+        body.notes.push(format!(
+            "authored `{}` by {}: {}",
+            authored.id, authored.author, authored.intent
+        ));
     }
     if task.status == MutantStatus::Survived
         && let Some(note) = task
@@ -444,6 +539,23 @@ fn witness_note(witness: &MutationTaskWitness) -> String {
         _ => format!(
             "replay: {} ({command})",
             witness.reason.as_deref().unwrap_or("no witness")
+        ),
+    }
+}
+
+/// The note of a task without code.
+fn stale_note(task: &MutationTask) -> String {
+    use fallow_output::MutationStaleReason;
+    match task.stale_reason {
+        Some(MutationStaleReason::PatchMissing) => {
+            "patch: the report holds no text of an authored edit, so the code is not shown. Pass the authored mutants document of the run with `--mutants <file>`.".to_owned()
+        }
+        Some(MutationStaleReason::PatchChanged) => {
+            "patch: the entry of the authored mutants document is not the patch of the report, so the code is not shown. Pass the document of the run, or run `fallow mutation --mutants <file>` again.".to_owned()
+        }
+        _ => format!(
+            "stale: {} changed after the run, so the code is not shown. Run `fallow mutation` again.",
+            task.file
         ),
     }
 }

@@ -50,6 +50,9 @@ pub struct SavedReport {
     /// Present when the run confirmed its survivors with the narrow retry.
     #[serde(default)]
     pub retry_scope: Option<fallow_output::MutationRetryScopeOutput>,
+    /// The authored mutants of a `--mutants` run.
+    #[serde(default)]
+    pub authored: Option<crate::mutation_authored_saved::SavedAuthored>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -439,6 +442,8 @@ fn location(mutant: &SavedMutant) -> MutantLocation {
 }
 
 /// Builds the inspect packet of `mutant_id` against the files below `root`.
+/// An authored mutant matches its entry `id` or its `mutant_id`, and its
+/// code comes from its entry in `document`.
 ///
 /// # Errors
 ///
@@ -448,12 +453,26 @@ pub fn inspect(
     report: &SavedReport,
     mutant_id: &str,
     root: &Path,
+    document: &crate::mutation_authored_saved::AuthoredDocument,
 ) -> Result<MutationInspectOutput, fallow_api::ProgrammaticError> {
-    let mutant = report
+    let operator_mutant = report
         .mutants
         .iter()
-        .find(|mutant| mutant.mutant_id == mutant_id)
-        .ok_or_else(|| {
+        .find(|mutant| mutant.mutant_id == mutant_id);
+    if operator_mutant.is_none()
+        && let Some(entry) = report.authored.as_ref().and_then(|authored| {
+            authored.entries().into_iter().find(|entry| {
+                entry.id == mutant_id
+                    || entry
+                        .result
+                        .as_ref()
+                        .is_some_and(|result| result.mutant_id == mutant_id)
+            })
+        })
+    {
+        return inspect_authored(report, &entry, root, document);
+    }
+    let mutant = operator_mutant.ok_or_else(|| {
             fallow_api::ProgrammaticError::new(format!("the report has no mutant `{mutant_id}`"), 2)
                 .with_code("FALLOW_MUTATION_UNKNOWN_MUTANT")
                 .with_context("mutation.mutantId")
@@ -501,6 +520,95 @@ pub fn inspect(
         kill_matrix_complete: mutant.kill_matrix_complete,
         test_reach: mutant.test_reach.clone(),
         replay: None,
+        authored: None,
+    })
+}
+
+/// The inspect packet of an authored mutant. The span comes from the report,
+/// or from the document entry for a report of version 3.56.
+fn inspect_authored(
+    report: &SavedReport,
+    entry: &fallow_output::AuthoredMutantResult,
+    root: &Path,
+    document: &crate::mutation_authored_saved::AuthoredDocument,
+) -> Result<MutationInspectOutput, fallow_api::ProgrammaticError> {
+    let Some(result) = entry.result.as_ref() else {
+        return Err(fallow_api::ProgrammaticError::new(
+            format!(
+                "the authored mutant `{}` did not run: its status is `does_not_apply`",
+                entry.id
+            ),
+            2,
+        )
+        .with_code("FALLOW_MUTATION_UNKNOWN_MUTANT")
+        .with_context("mutation.mutantId")
+        .with_help("the `reason` of the report entry says why the edit does not apply"));
+    };
+    let relative = report_relative_path(&entry.file)?;
+    let current = read_report_source(root, relative);
+    let current_sha256 = current.as_deref().map(sha256_hex);
+    let code = crate::mutation_authored_saved::authored_code(
+        current.as_deref(),
+        current_sha256.as_deref(),
+        entry,
+        document.get(&entry.id),
+    );
+    let (status, stale_reason, span, code) = match code {
+        Ok((span, code)) => (MutationInspectStatus::Fresh, None, Some(span), Some(code)),
+        Err(reason) => (
+            MutationInspectStatus::Stale,
+            Some(reason),
+            result.span,
+            None,
+        ),
+    };
+    let Some(span) = span else {
+        return Err(fallow_api::ProgrammaticError::new(
+            format!(
+                "the report of version 3.56 has no span for the authored mutant `{}`",
+                entry.id
+            ),
+            2,
+        )
+        .with_code("FALLOW_MUTATION_REPORT_INVALID")
+        .with_context("mutation.mutants")
+        .with_help("pass the authored mutants document of the run with --mutants <file>"));
+    };
+    let saved_file = report.saved_file(&entry.file);
+    let mut covering_tests = result.covering_tests.clone();
+    covering_tests.sort();
+    Ok(MutationInspectOutput {
+        schema_version: MutationInspectSchemaVersion::V2,
+        version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
+        status,
+        stale_reason,
+        location: MutantLocation {
+            mutant_id: result.mutant_id.clone(),
+            file: entry.file.clone(),
+            line: result.line,
+            column: result.column,
+            span,
+            operator: "authored".to_owned(),
+            function: result.function.clone(),
+            function_line: None,
+            function_span: None,
+            rank: None,
+            change: None,
+        },
+        report_status: crate::mutation_authored_saved::mutant_status(entry.status),
+        report_sha256: entry.source_sha256.clone(),
+        current_sha256,
+        code,
+        covering_tests,
+        static_test_files: saved_file
+            .map(|file| file.static_test_files.clone())
+            .unwrap_or_default(),
+        killed_by: result.killed_by.clone(),
+        killing_tests: Vec::new(),
+        kill_matrix_complete: false,
+        test_reach: None,
+        replay: None,
+        authored: Some(crate::mutation_authored_saved::authored_ref(entry)),
     })
 }
 
@@ -508,6 +616,7 @@ pub fn inspect(
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
 mod tests {
     use super::*;
+    use crate::mutation_authored_saved::AuthoredDocument;
     use fallow_mutation::{SourceKind, instrument};
 
     const SOURCE: &str = "export function add(a: number, b: number) {\n  return a + b;\n}\n";
@@ -544,7 +653,13 @@ mod tests {
         ))
         .unwrap();
 
-        let packet = inspect(&report, mutant.id.as_str(), dir.path()).unwrap();
+        let packet = inspect(
+            &report,
+            mutant.id.as_str(),
+            dir.path(),
+            &AuthoredDocument::new(),
+        )
+        .unwrap();
 
         assert_eq!(packet.current_sha256, None);
         assert_eq!(packet.status, MutationInspectStatus::Stale);
@@ -603,7 +718,13 @@ mod tests {
         ))
         .unwrap();
 
-        let packet = inspect(&report, mutant.id.as_str(), dir.path()).unwrap();
+        let packet = inspect(
+            &report,
+            mutant.id.as_str(),
+            dir.path(),
+            &AuthoredDocument::new(),
+        )
+        .unwrap();
 
         assert_eq!(packet.status, MutationInspectStatus::Fresh);
         assert_eq!(packet.stale_reason, None);
@@ -641,7 +762,13 @@ mod tests {
             &sha256_hex(SOURCE.as_bytes()),
         );
         let legacy = parse_saved_report(&bytes).unwrap();
-        let old = inspect(&legacy, mutant.id.as_str(), dir.path()).unwrap();
+        let old = inspect(
+            &legacy,
+            mutant.id.as_str(),
+            dir.path(),
+            &AuthoredDocument::new(),
+        )
+        .unwrap();
         assert_eq!(old.status, MutationInspectStatus::Fresh);
         assert_eq!(old.killing_tests, Vec::<String>::new());
         assert!(!old.kill_matrix_complete);
@@ -654,7 +781,13 @@ mod tests {
             serde_json::json!(["test/math.test.ts::b", "test/math.test.ts::a"]);
         value["mutants"][0]["kill_matrix_complete"] = serde_json::json!(true);
         let report = parse_saved_report(&serde_json::to_vec(&value).unwrap()).unwrap();
-        let mut packet = inspect(&report, mutant.id.as_str(), dir.path()).unwrap();
+        let mut packet = inspect(
+            &report,
+            mutant.id.as_str(),
+            dir.path(),
+            &AuthoredDocument::new(),
+        )
+        .unwrap();
         assert_eq!(
             packet.killing_tests,
             ["test/math.test.ts::a", "test/math.test.ts::b"]
@@ -695,7 +828,13 @@ mod tests {
         .unwrap();
 
         let changed = project("export function add(a: number, b: number) {\n  return a * b;\n}\n");
-        let packet = inspect(&report, mutant.id.as_str(), changed.path()).unwrap();
+        let packet = inspect(
+            &report,
+            mutant.id.as_str(),
+            changed.path(),
+            &AuthoredDocument::new(),
+        )
+        .unwrap();
         assert_eq!(packet.status, MutationInspectStatus::Stale);
         assert_eq!(
             packet.stale_reason,
@@ -705,7 +844,13 @@ mod tests {
         assert_ne!(packet.current_sha256, packet.report_sha256);
 
         let empty = tempfile::tempdir().unwrap();
-        let packet = inspect(&report, mutant.id.as_str(), empty.path()).unwrap();
+        let packet = inspect(
+            &report,
+            mutant.id.as_str(),
+            empty.path(),
+            &AuthoredDocument::new(),
+        )
+        .unwrap();
         assert_eq!(packet.stale_reason, Some(MutationStaleReason::FileMissing));
         assert_eq!(packet.current_sha256, None);
     }
@@ -720,7 +865,13 @@ mod tests {
             &sha256_hex(SOURCE.as_bytes()),
         ))
         .unwrap();
-        let packet = inspect(&report, "0000000000000000", dir.path()).unwrap();
+        let packet = inspect(
+            &report,
+            "0000000000000000",
+            dir.path(),
+            &AuthoredDocument::new(),
+        )
+        .unwrap();
         assert_eq!(
             packet.stale_reason,
             Some(MutationStaleReason::MutantNotReproduced)
@@ -789,7 +940,7 @@ mod tests {
         );
 
         let report = parse_saved_report(&report_json("m1", (0, 1), "ab")).unwrap();
-        let error = inspect(&report, "m2", Path::new("/")).unwrap_err();
+        let error = inspect(&report, "m2", Path::new("/"), &AuthoredDocument::new()).unwrap_err();
         assert_eq!(
             error.code.as_deref(),
             Some("FALLOW_MUTATION_UNKNOWN_MUTANT")
@@ -799,11 +950,72 @@ mod tests {
             br#"{"mutants":[{"mutant_id":"m1","file":"../etc/passwd","line":1,"column":1,"span":[0,1],"operator":"x"}]}"#,
         )
         .unwrap();
-        let error = inspect(&escaping, "m1", Path::new("/tmp")).unwrap_err();
+        let error =
+            inspect(&escaping, "m1", Path::new("/tmp"), &AuthoredDocument::new()).unwrap_err();
         assert!(
             error.message.contains("not inside the project root"),
             "{}",
             error.message
         );
+    }
+
+    #[test]
+    fn an_authored_mutant_inspects_by_entry_id_or_mutant_id() {
+        let spec = fallow_api::AuthoredMutantSpec {
+            id: "sub".to_owned(),
+            source: "src/math.ts".to_owned(),
+            find: "a + b".to_owned(),
+            replace: "a - b".to_owned(),
+            intent: "add subtracts".to_owned(),
+            author: "reviewer".to_owned(),
+            source_sha256: None,
+        };
+        let start = u32::try_from(SOURCE.find("a + b").unwrap()).unwrap();
+        let report = parse_saved_report(
+            &serde_json::to_vec(&serde_json::json!({
+                "kind": "mutation",
+                "mutants": [],
+                "authored": { "mutants": [{
+                    "id": "sub", "author": "reviewer", "intent": "add subtracts",
+                    "file": "src/math.ts",
+                    "patch_sha256": fallow_api::authored_patch_sha256(&spec),
+                    "source_sha256": sha256_hex(SOURCE.as_bytes()),
+                    "status": "survived",
+                    "result": {
+                        "mutant_id": "00000000000000ab", "line": 2, "column": 9,
+                        "span": [start, start + 5], "function": "add",
+                        "covering_tests": ["test/math.test.ts::adds"],
+                    },
+                }] },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/math.ts"), SOURCE).unwrap();
+        let document: AuthoredDocument = std::iter::once(("sub".to_owned(), spec)).collect();
+
+        let packet = inspect(&report, "sub", dir.path(), &document).unwrap();
+        assert_eq!(packet.status, MutationInspectStatus::Fresh);
+        assert_eq!(packet.location.mutant_id, "00000000000000ab");
+        assert_eq!(packet.location.operator, "authored");
+        assert_eq!(packet.report_status, Some(MutantStatus::Survived));
+        assert_eq!(
+            packet.code.as_ref().unwrap().mutated_lines,
+            "  return a - b;"
+        );
+        assert_eq!(packet.authored.as_ref().unwrap().intent, "add subtracts");
+
+        let stale = inspect(
+            &report,
+            "00000000000000ab",
+            dir.path(),
+            &AuthoredDocument::new(),
+        )
+        .unwrap();
+        assert_eq!(stale.stale_reason, Some(MutationStaleReason::PatchMissing));
+        assert_eq!(stale.location.span, (start, start + 5));
+        assert!(stale.code.is_none());
     }
 }

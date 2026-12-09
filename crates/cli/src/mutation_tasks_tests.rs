@@ -83,7 +83,7 @@ fn only_survived_and_uncovered_mutants_become_tasks_in_source_order() {
     );
     let dir = project(SOURCE);
 
-    let batch = tasks(&report, dir.path(), &|_, _| None).unwrap();
+    let batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
 
     assert_eq!(
         batch
@@ -121,7 +121,7 @@ fn a_changed_file_gives_stale_tasks_without_code() {
     let report = report(&[entry(&plus, "add", "survived", &[])], "complete");
     let dir = project(&SOURCE.replace("a + b", "b + a"));
 
-    let batch = tasks(&report, dir.path(), &|_, _| None).unwrap();
+    let batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
 
     let task = &batch.tasks[0];
     assert_eq!(task.stale_reason, Some(MutationStaleReason::SourceChanged));
@@ -143,7 +143,10 @@ fn a_plan_document_and_an_escaping_path_are_refused() {
     let plan: SavedReport =
         serde_json::from_value(serde_json::json!({"kind": "mutation-plan", "mutants": []}))
             .unwrap();
-    let error = tasks(&plan, Path::new("/"), &|_, _| None).unwrap_err();
+    let error = tasks(&plan, Path::new("/"), &AuthoredDocument::new(), &|_, _| {
+        None
+    })
+    .unwrap_err();
     assert!(error.message.contains("mutation plan"), "{}", error.message);
 
     let escaping: SavedReport = serde_json::from_value(serde_json::json!({
@@ -152,7 +155,13 @@ fn a_plan_document_and_an_escaping_path_are_refused() {
                      "span": [0, 1], "operator": "x", "status": "survived"}],
     }))
     .unwrap();
-    let error = tasks(&escaping, Path::new("/tmp"), &|_, _| None).unwrap_err();
+    let error = tasks(
+        &escaping,
+        Path::new("/tmp"),
+        &AuthoredDocument::new(),
+        &|_, _| None,
+    )
+    .unwrap_err();
     assert!(
         error.message.contains("not inside the project root"),
         "{}",
@@ -193,7 +202,7 @@ fn the_text_batch_has_a_header_and_one_dedented_item_per_task() {
         "partial",
     );
     let dir = project(SOURCE);
-    let batch = tasks(&report, dir.path(), &|_, _| None).unwrap();
+    let batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
 
     let text = render_text(&batch);
 
@@ -233,7 +242,7 @@ fn the_markdown_batch_fences_the_code_longer_than_its_backticks() {
     });
     let report: SavedReport = serde_json::from_value(value).unwrap();
     let dir = project(source);
-    let batch = tasks(&report, dir.path(), &|_, _| None).unwrap();
+    let batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
 
     let markdown = render_markdown(&batch);
 
@@ -254,7 +263,13 @@ fn the_markdown_batch_fences_the_code_longer_than_its_backticks() {
 
 #[test]
 fn an_empty_batch_says_so() {
-    let batch = tasks(&report(&[], "complete"), Path::new("/"), &|_, _| None).unwrap();
+    let batch = tasks(
+        &report(&[], "complete"),
+        Path::new("/"),
+        &AuthoredDocument::new(),
+        &|_, _| None,
+    )
+    .unwrap();
     assert_eq!(batch.summary.tasks, 0);
     assert_eq!(
         render_text(&batch),
@@ -273,6 +288,7 @@ fn a_task_carries_the_equivalence_hint_of_its_survivor() {
     let output = tasks(
         &report(&[hinted, plain], "complete"),
         dir.path(),
+        &AuthoredDocument::new(),
         &|_, _| None,
     )
     .unwrap();
@@ -335,7 +351,7 @@ fn scoped_report(scope: Option<serde_json::Value>) -> SavedReport {
 
 fn tasks_json(report: &SavedReport) -> serde_json::Value {
     let dir = project(SOURCE);
-    let output = tasks(report, dir.path(), &|_, _| None).unwrap();
+    let output = tasks(report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
     fallow_output::serialize_mutation_tasks_json_output(output).unwrap()
 }
 
@@ -412,13 +428,13 @@ fn tasks_of_a_narrow_report_say_that_a_test_can_already_detect_a_survivor() {
     let survivor = entry(&plus, "add", "survived", &["test/math.test.ts::adds"]);
     let dir = project(SOURCE);
     let wide = report(std::slice::from_ref(&survivor), "complete");
-    let wide = tasks(&wide, dir.path(), &|_, _| None).unwrap();
+    let wide = tasks(&wide, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
     assert_eq!(wide.retry_scope, None);
     assert!(!render_text(&wide).contains("--retry-scope"));
 
     let mut narrow = report(&[survivor], "complete");
     narrow.retry_scope = Some(fallow_output::MutationRetryScopeOutput::Covering);
-    let narrow = tasks(&narrow, dir.path(), &|_, _| None).unwrap();
+    let narrow = tasks(&narrow, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
     assert_eq!(
         narrow.retry_scope,
         Some(fallow_output::MutationRetryScopeOutput::Covering)
@@ -451,7 +467,7 @@ fn a_static_survivor_task_names_the_test_files_of_its_export() {
     let report = report(&[survivor, unknown], "complete");
     let dir = project(SOURCE);
 
-    let batch = tasks(&report, dir.path(), &|_, _| None).unwrap();
+    let batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
 
     let reach = batch.tasks[0].test_reach.as_ref().unwrap();
     assert_eq!(reach.tests, ["test/math.test.ts"]);
@@ -498,7 +514,116 @@ fn a_surviving_reverted_change_mutant_is_no_task() {
     revert["operator"] = serde_json::json!("reverted-change");
     let report = report(&[revert], "complete");
     let dir = project(SOURCE);
-    let batch = tasks(&report, dir.path(), &|_, _| None).unwrap();
+    let batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
     assert!(batch.tasks.is_empty(), "{:?}", batch.tasks);
     assert_eq!(batch.summary.survived, 0);
+}
+
+fn authored_spec(replace: &str) -> fallow_api::AuthoredMutantSpec {
+    fallow_api::AuthoredMutantSpec {
+        id: "positive-zero".to_owned(),
+        source: "src/math.ts".to_owned(),
+        find: "n > 0".to_owned(),
+        replace: replace.to_owned(),
+        intent: "zero counts as positive".to_owned(),
+        author: "reviewer".to_owned(),
+        source_sha256: None,
+    }
+}
+
+fn authored_report(status: &str) -> SavedReport {
+    let start = u32::try_from(SOURCE.find("n > 0").unwrap()).unwrap();
+    let value = serde_json::json!({
+        "kind": "mutation",
+        "mutants": [],
+        "files": [],
+        "authored": {
+            "counts": { "total": 1, "detected": 0, "survived": 1, "does_not_apply": 0, "other": 0 },
+            "mutants": [{
+                "id": "positive-zero",
+                "author": "reviewer",
+                "intent": "zero counts as positive",
+                "file": "src/math.ts",
+                "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec("n >= 0")),
+                "source_sha256": sha256_hex(SOURCE.as_bytes()),
+                "status": status,
+                "result": {
+                    "mutant_id": "00000000000000aa",
+                    "line": 6,
+                    "column": 9,
+                    "span": [start, start + 5],
+                    "function": "isPositive",
+                    "covering_tests": ["test/math.test.ts::positive"],
+                },
+            }],
+        },
+    });
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn an_authored_survivor_is_a_task_with_the_document_patch() {
+    let dir = project(SOURCE);
+    let document: AuthoredDocument =
+        std::iter::once(("positive-zero".to_owned(), authored_spec("n >= 0"))).collect();
+
+    let batch = tasks(
+        &authored_report("survived"),
+        dir.path(),
+        &document,
+        &|_, _| None,
+    )
+    .unwrap();
+
+    assert_eq!(batch.tasks.len(), 1);
+    let task = &batch.tasks[0];
+    assert_eq!(task.mutant_id, "00000000000000aa");
+    assert_eq!(task.operator, "authored");
+    assert_eq!(task.status, MutantStatus::Survived);
+    assert_eq!(task.original_lines.as_deref(), Some("  return n > 0;"));
+    assert_eq!(task.mutated_lines.as_deref(), Some("  return n >= 0;"));
+    assert_eq!(task.covering_test_files, ["test/math.test.ts"]);
+    assert_eq!(task.authored.as_ref().unwrap().id, "positive-zero");
+    assert_eq!(batch.summary.survived, 1);
+    assert_eq!(batch.scope, None);
+    let text = render_text(&batch);
+    assert!(
+        text.contains("authored `positive-zero` by reviewer: zero counts as positive"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_authored_task_without_its_patch_has_no_code() {
+    let dir = project(SOURCE);
+    let report = authored_report("survived");
+
+    let missing = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
+    assert_eq!(
+        missing.tasks[0].stale_reason,
+        Some(MutationStaleReason::PatchMissing)
+    );
+    assert!(render_text(&missing).contains("--mutants <file>"));
+
+    let changed: AuthoredDocument =
+        std::iter::once(("positive-zero".to_owned(), authored_spec("n >= 1"))).collect();
+    let changed = tasks(&report, dir.path(), &changed, &|_, _| None).unwrap();
+    assert_eq!(
+        changed.tasks[0].stale_reason,
+        Some(MutationStaleReason::PatchChanged)
+    );
+    assert_eq!(changed.tasks[0].mutated_lines, None);
+}
+
+#[test]
+fn a_detected_authored_mutant_is_no_task() {
+    let dir = project(SOURCE);
+    let batch = tasks(
+        &authored_report("killed"),
+        dir.path(),
+        &AuthoredDocument::new(),
+        &|_, _| None,
+    )
+    .unwrap();
+    assert!(batch.tasks.is_empty());
 }

@@ -5,6 +5,10 @@
 //! reviewable judgment. The join key is the `review_key` of the verdict, which
 //! is the `mutant_id` of the report. The id hashes the enclosing function
 //! text, so a verdict stays valid until that function changes.
+//!
+//! An authored mutant (`--mutants`) matches its entry `id` or the
+//! `mutant_id` of its result. Its status changes in the `authored` section,
+//! which does not count in the score.
 
 use std::collections::BTreeSet;
 
@@ -126,6 +130,50 @@ const fn count_of(counts: &MutationStatusCounts, status: MutantStatus) -> usize 
     }
 }
 
+/// The verdict lists of a join.
+struct Lists<'l> {
+    applied: &'l mut BTreeSet<String>,
+    contradicted: &'l mut BTreeSet<String>,
+    deferred: &'l mut BTreeSet<String>,
+    matched: &'l mut FxHashSet<String>,
+}
+
+/// Applies the verdicts of `keys` to the authored mutants, and recounts
+/// them. A verdict for a `does_not_apply` entry is deferred: the edit has
+/// no test result.
+fn join_authored(
+    authored: &mut fallow_output::MutationAuthoredOutput,
+    keys: &FxHashSet<&str>,
+    lists: &mut Lists<'_>,
+) {
+    use fallow_output::AuthoredMutantStatus as Status;
+    for entry in &mut authored.mutants {
+        let mutant_id = entry.result.as_ref().map(|result| result.mutant_id.clone());
+        let hits: Vec<String> = std::iter::once(entry.id.clone())
+            .chain(mutant_id)
+            .filter(|key| keys.contains(key.as_str()))
+            .collect();
+        if hits.is_empty() {
+            continue;
+        }
+        let list = match entry.status {
+            Status::Survived | Status::NoCoverage | Status::Flaky | Status::Equivalent => {
+                entry.status = Status::Equivalent;
+                &mut *lists.applied
+            }
+            Status::Killed | Status::Timeout => &mut *lists.contradicted,
+            Status::DoesNotApply
+            | Status::Pending
+            | Status::RuntimeError
+            | Status::Pruned
+            | Status::NotKilledByTarget => &mut *lists.deferred,
+        };
+        list.extend(hits.iter().cloned());
+        lists.matched.extend(hits);
+    }
+    *authored = fallow_output::MutationAuthoredOutput::new(std::mem::take(&mut authored.mutants));
+}
+
 /// Parses a verdict document and checks its keys.
 fn parse_verdicts(verdict_json: &[u8]) -> Result<MutationVerdictInput, ProgrammaticError> {
     if verdict_json.len() > MAX_VERDICT_INPUT_BYTES {
@@ -172,7 +220,9 @@ pub fn validate_mutation_verdicts(verdict_json: &[u8]) -> Result<(), Programmati
 /// A verdict for a mutant with no tested result (`pending`, `runtime_error`,
 /// `pruned`) is deferred. A verdict that matches no mutant is unmatched; it
 /// is not an error, because one verdict document serves many scoped runs.
-/// The summary and the function results are recomputed.
+/// The summary and the function results are recomputed. A verdict for an
+/// authored mutant matches its entry `id` or its `mutant_id`, with the same
+/// effects, and changes only the `authored` section.
 ///
 /// # Errors
 ///
@@ -220,6 +270,18 @@ pub fn apply_mutation_verdicts(
             }
         }
     }
+    if let Some(authored) = report.authored.as_mut() {
+        join_authored(
+            authored,
+            &keys,
+            &mut Lists {
+                applied: &mut applied,
+                contradicted: &mut contradicted,
+                deferred: &mut deferred,
+                matched: &mut matched,
+            },
+        );
+    }
     let unmatched: BTreeSet<String> = input
         .verdicts
         .iter()
@@ -265,9 +327,10 @@ pub fn apply_mutation_verdicts(
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
 mod tests {
     use fallow_output::{
-        MutantEquivalenceHint, MutantLocation, MutantResult, MutationCompletion,
-        MutationFunctionResult, MutationSchemaVersion, MutationScopeKind, MutationScopeOutput,
-        MutationSummary, MutationTimings, MutationTypecheckOutput, MutationWorktreeCheck,
+        AuthoredMutantResult, MutantEquivalenceHint, MutantLocation, MutantResult,
+        MutationCompletion, MutationFunctionResult, MutationSchemaVersion, MutationScopeKind,
+        MutationScopeOutput, MutationSummary, MutationTimings, MutationTypecheckOutput,
+        MutationWorktreeCheck,
     };
     use fallow_types::envelope::{ElapsedMs, ToolVersion};
 
@@ -720,5 +783,73 @@ mod tests {
             assert!(report.verdicts.is_none());
         }
         assert!(validate_mutation_verdicts(&document(&["m1", "m2"])).is_ok());
+    }
+
+    fn authored(id: &str, status: fallow_output::AuthoredMutantStatus) -> AuthoredMutantResult {
+        AuthoredMutantResult {
+            id: id.to_owned(),
+            author: "reviewer".to_owned(),
+            intent: "i".to_owned(),
+            file: "src/a.ts".to_owned(),
+            patch_sha256: "0".repeat(64),
+            source_sha256: None,
+            status,
+            reason: None,
+            result: (status != fallow_output::AuthoredMutantStatus::DoesNotApply).then(|| {
+                fallow_output::AuthoredMutantRun {
+                    mutant_id: format!("{id}-mutant"),
+                    line: 1,
+                    column: 0,
+                    span: None,
+                    function: None,
+                    killed_by: None,
+                    covering_tests: Vec::new(),
+                }
+            }),
+        }
+    }
+
+    #[test]
+    fn a_verdict_matches_an_authored_id_or_its_mutant_id() {
+        use fallow_output::AuthoredMutantStatus as Status;
+        let mut report = report(vec![mutant("m1", MutantStatus::Survived)]);
+        report.authored = Some(fallow_output::MutationAuthoredOutput::new(vec![
+            authored("a-survived", Status::Survived),
+            authored("b-killed", Status::Killed),
+            authored("c-not-applied", Status::DoesNotApply),
+            authored("d-by-mutant-id", Status::NoCoverage),
+        ]));
+        let summary = report.summary;
+
+        apply_mutation_verdicts(
+            &mut report,
+            &document(&[
+                "a-survived",
+                "b-killed",
+                "c-not-applied",
+                "d-by-mutant-id-mutant",
+            ]),
+        )
+        .unwrap();
+
+        let authored = report.authored.as_ref().unwrap();
+        let statuses: Vec<_> = authored.mutants.iter().map(|entry| entry.status).collect();
+        assert_eq!(
+            statuses,
+            [
+                Status::Equivalent,
+                Status::Killed,
+                Status::DoesNotApply,
+                Status::Equivalent
+            ]
+        );
+        assert_eq!(authored.counts.survived, 0);
+        assert_eq!(authored.counts.other, 2);
+        assert_eq!(report.summary, summary);
+        let join = report.verdicts.as_ref().unwrap();
+        assert_eq!(join.applied, ["a-survived", "d-by-mutant-id-mutant"]);
+        assert_eq!(join.contradicted, ["b-killed"]);
+        assert_eq!(join.deferred, ["c-not-applied"]);
+        assert!(join.unmatched.is_empty());
     }
 }
