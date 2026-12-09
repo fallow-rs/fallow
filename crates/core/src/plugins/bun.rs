@@ -2,13 +2,17 @@
 //!
 //! Detects Bun runtime projects and marks config files as always used.
 //! Models Bun's default `bun test` file discovery and parses `bunfig.toml`
-//! to seed `[test] preload` and top-level `preload` entries so they are not
-//! reported unused. The preload files are also setup files: bun runs them
-//! before the tests, so the mutation result cache keys on their content.
+//! to seed `[test] preload` and top-level `preload` files as setup files, so
+//! they are not reported unused. A preload file is not a test file: `bun test`
+//! runs the `[test]` preload files before the tests, the same role as a Vitest
+//! setup file, and a `bun` child process of a test runs the top-level preload
+//! files. The mutation result cache keys on the content of both. A bare
+//! preload specifier names a package, so it credits that dependency.
 
 use std::path::{Path, PathBuf};
 
 use super::{Plugin, PluginResult, config_parser};
+use crate::discover::SOURCE_EXTENSIONS;
 
 const ENABLERS: &[&str] = &["bun-types", "@types/bun"];
 
@@ -39,9 +43,11 @@ define_plugin! {
             return result;
         };
 
-        for path in extract_preload_entries(&value, config_path, root) {
-            result.setup_files.push(root.join(&path));
-            result.push_entry_pattern(path);
+        for preload in extract_preloads(&value, config_path, root) {
+            match preload {
+                Preload::File(path) => result.setup_files.push(path),
+                Preload::Package(name) => result.referenced_dependencies.push(name),
+            }
         }
         if let Some(test_root) = extract_test_root(&value, config_path, root) {
             result.replace_entry_patterns = true;
@@ -63,40 +69,80 @@ pub(super) fn preload_files(root: &Path) -> Vec<PathBuf> {
     let Ok(value) = fallow_config::toml_input::from_str::<toml::Table>(&source) else {
         return Vec::new();
     };
-    extract_preload_entries(&value, &config_path, root)
+    extract_preloads(&value, &config_path, root)
         .into_iter()
-        .map(|path| root.join(path))
+        .filter_map(|preload| match preload {
+            Preload::File(path) => Some(path),
+            Preload::Package(_) => None,
+        })
         .collect()
 }
 
-fn extract_preload_entries(value: &toml::Table, config_path: &Path, root: &Path) -> Vec<String> {
-    let mut entries = Vec::new();
+/// One `preload` value of `bunfig.toml`.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Preload {
+    /// A project file, as an absolute path.
+    File(PathBuf),
+    /// The name of the package that a bare specifier loads.
+    Package(String),
+}
 
-    if let Some(arr) = value.get("preload").and_then(toml::Value::as_array) {
-        for item in arr {
-            if let Some(raw) = item.as_str()
-                && let Some(path) = config_parser::normalize_config_path(raw, config_path, root)
-            {
-                entries.push(path);
+fn extract_preloads(value: &toml::Table, config_path: &Path, root: &Path) -> Vec<Preload> {
+    let test_preload = value
+        .get("test")
+        .and_then(toml::Value::as_table)
+        .and_then(|test| test.get("preload"));
+    let mut preloads: Vec<Preload> = [value.get("preload"), test_preload]
+        .into_iter()
+        .flatten()
+        .flat_map(preload_values)
+        .filter_map(|raw| {
+            if let Some(request) = super::module_request(raw) {
+                return Some(Preload::Package(crate::resolve::extract_package_name(
+                    request,
+                )));
             }
-        }
-    }
+            config_parser::normalize_config_path(raw, config_path, root)
+                .map(|path| Preload::File(resolve_preload_file(root, &root.join(path))))
+        })
+        .collect();
+    preloads.sort();
+    preloads.dedup();
+    preloads
+}
 
-    if let Some(test) = value.get("test").and_then(toml::Value::as_table)
-        && let Some(arr) = test.get("preload").and_then(toml::Value::as_array)
-    {
-        for item in arr {
-            if let Some(raw) = item.as_str()
-                && let Some(path) = config_parser::normalize_config_path(raw, config_path, root)
-            {
-                entries.push(path);
-            }
-        }
+/// The file that Bun loads for a preload path: the path itself, the path with
+/// a source extension, or the index file of the directory at the path. A path
+/// that names no project file stays as it is.
+fn resolve_preload_file(root: &Path, path: &Path) -> PathBuf {
+    let is_project_file = |candidate: &Path| {
+        candidate.is_file() && crate::discover::project_read::is_inside_scope(root, candidate)
+    };
+    let with_extension = |base: &Path| {
+        SOURCE_EXTENSIONS.iter().find_map(|extension| {
+            let mut name = base.as_os_str().to_owned();
+            name.push(".");
+            name.push(extension);
+            let candidate = PathBuf::from(name);
+            is_project_file(&candidate).then_some(candidate)
+        })
+    };
+    if is_project_file(path) {
+        return path.to_path_buf();
     }
+    with_extension(path)
+        .or_else(|| with_extension(&path.join("index")))
+        .unwrap_or_else(|| path.to_path_buf())
+}
 
-    entries.sort();
-    entries.dedup();
-    entries
+/// The paths of one `preload` value. Bun accepts one string or a list of
+/// strings.
+fn preload_values(value: &toml::Value) -> Vec<&str> {
+    match value {
+        toml::Value::String(path) => vec![path.as_str()],
+        toml::Value::Array(items) => items.iter().filter_map(toml::Value::as_str).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn extract_test_root(value: &toml::Table, config_path: &Path, root: &Path) -> Option<String> {
@@ -169,6 +215,68 @@ preload = ["./src/test-preload.ts"]
         );
     }
 
+    /// Bun accepts `preload` as one string or as a list of strings.
+    #[test]
+    fn a_preload_string_is_a_setup_file() {
+        let result = BunPlugin.resolve_config(
+            Path::new("/repo/bunfig.toml"),
+            r#"
+preload = "./src/global-preload.ts"
+
+[test]
+preload = "./test/setup.ts"
+"#,
+            Path::new("/repo"),
+        );
+
+        assert_eq!(
+            result.setup_files,
+            vec![
+                Path::new("/repo").join("src/global-preload.ts"),
+                Path::new("/repo").join("test/setup.ts"),
+            ]
+        );
+    }
+
+    /// Bun loads a bare preload specifier as a package, also when a project
+    /// file has the same name.
+    #[test]
+    fn a_bare_preload_specifier_is_a_package() {
+        let result = BunPlugin.resolve_config(
+            Path::new("/repo/bunfig.toml"),
+            "[test]\npreload = [\"hook\", \"@scope/register/auto\"]\n",
+            Path::new("/repo"),
+        );
+
+        assert!(
+            result.setup_files.is_empty(),
+            "got: {:?}",
+            result.setup_files
+        );
+        assert_eq!(
+            result.referenced_dependencies,
+            vec!["@scope/register", "hook"]
+        );
+    }
+
+    /// Bun loads the index file of a preload path that names a directory.
+    #[test]
+    fn a_preload_directory_resolves_to_its_index_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("setup")).expect("create setup");
+        std::fs::write(root.join("setup/index.ts"), "").expect("write index");
+        std::fs::write(root.join("env.ts"), "").expect("write env");
+        let source = "preload = \"./env\"\n[test]\npreload = \"./setup\"\n";
+        std::fs::write(root.join("bunfig.toml"), source).expect("write bunfig");
+
+        let result = BunPlugin.resolve_config(&root.join("bunfig.toml"), source, root);
+
+        let expected = vec![root.join("env.ts"), root.join("setup/index.ts")];
+        assert_eq!(result.setup_files, expected);
+        assert_eq!(preload_files(root), expected);
+    }
+
     #[test]
     fn test_root_replaces_unscoped_default_test_patterns() {
         let plugin = BunPlugin;
@@ -202,7 +310,7 @@ root = "./test/unit"
     }
 
     #[test]
-    fn test_root_preserves_preload_entries() {
+    fn test_root_preserves_preload_setup_files() {
         let plugin = BunPlugin;
         let result = plugin.resolve_config(
             Path::new("/repo/bunfig.toml"),
@@ -216,19 +324,40 @@ preload = ["./test/setup.ts"]
             Path::new("/repo"),
         );
 
+        assert_eq!(
+            result.setup_files,
+            vec![
+                Path::new("/repo").join("src/global-setup.ts"),
+                Path::new("/repo").join("test/setup.ts"),
+            ],
+            "test.root must keep both preload sections"
+        );
+    }
+
+    /// A preload file is a setup file, not a test file. `bun test` does not
+    /// list it, so a test entry pattern for it made `fallow mutation` report
+    /// it as an undiscovered static test file (#6036).
+    #[test]
+    fn preload_files_are_not_test_entry_patterns() {
+        let result = BunPlugin.resolve_config(
+            Path::new("/repo/bunfig.toml"),
+            r#"
+preload = ["./src/global-setup.ts"]
+
+[test]
+preload = ["./test/setup.ts"]
+"#,
+            Path::new("/repo"),
+        );
+
         let entries: Vec<&str> = result
             .entry_patterns
             .iter()
             .map(|e| e.pattern.as_str())
             .collect();
-
         assert!(
-            entries.contains(&"src/global-setup.ts"),
-            "top-level preload must be preserved with test.root, got: {entries:?}"
-        );
-        assert!(
-            entries.contains(&"test/setup.ts"),
-            "test preload must be preserved with test.root, got: {entries:?}"
+            !entries.contains(&"src/global-setup.ts") && !entries.contains(&"test/setup.ts"),
+            "preload files must not be test entry patterns, got: {entries:?}"
         );
     }
 
@@ -248,36 +377,6 @@ exact = true
             result.entry_patterns.is_empty(),
             "no preload sections must yield no entry patterns, got: {:?}",
             result.entry_patterns
-        );
-    }
-
-    #[test]
-    fn both_preload_sections_are_combined() {
-        let plugin = BunPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/repo/bunfig.toml"),
-            r#"
-preload = ["./src/global-setup.ts"]
-
-[test]
-preload = ["./src/test-setup.ts"]
-"#,
-            Path::new("/repo"),
-        );
-
-        let entries: Vec<&str> = result
-            .entry_patterns
-            .iter()
-            .map(|e| e.pattern.as_str())
-            .collect();
-
-        assert!(
-            entries.contains(&"src/global-setup.ts"),
-            "top-level preload must be present, got: {entries:?}"
-        );
-        assert!(
-            entries.contains(&"src/test-setup.ts"),
-            "test preload must be present, got: {entries:?}"
         );
     }
 
