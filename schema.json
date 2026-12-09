@@ -1535,6 +1535,11 @@
           "description": "Opt-in. Replaces `a ?? b` with `a`.",
           "type": "string",
           "const": "nullish-fallback"
+        },
+        {
+          "description": "Opt-in, changed scope only. Replaces the body of a changed function\nwith its body at the base ref. Outside the mutation score.",
+          "type": "string",
+          "const": "reverted-change"
         }
       ]
     },

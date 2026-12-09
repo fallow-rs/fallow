@@ -500,6 +500,7 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
         compare: None,
         gate_outcomes: None,
         recording: None,
+        reverted_changes: None,
         journal_run_id: None,
     }
 }

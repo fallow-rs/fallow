@@ -136,6 +136,7 @@ struct FileOutcome {
     probe: Option<ProbeInput>,
     mutants: Vec<RankEntry>,
     skipped: Option<SkippedFile>,
+    reverts_skipped: Vec<super::RevertSkip>,
 }
 
 /// The static test files of `files`, sorted and without duplicates.
@@ -260,7 +261,9 @@ pub(super) fn build_staged(
         .map(|candidate| plan_file(&context, candidate))
         .collect();
 
-    let (mut files, mutants, skipped_files, mut probe_inputs) = join_outcomes(outcomes);
+    let (mut files, mutants, skipped_files, mut probe_inputs, mut reverts_skipped) =
+        join_outcomes(outcomes);
+    reverts_skipped.sort_by(|left, right| (&left.file, left.line).cmp(&(&right.file, right.line)));
     let mutants = select_mutants(request, mutants);
 
     let runnable: FxHashSet<&str> = mutants
@@ -293,6 +296,7 @@ pub(super) fn build_staged(
         skipped_files,
         unmatched_paths,
         skipped_tests: skipped_tests(&context),
+        reverts_skipped,
     };
     StagedPlan {
         plan,
@@ -344,6 +348,7 @@ type JoinedOutcomes = (
     Vec<RankEntry>,
     Vec<SkippedFile>,
     std::collections::BTreeMap<String, ProbeInput>,
+    Vec<super::RevertSkip>,
 );
 
 /// Joins the outcomes of the files: the planned files, the mutants, the
@@ -357,6 +362,7 @@ fn join_outcomes(outcomes: Vec<FileOutcome>) -> JoinedOutcomes {
         joined.0.extend(outcome.file);
         joined.1.extend(outcome.mutants);
         joined.2.extend(outcome.skipped);
+        joined.4.extend(outcome.reverts_skipped);
     }
     joined
 }
@@ -484,7 +490,14 @@ fn select_files<'a>(context: &Context<'a>) -> (Vec<Candidate<'a>>, Vec<Unmatched
             let added_lines = match &context.request.scope {
                 MutationScope::ChangedSinceBase(diff) => {
                     let key = diff.key_for(&node.path, root)?;
-                    let mut lines: Vec<u64> = diff.added_lines_in(&key)?.iter().copied().collect();
+                    // A file with only removed lines has no added line, and
+                    // only its `reverted-change` mutants can select it.
+                    let added = match diff.added_lines_in(&key) {
+                        Some(added) => added.iter().copied().collect(),
+                        None if context.request.base_sources.contains_key(&rel) => Vec::new(),
+                        None => return None,
+                    };
+                    let mut lines: Vec<u64> = added;
                     lines.sort_unstable();
                     Some(lines)
                 }
@@ -554,6 +567,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
             path: candidate.rel.clone(),
             reason,
         }),
+        reverts_skipped: Vec::new(),
     };
     if context.request.skip_component_files && matches!(candidate.layout, Layout::Component(_)) {
         return skipped(SkipReason::RunnerCannotLoad);
@@ -579,6 +593,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
     if context.request.function_scope {
         widen_to_functions(candidate, source, &mut options);
     }
+    options.base_source = context.request.base_sources.get(&candidate.rel).cloned();
     let instrumented = match candidate
         .layout
         .instrument(source, &candidate.rel, &options)
@@ -586,6 +601,16 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         Ok(instrumented) => instrumented,
         Err(error) => return skipped(skip_reason(&error)),
     };
+    let reverts_skipped = instrumented
+        .reverts_skipped
+        .iter()
+        .map(|skip| super::RevertSkip {
+            file: candidate.rel.clone(),
+            function: skip.function.name.clone(),
+            line: skip.line,
+            reason: skip.reason,
+        })
+        .collect();
     let covered = context.graph.is_test_reachable(candidate.file_id)
         && !context.runner_unreached.contains(&candidate.file_id);
     let facts = FileFacts::new(context, candidate, module, source, covered);
@@ -620,6 +645,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         )),
         mutants,
         skipped: None,
+        reverts_skipped,
     }
 }
 

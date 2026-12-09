@@ -82,6 +82,7 @@ mod mutation_cache;
 mod mutation_ci;
 mod mutation_plan_runner;
 mod mutation_replay;
+mod mutation_revert;
 mod mutation_tasks;
 mod mutation_test_run;
 pub use mutation_test_run::{TEST_RUN_REASONS, TestRunReason, test_run_reason};
@@ -418,6 +419,10 @@ pub use mutation_replay::{
     MutationRecordingOutput, MutationReplayCall, MutationReplayInput, MutationReplayInputSource,
     MutationReplayOutcome, MutationReplayOutput, MutationReplaySide, MutationReplayVerdict,
     MutationTaskWitness, MutationWitnessSide,
+};
+pub use mutation_revert::{
+    MutationRevertCounts, MutationRevertOutcome, MutationRevertSkipOutput, MutationRevertedChange,
+    MutationRevertedChanges, REVERTED_CHANGE_OPERATOR, is_reverted_change,
 };
 pub use next_steps::{
     AuditNextStepsInput, BaselineRecheckInput, CombinedNextStepsInput, DeadCodeNextStepsInput,

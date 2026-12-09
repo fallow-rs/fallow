@@ -31,6 +31,7 @@ mod mutation_reach;
 mod mutation_record;
 mod mutation_replay;
 mod mutation_runner_options;
+mod mutation_scope;
 mod mutation_test_run;
 mod mutation_test_run_facts;
 mod mutation_test_run_read;

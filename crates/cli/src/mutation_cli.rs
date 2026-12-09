@@ -239,8 +239,9 @@ pub struct MutationArgs {
     /// The operators to use, comma-separated. Default: the default set. The
     /// opt-in operators (block-statement, array-literal, object-literal,
     /// method-expression, switch-case, call-expression, throw-statement,
-    /// regex-constructor, regex-assertion, nullish-fallback) run only when
-    /// named here.
+    /// regex-constructor, regex-assertion, nullish-fallback, reverted-change)
+    /// run only when named here. reverted-change needs a changed scope with a
+    /// git base and stays outside the score.
     #[arg(
         long,
         value_name = "NAMES",

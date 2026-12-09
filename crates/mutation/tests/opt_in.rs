@@ -62,6 +62,11 @@ fn the_default_set_leaves_out_each_opt_in_operator() {
         },
     );
     for operator in Operator::OPT_IN {
+        // `reverted-change` needs the base text of the file; its own tests
+        // cover it.
+        if operator == Operator::RevertedChange {
+            continue;
+        }
         assert!(
             all.mutants.iter().any(|mutant| mutant.operator == operator),
             "{operator} gave no mutant"

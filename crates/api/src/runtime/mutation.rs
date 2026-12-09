@@ -4,12 +4,13 @@
 //! [`run_mutation`] plans through the engine, then runs the tests of the
 //! project against each planned mutant through the embedded companion.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fallow_engine::mutation::{
-    DiffIndex, MutantDisposition, MutationPlan, MutationPlanRequest, MutationScope, PlanChoice,
+    MutantDisposition, MutationPlan, MutationPlanRequest, PlanChoice,
     plan_mutations_for_session_with,
 };
 use fallow_engine::session::AnalysisSession;
@@ -39,8 +40,8 @@ use crate::mutation::protocol::{InitOptions, InitRequest};
 use crate::mutation::recorded_args::RecordPass;
 use crate::mutation::report::{
     CompletionFacts, baseline_failures, completion, function_results, issues, kebab,
-    mutant_results, plan_counts, plan_files, plan_mutants, skipped_files, skipped_tests_issue,
-    tool_version, unmatched_paths,
+    mutant_results, plan_counts, plan_files, plan_mutants, reverted_changes, skipped_files,
+    skipped_tests_issue, tool_version, unmatched_paths,
 };
 use crate::mutation::result_cache::ResultCache;
 use crate::mutation::run_dir::{RunDir, RunFile, write_run_dir};
@@ -274,78 +275,6 @@ fn scope_output(options: &MutationRunOptions, base_ref: Option<String>) -> Mutat
     }
 }
 
-/// The engine scope, and the base ref of a changed scope.
-fn engine_scope(
-    options: &MutationRunOptions,
-    resolved: &ProgrammaticAnalysisContext,
-) -> ProgrammaticResult<(MutationScope, Option<String>)> {
-    let root = resolved.root();
-    match &options.scope {
-        MutationRunScope::All => Ok((MutationScope::All, None)),
-        MutationRunScope::Paths(paths) => Ok((MutationScope::Paths(paths.clone()), None)),
-        MutationRunScope::Changed { base } => {
-            if options.analysis.diff_file.is_some()
-                && let Some(request) = &resolved.diff_request
-                && request.status == fallow_output::RequestStatus::NotApplied
-            {
-                return Err(mutation_error(
-                    "FALLOW_MUTATION_DIFF_NOT_APPLIED",
-                    format!(
-                        "cannot use {} for mutation scope ({}); regenerate the patch from the project or repository root",
-                        request.requested,
-                        request.reason.as_deref().unwrap_or("not-applied"),
-                    ),
-                )
-                .with_context("analysis.diffFile"));
-            }
-            if let Some(diff) = &resolved.diff {
-                return Ok((MutationScope::ChangedSinceBase(diff.clone()), None));
-            }
-            let resolved_base = crate::audit_run::resolve_audit_base(root, base.as_deref())
-                .map_err(|error| {
-                    let message = match error {
-                        crate::audit_run::AuditBaseError::InvalidRef { value, reason, .. } => {
-                            format!("invalid base ref `{value}`: {reason}")
-                        }
-                        crate::audit_run::AuditBaseError::NotDetected => {
-                            "no base branch to compare against; pass a base ref or mutate all files"
-                                .to_owned()
-                        }
-                    };
-                    mutation_error("FALLOW_MUTATION_BASE_NOT_FOUND", message)
-                        .with_context("mutation.base")
-                })?;
-            let text =
-                fallow_engine::changed_files::try_get_mutation_diff(root, &resolved_base.git_ref)
-                    .map_err(|error| {
-                    mutation_error(
-                        "FALLOW_CHANGED_FILES_FAILED",
-                        format!(
-                            "cannot diff against `{}`: {}",
-                            resolved_base.git_ref,
-                            error.describe()
-                        ),
-                    )
-                })?;
-            let label = format!("git diff {}", resolved_base.git_ref);
-            let index = fallow_engine::diff_source::place_diff(
-                DiffIndex::from_unified_diff(&text),
-                root,
-                &fallow_engine::diff_source::diff_base_candidates(root),
-                &label,
-            )
-            .map_err(|stand_down| {
-                let (_, message) = stand_down.into_parts();
-                mutation_error("FALLOW_CHANGED_FILES_FAILED", message)
-            })?;
-            Ok((
-                MutationScope::ChangedSinceBase(index),
-                Some(resolved_base.git_ref),
-            ))
-        }
-    }
-}
-
 /// The operators of the `mutation.operators` config key. The CLI and MCP
 /// callers pass `None` when the user names no operator, so both apply this
 /// one rule.
@@ -409,7 +338,7 @@ pub(super) fn plan_with_wraps(
     let cache_dir = session.config().cache_dir.clone();
     let configured = session.config().mutation.runner;
     before_plan(resolved.root(), &cache_dir)?;
-    let (scope, base_ref) = engine_scope(options, &resolved)?;
+    let (scope, base_ref) = super::mutation_scope::engine_scope(options, &resolved)?;
     let operators = match &options.operators {
         Some(operators) => Some(operators.clone()),
         None => config_operators(&session)?,
@@ -427,7 +356,7 @@ pub(super) fn plan_with_wraps(
                 .or(mutation_config.mutants_per_line)
         })
         .flatten();
-    let request = MutationPlanRequest {
+    let mut request = MutationPlanRequest {
         scope,
         operators,
         allow_side_effects: options.allow_side_effects,
@@ -441,7 +370,13 @@ pub(super) fn plan_with_wraps(
         probes: !record_exports
             && super::mutation_reach::enabled(options, configured)
             && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root()),
+        base_sources: Arc::new(BTreeMap::new()),
     };
+    request.base_sources = Arc::new(super::mutation_scope::base_sources(
+        resolved.root(),
+        &request,
+        base_ref.as_deref(),
+    )?);
     // The runner decision reads the test files of the first plan, before its
     // probe step. A second plan without the component files keeps that
     // decision.
@@ -1533,8 +1468,15 @@ pub fn run_mutation_with_progress(
         compare: None,
         gate_outcomes: None,
         recording,
+        reverted_changes: None,
         journal_run_id: execution.journal_run_id,
     };
+    report.reverted_changes = reverted_changes(
+        plan,
+        &report.mutants,
+        planned.operators.as_deref(),
+        planned.base_ref.as_deref(),
+    );
     report.withhold_target_first_scores();
     Ok(report)
 }
@@ -1732,6 +1674,7 @@ mod tests {
             imports_root_manifest: false,
             skipped_files: Vec::new(),
             unmatched_paths: Vec::new(),
+            reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
         };
         assert!(
@@ -1772,6 +1715,7 @@ mod tests {
             imports_root_manifest: false,
             skipped_files: Vec::new(),
             unmatched_paths: Vec::new(),
+            reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
         }
     }

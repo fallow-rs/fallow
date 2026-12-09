@@ -31,6 +31,7 @@ mod reach;
 mod record;
 mod regex;
 mod replacements;
+mod revert;
 
 use serde::Serialize;
 
@@ -39,6 +40,7 @@ pub use exports::export_containing;
 pub use operator::Operator;
 pub use outline::MEMBER_CALL;
 pub use reach::{Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_key};
+pub use revert::{RevertSkip, RevertSkipReason};
 
 /// The language of a source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -96,6 +98,11 @@ pub struct MutationOptions {
     /// mutant stays as in the original, and the ids of the other mutants do
     /// not change.
     pub excluded: std::collections::BTreeSet<MutantId>,
+    /// The text of the file at the base ref. With [`Operator::RevertedChange`],
+    /// each changed function of a whole file gets a mutant that replaces its
+    /// body with the base body. `None`, a script block of a component and a
+    /// base text that does not parse give no such mutant.
+    pub base_source: Option<std::sync::Arc<str>>,
 }
 
 impl Default for MutationOptions {
@@ -105,6 +112,7 @@ impl Default for MutationOptions {
             ranges: None,
             record_exports: false,
             excluded: std::collections::BTreeSet::new(),
+            base_source: None,
         }
     }
 }
@@ -200,6 +208,10 @@ impl MutantChange {
     /// The `??` token and the fallback operand that `nullish-fallback`
     /// removes.
     const FALLBACK: &'static str = "?? <expression>";
+    /// Placeholder for the body of a changed function.
+    const FUNCTION_BODY: &'static str = "<function body>";
+    /// Placeholder for the body of the function at the base ref.
+    const BASE_BODY: &'static str = "<base body>";
 
     /// A change from `from` to `to`.
     pub const fn new(from: &'static str, to: &'static str) -> Self {
@@ -251,6 +263,10 @@ pub struct Instrumented {
     pub code: String,
     /// The map from output offsets to original offsets.
     pub map: SpliceMap,
+    /// The changed functions that have no [`Operator::RevertedChange`]
+    /// mutant, in source order. Empty unless the run selects that operator
+    /// and gives a [`MutationOptions::base_source`].
+    pub reverts_skipped: Vec<RevertSkip>,
 }
 
 /// An error from [`instrument`].
@@ -415,7 +431,9 @@ fn instrument_text(
     let source = input.source;
     let allocator = oxc_allocator::Allocator::default();
     let parsed = parse_input(&allocator, input)?;
-    let collected = collect::collect(&parsed.program, source);
+    let mut collected = collect::collect(&parsed.program, source);
+    let line_starts = line_starts(source);
+    let reverts_skipped = add_reverts(input, options, &parsed.program, &mut collected);
     let protected = input
         .role
         .map(|role| blocks::protected_spans(&parsed.program, role))
@@ -425,7 +443,6 @@ fn instrument_text(
     let probed = input
         .probe
         .map(|key| (reach::probes(&parsed.program, source, key), key));
-    let line_starts = line_starts(source);
 
     let mut mutants = Vec::new();
     let mut emit_sites = Vec::new();
@@ -505,7 +522,13 @@ fn instrument_text(
         return Err(MutationError::TooLarge);
     }
     let outline = probed.map(|((_, outline), _)| outline);
-    Ok((Instrumented { mutants, code, map }, outline))
+    let instrumented = Instrumented {
+        mutants,
+        code,
+        map,
+        reverts_skipped,
+    };
+    Ok((instrumented, outline))
 }
 
 /// The argument recording wraps of the exported functions that hold a mutant.
@@ -525,6 +548,56 @@ fn record_insertions(
             sites: &site_spans,
         },
     )
+}
+
+/// Adds the [`Operator::RevertedChange`] candidates of a whole file to
+/// `collected` and returns the changed functions that get none.
+fn add_reverts(
+    input: &TextInput<'_>,
+    options: &MutationOptions,
+    program: &oxc_ast::ast::Program<'_>,
+    collected: &mut collect::Collected,
+) -> Vec<RevertSkip> {
+    let Some(base) = options.base_source.as_deref() else {
+        return Vec::new();
+    };
+    if input.role.is_some() || !options.operators.contains(&Operator::RevertedChange) {
+        return Vec::new();
+    }
+    let allocator = oxc_allocator::Allocator::default();
+    let base_input = TextInput {
+        source: base,
+        path: input.path,
+        kind: input.kind,
+        role: None,
+        prelude: false,
+        probe: None,
+    };
+    // A base text that does not parse, or that declares a prelude name,
+    // gives no candidate: its body cannot run in the instrumented file.
+    let Ok(base_parsed) = parse_input(&allocator, &base_input) else {
+        return Vec::new();
+    };
+    let found = revert::reverts(program, input.source, &base_parsed.program, base);
+    let line_starts = line_starts(input.source);
+    for revert in found.candidates {
+        let candidate = collect::Candidate {
+            operator: Operator::RevertedChange,
+            region: revert.region,
+            replacement: revert.replacement,
+            change: MutantChange::new(MutantChange::FUNCTION_BODY, MutantChange::BASE_BODY),
+        };
+        collected.add_external(revert.region, revert.statement, revert.function, candidate);
+    }
+    found
+        .skipped
+        .into_iter()
+        .map(|(function, reason)| RevertSkip {
+            line: line_column(&line_starts, function.span.0).0,
+            function,
+            reason,
+        })
+        .collect()
 }
 
 /// Parses the text of `input`. A text that is too large or that does not
@@ -747,10 +820,14 @@ fn select_candidates(
             continue;
         }
         let (start, end) = candidate.region;
-        let in_range = options
-            .ranges
-            .as_ref()
-            .is_none_or(|ranges| ranges.iter().any(|&(from, to)| start < to && from < end));
+        // A `reverted-change` candidate exists only for a function whose text
+        // differs from the base text, which is its own scope. A change that
+        // only removes lines adds no line to the ranges.
+        let in_range = candidate.operator == Operator::RevertedChange
+            || options
+                .ranges
+                .as_ref()
+                .is_none_or(|ranges| ranges.iter().any(|&(from, to)| start < to && from < end));
         if !in_range {
             continue;
         }

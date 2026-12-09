@@ -208,7 +208,14 @@ impl MutationEvidence {
         let mut survivors = Vec::new();
         let mut no_coverage = Vec::new();
         let mut stale_hidden = 0;
-        for mutant in &report.mutants {
+        // A `reverted-change` mutant reports a change that no test detects,
+        // not a weak test. It stays out of the CI findings, as it stays out
+        // of the score.
+        for mutant in report
+            .mutants
+            .iter()
+            .filter(|mutant| mutant.operator != fallow_output::REVERTED_CHANGE_OPERATOR)
+        {
             match mutant.status {
                 Some(MutantStatus::Survived) if digests.is_fresh(&mutant.file) => {
                     survivors.push(SurvivorFinding::from_saved(mutant));

@@ -273,6 +273,9 @@ pub fn function_results(
 ) -> Vec<MutationFunctionResult> {
     let mut groups: BTreeMap<FunctionKey, MutationFunctionResult> = BTreeMap::new();
     for (mutant, result) in plan.mutants.iter().zip(results) {
+        if fallow_output::is_reverted_change(result) {
+            continue;
+        }
         let function = mutant.function.as_ref();
         let key = (
             mutant.file.clone(),
@@ -303,6 +306,41 @@ pub fn function_results(
             group
         })
         .collect()
+}
+
+/// The `reverted_changes` section, when the run selects the
+/// `reverted-change` operator. `base_ref` is the git base of a changed scope;
+/// without one the plan has no base text, and the section says why.
+pub fn reverted_changes(
+    plan: &MutationPlan,
+    results: &[MutantResult],
+    operators: Option<&[String]>,
+    base_ref: Option<&str>,
+) -> Option<fallow_output::MutationRevertedChanges> {
+    let selected = operators.is_some_and(|names| {
+        names
+            .iter()
+            .any(|name| name == fallow_output::REVERTED_CHANGE_OPERATOR)
+    });
+    if !selected {
+        return None;
+    }
+    let skipped = plan
+        .reverts_skipped
+        .iter()
+        .map(|skip| fallow_output::MutationRevertSkipOutput {
+            file: skip.file.clone(),
+            function: skip.function.clone(),
+            line: skip.line,
+            reason: skip.reason.as_str().to_owned(),
+        })
+        .collect();
+    let note = base_ref.is_none().then(|| {
+        "reverted-change needs a changed scope with a git base ref; this run has none, so it has no reverted-change mutant".to_owned()
+    });
+    Some(fallow_output::MutationRevertedChanges::from_results(
+        results, skipped, note,
+    ))
 }
 
 /// The facts that decide the completion of a run.
@@ -646,6 +684,7 @@ mod tests {
             imports_root_manifest: false,
             skipped_files: Vec::new(),
             unmatched_paths: Vec::new(),
+            reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
         }
     }

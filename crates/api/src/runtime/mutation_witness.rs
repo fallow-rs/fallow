@@ -170,7 +170,14 @@ pub(super) fn search_witnesses(
     let mut order: Vec<usize> = (0..results.len())
         .filter(|&index| is_open(results[index].status))
         .collect();
-    order.sort_by_key(|&index| results[index].location.rank.unwrap_or(u32::MAX));
+    // A `reverted-change` survivor goes first: its witness tells an
+    // unprotected behavior change from a refactor.
+    order.sort_by_key(|&index| {
+        (
+            !fallow_output::is_reverted_change(&results[index]),
+            results[index].location.rank.unwrap_or(u32::MAX),
+        )
+    });
     let mut sources = FxHashMap::default();
     let mut link = SearchLink {
         search,

@@ -205,7 +205,9 @@ pub fn apply_mutation_verdicts(
                 if status != MutantStatus::Equivalent {
                     report.mutants[index].status = MutantStatus::Equivalent;
                     report.mutants[index].equivalence_hint = None;
-                    move_in_function(report, index, status);
+                    if !fallow_output::is_reverted_change(&report.mutants[index]) {
+                        move_in_function(report, index, status);
+                    }
                 }
                 applied.insert(id);
             }
@@ -225,6 +227,13 @@ pub fn apply_mutation_verdicts(
         .collect();
 
     report.summary = MutationSummary::from_results(&report.mutants);
+    if let Some(section) = report.reverted_changes.take() {
+        report.reverted_changes = Some(fallow_output::MutationRevertedChanges::from_results(
+            &report.mutants,
+            section.skipped,
+            section.note,
+        ));
+    }
     report.withhold_target_first_scores();
     if let Some(typecheck) = report.typecheck.as_mut() {
         typecheck.hinted = report
@@ -359,6 +368,7 @@ mod tests {
             compare: None,
             gate_outcomes: None,
             recording: None,
+            reverted_changes: None,
             journal_run_id: None,
         }
     }

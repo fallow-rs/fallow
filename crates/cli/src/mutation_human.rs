@@ -362,7 +362,7 @@ fn grouped(
     let mut selected: Vec<&MutantResult> = report
         .mutants
         .iter()
-        .filter(|mutant| mutant.status == status)
+        .filter(|mutant| mutant.status == status && !fallow_output::is_reverted_change(mutant))
         .collect();
     selected.sort_by(|a, b| {
         (rank(a), &a.location.file, a.location.line).cmp(&(
@@ -500,11 +500,9 @@ fn render_survivors(out: &mut String, report: &MutationReport, code: Option<&Cod
 /// full list is in the JSON report.
 fn render_no_coverage(out: &mut String, report: &MutationReport) {
     let mut files: BTreeMap<&str, Vec<&MutantResult>> = BTreeMap::new();
-    for mutant in report
-        .mutants
-        .iter()
-        .filter(|mutant| mutant.status == MutantStatus::NoCoverage)
-    {
+    for mutant in report.mutants.iter().filter(|mutant| {
+        mutant.status == MutantStatus::NoCoverage && !fallow_output::is_reverted_change(mutant)
+    }) {
         files
             .entry(mutant.location.file.as_str())
             .or_default()
@@ -1408,6 +1406,9 @@ pub fn render_run(report: &MutationReport, options: &RunReportOptions<'_>) -> St
     let _ = writeln!(out, "{}", summary_line(report));
     render_status_lines(&mut out, report, options);
     render_survivors(&mut out, report, options.code);
+    if let Some(section) = &report.reverted_changes {
+        crate::mutation_human_revert::render_reverted_changes(&mut out, section);
+    }
     if !report.no_test_files {
         render_no_coverage(&mut out, report);
     }
@@ -1417,7 +1418,10 @@ pub fn render_run(report: &MutationReport, options: &RunReportOptions<'_>) -> St
         && let Some(first) = report
             .mutants
             .iter()
-            .filter(|mutant| mutant.status == MutantStatus::Survived)
+            .filter(|mutant| {
+                mutant.status == MutantStatus::Survived
+                    && !fallow_output::is_reverted_change(mutant)
+            })
             .min_by_key(|mutant| mutant.location.rank.unwrap_or(u32::MAX))
     {
         let _ = writeln!(

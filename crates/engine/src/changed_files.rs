@@ -728,6 +728,33 @@ pub fn try_get_mutation_diff(root: &Path, git_ref: &str) -> Result<String, Chang
     changed_diff(root, git_ref, true)
 }
 
+/// The text of each root-relative path at the merge base of `git_ref` and
+/// `HEAD`: the base of [`try_get_mutation_diff`]. A path that does not exist
+/// at the merge base, or that is not UTF-8 text, is not in the result.
+pub fn try_read_merge_base_files(
+    root: &Path,
+    git_ref: &str,
+    paths: &[String],
+) -> Result<std::collections::BTreeMap<String, String>, ChangedFilesError> {
+    validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
+    let merge_base = resolve_merge_base(root, git_ref)?;
+    let mut texts = std::collections::BTreeMap::new();
+    for path in paths {
+        // `<commit>:./<path>` resolves the path from the working directory,
+        // which is the project root, also below the repository root.
+        let object = format!("{merge_base}:./{path}");
+        let output = spawn_output(&mut git_command(root, &["cat-file", "blob", &object]))
+            .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+        if !output.status.success() {
+            continue;
+        }
+        if let Ok(text) = String::from_utf8(output.stdout) {
+            texts.insert(path.clone(), text);
+        }
+    }
+    Ok(texts)
+}
+
 /// Options of each patch diff that Fallow parses. The diff reader takes the
 /// head path after `b/` and the base path after `a/`, so the prefixes are
 /// explicit. `diff.mnemonicPrefix`, `diff.noprefix`, `diff.srcPrefix` and

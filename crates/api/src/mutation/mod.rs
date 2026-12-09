@@ -34,6 +34,8 @@ pub(crate) mod worktree;
 mod cache_model;
 #[cfg(all(test, unix))]
 mod e2e_reach_default_tests;
+#[cfg(all(test, unix))]
+mod e2e_revert_tests;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
 mod e2e_tests;

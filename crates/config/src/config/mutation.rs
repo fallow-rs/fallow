@@ -102,6 +102,9 @@ pub enum MutationOperatorName {
     RegexAssertion,
     /// Opt-in. Replaces `a ?? b` with `a`.
     NullishFallback,
+    /// Opt-in, changed scope only. Replaces the body of a changed function
+    /// with its body at the base ref. Outside the mutation score.
+    RevertedChange,
 }
 
 impl MutationOperatorName {
@@ -132,6 +135,7 @@ impl MutationOperatorName {
             Self::RegexConstructor => "regex-constructor",
             Self::RegexAssertion => "regex-assertion",
             Self::NullishFallback => "nullish-fallback",
+            Self::RevertedChange => "reverted-change",
         }
     }
 }
@@ -441,6 +445,7 @@ mod tests {
             MutationOperatorName::StringLiteral,
             MutationOperatorName::OptionalChaining,
             MutationOperatorName::NullishFallback,
+            MutationOperatorName::RevertedChange,
         ] {
             let json = serde_json::to_value(name).expect("serializes");
             assert_eq!(json, serde_json::Value::String(name.as_str().to_owned()));

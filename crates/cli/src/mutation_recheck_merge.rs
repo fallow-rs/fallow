@@ -99,7 +99,9 @@ pub fn merge(
         let Some(earlier) = inside.remove(&mutant.location.mutant_id) else {
             continue;
         };
-        move_in_function(&mut report.functions, mutant, earlier.status);
+        if !fallow_output::is_reverted_change(mutant) {
+            move_in_function(&mut report.functions, mutant, earlier.status);
+        }
         report.mutants[index] = earlier;
         carried += 1;
     }
@@ -107,6 +109,13 @@ pub fn merge(
     add_outside_files(report, previous, outside, &outside_files);
     report.retry_scope = merged_retry_scope(report.retry_scope, previous, &report.mutants);
     report.summary = MutationSummary::from_results(&report.mutants);
+    if let Some(section) = report.reverted_changes.take() {
+        report.reverted_changes = Some(fallow_output::MutationRevertedChanges::from_results(
+            &report.mutants,
+            section.skipped,
+            section.note,
+        ));
+    }
     Merged {
         carried,
         stale_files,
@@ -321,7 +330,10 @@ pub(super) fn recount_functions(
         function.counts = MutationStatusCounts::default();
         function.survived.clear();
     }
-    for mutant in mutants {
+    for mutant in mutants
+        .iter()
+        .filter(|mutant| !fallow_output::is_reverted_change(mutant))
+    {
         let location = &mutant.location;
         if let Some(group) = group_of(functions, mutant, |_| true) {
             group.counts.add(mutant.status);

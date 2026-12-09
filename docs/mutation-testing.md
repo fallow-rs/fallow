@@ -166,9 +166,10 @@ Opt-in set:
 | `regex-constructor` | the `regex-literal` and `regex-assertion` changes of a `new RegExp("...")` pattern |
 | `regex-assertion` | a lookaround is negated, or `\b` and `\B` swap |
 | `nullish-fallback` | `a ?? b` becomes `a` |
+| `reverted-change` | the body of a changed function becomes its body at the base ref; see [Reverted changes](#reverted-changes) |
 
-Most opt-in operators follow the StrykerJS mutator set. `nullish-fallback` is
-not in that set. The opt-in operators make many more
+Most opt-in operators follow the StrykerJS mutator set. `nullish-fallback` and
+`reverted-change` are not in that set. The opt-in operators make many more
 mutants, and many of them are equivalent or killed by any test that runs the
 code. The rules of each opt-in operator:
 
@@ -695,6 +696,60 @@ select nothing for it. `--function-scope` (config key
   `in_diff` fact of a mutant is not widened.
 - `--all` and positional paths do not use the option, and the flag is an
   error with them. `--recheck` does not accept the flag.
+
+## Reverted changes
+
+The opt-in operator `reverted-change` checks whether a test detects the
+behavior change of each changed function. Its mutant replaces the body of a
+changed function with the body at the base ref. A surviving mutant reports an
+unprotected change, not a defect.
+
+- The operator needs a changed scope with a git base ref
+  (`--changed-since`). The base text is the text at the merge base of the
+  base ref and `HEAD`, the same base as the diff. A scope from `--diff-file`,
+  `--all` and positional paths have no base text. The `reverted_changes`
+  section then has a `note` and no mutant.
+- The plan pairs the functions of the head text and the base text by a name
+  path, for example the class name, then the method name. A function without
+  a stable name has no pair, so a change in an anonymous callback belongs to
+  the innermost named function around it. A name path that occurs more than
+  one time in a file has no pair. A renamed file reads its old path.
+- A pair is changed when its text differs. The comparison ignores comments,
+  the amount of white space and the text of named inner functions. A change
+  in an inner function gives one mutant, for the inner function only.
+- A change that only removes lines selects the function too. The added-line
+  filter of the changed scope does not apply to this operator.
+- The mutant replaces the body only. A pair gives no mutant, and gets an
+  entry in `reverted_changes.skipped`, when the parameter list
+  (`signature-changed`), the `async` or generator flag (`kind-changed`), the
+  body form (`body-form-changed`, a concise head body with a block base
+  body) or the directive prologue (`directives-changed`) differs, or when the
+  head body is empty (`empty-body`). A block head body can take a concise
+  base body as `return (expr);`.
+- A component script block (Vue, Svelte, Astro) gives no mutant.
+- `inspect`, `replay` and the result cache key read the head text only. The
+  instrumented file of the run holds the base body, so the run and its
+  witness search use it.
+
+The mutants stay outside the score. `summary`, `functions` and the
+`mutation-min-score` gate leave them out, and the human `Survived` section
+does not list them. The mutants stay in `mutants`, and the
+`reverted_changes` section of the report gives one entry for each changed
+function with an `outcome`:
+
+| Outcome | Meaning |
+|---|---|
+| `detected` | a test failed or timed out with the base body |
+| `unprotected` | each test passed, and a recorded input gives a different result on the two bodies; `witness` of the mutant holds the input reference |
+| `no_difference_found` | each test passed, and each recorded input gave the same result on both bodies; the change can be a refactor |
+| `survived` | each test passed, and no replay decided the change; run with `--record-args values` |
+| `compile_error` | the base body does not type-check in the head file (`--typecheck`) |
+| `no_coverage` | no test file reaches the function |
+| `inconclusive` | the mutant has no final result |
+
+The witness search of `--record-args values` takes the `reverted-change`
+survivors before the other survivors. Precision on real fix commits is not
+measured yet, so the operator stays opt-in.
 
 ## Mutants per line
 
@@ -3681,7 +3736,8 @@ source text.
   `<array>` and `<object>` for a non-empty literal, and `<call>` for a
   replaced or removed call. A `method-expression` pair is the two method
   names, for example `{"from": "startsWith", "to": "endsWith"}`. A
-  `nullish-fallback` change is `{"from": "?? <expression>", "to": ""}`.
+  `nullish-fallback` change is `{"from": "?? <expression>", "to": ""}`. A
+  `reverted-change` change is `{"from": "<function body>", "to": "<base body>"}`.
 - A `regex-assertion` side is `(?=`, `(?!`, `(?<=`, `(?<!`, `\b` or `\B`.
 - A `regex-literal` quantifier side is `+`, `*` or `?`, and a shortened
   range is `{"from": "{n,m}", "to": "{n}"}`.
