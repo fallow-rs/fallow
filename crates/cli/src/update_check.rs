@@ -242,8 +242,13 @@ fn write_cache_to(path: &std::path::Path, cache: &UpdateCache) -> Result<(), Str
 /// survives the rewrite (the fetch only owns `latest_version` /
 /// `checked_at_secs`).
 fn spawn_background_refresh(path: PathBuf, prior: UpdateCache) {
+    if crate::signal::background_exiting() {
+        return;
+    }
     let (tx, rx) = std::sync::mpsc::channel();
+    let tls_guard = crate::signal::BackgroundTlsGuard::enter();
     std::thread::spawn(move || {
+        let _tls_guard = tls_guard;
         let _ = tx.send(refresh_cache(&path, &prior));
     });
     let _ = rx.recv_timeout(Duration::from_millis(FETCH_GRACE_MS));

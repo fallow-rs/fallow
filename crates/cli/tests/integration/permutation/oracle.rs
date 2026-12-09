@@ -10,7 +10,7 @@ use fallow_config::permutation::PERMUTATION_SEED_ENV;
 
 use super::project::{Rng, materialize};
 use super::templates::{TEMPLATES, Template, generate};
-use crate::common::{fallow_bin, scrub_analysis_env};
+use crate::common::{fallow_bin, output_bounded, scrub_analysis_env};
 
 /// Each value of `--format` that a report command accepts. `badge` is valid
 /// for `health` only.
@@ -57,11 +57,20 @@ fn run(root: &Path, args: &[String], format: &str, seed: Option<u64>) -> RunOutp
         .env_remove("FALLOW_AUDIT_BASE")
         .current_dir(root)
         .args(args)
-        .args(["--root", ".", "--no-cache", "--quiet", "--format", format]);
+        .args([
+            "--root",
+            ".",
+            "--no-cache",
+            "--quiet",
+            "--threads",
+            "2",
+            "--format",
+            format,
+        ]);
     if let Some(seed) = seed {
         cmd.env(PERMUTATION_SEED_ENV, seed.to_string());
     }
-    let output = cmd.output().expect("run the fallow binary");
+    let output = output_bounded(&mut cmd);
     RunOutput {
         code: output.status.code(),
         stdout: redact_volatile(&String::from_utf8_lossy(&output.stdout)),
@@ -281,12 +290,14 @@ fn check(template: Template, project_seed: u64, permutation_seeds: &[u64]) {
         .partition(|job| job.args[0] == "audit");
     let workers = std::thread::available_parallelism()
         .map_or(2, |count| (count.get() / 2).clamp(2, MAX_WORKERS));
-    // The audit runs share one git repository and its base worktree, so they
-    // run one at a time, next to the other runs.
+    // Each `--no-cache` audit creates a unique temp worktree and serializes
+    // repository worktree mutations under `lock_repo_worktree_admin`.
+    let audit_workers = workers.min(3);
+    let other_workers = workers.saturating_sub(audit_workers).max(1);
     let (mut failures, other_failures) = std::thread::scope(|scope| {
-        let serial = scope.spawn(|| run_jobs(&audit, 1, root, permutation_seeds));
-        let parallel = run_jobs(&other, workers - 1, root, permutation_seeds);
-        (serial.join().expect("audit runs"), parallel)
+        let audit_runs = scope.spawn(|| run_jobs(&audit, audit_workers, root, permutation_seeds));
+        let parallel = run_jobs(&other, other_workers, root, permutation_seeds);
+        (audit_runs.join().expect("audit runs"), parallel)
     });
     failures.extend(other_failures);
     failures.sort();

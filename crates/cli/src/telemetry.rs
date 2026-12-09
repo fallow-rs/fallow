@@ -1876,17 +1876,7 @@ pub fn flush_spool_in_background() {
     if !spool.exists() {
         return;
     }
-    std::thread::spawn(move || {
-        // Resolve the anonymous install grouping token once per drain, on the
-        // background thread so the hot path stays free of config-dir IO. This
-        // is the lazy-mint site for an env-enabled install with no
-        // `telemetry.json`; absent (unwritable/no config dir) falls back
-        // gracefully to per-run/parent-run grouping with no header. Threaded
-        // into the drain as a parameter so unit tests never read the real
-        // env/config dir (and cannot mint into a developer's telemetry.json).
-        let install_id = resolve_install_id_for_send();
-        drain_spool_file(&spool, install_id.as_deref(), post_telemetry_payload);
-    });
+    spool_drain::spawn_background_drain(spool);
 }
 
 fn parse_spool_line(line: &str) -> serde_json::Result<(serde_json::Value, Option<String>)> {

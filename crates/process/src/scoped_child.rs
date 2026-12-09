@@ -25,11 +25,12 @@
 //! SIGKILL during shutdown, and recovery requires a more invasive
 //! design (an `Arc<Mutex<Option<Child>>>` shared with the registry).
 
-use std::io;
+use std::io::{self, Read};
 use std::process::{
     Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
 };
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::registry;
 use super::spawn_retry::spawn_retrying_busy_executable;
@@ -218,6 +219,127 @@ impl ScopedChild {
         }
         result
     }
+
+    /// Wait for the child to exit within `timeout`.
+    ///
+    /// Returns `Ok(Some(status))` when the child exits before the deadline,
+    /// consuming the inner handle and deregistering the PID. Returns
+    /// `Ok(None)` when the child is still running at the deadline; the caller
+    /// keeps ownership so [`Drop`] can still terminate and reap it.
+    pub fn wait_timeout(&mut self, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+        let deadline = Instant::now() + timeout;
+        let mut sleep = Duration::from_millis(1);
+        loop {
+            let Some(child) = self.inner.as_mut() else {
+                return Ok(None);
+            };
+            if let Some(status) = child.try_wait()? {
+                self.inner.take();
+                if let Some(id) = self.id.take() {
+                    registry::deregister(id);
+                }
+                return Ok(Some(status));
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Ok(None);
+            }
+            std::thread::sleep(sleep.min(deadline - now));
+            sleep = (sleep * 2).min(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Captured bytes from a child process that hit its wait limit.
+#[derive(Debug)]
+pub struct TimedOutOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Result of [`output_with_timeout`].
+#[derive(Debug)]
+pub enum BoundedOutput {
+    /// The child exited before the timeout.
+    Exited(Output),
+    /// The child did not exit in time and its process tree was terminated.
+    TimedOut(TimedOutOutput),
+}
+
+/// Spawn `command` in a process tree and collect its output within `timeout`.
+///
+/// Sets stdin to null and pipes stdout and stderr, mirroring [`output`]. When
+/// the child does not exit within `timeout`, terminates its process tree and
+/// returns the output captured up to that point. When the child exits normally
+/// but a descendant still holds stdout or stderr open, terminates the process
+/// tree after a short drain grace so pipe readers cannot block forever.
+///
+/// Inside an already-managed outer process tree, termination applies to the
+/// direct child only; the outer tree owns descendant cleanup.
+pub fn output_with_timeout(command: &mut Command, timeout: Duration) -> io::Result<BoundedOutput> {
+    const POST_EXIT_DRAIN_GRACE: Duration = Duration::from_millis(200);
+
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut scoped = ScopedChild::spawn_process_tree(command)?;
+    let terminator = scoped.process_tree_terminator();
+    let mut stdout_pipe = scoped.take_stdout();
+    let mut stderr_pipe = scoped.take_stderr();
+
+    std::thread::scope(|scope| {
+        let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+        let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+        let stdout_reader = scope.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stdout_pipe.take() {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            let _ = stdout_tx.send(());
+            buf
+        });
+        let stderr_reader = scope.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stderr_pipe.take() {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            let _ = stderr_tx.send(());
+            buf
+        });
+
+        let status = scoped.wait_timeout(timeout)?;
+        if status.is_none() {
+            // Drop terminates the process tree and reaps the child so the
+            // reader threads observe EOF on both pipes.
+            drop(scoped);
+        } else {
+            let drain_deadline = Instant::now() + POST_EXIT_DRAIN_GRACE;
+            let stdout_done = stdout_rx
+                .recv_timeout(drain_deadline.saturating_duration_since(Instant::now()))
+                .is_ok();
+            let stderr_done = stderr_rx
+                .recv_timeout(drain_deadline.saturating_duration_since(Instant::now()))
+                .is_ok();
+            if (!stdout_done || !stderr_done)
+                && let Some(terminator) = terminator
+            {
+                let _ = terminator.terminate();
+            }
+        }
+
+        let stdout = stdout_reader.join().unwrap_or_default();
+        let stderr = stderr_reader.join().unwrap_or_default();
+
+        Ok(match status {
+            Some(status) => BoundedOutput::Exited(Output {
+                status,
+                stdout,
+                stderr,
+            }),
+            None => BoundedOutput::TimedOut(TimedOutOutput { stdout, stderr }),
+        })
+    })
 }
 
 fn terminate_failed_setup(child: &mut Child) {
@@ -543,6 +665,60 @@ mod tests {
             !terminator.is_alive(),
             "job descendants survived termination for {:?}",
             started.elapsed()
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn output_with_timeout_returns_output_for_fast_command() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf out; printf err >&2"]);
+        let result =
+            output_with_timeout(&mut command, Duration::from_secs(5)).expect("run fast command");
+        let BoundedOutput::Exited(output) = result else {
+            panic!("fast command timed out");
+        };
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"out");
+        assert_eq!(output.stderr, b"err");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn output_with_timeout_kills_process_tree_and_returns_partial_output() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf partial; sleep 30 & wait"]);
+        let started = Instant::now();
+        let result = output_with_timeout(&mut command, Duration::from_millis(200))
+            .expect("run timed-out command");
+        let elapsed = started.elapsed();
+        let BoundedOutput::TimedOut(captured) = result else {
+            panic!("hanging command did not time out");
+        };
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "timeout cleanup took {elapsed:?}"
+        );
+        assert_eq!(captured.stdout, b"partial");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn output_with_timeout_terminates_grandchild_holding_stdout_after_exit() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf hi; (sleep 30) &"]);
+        let started = Instant::now();
+        let result = output_with_timeout(&mut command, Duration::from_secs(5))
+            .expect("run command with lingering grandchild");
+        let elapsed = started.elapsed();
+        let BoundedOutput::Exited(output) = result else {
+            panic!("parent exited normally and should not time out");
+        };
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"hi");
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "grandchild held pipe open for {elapsed:?}"
         );
     }
 }
