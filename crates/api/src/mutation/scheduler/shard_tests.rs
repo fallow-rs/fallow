@@ -79,6 +79,7 @@ pub(super) fn shard_spawner(failing: Option<&'static str>) -> FakeSpawner {
 
 pub(super) fn shard_plan(ids: &[&str]) -> SchedulePlan {
     SchedulePlan {
+        limit_exempt: FxHashSet::default(),
         test_files: FILES.map(str::to_owned).to_vec(),
         file_test_files: BTreeMap::from([(
             "src/a.ts".to_owned(),
@@ -402,6 +403,7 @@ fn queue_spawner() -> (FakeSpawner, Vec<String>) {
 fn a_free_companion_takes_the_files_that_a_slow_companion_did_not_start() {
     let (spawner, files) = queue_spawner();
     let plan = SchedulePlan {
+        limit_exempt: FxHashSet::default(),
         test_files: files.clone(),
         file_test_files: BTreeMap::from([("src/a.ts".to_owned(), files.clone())]),
         ..plan(&["m1"])

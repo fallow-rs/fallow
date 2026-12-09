@@ -120,6 +120,8 @@ struct Context<'a> {
     build_tool: super::build_tool::BuildToolReach,
     /// The parameters whose calls each pass the same literal.
     constant_parameters: super::constant_condition::ConstantParameters<'a>,
+    /// The authored edits of the request, by file.
+    authored: FxHashMap<&'a str, Vec<&'a super::AuthoredRequest>>,
 }
 
 /// The input of the probe step of one planned file: the source and the
@@ -137,6 +139,7 @@ struct FileOutcome {
     mutants: Vec<RankEntry>,
     skipped: Option<SkippedFile>,
     reverts_skipped: Vec<super::RevertSkip>,
+    authored: Vec<super::AuthoredOutcome>,
 }
 
 /// The static test files of `files`, sorted and without duplicates.
@@ -242,6 +245,7 @@ pub(super) fn build_staged(
         constant_parameters: super::constant_condition::ConstantParameters::new(
             &inputs.results.constant_parameters,
         ),
+        authored: authored_by_file(&request.authored),
     };
     let (candidates, unmatched_paths) = select_files(&context);
     let reachable: Vec<FileId> = candidates
@@ -262,9 +266,9 @@ pub(super) fn build_staged(
         .map(|candidate| plan_file(&context, candidate))
         .collect();
 
-    let (mut files, mutants, skipped_files, mut probe_inputs, mut reverts_skipped) =
+    let (mut files, mutants, skipped_files, mut probe_inputs, reverts_skipped, authored) =
         join_outcomes(outcomes);
-    reverts_skipped.sort_by(|left, right| (&left.file, left.line).cmp(&(&right.file, right.line)));
+    let authored = super::authored::complete(&request.authored, authored, &skipped_files);
     let mutants = select_mutants(request, mutants);
 
     let runnable: FxHashSet<&str> = mutants
@@ -298,6 +302,7 @@ pub(super) fn build_staged(
         unmatched_paths,
         skipped_tests: skipped_tests(&context),
         reverts_skipped,
+        authored,
     };
     StagedPlan {
         plan,
@@ -305,6 +310,20 @@ pub(super) fn build_staged(
         workers,
         requested: request.probes,
     }
+}
+
+/// The authored edits of a request, by file.
+fn authored_by_file(
+    requests: &[super::AuthoredRequest],
+) -> FxHashMap<&str, Vec<&super::AuthoredRequest>> {
+    let mut by_file: FxHashMap<&str, Vec<&super::AuthoredRequest>> = FxHashMap::default();
+    for request in requests {
+        by_file
+            .entry(request.file.as_str())
+            .or_default()
+            .push(request);
+    }
+    by_file
 }
 
 /// The runner config modules with their reach, and the files that get a
@@ -350,10 +369,12 @@ type JoinedOutcomes = (
     Vec<SkippedFile>,
     std::collections::BTreeMap<String, ProbeInput>,
     Vec<super::RevertSkip>,
+    Vec<super::AuthoredOutcome>,
 );
 
 /// Joins the outcomes of the files: the planned files, the mutants, the
-/// skipped files, and the probe input of each planned file.
+/// skipped files, the probe input of each planned file, the skipped
+/// reverts sorted by file and line, and the authored outcomes.
 fn join_outcomes(outcomes: Vec<FileOutcome>) -> JoinedOutcomes {
     let mut joined: JoinedOutcomes = Default::default();
     for outcome in outcomes {
@@ -364,7 +385,11 @@ fn join_outcomes(outcomes: Vec<FileOutcome>) -> JoinedOutcomes {
         joined.1.extend(outcome.mutants);
         joined.2.extend(outcome.skipped);
         joined.4.extend(outcome.reverts_skipped);
+        joined.5.extend(outcome.authored);
     }
+    joined
+        .4
+        .sort_by(|left, right| (&left.file, left.line).cmp(&(&right.file, right.line)));
     joined
 }
 
@@ -569,6 +594,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
             reason,
         }),
         reverts_skipped: Vec::new(),
+        authored: Vec::new(),
     };
     if context.request.skip_component_files && matches!(candidate.layout, Layout::Component(_)) {
         return skipped(SkipReason::RunnerCannotLoad);
@@ -595,10 +621,15 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         widen_to_functions(candidate, source, &mut options);
     }
     options.base_source = context.request.base_sources.get(&candidate.rel).cloned();
-    let instrumented = match candidate
-        .layout
-        .instrument(source, &candidate.rel, &options)
-    {
+    let requests = context
+        .authored
+        .get(candidate.rel.as_str())
+        .map_or(&[][..], Vec::as_slice);
+    let mut authored = super::authored::FileEdits::bind(requests, candidate.layout, source, &bytes);
+    let instrumented = match authored.instrument(
+        &|options| candidate.layout.instrument(source, &candidate.rel, options),
+        &mut options,
+    ) {
         Ok(instrumented) => instrumented,
         Err(error) => return skipped(skip_reason(&error)),
     };
@@ -648,6 +679,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         mutants,
         skipped: None,
         reverts_skipped,
+        authored: authored.outcomes,
     }
 }
 
@@ -1451,8 +1483,9 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
             .then_with(|| left.mutant.id.cmp(&right.mutant.id))
     });
     let limit = max_mutants.unwrap_or(usize::MAX);
-    // A `reverted-change` mutant stays out of the score, so it does not take
-    // a place of the limit and is never pending.
+    // A `reverted-change` mutant stays out of the score, and an authored
+    // mutant is an explicit request: neither takes a place of the limit or
+    // is ever pending.
     let mut scored = 0usize;
     for (index, entry) in mutants
         .iter_mut()
@@ -1461,7 +1494,10 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
         .enumerate()
     {
         entry.rank = u32::try_from(index + 1).ok();
-        if entry.mutant.operator == Operator::RevertedChange {
+        if matches!(
+            entry.mutant.operator,
+            Operator::RevertedChange | Operator::Authored
+        ) {
             continue;
         }
         if scored >= limit {

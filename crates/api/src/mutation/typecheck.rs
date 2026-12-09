@@ -1,6 +1,9 @@
 //! The type check of survived mutants (`fallow mutation --typecheck`).
 //!
-//! The check runs after the tests and reads only the survivors. A survivor
+//! The check runs after the tests and reads the survivors and the authored
+//! mutants of `--mutants`. An authored mutant that does not type-check gets
+//! `compile_error` whatever its test status, and the report lists it as one
+//! that does not apply. A survivor
 //! whose mutated file does not type-check becomes `compile_error`, which the
 //! score does not count. A survivor that removes an optional-chaining link
 //! or a nullish fallback (`a ?? b` to `a`) from a receiver whose declared
@@ -42,6 +45,14 @@ impl SurvivorRequest {
     }
 }
 
+/// True for a mutant that the check reads: a survivor, or an authored mutant
+/// of any status. An authored edit that does not type-check does not apply,
+/// also when a test killed it, so the report of the edit does not depend on
+/// the tests.
+fn is_checked(result: &MutantResult) -> bool {
+    result.status == MutantStatus::Survived || result.location.operator == "authored"
+}
+
 /// Splits the survivors of `results` into the request files and the
 /// component survivors. `results` is in plan order.
 pub fn survivor_request(plan: &MutationPlan, results: &[MutantResult]) -> SurvivorRequest {
@@ -56,7 +67,7 @@ pub fn survivor_request(plan: &MutationPlan, results: &[MutantResult]) -> Surviv
     };
     let mut index_of: FxHashMap<&str, usize> = FxHashMap::default();
     for (planned, result) in plan.mutants.iter().zip(results) {
-        if result.status != MutantStatus::Survived {
+        if !is_checked(result) {
             continue;
         }
         let Some(digest) = digests.get(planned.file.as_str()) else {
@@ -108,7 +119,7 @@ pub fn apply_outcomes(
     };
     let mut skipped = BTreeMap::new();
     for result in results.iter_mut() {
-        if result.status != MutantStatus::Survived {
+        if !is_checked(result) {
             continue;
         }
         let Some(outcome) = by_id.remove(&result.location.mutant_id) else {
@@ -279,6 +290,7 @@ mod tests {
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
+            authored: Vec::new(),
         }
     }
 
@@ -361,6 +373,33 @@ mod tests {
 
     /// A mutant that does not type-check is not a survivor, so it loses a
     /// hint that the plan gave it.
+    #[test]
+    fn a_killed_authored_mutant_that_does_not_type_check_gets_a_compile_error() {
+        let mut killed = result("authored", MutantStatus::Killed);
+        killed.location.operator = "authored".to_owned();
+        let operator = result("operator", MutantStatus::Killed);
+        let mut results = vec![killed, operator];
+        apply_outcomes(
+            &mut results,
+            vec![
+                (
+                    "authored".to_owned(),
+                    TypecheckOutcome::CompileError(vec![2322]),
+                ),
+                (
+                    "operator".to_owned(),
+                    TypecheckOutcome::CompileError(vec![2322]),
+                ),
+            ],
+        );
+        assert_eq!(results[0].status, MutantStatus::CompileError);
+        assert_eq!(
+            results[1].status,
+            MutantStatus::Killed,
+            "a killed operator mutant stays"
+        );
+    }
+
     #[test]
     fn a_compile_error_removes_the_hint_of_the_survivor() {
         let mut broken = result("broken", MutantStatus::Survived);

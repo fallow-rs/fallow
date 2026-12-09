@@ -2161,6 +2161,14 @@ export type MutationRecordMode = ("shapes" | "values")
  */
 export type MutationRevertOutcome = ("detected" | "unprotected" | "no_difference_found" | "survived" | "compile_error" | "no_coverage" | "inconclusive")
 /**
+ * The status of one authored mutant.
+ */
+export type AuthoredMutantStatus = ("does_not_apply" | "killed" | "timeout" | "survived" | "no_coverage" | "runtime_error" | "flaky" | "pruned" | "pending" | "equivalent" | "not_killed_by_target")
+/**
+ * Why an authored edit does not apply.
+ */
+export type AuthoredNotAppliedReason = ("out-of-scope" | "file-skipped" | "unsupported-file" | "source-changed" | "no-match" | "multiple-matches" | "parse-error" | "type-error" | "not-switchable")
+/**
  * Version singleton for a mutation plan.
  */
 export type MutationPlanSchemaVersion = "1"
@@ -23115,6 +23123,11 @@ reverted_changes?: (MutationRevertedChanges | null)
  */
 survivor_causes?: (MutationSurvivorCausesOutput | null)
 /**
+ * The authored mutants of `--mutants`. They do not count in `summary`,
+ * `functions` or `mutants`. Absent without `--mutants`.
+ */
+authored?: (MutationAuthoredOutput | null)
+/**
  * Output discriminator. The root envelope always has the value `mutation`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "mutation"
@@ -24617,6 +24630,110 @@ unclassified: number
  * time budget. Absent when the pass ran.
  */
 error?: (string | null)
+}
+/**
+ * The authored mutants of a run. They do not count in `summary`.
+ */
+export interface MutationAuthoredOutput {
+counts: AuthoredMutantCounts
+/**
+ * Each entry, sorted by `id`.
+ */
+mutants: AuthoredMutantResult[]
+}
+/**
+ * The number of authored mutants for each status.
+ */
+export interface AuthoredMutantCounts {
+/**
+ * All authored entries.
+ */
+total: number
+/**
+ * Entries with `killed` or `timeout`.
+ */
+detected: number
+/**
+ * Entries with `survived`.
+ */
+survived: number
+/**
+ * Entries with `does_not_apply`.
+ */
+does_not_apply: number
+/**
+ * Entries with another status.
+ */
+other: number
+}
+/**
+ * One authored mutant.
+ */
+export interface AuthoredMutantResult {
+/**
+ * The `id` of the entry.
+ */
+id: string
+/**
+ * The `author` of the entry.
+ */
+author: string
+/**
+ * The `intent` of the entry.
+ */
+intent: string
+/**
+ * The `source` of the entry: the root-relative file path.
+ */
+file: string
+/**
+ * The SHA-256 digest of the patch, as lowercase hex. The digest covers
+ * the file path, the `find` text and the `replace` text.
+ */
+patch_sha256: string
+/**
+ * The SHA-256 digest of the file bytes that the run read, as lowercase
+ * hex. Absent when the run did not read the file.
+ */
+source_sha256?: (string | null)
+status: AuthoredMutantStatus
+/**
+ * Why the edit does not apply. Present only for `does_not_apply`.
+ */
+reason?: (AuthoredNotAppliedReason | null)
+/**
+ * The run facts of the mutant. Absent for `does_not_apply`.
+ */
+result?: (AuthoredMutantRun | null)
+}
+/**
+ * The run facts of an applied authored mutant.
+ */
+export interface AuthoredMutantRun {
+/**
+ * The mutant id of the run.
+ */
+mutant_id: string
+/**
+ * The 1-based line of the edit.
+ */
+line: number
+/**
+ * The 0-based byte column of the edit.
+ */
+column: number
+/**
+ * The name of the enclosing function, when the syntax gives one.
+ */
+function?: (string | null)
+/**
+ * The first test that failed with the edit active.
+ */
+killed_by?: (string | null)
+/**
+ * The tests that run the code of the edit, sorted.
+ */
+covering_tests: string[]
 }
 /**
  * The envelope of `fallow mutation --plan`. It runs no user code.

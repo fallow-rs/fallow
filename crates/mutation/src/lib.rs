@@ -17,6 +17,7 @@
 //!
 //! User documentation is on [`fallow mutation`](https://fallow.tools/docs/cli/mutation/).
 
+mod authored;
 mod blocks;
 mod collect;
 mod emit;
@@ -36,6 +37,7 @@ mod revert;
 
 use serde::Serialize;
 
+pub use authored::{AuthoredEdit, authored_mutant_id};
 pub use blocks::{ScriptBlock, ScriptRole, instrument_blocks};
 pub use exports::export_containing;
 pub use operator::Operator;
@@ -109,6 +111,11 @@ pub struct MutationOptions {
     /// body with the base body. `None`, a script block of a component and a
     /// base text that does not parse give no such mutant.
     pub base_source: Option<std::sync::Arc<str>>,
+    /// Authored edits of a whole-file text, with the operator
+    /// [`Operator::Authored`]. The operators and the ranges do not filter
+    /// them. An edit with no host node gives no mutant (see `authored`). A
+    /// script block ignores them.
+    pub authored: Vec<AuthoredEdit>,
 }
 
 impl Default for MutationOptions {
@@ -120,6 +127,7 @@ impl Default for MutationOptions {
             observe: false,
             excluded: std::collections::BTreeSet::new(),
             base_source: None,
+            authored: Vec::new(),
         }
     }
 }
@@ -219,6 +227,9 @@ impl MutantChange {
     const FUNCTION_BODY: &'static str = "<function body>";
     /// Placeholder for the body of the function at the base ref.
     const BASE_BODY: &'static str = "<base body>";
+    /// Placeholder for both sides of an authored edit. The report never
+    /// holds the text of an authored edit.
+    const AUTHORED: &'static str = "<authored>";
 
     /// A change from `from` to `to`.
     pub const fn new(from: &'static str, to: &'static str) -> Self {
@@ -428,6 +439,25 @@ pub fn outline(source: &str, source_type: SourceKind) -> Result<Outline, Mutatio
     Ok(reach::outline_of(&parsed.program, source))
 }
 
+/// True when `source` parses as `source_type`, with no check of reserved
+/// names. An instrumented text declares the prelude functions, so
+/// [`outline()`] refuses it.
+pub fn parses(source: &str, source_type: SourceKind) -> bool {
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = parse_text(&allocator, source, source_type);
+    !parsed.fatal_error && !parsed.diagnostics.has_errors()
+}
+
+/// Parses `source` as `kind`. Each parse of the crate goes through here, so
+/// a caller can bound the stack depth of every parse in one place.
+fn parse_text<'a>(
+    allocator: &'a oxc_allocator::Allocator,
+    source: &'a str,
+    kind: SourceKind,
+) -> oxc_parser::ParserReturn<'a> {
+    oxc_parser::Parser::new(allocator, source, kind.source_type()).parse()
+}
+
 /// One source text for [`instrument_text`]: a whole file or one script block.
 struct TextInput<'s> {
     pub(crate) source: &'s str,
@@ -499,6 +529,13 @@ fn instrument_text(
                 .copied(),
         });
     }
+    let authored = AuthoredInput {
+        program: &parsed.program,
+        text: input,
+        options,
+        line_starts: &line_starts,
+    };
+    add_authored(&authored, seen_ids, &mut mutants, &mut emit_sites);
     mutants.sort_by_key(|mutant| mutant.span);
     let insertions = text_header(
         &parsed.program,
@@ -697,6 +734,117 @@ fn fits(input: &TextInput<'_>, region: (u32, u32), replacement: &str) -> bool {
     !semantic.diagnostics.has_errors()
 }
 
+struct AuthoredInput<'a, 'p> {
+    program: &'p oxc_ast::ast::Program<'a>,
+    text: &'p TextInput<'p>,
+    options: &'p MutationOptions,
+    line_starts: &'p [u32],
+}
+
+/// The host of `edit` (see `authored::choose`), or `None` when the edit has
+/// no host or the patched source does not parse.
+fn patched_host(
+    input: &AuthoredInput<'_, '_>,
+    hosts: &[authored::Host],
+    edit: &AuthoredEdit,
+) -> Option<authored::Host> {
+    let (start, end) = (edit.region.0 as usize, edit.region.1 as usize);
+    let source = input.text.source;
+    let patched = format!(
+        "{}{}{}",
+        source.get(..start)?,
+        edit.replacement,
+        source.get(end..)?
+    );
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = parse_text(&allocator, &patched, input.text.kind);
+    if parsed.fatal_error || parsed.diagnostics.has_errors() {
+        return None;
+    }
+    let patched_hosts = authored::hosts(&parsed.program)
+        .into_iter()
+        .map(|host| (host.span, host.statement))
+        .collect();
+    let delta = i64::try_from(edit.replacement.len()).ok()? - i64::try_from(end - start).ok()?;
+    authored::choose(hosts, &patched_hosts, edit.region, delta)
+}
+
+/// Adds a mutant and a switch for each authored edit of `input` that has a
+/// host node. A host that crosses an operator site gets no switch, because
+/// the emitter needs sites that nest or are disjoint. A host with the span of
+/// an operator site joins that site.
+fn add_authored(
+    input: &AuthoredInput<'_, '_>,
+    seen_ids: &mut std::collections::BTreeSet<MutantId>,
+    mutants: &mut Vec<Mutant>,
+    emit_sites: &mut Vec<emit::EmitSite>,
+) {
+    // A script block ignores the edits: their regions are whole-file offsets.
+    if input.text.role.is_some() || input.options.authored.is_empty() {
+        return;
+    }
+    let hosts = authored::hosts(input.program);
+    for edit in &input.options.authored {
+        let Some(host) = patched_host(input, &hosts, edit) else {
+            continue;
+        };
+        let Some(original) = input
+            .text
+            .source
+            .get(edit.region.0 as usize..edit.region.1 as usize)
+        else {
+            continue;
+        };
+        let id = authored_mutant_id(input.text.path, &edit.key, original, edit);
+        if input.options.excluded.contains(&id) || seen_ids.contains(&id) {
+            continue;
+        }
+        let crosses = emit_sites.iter().any(|site| {
+            let (a, b) = (site.span, host.span);
+            let disjoint = a.1 <= b.0 || b.1 <= a.0;
+            let nested = (a.0 <= b.0 && b.1 <= a.1) || (b.0 <= a.0 && a.1 <= b.1);
+            !disjoint && !nested
+        });
+        if crosses {
+            continue;
+        }
+        seen_ids.insert(id.clone());
+        let emit_mutant = emit::EmitMutant {
+            id: id.0.clone(),
+            region: edit.region,
+            replacement: edit.replacement.clone(),
+            truthy: false,
+        };
+        match emit_sites
+            .iter_mut()
+            .find(|site| site.span == host.span && site.statement == host.statement)
+        {
+            Some(site) => site.mutants.push(emit_mutant),
+            None => emit_sites.push(emit::EmitSite {
+                span: host.span,
+                statement: host.statement,
+                mutants: vec![emit_mutant],
+                observer: None,
+            }),
+        }
+        let (line, column) = line_column(input.line_starts, edit.region.0);
+        mutants.push(Mutant {
+            id,
+            operator: Operator::Authored,
+            span: edit.region,
+            line,
+            column,
+            original: original.to_owned(),
+            replacement: edit.replacement.clone(),
+            enclosing_function: host.function,
+            change: MutantChange::new(MutantChange::AUTHORED, MutantChange::AUTHORED),
+        });
+    }
+    // The emitter needs the order of the collector: by start, then outer
+    // first, then a statement site outside an expression site.
+    emit_sites.sort_by_key(|site| (site.span.0, std::cmp::Reverse(site.span.1), !site.statement));
+}
+
 /// Parses the text of `input`. A text that is too large or that does not
 /// parse, and a text that declares a name of the prelude, give an error.
 fn parse_input<'a>(
@@ -707,7 +855,7 @@ fn parse_input<'a>(
     if u32::try_from(source.len()).is_err() {
         return Err(MutationError::TooLarge);
     }
-    let parsed = oxc_parser::Parser::new(allocator, source, input.kind.source_type()).parse();
+    let parsed = parse_text(allocator, source, input.kind);
     if parsed.fatal_error || parsed.diagnostics.has_errors() {
         let messages = parsed.diagnostics.iter().map(ToString::to_string).collect();
         return Err(MutationError::Parse { messages });

@@ -1308,6 +1308,10 @@ pub struct MutationReport {
     /// flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survivor_causes: Option<MutationSurvivorCausesOutput>,
+    /// The authored mutants of `--mutants`. They do not count in `summary`,
+    /// `functions` or `mutants`. Absent without `--mutants`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authored: Option<crate::mutation_authored::MutationAuthoredOutput>,
     /// The id of the outcome journal that this run wrote. A caller passes the
     /// report to the journal removal, which removes only this journal. It is
     /// not part of the JSON report.

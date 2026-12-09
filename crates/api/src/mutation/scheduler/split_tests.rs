@@ -92,6 +92,7 @@ fn wide_spawner(
 
 fn wide_plan() -> SchedulePlan {
     SchedulePlan {
+        limit_exempt: FxHashSet::default(),
         test_files: FILES.map(str::to_owned).to_vec(),
         file_test_files: BTreeMap::from([(
             "src/a.ts".to_owned(),

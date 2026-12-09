@@ -17,6 +17,7 @@
 //!   replaces the module with `vi.mock` does not reach it.
 //! - `pruned`: a static rule removes the mutant (see [`PruneReason`](crate::mutation::PruneReason)).
 
+mod authored;
 mod build_tool;
 mod constant_condition;
 mod database_write;
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+pub use authored::{AuthoredOutcome, AuthoredRejection, AuthoredRequest};
 pub use fallow_mutation::{
     FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutationError, MutationOptions,
     Operator, Outline, OutlineBody, RESERVED_PREFIX, RevertSkipReason, SourceKind, function_probe,
@@ -142,6 +144,11 @@ pub struct MutationPlanRequest {
     /// base body, also when the diff adds no line in the file. Empty gives no
     /// such mutant.
     pub base_sources: std::sync::Arc<BTreeMap<String, std::sync::Arc<str>>>,
+    /// Authored edits to apply as mutants with the operator
+    /// [`Operator::Authored`]. The scope, the operators, the
+    /// `mutants_per_line` limit and the `max_mutants` limit do not filter
+    /// them. [`MutationPlan::authored`] holds the outcome of each edit.
+    pub authored: Vec<AuthoredRequest>,
 }
 
 impl MutationPlanRequest {
@@ -161,6 +168,7 @@ impl MutationPlanRequest {
             observe: false,
             probes: false,
             base_sources: std::sync::Arc::new(BTreeMap::new()),
+            authored: Vec::new(),
         }
     }
 }
@@ -539,6 +547,9 @@ pub struct MutationPlan {
     /// by file and line. Empty unless the request selects that operator and
     /// gives base sources.
     pub reverts_skipped: Vec<RevertSkip>,
+    /// The outcome of each authored edit of the request, sorted by key.
+    #[serde(skip)]
+    pub authored: Vec<AuthoredOutcome>,
 }
 
 #[cfg(test)]

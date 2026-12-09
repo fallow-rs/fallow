@@ -50,6 +50,21 @@ Use this mode to check whether specific tests are redundant without a full kill 
 - A target with kills and no `unique_kills` is a candidate. With `target_only_kills`, it stays redundant only while one of the sharing targets stays. Do not remove all sharing targets together.
 - The evidence covers the planned scope only. A unique kill outside the scope is not visible.
 
+## `mutation --mutants`: Check authored mutants
+
+```bash
+fallow mutation src/retry.ts --mutants authored.json --format json --quiet
+```
+
+An authored mutant is an edit that you write, for example a retry that skips its write. The document is a JSON array of entries with `id`, `source` (a root-relative path), `find`, `replace`, `intent` and `author`, and an optional `source_sha256` of the file. Unknown fields, a repeated `id`, an empty `find` and a `source` outside the root exit `2` with `FALLOW_MUTATION_AUTHORED_INVALID` before a test runs.
+
+- Fallow applies each edit only in memory, as a mutant with the operator `authored`. It writes no patch to a file.
+- Read the `authored` section, not `mutants`. Authored mutants do not count in `summary`, `functions`, the score or the exit code.
+- `authored.mutants[].status` is a run status (`killed`, `survived`, ...) or `does_not_apply`. A `survived` entry is behavior that no test protects. Write a test that fails on that edit.
+- For `does_not_apply`, read `reason`: `no-match` and `multiple-matches` (the `find` text must occur exactly once, overlapping matches count), `source-changed`, `parse-error`, `type-error` (with `--typecheck`, also for an edit that a test killed), `not-switchable` (for example an edit of a top-level declaration), `unsupported-file`, `file-skipped`, `out-of-scope` (the scope of the run does not select the file; pass the file as a path).
+- The report holds `patch_sha256`, never the `find` or `replace` text. `result` holds `mutant_id`, `line`, `column`, `function`, `killed_by` and `covering_tests` of an applied entry. A repeat run gives the same bytes.
+- `--mutants` does not combine with `--plan` or `--recheck`. `tasks`, `inspect` and `--verdicts` do not read authored mutants.
+
 ## Static survivors: Find the test file for an assertion
 
 A mutant with `static_mutant: true` runs while a module loads, for example in `export const LABEL = "x"`. Each test that loads the module covers it, so `covering_tests` can list hundreds of tests. Do not read `covering_tests` to choose a test file for such a survivor. Read `test_reach` in the run report, in `fallow mutation tasks` or in `fallow mutation inspect`:

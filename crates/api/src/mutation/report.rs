@@ -694,6 +694,7 @@ mod tests {
             unmatched_paths: Vec::new(),
             reverts_skipped: Vec::new(),
             skipped_tests: Vec::new(),
+            authored: Vec::new(),
         }
     }
 

@@ -75,6 +75,7 @@ fn stored_config(store: &Arc<MemoryStore>, concurrency: usize) -> ScheduleConfig
 /// the holder rule must use the reach.
 fn reach_plan(ids: &[&str]) -> SchedulePlan {
     SchedulePlan {
+        limit_exempt: FxHashSet::default(),
         reaching_test_files: BTreeMap::from([(
             "src/a.ts".to_owned(),
             vec!["test/a.test.ts".to_owned(), "test/b.test.ts".to_owned()],

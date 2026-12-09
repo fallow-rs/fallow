@@ -504,6 +504,7 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
         recording: None,
         reverted_changes: None,
         survivor_causes: None,
+        authored: None,
         journal_run_id: None,
     }
 }
@@ -2701,4 +2702,38 @@ fn repeat_dry_run_refuses_the_reach_check() {
         "{}",
         error.message
     );
+}
+
+#[test]
+fn the_mutants_document_conflicts_with_a_plan_and_fails_closed_before_a_run() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Command {
+        #[command(flatten)]
+        args: MutationArgs,
+    }
+    for other in ["--plan", "--recheck"] {
+        assert!(
+            Command::try_parse_from(["mutation", "--mutants", "authored.json", other]).is_err(),
+            "--mutants with {other}"
+        );
+    }
+    let dir = tempfile::tempdir().expect("dir");
+    let document = dir.path().join("authored.json");
+    std::fs::write(
+        &document,
+        r#"[{"id":"a","source":"../outside.ts","find":"x","replace":"y","intent":"i","author":"a"}]"#,
+    )
+    .expect("write");
+    let args = MutationArgs {
+        authored_mutants: Some(document),
+        ..MutationArgs::default()
+    };
+    let error = run_inner(&input(dir.path(), args, MutationConfig::default()))
+        .expect_err("a source outside the root stops the run");
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_AUTHORED_INVALID")
+    );
+    assert_eq!(error.exit_code, 2);
 }

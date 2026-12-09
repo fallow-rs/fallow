@@ -5,6 +5,7 @@
 //! instrumented code) is `fallow_engine::mutation`. The entry points are
 //! [`crate::run_mutation`] and [`crate::plan_mutation`].
 
+pub(crate) mod authored;
 pub(crate) mod companion;
 pub(crate) mod companion_temp;
 pub(crate) mod discovery;
@@ -33,6 +34,8 @@ pub(crate) mod worktree;
 #[cfg(all(test, unix))]
 mod cache_model;
 #[cfg(all(test, unix))]
+mod e2e_authored_tests;
+#[cfg(all(test, unix))]
 mod e2e_reach_default_tests;
 #[cfg(all(test, unix))]
 mod e2e_revert_tests;
@@ -47,6 +50,9 @@ use std::path::{Path, PathBuf};
 use fallow_types::path_guard::CacheTarget;
 use std::time::Duration;
 
+pub use authored::{
+    AuthoredMutantSpec, MAX_AUTHORED_INPUT_BYTES, parse_authored_mutants, validate_authored_mutants,
+};
 pub use fallow_engine::mutation::Operator;
 pub use last_report::{
     MutationWitnessStore, last_mutation_report_path, mutation_witness_store,
@@ -463,4 +469,7 @@ pub struct MutationRunOptions {
     /// that does not repeat its result or the mutants that it reaches becomes
     /// a baseline failure, so it decides no mutant status. Off by default.
     pub repeat_dry_run: bool,
+    /// The authored mutants to run with the operator mutants (`--mutants`).
+    /// The report holds them in its `authored` section, outside the score.
+    pub authored: Vec<AuthoredMutantSpec>,
 }

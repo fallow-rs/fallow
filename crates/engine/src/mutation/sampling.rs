@@ -46,6 +46,7 @@ const fn productivity(operator: Operator) -> u8 {
         Operator::BlockStatement => 22,
         // Never sampled: see `sample_per_line`.
         Operator::RevertedChange => 23,
+        Operator::Authored => 24,
     }
 }
 
@@ -69,8 +70,13 @@ pub(super) fn sample_per_line(mutants: &mut [RankEntry], per_line: usize) {
     // A `reverted-change` mutant stays out of the score, so it neither takes
     // nor loses a place of the scored mutants of its line.
     for (index, entry) in mutants.iter().enumerate() {
+        // A reverted-change mutant stays out of the score, and an authored
+        // mutant is an explicit request: no limit samples either out.
         if entry.planned.disposition == MutantDisposition::Planned
-            && entry.planned.mutant.operator != Operator::RevertedChange
+            && !matches!(
+                entry.planned.mutant.operator,
+                Operator::RevertedChange | Operator::Authored
+            )
         {
             lines
                 .entry((entry.planned.file.clone(), entry.planned.mutant.line))
