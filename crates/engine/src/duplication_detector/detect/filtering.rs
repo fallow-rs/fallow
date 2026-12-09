@@ -120,23 +120,25 @@ fn remove_token_subsets(raw_groups: Vec<RawGroup>, num_files: usize) -> Vec<RawG
     surviving
 }
 
-/// Build a sorted vec of newline byte positions per file for O(log L) lookup.
-fn build_line_tables(files: &[FileData]) -> Vec<Vec<usize>> {
+/// Build a sorted vec of newline byte positions per file referenced by
+/// `surviving` using SIMD `memchr` scanning.
+fn build_line_tables(files: &[FileData], surviving: &[RawGroup]) -> Vec<Vec<usize>> {
+    let mut needed = vec![false; files.len()];
+    for rg in surviving {
+        for &(fid, _) in &rg.instances {
+            if let Some(slot) = needed.get_mut(fid) {
+                *slot = true;
+            }
+        }
+    }
     files
         .iter()
-        .map(|f| {
-            let src = f.file_tokens.source.as_bytes();
-            let mut lines = Vec::new();
-            let mut pos = 0;
-            while pos < src.len() {
-                if let Some(offset) = src[pos..].iter().position(|&b| b == b'\n') {
-                    lines.push(pos + offset);
-                    pos += offset + 1;
-                } else {
-                    break;
-                }
+        .zip(needed)
+        .map(|(f, need)| {
+            if !need {
+                return Vec::new();
             }
-            lines
+            memchr::memchr_iter(b'\n', f.file_tokens.source.as_bytes()).collect()
         })
         .collect()
 }
@@ -172,6 +174,27 @@ fn span_is_atomic_invocation(file: &FileData, start: u32, end: u32) -> bool {
 /// A clone that starts inside an object or array literal argument does not
 /// hold the callee. It is copied data, so it is not invocation syntax.
 fn is_atomic_invocation_group(rg: &RawGroup, files: &[FileData]) -> bool {
+    if rg.instances.len() < 2 {
+        return false;
+    }
+
+    // Fast path when instances are already strictly sorted (unique), avoiding
+    // a per-group FxHashSet allocation.
+    if rg.instances.windows(2).all(|pair| pair[0] < pair[1]) {
+        for &(file_id, offset) in &rg.instances {
+            let Some(file) = files.get(file_id) else {
+                return false;
+            };
+            let Some((start, end)) = token_span_for_raw_instance(file, offset, rg.length) else {
+                return false;
+            };
+            if !span_is_atomic_invocation(file, start, end) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     let mut seen: FxHashSet<(usize, usize)> = FxHashSet::default();
     let mut checked = 0;
 
@@ -375,7 +398,7 @@ pub(super) fn build_groups(
     let token_subset_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();
-    let line_tables = build_line_tables(files);
+    let line_tables = build_line_tables(files, &surviving);
     let line_tables_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();
@@ -643,10 +666,18 @@ mod tests {
         }
     }
 
+    fn build_all_line_tables(files: &[FileData]) -> Vec<Vec<usize>> {
+        let all_referenced = [RawGroup {
+            instances: (0..files.len()).map(|fid| (fid, 0)).collect(),
+            length: 1,
+        }];
+        build_line_tables(files, &all_referenced)
+    }
+
     #[test]
     fn build_line_tables_empty_file() {
         let files = vec![make_file_data("")];
-        let tables = build_line_tables(&files);
+        let tables = build_all_line_tables(&files);
         assert_eq!(tables.len(), 1);
         assert!(tables[0].is_empty()); // No newlines in empty string
     }
@@ -654,16 +685,28 @@ mod tests {
     #[test]
     fn build_line_tables_multiple_lines() {
         let files = vec![make_file_data("abc\ndef\nghi")];
-        let tables = build_line_tables(&files);
+        let tables = build_all_line_tables(&files);
         assert_eq!(tables[0], vec![3, 7]);
     }
 
     #[test]
     fn build_line_tables_multiple_files() {
         let files = vec![make_file_data("a\nb"), make_file_data("x\ny\nz")];
-        let tables = build_line_tables(&files);
+        let tables = build_all_line_tables(&files);
         assert_eq!(tables.len(), 2);
         assert_eq!(tables[0], vec![1]);
+        assert_eq!(tables[1], vec![1, 3]);
+    }
+
+    #[test]
+    fn build_line_tables_skips_unreferenced_files() {
+        let files = vec![make_file_data("a\nb\nc"), make_file_data("x\ny\nz")];
+        let surviving = [RawGroup {
+            instances: vec![(1, 0)],
+            length: 1,
+        }];
+        let tables = build_line_tables(&files, &surviving);
+        assert!(tables[0].is_empty());
         assert_eq!(tables[1], vec![1, 3]);
     }
 
@@ -715,7 +758,7 @@ mod tests {
             instances: vec![(0, 1), (0, 0), (1, 0)],
             length: 3,
         };
-        let group = build_clone_group(&rg, &files, &build_line_tables(&files), 1, false)
+        let group = build_clone_group(&rg, &files, &build_all_line_tables(&files), 1, false)
             .expect("a clone in both files");
         let merged = &group.instances[0];
         assert_eq!(
@@ -736,7 +779,7 @@ mod tests {
             make_test_file_data("a.ts", "aa\nbb\ncc\ndd\nee", 5),
             make_test_file_data("b.ts", "aa\nbb\ncc\ndd\nee", 5),
         ];
-        let line_tables = build_line_tables(&files);
+        let line_tables = build_all_line_tables(&files);
         let rg = RawGroup {
             instances: vec![(0, 0)], // only one instance
             length: 3,
@@ -751,7 +794,7 @@ mod tests {
             make_test_file_data("a.ts", "aabbccddeeff", 5), // single line, no newlines
             make_test_file_data("b.ts", "aabbccddeeff", 5),
         ];
-        let line_tables = build_line_tables(&files);
+        let line_tables = build_all_line_tables(&files);
         let rg = RawGroup {
             instances: vec![(0, 0), (1, 0)],
             length: 3,
@@ -766,7 +809,7 @@ mod tests {
             make_test_file_data("src/a.ts", "aa\nbb\ncc\ndd\nee", 5),
             make_test_file_data("src/b.ts", "aa\nbb\ncc\ndd\nee", 5),
         ];
-        let line_tables = build_line_tables(&files);
+        let line_tables = build_all_line_tables(&files);
         let rg = RawGroup {
             instances: vec![(0, 0), (1, 0)],
             length: 3,
@@ -781,7 +824,7 @@ mod tests {
             make_test_file_data("a.ts", "aa\nbb\ncc\ndd\nee", 5),
             make_test_file_data("b.ts", "aa\nbb\ncc\ndd\nee", 5),
         ];
-        let line_tables = build_line_tables(&files);
+        let line_tables = build_all_line_tables(&files);
         let rg = RawGroup {
             instances: vec![(0, 0), (1, 0)],
             length: 3,
@@ -800,7 +843,7 @@ mod tests {
             make_test_file_data("a.ts", "aa\nbb\ncc\ndd\nee", 5),
             make_test_file_data("b.ts", "aa\nbb\ncc\ndd\nee", 5),
         ];
-        let line_tables = build_line_tables(&files);
+        let line_tables = build_all_line_tables(&files);
         let rg = RawGroup {
             instances: vec![(0, 0), (0, 0), (1, 0)],
             length: 3,

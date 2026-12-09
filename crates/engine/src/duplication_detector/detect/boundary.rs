@@ -1,4 +1,5 @@
 use super::FileData;
+use super::concatenation::ConcatSymbol;
 use crate::duplicates::tokenize::TokenKindRef;
 
 pub(super) fn build_boundary_prefixes(files: &[FileData]) -> Vec<Option<Vec<u32>>> {
@@ -32,13 +33,23 @@ pub(super) fn build_boundary_prefixes(files: &[FileData]) -> Vec<Option<Vec<u32>
 /// a boundary, and a shorter repeat inside one section is not maximal, so it
 /// gets no group. Unique values stop each repeat at the section border, so
 /// each section of identical files forms its own maximal repeat.
-pub(super) fn isolate_boundaries(text: &mut [i64], files: &[FileData], file_offsets: &[usize]) {
-    let mut sentinel = text.iter().copied().min().unwrap_or(0).min(0) - 1;
+pub(super) fn isolate_boundaries<S: ConcatSymbol>(
+    text: &mut [S],
+    files: &[FileData],
+    file_offsets: &[usize],
+) {
+    let mut sentinel = text
+        .iter()
+        .copied()
+        .min()
+        .unwrap_or(S::ZERO)
+        .min_zero()
+        .sub_one();
     for (file, &start) in files.iter().zip(file_offsets) {
         for offset in 0..file.hashed_tokens.len() {
             if hashed_token_is_boundary(file, offset) {
                 text[start + offset] = sentinel;
-                sentinel -= 1;
+                sentinel.dec();
             }
         }
     }
