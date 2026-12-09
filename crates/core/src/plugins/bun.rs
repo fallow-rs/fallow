@@ -2,9 +2,10 @@
 //!
 //! Detects Bun runtime projects and marks config files as always used.
 //! Models Bun's default `bun test` file discovery and parses `bunfig.toml`
-//! to seed `[test] preload` and top-level `preload` entries so they are not
-//! reported unused. The preload files are also setup files: bun runs them
-//! before the tests, so the mutation result cache keys on their content.
+//! to seed `[test] preload` and top-level `preload` files as setup files, so
+//! they are not reported unused. A preload file is not a test file: bun runs
+//! it before the tests, the same role as a Vitest setup file. The mutation
+//! result cache keys on the content of the preload files.
 
 use std::path::{Path, PathBuf};
 
@@ -40,8 +41,7 @@ define_plugin! {
         };
 
         for path in extract_preload_entries(&value, config_path, root) {
-            result.setup_files.push(root.join(&path));
-            result.push_entry_pattern(path);
+            result.setup_files.push(root.join(path));
         }
         if let Some(test_root) = extract_test_root(&value, config_path, root) {
             result.replace_entry_patterns = true;
@@ -202,7 +202,7 @@ root = "./test/unit"
     }
 
     #[test]
-    fn test_root_preserves_preload_entries() {
+    fn test_root_preserves_preload_setup_files() {
         let plugin = BunPlugin;
         let result = plugin.resolve_config(
             Path::new("/repo/bunfig.toml"),
@@ -216,19 +216,40 @@ preload = ["./test/setup.ts"]
             Path::new("/repo"),
         );
 
+        assert_eq!(
+            result.setup_files,
+            vec![
+                Path::new("/repo").join("src/global-setup.ts"),
+                Path::new("/repo").join("test/setup.ts"),
+            ],
+            "test.root must keep both preload sections"
+        );
+    }
+
+    /// A preload file is a setup file, not a test file. `bun test` does not
+    /// list it, so a test entry pattern for it made `fallow mutation` report
+    /// it as an undiscovered static test file (#6036).
+    #[test]
+    fn preload_files_are_not_test_entry_patterns() {
+        let result = BunPlugin.resolve_config(
+            Path::new("/repo/bunfig.toml"),
+            r#"
+preload = ["./src/global-setup.ts"]
+
+[test]
+preload = ["./test/setup.ts"]
+"#,
+            Path::new("/repo"),
+        );
+
         let entries: Vec<&str> = result
             .entry_patterns
             .iter()
             .map(|e| e.pattern.as_str())
             .collect();
-
         assert!(
-            entries.contains(&"src/global-setup.ts"),
-            "top-level preload must be preserved with test.root, got: {entries:?}"
-        );
-        assert!(
-            entries.contains(&"test/setup.ts"),
-            "test preload must be preserved with test.root, got: {entries:?}"
+            !entries.contains(&"src/global-setup.ts") && !entries.contains(&"test/setup.ts"),
+            "preload files must not be test entry patterns, got: {entries:?}"
         );
     }
 
@@ -248,36 +269,6 @@ exact = true
             result.entry_patterns.is_empty(),
             "no preload sections must yield no entry patterns, got: {:?}",
             result.entry_patterns
-        );
-    }
-
-    #[test]
-    fn both_preload_sections_are_combined() {
-        let plugin = BunPlugin;
-        let result = plugin.resolve_config(
-            Path::new("/repo/bunfig.toml"),
-            r#"
-preload = ["./src/global-setup.ts"]
-
-[test]
-preload = ["./src/test-setup.ts"]
-"#,
-            Path::new("/repo"),
-        );
-
-        let entries: Vec<&str> = result
-            .entry_patterns
-            .iter()
-            .map(|e| e.pattern.as_str())
-            .collect();
-
-        assert!(
-            entries.contains(&"src/global-setup.ts"),
-            "top-level preload must be present, got: {entries:?}"
-        );
-        assert!(
-            entries.contains(&"src/test-setup.ts"),
-            "test preload must be present, got: {entries:?}"
         );
     }
 
