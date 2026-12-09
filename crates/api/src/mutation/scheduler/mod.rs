@@ -1192,7 +1192,7 @@ fn build_jobs(
         let cache_key = job_key(context, mutant, (&tests, &targets), &test_files)
             .map(|key| narrow_key(key, narrowed));
         if record_stored(
-            context,
+            (context, facts),
             cache_key.as_ref(),
             mutant,
             &tests,
@@ -1890,8 +1890,9 @@ pub fn run_schedule_with_progress(
         phase.links,
     )?;
     facts.foreign_durations = foreign_durations;
+    let repeat = (spawner, plan, config, runner.caps);
     if let Err(error) =
-        repeat_dry::repeat_dry_run(spawner, config, &dry_files, &phase.result, &mut facts)
+        repeat_dry::repeat_dry_run(repeat, &dry_files, &phase.result, &mut facts, &mut outcome)
     {
         shutdown_all(links);
         return Err(error);

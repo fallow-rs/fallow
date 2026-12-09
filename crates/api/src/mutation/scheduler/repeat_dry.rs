@@ -1,70 +1,128 @@
 //! The opt-in second dry run of `--repeat-dry-run` (issue #5994).
 //!
-//! A test that gives another result or reaches other mutants in a second
-//! dry run with no active mutant is nondeterministic. Its result in a mutant
-//! run can change from run to run, so a `killed` or `survived` status that it
-//! decides does not repeat. The second dry run finds such tests before the
-//! mutant runs and makes each one a baseline failure, so it decides no
-//! mutant status.
+//! A test that gives another result in a second dry run with no active
+//! mutant is nondeterministic: its result in a mutant run can change from run
+//! to run, so a status that it decides does not repeat. Such a test becomes
+//! a baseline failure. A test that passes in both dry runs but reaches other
+//! mutants keeps only the mutants that it reached in both. The comparison
+//! reads the facts of both dry runs, the same facts that decide the jobs, so
+//! excluded files, file-level hits and pooled hits count as in a normal run.
 
 use super::dry_phase::{DryPhase, drop_tests, dry_phase, shutdown_all};
 use super::*;
 
-/// The reason of a test that passed in the dry run and did not pass in the
-/// second dry run.
+/// The reason of a test that passed in the dry run and did not pass, or got
+/// a duplicate id, in the second dry run.
 pub(super) const NONDETERMINISTIC_RESULT: &str = "nondeterministic: the test passed in the dry run, but not in a second dry run with no active mutant";
 
 /// The reason of a test that reached other mutants in the second dry run.
-pub(super) const NONDETERMINISTIC_HITS: &str =
-    "nondeterministic: the test reached other mutants in a second dry run with no active mutant";
+/// `mutant_ids` names the mutants that it no longer covers.
+pub(super) const NONDETERMINISTIC_HITS: &str = "nondeterministic: the test reached other mutants in a second dry run with no active mutant; it covers only the mutants that it reached in both dry runs";
 
-/// The mutants that `test` reached in `dry`, sorted and without duplicates.
-fn hit_set<'a>(dry: &'a DryRunResult, test: &str) -> BTreeSet<&'a str> {
-    dry.hits
-        .get(test)
-        .map(|hits| hits.iter().map(String::as_str).collect())
-        .unwrap_or_default()
+/// What the second dry run changed in the facts of the first.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Changes {
+    /// The tests that did not repeat their result.
+    pub(super) results: Vec<String>,
+    /// The tests that repeated their result but not each mutant that they
+    /// reached, with the mutants that only the first dry run gave them.
+    pub(super) hits: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// The tests of `passing` that `second` does not repeat, with the reason:
-/// a test that did not pass in `second`, then a test that reached other
-/// mutants than in `first`.
-pub(super) fn changed_tests<'a>(
-    passing: impl IntoIterator<Item = &'a String>,
-    first: &DryRunResult,
-    second: &DryRunResult,
-) -> Vec<(String, &'static str)> {
-    let passed: FxHashSet<&str> = second
-        .tests
+impl Changes {
+    fn is_empty(&self) -> bool {
+        self.results.is_empty() && self.hits.is_empty()
+    }
+}
+
+/// The changes from `first` to `second`. A test of a file that either raw
+/// dry run marks as incomplete keeps its hits, because the adapter did not
+/// see each hit of that file.
+pub(super) fn compare(
+    first: &DryRunFacts,
+    second: &DryRunFacts,
+    (first_raw, second_raw): (&DryRunResult, &DryRunResult),
+) -> Changes {
+    let incomplete: FxHashSet<&str> = first_raw
+        .incomplete_files
         .iter()
-        .filter(|test| test.status == TestStatus::Pass)
-        .map(|test| test.test_id.as_str())
+        .chain(&second_raw.incomplete_files)
+        .map(String::as_str)
         .collect();
-    passing
-        .into_iter()
-        .filter_map(|test| {
-            let reason = if !passed.contains(test.as_str()) {
-                NONDETERMINISTIC_RESULT
-            } else if hit_set(first, test) != hit_set(second, test) {
-                NONDETERMINISTIC_HITS
-            } else {
-                return None;
-            };
-            Some((test.clone(), reason))
-        })
-        .collect()
+    let duplicated: FxHashSet<&str> = second_raw
+        .duplicate_test_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut changes = Changes::default();
+    for (test, (file, _)) in &first.passing {
+        if !second.passing.contains_key(test) || duplicated.contains(test.as_str()) {
+            changes.results.push(test.clone());
+        } else if !incomplete.contains(file.as_str()) {
+            let lost: BTreeSet<String> = first
+                .covering
+                .iter()
+                .filter(|(id, tests)| {
+                    tests.contains(test)
+                        && !second
+                            .covering
+                            .get(*id)
+                            .is_some_and(|tests| tests.contains(test))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            if !lost.is_empty() {
+                changes.hits.insert(test.clone(), lost);
+            }
+        }
+    }
+    changes
 }
 
-/// Dry-runs `dry_files` a second time in new companions and makes each
-/// passing test of `facts` that the second dry run does not repeat a
-/// baseline failure. Does nothing without `--repeat-dry-run`, and after the
-/// time budget.
+/// Applies `changes` to `facts`: each test of `results` becomes a baseline
+/// failure, and each test of `hits` leaves the covering tests of its lost
+/// mutants, with a baseline entry that names them.
+pub(super) fn apply(facts: &mut DryRunFacts, changes: Changes) {
+    drop_tests(
+        facts,
+        changes
+            .results
+            .into_iter()
+            .map(|test| (test, NONDETERMINISTIC_RESULT.to_owned())),
+    );
+    for (test, lost) in changes.hits {
+        for id in &lost {
+            if let Some(tests) = facts.covering.get_mut(id) {
+                tests.remove(&test);
+            }
+        }
+        facts.baseline.push(BaselineFailure {
+            file: facts.passing.get(&test).map(|(file, _)| file.clone()),
+            test_id: Some(test),
+            message: Some(NONDETERMINISTIC_HITS.to_owned()),
+            mutant_ids: lost.into_iter().collect(),
+        });
+    }
+    facts.covering.retain(|_, tests| !tests.is_empty());
+    facts.baseline.sort();
+}
+
+/// Dry-runs `dry_files` a second time in new companions and applies the
+/// changes to `facts`. When the second dry run changes a fact, the run
+/// stores no dry-run entry and no reach record, because the first dry run
+/// is then no proof of them. Does nothing without `--repeat-dry-run`, and
+/// after the time budget.
 pub(super) fn repeat_dry_run(
-    spawner: &dyn CompanionSpawner,
-    config: &ScheduleConfig,
+    (spawner, plan, config, caps): (
+        &dyn CompanionSpawner,
+        &SchedulePlan,
+        &ScheduleConfig,
+        Capabilities,
+    ),
     dry_files: &[String],
     first: &DryRunResult,
     facts: &mut DryRunFacts,
+    outcome: &mut ScheduleOutcome,
 ) -> Result<(), ScheduleError> {
     if !config.repeat_dry_run || reserve::expired(config) {
         return Ok(());
@@ -72,12 +130,15 @@ pub(super) fn repeat_dry_run(
     let (primary, _) = start_link(spawner, config)?;
     let DryPhase { result, links, .. } = dry_phase(spawner, primary, dry_files, config, false)?;
     shutdown_all(links);
-    let changed = changed_tests(facts.passing.keys(), first, &result);
-    drop_tests(
-        facts,
-        changed
-            .into_iter()
-            .map(|(test, reason)| (test, reason.to_owned())),
-    );
+    let second = read_dry_run(plan, caps, &result)?;
+    let changes = compare(facts, &second, (first, &result));
+    if changes.is_empty() {
+        return Ok(());
+    }
+    outcome.dry_run_entries.clear();
+    if let Some(reach) = &mut outcome.reach {
+        reach.shares.clear();
+    }
+    apply(facts, changes);
     Ok(())
 }

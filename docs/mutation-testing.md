@@ -1560,13 +1560,26 @@ mutant. Their results decide no mutant status.
 - A test that fails in the first dry run never covers a mutant. Its message
   is the first error of the test, in the shape that the next item describes.
 - `--repeat-dry-run` (off by default) dry-runs the test files a second
-  time, in new companions, before the mutant runs (issue #5994). A test
-  that passed in the first dry run and does not pass in the second, or
-  that reaches other mutants, is nondeterministic. Its result in a mutant
-  run can change from run to run, so it becomes a baseline failure and
-  decides no mutant status. Its message starts with `nondeterministic:`.
-  A mutant that only such tests reach is `no_coverage`. The flag costs one
-  more dry run, and it does nothing after the `--time-budget` deadline.
+  time, in new companions, before the mutant runs (issue #5994). The first
+  dry run is then always fresh: the run reads and stores no dry run, because
+  a test can read an input that changed since. The comparison reads the same
+  facts that decide the jobs, so an excluded file, a file-level hit and a
+  hit that the runner pools for a file count as in a normal run.
+  - A test that passed in the first dry run and does not pass in the
+    second, or that gets a duplicate id there, is nondeterministic. It
+    becomes a baseline failure and decides no mutant status.
+  - A test that passes in both dry runs but does not reach each mutant of
+    the first dry run again covers only the mutants that it reached in
+    both. Its entry names the other mutants in `mutant_ids`.
+  - A mutant that only the second dry run reaches changes nothing.
+  - A test of a file that a dry run marks as incomplete keeps its hits.
+  - A global error in the second dry run stops the run, as in the first.
+  - Each such message starts with `nondeterministic:`. A mutant that no
+    covering test is left for is `no_coverage`. When the second dry run
+    changes a fact, the run stores no reach record.
+  - The flag costs one more dry run. It does nothing after the
+    `--time-budget` deadline, and a second dry run that started before the
+    deadline runs to its end.
   Use it before a score gate on a project with flaky tests, and to find
   the tests that make repeated runs differ (see Measure the flaky rate).
 - A test that fails in a control run (see Run-path self-check) is also a
@@ -2444,7 +2457,11 @@ that a retry confirmed. A budgeted run keeps time for these retries (see the
 retry section), so a repeat run with the same `--time-budget` continues
 after the stored results. The file is `<cache dir>/mutation/results.json`. A
 later run uses a stored result when the key is equal, and does not run that
-mutant. The covering tests of a mutant come from the dry run, so the
+mutant. A stored kill counts only when its killing test still passes in the
+dry run of this run. The key covers the tests of the first run, not each
+test of the wider retry of a survivor, so a kill by a retry test that a
+control run or `--repeat-dry-run` dropped makes the mutant run again. The
+journal of `--resume` follows the same rule. The covering tests of a mutant come from the dry run, so the
 dry-run cache (see "Dry-run cache") lets a repeat run skip the dry run of
 each unchanged test file.
 
