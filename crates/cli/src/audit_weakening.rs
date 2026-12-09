@@ -208,6 +208,9 @@ fn trusting_rules<'r>(
 /// trusted. The evidence names each such rule as `<pack>/<rule-id>`.
 #[must_use]
 pub fn trusted_file_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
+    if !needs_trusted_scan(scan) {
+        return Vec::new();
+    }
     let renamed_from: FxHashMap<PathBuf, PathBuf> =
         fallow_engine::changed_files::try_get_renamed_files(scan.root, scan.base_ref)
             .unwrap_or_default()
@@ -219,6 +222,34 @@ pub fn trusted_file_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
     signals.sort_by(|a, b| a.file.cmp(&b.file));
     signals.dedup_by(|a, b| a.file == b.file);
     signals
+}
+
+/// Whether the trusted-file scan can give a signal: the head config has a
+/// proof producer rule, or a changed file can be a config or rule pack file.
+/// Every other run skips the scan, so it starts no git process.
+fn needs_trusted_scan(scan: TrustedScan<'_>) -> bool {
+    scan.config.is_some_and(has_proof_rules)
+        || scan
+            .changed_files
+            .iter()
+            .any(|path| is_rule_pack_candidate(scan.root, path))
+}
+
+fn has_proof_rules(config: &ResolvedConfig) -> bool {
+    config
+        .rule_packs
+        .iter()
+        .any(|pack| pack.rules.iter().any(|rule| rule.kind.is_proof_producer()))
+}
+
+/// Whether `path` is a file under `root` with a config or rule pack
+/// extension.
+fn is_rule_pack_candidate(root: &Path, path: &Path) -> bool {
+    path.starts_with(root)
+        && path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| RULE_PACK_EXTENSIONS.contains(&extension))
 }
 
 /// The config and rule pack extensions that can hold a proof producer rule.
@@ -243,12 +274,7 @@ fn rule_pack_edit_signals(
     let candidates: Vec<(&PathBuf, String, String)> = scan
         .changed_files
         .iter()
-        .filter(|path| {
-            path.extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| RULE_PACK_EXTENSIONS.contains(&extension))
-        })
-        .filter(|path| path.starts_with(scan.root))
+        .filter(|path| is_rule_pack_candidate(scan.root, path))
         .map(|path| {
             let base_path = renamed_from.get(path).unwrap_or(path);
             (
@@ -263,12 +289,7 @@ fn rule_pack_edit_signals(
     }
     let base_paths: Vec<String> = candidates.iter().map(|(_, _, base)| base.clone()).collect();
     let base = base_texts(scan, &base_paths);
-    let head_has_proof_rules = scan.config.is_some_and(|config| {
-        config
-            .rule_packs
-            .iter()
-            .any(|pack| pack.rules.iter().any(|rule| rule.kind.is_proof_producer()))
-    });
+    let head_has_proof_rules = scan.config.is_some_and(has_proof_rules);
     candidates
         .into_iter()
         .filter_map(|(path, rel, base_rel)| {
@@ -683,5 +704,20 @@ mod tests {
             "trusted proof producer file of proofs/trusted"
         );
         assert!(trusted_file_signals(scan(None)).is_empty());
+    }
+
+    #[test]
+    fn the_trusted_scan_runs_only_with_a_proof_rule_or_a_rule_pack_candidate() {
+        let root = std::path::Path::new("/project");
+        let sources: FxHashSet<PathBuf> = std::iter::once(root.join("src/index.ts")).collect();
+        let packs: FxHashSet<PathBuf> = std::iter::once(root.join("pack.json")).collect();
+        let scan = |changed_files| TrustedScan {
+            config: None,
+            root,
+            base_ref: "main",
+            changed_files,
+        };
+        assert!(!needs_trusted_scan(scan(&sources)));
+        assert!(needs_trusted_scan(scan(&packs)));
     }
 }
