@@ -163,14 +163,26 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     let mut scoped_file_counts: Vec<usize> = vec![0; rules.len()];
     let mut zones_by_file: FxHashMap<FileId, Option<&str>> = FxHashMap::default();
 
-    let producer_rules_enabled = rules
-        .iter()
-        .any(|rule| rule.rule.kind == RulePackRuleKind::GdpProofProducer);
+    let producer_rules_enabled = rules.iter().any(|rule| rule.rule.kind.is_proof_producer());
     let mut origins = gdp::ProofOrigins::new(if producer_rules_enabled {
         resolved_modules
     } else {
         &[]
     });
+    let files_by_path: FxHashMap<String, FileId> = if producer_rules_enabled {
+        graph
+            .modules()
+            .iter()
+            .filter_map(|node| {
+                let relative = node.path.strip_prefix(&config.root).ok()?;
+                Some((relative.to_string_lossy().replace('\\', "/"), node.file_id))
+            })
+            .collect()
+    } else {
+        FxHashMap::default()
+    };
+    let producer_targets = gdp::resolve_producer_targets(&rules, &mut origins, &files_by_path);
+    let mut kind_sites = Vec::new();
     for node in graph.modules() {
         let zone = *zones_by_file.entry(node.file_id).or_insert_with(|| {
             node.path.strip_prefix(&config.root).ok().and_then(|path| {
@@ -191,9 +203,14 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
                 scoped_file_counts: &mut scoped_file_counts,
                 violations: &mut violations,
             },
-            &mut origins,
+            &mut ProducerScan {
+                origins: &mut origins,
+                targets: &producer_targets,
+                kind_sites: &mut kind_sites,
+            },
         );
     }
+    gdp::collect_duplicate_kind_violations(&rules, kind_sites, suppressions, &mut violations);
 
     for (index, rule) in rules.iter().enumerate() {
         if !rule.rule.files.is_empty() && scoped_file_counts[index] == 0 {
@@ -224,12 +241,19 @@ struct PolicyNodeInput<'a> {
     violations: &'a mut Vec<PolicyViolation>,
 }
 
+/// Proof producer state shared across the per-node scan.
+struct ProducerScan<'s, 'a> {
+    origins: &'s mut gdp::ProofOrigins<'a>,
+    targets: &'s gdp::ProducerTargets,
+    kind_sites: &'s mut Vec<gdp::KindSite>,
+}
+
 /// Evaluate applicable rules for one analyzed module, bumping scope counts and
 /// appending findings. Only proof-producer rules apply to unreachable modules;
 /// off-master and out-of-scope nodes remain skipped.
 fn collect_node_policy_violations(
     input: &mut PolicyNodeInput<'_>,
-    origins: &mut gdp::ProofOrigins<'_>,
+    producers: &mut ProducerScan<'_, '_>,
 ) {
     let node = input.node;
     let Some(scope) = scoped_policy_rules(
@@ -257,7 +281,9 @@ fn collect_node_policy_violations(
             line_offsets_by_file: input.line_offsets_by_file,
             violations: input.violations,
         },
-        origins,
+        producers.origins,
+        producers.targets,
+        producers.kind_sites,
         &input.config.root,
     );
     collect_banned_imports(&mut PolicyCollectionInput {
@@ -328,9 +354,7 @@ fn scoped_policy_rules<'a>(
         .iter()
         .enumerate()
         .filter(|(_, rule)| {
-            (node.is_reachable()
-                || node.is_entry_point()
-                || rule.rule.kind == RulePackRuleKind::GdpProofProducer)
+            (node.is_reachable() || node.is_entry_point() || rule.rule.kind.is_proof_producer())
                 && rule.applies_to(&relative, zone)
         })
         .collect();

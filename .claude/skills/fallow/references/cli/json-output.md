@@ -5,7 +5,7 @@
 ```json
 {
   "kind": "dead-code",
-  "schema_version": 12,
+  "schema_version": 13,
   "version": "3.56.0",
   "elapsed_ms": 45,
   "total_issues": 12,
@@ -220,7 +220,7 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
   "version": "3.56.0",
   "elapsed_ms": 159,
   "check": {
-    "schema_version": 12,
+    "schema_version": 13,
     "version": "3.56.0",
     "elapsed_ms": 45,
     "total_issues": 12,

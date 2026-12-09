@@ -30,7 +30,92 @@ pub enum RulePackRuleKind {
     /// Ban exported names that match one of `exports`.
     BannedExport,
     /// Restrict gdp-ts proof factory calls to explicitly allowed modules.
+    /// Same check as `proof-producer` with the fixed factory
+    /// `@gdp-ts/core` `defineProof`.
     GdpProofProducer,
+    /// Restrict calls of the configured proof or brand `factories` to
+    /// explicitly allowed modules.
+    ProofProducer,
+}
+
+impl RulePackRuleKind {
+    /// The kebab-case identifier used in rule packs and output.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BannedCall => "banned-call",
+            Self::BannedImport => "banned-import",
+            Self::BannedEffect => "banned-effect",
+            Self::BannedExport => "banned-export",
+            Self::GdpProofProducer => "gdp-proof-producer",
+            Self::ProofProducer => "proof-producer",
+        }
+    }
+
+    /// Whether the kind restricts where proof factories may be called.
+    #[must_use]
+    pub const fn is_proof_producer(self) -> bool {
+        matches!(self, Self::GdpProofProducer | Self::ProofProducer)
+    }
+}
+
+/// The package that a `gdp-proof-producer` rule checks.
+pub const GDP_PACKAGE: &str = "@gdp-ts/core";
+/// The factory export that a `gdp-proof-producer` rule checks.
+pub const GDP_FACTORY: &str = "defineProof";
+
+/// One exported symbol named by a rule: an export of an npm package or of a
+/// project module. Set exactly one of `package` and `module`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RulePackSymbol {
+    /// Import specifier of an npm package, matched exactly against the
+    /// written specifier. A subpath such as `effect/Brand` is allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// Project-root-relative path of the module that exports the symbol,
+    /// such as `src/auth/proofs.ts`. Fallow follows re-exports of this module
+    /// to the module that declares the symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// Export name, with a dot-separated member path for a namespace member
+    /// (`Brand.refined`). Use `default` for a default export.
+    pub export: String,
+}
+
+impl RulePackSymbol {
+    /// A display label: `<package>.<export>` or `<module>#<export>`, with the
+    /// normalized module path.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match (&self.package, &self.module) {
+            (Some(package), _) => format!("{package}.{}", self.export),
+            (None, Some(_)) => format!(
+                "{}#{}",
+                self.normalized_module().unwrap_or_default(),
+                self.export
+            ),
+            (None, None) => self.export.clone(),
+        }
+    }
+
+    /// The `module` path with `\\` as `/` and without empty or `.`
+    /// segments, as fallow compares it with project-root-relative paths.
+    #[must_use]
+    pub fn normalized_module(&self) -> Option<String> {
+        let module = self.module.as_deref()?.replace('\\', "/");
+        let segments: Vec<&str> = module
+            .split('/')
+            .filter(|segment| !segment.is_empty() && *segment != ".")
+            .collect();
+        Some(segments.join("/"))
+    }
+
+    /// The export name followed by its member path.
+    #[must_use]
+    pub fn export_path(&self) -> Vec<String> {
+        self.export.split('.').map(str::to_owned).collect()
+    }
 }
 
 /// Internal side-effect taxonomy derived from security catalogue rows.
@@ -93,8 +178,9 @@ impl EffectKind {
 /// `callees` applies only to `banned-call` rules; `specifiers`,
 /// `allowNames` and `ignoreTypeOnly` apply only to `banned-import` rules; `effects` applies
 /// only to `banned-effect` rules; `exports` applies only to `banned-export`
-/// rules. `allowedFiles` and `proofKinds` apply only to `gdp-proof-producer`
-/// rules. `zones` can scope any rule kind to files classified into one of the
+/// rules. `allowedFiles`, `proofKinds`, `uniqueKinds` and `strictProvenance`
+/// apply only to `proof-producer` and `gdp-proof-producer` rules; `factories`
+/// applies only to `proof-producer` rules. `zones` can scope any rule kind to files classified into one of the
 /// named boundary zones. Setting a field on the wrong kind is a load error
 /// (fail loud, never silently ignore policy).
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
@@ -154,16 +240,34 @@ pub struct RulePackRule {
     /// glob syntax is supported. Re-exports are out of scope for this rule.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exports: Vec<String>,
-    /// Project-root-relative globs allowed to call `@gdp-ts/core.defineProof`
-    /// (`gdp-proof-producer` only). At least one pattern is required.
+    /// Proof or brand factories that a `proof-producer` rule restricts
+    /// (`proof-producer` only). At least one entry is required. Fallow
+    /// resolves each call through imports and re-export chains to its
+    /// declaring package or module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub factories: Vec<RulePackSymbol>,
+    /// Project-root-relative globs allowed to call the factories
+    /// (`proof-producer` and `gdp-proof-producer` only; `gdp-proof-producer`
+    /// checks `@gdp-ts/core.defineProof`). At least one pattern is required.
     /// A single `*` stays within one path segment; use `**` to match across directories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_files: Vec<String>,
-    /// Exact literal proof labels checked by a `gdp-proof-producer` rule.
+    /// Exact literal proof labels checked by a proof producer rule.
     /// Empty or absent checks every recognized factory call, including calls
     /// with dynamic labels. A nonempty list checks only static string labels.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proof_kinds: Vec<String>,
+    /// Report each factory call whose static first argument (the proof kind or
+    /// brand tag) is also used by another factory call of the rule, also in
+    /// allowed files. Defaults to `true` for `proof-producer` and `false` for
+    /// `gdp-proof-producer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_kinds: Option<bool>,
+    /// Report calls outside `allowedFiles` that fallow cannot trace to one
+    /// origin, when the written callee ends with the last segment of a
+    /// factory export. Defaults to `false`: such calls pass.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strict_provenance: bool,
     /// When `true`, type-only imports (`import type ...` and type-only
     /// re-exports) are ignored by `banned-import`; type-only exports are
     /// ignored by `banned-export`. Defaults to `false`: type-only sites are
@@ -193,6 +297,46 @@ pub struct RulePackRule {
     /// evaluator is disabled and per-rule severity cannot resurrect it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub severity: Option<Severity>,
+}
+
+impl RulePackRule {
+    /// The factories that a proof producer rule restricts. A
+    /// `gdp-proof-producer` rule checks `@gdp-ts/core.defineProof`; other
+    /// kinds have none.
+    #[must_use]
+    pub fn proof_factories(&self) -> Vec<RulePackSymbol> {
+        match self.kind {
+            RulePackRuleKind::GdpProofProducer => vec![RulePackSymbol {
+                package: Some(GDP_PACKAGE.to_owned()),
+                module: None,
+                export: GDP_FACTORY.to_owned(),
+            }],
+            RulePackRuleKind::ProofProducer => self.factories.clone(),
+            RulePackRuleKind::BannedCall
+            | RulePackRuleKind::BannedImport
+            | RulePackRuleKind::BannedEffect
+            | RulePackRuleKind::BannedExport => Vec::new(),
+        }
+    }
+
+    /// Whether the rule needs the calls that a module makes of its own
+    /// functions: a `proof-producer` rule with a `module` factory.
+    #[must_use]
+    pub fn reads_local_factory_calls(&self) -> bool {
+        self.kind == RulePackRuleKind::ProofProducer
+            && self.severity != Some(Severity::Off)
+            && self
+                .factories
+                .iter()
+                .any(|factory| factory.module.is_some())
+    }
+
+    /// Whether a proof producer rule reports duplicate proof kinds.
+    #[must_use]
+    pub fn checks_unique_kinds(&self) -> bool {
+        self.unique_kinds
+            .unwrap_or(self.kind == RulePackRuleKind::ProofProducer)
+    }
 }
 
 /// A declarative rule pack loaded from a standalone JSON or JSONC file listed
@@ -612,20 +756,29 @@ fn validate_rule(rule: &RulePackRule, path: &Path, errors: &mut Vec<RulePackErro
         RulePackRuleKind::BannedImport => validate_banned_import_rule(rule, &err, errors),
         RulePackRuleKind::BannedEffect => validate_banned_effect_rule(rule, &err, errors),
         RulePackRuleKind::BannedExport => validate_banned_export_rule(rule, &err, errors),
-        RulePackRuleKind::GdpProofProducer => validate_gdp_producer_rule(rule, &err, errors),
+        RulePackRuleKind::GdpProofProducer | RulePackRuleKind::ProofProducer => {
+            validate_producer_rule(rule, &err, errors);
+        }
     }
 
-    if rule.kind != RulePackRuleKind::GdpProofProducer {
-        for (field, values) in [
-            ("allowedFiles", &rule.allowed_files),
-            ("proofKinds", &rule.proof_kinds),
+    if !rule.kind.is_proof_producer() {
+        for (field, is_set) in [
+            ("allowedFiles", !rule.allowed_files.is_empty()),
+            ("proofKinds", !rule.proof_kinds.is_empty()),
+            ("uniqueKinds", rule.unique_kinds.is_some()),
+            ("strictProvenance", rule.strict_provenance),
         ] {
-            if !values.is_empty() {
+            if is_set {
                 errors.push(err(format!(
-                    "`{field}` applies only to gdp-proof-producer rules"
+                    "`{field}` applies only to proof-producer and gdp-proof-producer rules"
                 )));
             }
         }
+    }
+    if rule.kind != RulePackRuleKind::ProofProducer && !rule.factories.is_empty() {
+        errors.push(err(
+            "`factories` applies only to proof-producer rules".to_owned()
+        ));
     }
 
     if rule.kind != RulePackRuleKind::BannedImport && !rule.allow_names.is_empty() {
@@ -637,15 +790,26 @@ fn validate_rule(rule: &RulePackRule, path: &Path, errors: &mut Vec<RulePackErro
     validate_rule_file_globs(rule, &err, errors);
 }
 
-fn validate_gdp_producer_rule(
+fn validate_producer_rule(
     rule: &RulePackRule,
     err: &impl Fn(String) -> RulePackError,
     errors: &mut Vec<RulePackError>,
 ) {
+    let kind = rule.kind.as_str();
     if rule.allowed_files.is_empty() {
-        errors.push(err(
-            "gdp-proof-producer rules must list at least one `allowedFiles` pattern".to_owned(),
-        ));
+        errors.push(err(format!(
+            "{kind} rules must list at least one `allowedFiles` pattern"
+        )));
+    }
+    if rule.kind == RulePackRuleKind::ProofProducer {
+        if rule.factories.is_empty() {
+            errors.push(err(
+                "proof-producer rules must list at least one `factories` entry".to_owned(),
+            ));
+        }
+        for factory in &rule.factories {
+            validate_factory(factory, err, errors);
+        }
     }
     for (field, values) in [
         ("callees", &rule.callees),
@@ -653,15 +817,13 @@ fn validate_gdp_producer_rule(
         ("exports", &rule.exports),
     ] {
         if !values.is_empty() {
-            errors.push(err(format!(
-                "`{field}` does not apply to gdp-proof-producer rules"
-            )));
+            errors.push(err(format!("`{field}` does not apply to {kind} rules")));
         }
     }
     if !rule.effects.is_empty() || rule.ignore_type_only {
-        errors.push(err(
-            "`effects` and `ignoreTypeOnly` do not apply to gdp-proof-producer rules".to_owned(),
-        ));
+        errors.push(err(format!(
+            "`effects` and `ignoreTypeOnly` do not apply to {kind} rules"
+        )));
     }
     for pattern in &rule.allowed_files {
         if pattern.trim().is_empty() {
@@ -673,6 +835,44 @@ fn validate_gdp_producer_rule(
                 "invalid `allowedFiles` glob `{pattern}`: {error}"
             )));
         }
+    }
+}
+
+fn validate_factory(
+    factory: &RulePackSymbol,
+    err: &impl Fn(String) -> RulePackError,
+    errors: &mut Vec<RulePackError>,
+) {
+    match (&factory.package, &factory.module) {
+        (Some(_), Some(_)) | (None, None) => errors.push(err(format!(
+            "factory `{}` must set exactly one of `package` and `module`",
+            factory.export
+        ))),
+        (Some(package), None) if package.trim().is_empty() => {
+            errors.push(err("factory `package` must not be empty".to_owned()));
+        }
+        (None, Some(module))
+            if module.trim().is_empty()
+                || module.starts_with(['/', '\\'])
+                || module.as_bytes().get(1) == Some(&b':')
+                || module.split(['/', '\\']).any(|segment| segment == "..")
+                || module.contains('*') =>
+        {
+            errors.push(err(format!(
+                "factory `module` `{module}` must be a project-root-relative file path"
+            )));
+        }
+        _ => {}
+    }
+    if factory
+        .export
+        .split('.')
+        .any(|segment| segment.trim().is_empty())
+    {
+        errors.push(err(format!(
+            "factory `export` `{}` must be a name or a dot-separated member path",
+            factory.export
+        )));
     }
 }
 
@@ -934,6 +1134,86 @@ mod tests {
         assert_eq!(
             load_rule_packs(dir.path(), &[path]).unwrap()[0].rules[0].allowed_files,
             ["src/proofs/**"]
+        );
+    }
+
+    #[test]
+    fn validates_proof_producer_factories_and_producer_only_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            (
+                serde_json::json!({"id": "r", "kind": "proof-producer", "allowedFiles": ["src/**"]}),
+                "at least one `factories` entry",
+            ),
+            (
+                serde_json::json!({"id": "r", "kind": "proof-producer", "allowedFiles": ["src/**"],
+                    "factories": [{"package": "effect", "module": "src/a.ts", "export": "x"}]}),
+                "exactly one of `package` and `module`",
+            ),
+            (
+                serde_json::json!({"id": "r", "kind": "proof-producer", "allowedFiles": ["src/**"],
+                    "factories": [{"module": "../outside.ts", "export": "x"}]}),
+                "project-root-relative file path",
+            ),
+            (
+                serde_json::json!({"id": "r", "kind": "proof-producer", "allowedFiles": ["src/**"],
+                    "factories": [{"module": "C:\\client\\src\\a.ts", "export": "x"}]}),
+                "project-root-relative file path",
+            ),
+            (
+                serde_json::json!({"id": "r", "kind": "proof-producer", "allowedFiles": ["src/**"],
+                    "factories": [{"package": "effect", "export": "Brand..refined"}]}),
+                "dot-separated member path",
+            ),
+            (
+                serde_json::json!({"id": "r", "kind": "gdp-proof-producer", "allowedFiles": ["src/**"],
+                    "factories": [{"package": "effect", "export": "x"}]}),
+                "`factories` applies only to proof-producer rules",
+            ),
+            (
+                serde_json::json!({"id": "r", "kind": "banned-call", "callees": ["fetch"], "uniqueKinds": true}),
+                "`uniqueKinds` applies only to",
+            ),
+            (
+                serde_json::json!({"id": "r", "kind": "banned-call", "callees": ["fetch"], "strictProvenance": true}),
+                "`strictProvenance` applies only to",
+            ),
+        ];
+        for (rule, expected) in cases {
+            let content = serde_json::json!({"version": 1, "name": "proofs", "rules": [rule]});
+            let path = write_pack(dir.path(), "proofs.json", &content.to_string());
+            let errors = load_rule_packs(dir.path(), &[path]).unwrap_err();
+            assert!(
+                errors.iter().any(|error| error.message.contains(expected)),
+                "{expected}: {errors:?}"
+            );
+        }
+        let path = write_pack(
+            dir.path(),
+            "proofs.json",
+            r#"{"version": 1, "name": "proofs", "rules": [
+                {"id": "brands", "kind": "proof-producer", "allowedFiles": ["src/brands/**"],
+                 "factories": [{"package": "effect", "export": "Brand.refined"},
+                               {"module": "src/auth/proofs.ts", "export": "mintProof"}],
+                 "strictProvenance": true},
+                {"id": "gdp", "kind": "gdp-proof-producer", "allowedFiles": ["src/proofs/**"], "uniqueKinds": true}
+            ]}"#,
+        );
+        let packs = load_rule_packs(dir.path(), &[path]).unwrap();
+        let rules = &packs[0].rules;
+        assert!(rules[0].checks_unique_kinds());
+        assert!(rules[1].checks_unique_kinds());
+        assert_eq!(
+            rules[0]
+                .proof_factories()
+                .iter()
+                .map(RulePackSymbol::label)
+                .collect::<Vec<_>>(),
+            ["effect.Brand.refined", "src/auth/proofs.ts#mintProof"]
+        );
+        assert_eq!(
+            rules[1].proof_factories()[0].label(),
+            "@gdp-ts/core.defineProof"
         );
     }
 

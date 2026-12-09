@@ -618,7 +618,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub plugins: Vec<String>,
 
-    /// Project-root-relative paths to declarative rule-pack files (JSON or JSONC) (default: `[]`). Each pack declares `banned-call`, `banned-import`, `banned-effect`, `banned-export`, or `gdp-proof-producer` rules reported as `policy-violation` findings. Packs are data-only and execute no project code; invalid or missing packs fail config load.
+    /// Project-root-relative paths to declarative rule-pack files (JSON or JSONC) (default: `[]`). Each pack declares `banned-call`, `banned-import`, `banned-effect`, `banned-export`, `proof-producer`, or `gdp-proof-producer` rules reported as `policy-violation` findings. Packs are data-only and execute no project code; invalid or missing packs fail config load.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("default" = []))]
     pub rule_packs: Vec<String>,

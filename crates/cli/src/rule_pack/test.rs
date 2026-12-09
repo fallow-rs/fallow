@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use fallow_config::{OutputFormat, ResolvedConfig, RulePackRule, RulePackRuleKind, Severity};
+use fallow_config::{OutputFormat, ResolvedConfig, RulePackRule, Severity};
 use fallow_types::output_dead_code::PolicyViolationFinding;
 use serde_json::json;
 
@@ -126,7 +126,7 @@ fn build_rule_summaries(
             pack.rules.iter().map(|rule| RuleSummary {
                 pack: pack.name.clone(),
                 rule_id: rule.id.clone(),
-                kind: rule_kind(rule.kind),
+                kind: rule.kind.as_str(),
                 severity: effective_severity(rule, config.rules.policy_violation),
                 findings: findings
                     .iter()
@@ -256,16 +256,6 @@ fn emit_human(
 
 fn effective_severity(rule: &RulePackRule, default_severity: Severity) -> Severity {
     rule.severity.unwrap_or(default_severity)
-}
-
-fn rule_kind(kind: RulePackRuleKind) -> &'static str {
-    match kind {
-        RulePackRuleKind::BannedCall => "banned-call",
-        RulePackRuleKind::BannedImport => "banned-import",
-        RulePackRuleKind::BannedEffect => "banned-effect",
-        RulePackRuleKind::BannedExport => "banned-export",
-        RulePackRuleKind::GdpProofProducer => "gdp-proof-producer",
-    }
 }
 
 fn pack_arg_to_config_path(root: &std::path::Path, pack: &std::path::Path) -> String {

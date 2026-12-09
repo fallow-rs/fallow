@@ -1356,15 +1356,22 @@ mod tests;
 
 impl ResolvedConfig {
     /// Whether the run reads the call facts of the modules: the
-    /// `constant-parameter` rule is on, globally or in an override, or a
-    /// section set [`Self::call_facts_requested`].
+    /// `constant-parameter` rule is on, globally or in an override, a
+    /// `proof-producer` rule names a `module` factory, or a section set
+    /// [`Self::call_facts_requested`].
     ///
     /// A run for which this is `false` neither stores nor decodes call facts.
     /// The parse cache records which entries hold them, so a later run that
     /// reads them parses only the files whose entry lacks them.
     #[must_use]
     pub fn reads_call_facts(&self) -> bool {
-        self.call_facts_requested || self.constant_parameters_enabled()
+        self.call_facts_requested
+            || self.constant_parameters_enabled()
+            || self.rule_packs.iter().any(|pack| {
+                pack.rules
+                    .iter()
+                    .any(crate::rule_pack::RulePackRule::reads_local_factory_calls)
+            })
     }
 
     /// Whether the run reads the feature flag facts of the modules. Only a

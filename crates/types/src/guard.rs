@@ -71,10 +71,10 @@ pub struct GuardPolicyRule {
     /// Imported names that a `banned-import` rule still allows from its patterns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_names: Vec<String>,
-    /// Producer locations permitted by a gdp-ts proof rule.
+    /// Producer locations permitted by a proof producer rule.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_files: Vec<String>,
-    /// Exact proof labels restricted by a gdp-ts proof rule; empty means all.
+    /// Exact proof labels restricted by a proof producer rule; empty means all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proof_kinds: Vec<String>,
     /// Optional rule-authored remediation message.

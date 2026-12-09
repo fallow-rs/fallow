@@ -37,7 +37,7 @@
   ],
   "$defs": {
     "RulePackRule": {
-      "description": "One declarative policy rule inside a rule pack.\n\n`callees` applies only to `banned-call` rules; `specifiers`,\n`allowNames` and `ignoreTypeOnly` apply only to `banned-import` rules; `effects` applies\nonly to `banned-effect` rules; `exports` applies only to `banned-export`\nrules. `allowedFiles` and `proofKinds` apply only to `gdp-proof-producer`\nrules. `zones` can scope any rule kind to files classified into one of the\nnamed boundary zones. Setting a field on the wrong kind is a load error\n(fail loud, never silently ignore policy).",
+      "description": "One declarative policy rule inside a rule pack.\n\n`callees` applies only to `banned-call` rules; `specifiers`,\n`allowNames` and `ignoreTypeOnly` apply only to `banned-import` rules; `effects` applies\nonly to `banned-effect` rules; `exports` applies only to `banned-export`\nrules. `allowedFiles`, `proofKinds`, `uniqueKinds` and `strictProvenance`\napply only to `proof-producer` and `gdp-proof-producer` rules; `factories`\napplies only to `proof-producer` rules. `zones` can scope any rule kind to files classified into one of the\nnamed boundary zones. Setting a field on the wrong kind is a load error\n(fail loud, never silently ignore policy).",
       "type": "object",
       "properties": {
         "id": {
@@ -83,19 +83,37 @@
             "type": "string"
           }
         },
+        "factories": {
+          "description": "Proof or brand factories that a `proof-producer` rule restricts\n(`proof-producer` only). At least one entry is required. Fallow\nresolves each call through imports and re-export chains to its\ndeclaring package or module.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RulePackSymbol"
+          }
+        },
         "allowedFiles": {
-          "description": "Project-root-relative globs allowed to call `@gdp-ts/core.defineProof`\n(`gdp-proof-producer` only). At least one pattern is required.\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "description": "Project-root-relative globs allowed to call the factories\n(`proof-producer` and `gdp-proof-producer` only; `gdp-proof-producer`\nchecks `@gdp-ts/core.defineProof`). At least one pattern is required.\nA single `*` stays within one path segment; use `**` to match across directories.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "proofKinds": {
-          "description": "Exact literal proof labels checked by a `gdp-proof-producer` rule.\nEmpty or absent checks every recognized factory call, including calls\nwith dynamic labels. A nonempty list checks only static string labels.",
+          "description": "Exact literal proof labels checked by a proof producer rule.\nEmpty or absent checks every recognized factory call, including calls\nwith dynamic labels. A nonempty list checks only static string labels.",
           "type": "array",
           "items": {
             "type": "string"
           }
+        },
+        "uniqueKinds": {
+          "description": "Report each factory call whose static first argument (the proof kind or\nbrand tag) is also used by another factory call of the rule, also in\nallowed files. Defaults to `true` for `proof-producer` and `false` for\n`gdp-proof-producer`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "strictProvenance": {
+          "description": "Report calls outside `allowedFiles` that fallow cannot trace to one\norigin, when the written callee ends with the last segment of a\nfactory export. Defaults to `false`: such calls pass.",
+          "type": "boolean"
         },
         "ignoreTypeOnly": {
           "description": "When `true`, type-only imports (`import type ...` and type-only\nre-exports) are ignored by `banned-import`; type-only exports are\nignored by `banned-export`. Defaults to `false`: type-only sites are\nflagged too.",
@@ -171,9 +189,14 @@
           "const": "banned-export"
         },
         {
-          "description": "Restrict gdp-ts proof factory calls to explicitly allowed modules.",
+          "description": "Restrict gdp-ts proof factory calls to explicitly allowed modules.\nSame check as `proof-producer` with the fixed factory\n`@gdp-ts/core` `defineProof`.",
           "type": "string",
           "const": "gdp-proof-producer"
+        },
+        {
+          "description": "Restrict calls of the configured proof or brand `factories` to\nexplicitly allowed modules.",
+          "type": "string",
+          "const": "proof-producer"
         }
       ]
     },
@@ -245,6 +268,34 @@
           "type": "string",
           "const": "unknown"
         }
+      ]
+    },
+    "RulePackSymbol": {
+      "description": "One exported symbol named by a rule: an export of an npm package or of a\nproject module. Set exactly one of `package` and `module`.",
+      "type": "object",
+      "properties": {
+        "package": {
+          "description": "Import specifier of an npm package, matched exactly against the\nwritten specifier. A subpath such as `effect/Brand` is allowed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "module": {
+          "description": "Project-root-relative path of the module that exports the symbol,\nsuch as `src/auth/proofs.ts`. Fallow follows re-exports of this module\nto the module that declares the symbol.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "export": {
+          "description": "Export name, with a dot-separated member path for a namespace member\n(`Brand.refined`). Use `default` for a default export.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "export"
       ]
     },
     "Severity": {

@@ -17751,7 +17751,7 @@
         },
         "matched": {
           "type": "string",
-          "description": "What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,\nor the exported name for `banned-export`. For `gdp-proof-producer`, the canonical factory with its JSON-quoted literal label or `...` for a dynamic label.\nFor `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.\n`<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,\nor `side-effect`.\nFor `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files."
+          "description": "What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,\nor the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.\nFor `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.\n`<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,\nor `side-effect`.\nFor `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files."
         },
         "severity": {
           "description": "Effective severity for this finding (per-rule `severity`, else the\n`rules.\"policy-violation\"` master).",
@@ -17828,7 +17828,12 @@
         {
           "type": "string",
           "const": "gdp-proof-producer",
-          "description": "A resolved gdp-ts proof factory call occurred outside allowed modules."
+          "description": "A resolved gdp-ts proof factory call occurred outside allowed modules,\nor a `gdp-proof-producer` rule with `uniqueKinds` found a duplicate kind."
+        },
+        {
+          "type": "string",
+          "const": "proof-producer",
+          "description": "A `proof-producer` rule found a factory call outside allowed modules,\na proof kind created at two or more sites, or (with `strictProvenance`)\na call that fallow cannot trace to one origin."
         },
         {
           "type": "string",
@@ -21658,7 +21663,7 @@
     },
     "ReviewBriefSchemaVersion": {
       "type": "integer",
-      "const": 16,
+      "const": 17,
       "description": "Independently-versioned wire-version newtype for the brief envelope.\nSerializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`."
     },
     "RiskClass": {
@@ -27226,7 +27231,7 @@
     },
     "CheckSchemaVersion": {
       "type": "integer",
-      "const": 12,
+      "const": 13,
       "description": "Schema projection for the dead-code envelope's exact version."
     },
     "CombinedSchemaVersion": {
@@ -32225,7 +32230,7 @@
     },
     "ArchitectureSchemaVersion": {
       "type": "integer",
-      "const": 3,
+      "const": 4,
       "description": "Schema projection for the architecture envelope's exact version.\n\nThe schema emitter registers this type by name and points the\n`ArchitectureOutput` and `ArchitectureGroupedOutput` definitions at it."
     },
     "ArchitectureGroupedOutput": {

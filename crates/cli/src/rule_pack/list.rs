@@ -35,7 +35,7 @@ fn emit_json(config: &ResolvedConfig, json_style: crate::json_style::JsonStyle) 
                     "rules": pack.rules.iter().map(|rule| {
                         let mut output = json!({
                             "id": rule.id,
-                            "kind": rule_kind(rule.kind),
+                            "kind": rule.kind.as_str(),
                             "severity": effective_severity(rule, config.rules.policy_violation).to_string(),
                             "patterns": rule_patterns(rule),
                             "files": rule.files,
@@ -45,9 +45,20 @@ fn emit_json(config: &ResolvedConfig, json_style: crate::json_style::JsonStyle) 
                         if !rule.allow_names.is_empty() {
                             output["allowNames"] = json!(rule.allow_names);
                         }
-                        if rule.kind == RulePackRuleKind::GdpProofProducer {
+                        if rule.kind.is_proof_producer() {
                             output["allowedFiles"] = json!(rule.allowed_files);
                             output["proofKinds"] = json!(rule.proof_kinds);
+                            if rule.kind == RulePackRuleKind::ProofProducer {
+                                output["uniqueKinds"] = json!(rule.checks_unique_kinds());
+                                output["strictProvenance"] = json!(rule.strict_provenance);
+                            } else {
+                                if let Some(unique_kinds) = rule.unique_kinds {
+                                    output["uniqueKinds"] = json!(unique_kinds);
+                                }
+                                if rule.strict_provenance {
+                                    output["strictProvenance"] = json!(true);
+                                }
+                            }
                         }
                         output
                     }).collect::<Vec<_>>(),
@@ -97,14 +108,14 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
                 "  - {} [{}] {}: {}{}",
                 rule.id,
                 severity,
-                rule_kind(rule.kind),
+                rule.kind.as_str(),
                 pattern_text,
                 allowed_names
             );
             if let Some(message) = &rule.message {
                 println!("    {message}");
             }
-            if rule.kind == RulePackRuleKind::GdpProofProducer {
+            if rule.kind.is_proof_producer() {
                 println!("    Allowed producers: {}", rule.allowed_files.join(", "));
                 println!(
                     "    Proof kinds: {}",
@@ -125,16 +136,6 @@ fn effective_severity(rule: &RulePackRule, default_severity: Severity) -> Severi
     rule.severity.unwrap_or(default_severity)
 }
 
-fn rule_kind(kind: RulePackRuleKind) -> &'static str {
-    match kind {
-        RulePackRuleKind::BannedCall => "banned-call",
-        RulePackRuleKind::BannedImport => "banned-import",
-        RulePackRuleKind::BannedEffect => "banned-effect",
-        RulePackRuleKind::BannedExport => "banned-export",
-        RulePackRuleKind::GdpProofProducer => "gdp-proof-producer",
-    }
-}
-
 fn rule_patterns(rule: &RulePackRule) -> Vec<String> {
     match rule.kind {
         RulePackRuleKind::BannedCall => rule.callees.clone(),
@@ -145,7 +146,11 @@ fn rule_patterns(rule: &RulePackRule) -> Vec<String> {
             .map(|effect| effect.as_str().to_string())
             .collect(),
         RulePackRuleKind::BannedExport => rule.exports.clone(),
-        RulePackRuleKind::GdpProofProducer => vec!["@gdp-ts/core.defineProof".to_string()],
+        RulePackRuleKind::GdpProofProducer | RulePackRuleKind::ProofProducer => rule
+            .proof_factories()
+            .iter()
+            .map(fallow_config::RulePackSymbol::label)
+            .collect(),
     }
 }
 

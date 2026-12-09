@@ -47,11 +47,28 @@ error by suppressing a downstream detector.
   Without the lookup, the finding names line 1 and a
   `fallow-ignore-next-line` comment above the re-export does not suppress it
   (issue #5818).
-  Opt-in `gdp-proof-producer` rule-pack policies also check every analyzed
-  file. They join scope-resolved imported call sites with resolved imports
-  and re-exports to restrict gdp-ts factory creation. Each applicable rule
-  reports independently. Kind-specific rules match only literal strings;
-  arbitrary wrappers and ambiguous origins remain outside the check.
+  Opt-in `proof-producer` and `gdp-proof-producer` rule-pack policies also
+  check every analyzed file. They join scope-resolved imported call sites
+  with resolved imports and re-exports to restrict proof factory creation
+  (`crates/core/src/analyze/policy/gdp.rs`). A `package` factory matches the
+  origin `External(specifier, export path)`. For `proof-producer`, it also
+  matches the declaring module of each workspace or self package module that
+  an import of the exact specifier reaches, because fallow traces such
+  imports into the package source. `gdp-proof-producer` keeps one shortcut
+  instead: an import of `@gdp-ts/core` that resolves into the project is the
+  package origin, which keeps its findings in the `@gdp-ts/core` repository
+  itself. A `module` factory is resolved once through the exports of the
+  named file, so the configured module can itself be a barrel. A call inside
+  the declaring module is not an imported call site; the scan reads it from
+  the call facts of that module, so a `module` factory turns on call facts
+  (`ResolvedConfig::reads_call_facts`). Each applicable rule reports
+  independently. Kind-specific rules match only literal strings. The
+  duplicate-kind pass runs after the per-file scan, because it compares
+  sites across files. It reads suppressions only for sites that it reports,
+  and a suppressed site still counts for the other sites of its kind. An
+  allowed call never reads a suppression, so a comment above it stays stale.
+  Arbitrary wrappers stay outside the check, and ambiguous origins pass
+  unless the rule sets `strictProvenance`.
   Import rules follow re-export chains. A named or default import or
   re-export through a barrel is judged against the zone of the module that
   declares the symbol, and `to_path` is that origin module. The optional
