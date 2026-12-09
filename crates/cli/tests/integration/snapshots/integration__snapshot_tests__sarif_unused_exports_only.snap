@@ -183,6 +183,19 @@ expression: redact_sarif_version(&json_str)
               }
             },
             {
+              "id": "fallow/low-signal-test",
+              "shortDescription": {
+                "text": "Test provides weak or noisy verification signal"
+              },
+              "fullDescription": {
+                "text": "A test case in a test file that matches one of five categories: `smoke` (no assertion, or only weak existence or non-throw assertions), `mock-call-mirror` (only mock-call assertions), `real-timer-wait` (awaits real time without fake timers), `wall-clock-perf` (asserts elapsed wall-clock time), or `duplicate-table-case` (a `.each` table repeats an earlier row). Configure `lowSignalTests.categories` to select a subset of categories, and `lowSignalTests.keep` to exempt test files whose static import reach includes a matching source file. Production mode skips test files and reports no findings. Defaults to `off`."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/low-signal-test/",
+              "defaultConfiguration": {
+                "level": "none"
+              }
+            },
+            {
               "id": "fallow/unused-namespace-member",
               "shortDescription": {
                 "text": "Namespace member is never referenced"
