@@ -35020,6 +35020,17 @@
           ],
           "description": "The replay of the mutant. Present only with `--replay`."
         },
+        "authored": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationAuthoredRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The entry of an authored mutant. Absent for an operator mutant."
+        },
         "kind": {
           "type": "string",
           "const": "mutation-inspect",
@@ -36355,6 +36366,16 @@
           "type": "string",
           "const": "mutant-not-reproduced",
           "description": "The file has the digest of the report, but the instrumentation does\nnot give the mutant."
+        },
+        {
+          "type": "string",
+          "const": "patch-missing",
+          "description": "The report holds no text of an authored edit, and the command got no\nauthored mutants document (`--mutants`) with the entry."
+        },
+        {
+          "type": "string",
+          "const": "patch-changed",
+          "description": "The entry of the authored mutants document is not the patch of the\nreport: its `patch_sha256` differs."
         }
       ],
       "description": "Why an inspect packet is stale."
@@ -38395,6 +38416,17 @@
             }
           ],
           "description": "Why no test detected the mutant, from a `--survivor-causes` run:\n`cause.wanted` says what the next test needs. Present only for a\n`survived` task whose report has a cause."
+        },
+        "authored": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationAuthoredRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The entry of an authored mutant (`--mutants`). Absent for an operator\nmutant."
         }
       },
       "required": [
@@ -38519,6 +38551,13 @@
         "outcome": {
           "description": "What the recheck shows.",
           "$ref": "#/definitions/MutationRecheckOutcome"
+        },
+        "authored_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The `id` of an authored mutant. Absent for an operator mutant."
         }
       },
       "required": [
@@ -43090,6 +43129,23 @@
           "type": "integer",
           "description": "The 0-based byte column of the edit."
         },
+        "span": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "The byte span of the `find` text in the file, after a leading byte\norder mark. Absent in a report of version 3.56.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
         "function": {
           "type": [
             "string",
@@ -44524,6 +44580,29 @@
         }
       ],
       "description": "The verdict of one test."
+    },
+    "MutationAuthoredRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The `id` of the entry. `--verdicts`, `--recheck --mutant` and\n`inspect` take this id."
+        },
+        "author": {
+          "type": "string",
+          "description": "The `author` of the entry."
+        },
+        "intent": {
+          "type": "string",
+          "description": "The `intent` of the entry: what the edit breaks."
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "intent"
+      ],
+      "description": "The authored entry of a task or an inspect packet: the facts that the\nauthor wrote."
     }
   }
 }
