@@ -7,6 +7,7 @@
 //   node scripts/mutation-signal.mjs select [--workdir <dir>] [--projects a,b]
 //   node scripts/mutation-signal.mjs measure --bin <fallow> [--workdir <dir>]
 //     [--projects a,b] [--repeats 3] [--repeat-commits 10] [--out <file>]
+//     [--time-budget 10m] [--fresh]
 //   node scripts/mutation-signal.mjs fixture [--workdir <dir>] [--runs 3]
 //
 // `select` lists the commits that the frozen selection rule picks. `measure`
@@ -944,6 +945,13 @@ const fallowVersion = (bin) =>
     .stdout.split("\n")[0]
     .replace(/^fallow\s+/u, "");
 
+/**
+ * Replaces the work directory and the home directory in the ledger text, so
+ * that the error messages of failed runs do not publish local paths.
+ */
+export const redactPaths = (text, workdir, home) =>
+  text.replaceAll(workdir, "<workdir>").replaceAll(home, "<home>");
+
 /** Parses the command line. */
 export const parseArgs = (argv) => {
   const [command = "select", ...rest] = argv;
@@ -1068,7 +1076,7 @@ const main = () => {
     fixture: runFixture(options, rows),
     projects: results,
   };
-  const text = `${JSON.stringify(ledger, null, 2)}\n`;
+  const text = redactPaths(`${JSON.stringify(ledger, null, 2)}\n`, options.workdir, homedir());
   if (options.out === null) process.stdout.write(text);
   else writeFileSync(options.out, text);
 };

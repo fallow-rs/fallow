@@ -17,6 +17,7 @@ import {
   packageDirectory,
   parseArgs,
   parseLog,
+  redactPaths,
   runnableTests,
   selectCommits,
   summarize,
@@ -222,6 +223,14 @@ test("withVerdicts derives (b) and (c) from the saved test runs", () => {
   assert.deepEqual(withVerdicts({ status: "unsupported-runner" }), {
     status: "unsupported-runner",
   });
+});
+
+test("redactPaths hides the work directory and the home directory", () => {
+  const text = "Cannot find /h/u/.cache/w/work/a/x.js or /h/u/Library/y";
+  assert.equal(
+    redactPaths(text, "/h/u/.cache/w", "/h/u"),
+    "Cannot find <workdir>/work/a/x.js or <home>/Library/y",
+  );
 });
 
 test("runnableTests prefers named test files over helpers", () => {
