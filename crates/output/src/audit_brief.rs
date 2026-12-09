@@ -7,10 +7,9 @@ use serde_json::Value;
 
 /// Wire version for the `fallow audit --brief --format json` envelope.
 ///
-/// Version 16 tracks the embedded health contract: the runtime coverage
-/// `capture_quality.instances_observed` is optional and
-/// `evidence.test_coverage` adds the value `unknown`.
-pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 16;
+/// Version 17 tracks the embedded dead-code contract: `PolicyRuleKind` adds
+/// the value `proof-producer`.
+pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 17;
 
 /// Maximum number of affected-but-not-in-diff paths sampled into
 /// [`ImpactClosureFacts::affected_not_shown`].

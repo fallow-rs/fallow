@@ -231,7 +231,7 @@ export type TypeAwareAbstentionReason = ("no-project" | "ambiguous-project" | "b
 /**
  * Schema projection for the dead-code envelope's exact version.
  */
-export type CheckSchemaVersion = 12
+export type CheckSchemaVersion = 13
 /**
  * A direct property operation. Calls are not classified as writes.
  */
@@ -438,7 +438,7 @@ export type BoundaryViolationReason = ("disallowed_zone" | "internal_file")
 /**
  * Which policy rule kind produced a [`PolicyViolation`].
  */
-export type PolicyRuleKind = ("banned-call" | "banned-import" | "banned-effect" | "banned-export" | "gdp-proof-producer" | "banned-dependency")
+export type PolicyRuleKind = ("banned-call" | "banned-import" | "banned-effect" | "banned-export" | "gdp-proof-producer" | "proof-producer" | "banned-dependency")
 /**
  * Effective severity of a single [`PolicyViolation`]. Per-rule `severity`
  * overrides the `rules."policy-violation"` master; `off` rules emit nothing,
@@ -1709,7 +1709,7 @@ export type DupesSchemaVersion = (4 | 10)
  * The schema emitter registers this type by name and points the
  * `ArchitectureOutput` and `ArchitectureGroupedOutput` definitions at it.
  */
-export type ArchitectureSchemaVersion = 3
+export type ArchitectureSchemaVersion = 4
 /**
  * Wire-version discriminator for [`ImpactReport`]. Independent from the global
  * `SchemaVersion` (the impact report versions on its own cadence) and from the
@@ -1877,7 +1877,7 @@ export type VendorFlagState = ("on" | "off" | "rolled_out" | "archived" | "exper
  * Independently-versioned wire-version newtype for the brief envelope.
  * Serializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`.
  */
-export type ReviewBriefSchemaVersion = 16
+export type ReviewBriefSchemaVersion = 17
 /**
  * The exactly-three shippable decision categories (the SOLID-3). No cut category
  * (abstraction / deletion / convention / irreversibility) is representable: this
@@ -6595,7 +6595,7 @@ rule_id: string
 kind: PolicyRuleKind
 /**
  * What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
- * or the exported name for `banned-export`. For `gdp-proof-producer`, the canonical factory with its JSON-quoted literal label or `...` for a dynamic label.
+ * or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
  * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
  * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
  * or `side-effect`.

@@ -239,7 +239,7 @@ describe("renderStatusBarText", () => {
 
 describe("buildParamsFromCli", () => {
   const emptyCheck = (): FallowCheckResult => ({
-    schema_version: 12,
+    schema_version: 13,
     version: "0.0.0-test",
     elapsed_ms: 0,
     total_issues: 0,

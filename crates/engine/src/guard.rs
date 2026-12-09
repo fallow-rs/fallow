@@ -394,7 +394,7 @@ fn guard_policy_rule(
     Some(GuardPolicyRule {
         pack: pack.to_string(),
         rule_id: rule.id.clone(),
-        kind: rule_kind(rule.kind).to_string(),
+        kind: rule.kind.as_str().to_string(),
         patterns: rule_patterns(rule),
         allowed_names: rule.allow_names.clone(),
         allowed_files: rule.allowed_files.clone(),
@@ -403,16 +403,6 @@ fn guard_policy_rule(
         severity: severity.to_string(),
         suppress_token: format!("policy-violation:{pack}/{}", rule.id),
     })
-}
-
-const fn rule_kind(kind: RulePackRuleKind) -> &'static str {
-    match kind {
-        RulePackRuleKind::BannedCall => "banned-call",
-        RulePackRuleKind::BannedImport => "banned-import",
-        RulePackRuleKind::BannedEffect => "banned-effect",
-        RulePackRuleKind::BannedExport => "banned-export",
-        RulePackRuleKind::GdpProofProducer => "gdp-proof-producer",
-    }
 }
 
 fn rule_patterns(rule: &RulePackRule) -> Vec<String> {
@@ -425,7 +415,11 @@ fn rule_patterns(rule: &RulePackRule) -> Vec<String> {
             .map(|effect| effect.as_str().to_string())
             .collect(),
         RulePackRuleKind::BannedExport => rule.exports.clone(),
-        RulePackRuleKind::GdpProofProducer => vec!["@gdp-ts/core.defineProof".to_string()],
+        RulePackRuleKind::GdpProofProducer | RulePackRuleKind::ProofProducer => rule
+            .proof_factories()
+            .iter()
+            .map(fallow_config::RulePackSymbol::label)
+            .collect(),
     }
 }
 
@@ -448,7 +442,10 @@ mod tests {
             allow_names: Vec::new(),
             effects: Vec::new(),
             exports: Vec::new(),
+            factories: Vec::new(),
             allowed_files: Vec::new(),
+            unique_kinds: None,
+            strict_provenance: false,
             proof_kinds: Vec::new(),
             ignore_type_only: false,
             files: Vec::new(),

@@ -740,3 +740,247 @@ fn gdp_producer_accepts_identical_imports_across_embedded_script_blocks() {
         ]
     );
 }
+
+fn matched_by_file(results: &fallow_types::results::AnalysisResults) -> Vec<(String, String)> {
+    let mut matched: Vec<(String, String)> = results
+        .policy_violations
+        .iter()
+        .map(|finding| {
+            let path = finding.violation.path.to_string_lossy().replace('\\', "/");
+            let file = path[path.find("src/").expect("finding under src")..].to_owned();
+            (file, finding.violation.matched.clone())
+        })
+        .collect();
+    matched.sort();
+    matched
+}
+
+#[test]
+fn proof_producer_restricts_package_member_and_subpath_factories() {
+    let results = analyze_gdp_project(
+        &[
+            (
+                "src/index.ts",
+                "import { Brand } from 'effect'; import * as B from 'effect/Brand'; import { refined } from 'effect/Brand'; Brand.refined(isInt); B.refined('Sub'); refined('Named'); Brand.nominal();",
+            ),
+            (
+                "src/brands/user.ts",
+                "import { Brand } from 'effect'; Brand.refined('UserId');",
+            ),
+        ],
+        serde_json::json!([{
+            "id":"brands",
+            "kind":"proof-producer",
+            "factories":[{"package":"effect","export":"Brand.refined"},{"package":"effect/Brand","export":"refined"}],
+            "allowedFiles":["src/brands/**"]
+        }]),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [
+            (
+                "src/index.ts".to_owned(),
+                "effect.Brand.refined(...)".to_owned()
+            ),
+            (
+                "src/index.ts".to_owned(),
+                "effect/Brand.refined(\"Named\")".to_owned()
+            ),
+            (
+                "src/index.ts".to_owned(),
+                "effect/Brand.refined(\"Sub\")".to_owned()
+            ),
+        ]
+    );
+    assert!(
+        results
+            .policy_violations
+            .iter()
+            .all(|finding| finding.violation.kind
+                == fallow_types::results::PolicyRuleKind::ProofProducer)
+    );
+}
+
+#[test]
+fn proof_producer_resolves_local_module_factories_and_reports_duplicate_kinds() {
+    let results = analyze_gdp_project(
+        &[
+            (
+                "src/index.ts",
+                "import { mintProof } from './auth'; mintProof('IsOwner');",
+            ),
+            ("src/auth/index.ts", "export * from './proofs';"),
+            ("src/auth/proofs.ts", "export { mintProof } from './impl';"),
+            (
+                "src/auth/impl.ts",
+                "export function mintProof(kind) { return kind; }",
+            ),
+            (
+                "src/auth/admin.ts",
+                "import { mintProof } from './proofs'; mintProof('IsAdmin'); mintProof('IsMember');",
+            ),
+            (
+                "src/auth/other.ts",
+                "import { mintProof } from './impl'; mintProof('IsAdmin');",
+            ),
+            (
+                "src/unrelated.ts",
+                "import { mintProof } from './fake'; mintProof('IsAdmin');",
+            ),
+            (
+                "src/fake.ts",
+                "export function mintProof(kind) { return kind; }",
+            ),
+        ],
+        serde_json::json!([{
+            "id":"auth-proofs",
+            "kind":"proof-producer",
+            "factories":[{"module":"src/auth/proofs.ts","export":"mintProof"}],
+            "allowedFiles":["src/auth/**"]
+        }]),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [
+            (
+                "src/auth/admin.ts".to_owned(),
+                "duplicate src/auth/proofs.ts#mintProof(\"IsAdmin\")".to_owned()
+            ),
+            (
+                "src/auth/other.ts".to_owned(),
+                "duplicate src/auth/proofs.ts#mintProof(\"IsAdmin\")".to_owned()
+            ),
+            (
+                "src/index.ts".to_owned(),
+                "src/auth/proofs.ts#mintProof(\"IsOwner\")".to_owned()
+            ),
+        ]
+    );
+    let duplicate = results
+        .policy_violations
+        .iter()
+        .find(|finding| finding.violation.path.ends_with("src/auth/admin.ts"))
+        .unwrap();
+    assert!(
+        duplicate
+            .violation
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("src/auth/other.ts:1"),
+        "{duplicate:?}"
+    );
+}
+
+#[test]
+fn proof_producer_strict_provenance_reports_ambiguous_factory_calls() {
+    let rule = |id: &str, strict: bool| {
+        serde_json::json!({
+            "id": id,
+            "kind": "proof-producer",
+            "factories": [{"module": "src/proofs.ts", "export": "mintProof"}],
+            "allowedFiles": ["src/proofs.ts"],
+            "strictProvenance": strict
+        })
+    };
+    let results = analyze_gdp_project(
+        &[
+            (
+                "src/index.ts",
+                "import { mintProof } from './ambiguous'; import { other } from './ambiguous'; mintProof('Forged'); other('Unrelated');",
+            ),
+            (
+                "src/ambiguous.ts",
+                "export * from './proofs'; export * from './copy';",
+            ),
+            (
+                "src/proofs.ts",
+                "export function mintProof(kind) { return kind; } export function other(kind) { return kind; }",
+            ),
+            (
+                "src/copy.ts",
+                "export function mintProof(kind) { return kind; } export function other(kind) { return kind; }",
+            ),
+        ],
+        serde_json::json!([rule("strict", true), rule("lenient", false)]),
+    );
+    let findings: Vec<_> = results
+        .policy_violations
+        .iter()
+        .map(|finding| {
+            (
+                finding.violation.rule_id.as_str(),
+                finding.violation.matched.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(findings, [("strict", "unresolved mintProof(\"Forged\")")]);
+}
+
+#[test]
+fn gdp_producer_reports_duplicate_kinds_only_when_enabled_and_counts_suppressed_sites() {
+    let files = [
+        (
+            "src/trusted/a.ts",
+            "import { defineProof } from '@gdp-ts/core';\n// fallow-ignore-next-line policy-violation\ndefineProof('CanDelete');",
+        ),
+        (
+            "src/trusted/b.ts",
+            "import { defineProof } from '@gdp-ts/core'; defineProof('CanDelete');",
+        ),
+    ];
+    let default_results = analyze_gdp_project(
+        &files,
+        serde_json::json!([{"id":"trusted","kind":"gdp-proof-producer","allowedFiles":["src/trusted/**"]}]),
+    );
+    assert!(default_results.policy_violations.is_empty());
+
+    let unique_results = analyze_gdp_project(
+        &files,
+        serde_json::json!([{"id":"trusted","kind":"gdp-proof-producer","allowedFiles":["src/trusted/**"],"uniqueKinds":true}]),
+    );
+    assert_eq!(
+        matched_by_file(&unique_results),
+        [(
+            "src/trusted/b.ts".to_owned(),
+            "duplicate @gdp-ts/core.defineProof(\"CanDelete\")".to_owned()
+        )]
+    );
+    assert_eq!(
+        unique_results.policy_violations[0].violation.kind,
+        fallow_types::results::PolicyRuleKind::GdpProofProducer
+    );
+}
+
+#[test]
+fn proof_producer_duplicate_message_names_at_most_three_other_sites() {
+    let files: Vec<(String, String)> = (0..5)
+        .map(|index| {
+            (
+                format!("src/brands/b{index}.ts"),
+                "import { brand } from 'effect/Schema'; brand('UserId');".to_owned(),
+            )
+        })
+        .collect();
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let results = analyze_gdp_project(
+        &borrowed,
+        serde_json::json!([{
+            "id":"brands",
+            "kind":"proof-producer",
+            "factories":[{"package":"effect/Schema","export":"brand"}],
+            "allowedFiles":["src/brands/**"]
+        }]),
+    );
+    assert_eq!(results.policy_violations.len(), 5);
+    let message = results.policy_violations[0]
+        .violation
+        .message
+        .as_deref()
+        .unwrap();
+    assert_eq!(message.matches("src/brands/").count(), 3, "{message}");
+    assert!(message.contains("and 1 more site."), "{message}");
+}

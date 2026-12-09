@@ -50,8 +50,13 @@ pub enum PolicyRuleKind {
     BannedEffect,
     /// An exported name matched a `banned-export` rule.
     BannedExport,
-    /// A resolved gdp-ts proof factory call occurred outside allowed modules.
+    /// A resolved gdp-ts proof factory call occurred outside allowed modules,
+    /// or a `gdp-proof-producer` rule with `uniqueKinds` found a duplicate kind.
     GdpProofProducer,
+    /// A `proof-producer` rule found a factory call outside allowed modules,
+    /// a proof kind created at two or more sites, or (with `strictProvenance`)
+    /// a call that fallow cannot trace to one origin.
+    ProofProducer,
     /// A `package.json` dependency or source import, re-export, `require()`,
     /// dynamic `import()`, or `require.resolve()` matched a top-level
     /// `bannedDependencies` rule.
@@ -100,7 +105,7 @@ pub struct PolicyViolation {
     /// Which rule kind matched.
     pub kind: PolicyRuleKind,
     /// What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
-    /// or the exported name for `banned-export`. For `gdp-proof-producer`, the canonical factory with its JSON-quoted literal label or `...` for a dynamic label.
+    /// or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
     /// For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
     /// `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
     /// or `side-effect`.

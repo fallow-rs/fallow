@@ -79,7 +79,7 @@ const fn policy_kind_noun(kind: PolicyRuleKind) -> &'static str {
         PolicyRuleKind::BannedImport => "import",
         PolicyRuleKind::BannedEffect => "effect",
         PolicyRuleKind::BannedExport => "export",
-        PolicyRuleKind::GdpProofProducer => "proof producer",
+        PolicyRuleKind::GdpProofProducer | PolicyRuleKind::ProofProducer => "proof producer",
         PolicyRuleKind::BannedDependency => "dependency",
     }
 }
@@ -121,6 +121,8 @@ fn policy_fix_note(
         )
     } else if violation.kind == PolicyRuleKind::GdpProofProducer {
         "This check resolves the gdp-ts factory through static imports and unambiguous re-exports. Move proof creation to an allowed module. It does not verify authorization logic or follow arbitrary wrappers.".to_owned()
+    } else if violation.kind == PolicyRuleKind::ProofProducer {
+        "This check resolves the configured proof factories through static imports and unambiguous re-exports. Create each proof kind once, in an allowed module. It does not verify authorization logic or follow arbitrary wrappers.".to_owned()
     } else {
         format!(
             "Rule `{}/{}` from the configured rule packs bans this {what}. The check is syntactic: it does not follow aliased or re-bound callees, and import matching uses the raw specifier",
