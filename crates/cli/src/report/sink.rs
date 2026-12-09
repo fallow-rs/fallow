@@ -101,6 +101,216 @@ pub fn flush() -> io::Result<()> {
     }
 }
 
+/// Stream a line of report content directly to the active sink (capture
+/// buffer, file sink, or buffered retrying stdout) followed by a trailing
+/// newline.
+///
+/// Avoids materializing a full serialized `String` in memory for large JSON
+/// reports while preserving `--output-file`, `--json-file` capture,
+/// non-blocking pipe retries, and `BrokenPipe` handling.
+///
+/// # Errors
+///
+/// Propagates any error returned by `write`.
+pub fn write_streamed_line<E>(
+    write: impl FnOnce(&mut dyn Write) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut inner = lock();
+    if let Some(buffer) = inner.capture.as_mut() {
+        let mut bytes = Vec::new();
+        write(&mut bytes)?;
+        bytes.push(b'\n');
+        match String::from_utf8(bytes) {
+            Ok(text) => buffer.push_str(&text),
+            Err(error) => buffer.push_str(&String::from_utf8_lossy(error.as_bytes())),
+        }
+        return Ok(());
+    }
+    if inner.error.is_some() {
+        return Ok(());
+    }
+    if inner.file.is_some() {
+        let mut file_error: Option<io::Error> = None;
+        let mut flushed_any = false;
+        let result = {
+            let Some(file_writer) = inner.file.as_mut() else {
+                return Ok(());
+            };
+            let mut adapter = StickyWriter {
+                inner: file_writer,
+                error: &mut file_error,
+            };
+            let mut chunked = AbortableChunkWriter::new(&mut adapter, &mut flushed_any);
+            let res = write(&mut chunked);
+            if res.is_ok() {
+                let _ = chunked.write_all(b"\n");
+                let _ = chunked.flush();
+            }
+            res
+        };
+        if result.is_ok() || flushed_any {
+            inner.wrote = true;
+        }
+        if let Some(error) = file_error {
+            inner.error = Some(error);
+        }
+        return result;
+    }
+    if !matches!(inner.stdout, StdoutState::Open) {
+        return Ok(());
+    }
+    let result = {
+        let stdout = io::stdout();
+        let mut retrying = RetryingStdoutWriter {
+            handle: stdout.lock(),
+            state: &mut inner.stdout,
+        };
+        let mut flushed_any = false;
+        let mut chunked = AbortableChunkWriter::new(&mut retrying, &mut flushed_any);
+        let res = write(&mut chunked);
+        if res.is_ok() {
+            let _ = chunked.write_all(b"\n");
+            let _ = chunked.flush();
+        }
+        res
+    };
+    drop(inner);
+    result
+}
+
+const STREAM_CHUNK_CAPACITY: usize = 64 * 1024;
+
+/// Buffered writer that drops unflushed bytes without writing to the inner
+/// writer if dropped before [`Write::flush`] is called.
+struct AbortableChunkWriter<'a, W> {
+    inner: &'a mut W,
+    buf: Vec<u8>,
+    flushed_any: &'a mut bool,
+}
+
+impl<'a, W: Write> AbortableChunkWriter<'a, W> {
+    fn new(inner: &'a mut W, flushed_any: &'a mut bool) -> Self {
+        Self {
+            inner,
+            buf: Vec::with_capacity(STREAM_CHUNK_CAPACITY),
+            flushed_any,
+        }
+    }
+
+    fn flush_buf(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        *self.flushed_any = true;
+        let result = self.inner.write_all(&self.buf);
+        self.buf.clear();
+        result
+    }
+}
+
+impl<W: Write> Write for AbortableChunkWriter<'_, W> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.buf.len() + data.len() > STREAM_CHUNK_CAPACITY {
+            self.flush_buf()?;
+            if data.len() >= STREAM_CHUNK_CAPACITY {
+                *self.flushed_any = true;
+                self.inner.write_all(data)?;
+                return Ok(data.len());
+            }
+        }
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flush_buf()?;
+        self.inner.flush()
+    }
+}
+
+struct StickyWriter<'a, W> {
+    inner: &'a mut W,
+    error: &'a mut Option<io::Error>,
+}
+
+impl<W: Write> Write for StickyWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.error.is_some() {
+            return Ok(buf.len());
+        }
+        match self.inner.write_all(buf) {
+            Ok(()) => Ok(buf.len()),
+            Err(error) => {
+                *self.error = Some(error);
+                Ok(buf.len())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.error.is_some() {
+            return Ok(());
+        }
+        if let Err(error) = self.inner.flush() {
+            *self.error = Some(error);
+        }
+        Ok(())
+    }
+}
+
+struct RetryingStdoutWriter<'a> {
+    handle: io::StdoutLock<'static>,
+    state: &'a mut StdoutState,
+}
+
+impl Write for RetryingStdoutWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !matches!(self.state, StdoutState::Open) {
+            return Ok(buf.len());
+        }
+        match write_chunk_retrying(&mut self.handle, buf, wait_until_stdout_writable) {
+            Ok(()) => Ok(buf.len()),
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+                *self.state = StdoutState::Closed;
+                Ok(buf.len())
+            }
+            Err(error) => {
+                *self.state = StdoutState::Failed(error);
+                Ok(buf.len())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !matches!(self.state, StdoutState::Open) {
+            return Ok(());
+        }
+        loop {
+            match self.handle.flush() {
+                Ok(()) => return Ok(()),
+                Err(error) => match retry_or_fail(error, &wait_until_stdout_writable) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == io::ErrorKind::BrokenPipe => {
+                        *self.state = StdoutState::Closed;
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        *self.state = StdoutState::Failed(err);
+                        return Ok(());
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub fn test_guard() -> std::sync::MutexGuard<'static, ()> {
+    tests::TEST_GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Write a line of report content (a trailing newline is added). Routed to the
 /// file sink when redirected, else stdout. Backs the `outln!` macro.
 pub fn write_fmt_line(args: fmt::Arguments<'_>) {
@@ -176,10 +386,10 @@ fn write_stdout_bytes(inner: &mut SinkInner, bytes: &[u8]) {
     }
 }
 
-/// Write all of `buf` and flush `writer`. On `WouldBlock`, call `wait` and try
+/// Write all of `buf` without flushing. On `WouldBlock`, call `wait` and try
 /// again with the remaining bytes. Retry on `Interrupted`. Return any other
 /// error.
-fn write_all_retrying<W: Write>(
+fn write_chunk_retrying<W: Write>(
     writer: &mut W,
     mut buf: &[u8],
     wait: impl Fn() -> io::Result<()>,
@@ -191,6 +401,18 @@ fn write_all_retrying<W: Write>(
             Err(error) => retry_or_fail(error, &wait)?,
         }
     }
+    Ok(())
+}
+
+/// Write all of `buf` and flush `writer`. On `WouldBlock`, call `wait` and try
+/// again with the remaining bytes. Retry on `Interrupted`. Return any other
+/// error.
+fn write_all_retrying<W: Write>(
+    writer: &mut W,
+    buf: &[u8],
+    wait: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    write_chunk_retrying(writer, buf, &wait)?;
     loop {
         match writer.flush() {
             Ok(()) => return Ok(()),
@@ -417,6 +639,48 @@ pub mod tests {
         outln!("after");
         flush().expect("flush ok");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "after\n");
+        reset();
+    }
+
+    #[test]
+    fn write_streamed_line_supports_capture_and_file_sink() {
+        let _g = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("streamed.json");
+        set_file_sink(std::fs::File::create(&path).expect("create"));
+
+        let (captured, res) =
+            capture(|| write_streamed_line(|writer| writer.write_all(br#"{"ok":true}"#)));
+        assert!(res.is_ok());
+        assert_eq!(captured, "{\"ok\":true}\n");
+
+        write_streamed_line(|writer| writer.write_all(br#"{"file":1}"#)).expect("file write");
+        assert!(wrote());
+        flush().expect("flush ok");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "{\"file\":1}\n"
+        );
+        reset();
+    }
+
+    #[test]
+    fn write_streamed_line_discards_unflushed_bytes_on_error() {
+        let _g = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("failed.json");
+        set_file_sink(std::fs::File::create(&path).expect("create"));
+
+        let res: Result<(), &'static str> = write_streamed_line(|writer| {
+            let _ = writer.write_all(b"{");
+            Err("boom")
+        });
+        assert_eq!(res, Err("boom"));
+        assert!(!wrote());
+        flush().expect("flush ok");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "");
         reset();
     }
 }

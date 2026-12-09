@@ -4,6 +4,7 @@
 //! contracts live in `fallow-types`. These envelope DTOs stay engine-neutral
 //! and are shared by schema emission, JSON output, and programmatic consumers.
 
+use std::io;
 use std::time::Duration;
 
 use fallow_types::envelope::{ElapsedMs, Meta, SchemaVersion, ToolVersion};
@@ -215,6 +216,76 @@ where
     let mut value = serialize_named_json_output(output, "dupes")?;
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
+}
+
+#[derive(Serialize)]
+struct TrailingTelemetryOnly<'a> {
+    telemetry: TrailingRunId<'a>,
+}
+
+#[derive(Serialize)]
+struct TrailingRunId<'a> {
+    analysis_run_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct DirectDupesJsonEnvelope<'a, Report, Group> {
+    kind: &'static str,
+    #[serde(flatten)]
+    envelope: &'a DupesOutput<Report, Group>,
+    #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
+    trailing_meta: Option<TrailingTelemetryOnly<'a>>,
+}
+
+/// Stream `fallow dupes --format json` directly to `writer` while stripping
+/// `root_prefix` in flight.
+///
+/// Intended for typed duplication report bodies (`DupesReportPayload`) that do
+/// not declare a top-level `kind` or `shared_state` field. Avoids building an
+/// intermediate `serde_json::Value` tree for the default non-`--explain` path
+/// while matching [`serialize_dupes_json_output`] plus
+/// [`crate::strip_root_prefix`] byte-for-byte on that contract.
+///
+/// # Errors
+///
+/// Returns a serde error when serialization or writing to `writer` fails.
+pub fn write_dupes_json_output<Report, Group, W>(
+    writer: W,
+    output: DupesOutput<Report, Group>,
+    analysis_run_id: Option<&str>,
+    root_prefix: &str,
+    pretty: bool,
+) -> Result<(), serde_json::Error>
+where
+    Report: Serialize,
+    Group: Serialize,
+    W: io::Write,
+{
+    if output.meta.is_none() {
+        let direct = DirectDupesJsonEnvelope {
+            kind: "dupes",
+            envelope: &output,
+            trailing_meta: analysis_run_id.map(|id| TrailingTelemetryOnly {
+                telemetry: TrailingRunId {
+                    analysis_run_id: id,
+                },
+            }),
+        };
+        return crate::json_paths_stream::serialize_json_stripping_root_prefix(
+            writer,
+            &direct,
+            root_prefix,
+            pretty,
+        );
+    }
+
+    let mut value = serialize_dupes_json_output(output, analysis_run_id)?;
+    crate::strip_root_prefix(&mut value, root_prefix);
+    if pretty {
+        serde_json::to_writer_pretty(writer, &value)
+    } else {
+        serde_json::to_writer(writer, &value)
+    }
 }
 
 /// Inline suppression comment emitted for code duplication findings.

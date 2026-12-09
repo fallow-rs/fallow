@@ -1,5 +1,6 @@
 //! Shared JSON output assembly for CLI and programmatic consumers.
 
+use std::io;
 use std::path::Path;
 use std::time::Duration;
 
@@ -345,6 +346,57 @@ pub fn serialize_duplication_json(
 ) -> Result<serde_json::Value, serde_json::Error> {
     let payload =
         DupesReportPayload::from_report_with_fragments(input.report, input.include_fragments);
+    serialize_duplication_json_with_payload(input, payload)
+}
+
+/// Serialize duplication JSON from a prebuilt [`DupesReportPayload`].
+///
+/// Avoids rebuilding the payload when the caller already constructed it to
+/// derive next-step suggestions.
+///
+/// # Errors
+///
+/// Returns a serde error when the typed envelope cannot be converted to JSON.
+pub fn serialize_duplication_json_with_payload(
+    input: DuplicationJsonOutputInput<'_>,
+    mut payload: DupesReportPayload,
+) -> Result<serde_json::Value, serde_json::Error> {
+    if !input.include_fragments {
+        payload.strip_fragments();
+    }
+    let root_prefix = format!("{}/", input.root.display());
+    let run_id = input.telemetry_analysis_run_id;
+    let envelope = build_duplication_json_envelope(input, payload);
+    let mut output = fallow_output::serialize_dupes_json_output(envelope, run_id)?;
+    strip_root_prefix(&mut output, &root_prefix);
+    Ok(output)
+}
+
+/// Stream duplication JSON from a prebuilt [`DupesReportPayload`] directly to
+/// `writer` while stripping the project-root prefix in flight.
+///
+/// # Errors
+///
+/// Returns a serde error when serialization or writing to `writer` fails.
+pub fn write_duplication_json_with_payload<W: io::Write>(
+    writer: W,
+    input: DuplicationJsonOutputInput<'_>,
+    mut payload: DupesReportPayload,
+    pretty: bool,
+) -> Result<(), serde_json::Error> {
+    if !input.include_fragments {
+        payload.strip_fragments();
+    }
+    let root_prefix = format!("{}/", input.root.display());
+    let run_id = input.telemetry_analysis_run_id;
+    let envelope = build_duplication_json_envelope(input, payload);
+    fallow_output::write_dupes_json_output(writer, envelope, run_id, &root_prefix, pretty)
+}
+
+fn build_duplication_json_envelope(
+    input: DuplicationJsonOutputInput<'_>,
+    payload: DupesReportPayload,
+) -> DupesOutput<DupesReportPayload, DuplicationGroup> {
     let mut envelope: DupesOutput<DupesReportPayload, DuplicationGroup> =
         build_dupes_output(DupesOutputInput {
             gate_outcomes: input.gate_outcomes,
@@ -366,11 +418,7 @@ pub fn serialize_duplication_json(
             next_steps: input.next_steps,
         });
     envelope.package_baselines = input.package_baselines;
-    let mut output =
-        fallow_output::serialize_dupes_json_output(envelope, input.telemetry_analysis_run_id)?;
-    let root_prefix = format!("{}/", input.root.display());
-    strip_root_prefix(&mut output, &root_prefix);
-    Ok(output)
+    envelope
 }
 
 /// Build and serialize grouped duplication JSON through the API output boundary.
@@ -381,9 +429,24 @@ pub fn serialize_duplication_json(
 pub fn serialize_grouped_duplication_json(
     input: GroupedDuplicationJsonOutputInput<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let root_prefix = format!("{}/", input.root.display());
     let payload =
         DupesReportPayload::from_report_with_fragments(input.report, input.include_fragments);
+    serialize_grouped_duplication_json_with_payload(input, payload)
+}
+
+/// Serialize grouped duplication JSON from a prebuilt [`DupesReportPayload`].
+///
+/// # Errors
+///
+/// Returns a serde error when the typed envelope cannot be converted to JSON.
+pub fn serialize_grouped_duplication_json_with_payload(
+    input: GroupedDuplicationJsonOutputInput<'_>,
+    mut payload: DupesReportPayload,
+) -> Result<serde_json::Value, serde_json::Error> {
+    if !input.include_fragments {
+        payload.strip_fragments();
+    }
+    let root_prefix = format!("{}/", input.root.display());
     let mut envelope: DupesOutput<DupesReportPayload, DuplicationGroup> =
         build_dupes_output(DupesOutputInput {
             gate_outcomes: input.gate_outcomes,
@@ -574,5 +637,80 @@ mod tests {
         .expect("embedded payload serializes");
         assert_eq!(payload["schema_version"], CHECK_SCHEMA_VERSION);
         assert!(payload.get("kind").is_none());
+    }
+
+    #[test]
+    fn with_payload_dupes_serializers_enforce_include_fragments_false() {
+        use fallow_types::duplicates::{
+            CloneFamily, CloneGroup, CloneInstance, CloneLocation, DuplicationReport,
+            DuplicationStats,
+        };
+
+        let root = Path::new("/project");
+        let make_inst = |rel: &str| CloneInstance {
+            file: root.join(rel),
+            start_line: 1,
+            end_line: 5,
+            start_col: 0,
+            end_col: 1,
+            fragment: "const duplicated = 42;".to_string(),
+            is_symlink: false,
+            added: None,
+        };
+        let group = CloneGroup {
+            instances: vec![make_inst("src/a.ts"), make_inst("src/b.ts")],
+            token_count: 50,
+            line_count: 5,
+            similarity: None,
+            location: CloneLocation::Source,
+        };
+        let report = DuplicationReport {
+            clone_groups: vec![group.clone()],
+            clone_families: vec![CloneFamily {
+                files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
+                groups: vec![group],
+                total_duplicated_lines: 5,
+                total_duplicated_tokens: 50,
+                suggestions: Vec::new(),
+            }],
+            mirrored_directories: Vec::new(),
+            range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
+            stats: DuplicationStats::default(),
+        };
+        let make_input = || DuplicationJsonOutputInput {
+            package_baselines: Vec::new(),
+            baseline_staleness: None,
+            gate_outcomes: None,
+            request_outcomes: None,
+            report: &report,
+            root,
+            elapsed: Duration::ZERO,
+            include_fragments: false,
+            meta: None,
+            workspace_diagnostics: Vec::new(),
+            next_steps: Vec::new(),
+            telemetry_analysis_run_id: None,
+        };
+
+        let payload = DupesReportPayload::from_report(&report);
+        let dom = serialize_duplication_json_with_payload(make_input(), payload.clone())
+            .expect("dom serialize");
+        assert!(
+            dom["clone_groups"][0]["instances"][0]
+                .get("fragment")
+                .is_none()
+        );
+        assert!(
+            dom["clone_families"][0]["groups"][0]["instances"][0]
+                .get("fragment")
+                .is_none()
+        );
+
+        let mut streamed = Vec::new();
+        write_duplication_json_with_payload(&mut streamed, make_input(), payload, false)
+            .expect("stream serialize");
+        let expected = serde_json::to_string(&dom).expect("dom to_string");
+        assert_eq!(String::from_utf8(streamed).expect("utf8"), expected);
     }
 }

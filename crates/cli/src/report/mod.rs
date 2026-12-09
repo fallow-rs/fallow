@@ -6,6 +6,7 @@ pub(crate) mod colorize;
 mod compact;
 pub(crate) mod config_pattern_text;
 pub mod dupes_grouping;
+mod dupes_json;
 pub(crate) mod gate_outcome_text;
 pub mod github;
 pub mod github_annotations;
