@@ -269,6 +269,7 @@
         "unused-protected-class-members": "off",
         "namespace-escapes": "off",
         "test-only-exports": "off",
+        "low-signal-tests": "off",
         "unused-store-members": "warn",
         "unprovided-injects": "warn",
         "unrendered-components": "warn",
@@ -344,6 +345,10 @@
     "effect": {
       "description": "Options for projects that use the Effect library, containing `schemaExportsAsTypes` (default: `false`).\n\nSet `{ \"schemaExportsAsTypes\": true }` to report unused exported Effect schemas under `unused-types` instead of `unused-exports`, so `\"unused-types\": \"off\"` hides them. Recognized schemas include classes extending `Schema` class factories (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, and the other `Schema` factories), `const` schemas (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand(\"Id\"))`), re-exports of schemas from other modules, and in modules that import Effect, chains on imported schemas (`Imported.pipe(Schema.brand(\"Id\"))`, `Imported.annotations({...})`) and aliases (`export const Copy = Imported`).\n\nAlso recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.",
       "$ref": "#/$defs/EffectConfig"
+    },
+    "lowSignalTests": {
+      "description": "Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).",
+      "$ref": "#/$defs/LowSignalTestsConfig"
     },
     "boundaries": {
       "description": "Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `error`).\n\nSupports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).",
@@ -2035,6 +2040,11 @@
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
+        "low-signal-tests": {
+          "description": "Tests with weak or noisy verification signal: smoke tests, mock-call\nmirrors, real timer waits, wall-clock performance assertions, and\nduplicate `.each` table rows. Opt-in; defaults to `off`.",
+          "$ref": "#/$defs/Severity",
+          "default": "off"
+        },
         "unused-store-members": {
           "description": "Pinia store members (`state`, `getters`, `actions`, or setup-store\nreturn keys) declared but never accessed anywhere in the project.\n\nDefaults to `warn` because store plugins, `$onAction`, and dynamic\ndispatch can access members without direct references. Findings at\n`warn` do not change the CLI exit code unless `--fail-on-issues` is\nset; the GitHub Action's dead-code count gate counts them unless\n`fail-on-issues` is `false`. Set to `error` to enforce in CI.",
           "$ref": "#/$defs/Severity",
@@ -2414,6 +2424,60 @@
         }
       },
       "additionalProperties": false
+    },
+    "LowSignalTestsConfig": {
+      "description": "Options for the `low-signal-tests` rule.",
+      "type": "object",
+      "properties": {
+        "categories": {
+          "description": "Categories to enable. When omitted, all five categories run.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LowSignalTestCategory"
+          }
+        },
+        "keep": {
+          "description": "Root-relative source globs. A test file whose static import reach\nincludes a matching file produces no findings.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LowSignalTestCategory": {
+      "description": "Category of a low-signal test finding.",
+      "oneOf": [
+        {
+          "description": "Test has no assertion, or only weak existence or non-throw assertions.",
+          "type": "string",
+          "const": "smoke"
+        },
+        {
+          "description": "Test only asserts mock calls and never checks a value or state.",
+          "type": "string",
+          "const": "mock-call-mirror"
+        },
+        {
+          "description": "Test awaits a real timer without fake timers.",
+          "type": "string",
+          "const": "real-timer-wait"
+        },
+        {
+          "description": "Test asserts elapsed wall-clock time with an ordering matcher.",
+          "type": "string",
+          "const": "wall-clock-perf"
+        },
+        {
+          "description": "Parameterized `.each` table repeats an earlier row.",
+          "type": "string",
+          "const": "duplicate-table-case"
+        }
+      ]
     },
     "BoundaryConfig": {
       "description": "Architecture boundary configuration.",
@@ -3149,6 +3213,17 @@
         },
         "test-only-exports": {
           "description": "Override severity for `test-only-exports` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low-signal-tests": {
+          "description": "Override severity for `low-signal-tests` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"

@@ -23,6 +23,7 @@ export const ISSUE_TYPE_DEFAULTS = {
   "unused-protected-class-members": true,
   "namespace-escapes": true,
   "test-only-exports": true,
+  "low-signal-tests": true,
   "unused-namespace-members": true,
   "unused-store-members": true,
   "unresolved-imports": true,
@@ -90,6 +91,7 @@ export const ISSUE_TYPE_ALIASES: Readonly<Record<string, IssueTypeKey>> = {
   "empty-catalog": "empty-catalog-groups",
   "empty-catalog-group": "empty-catalog-groups",
   "invalid-client-exports": "invalid-client-export",
+  "low-signal-test": "low-signal-tests",
   "misconfigured-dependency-override": "misconfigured-dependency-overrides",
   "misconfigured-override": "misconfigured-dependency-overrides",
   "misconfigured-overrides": "misconfigured-dependency-overrides",
@@ -201,6 +203,10 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   {
     "code": "test-only-export",
     "label": "Test-Only Exports"
+  },
+  {
+    "code": "low-signal-test",
+    "label": "Low-Signal Tests"
   },
   {
     "code": "unused-namespace-member",

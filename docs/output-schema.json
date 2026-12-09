@@ -760,6 +760,13 @@
           },
           "description": "Exported values that only test-side files use. Default-scope runs\nonly: a production run reports such an export as an unused export.\nThe rule is `off` by default, so this array is empty unless a config\nturns it on."
         },
+        "low_signal_tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LowSignalTestFinding"
+          },
+          "description": "Low-signal test findings. The rule is `off` by default, so this array\nis empty unless a config turns it on."
+        },
         "unused_store_members": {
           "type": "array",
           "items": {
@@ -1475,6 +1482,13 @@
             "$ref": "#/definitions/TestOnlyExportFinding"
           },
           "description": "Exported values that only test-side files use. Default-scope runs\nonly: a production run reports such an export as an unused export.\nThe rule is `off` by default, so this array is empty unless a config\nturns it on."
+        },
+        "low_signal_tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LowSignalTestFinding"
+          },
+          "description": "Low-signal test findings. The rule is `off` by default, so this array\nis empty unless a config turns it on."
         },
         "unused_store_members": {
           "type": "array",
@@ -6710,6 +6724,10 @@
           "type": "integer",
           "description": "Exported values that only test-side files use. Omitted when zero,\nbecause the rule is `off` by default."
         },
+        "low_signal_tests": {
+          "type": "integer",
+          "description": "Low-signal test findings. Omitted when zero, because the rule is `off`\nby default."
+        },
         "unused_store_members": {
           "type": "integer",
           "description": "Unused store members."
@@ -7589,6 +7607,13 @@
             "$ref": "#/definitions/TestOnlyExportFinding"
           },
           "description": "Exported values that only test-side files use. Default-scope runs\nonly: a production run reports such an export as an unused export.\nThe rule is `off` by default, so this array is empty unless a config\nturns it on."
+        },
+        "low_signal_tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LowSignalTestFinding"
+          },
+          "description": "Low-signal test findings. The rule is `off` by default, so this array\nis empty unless a config turns it on."
         },
         "unused_store_members": {
           "type": "array",
@@ -32550,6 +32575,13 @@
           },
           "description": "Exported values that only test-side files use. Default-scope runs\nonly: a production run reports such an export as an unused export.\nThe rule is `off` by default, so this array is empty unless a config\nturns it on."
         },
+        "low_signal_tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LowSignalTestFinding"
+          },
+          "description": "Low-signal test findings. The rule is `off` by default, so this array\nis empty unless a config turns it on."
+        },
         "unused_store_members": {
           "type": "array",
           "items": {
@@ -44615,6 +44647,117 @@
         "intent"
       ],
       "description": "The authored entry of a task or an inspect packet: the facts that the\nauthor wrote."
+    },
+    "LowSignalTestFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Test file that contains the finding."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line number of the test call or duplicate row."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column offset."
+        },
+        "category": {
+          "description": "Low-signal test category.",
+          "$ref": "#/definitions/LowSignalTestCategory"
+        },
+        "evidence": {
+          "type": "string",
+          "description": "Short evidence string describing why the test matched."
+        },
+        "title_path": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "Enclosing suite titles from outside in, then the test title.\nNon-literal titles are `null`."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a\n`~<k>` suffix when several findings of one type share an identity."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IssueAction"
+          },
+          "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path."
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "col",
+        "category",
+        "evidence",
+        "title_path",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for a [`LowSignalTest`] finding under the\n`low_signal_tests` key."
+    },
+    "LowSignalTestCategory": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "smoke",
+          "description": "Test has no assertion, or only weak existence or non-throw assertions."
+        },
+        {
+          "type": "string",
+          "const": "mock-call-mirror",
+          "description": "Test only asserts mock calls and never checks a value or state."
+        },
+        {
+          "type": "string",
+          "const": "real-timer-wait",
+          "description": "Test awaits a real timer without fake timers."
+        },
+        {
+          "type": "string",
+          "const": "wall-clock-perf",
+          "description": "Test asserts elapsed wall-clock time with an ordering matcher."
+        },
+        {
+          "type": "string",
+          "const": "duplicate-table-case",
+          "description": "Parameterized `.each` table repeats an earlier row."
+        }
+      ],
+      "description": "Category of a low-signal test finding."
     }
   }
 }

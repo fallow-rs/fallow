@@ -616,6 +616,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "--low-signal-tests",
+      "column": "Issue Type",
+      "seed": "Test provides weak or noisy verification signal"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "--misconfigured-dependency-overrides",
       "column": "Issue Type",
       "seed": "Package-manager override has an unparsable key or value"
@@ -997,6 +1003,12 @@
       "row": "long-file",
       "column": "Description",
       "seed": "File has more lines than the file-length threshold"
+    },
+    {
+      "section": "issue-types",
+      "row": "low-signal-test",
+      "column": "Description",
+      "seed": "Test provides weak or noisy verification signal; Opt-in check for test files; the rule defaults to off. Production mode skips test files."
     },
     {
       "section": "issue-types",

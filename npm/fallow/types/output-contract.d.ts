@@ -430,6 +430,10 @@ export type MemberKind = ("enum_member" | "class_method" | "class_property" | "n
  */
 export type NamespaceEscapeReason = ("whole-object-use" | "re-exported-binding" | "no-member-read")
 /**
+ * Category of a low-signal test finding.
+ */
+export type LowSignalTestCategory = ("smoke" | "mock-call-mirror" | "real-timer-wait" | "wall-clock-perf" | "duplicate-table-case")
+/**
  * Discriminator for [`ReExportCycle`]: which structural shape was detected.
  */
 export type ReExportCycleKind = ("multi-node" | "self-loop")
@@ -3659,6 +3663,11 @@ namespace_escapes?: NamespaceEscapeFinding[]
  */
 test_only_exports?: TestOnlyExportFinding[]
 /**
+ * Low-signal test findings. The rule is `off` by default, so this array
+ * is empty unless a config turns it on.
+ */
+low_signal_tests?: LowSignalTestFinding[]
+/**
  * Store members (Pinia `state` / `getters` / `actions` key, or a
  * setup-store returned key) declared but never accessed by any consumer
  * project-wide. Wrapped in [`UnusedStoreMemberFinding`]: same inner
@@ -4201,6 +4210,11 @@ namespace_escapes?: number
  * because the rule is `off` by default.
  */
 test_only_exports?: number
+/**
+ * Low-signal test findings. Omitted when zero, because the rule is `off`
+ * by default.
+ */
+low_signal_tests?: number
 /**
  * Unused store members.
  */
@@ -5643,6 +5657,54 @@ introduced?: (AuditIntroduced | null)
  * resolve for its path. CI formats read it for the annotation, SARIF
  * and CodeClimate level. Absent in output from older versions. Not
  * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`LowSignalTest`] finding under the
+ * `low_signal_tests` key.
+ */
+export interface LowSignalTestFinding {
+/**
+ * Test file that contains the finding.
+ */
+path: string
+/**
+ * 1-based line number of the test call or duplicate row.
+ */
+line: number
+/**
+ * 0-based byte column offset.
+ */
+col: number
+category: LowSignalTestCategory
+/**
+ * Short evidence string describing why the test matched.
+ */
+evidence: string
+/**
+ * Enclosing suite titles from outside in, then the test title.
+ * Non-literal titles are `null`.
+ */
+title_path: (string | null)[]
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: IssueAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
  */
 effective_severity?: (EffectiveSeverity | null)
 }
@@ -17333,6 +17395,11 @@ namespace_escapes?: NamespaceEscapeFinding[]
  */
 test_only_exports?: TestOnlyExportFinding[]
 /**
+ * Low-signal test findings. The rule is `off` by default, so this array
+ * is empty unless a config turns it on.
+ */
+low_signal_tests?: LowSignalTestFinding[]
+/**
  * Store members (Pinia `state` / `getters` / `actions` key, or a
  * setup-store returned key) declared but never accessed by any consumer
  * project-wide. Wrapped in [`UnusedStoreMemberFinding`]: same inner
@@ -19167,6 +19234,11 @@ namespace_escapes?: NamespaceEscapeFinding[]
  * turns it on.
  */
 test_only_exports?: TestOnlyExportFinding[]
+/**
+ * Low-signal test findings. The rule is `off` by default, so this array
+ * is empty unless a config turns it on.
+ */
+low_signal_tests?: LowSignalTestFinding[]
 /**
  * Store members (Pinia `state` / `getters` / `actions` key, or a
  * setup-store returned key) declared but never accessed by any consumer
@@ -26240,6 +26312,16 @@ export type DuplicateExportAlias = DuplicateExportAliasFinding;
  * this alias; new code should prefer `EmptyCatalogGroupFinding`.
  */
 export type EmptyCatalogGroup = EmptyCatalogGroupFinding;
+
+/**
+ * Backwards-compat alias for the pre-#384 bare `LowSignalTest` name.
+ * The wire shape is byte-identical: `LowSignalTestFinding` flattens the bare
+ * finding's fields via `#[serde(flatten)]` and adds `actions[]` plus
+ * the optional audit-mode `introduced` flag. Consumers that imported
+ * `LowSignalTest` from `fallow/types` pre-migration continue to work via
+ * this alias; new code should prefer `LowSignalTestFinding`.
+ */
+export type LowSignalTest = LowSignalTestFinding;
 
 /**
  * Backwards-compat alias for the pre-#384 bare `MisconfiguredDependencyOverride` name.

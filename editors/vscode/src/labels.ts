@@ -20,6 +20,7 @@ const CATEGORY_TO_REGISTRY_CODE = {
   "unused-protected-class-member": "unused-protected-class-member",
   "namespace-escape": "namespace-escape",
   "test-only-export": "test-only-export",
+  "low-signal-test": "low-signal-test",
   "unused-store-member": "unused-store-member",
   "unused-server-action": "unused-server-action",
   "unused-load-data-keys": "unused-load-data-key",

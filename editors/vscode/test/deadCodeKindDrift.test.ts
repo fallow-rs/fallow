@@ -207,6 +207,17 @@ const DEAD_CODE_WIRING = {
       actions: [],
     },
   },
+  "low-signal-test": {
+    field: "low_signal_tests",
+    category: "low-signal-test",
+    finding: {
+      ...loc,
+      category: "smoke",
+      evidence: "no assertion",
+      title_path: ["suite", "case"],
+      actions: [],
+    },
+  },
   "unused-server-action": {
     field: "unused_server_actions",
     category: "unused-server-action",

@@ -1504,6 +1504,9 @@ OUT_TOE=$(jq '.test_only_exports = [{"path": "src/lib.ts", "line": 3, "col": 13,
 assert_contains "$OUT_TOE" "::warning file=src/lib.ts,line=3,col=14,title=Test-only export::export seam is used only by 1 test-side file." "test-only export: singular text for one importer"
 assert_contains "$OUT_TOE" "export helper is used only by 7 test-side files." "test-only export: count includes the importers past the cap"
 
+OUT_LST=$(jq '.low_signal_tests = [{"path": "src/price.test.ts", "line": 12, "col": 2, "category": "smoke", "evidence": "no assertion", "title_path": ["checkout", "applies the discount"], "actions": []}]' "$FIXTURES/check.json" | jq -r -f "$JQ_DIR/annotations-check.jq" 2>&1)
+assert_contains "$OUT_LST" "::warning file=src/price.test.ts,line=12,col=3,title=Low-signal test::low-signal test (smoke): no assertion." "low-signal test: annotation text"
+
 OUT_ICE_FILTERED=$(jq '.invalid_client_exports = [{"path": "src/app.ts", "line": 5, "col": 0, "export_name": "metadata", "directive": "use client", "actions": []}, {"path": "src/other.ts", "line": 3, "col": 0, "export_name": "generateMetadata", "directive": "use client", "actions": []}]' "$FIXTURES/check.json" | jq --argjson changed '["src/app.ts"]' -f "$JQ_DIR/filter-changed.jq" 2>&1)
 assert_json_value "$OUT_ICE_FILTERED" '.invalid_client_exports | length' "1" "ice: filter-changed keeps only changed-file findings"
 
