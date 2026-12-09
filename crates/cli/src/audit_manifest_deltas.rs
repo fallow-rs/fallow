@@ -2,6 +2,90 @@
 //! `fallow audit --brief`. The shared audit runner reads the manifests
 //! (`fallow_api::audit_run::AuditManifestDeltas`).
 
+use std::path::PathBuf;
+
+use fallow_api::audit_run::{AuditManifestDeltas, ManifestReadInput};
+use fallow_config::WorkspaceInfo;
+use fallow_engine::workspace_scope::WorkspaceScope;
+use rustc_hash::FxHashSet;
+
+use super::AuditOptions;
+use crate::audit_brief::ReviewDeltas;
+use crate::audit_decision_surface::DependencyAnchor;
+use crate::check::CheckResult;
+
+/// The workspace selection of the audit (`--workspace`,
+/// `--changed-workspaces`). The head run already reported an invalid
+/// selection, so an error selects every workspace.
+pub(super) fn selected_workspaces(
+    opts: &AuditOptions<'_>,
+    workspaces: &[WorkspaceInfo],
+) -> Option<WorkspaceScope> {
+    fallow_engine::workspace_scope::resolve_workspace_scope(
+        opts.root,
+        opts.workspace,
+        opts.changed_workspaces,
+        workspaces,
+    )
+    .ok()
+    .flatten()
+}
+
+/// The dependency anchors and the new workspace packages of the review-brief
+/// benchmark corpus, read outside the timed path. Queries renames only when a
+/// manifest changed.
+pub(super) fn preloaded_manifest_deltas(
+    opts: &AuditOptions<'_>,
+    check: Option<&CheckResult>,
+    changed_files: &FxHashSet<PathBuf>,
+    base_ref: &str,
+) -> (Vec<DependencyAnchor>, Vec<String>) {
+    let renames = if changed_files
+        .iter()
+        .any(|path| path.ends_with("package.json"))
+    {
+        fallow_api::audit_run::renamed_files(opts.root, base_ref)
+    } else {
+        Vec::new()
+    };
+    let manifests = AuditManifestDeltas::read(
+        &ManifestReadInput {
+            root: opts.root,
+            base_ref,
+            changed_files,
+            renames: &renames,
+            shared_diff: None,
+        },
+        || super::audit_workspace_patterns(opts),
+        |workspaces| selected_workspaces(opts, workspaces),
+    );
+    (
+        manifests.dependency_anchors(check.and_then(|check| check.package_importers.as_ref())),
+        manifests.workspace_packages_added(),
+    )
+}
+
+/// Write the manifest keys onto the brief deltas. Git gives both manifest
+/// versions, so the keys need no base snapshot: without one, a manifest
+/// change still creates the deltas. Returns whether a base snapshot built the
+/// deltas, because the graph deltas and the decisions on them need one.
+pub(super) fn fill_review_deltas(
+    review_deltas: &mut Option<ReviewDeltas>,
+    dependency_anchors: &[DependencyAnchor],
+    workspace_packages_added: Vec<String>,
+) -> bool {
+    let has_base_snapshot = review_deltas.is_some();
+    if has_base_snapshot || !dependency_anchors.is_empty() || !workspace_packages_added.is_empty() {
+        let deltas = review_deltas.get_or_insert_with(Default::default);
+        fallow_api::dependency_deltas::fill_dependency_delta_keys(deltas, dependency_anchors);
+        fallow_api::dependency_deltas::fill_workspace_package_delta_keys(
+            deltas,
+            workspace_packages_added,
+        );
+    }
+    has_base_snapshot
+}
+
 /// The human lines of the advisory workspace changes: new workspace packages
 /// first, then new workspace dependency edges. Empty lists give no line.
 pub fn workspace_change_lines(packages: &[String], dependencies: &[String]) -> Vec<String> {

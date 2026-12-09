@@ -199,6 +199,16 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
         self.config.workspace_patterns.clone()
     }
 
+    fn workspace_scope(
+        &self,
+        workspaces: &[fallow_config::WorkspaceInfo],
+    ) -> Option<fallow_engine::workspace_scope::WorkspaceScope> {
+        // The head run already reported an invalid workspace selection.
+        crate::analysis_context::workspace_roots_for_session(self.resolved, workspaces)
+            .ok()
+            .flatten()
+    }
+
     fn create_base_checkout(
         &self,
         base_ref: &str,

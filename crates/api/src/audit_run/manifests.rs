@@ -7,8 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
+use fallow_config::WorkspaceInfo;
 use fallow_engine::changed_files::RenamedFile;
 use fallow_engine::module_graph::PackageImporters;
+use fallow_engine::workspace_scope::WorkspaceScope;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{BaseFileReader, BaseRead};
@@ -28,25 +30,48 @@ pub struct AuditManifestDeltas {
     pub workspaces: WorkspaceLookup,
 }
 
+/// The inputs of [`AuditManifestDeltas::read`].
+pub struct ManifestReadInput<'a> {
+    /// Head analysis root.
+    pub root: &'a Path,
+    /// The base ref of the run.
+    pub base_ref: &'a str,
+    /// The changed files of the run, absolute.
+    pub changed_files: &'a FxHashSet<PathBuf>,
+    /// The renames of the run.
+    pub renames: &'a [RenamedFile],
+    /// The opt-in shared diff of the run. Its rename records also mark a
+    /// manifest as moved.
+    pub shared_diff: Option<&'a fallow_output::DiffIndex>,
+}
+
 impl AuditManifestDeltas {
-    /// Read every changed `package.json` at head and at `base_ref`. A manifest
-    /// that git reports as moved from another manifest reads its base at the
-    /// pre-rename path, so a moved package is not new. Git also pairs a new
-    /// manifest with any file of similar text, such as a template JSON. Only a
-    /// manifest source keeps the package old.
+    /// Read every changed `package.json` at head and at the merge base of
+    /// `base_ref` and `HEAD`, so a base branch that moved on does not read as
+    /// a change of this branch.
+    ///
+    /// A manifest that the renames or the shared diff report as moved from
+    /// another manifest reads its base at the pre-rename path, so a moved
+    /// package is not new. Git also pairs a new manifest with any file of
+    /// similar text, such as a template JSON. Only a manifest source keeps the
+    /// package old.
+    ///
+    /// `workspace_patterns` gives the `workspaces.patterns` of the config.
+    /// `workspace_scope` gives the workspace selection of the run; a manifest
+    /// outside it is not read.
     ///
     /// Best effort: an unreadable head manifest is skipped, and a base-reader
     /// error stops the scan. Spawns no process and discovers no workspace when
     /// no manifest changed.
     #[must_use]
     pub fn read(
-        root: &Path,
-        base_ref: &str,
-        changed_files: &FxHashSet<PathBuf>,
-        renames: &[RenamedFile],
+        input: &ManifestReadInput<'_>,
         workspace_patterns: impl FnOnce() -> Vec<String>,
+        workspace_scope: impl FnOnce(&[WorkspaceInfo]) -> Option<WorkspaceScope>,
     ) -> Self {
-        let mut manifests: Vec<(String, &PathBuf)> = changed_files
+        let root = input.root;
+        let mut manifests: Vec<(String, &PathBuf)> = input
+            .changed_files
             .iter()
             .filter_map(|abs| {
                 let rel = abs.strip_prefix(root).ok()?;
@@ -57,6 +82,16 @@ impl AuditManifestDeltas {
         if manifests.is_empty() {
             return Self::default();
         }
+        let workspaces = fallow_engine::discover::discover_workspace_packages_with_patterns(
+            root,
+            &workspace_patterns(),
+        );
+        if let Some(scope) = workspace_scope(&workspaces) {
+            manifests.retain(|(_, abs)| scope.contains(abs));
+        }
+        if manifests.is_empty() {
+            return Self::default();
+        }
         manifests.sort();
         let Ok(git_root) = fallow_engine::changed_files::resolve_git_toplevel(root) else {
             return Self::default();
@@ -64,13 +99,19 @@ impl AuditManifestDeltas {
         let Some(mut reader) = BaseFileReader::spawn(root) else {
             return Self::default();
         };
+        let base_commit = crate::diff_risk::merge_base(root, input.base_ref);
 
         let mut pairs = Vec::with_capacity(manifests.len());
         for (manifest, abs) in manifests {
             let Some(head) = read_head(root, abs) else {
                 continue;
             };
-            let base = match read_base(&mut reader, base_ref, &git_root, abs, renames) {
+            let base_path = BasePath {
+                git_root: &git_root,
+                abs,
+                old: moved_from(input, &manifest, abs),
+            };
+            let base = match read_base(&mut reader, &base_commit, &base_path) {
                 BaseRead::Content(base) => Some(base),
                 BaseRead::Missing => None,
                 BaseRead::Error => break,
@@ -81,10 +122,6 @@ impl AuditManifestDeltas {
                 head,
             });
         }
-        let workspaces = fallow_engine::discover::discover_workspace_packages_with_patterns(
-            root,
-            &workspace_patterns(),
-        );
         Self {
             pairs,
             workspaces: WorkspaceLookup::new(&workspaces, root),
@@ -151,29 +188,45 @@ fn read_head(root: &Path, abs: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The base text of the manifest at `abs`, read at its pre-rename path when
-/// git reports it as moved from another manifest.
-fn read_base(
-    reader: &mut BaseFileReader,
-    base_ref: &str,
-    git_root: &Path,
-    abs: &Path,
-    renames: &[RenamedFile],
-) -> BaseRead {
-    let mut read = |path: &Path| match path.strip_prefix(git_root) {
-        Ok(relative) => reader.read(base_ref, relative),
+/// Where the base text of one changed manifest lives.
+struct BasePath<'a> {
+    git_root: &'a Path,
+    /// The head path.
+    abs: &'a Path,
+    /// The pre-rename path of a manifest that moved from another manifest.
+    old: Option<PathBuf>,
+}
+
+/// The pre-rename path of the manifest at `abs`, from the renames of the run
+/// or from the rename records of the shared diff. Only a manifest source
+/// counts.
+fn moved_from(input: &ManifestReadInput<'_>, manifest: &str, abs: &Path) -> Option<PathBuf> {
+    input
+        .renames
+        .iter()
+        .find(|rename| rename.to == abs)
+        .map(|rename| rename.from.clone())
+        .or_else(|| {
+            input
+                .shared_diff?
+                .old_path_for_root_relative(manifest)
+                .map(|old| input.root.join(old.as_ref()))
+        })
+        .filter(|old| is_manifest_path(&old.to_string_lossy().replace('\\', "/")))
+}
+
+/// The base text of a changed manifest: at its head path, else at its
+/// pre-rename path.
+fn read_base(reader: &mut BaseFileReader, base_commit: &str, path: &BasePath<'_>) -> BaseRead {
+    let mut read = |abs: &Path| match abs.strip_prefix(path.git_root) {
+        Ok(relative) => reader.read(base_commit, relative),
         Err(_) => BaseRead::Missing,
     };
-    match read(abs) {
+    match read(path.abs) {
         BaseRead::Missing => {}
         found => return found,
     }
-    let old = renames
-        .iter()
-        .find(|rename| rename.to == abs)
-        .map(|rename| rename.from.as_path())
-        .filter(|old| is_manifest_path(&old.to_string_lossy().replace('\\', "/")));
-    old.map_or(BaseRead::Missing, read)
+    path.old.as_deref().map_or(BaseRead::Missing, read)
 }
 
 #[cfg(test)]

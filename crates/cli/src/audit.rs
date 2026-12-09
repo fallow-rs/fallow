@@ -565,6 +565,13 @@ impl AuditBackend for CliAuditBackend<'_> {
         self.config_workspace_patterns().to_vec()
     }
 
+    fn workspace_scope(
+        &self,
+        workspaces: &[fallow_config::WorkspaceInfo],
+    ) -> Option<fallow_engine::workspace_scope::WorkspaceScope> {
+        manifest_deltas::selected_workspaces(self.opts, workspaces)
+    }
+
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         shared_diff()
     }
@@ -1354,16 +1361,8 @@ fn prepare_audit_brief_external_data(
     let security_step_signals = compute_security_step_signals(opts.root, base_ref, changed_files);
     let routing = check.map(|check| routing::brief_routing(opts.root, check, changed_files));
     let diff_evidence = compute_brief_diff_evidence(opts.root, base_ref, opts.walkthrough_file);
-    let manifests = AuditManifestDeltas::read(
-        opts.root,
-        base_ref,
-        changed_files,
-        &fallow_api::audit_run::renamed_files(opts.root, base_ref),
-        || audit_workspace_patterns(opts),
-    );
-    let dependency_anchors =
-        manifests.dependency_anchors(check.and_then(|check| check.package_importers.as_ref()));
-    let workspace_packages_added = manifests.workspace_packages_added();
+    let (dependency_anchors, workspace_packages_added) =
+        manifest_deltas::preloaded_manifest_deltas(opts, check, changed_files, base_ref);
     AuditBriefExternalData {
         security_step_signals,
         routing,
@@ -1704,20 +1703,18 @@ fn compute_audit_brief_data_with_lookups(
                 workspace_packages,
             )
         });
-    if let Some(deltas) = review_deltas.as_mut() {
-        fallow_api::dependency_deltas::fill_dependency_delta_keys(deltas, &dependency_anchors);
-        fallow_api::dependency_deltas::fill_workspace_package_delta_keys(
-            deltas,
-            workspace_packages_added,
-        );
-    }
+    let has_base_snapshot = manifest_deltas::fill_review_deltas(
+        &mut review_deltas,
+        &dependency_anchors,
+        workspace_packages_added,
+    );
     let weakening_signals = brief_weakening_signals(input.diff_risk, security_step_signals);
 
     // Decision surface: classify the SOLID-3 candidates, rank, cap, and route.
     let decision_surface = Some(compute_decision_surface_with_lookups(
         input.opts,
         input.check,
-        review_deltas.as_ref(),
+        review_deltas.as_ref().filter(|_| has_base_snapshot),
         routing.as_ref(),
         &DecisionSurfaceLookups {
             dependency_anchors: &dependency_anchors,

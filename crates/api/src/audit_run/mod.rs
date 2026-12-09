@@ -50,7 +50,7 @@ pub use base_ref::{
     resolve_audit_base, resolve_audit_base_decided,
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
-pub use manifests::AuditManifestDeltas;
+pub use manifests::{AuditManifestDeltas, ManifestReadInput};
 pub use outcome::{
     ComparisonOutcome, DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, VerdictPolicy,
     attribute_clone_regions, clone_group_effective_severity, compare, outcome,
@@ -297,6 +297,16 @@ pub trait AuditBackend: Sync {
     /// them only when a `package.json` changed.
     fn workspace_patterns(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// The workspace selection of the run (`--workspace`,
+    /// `--changed-workspaces`) resolved against `workspaces`. `None` selects
+    /// every workspace.
+    fn workspace_scope(
+        &self,
+        _workspaces: &[fallow_config::WorkspaceInfo],
+    ) -> Option<fallow_engine::workspace_scope::WorkspaceScope> {
+        None
     }
 
     /// Rule severities for the diff-risk scan when known before `run_head`.
@@ -779,9 +789,17 @@ pub fn run<B: AuditBackend>(
     let (manifests, mut outcome) = rayon::join(
         || {
             drop(deferred_checkout);
-            AuditManifestDeltas::read(root, base_ref, &changed_files, &renames, || {
-                backend.workspace_patterns()
-            })
+            AuditManifestDeltas::read(
+                &ManifestReadInput {
+                    root,
+                    base_ref,
+                    changed_files: &changed_files,
+                    renames: &renames,
+                    shared_diff: backend.shared_diff().map(|diff| diff.index),
+                },
+                || backend.workspace_patterns(),
+                |workspaces| backend.workspace_scope(workspaces),
+            )
         },
         || {
             let mut outcome = attribute(
