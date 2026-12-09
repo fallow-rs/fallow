@@ -95,6 +95,12 @@ fn warn_rule_reports_all_five_categories_with_title_path_and_honors_suppression(
 #[test]
 fn keep_glob_silences_test_file_that_reaches_matching_source() {
     let dir = copy_fixture(FIXTURE);
+    // A type-only import runs no code of the kept file in a test.
+    std::fs::write(
+        dir.path().join("src/types.test.ts"),
+        "import type { verifyToken } from \"./critical\";\nimport { it } from \"vitest\";\n\nit(\"only types\", () => {});\n",
+    )
+    .expect("write type-only test");
     write_config(
         dir.path(),
         r#"{
@@ -113,6 +119,10 @@ fn keep_glob_silences_test_file_that_reaches_matching_source() {
     assert!(
         findings.iter().any(|f| f["path"] == "src/price.test.ts"),
         "keep glob must not silence unrelated test files"
+    );
+    assert!(
+        findings.iter().any(|f| f["path"] == "src/types.test.ts"),
+        "a type-only import of a kept file must not silence the test file"
     );
 }
 
@@ -160,6 +170,15 @@ fn unknown_category_returns_config_error_with_suggestion() {
 #[test]
 fn production_mode_is_silent_and_keeps_suppression_valid() {
     let dir = copy_fixture(FIXTURE);
+    // Production mode analyzes `src/index.ts`, so its marker reaches the
+    // stale-suppression check.
+    let index = dir.path().join("src/index.ts");
+    let source = std::fs::read_to_string(&index).expect("read index");
+    std::fs::write(
+        &index,
+        format!("// fallow-ignore-next-line low-signal-test\n{source}"),
+    )
+    .expect("write index");
     write_config(dir.path(), r#"{ "rules": { "low-signal-tests": "warn" } }"#);
     let json = dead_code(dir.path(), &["--production"]);
     assert!(
@@ -174,7 +193,9 @@ fn production_mode_is_silent_and_keeps_suppression_valid() {
         .cloned()
         .unwrap_or_default();
     assert!(
-        !stale.iter().any(|s| s["issue_kind"] == "low-signal-test"),
+        !stale
+            .iter()
+            .any(|s| s["origin"]["issue_kind"] == "low-signal-test"),
         "low-signal-test suppression must not become stale in production mode"
     );
 }

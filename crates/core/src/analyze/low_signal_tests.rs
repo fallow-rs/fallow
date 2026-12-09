@@ -142,7 +142,8 @@ fn is_js_or_ts_file(path: &Path) -> bool {
 }
 
 /// Return all files whose static import reach includes a file matching any
-/// `lowSignalTests.keep` glob. Empty when `keep` is empty.
+/// `lowSignalTests.keep` glob. Empty when `keep` is empty. The reach follows
+/// the edges that run code in a test, so a type-only import does not count.
 fn compute_kept_files(graph: &ModuleGraph, config: &ResolvedConfig) -> FxHashSet<FileId> {
     if config.low_signal_tests.keep.is_empty() {
         return FxHashSet::default();
@@ -164,7 +165,7 @@ fn compute_kept_files(graph: &ModuleGraph, config: &ResolvedConfig) -> FxHashSet
     }
 
     while let Some(target) = queue.pop_front() {
-        for &importer in graph.importers_of(target) {
+        for importer in graph.test_reach_importers_of(target) {
             if kept.insert(importer) {
                 queue.push_back(importer);
             }

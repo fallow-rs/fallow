@@ -1502,6 +1502,22 @@ impl ModuleGraph {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The files that import `target` through an edge that runs its code in
+    /// a test. A type-only import gives no test reach, as in
+    /// [`Edge::runs_target_code_in_tests`].
+    pub fn test_reach_importers_of(&self, target: FileId) -> impl Iterator<Item = FileId> + '_ {
+        self.importers_of(target)
+            .iter()
+            .copied()
+            .filter(move |&source| {
+                self.modules.get(source.0 as usize).is_some_and(|node| {
+                    self.edges[node.edge_range.clone()]
+                        .iter()
+                        .any(|edge| edge.target == target && edge.runs_target_code_in_tests())
+                })
+            })
+    }
+
     /// Summarize files that directly import `target`.
     ///
     /// Uses existing reverse dependency and edge indexes. Returns an empty

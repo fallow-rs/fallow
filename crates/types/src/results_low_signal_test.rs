@@ -102,28 +102,58 @@ impl LowSignalTest {
         format!("low-signal test ({}): {}", self.category, self.evidence)
     }
 
-    /// Joined title path for stable finding and audit keys.
+    /// The title path as a stable key for finding identity and audit keys.
     ///
-    /// Includes the line number when any title in `title_path` is `None`.
+    /// The key encodes the path as a JSON array, so the segment boundaries
+    /// stay distinct: `["checkout > saves"]` and `["checkout", "saves"]`
+    /// give different keys. When a title is not a literal (`null`), the key
+    /// also holds the line, because the path alone cannot tell such tests
+    /// apart.
     #[must_use]
     pub fn identity_title_key(&self) -> String {
-        let mut has_null = false;
-        let joined = self
-            .title_path
-            .iter()
-            .map(|part| match part {
-                Some(title) => title.as_str(),
-                None => {
-                    has_null = true;
-                    "<null>"
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" > ");
-        if has_null {
-            format!("{joined}@{}", self.line)
+        let encoded = serde_json::to_string(&self.title_path).unwrap_or_default();
+        if self.title_path.iter().any(Option::is_none) {
+            format!("{encoded}@{}", self.line)
         } else {
-            joined
+            encoded
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{LowSignalTest, LowSignalTestCategory};
+
+    fn finding(title_path: Vec<Option<&str>>, line: u32) -> LowSignalTest {
+        LowSignalTest {
+            path: PathBuf::from("src/a.test.ts"),
+            line,
+            col: 0,
+            category: LowSignalTestCategory::Smoke,
+            evidence: "no assertion".to_string(),
+            title_path: title_path
+                .into_iter()
+                .map(|t| t.map(str::to_string))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn title_key_keeps_segment_boundaries() {
+        let flat = finding(vec![Some("checkout > saves")], 3);
+        let nested = finding(vec![Some("checkout"), Some("saves")], 3);
+        assert_ne!(flat.identity_title_key(), nested.identity_title_key());
+    }
+
+    #[test]
+    fn title_key_ignores_the_line_of_a_literal_path() {
+        let before = finding(vec![Some("checkout"), Some("saves")], 3);
+        let after = finding(vec![Some("checkout"), Some("saves")], 30);
+        assert_eq!(before.identity_title_key(), after.identity_title_key());
+        let dynamic = finding(vec![Some("checkout"), None], 3);
+        let moved = finding(vec![Some("checkout"), None], 30);
+        assert_ne!(dynamic.identity_title_key(), moved.identity_title_key());
     }
 }
