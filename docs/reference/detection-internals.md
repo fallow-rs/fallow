@@ -94,35 +94,48 @@ error by suppressing a downstream detector.
   named re-exports, and the `proofTypes` entries. A `gdp-proof-producer`
   rule adds `@gdp-ts/core` `Proof` and `Named`. The exports of an allowed
   module include the names that its star re-exports (`export *` and
-  `export type *`) reach. A `package` entry also matches the source of a
-  workspace package with that name. An origin whose path starts with a
+  `export type *`) reach, and the members of its namespace re-exports
+  (`export * as N`). A star or a namespace re-export of a package makes
+  each export of that package a proof type. A `package` entry also matches
+  the project file that an import of the exact package name resolves to:
+  the source of a workspace package, also through a tsconfig `paths`
+  entry without a package link. An origin whose path starts with a
   proof type, such as a type in an exported proof namespace, is a proof
   type too. The forging forms are the target type of `x as T` and `<T>x`,
-  the type of `let x!: T`, the type of an ambient variable, and the return
+  the type of `let x!: T`, the type of an ambient variable (`declare`, a
+  variable without an initializer in a declaration file, and a `const`
+  without an initializer), and the return
   type of a function declaration without a body: `declare function`, a
   function in a declaration file, and an overload signature. The extractor
   records a type reference only in a position that makes a value of the
   type (`crates/extract/src/visitor/proof_sites.rs`): the type itself,
   union and intersection members, parenthesized types, array and tuple
   elements, a `readonly` array, the return type of a function type, and
-  the type arguments of `Promise`, `Array` and similar wrappers. `keyof`,
+  the type arguments of the global `Promise`, `Array` and similar
+  wrappers. A local or imported type with a wrapper name is another type,
+  so the semantic pass drops the references inside it. `keyof`,
   indexed access, `typeof`, conditional and mapped types, object type
   literals, parameter types and the arguments of other generic types are
-  not such positions. The semantic pass keeps a reference only when its
-  root resolves to a module-scope binding, so a type parameter or an inner
-  declaration that shadows a proof type does not count. The extractor also
+  not such positions. The semantic pass drops a reference whose root
+  resolves to an inner binding, so a type parameter or an inner
+  declaration that shadows a proof type does not count. It keeps a root
+  that no binding of the script declares, because another script block of
+  the same Vue or Svelte component can import the name. The extractor also
   records each module-scope type alias with such references, each
   `import("...")` type, and each `declare module "<specifier>"` with a
   body. The analysis resolves each reference with a second `ProofOrigins`
   that also follows type-only imports, exports and re-exports
-  (`EdgeKinds::ValuesAndTypes`), and follows type aliases up to 16 deep. An
-  import type resolves through the import that the extractor records for
-  it. The resolve stage resolves each augmentation specifier with the
+  (`EdgeKinds::ValuesAndTypes`), and follows type aliases up to 16 deep.
+  It keeps the smallest depth at which it expanded each alias, so the
+  order of union members does not change the result. An import type
+  resolves through the import that the extractor records for it, with one
+  index of the imports of each module. The resolve stage resolves each augmentation specifier with the
   import resolver (`ResolvedModule::resolved_augmentations`), so a
   tsconfig path alias works. These targets are not graph edges. A module
   augmentation forges a proof when its specifier is the package of a
-  listed proof type, or when it resolves to a module in `allowedFiles` or
-  to a module that declares a listed proof type. `satisfies`, a non-null
+  listed proof type or of a forwarded package, or when it resolves to a
+  module in `allowedFiles` or to a module that declares a proof type, also
+  when a barrel renames the export. `satisfies`, a non-null
   `!`, `any`, object spread and `typeof` of a value stay outside the
   check: the type of a value needs type information. Both checks read
   `ModuleInfo::proof_facts` after resolution, so
