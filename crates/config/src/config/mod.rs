@@ -1,3 +1,4 @@
+mod audit_weakening;
 mod banned_dependencies;
 mod baselines_config;
 mod boundaries;
@@ -34,6 +35,7 @@ mod type_aware;
 mod used_class_members;
 mod workspace_settings;
 
+pub use audit_weakening::{FailOnWeakening, WeakeningKind};
 pub use banned_dependencies::{
     BannedDependenciesConfig, BannedDependencyEntry, BannedDependencyPattern, BannedDependencyRule,
     BannedDependencySection, BannedDependencyWorkspaceIndex, BannedPatternSpecificity,
@@ -968,6 +970,12 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_on_warnings: Option<bool>,
 
+    /// Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).
+    ///
+    /// `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), and `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-tests` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_on_weakening: Option<FailOnWeakening>,
+
     /// Gate complexity findings in test files like findings in other files (default: `false`).
     ///
     /// By default, `fallow audit` reports a complexity finding in a test file (a spec, a test directory, an end-to-end suite, a mock, or a fixture) with `effective_severity: warn` and `gate_exemption: "test-file"`, and the finding never fails the verdict. Set to `true` to remove this exemption: the finding has no `gate_exemption`, and the gate rules for findings in other files apply to it (CLI override: `--gate-test-files` and `--no-gate-test-files`). `fallow health` always reports test-file findings at their rule severity. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
@@ -1042,6 +1050,7 @@ impl AuditConfig {
         self.gate.is_default()
             && self.worsened.is_default()
             && self.fail_on_warnings.is_none()
+            && self.fail_on_weakening.is_none()
             && self.gate_test_files.is_none()
             && self.dead_code.is_none()
             && self.health.is_none()

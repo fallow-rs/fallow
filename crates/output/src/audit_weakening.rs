@@ -2,25 +2,11 @@
 
 use serde::Serialize;
 
-/// The category of a single weakening signal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum WeakeningKind {
-    /// A test was removed or skipped.
-    TestWeakened,
-    /// A coverage or quality threshold was lowered.
-    ThresholdLowered,
-    /// A suppression was added.
-    SuppressionAdded,
-    /// A security check or step was removed from CI, or a security sink in a
-    /// source file was replaced by another sink of the same class or moved out
-    /// of the static sink view.
-    SecurityCheckRemoved,
-}
+pub use fallow_config::WeakeningKind;
 
 /// One weakening signal: a category, the file it was detected in, and a short
-/// human-readable evidence string. Reviewer-private; never gates.
+/// human-readable evidence string. The review brief never gates on it. The
+/// opt-in `guardrail-weakening` gate of `fallow audit` counts it.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WeakeningSignal {

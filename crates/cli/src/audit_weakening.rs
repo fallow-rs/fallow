@@ -3,14 +3,15 @@
 //! The brief reports the guardrails that a change weakens: tests removed,
 //! skipped or focused, coverage thresholds lowered, suppressions added and
 //! security steps removed from CI. The signals are attention pointers for a
-//! reviewer. They never gate, and the brief always exits 0.
+//! reviewer, and the brief always exits 0. The opt-in guardrail-weakening
+//! gate of `fallow audit` reads the same signals.
 //!
 //! The diff-risk rules of `fallow audit` (`fallow_api::diff_risk`) own the
 //! test, threshold and suppression facts. This module projects those findings
 //! onto the brief signals, so the brief and the `diff_risk` section agree.
 //! The removed-security-step scan of CI files and the sink substitution
-//! scan of source files (`fallow_engine::sink_substitution`) are local to the
-//! brief.
+//! scan of source files (`fallow_engine::sink_substitution`) run only for the
+//! brief and for the gate.
 
 use fallow_output::{DiffRiskFinding, DiffRiskReport, DiffRiskRule, WeakenedTestsKind};
 pub use fallow_output::{WeakeningKind, WeakeningSignal};
@@ -63,6 +64,19 @@ pub fn signals_from_diff_risk(report: &DiffRiskReport) -> Vec<WeakeningSignal> {
             })
         })
         .collect()
+}
+
+/// The weakening signals of the brief, ordered by file: the diff-risk
+/// findings for tests, thresholds and suppressions, and the signals of the
+/// security scan.
+pub fn brief_signals(
+    diff_risk: &DiffRiskReport,
+    security_step_signals: Vec<WeakeningSignal>,
+) -> Vec<WeakeningSignal> {
+    let mut signals = signals_from_diff_risk(diff_risk);
+    signals.extend(security_step_signals);
+    signals.sort_by(|a, b| a.file.cmp(&b.file));
+    signals
 }
 
 /// The evidence of a `suppression-added` signal. A `fallow-ignore` comment

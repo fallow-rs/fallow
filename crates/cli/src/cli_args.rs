@@ -1343,6 +1343,32 @@ pub enum Command {
         #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_warnings")]
         no_fail_on_warnings: bool,
 
+        /// Fail the audit with exit code 1 when the change weakens a
+        /// guardrail. Overrides `audit.failOnWeakening` in the config file.
+        ///
+        /// Without a value or with `all`, every kind fails the run. With a
+        /// list, only the listed kinds fail it, for example
+        /// `--fail-on-weakening=test-weakened,threshold-lowered`. The
+        /// `guardrail-weakening` entry of `gate_outcomes` reports the result.
+        /// The gate is independent of the audit verdict. The review brief
+        /// never applies it.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "KINDS",
+            num_args = 0..,
+            value_delimiter = ',',
+            require_equals = true,
+            default_missing_value = "all",
+            help_heading = "Gates"
+        )]
+        fail_on_weakening: Option<Vec<WeakeningKindArg>>,
+
+        /// Turn the guardrail-weakening gate off for this run, also when the
+        /// config sets `audit.failOnWeakening`.
+        #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_weakening")]
+        no_fail_on_weakening: bool,
+
         /// Gate complexity findings in test files like findings in other
         /// files. Overrides `audit.gateTestFiles` in the config file.
         ///

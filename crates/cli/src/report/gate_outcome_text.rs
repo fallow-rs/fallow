@@ -215,7 +215,12 @@ pub fn verdict_gate_failed(envelope: &Value) -> bool {
 
 /// Gates that print their own stderr line in every mode, also under
 /// `--quiet`. The exit-reason line does not repeat them.
-const GATES_WITH_OWN_LINE: [&str; 3] = ["parse-error", "stale-baseline", "baseline-growth"];
+const GATES_WITH_OWN_LINE: [&str; 4] = [
+    "parse-error",
+    "stale-baseline",
+    "baseline-growth",
+    "guardrail-weakening",
+];
 
 /// The stderr line that says which enforced gates made the run exit with
 /// `code`, or `None` when the run passed or when every failed gate already
@@ -455,6 +460,7 @@ fn known_gate_label(name: &str) -> Option<&'static str> {
         "type-aware-fallback" => "Type-aware sidecar not found",
         "parse-error" => "Parse errors",
         "mutation-min-score" => "Mutation score",
+        "guardrail-weakening" => "Guardrail weakening",
         _ => return None,
     })
 }

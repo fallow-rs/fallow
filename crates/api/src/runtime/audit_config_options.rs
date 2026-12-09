@@ -22,6 +22,8 @@ pub(super) fn options_with_audit_config(
         gate,
         worsened,
         fail_on_warnings,
+        // The typed API runs no exit gate, so this CLI gate does not apply.
+        fail_on_weakening: _,
         gate_test_files,
         // The run plan reads these keys.
         dead_code: _,

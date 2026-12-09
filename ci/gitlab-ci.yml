@@ -1901,6 +1901,8 @@ variables:
           # failOnParseError in config or --fail-on-parse-error in FALLOW_ARGS
           # armed it, so an entry in the envelope is the repository's request.
           parse-error)           printf '%s' "true" ;;
+          # Same for audit.failOnWeakening and --fail-on-weakening.
+          guardrail-weakening)   printf '%s' "true" ;;
           # FALLOW_MUTATION_MIN_SCORE or mutation.minScore in config sets the
           # minimum. The CLI publishes the entry only when a minimum applies,
           # and always enforces it.
@@ -1981,6 +1983,14 @@ variables:
               | join(", ")
             ' fallow-results.json || true)
             [ -n "$files" ] && printf 'fallow could not parse %s' "$files"
+            ;;
+          guardrail-weakening)
+            # Only a JSON number and a kebab-case kind list reach the log.
+            local observed kinds
+            observed=$(jq -r '.gate_outcomes["guardrail-weakening"].observed | numbers | tostring' fallow-results.json 2> /dev/null || true)
+            kinds=$(read_gate_member guardrail-weakening threshold_label)
+            case "$kinds" in *[!a-z,-]*) kinds="" ;; esac
+            [ -n "$observed" ] && printf 'the change weakens %s guardrail(s) (kinds: %s)' "$(trim_gate_number "$observed")" "${kinds:-armed}"
             ;;
           mutation-min-score)
             # The tests of the project ran before the job read this file, so

@@ -3097,6 +3097,44 @@ for PARSE_ARGS in "" "--fail-on-parse-error"; do
   fi
 done
 
+# #6070: no variable owns the guardrail-weakening gate either. The entry
+# exists only when audit.failOnWeakening or --fail-on-weakening armed it.
+WEAKENING_ENTRY='{"guardrail-weakening":{"status":"fail","enforced":true,"observed":2.0,"threshold":0.0,"threshold_label":"test-weakened,suppression-added"}}'
+ENVELOPE=$(gitlab_gate_envelope "$WEAKENING_ENTRY")
+OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
+  MOCK_GATE_ENVELOPE="$ENVELOPE" \
+  FALLOW_COMMAND=audit \
+  FALLOW_FAIL_ON_ISSUES=false)
+GATE_STATUS=$?
+assert_contains "$OUT" "ERROR: Fallow guardrail-weakening gate failed: the change weakens 2 guardrail(s) (kinds: test-weakened,suppression-added)." \
+  "gitlab gate: guardrail-weakening fails and names the kinds"
+if [ "$GATE_STATUS" = "1" ]; then
+  pass "gitlab gate: guardrail-weakening exits 1"
+else
+  fail "gitlab gate: guardrail-weakening exits 1" "got $GATE_STATUS"
+fi
+
+# A non-number observed or a label with other characters does not reach the
+# log, and the enforced failure still fails the pipeline.
+HOSTILE_WEAKENING='{"guardrail-weakening":{"status":"fail","enforced":true,"observed":"1\ninjected-line","threshold_label":"all\ninjected-label"}}'
+ENVELOPE=$(gitlab_gate_envelope "$HOSTILE_WEAKENING")
+OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
+  MOCK_GATE_ENVELOPE="$ENVELOPE" \
+  FALLOW_COMMAND=audit \
+  FALLOW_FAIL_ON_ISSUES=false)
+GATE_STATUS=$?
+assert_contains "$OUT" "ERROR: Fallow guardrail-weakening gate failed." \
+  "gitlab gate: a hostile guardrail-weakening entry still fails"
+assert_not_contains "$OUT" "injected-line" \
+  "gitlab gate: a hostile guardrail-weakening observed does not reach the log"
+assert_not_contains "$OUT" "injected-label" \
+  "gitlab gate: a hostile guardrail-weakening label does not reach the log"
+if [ "$GATE_STATUS" = "1" ]; then
+  pass "gitlab gate: a hostile guardrail-weakening entry exits 1"
+else
+  fail "gitlab gate: a hostile guardrail-weakening entry exits 1" "got $GATE_STATUS"
+fi
+
 # A file that nests too deep to parse counts for the gate, but it is not a
 # parser error, so the message names the reason instead.
 DEEP_PARSE_ENTRY='{"parse-error":{"status":"fail","enforced":true,"observed":1.0,"files":[{"path":"src/deep.ts","error_count":1,"panicked":true,"reason":"nesting-too-deep"}]}}'

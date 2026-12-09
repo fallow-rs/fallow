@@ -55,7 +55,8 @@ use ci_dispatch::map_ci_subcommand;
 mod audit_inputs;
 use audit_inputs::{
     ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_warnings,
-    audit_gate_test_files, audit_renders_brief, note_inert_health_flags, resolve_audit_inputs,
+    audit_fail_on_weakening, audit_gate_test_files, audit_renders_brief, note_brief_flags,
+    note_inert_health_flags, resolve_audit_inputs,
 };
 #[path = "dispatch_audit_command.rs"]
 mod audit_command;
@@ -1618,6 +1619,10 @@ struct AuditDispatchArgs {
     fail_on_warnings: bool,
     /// `--no-fail-on-warnings`.
     no_fail_on_warnings: bool,
+    /// `--fail-on-weakening`, with the listed kinds. A bare flag gives `all`.
+    fail_on_weakening: Option<Vec<crate::cli_args::WeakeningKindArg>>,
+    /// `--no-fail-on-weakening`.
+    no_fail_on_weakening: bool,
     /// `--gate-test-files` (`Some(true)`) or `--no-gate-test-files`.
     gate_test_files: Option<bool>,
     runtime_coverage: Option<PathBuf>,
@@ -1655,19 +1660,8 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
     };
     // Drop writes the parse cache of a staged audit back to the checkout.
     let _staged_parse_cache = audit_staged::lend_parse_cache(dispatch, args, &mut inputs);
-    if (!args.only.is_empty() || !args.skip.is_empty()) && audit_renders_brief(args) {
-        eprintln!(
-            "Note: --only and --skip have no effect on the review brief, which keeps every \
-             sub-analysis."
-        );
-    }
+    note_brief_flags(args);
     note_inert_health_flags(args, inputs.analyses);
-    if args.mutation_report.is_some() && !audit_renders_brief(args) {
-        eprintln!(
-            "Note: --mutation-report has no effect without --brief: only the review brief \
-             reads it."
-        );
-    }
 
     // The brief and the walkthrough views always exit 0, so the gate stands
     // down there and says so.
@@ -1758,6 +1752,7 @@ fn run_resolved_audit(
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
             fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
+            fail_on_weakening: audit_fail_on_weakening(&inputs.audit_cfg, args),
             gate_test_files: audit_gate_test_files(&inputs.audit_cfg, args),
             include_entry_exports: cli.include_entry_exports,
             show_cascade: cli.show_cascade,

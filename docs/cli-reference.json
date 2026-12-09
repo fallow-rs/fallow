@@ -11676,6 +11676,91 @@
           "negated_by": null
         },
         {
+          "id": "fail_on_weakening",
+          "long": "--fail-on-weakening",
+          "short": null,
+          "aliases": [],
+          "value_name": "KINDS",
+          "value_names": [
+            "KINDS"
+          ],
+          "value_optional": true,
+          "action": "append",
+          "takes_value": true,
+          "multiple": true,
+          "possible_values": [
+            {
+              "name": "all",
+              "aliases": [],
+              "help": "Every kind. A bare `--fail-on-weakening` gives this value",
+              "hidden": false
+            },
+            {
+              "name": "test-weakened",
+              "aliases": [],
+              "help": "A test was removed, skipped or focused, or a test file lost assertions",
+              "hidden": false
+            },
+            {
+              "name": "threshold-lowered",
+              "aliases": [],
+              "help": "A coverage threshold was lowered, or a Fallow rule became less strict",
+              "hidden": false
+            },
+            {
+              "name": "suppression-added",
+              "aliases": [],
+              "help": "A suppression comment or a Fallow ignore entry was added",
+              "hidden": false
+            },
+            {
+              "name": "security-check-removed",
+              "aliases": [],
+              "help": "A security step was removed from CI, or a security sink was swapped",
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file",
+          "long_help": "Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file.\n\nWithout a value or with `all`, every kind fails the run. With a list, only the listed kinds fail it, for example `--fail-on-weakening=test-weakened,threshold-lowered`. The `guardrail-weakening` entry of `gate_outcomes` reports the result. The gate is independent of the audit verdict. The review brief never applies it.",
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Gates",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "no_fail_on_weakening",
+          "long": "--no-fail-on-weakening",
+          "short": null,
+          "aliases": [],
+          "value_name": null,
+          "value_names": [],
+          "value_optional": false,
+          "action": "set-true",
+          "takes_value": false,
+          "multiple": false,
+          "possible_values": [],
+          "default": null,
+          "env": null,
+          "help": "Turn the guardrail-weakening gate off for this run, also when the config sets `audit.failOnWeakening`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Gates",
+          "required": false,
+          "conflicts_with": [
+            "--fail-on-weakening"
+          ],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "gate_test_files",
           "long": "--gate-test-files",
           "short": null,

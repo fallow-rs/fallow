@@ -72,6 +72,13 @@ pub fn print_audit_result_with_style(
     if let Some(outcome) = parse_error.as_ref().filter(|_| parse_error_failed) {
         crate::gates::print_parse_error_gate_failure(&outcome.files);
     }
+    let weakening_failed = result
+        .weakening_gate
+        .as_ref()
+        .is_some_and(|gate| gate.fails(result.shallow_clone_without_base));
+    if let Some(gate) = result.weakening_gate.as_ref().filter(|_| weakening_failed) {
+        super::weakening_gate::print_failure(gate);
+    }
 
     crate::exit_codes::run_exit_code([
         crate::exit_codes::gate_exit_code(
@@ -81,6 +88,10 @@ pub fn print_audit_result_with_style(
         crate::exit_codes::gate_failed_exit_code(
             fallow_output::GateName::ParseError,
             parse_error_failed,
+        ),
+        crate::exit_codes::gate_failed_exit_code(
+            fallow_output::GateName::GuardrailWeakening,
+            weakening_failed,
         ),
     ])
 }
@@ -138,6 +149,10 @@ fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output::GateOutcom
             .as_ref()
             .is_some_and(|check| check.config.semantic_refinable_capped),
         audit_parse_error_outcome(result),
+        result
+            .weakening_gate
+            .as_ref()
+            .map(|gate| gate.outcome(result.shallow_clone_without_base)),
     )
 }
 

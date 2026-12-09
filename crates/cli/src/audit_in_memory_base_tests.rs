@@ -11,7 +11,7 @@ use rustc_hash::FxHashSet;
 use super::run_head_with_in_memory_base;
 use crate::audit::{
     AuditAnalysisSelection, AuditOptions, AuditTypeAwareOptions, CliAuditBackend, FailOnWarnings,
-    base_run::BaseRunInputs, runs,
+    WeakeningGate, base_run::BaseRunInputs, runs,
 };
 
 fn run_git(root: &Path, args: &[&str]) {
@@ -110,6 +110,7 @@ fn test_audit_options<'a>(
         gate: AuditGate::NewOnly,
         worsened: AuditWorsened::Warn,
         fail_on_warnings: FailOnWarnings::Off,
+        fail_on_weakening: WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,

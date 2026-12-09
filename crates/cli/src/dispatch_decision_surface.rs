@@ -46,6 +46,7 @@ pub(super) fn decision_surface_audit_options<'a>(
         // The brief path always exits 0, so the verdict policy does not
         // reach an exit code here.
         fail_on_warnings: audit::FailOnWarnings::Off,
+        fail_on_weakening: audit::WeakeningGate::default(),
         gate_test_files: inputs.audit_cfg.gate_test_files.unwrap_or(false),
         include_entry_exports: cli.include_entry_exports,
         show_cascade: cli.show_cascade,
@@ -88,6 +89,8 @@ pub(super) fn decision_surface_audit_args(max_decisions: usize) -> AuditDispatch
         worsened: None,
         fail_on_warnings: false,
         no_fail_on_warnings: false,
+        fail_on_weakening: None,
+        no_fail_on_weakening: false,
         gate_test_files: None,
         runtime_coverage: None,
         min_invocations_hot: 0,

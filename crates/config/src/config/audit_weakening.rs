@@ -1,0 +1,97 @@
+//! The weakening kinds of `fallow audit` and the `audit.failOnWeakening` key.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The kind of guardrail that a change weakened.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum WeakeningKind {
+    /// A test was removed or skipped.
+    TestWeakened,
+    /// A coverage or quality threshold was lowered.
+    ThresholdLowered,
+    /// A suppression was added.
+    SuppressionAdded,
+    /// A security check or step was removed from CI, or a security sink in a
+    /// source file was replaced by another sink of the same class or moved out
+    /// of the static sink view.
+    SecurityCheckRemoved,
+}
+
+impl WeakeningKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [Self; 4] = [
+        Self::TestWeakened,
+        Self::ThresholdLowered,
+        Self::SuppressionAdded,
+        Self::SecurityCheckRemoved,
+    ];
+
+    /// The kebab-case name of the kind, as the config and the output spell it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TestWeakened => "test-weakened",
+            Self::ThresholdLowered => "threshold-lowered",
+            Self::SuppressionAdded => "suppression-added",
+            Self::SecurityCheckRemoved => "security-check-removed",
+        }
+    }
+}
+
+/// Value of `audit.failOnWeakening`: `true` gates every weakening kind,
+/// `false` gates none, and a list gates the listed kinds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FailOnWeakening {
+    /// `true` for every kind, `false` for none.
+    All(bool),
+    /// The kinds that fail the run.
+    Kinds(Vec<WeakeningKind>),
+}
+
+impl FailOnWeakening {
+    /// The kinds that this value arms, sorted and without duplicates. Empty
+    /// when the value arms no kind.
+    #[must_use]
+    pub fn kinds(&self) -> Vec<WeakeningKind> {
+        match self {
+            Self::All(true) => WeakeningKind::ALL.to_vec(),
+            Self::All(false) => Vec::new(),
+            Self::Kinds(kinds) => {
+                let mut kinds = kinds.clone();
+                kinds.sort_unstable();
+                kinds.dedup();
+                kinds
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json: &str) -> FailOnWeakening {
+        serde_json::from_str(json).expect("valid value")
+    }
+
+    #[test]
+    fn values_arm_the_expected_kinds() {
+        assert_eq!(parse("true").kinds(), WeakeningKind::ALL.to_vec());
+        assert!(parse("false").kinds().is_empty());
+        assert!(parse("[]").kinds().is_empty());
+        assert_eq!(
+            parse(r#"["suppression-added", "test-weakened", "test-weakened"]"#).kinds(),
+            vec![WeakeningKind::TestWeakened, WeakeningKind::SuppressionAdded]
+        );
+    }
+
+    #[test]
+    fn an_unknown_kind_is_rejected() {
+        assert!(serde_json::from_str::<FailOnWeakening>(r#"["tests-removed"]"#).is_err());
+    }
+}

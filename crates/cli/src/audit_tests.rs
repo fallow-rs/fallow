@@ -2987,6 +2987,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -3094,6 +3095,7 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -3189,6 +3191,7 @@ fn audit_gate_all_skips_base_snapshot() {
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -3304,6 +3307,7 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -3420,6 +3424,7 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -3535,6 +3540,7 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -3721,6 +3727,7 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -3851,6 +3858,7 @@ fn audit_dupes_falls_back_to_own_discovery_when_health_off() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -3962,6 +3970,7 @@ fn audit_gate_new_only_inherits_pre_existing_duplicates_in_focused_files() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -4121,6 +4130,7 @@ export function App() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -4225,6 +4235,7 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -4327,6 +4338,7 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -4461,6 +4473,7 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,
@@ -4533,7 +4546,7 @@ fn security_step_scan_distinguishes_deleted_head_from_unreadable_content() {
     ]
     .into_iter()
     .collect();
-    let signals = compute_security_step_signals(&repo, "HEAD", &changed);
+    let signals = compute_security_step_signals(&repo, "HEAD", &changed).signals;
 
     assert!(
         signals
@@ -4577,7 +4590,7 @@ fn security_step_scan_skips_permission_denied_head_file() {
     .expect("permissions should be set");
 
     let changed: FxHashSet<PathBuf> = std::iter::once(repo.join(".gitlab-ci.yml")).collect();
-    let signals = compute_security_step_signals(&repo, "HEAD", &changed);
+    let signals = compute_security_step_signals(&repo, "HEAD", &changed).signals;
 
     assert!(
         signals.is_empty(),
@@ -4644,6 +4657,7 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
         fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_weakening: super::WeakeningGate::default(),
         gate_test_files: false,
         include_entry_exports: false,
         show_cascade: false,

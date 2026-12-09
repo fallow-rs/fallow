@@ -26,6 +26,9 @@ pub struct AuditResult {
     /// The switch of `--fail-on-warnings` when it turned a `warn` verdict
     /// into `fail`.
     pub failed_on_warnings: Option<&'static str>,
+    /// The `guardrail-weakening` gate. `None` when no flag or config key
+    /// armed it.
+    pub weakening_gate: Option<WeakeningGateResult>,
     pub summary: AuditSummary,
     pub attribution: AuditAttribution,
     /// Which diff decided the new-only duplication demotion check; `None`
@@ -153,6 +156,9 @@ pub struct AuditOptions<'a> {
     /// Fail the verdict on a counted `warn` finding
     /// (`--fail-on-warnings` / `audit.failOnWarnings`).
     pub fail_on_warnings: FailOnWarnings,
+    /// The weakening kinds that fail the run
+    /// (`--fail-on-weakening` / `audit.failOnWeakening`). Off on the brief.
+    pub fail_on_weakening: WeakeningGate,
     /// Gate complexity findings in test files (`audit.gateTestFiles`).
     pub gate_test_files: bool,
     /// Report unused exports in entry files (forwarded to the dead-code sub-pass).
@@ -341,9 +347,15 @@ pub mod review_deltas;
 #[path = "audit_weakening.rs"]
 pub mod weakening;
 
+#[path = "audit_ownership.rs"]
+mod ownership;
 #[path = "audit_security_scan.rs"]
 mod security_scan;
+use ownership::compute_ownership;
+#[path = "audit_weakening_gate.rs"]
+pub mod weakening_gate;
 use security_scan::compute_security_step_signals;
+pub use weakening_gate::{WeakeningGate, WeakeningGateResult};
 
 #[path = "audit_base_run.rs"]
 mod base_run;
@@ -692,6 +704,7 @@ fn run_audit_base_analyses(
 
 struct AuditResultParts {
     verdict: AuditVerdict,
+    weakening_gate: Option<WeakeningGateResult>,
     failed_on_warnings: Option<&'static str>,
     summary: AuditSummary,
     attribution: AuditAttribution,
@@ -1293,9 +1306,19 @@ fn finish_audit_result(
         diff_risk: &outcome.diff_risk,
         manifests: &outcome.manifests,
     });
+    let weakening_gate = weakening_gate::evaluate(
+        opts.fail_on_weakening,
+        &outcome.diff_risk,
+        weakening_gate::SecurityScanInput {
+            root: opts.root,
+            base_ref: &input.base_ref,
+            changed_files: &changed_files,
+        },
+    );
 
     build_audit_result(AuditResultParts {
         verdict: outcome.verdict,
+        weakening_gate,
         failed_on_warnings: outcome
             .failed_on_warnings
             .then(|| opts.fail_on_warnings.switch())
@@ -1358,7 +1381,8 @@ fn prepare_audit_brief_external_data(
     changed_files: &FxHashSet<PathBuf>,
     base_ref: &str,
 ) -> AuditBriefExternalData {
-    let security_step_signals = compute_security_step_signals(opts.root, base_ref, changed_files);
+    let security_step_signals =
+        compute_security_step_signals(opts.root, base_ref, changed_files).signals;
     let routing = check.map(|check| routing::brief_routing(opts.root, check, changed_files));
     let diff_evidence = compute_brief_diff_evidence(opts.root, base_ref, opts.walkthrough_file);
     let (dependency_anchors, workspace_packages_added) =
@@ -1695,7 +1719,8 @@ fn compute_audit_brief_data_with_lookups(
             );
             let workspace_packages = input.manifests.workspace_packages_added();
             (
-                compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files),
+                compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files)
+                    .signals,
                 input.check.map(|check| {
                     routing::brief_routing(input.opts.root, check, input.changed_files)
                 }),
@@ -1708,7 +1733,7 @@ fn compute_audit_brief_data_with_lookups(
         &dependency_anchors,
         workspace_packages_added,
     );
-    let weakening_signals = brief_weakening_signals(input.diff_risk, security_step_signals);
+    let weakening_signals = weakening::brief_signals(input.diff_risk, security_step_signals);
 
     // Decision surface: classify the SOLID-3 candidates, rank, cap, and route.
     let decision_surface = Some(compute_decision_surface_with_lookups(
@@ -1749,40 +1774,6 @@ fn compute_audit_brief_data_with_lookups(
         change_anchors,
         diff_index: diff_evidence.diff_index,
     }
-}
-
-/// Compute the owner-group reach of the change from the CODEOWNERS file.
-/// `None` when no CODEOWNERS file is found or the file cannot be read. A
-/// configured path that fails prints a warning. Reads no git history, so
-/// the section does not depend on the churn walk behind routing.
-fn compute_ownership(
-    check: &CheckResult,
-    changed_files: &FxHashSet<PathBuf>,
-) -> Option<fallow_output::OwnershipFacts> {
-    let root = check.config.root.as_path();
-    let codeowners = match fallow_api::ownership::load_codeowners(root, &check.config) {
-        Ok(codeowners) => codeowners?,
-        Err(reason) => {
-            tracing::warn!("{reason}. The review brief has no ownership section.");
-            return None;
-        }
-    };
-    let mut changed: Vec<String> = changed_files
-        .iter()
-        .map(|path| keys::relative_key_path(path, root))
-        .collect();
-    changed.sort_unstable();
-    changed.dedup();
-    let affected = check
-        .impact_closure
-        .as_ref()
-        .map_or(&[][..], |closure| closure.affected_not_shown.as_slice());
-    Some(fallow_api::ownership::compute_ownership_facts(
-        &codeowners,
-        &changed,
-        affected,
-        check.partition_order.as_ref(),
-    ))
 }
 
 /// Compute the decision surface from the assembled brief inputs: gather the
@@ -1968,23 +1959,11 @@ fn compute_review_deltas(
     })
 }
 
-/// The weakening signals of the brief, ordered by file: the diff-risk
-/// findings for tests, thresholds and suppressions, then the CI security-step
-/// signals that only the brief computes.
-fn brief_weakening_signals(
-    diff_risk: &fallow_output::DiffRiskReport,
-    security_step_signals: Vec<weakening::WeakeningSignal>,
-) -> Vec<weakening::WeakeningSignal> {
-    let mut signals = weakening::signals_from_diff_risk(diff_risk);
-    signals.extend(security_step_signals);
-    signals.sort_by(|a, b| a.file.cmp(&b.file));
-    signals
-}
-
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {
     AuditResult {
         verdict: parts.verdict,
         failed_on_warnings: parts.failed_on_warnings,
+        weakening_gate: parts.weakening_gate,
         summary: parts.summary,
         attribution: parts.attribution,
         dupe_demotion_diff_source: parts.dupe_demotion_diff_source,

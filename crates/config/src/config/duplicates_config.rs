@@ -276,6 +276,7 @@ const NO_AUDIT_KEYS: super::AuditConfig = super::AuditConfig {
     gate: super::AuditGate::NewOnly,
     worsened: super::AuditWorsened::Warn,
     fail_on_warnings: None,
+    fail_on_weakening: None,
     gate_test_files: None,
     dead_code: None,
     health: None,
