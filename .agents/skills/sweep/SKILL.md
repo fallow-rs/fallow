@@ -27,8 +27,8 @@ at the end of every objective, without a prompt from the maintainer.
    - do not propose to move release-only checks (the full Windows suite,
      arm64, the drift harness) into pull-request CI. They run only in
      release validation on purpose;
-   - before you create a public issue, check the body against the trust
-     boundary in `CLAUDE.md`. Put private context in the private repository;
+   - before you create a public issue, check the body against the publication
+     boundaries in `AGENTS.md`. Put private context in the private repository;
    - for a repository outside `fallow-rs`, write a draft issue in the final
      report. The maintainer posts it.
    Link each issue or draft in the final report. A note in `.plans/`, in
@@ -41,8 +41,11 @@ at the end of every objective, without a prompt from the maintainer.
    goes back to `Todo` or `Backlog`. This happens after a partial fix with
    `Refs #N`, and after a pull request closes without a merge. Do not
    change an issue that another owner works on.
-7. Check each pull request in the list of `.plans/<task>.md` with
-   `gh pr view <url> --json state,mergeCommit`. For each merge commit, run
+7. Check each pull request in the list of `.plans/<task>.md` (or of this
+   session, when the task has no plan file) with
+   `gh pr view <url> --json state,mergeCommit`. When `ship` step 6 already
+   confirmed green CI for a merge commit in this session, use that result.
+   For each other merge commit, run
    `node scripts/ship-wait-checks.mjs --commit <sha> --follow-main` (for a
    companion repository, use the commands of the ship skill). Each pull
    request is merged with green merged-commit CI, or goes in the report as
@@ -60,5 +63,3 @@ at the end of every objective, without a prompt from the maintainer.
    - it belongs to a skill, doc, or surface that this task used.
 10. Store each kept lesson in the strongest form: a type or schema, then a
     lint, test, or CI check, then a script. Write text only when none fits.
-
-Finding no obvious bug is not completion. Prove every requested outcome.

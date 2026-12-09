@@ -41,6 +41,22 @@ Run an objective from the maintainer through the full lifecycle in one pass.
 Do not stop after `implement`, and do not wait for a prompt to ship or sweep.
 Use `panel-review` only when the change has design or user-facing decisions.
 
+### Size of a change
+
+Some steps apply to every change: a branch, a pull request, the hooks, the
+gates, green CI on the merged commit, a merge, and a clean tree. They protect
+`main` and other sessions. The plan file, `panel-review`, and the reviewer
+pass catch contract and design errors. A small change does not have these
+risks, so it skips those three steps. A small change is one of these:
+
+- a docs-only change;
+- a config-only change;
+- a mechanical change in one file, for example a rename or a typo fix.
+
+A change to runtime behavior, a public contract, a CI workflow, a skill, or
+more than one crate is not small. Say in the report which steps a small
+change skipped.
+
 An objective is done only when all of these are true:
 
 - every pull request of the objective is merged to `main`, and the CI of the

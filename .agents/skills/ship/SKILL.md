@@ -36,7 +36,10 @@ description: Land completed Fallow work after review, run pre-push parity, monit
    retry once with `HK=0 git push`. The hooks already passed for the same
    commits. Then compare `git ls-remote origin <branch>` with the local
    head, because the first push can land in spite of the error.
-2. Re-run the required checks from `docs/development/quality-gates.md`.
+2. The pre-push hooks run the gates on each push. When the head changed
+   after the gate run of `review`, run the gates that the new commits
+   touch. When the hooks did not run, mirror the `hk.pkl` checks (see
+   "Git" in `AGENTS.md`).
 3. Verify that public contracts and generated files are pushed. Merge each
    companion change into the default branch of its repository (for example
    fallow-docs `main`). A pushed feature branch is not enough: the release
