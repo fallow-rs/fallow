@@ -125,7 +125,10 @@ const invoke = async (request, load) => {
   } catch (error) {
     throw new LoadFailure(error);
   }
-  const target = namespace?.[request.export];
+  // Only an own property is an export. A plain namespace object of a
+  // CommonJS module inherits `toString` and the other `Object` methods.
+  const exported = namespace != null && Object.hasOwn(namespace, request.export);
+  const target = exported ? namespace[request.export] : undefined;
   if (typeof target !== "function") return record("not_callable", target);
   const args = decodeValue(request.args);
   return record("returned", await target(...args));

@@ -80,6 +80,20 @@ A claim names a test that fails on the current code, a control on which the test
 - The exit code is `0` for each valid document. The command changes no mutation score and no gate. A repeat run gives the same bytes.
 - The command runs the tests on the code of the control ref. Use only a ref that you trust.
 
+## `mutation laws`: Check the laws that a project adopts
+
+```bash
+fallow mutation laws --laws laws.json --format json --quiet
+```
+
+A law names an export (`target.file`, `target.export`), a predicate, the cases, a calibration and optional authored mutants. The document is `{"schema_version": "1", "laws": [...]}`. The predicate `kind` is `equals` (`expected`), `symmetry` (`swap`: two argument positions), `round-trip` (`inverse`: an export of the same module) or `idempotent`. `equality` is `exact` (default) or `absolute` with `tolerance`. `calibration` has a `case` on which the law must hold and a `wrong` value that the law must reject. `challenge` holds entries of the `--mutants` format. Arguments and values use the replay encoding. An invalid document, a missing target or challenge file and a challenge that gives no mutant exit `2` with `FALLOW_MUTATION_LAWS_INVALID` before a call runs.
+
+- Read `laws[].calibration.status` first. When it is `failed`, each case is `not-checked`.
+- Read `laws[].cases[].verdict`: `not-checked`, `error`, `unstable`, `violated` (with `left` and `right`) or `holds`. Report a defect only for `violated`, and name the law as its authority.
+- Read `laws[].challenge[].status`: `caught`, `error-not-predicate` or `missed`. A throw of a mutant is no catch.
+- A method is no export: add a small project module that calls it, and name that module as the target.
+- The exit code is `0` for each valid document. The command changes no mutation score and no gate. A repeat run gives the same bytes. The calls run project code.
+
 ## Static survivors: Find the test file for an assertion
 
 A mutant with `static_mutant: true` runs while a module loads, for example in `export const LABEL = "x"`. Each test that loads the module covers it, so `covering_tests` can list hundreds of tests. Do not read `covering_tests` to choose a test file for such a survivor. Read `test_reach` in the run report, in `fallow mutation tasks` or in `fallow mutation inspect`:

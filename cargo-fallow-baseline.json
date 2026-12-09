@@ -367,6 +367,11 @@
     {
       "check": "complexity",
       "rule": "complexity",
+      "id": "8a99dadd6c267e34"
+    },
+    {
+      "check": "complexity",
+      "rule": "complexity",
       "id": "8bac080d65366c12"
     },
     {
@@ -543,6 +548,11 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "ce3be6512484e57b"
+    },
+    {
+      "check": "complexity",
+      "rule": "complexity",
+      "id": "cf15823af02b8cca"
     },
     {
       "check": "complexity",

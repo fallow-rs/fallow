@@ -192,6 +192,7 @@ mod migrate_tests;
 mod monorepo_report_paths_tests;
 mod mutation_cause_tests;
 mod mutation_explicit_diff_tests;
+mod mutation_laws_cli_tests;
 mod mutation_runner_check_tests;
 #[cfg(unix)]
 mod mutation_test_run_tests;

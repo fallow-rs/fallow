@@ -131,6 +131,20 @@ pub enum MutationSubcommand {
         #[arg(long, value_name = "PATH")]
         claims: PathBuf,
     },
+    /// Check each law of a law document that the project adopts. Runs
+    /// project code.
+    ///
+    /// Calls the exported function of each law with the arguments of each
+    /// case, in fresh workers with a fixed clock and seed. A calibration runs
+    /// first: the law must hold on its calibration case and reject a fixed
+    /// wrong value. Only then does each case get the verdict `holds`,
+    /// `violated`, `error` or `unstable`, and each authored mutant of the law
+    /// the result `caught`, `missed` or `error-not-predicate`.
+    Laws {
+        /// The law document (JSON, `schema_version` "1").
+        #[arg(long, value_name = "PATH")]
+        laws: PathBuf,
+    },
     /// Write a saved report in the open `mutation-testing-report-schema`
     /// format. Runs no code.
     ///
@@ -852,8 +866,21 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
             style,
         );
     }
+    if input.args.plan
+        && let Some(MutationSubcommand::Claims { .. } | MutationSubcommand::Laws { .. }) =
+            &input.subcommand
+    {
+        return crate::error::emit_input_error_with_style(
+            "--plan runs no project code, and `fallow mutation claims` and `fallow mutation laws` run project code; leave out --plan",
+            output,
+            style,
+        );
+    }
     if let Some(MutationSubcommand::Claims { claims }) = &input.subcommand {
         return claims::run_claims(input, claims);
+    }
+    if let Some(MutationSubcommand::Laws { laws }) = &input.subcommand {
+        return laws::run_laws(input, laws);
     }
     if let Some(MutationSubcommand::Inspect {
         mutant_id,
@@ -1691,6 +1718,9 @@ mod export;
 
 #[path = "mutation_claims.rs"]
 mod claims;
+
+#[path = "mutation_laws.rs"]
+mod laws;
 
 /// Writes the saved report as a `mutation-testing-report-schema` document.
 /// The document is JSON with both `--format human` and `--format json`.

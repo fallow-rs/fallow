@@ -4,7 +4,226 @@
 use fallow_output::LEAN_PROFILE_KINDS;
 use serde_json::{Map, Value};
 
-use super::FALLOW_OUTPUT_VARIANTS;
+/// The root kind of each `FallowOutput` variant, the definitions of its
+/// envelope, and the description of its `oneOf` branch.
+pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
+    (
+        "audit",
+        &["AuditOutput"],
+        "`fallow audit --format json`. Required `command: \"audit\"` singleton\nplus `verdict` and `summary`.",
+    ),
+    (
+        "explain",
+        &["ExplainOutput"],
+        "`fallow explain <issue-type> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`; no `schema_version`.",
+    ),
+    (
+        "inspect_target",
+        &["InspectOutput"],
+        "`fallow inspect --format json`. Required `target`, `identity`,\n`evidence`, and `warnings`; no `schema_version`.",
+    ),
+    (
+        "trace",
+        &[
+            "ExportTrace",
+            "ClassMemberTrace",
+            "FileTrace",
+            "DependencyTrace",
+            "CloneTrace",
+            "ImpactClosureTrace",
+            "ImportPathTrace",
+            "SymbolChainTrace",
+            "SemanticSymbolTrace",
+        ],
+        "Export, member, file, dependency, clone, impact-closure, import-path, or\nsymbol-level trace, including exact TypeScript checker evidence when\nrequested.",
+    ),
+    (
+        "trace-error",
+        &["ErrorTrace"],
+        "`fallow trace-error [FILE|-] --format json`. Required `schema_version`\nsingleton plus `source`, `frames`, `counts`, and `reason`.",
+    ),
+    (
+        "review-envelope",
+        &["ReviewEnvelopeOutput"],
+        "`fallow --format review-github` / `--format review-gitlab`. Required\n`body`, `comments`, `meta`; no `schema_version`.",
+    ),
+    (
+        "review-reconcile",
+        &["ReviewReconcileOutput"],
+        "`fallow ci reconcile-review --format json`. Required `schema`\nsingleton plus `provider`, `comments`, and the various\n`*_fingerprints` arrays.",
+    ),
+    (
+        "coverage-setup",
+        &["CoverageSetupOutput"],
+        "`fallow coverage setup --json`. Required `schema_version` singleton\nplus `framework_detected`, `members`, `commands`, `snippets`.",
+    ),
+    (
+        "coverage-analyze",
+        &["CoverageAnalyzeOutput"],
+        "`fallow coverage analyze --format json`. Required current\n`schema_version: \"4\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
+    ),
+    (
+        "list-boundaries",
+        &["ListBoundariesOutput"],
+        "`fallow list --boundaries --format json`. Required `boundaries`\nsub-object; no `schema_version`.",
+    ),
+    (
+        "list-workspaces",
+        &["WorkspacesOutput"],
+        "`fallow workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`; no `schema_version`.",
+    ),
+    (
+        "health",
+        &["HealthOutput"],
+        "`fallow health --format json`.",
+    ),
+    ("dupes", &["DupesOutput"], "`fallow dupes --format json`."),
+    (
+        "dead-code-grouped",
+        &["CheckGroupedOutput"],
+        "`fallow dead-code --format json --group-by <mode>`. Required `grouped_by`\nplus a `groups` array.",
+    ),
+    (
+        "architecture-grouped",
+        &["ArchitectureGroupedOutput"],
+        "`fallow architecture --format json --group-by <mode>`. The grouped\ndead-code body with its own `schema_version`.",
+    ),
+    (
+        "impact",
+        &["ImpactReport", "SemanticSymbolImpact"],
+        "Project-wide change impact or exact TypeScript symbol impact.",
+    ),
+    (
+        "impact-cross-repo",
+        &["CrossRepoImpactReport"],
+        "`fallow impact --all --format json`. Required `project_count`,\n`tracked_count`, `unreadable_count`, `totals`, `projects`; each `projects[]`\nentry embeds a per-project `report`. Independently versioned via\n`CrossRepoImpactSchemaVersion`.",
+    ),
+    (
+        "security",
+        &["SecurityOutput", "SecuritySummaryOutput"],
+        "`fallow security --format json`. Full mode requires `security_findings`,\n`unresolved_edge_files`, and `unresolved_callee_sites`; summary mode requires\n`summary` and omits per-finding arrays.",
+    ),
+    (
+        "security-survivors",
+        &["SecuritySurvivorsOutput"],
+        "`fallow security survivors --format json`. Required `survivors` and\n`needs_human_review`, keyed by `finding_id`.",
+    ),
+    (
+        "security-blind-spots",
+        &["SecurityBlindSpotsOutput"],
+        "`fallow security blind-spots --format json`. Required `summary` and\ngrouped unresolved-callee diagnostics.",
+    ),
+    (
+        "dead-code",
+        &["CheckOutput"],
+        "`fallow dead-code --format json`.\nRequired `total_issues` plus `summary: CheckSummary`.",
+    ),
+    (
+        "architecture",
+        &["ArchitectureOutput"],
+        "`fallow architecture --format json`. The dead-code body with its own\n`schema_version`: import cycles, boundary violations and rule-pack policy\nviolations.",
+    ),
+    (
+        "combined",
+        &["CombinedOutput"],
+        "Bare `fallow --format json` (combined dead-code + dupes + health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`check`, `dupes`, and `health` subreports.",
+    ),
+    (
+        "feature-flags",
+        &["FeatureFlagsOutput"],
+        "`fallow flags --format json`. Required `schema_version`, `version`,\n`elapsed_ms`, `feature_flags`, and `total_flags`.",
+    ),
+    (
+        "audit-brief",
+        &["ReviewBriefWireOutput"],
+        "`fallow audit --brief --format json` (alias `fallow review`). Required\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
+    ),
+    (
+        "decision-surface",
+        &["DecisionSurfaceOutput"],
+        "`fallow decision-surface --format json`. Required `schema_version`\nand `decisions`, derived from deterministic review signals.",
+    ),
+    (
+        "review-walkthrough-guide",
+        &["WalkthroughGuide"],
+        "`fallow review --walkthrough-guide --format json`. The digest +\nschema the agent fetches: brief + decision surface, review direction, the\ngraph-snapshot pin, and the embedded agent schema. Graph-derived only\n(injection-resistant). Always exit 0.",
+    ),
+    (
+        "review-walkthrough-validation",
+        &["WalkthroughValidation"],
+        "`fallow review --walkthrough-file --format json`. Post-validation\nof an agent's judgment JSON against the live graph: `accepted` (anchored,\nframing fenced), `rejected` (unanchored), and a `stale` flag. The verifier\nis the graph, not a second model. Always exit 0.",
+    ),
+    (
+        "suppression-inventory",
+        &["SuppressionInventoryOutput"],
+        "`fallow suppressions --format json`. Required `schema_version: \"1\"`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
+    ),
+    (
+        "doctor",
+        &["DoctorOutput"],
+        "`fallow doctor --format json`. Deterministic, read-only project readiness checks.",
+    ),
+    (
+        "type-aware-status",
+        &["TypeAwareStatusOutput"],
+        "`fallow type-aware status --format json`. Companion discovery and\nprotocol compatibility without exposing an absolute host path.",
+    ),
+    (
+        "similar-code",
+        &["SimilarCodeOutput"],
+        "`fallow similar-code --format json`. Independently versioned, local-only\nunverified semantic candidates with reproducible generation provenance and\ntyped completion accounting.",
+    ),
+    (
+        "similar-code-inspect",
+        &["SimilarCodeInspectOutput"],
+        "`fallow similar-code inspect --format json`. Bounded source-grounded\npacket for one immutable candidate. Read-only and independently versioned.",
+    ),
+    (
+        "similar-code-review",
+        &["SimilarCodeReviewOutput"],
+        "`fallow similar-code review --format json`. Deterministically joins raw\ncandidates with a separate verdict document without mutating candidate truth.",
+    ),
+    (
+        "similar-code-status",
+        &["SimilarCodeStatusOutput"],
+        "`fallow similar-code status --format json` and successful setup output.\nLocal-provider and pinned-model readiness.",
+    ),
+    (
+        "similar-code-cache-clear",
+        &["SimilarCodeCacheClearOutput"],
+        "`fallow similar-code cache clear --format json`. Project-local vector-cache\nclear result.",
+    ),
+    (
+        "mutation",
+        &["MutationReport"],
+        "`fallow mutation --format json`. Independently versioned mutation testing\nresults: one status per mutant, the score, and the completion status. No\nsource text: the `change` of a mutant uses a fixed token vocabulary.",
+    ),
+    (
+        "mutation-plan",
+        &["MutationPlanOutput"],
+        "`fallow mutation --plan --format json`. The static mutation plan: ranked\nmutants, prune reasons and file digests. Runs no project code.",
+    ),
+    (
+        "mutation-inspect",
+        &["MutationInspectOutput"],
+        "`fallow mutation inspect --format json`. One mutant of a saved report against\nthe current file, with a fresh or stale status. Runs no project code.",
+    ),
+    (
+        "mutation-tasks",
+        &["MutationTasksOutput"],
+        "`fallow mutation tasks --format json`. The open tasks of a saved report as one\nbatch: each `survived` and `no_coverage` mutant with its source lines before\nand after the mutation. Runs no project code.",
+    ),
+    (
+        "mutation-claims",
+        &["MutationClaimsOutput"],
+        "`fallow mutation claims --format json`. The verdict of each defect claim of a\nclaim document: the runs of its test on the current code, the control and the\nplacebo, and the check of its cited authority. Runs project code.",
+    ),
+    (
+        "mutation-laws",
+        &["MutationLawsOutput"],
+        "`fallow mutation laws --format json`. The calibration of each law of a law\ndocument and the verdict of each of its cases, with the result of each authored\nmutant that the law must catch. Runs project code.",
+    ),
+];
 
 /// Name the `kind` discriminator in the definition of each root envelope, so
 /// that a reader of one definition sees the field that the command prints.

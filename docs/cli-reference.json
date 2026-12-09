@@ -10023,6 +10023,49 @@
           "subcommands": []
         },
         {
+          "name": "laws",
+          "path": "mutation laws",
+          "aliases": [],
+          "help_group": null,
+          "about": "Check each law of a law document that the project adopts. Runs project code",
+          "long_about": "Check each law of a law document that the project adopts. Runs project code.\n\nCalls the exported function of each law with the arguments of each case, in fresh workers with a fixed clock and seed. A calibration runs first: the law must hold on its calibration case and reject a fixed wrong value. Only then does each case get the verdict `holds`, `violated`, `error` or `unstable`, and each authored mutant of the law the result `caught`, `missed` or `error-not-predicate`.",
+          "hidden": false,
+          "usage": "fallow mutation laws [OPTIONS] --laws <PATH>",
+          "always_json": null,
+          "exit_codes": [],
+          "positionals": [],
+          "options": [
+            {
+              "id": "laws",
+              "long": "--laws",
+              "short": null,
+              "aliases": [],
+              "value_name": "PATH",
+              "value_names": [
+                "PATH"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "The law document (JSON, `schema_version` \"1\")",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": true,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "export",
           "path": "mutation export",
           "aliases": [],

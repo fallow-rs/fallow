@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Fallow JSON Output Schemas",
-  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
+  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
   "oneOf": [
     {
       "$ref": "#/definitions/FallowOutput"
@@ -11045,6 +11045,26 @@
                 "kind": {
                   "type": "string",
                   "const": "mutation-claims"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        },
+        {
+          "description": "`fallow mutation laws --format json`. The calibration of each law of a law\ndocument and the verdict of each of its cases, with the result of each authored\nmutant that the law must catch. Runs project code.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/MutationLawsOutput"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "mutation-laws"
                 }
               },
               "required": [
@@ -43483,6 +43503,689 @@
         "head"
       ],
       "description": "One recorded input that gives a different result on the base body and on\nthe head body. A divergence is a behavior change, never a defect: an\nintended change diverges too."
+    },
+    "MutationLawsInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "description": "Independent law document schema version.",
+          "$ref": "#/definitions/MutationLawsInputSchemaVersion"
+        },
+        "laws": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationLawInput"
+          },
+          "description": "The laws. Each `id` occurs one time."
+        }
+      },
+      "required": [
+        "schema_version",
+        "laws"
+      ],
+      "description": "A versioned law document for `fallow mutation laws --laws <file>`."
+    },
+    "MutationLawsInputSchemaVersion": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "1",
+          "description": "The first version."
+        }
+      ],
+      "description": "Version singleton for a law document."
+    },
+    "MutationLawInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A unique id of the law."
+        },
+        "target": {
+          "description": "The function to call.",
+          "$ref": "#/definitions/MutationLawTarget"
+        },
+        "predicate": {
+          "description": "The predicate.",
+          "$ref": "#/definitions/MutationLawPredicate"
+        },
+        "equality": {
+          "description": "How the predicate compares values. The default is `exact`.",
+          "$ref": "#/definitions/MutationLawEquality"
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationLawCase"
+          },
+          "description": "The cases. Each `id` occurs one time."
+        },
+        "calibration": {
+          "description": "The calibration.",
+          "$ref": "#/definitions/MutationLawCalibration"
+        },
+        "challenge": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationLawChallenge"
+          },
+          "description": "The authored mutants that the law must catch."
+        }
+      },
+      "required": [
+        "id",
+        "target",
+        "predicate",
+        "cases",
+        "calibration"
+      ],
+      "description": "One law that a project adopts."
+    },
+    "MutationLawTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The project-root-relative path of the module. It can be a source\nfile or a small project file that calls the code under the law."
+        },
+        "export": {
+          "type": "string",
+          "description": "The name of the export to call."
+        }
+      },
+      "required": [
+        "file",
+        "export"
+      ],
+      "description": "The exported function that a law checks."
+    },
+    "MutationLawPredicate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "equals"
+            },
+            "expected": {
+              "type": [
+                "null",
+                "boolean",
+                "number",
+                "string",
+                "array",
+                "object"
+              ],
+              "description": "The expected value, in the replay encoding."
+            }
+          },
+          "required": [
+            "kind",
+            "expected"
+          ],
+          "description": "`f(...args)` equals `expected`. Left: `expected`. Right: the result."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "symmetry"
+            },
+            "swap": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "The two 0-based argument positions to exchange."
+            }
+          },
+          "required": [
+            "kind",
+            "swap"
+          ],
+          "description": "`f(...args)` equals `f` with the arguments at the two `swap`\npositions exchanged. Left: the first result. Right: the second."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "round-trip"
+            },
+            "inverse": {
+              "type": "string",
+              "description": "The name of the inverse export, in the module of the target."
+            }
+          },
+          "required": [
+            "kind",
+            "inverse"
+          ],
+          "description": "`inverse(f(...args))` equals the first argument. Left: the first\nargument. Right: the result of `inverse`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "idempotent"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "description": "`f(f(...args))` equals `f(...args)`, with the first argument replaced\nby the first result. Left: the first result. Right: the second."
+        }
+      ],
+      "description": "The predicate of a law. Each predicate compares two values: a left value\nand a right value. The right value is the last observation."
+    },
+    "MutationLawEquality": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "exact"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "description": "Equal JSON values in the replay encoding. Numbers compare as\nJavaScript numbers, so `1` equals `1.0`. Object keys, set items and\nmap entries compare in sorted order."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "absolute"
+            },
+            "tolerance": {
+              "type": "number",
+              "description": "The largest difference, a finite number of at least 0."
+            }
+          },
+          "required": [
+            "kind",
+            "tolerance"
+          ],
+          "description": "Two finite numbers are equal when they differ by at most\n`tolerance`. Each other pair of values compares as `exact`."
+        }
+      ],
+      "description": "How a law compares its two values."
+    },
+    "MutationLawCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A unique id of the case in its law."
+        },
+        "args": {
+          "type": "array",
+          "description": "The arguments, in the replay encoding."
+        }
+      },
+      "required": [
+        "id",
+        "args"
+      ],
+      "description": "One input of a law: the arguments of the first call."
+    },
+    "MutationLawCalibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "case": {
+          "description": "The calibration case. Its result must be known to satisfy the law,\nfor example a black and white pair for a contrast law.",
+          "$ref": "#/definitions/MutationLawCase"
+        },
+        "wrong": {
+          "type": [
+            "null",
+            "boolean",
+            "number",
+            "string",
+            "array",
+            "object"
+          ],
+          "description": "The fixed wrong value, in the replay encoding."
+        }
+      },
+      "required": [
+        "case",
+        "wrong"
+      ],
+      "description": "The calibration of a law: a case on which the law must hold, and a wrong\nvalue that the law must reject in place of the right value."
+    },
+    "MutationLawChallenge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A unique id of the mutant in the document."
+        },
+        "source": {
+          "type": "string",
+          "description": "The project-root-relative path of the file to change."
+        },
+        "find": {
+          "type": "string",
+          "description": "The text to replace. It must occur exactly once in the file."
+        },
+        "replace": {
+          "type": "string",
+          "description": "The replacement text."
+        },
+        "intent": {
+          "type": "string",
+          "description": "What the change breaks, in the words of the author."
+        },
+        "author": {
+          "type": "string",
+          "description": "The person or the tool that wrote the change."
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "find",
+        "replace",
+        "intent",
+        "author"
+      ],
+      "description": "An authored mutant of a law: a change that the law must catch. The\nfields are those of an entry of a `fallow mutation --mutants` document."
+    },
+    "MutationLawsOutput": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "description": "Independent schema version.",
+          "$ref": "#/definitions/MutationLawsSchemaVersion"
+        },
+        "version": {
+          "description": "The Fallow version.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "parameters": {
+          "description": "The fixed values of the calls.",
+          "$ref": "#/definitions/MutationLawsParameters"
+        },
+        "changed_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The paths of the project, relative to the git toplevel and sorted,\nthat the calls changed. Fallow writes no project file, so a path here\nis a write of the called code. Absent when no path changed."
+        },
+        "summary": {
+          "description": "The counts.",
+          "$ref": "#/definitions/MutationLawsSummary"
+        },
+        "laws": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationLawResult"
+          },
+          "description": "The laws, sorted by id."
+        },
+        "kind": {
+          "type": "string",
+          "const": "mutation-laws",
+          "description": "Output discriminator. The root envelope always has the value `mutation-laws`. An envelope nested in another envelope has no `kind`."
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "parameters",
+        "summary",
+        "laws"
+      ],
+      "description": "The envelope of `fallow mutation laws`: the calibration and the verdict\nof each case of each law of one law document. It runs project code."
+    },
+    "MutationLawsSchemaVersion": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "1",
+          "description": "The first version."
+        }
+      ],
+      "description": "Version singleton for the verdicts of a law document."
+    },
+    "MutationLawsParameters": {
+      "type": "object",
+      "properties": {
+        "calls_per_side": {
+          "type": "integer",
+          "description": "The calls of each side of one replay request. An observation of the\nunchanged code reads both sides, and an observation of a mutant reads\nthe mutant side. Each read call must give the same result."
+        },
+        "call_timeout_ms": {
+          "type": "integer",
+          "description": "The time limit of one call, in milliseconds."
+        },
+        "clock_ms": {
+          "type": "integer",
+          "description": "The fixed `Date.now()` of the first observation, in milliseconds."
+        },
+        "seed": {
+          "type": "integer",
+          "description": "The seed of `Math.random` of the first observation."
+        },
+        "confirmation_clock_ms": {
+          "type": "integer",
+          "description": "The fixed clock of the repeat of a violation."
+        },
+        "confirmation_seed": {
+          "type": "integer",
+          "description": "The seed of the repeat of a violation."
+        }
+      },
+      "required": [
+        "calls_per_side",
+        "call_timeout_ms",
+        "clock_ms",
+        "seed",
+        "confirmation_clock_ms",
+        "confirmation_seed"
+      ],
+      "description": "The fixed values of the calls of a law check."
+    },
+    "MutationLawsSummary": {
+      "type": "object",
+      "properties": {
+        "laws": {
+          "type": "integer",
+          "description": "The number of laws."
+        },
+        "calibration_failed": {
+          "type": "integer",
+          "description": "The laws whose calibration failed."
+        },
+        "cases": {
+          "type": "integer",
+          "description": "The number of cases."
+        },
+        "holds": {
+          "type": "integer",
+          "description": "The cases with the verdict `holds`."
+        },
+        "violated": {
+          "type": "integer",
+          "description": "The cases with the verdict `violated`."
+        },
+        "not_decided": {
+          "type": "integer",
+          "description": "The cases with another verdict."
+        }
+      },
+      "required": [
+        "laws",
+        "calibration_failed",
+        "cases",
+        "holds",
+        "violated",
+        "not_decided"
+      ],
+      "description": "The counts of a law document."
+    },
+    "MutationLawResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The id of the law in the document."
+        },
+        "target_file": {
+          "type": "string",
+          "description": "The project-root-relative path of the module of the target."
+        },
+        "export": {
+          "type": "string",
+          "description": "The name of the export."
+        },
+        "predicate": {
+          "description": "The kind of predicate.",
+          "$ref": "#/definitions/MutationLawPredicateKind"
+        },
+        "calibration": {
+          "description": "The calibration.",
+          "$ref": "#/definitions/MutationLawCalibrationResult"
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationLawCaseResult"
+          },
+          "description": "The cases, sorted by id."
+        },
+        "challenge": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationLawChallengeResult"
+          },
+          "description": "The authored mutants, sorted by id. Absent when the law has none or\nits calibration failed."
+        }
+      },
+      "required": [
+        "id",
+        "target_file",
+        "export",
+        "predicate",
+        "calibration",
+        "cases"
+      ],
+      "description": "The result of one law."
+    },
+    "MutationLawPredicateKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "equals",
+          "description": "See [`MutationLawPredicate::Equals`]."
+        },
+        {
+          "type": "string",
+          "const": "symmetry",
+          "description": "See [`MutationLawPredicate::Symmetry`]."
+        },
+        {
+          "type": "string",
+          "const": "round-trip",
+          "description": "See [`MutationLawPredicate::RoundTrip`]."
+        },
+        {
+          "type": "string",
+          "const": "idempotent",
+          "description": "See [`MutationLawPredicate::Idempotent`]."
+        }
+      ],
+      "description": "The kind of predicate of a law."
+    },
+    "MutationLawCalibrationResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "description": "The result.",
+          "$ref": "#/definitions/MutationLawCalibrationStatus"
+        },
+        "accepts_unchanged": {
+          "type": "boolean",
+          "description": "True when the law held on the calibration case."
+        },
+        "rejects_wrong": {
+          "type": "boolean",
+          "description": "True when the law rejected the wrong value in place of the right\nvalue of the calibration case."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the calibration failed. Absent when it passed."
+        }
+      },
+      "required": [
+        "status",
+        "accepts_unchanged",
+        "rejects_wrong"
+      ],
+      "description": "The calibration of a law with its evidence."
+    },
+    "MutationLawCalibrationStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "passed",
+          "description": "The law held on the calibration case and rejected the wrong value."
+        },
+        {
+          "type": "string",
+          "const": "failed",
+          "description": "The calibration did not pass. No case of the law gets a verdict."
+        }
+      ],
+      "description": "The result of the calibration of a law."
+    },
+    "MutationLawCaseResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The id of the case in the document."
+        },
+        "verdict": {
+          "description": "The verdict.",
+          "$ref": "#/definitions/MutationLawCaseVerdict"
+        },
+        "left": {
+          "type": [
+            "null",
+            "boolean",
+            "number",
+            "string",
+            "array",
+            "object"
+          ],
+          "description": "The left value, in the replay encoding. Present for `violated`."
+        },
+        "right": {
+          "type": [
+            "null",
+            "boolean",
+            "number",
+            "string",
+            "array",
+            "object"
+          ],
+          "description": "The right value, in the replay encoding. Present for `violated`."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the case has the verdict `error` or `unstable`."
+        }
+      },
+      "required": [
+        "id",
+        "verdict"
+      ],
+      "description": "The verdict of one case with its evidence."
+    },
+    "MutationLawCaseVerdict": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "not-checked",
+          "description": "The calibration of the law failed, so the case was not run."
+        },
+        {
+          "type": "string",
+          "const": "error",
+          "description": "A call threw, timed out, did not load its module, or the export is\nnot a function."
+        },
+        {
+          "type": "string",
+          "const": "unstable",
+          "description": "The calls of one observation gave different results, or a violation\ndid not repeat with another fixed clock and seed."
+        },
+        {
+          "type": "string",
+          "const": "violated",
+          "description": "The predicate rejected the two values."
+        },
+        {
+          "type": "string",
+          "const": "holds",
+          "description": "The predicate accepted the two values."
+        }
+      ],
+      "description": "The verdict of one case. The first rule that matches decides, in this\norder."
+    },
+    "MutationLawChallengeResult": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The id of the mutant in the document."
+        },
+        "status": {
+          "description": "The result.",
+          "$ref": "#/definitions/MutationLawChallengeStatus"
+        },
+        "case": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The id of the first case that caught the mutant. Present for\n`caught`."
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "description": "One authored mutant of a law with its result."
+    },
+    "MutationLawChallengeStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "caught",
+          "description": "On at least one case, the law holds on the unchanged code, and the\nmutant gives stable values that the predicate rejects."
+        },
+        {
+          "type": "string",
+          "const": "error-not-predicate",
+          "description": "No case caught the mutant, and on at least one case the mutant\nthrew, timed out or gave unstable values. Such a failure is not a\ncatch."
+        },
+        {
+          "type": "string",
+          "const": "missed",
+          "description": "No case caught the mutant."
+        }
+      ],
+      "description": "The result of one authored mutant of a law."
     }
   }
 }

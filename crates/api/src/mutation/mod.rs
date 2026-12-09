@@ -14,6 +14,7 @@ pub(crate) mod dry_run_cache;
 pub(crate) mod journal;
 pub(crate) mod kill_matrix;
 pub(crate) mod last_report;
+pub(crate) mod laws;
 pub(crate) mod manifest;
 pub(crate) mod node_args;
 pub(crate) mod protocol;
@@ -39,6 +40,8 @@ mod e2e_authored_tests;
 #[cfg(all(test, unix))]
 mod e2e_claims_tests;
 #[cfg(all(test, unix))]
+mod e2e_laws_tests;
+#[cfg(all(test, unix))]
 mod e2e_reach_default_tests;
 #[cfg(all(test, unix))]
 mod e2e_revert_tests;
@@ -62,6 +65,7 @@ pub use last_report::{
     MutationWitnessStore, last_mutation_report_path, mutation_witness_store,
     remove_finished_mutation_journal, save_last_mutation_report,
 };
+pub use laws::MAX_LAWS_INPUT_BYTES;
 pub use report::baseline_blocked_run_error;
 pub use scheduler::control::split_control_run_failure;
 pub use verdicts::{MAX_VERDICT_INPUT_BYTES, apply_mutation_verdicts, validate_mutation_verdicts};
@@ -372,6 +376,23 @@ pub struct MutationClaimsOptions {
     pub runner_projects: Vec<String>,
     /// The timeout of the companion `init` and of each run of a test file.
     /// `None` uses 120 seconds.
+    pub runner_timeout: Option<Duration>,
+}
+
+/// Options of [`crate::validate_mutation_laws`].
+#[derive(Debug, Clone, Default)]
+pub struct MutationLawsOptions {
+    /// Shared project, config and cache options.
+    pub analysis: AnalysisOptions,
+    /// The bytes of the law document.
+    pub document: Vec<u8>,
+    /// The JavaScript runtime, as for a run.
+    pub runtime: Option<PathBuf>,
+    /// The config file of the test runner, as for a run.
+    pub runner_config: Option<PathBuf>,
+    /// The selected Vitest projects, as for a run.
+    pub runner_projects: Vec<String>,
+    /// The timeout of the companion `init`. `None` uses 120 seconds.
     pub runner_timeout: Option<Duration>,
 }
 
