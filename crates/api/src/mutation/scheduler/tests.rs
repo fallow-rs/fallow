@@ -3707,5 +3707,7 @@ mod reach_select_tests;
 mod retry_order_tests;
 #[path = "time_cap_tests.rs"]
 mod time_cap_tests;
+#[path = "timeout_cause_tests.rs"]
+mod timeout_cause_tests;
 #[path = "timeout_check_tests.rs"]
 mod timeout_check_tests;

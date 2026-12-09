@@ -74,6 +74,7 @@ fn result(status: MutantStatus, covering_tests: &[&str]) -> MutantResult {
         type_error_codes: Vec::new(),
         equivalence_hint: None,
         witness: None,
+        timeout_cause: None,
     }
 }
 
@@ -224,6 +225,7 @@ fn a_mutant_result_serializes_flat_with_snake_case_status_and_no_source_text() {
         type_error_codes: Vec::new(),
         equivalence_hint: None,
         witness: None,
+        timeout_cause: None,
     };
     let value = serde_json::to_value(&result).expect("serializes");
     assert_eq!(
@@ -299,6 +301,7 @@ fn a_retried_mutant_serializes_each_attempt_in_run_order() {
         type_error_codes: Vec::new(),
         equivalence_hint: None,
         witness: None,
+        timeout_cause: None,
     };
     let value = serde_json::to_value(&result).expect("serializes");
     assert_eq!(

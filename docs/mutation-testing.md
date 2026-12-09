@@ -759,6 +759,21 @@ select nothing for it. `--function-scope` (config key
   mutants never count in the coverage.
 - Both values are fractions from 0 to 1 in JSON. `--min-score` and
   `mutation.minScore` use percent.
+- A `timeout` mutant counts as detected. Its `timeout_cause` tells what
+  stopped the run that gave the status (issue #5994):
+  - `loop_check`: the loop check of the mutant switch stopped a test. The
+    check reads the CPU time of the test thread, so load from other
+    processes on the host does not move it (see Timeouts).
+  - `clock`: a wall clock stopped the run: the test timeout of the runner,
+    the watchdog, or a loop check on a runtime with no thread CPU clock.
+    Host load can cause such a timeout.
+  A retried timeout has the cause of its retry. A report from an older
+  version has no field.
+- `summary.clock_timeouts` counts the `timeout` mutants with the cause
+  `clock`. They stay in the score. The human score line adds the count and
+  the score points that they give, for example
+  `timeout 2 (1 by the clock, 25.0 points of the score)`. The score falls
+  by these points when each clock timeout is a survivor.
 - Only `completion.status: "complete"` makes an empty survivor list
   conclusive.
 - The runner can leave out a static test file, for example a test that only
