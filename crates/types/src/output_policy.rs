@@ -84,6 +84,9 @@ impl PolicyViolationFinding {
 enum ProofFindingShape {
     /// An export or re-export of a prover (`noExportedProvers`).
     ProverExport,
+    /// A type assertion, an ambient declaration or a module augmentation
+    /// that forges a proof type (`noProofForging`).
+    Forging,
     /// A `tsconfig.json` option that breaks proof type soundness. A JSON
     /// config cannot hold a suppression comment.
     Tsconfig,
@@ -102,6 +105,8 @@ impl ProofFindingShape {
         let matched = violation.matched.as_str();
         if matched.starts_with("exported prover ") || matched.starts_with("re-exported prover ") {
             Self::ProverExport
+        } else if matched.starts_with("forged proof ") {
+            Self::Forging
         } else if matched.starts_with("compilerOptions.")
             && violation
                 .path
@@ -117,6 +122,9 @@ impl ProofFindingShape {
     fn fix_description(self, violation: &PolicyViolation) -> Option<String> {
         let action = match self {
             Self::ProverExport => "Remove this export of a prover",
+            Self::Forging => {
+                "Remove the forged proof type and get the proof from its check function"
+            }
             Self::Tsconfig => "Turn on the compiler option",
             Self::Other => return None,
         };
@@ -130,6 +138,9 @@ impl ProofFindingShape {
         match self {
             Self::ProverExport => Some(
                 "The check follows static exports and unambiguous re-exports to a top-level `const` that keeps a factory call result. Keep the prover private to its module.",
+            ),
+            Self::Forging => Some(
+                "The check resolves the type through static imports, re-exports, module-scope type aliases and import types. It reports a type assertion, a definite assignment, an ambient declaration and a module augmentation that make a proof type outside the allowed files. It does not follow `typeof` queries, `satisfies`, `any` or object spread.",
             ),
             Self::Tsconfig => Some(
                 "A `tsconfig.json` file does not support fallow suppression comments. To exempt this config, add the files that it governs to the rule `exclude` globs, or set `policy-violation` to `off` for the config path in `overrides`.",
@@ -280,6 +291,31 @@ mod tests {
         assert_eq!(
             fix_description(&finding),
             "Remove this export of a prover: message"
+        );
+    }
+
+    fn fix_note(finding: &PolicyViolationFinding) -> &str {
+        match &finding.actions[0] {
+            IssueAction::Fix(fix) => fix.note.as_deref().unwrap_or_default(),
+            other => panic!("first action is not a fix: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn forged_proof_finding_names_the_assertion_and_not_a_factory() {
+        let finding = PolicyViolationFinding::with_actions(proof_violation(
+            "src/index.ts",
+            "forged proof Brand (as)",
+        ));
+        assert_eq!(finding.actions.len(), 3);
+        assert_eq!(
+            fix_description(&finding),
+            "Remove the forged proof type and get the proof from its check function: message"
+        );
+        assert!(
+            !fix_note(&finding).contains("factory"),
+            "{}",
+            fix_note(&finding)
         );
     }
 
