@@ -3991,8 +3991,11 @@ the search, so its `verdict` and `inputs_checked` depend only on the inputs
 and the calls, not on the clock (issue #5994). The time budget can only end
 the list early, at a task boundary: a task starts only when the time left
 gives a minute for each of its recorded inputs. A task after that point has
-no `witness`. The call limit of 5 seconds is a wall clock: a call that
-passes it gives the verdict `timeout`, which is never a witness. The search runs only after a record pass
+no `witness`. The check comes again after a companion start, because the
+start uses time. Two limits stay wall clocks: the call limit of 5 seconds,
+and the limit of one replayed input as a whole. A replay that passes either
+limit gives the verdict `timeout`, which is never a witness, and the task
+replays no more inputs. The search runs only after a record pass
 that succeeded. The end check of the worktree comes after the search,
 because the replays run project code. Two runs in one cache directory at
 the same time can replace the witnesses of each other.

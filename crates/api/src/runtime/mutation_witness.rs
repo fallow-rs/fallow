@@ -182,7 +182,11 @@ pub(super) fn search_witnesses(
     // The search covers the open tasks with recorded inputs in rank order.
     // The time budget can only end that list early, at a task boundary.
     for index in order {
-        if searched >= MAX_WITNESS_MUTANTS {
+        // The cheap check: no task with an input fits, so the search ends
+        // before it reads more recordings.
+        if searched >= MAX_WITNESS_MUTANTS
+            || within_budget(search.deadline, WITNESS_CALL_TIMEOUT, INPUT_COST).is_none()
+        {
             break;
         }
         let mutant_id = results[index].location.mutant_id.clone();
@@ -192,15 +196,16 @@ pub(super) fn search_witnesses(
         let Ok(inputs) = recorded_inputs(cache_dir, &file, &export) else {
             continue;
         };
-        let budget = within_budget(
-            search.deadline,
-            WITNESS_CALL_TIMEOUT,
-            task_cost(inputs.len()),
-        );
-        let Some(call_timeout) = budget else {
+        let need = task_cost(inputs.len());
+        if within_budget(search.deadline, WITNESS_CALL_TIMEOUT, need).is_none() {
+            break;
+        }
+        let Some(companion) = link.get() else {
             break;
         };
-        let Some(companion) = link.get() else {
+        // A companion start uses time from the budget, so the whole task
+        // must still fit after it.
+        let Some(call_timeout) = within_budget(search.deadline, WITNESS_CALL_TIMEOUT, need) else {
             break;
         };
         searched += 1;
