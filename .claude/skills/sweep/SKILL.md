@@ -9,8 +9,10 @@ description: Audit the current Fallow session for missed work, incomplete verifi
 In this repository, use this sweep instead of a general sweep workflow. Run it
 at the end of every objective, without a prompt from the maintainer.
 
-1. Re-read the user's full request, active plan, diff, and live pull-request
-   state.
+1. Re-read the user's full request, the plan file (when it exists), the
+   diff, and live pull-request state. Without a plan file, the issue and
+   pull request lists of steps 6 and 7 come from the session report (see
+   "Size of a change" in `AGENTS.md`).
 2. Map every acceptance criterion to authoritative evidence.
 3. Check for missed consumers, output formats, filters, docs, skills, schemas,
    CI scripts, companion repositories, and private/public boundaries.
@@ -28,22 +30,25 @@ at the end of every objective, without a prompt from the maintainer.
    - do not propose to move release-only checks (the full Windows suite,
      arm64, the drift harness) into pull-request CI. They run only in
      release validation on purpose;
-   - before you create a public issue, check the body against the trust
-     boundary in `CLAUDE.md`. Put private context in the private repository;
+   - before you create a public issue, check the body against the publication
+     boundaries in `AGENTS.md`. Put private context in the private repository;
    - for a repository outside `fallow-rs`, write a draft issue in the final
      report. The maintainer posts it.
    Link each issue or draft in the final report. A note in `.plans/`, in
    `/tmp`, or in the chat does not track a follow-up. Give each new
    `fallow-rs/fallow` issue a status, `Todo` or `Backlog`, as
    `triage-issue` does.
-6. Check the status of each issue in the list of `.plans/<task>.md` (see
+6. Check the status of each issue in the list of step 1 (see
    `docs/development/issue-status.md`). An open issue that stays
    `In progress` or `In review` with no open pull request of any author
    goes back to `Todo` or `Backlog`. This happens after a partial fix with
    `Refs #N`, and after a pull request closes without a merge. Do not
    change an issue that another owner works on.
-7. Check each pull request in the list of `.plans/<task>.md` with
-   `gh pr view <url> --json state,mergeCommit`. For each merge commit, run
+7. Check each pull request in the list of step 1 with
+   `gh pr view <url> --json state,mergeCommit`. When the merged-commit wait
+   of `ship` already confirmed green CI for a merge commit in this session,
+   and that wait ran without `--min-checks`, use that result.
+   For each other merge commit, run
    `node scripts/ship-wait-checks.mjs --commit <sha> --follow-main` (for a
    companion repository, use the commands of the ship skill). Each pull
    request is merged with green merged-commit CI, or goes in the report as
@@ -61,5 +66,3 @@ at the end of every objective, without a prompt from the maintainer.
    - it belongs to a skill, doc, or surface that this task used.
 10. Store each kept lesson in the strongest form: a type or schema, then a
     lint, test, or CI check, then a script. Write text only when none fits.
-
-Finding no obvious bug is not completion. Prove every requested outcome.

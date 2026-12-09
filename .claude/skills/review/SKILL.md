@@ -6,10 +6,20 @@ description: Perform Fallow's comprehensive pre-merge review. Use after implemen
 
 # Review
 
-1. Re-read `AGENTS.md`, the active plan, the current branch, and the complete
-   diff against its intended base.
+This skill owns the one full gate run and the one reviewer pass of an
+objective. `implement` runs only focused checks, and `ship` relies on the
+pre-push hooks. A small change skips the reviewer pass (see "Size of a
+change" in `AGENTS.md`), but it still runs the gates.
+
+1. Read the plan file when it exists, else the request and the pull request
+   list of the session report. Read the complete diff against its intended
+   base.
 2. Run the applicable gates in `docs/development/quality-gates.md`.
-3. Select reviewers using `docs/development/review-routing.md`.
+3. Apply the lenses of `docs/development/review-routing.md` yourself. Start a
+   separate reviewer only when you built the change in this session and it
+   changes a public contract, a security boundary, or analysis results. Give
+   that reviewer the diff and the primary source files, not your conclusion.
+   `team-assembly` lists the lenses and when each one applies.
 4. Review public contracts, all affected output formats, filters, integrations,
    generated surfaces, security boundaries, and companion parity.
 5. Check each open item of the PR body against the three groups in
@@ -27,8 +37,8 @@ description: Perform Fallow's comprehensive pre-merge review. Use after implemen
    - mark each accepted claim with its proof level.
    Record dismissed findings with a one-line reason in the verification notes.
    More than about five blocks usually means the filter is too weak.
-8. Classify each result as `APPROVE`, `CONCERN`, or `BLOCK`.
-9. Fix every block, rerun the blocking reviewer, and update verification.
-
-Review the actual source and live output. Do not infer correctness from a green
-compile, a narrow unit test, or a previously cached report.
+8. Mark each accepted finding as `BLOCK` or not a block. A `BLOCK` stops the
+   merge. Other findings go in the verification notes.
+9. Fix every block and show the fix with a command or a test. Start a
+   reviewer again only when the fix changed the design. Update the
+   verification notes.

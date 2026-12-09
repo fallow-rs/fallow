@@ -8,8 +8,7 @@ description: Research, implement, test, document, and review a Fallow feature, f
 
 Deliver the requested change through the native Fallow lifecycle.
 
-1. Read `AGENTS.md`, `docs/README.md`, and
-   `docs/development/task-context-map.md`.
+1. Find the row for the task in `docs/development/task-context-map.md`.
 2. Inspect the live branch, worktree, open pull requests, and `origin/main`.
    When an open pull request of another author or session already makes the
    same change, do not open a competing one. Report its URL to the
@@ -25,10 +24,12 @@ Deliver the requested change through the native Fallow lifecycle.
    owner. Report the issue, its status and any linked pull request to the
    maintainer as an open decision, with a recommended answer. Otherwise set
    the issue to `In progress` before you start, and record its number in
-   the plan of step 3 (see `docs/development/issue-status.md`).
+   the plan of step 3, or in the session report for a small change (see
+   `docs/development/issue-status.md`).
 3. Write the acceptance criteria and verification plan to the gitignored
    `.plans/<task>.md`. Write the logs, builds, clones, probes and drafts of
-   the task to `.plans/<task>/`, not to the top of `.plans/`.
+   the task to `.plans/<task>/`, not to the top of `.plans/`. A small change
+   skips the plan file (see "Size of a change" in `AGENTS.md`).
 4. Resolve open decisions before editing. Sort each open question:
    - fact: the code, docs or history hold the answer; look it up;
    - observable: a run shows the answer; probe a fresh build on a public
@@ -40,23 +41,23 @@ Deliver the requested change through the native Fallow lifecycle.
      round, with a recommended answer for each question.
    Record the answers in the plan. Skip this step when no decision is open.
 5. For changes with user-facing design decisions, run `panel-review` before
-   editing.
+   editing. A small change skips this step.
 6. Create an implementation branch and ready pull request before tracked edits.
-   Record the URL of each pull request of the objective, in every
-   repository, in `.plans/<task>.md` when you open it. `sweep` checks this
-   list.
+   Other sessions and contributors find the claim on the work through the
+   open pull request. Record the URL of each pull request of the objective,
+   in every repository, in `.plans/<task>.md` when you open it. A small
+   change records it in the session report. `sweep` checks this list.
 7. Implement in pipeline order and keep generated contracts, public docs, and
-   companion repositories synchronized. Follow the test evidence rules in
-   `docs/development/quality-gates.md`. For a bug, get a command that fails
+   companion repositories synchronized. Follow the "Test evidence" section
+   of `docs/development/quality-gates.md`. For a bug, get a command that fails
    before you change code; after a restart, suspect the `.fallow/` cache first.
    Write changelog entries to `changelog.d/<branch>.md`, never to
    `CHANGELOG.md`.
-8. Run every applicable gate from `docs/development/quality-gates.md`.
-9. Run the reviewer set selected by
-   `docs/development/review-routing.md`. Resolve every block.
-10. Update the pull request with current verification evidence and the proof
-    level of each claim.
-11. Continue with `review`, then `ship`, then `sweep` in the same session.
+8. Run the focused checks for the touched area while you build. The full
+   gate run and the reviewer pass belong to `review`.
+9. Update the pull request with current verification evidence and the proof
+   level of each claim.
+10. Continue with `review`, then `ship`, then `sweep` in the same session.
     Do not stop at an open pull request, and do not wait for a prompt. Stop
     only for a decision that belongs to the maintainer. The work is done only
     when it meets the definition of done in `AGENTS.md`.

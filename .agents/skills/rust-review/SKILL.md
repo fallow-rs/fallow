@@ -5,11 +5,11 @@ description: Review Rust code changes in fallow for correctness, performance, ca
 
 # Rust Review
 
-Read:
-- `.agents/agents/rust-reviewer.md`
-- `.agents/rules/code-quality.md`
+Apply the lens in `.agents/agents/rust-reviewer.md` and the rules in
+`.agents/rules/code-quality.md`.
 
-Also read the crate-specific rule file when relevant:
+Read the rule file of each touched crate:
+
 - `.agents/rules/core-crate.md`
 - `.agents/rules/extract-crate.md`
 - `.agents/rules/graph-crate.md`
@@ -17,8 +17,9 @@ Also read the crate-specific rule file when relevant:
 - `.agents/rules/lsp-server.md`
 - `.agents/rules/mcp-server.md`
 
-Review only high-confidence issues. Report:
-- file and line
-- what is wrong
-- the concrete fix
-- `APPROVE`, `CONCERN`, or `BLOCK`
+[Subsystem checks](references/subsystem-checks.md) lists the checks for glob
+matching, extraction regexes, import gates, plugin discovery, project root
+rebinding, the attribution surfaces of a new issue type, and plugin fixtures.
+Use it when the diff meets the condition of a check.
+
+Report only high-confidence findings, in the output format of the lens.

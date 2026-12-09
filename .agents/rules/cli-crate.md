@@ -16,6 +16,7 @@ Security findings remain candidates; consult
 [`docs/security-agent-verification.md`](../../docs/security-agent-verification.md)
 before changing their interpretation or presentation.
 
-Use the applicable output review skill for human, JSON, or CI format changes.
+Apply the output lens of `docs/development/review-routing.md` for human, JSON,
+or CI format changes.
 Keep shared analysis and serialized report construction in their engine, API,
 and output owners instead of duplicating them in command adapters.

@@ -23,6 +23,8 @@ for contributors and maintainers of the open-source codebase.
   hotspots.
 - [Quality gates](development/quality-gates.md): local verification and hook
   parity.
+- [CI placement](development/ci-placement.md): where each check runs, the
+  rule for a new workflow, and the release gate.
 - [Review routing](development/review-routing.md): review lenses by changed
   path.
 - [Release procedure](development/release-procedure.md): maintainer publication

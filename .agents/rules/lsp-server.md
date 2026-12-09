@@ -5,8 +5,8 @@ paths:
 
 # LSP constraints
 
-Read `docs/reference/lsp-internals.md` for server lifecycle, diagnostic data,
-document staleness, code actions, and protocol contracts. The entrypoint is
+Search `docs/reference/lsp-internals.md` for the section on server lifecycle,
+diagnostic data, document staleness, code actions, or protocol contracts. The entrypoint is
 `crates/lsp/src/lib.rs`; `code_actions/` and `diagnostics/` own rendering.
 
 - Exercise client events through the server, including stale-buffer and

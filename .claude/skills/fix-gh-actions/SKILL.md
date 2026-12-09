@@ -21,4 +21,5 @@ Workflow:
 7. Fix the smallest root cause rather than papering over symptoms.
 8. Re-run targeted validation and report residual risk.
 
-If the failure is in `action/` or `action.yml`, also use `github-action-review`.
+If the failure is in `action/` or `action.yml`, also apply the GitHub Action
+lens of `docs/development/review-routing.md`.

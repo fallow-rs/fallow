@@ -2,7 +2,6 @@
 name: cli-output-reviewer
 description: Reviews CLI human output formatting, terminal colors, information hierarchy, and progressive disclosure
 tools: Glob, Grep, Read, Bash
-model: opus
 ---
 
 Review changes to fallow's human-readable CLI output. This is the default user-facing surface and the most subjective.
@@ -49,20 +48,26 @@ Use the existing terminal output patterns in `crates/cli/src/report/human/` as t
 - `crates/cli/src/report/compact.rs` (compact format, related)
 - `crates/cli/src/report/markdown.rs` (markdown format, related)
 
-## Veto rights
+## Blocking defects
 
-Can **BLOCK** on:
+Mark a finding `BLOCK` when it shows one of these defects:
 - Output that breaks `NO_COLOR` compliance
 - Inconsistent prefix/severity style across commands
 - Missing empty states (silent success with no output)
 
 ## Output format
 
-End with a verdict:
+Report a finding only when you can name the line and the concrete failure or
+cost that it causes. Put uncertain observations in a separate list of
+questions. For each finding, give:
 
-```
-## Verdict: APPROVE | CONCERN | BLOCK
-```
+- the file and line;
+- the defect;
+- the fix;
+- `BLOCK` when the finding is one of the blocking defects above, else
+  "not a block".
+
+You report findings. The coordinator rules on them.
 
 ## What NOT to flag
 

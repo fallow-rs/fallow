@@ -1,0 +1,479 @@
+# CI placement
+
+This document says where each check runs: on a pull request, on push to
+`main`, on a schedule, or behind a label. Read it when you add or move a
+workflow or a job. The local gate commands are in
+[quality gates](quality-gates.md).
+
+The repository uses the GitHub free plan: 20 concurrent jobs, and 5 of them on
+macOS. Every job in a pull request run takes a runner slot from the other open
+pull requests, so a long queue slows every pull request. For this reason, a
+check runs on pull requests only when it must run there. The other checks run
+on push to `main`, on a schedule, or with the `ci:perf` label. A failure that
+shows only on `main` is fixed in the next commit on `main`. The release gate
+stops a release until `main` is green.
+
+Concurrency follows the same goal. On a pull request, a new push cancels the
+older run. On `main`, a new push cancels the older push run of most
+workflows, because `main` gets many merges a day and only the newest commit
+needs a result. `CI` is the exception: a started push run on `main` always
+finishes. The README badge shows the last `CI` run on `main`, and a cancelled
+run shows as failing. Miri takes longer than the gap between most merges, so a
+cancelling group left no finished `CI` run on `main`. The push runs of `CI`
+still share one group, so a newer push replaces a run that waits in the queue.
+In a burst of merges, `CI` then tests the newest commit and skips the queued
+ones between. A replaced queued run shows as cancelled, and the README badge
+can show that state until the next run finishes.
+The release commit, with a message that starts with `chore: release v`, and
+manual or scheduled runs get a concurrency group of their own. Nothing cancels
+them, so the release gate always gets a result for the release commit.
+
+On pull requests:
+
+- `CI` (`ci.yml`). Its jobs include the required status checks on `main`.
+- `Commitlint` (job `Commit messages`).
+- `Protocol parity`, when `crates/cli/Cargo.toml` or `Cargo.lock` changes.
+- `PGO Validate`, when `scripts/pgo-train.sh`,
+  `.github/scripts/pgo-compare.mjs`, `.github/scripts/pgo-profile-match.mjs`,
+  `benchmarks/download-fixtures.mjs`, `.github/actions/setup-rust/**`,
+  `.cargo/config.toml`, `release.yml`, `pgo-validate.yml`, `Cargo.toml`, or
+  `rust-toolchain.toml` changes. It skips Dependabot Cargo branches. For
+  `Cargo.toml`, it runs only when a `[profile.release]` or
+  `[profile.release.package.*]` section changes. For `release.yml`, it runs
+  only when the top-level `env` or the `pgo-profile` or `build` job changes.
+  `scripts/pgo-validate-inputs.mjs` makes this decision and runs the
+  comparison when it cannot read the diff. It
+  compares a PGO build with a base build of the same pull request. A weekly
+  run on `main` covers dependency changes.
+- `Test GitHub Action`, when its own paths change.
+
+On push to `main` only (each one also has `workflow_dispatch`):
+
+- `Coverage`, with the coverage floor.
+- `Cross-Architecture`.
+- `Ecosystem CI`, when Rust sources or `tests/ecosystem/**` change. It is not
+  a required check and its analysis step never fails, so it does not run on
+  pull requests.
+- `Fuzz Smoke`, which also runs every week.
+- `Scorecard`.
+- The Rust leg of `CodeQL`. Its analysis takes about 20 minutes, longer than
+  `CI` on most pull requests. A pull request analyzes Rust only when it
+  changes `.github/codeql/**` or `codeql.yml`. The JavaScript and TypeScript
+  leg and the Actions leg still run on each pull request. On `main`, a newer
+  push replaces a queued analysis but never cancels a started one, because a
+  cancelled analysis uploads a failed run to code scanning.
+- `osv-scanner ignores`, which also runs every week. It fails when an
+  `IgnoredVulns` entry matches no advisory in its lockfile.
+
+Each night on `main`, on the push of the release commit, and on a pull
+request only with the `ci:perf` label:
+
+- `Benchmarks` (CodSpeed). Every CodSpeed job lives in this workflow, because
+  CodSpeed takes the results for one commit from one workflow run. Other
+  pushes to `main` start the workflow, but every job skips. See
+  [Benchmarking](../benchmarking.md#when-codspeed-runs).
+
+Add the `ci:perf` label to a pull request that changes a hot path. The label event starts the run.
+Add the `ci:walltime` label to a pull request from a branch of this
+repository to measure the head commit with the CodSpeed walltime jobs. That label event starts one walltime run, and a later push does
+not start it again. A pull request
+without the label starts these workflows, but every job skips and uses no
+runner, except one.
+
+The `Perf label for cache formats` job of `Benchmarks` runs on each pull
+request event that the workflow paths match, also on a label event. It fails when the branch bumps
+`CACHE_VERSION` or `DUPES_CACHE_VERSION` (`crates/extract/src/cache/types.rs`)
+or `GRAPH_CACHE_VERSION` (`crates/graph/src/cache/mod.rs`) and the pull
+request has no `ci:perf` label. The benchmarks load and save these caches,
+so a format change can change the time of each warm run. Add the label to
+fix the failure. The label event starts a new run, and the job passes.
+
+```bash
+node scripts/check-perf-label.mjs --base origin/main --labels-json '[]'
+```
+
+`CI` uses no macOS runner. The `VS Code target host` job runs the Linux and
+Windows legs. The darwin-x64 leg runs in `Release Validation`: every week, in
+the release pre-flight, and in each release. The release `vscode-host-smoke`
+job also loads the darwin-x64 extension before the publish jobs can start. On
+busy days, the macOS queue held a `CI` run on `main` for up to two hours.
+
+On a schedule only: `Branch Coverage`, `Ecosystem (Full)`, `Oracle Seeds`,
+and `Release Validation`. `Branch Coverage` runs every week and with
+`workflow_dispatch`. It runs `cargo llvm-cov --branch` on the pinned nightly of
+`Fuzz Smoke`, because `--branch` needs a nightly compiler. It writes line and
+branch coverage to the job summary. It has no floor and does not gate a
+release.
+
+`Oracle Seeds` runs every day and with `workflow_dispatch`. It runs the
+ignored seed sweep of the cache model tests over a wide seed range. Pull
+request CI runs the same tests with the fixed `PR_SEEDS` only. Each scheduled
+run starts at a new seed number, so the sweep searches new sequences. A
+failure writes the failing template and steps to the job summary, with the
+seed range that runs them again. Add the sequence to `REGRESSIONS` in
+`crates/engine/tests/integration/cache_model/sequences.rs` when you fix the
+cause. The sweep does not gate a release.
+
+A second job runs the seed sweep of the mutation result cache model in
+`crates/api/src/mutation/cache_model`. Each of its steps runs the real Vitest
+or `bun test` runner, so a step costs much more than an analysis run. Pull
+request CI runs its regression sequences, two fixed seeds, and the read-set
+tests in the `Test` job, which installs Node, Bun and the
+`tools/mutation-runner` packages. The scheduled job runs 100 new seeds a day.
+
+The same job runs the seed sweep of the reach selection differential in
+`crates/api/src/mutation/cache_model/reach_differential.rs`. Each seed
+generates a small Vitest project and one change of it (see `reach_gen.rs`).
+The test writes the reach record before the change. After the change, it
+compares a run with `--reach-selection on` with a full run: reach selection
+off, no cache, and the kill matrix. A dropped test file must cover no mutant
+and fail no test of the full run, and must kill no static mutant. Each
+mutant must get the same status in both runs. A failing seed prints the
+smallest project that still differs. Pull request CI runs `PR_SEEDS` and the
+named projects of `REGRESSIONS`. Each named project fails when the fix of one
+known wrong drop is taken out. Run more seeds by hand:
+
+```bash
+FALLOW_MUTATION_E2E_REQUIRED=1 FALLOW_MUTATION_REACH_MODEL_SEEDS=50 \
+  FALLOW_MUTATION_REACH_MODEL_SEED_START=1000 \
+  cargo test -p fallow-api --lib mutation::cache_model::reach_differential::reach_seed_sweep -- --ignored --exact
+```
+
+The scheduled job also runs 100 new seeds of the reach selection differential a day.
+
+A third job runs the seed sweep of the permutation oracle in
+`crates/cli/tests/integration/permutation`. The test build of the CLI has the
+`permutation-hook` feature of `fallow-config`. With `FALLOW_PERMUTATION_SEED`
+set, the hook permutes the files and config candidates of the parallel source
+walk and the discovered workspace list. The oracle runs `dead-code`, `dupes`,
+`health`, `audit` and `trace` in each `--format` on a generated monorepo,
+with and without the seed, and the output bytes must be the same. Only the
+measured durations and the telemetry run id are removed before the compare.
+The oracle fails when a run without the seed exits 2, so a command and format
+pair that the CLI rejects cannot pass. A separate test shows that the test
+binary has the hook. Pull request CI runs one fixed project seed with two
+permutation seeds per template. The scheduled job runs 60 new project seeds a
+day.
+
+A fourth job runs the seed sweep of the platform oracle in
+`crates/cli/tests/integration/platform`. Each seed generates a project, writes
+it once with LF line endings and once with CRLF or mixed line endings, and
+compares the output of `dead-code`, `dupes`, `health` and `audit` in each
+format. It also saves a baseline in each form and applies it in the other
+form. Pull request CI runs fixed seeds and the seam property tests, which feed
+backslash and drive-root paths into the path key code. The scheduled job runs
+40 new seeds a day.
+
+A fifth job runs the seed sweep of the surface differential in
+`crates/mcp/tests/integration/surface_differential`. The oracle generates a
+monorepo and runs each surface on its real path: the `fallow` binary, the
+`fallow-mcp` binary over stdio (typed route and CLI route), the `fallow-lsp`
+binary over the Language Server Protocol, the `fallow_api` calls of the Node
+bindings, and the built Node bindings when `FALLOW_SURFACE_NODE_ADDON` names
+the `crates/napi` directory. It compares normalized facts, not wire formats:
+
+- the dead-code findings with paths, lines, columns and finding ids, and the
+  editor diagnostics at the same positions with the same ids;
+- the clone groups and families in report order, on each scope that covers
+  every file (`--changed-since`, an empty `--baseline`, and `audit`);
+- each dependency and export trace against the report;
+- the effect of `FALLOW_CACHE_DIR` and `FALLOW_CACHE_MAX_SIZE` on each
+  surface.
+
+Pull request CI runs three fixed project seeds without the Node bindings in
+the `fallow-mcp` integration tests. The scheduled job builds the Node
+bindings and runs 100 new project seeds a day.
+
+By hand only: `VS Code Watch Loop` (`workflow_dispatch`). It builds the CLI,
+the language server and the extension of the selected ref on Linux and on
+Windows. Then it drives a real VS Code with
+`editors/vscode/scripts/watch-loop-harness.mjs`. The harness saves
+`.fallowrc.json` once and counts the analysis runs, the cancelled runs and the
+`[error]` lines of the Output channel for 60 seconds. A second scenario
+rewrites the config with the same bytes each second, as a virus scanner or a
+sync client does. The job fails when a scenario starts more than 2 runs, any
+cancelled run, or any `[error]` line. The job summary gives the counts, and the
+artifact holds the screenshots and the logs. The `repository` input opens a
+public project in place of the small fixture. Start it for a change to the
+watched-file events, the analysis scheduler or the stderr log filter. A full
+run takes about 10 minutes and needs a Windows runner, so it does not run on
+pull requests or in a release.
+
+## Oracle proof
+
+An oracle is a test that compares two results that must agree, for example a
+warm cache run and a `--no-cache` run. The cache model tests in
+`crates/engine/tests/integration/cache_model` are an oracle. The result
+cache model tests in `crates/api/src/mutation/cache_model`, the permutation
+oracle in `crates/cli/tests/integration/permutation`, the platform oracle in
+`crates/cli/tests/integration/platform` and the surface differential in
+`crates/mcp/tests/integration/surface_differential` are others. Each
+oracle must fail on the parent of a named fix commit and pass on the fix
+commit, or it does not catch that bug class. `node scripts/oracle-proof.mjs <oracle>` shows this.
+It checks out `fix^` and `fix` in temporary worktrees, puts the current oracle
+on each commit, builds it, and runs it. A build failure is a tool error (exit
+2), not a failing oracle. `--list` names the oracles and their fix commits. A
+fix commit can narrow the oracle to its own tests, when the commit does not
+have a later fix that the other tests need, and it can name its own build
+command for a commit with an older test layout. To add an oracle, add a module
+under `scripts/oracle-proof/` with its fix commits, its port step and its
+commands, and register it in `ORACLES`.
+
+## Prose-only main scheduling
+
+CI and Coverage still start on every push to main. Ordinary CI pull requests
+keep shallow change-detection checkout and skip the main-only detector setup.
+Their shared
+`scripts/ci-change-policy.mjs` helper compares the full pushed range from the
+event's `before` SHA to its `after` SHA. Only modifications confined to
+`docs/development/ai-tooling.md` and `docs/development/review-routing.md`
+skip heavy CI jobs and fresh coverage. Typos, script policy tests, formatting,
+and documentation checks still run. These guides have no runtime or build
+consumers. Keep the allowlist explicit and review consumers before extending it.
+
+A newer push can replace the queued run of the previous commit. The helper
+skips only when the push run of the same workflow on the `before` commit
+succeeded. It reads that run through the Actions API with the job token. A
+missing, cancelled, skipped or failed run, or an API error, runs full checks.
+
+Mixed changes, other Markdown (including embedded documentation), generated
+contracts, unknown paths, additions, deletions, renames, empty ranges and failed
+detection run full checks. The release subject `chore: release v` always runs
+full checks, and manual coverage runs do too. The CI aggregate includes change
+detection, so a detector job failure cannot become successful skipped evidence.
+Coverage falls back to computation on detector failure and publishes only after
+successful fresh computation. Supersession and release concurrency remain as
+specified above.
+
+## Rust cache retention
+
+`.github/actions/setup-rust` saves a Rust cache only on `main`, and pull
+request jobs restore it. The repository cache limit is 30 GB. When the caches
+pass the limit, GitHub evicts the oldest entries within hours. A cache that a
+daily or weekly run saves is then gone before its next run, and it evicts the
+caches that pull request jobs restore. On pull requests, a cache miss made
+`Windows path and subprocess handling` about 4 minutes slower. Each workflow
+without a push trigger therefore passes `save-if: 'false'`. `release.yml` keeps
+its caches, because a re-run of a failed release job reuses them.
+`release-validation.yml`
+saves only for a release or a manual run on `main`, not for its weekly run.
+`PGO Validate` does not cache its fixtures. `scripts/workflow-policy.test.mjs`
+checks this rule.
+
+The `Check` jobs used the target cache of mr-boxington (mbx) 2.0 from
+2026-12-04 to 2026-12-07. Each save on `main` made the entry larger: it grew
+from 4.9 GB to 10.2 GB in three days. The restore time grew with the entry,
+and after two days the `Check` jobs were slower than with `rust-cache`. Do not use the mbx target cache again until it limits the
+size of its entry.
+
+## Parallel heavy jobs
+
+The slowest `CI` jobs have parts that run in parallel:
+
+- `Check (1/3)`, `Check (2/3)` and `Check (3/3)` each build every test binary
+  and run a third of the nextest suite (`--partition hash:N/3`). The build
+  takes about 3 minutes, and the suite uses about 48 CPU-minutes. With two
+  partitions, the slowest `Check` job was the last job of most pull request
+  runs. `Check (1/3)` also runs the coverage producer conformance check,
+  `Check (2/3)` the runtime-coverage feature tests, and `Check (3/3)` the
+  schema drift gate.
+- `Lint and contracts` runs both Clippy passes, `cargo fmt --check`, the
+  contract bundle drift gate and the staged subgenerator tests.
+- `NAPI package` runs the NAPI build and smoke test. On `main` the build uses
+  the `napi-release` profile and takes about 7 minutes, so it runs beside the
+  lint steps and not after them.
+- `Windows path and subprocess handling` runs the Windows nextest selection
+  and the platform Clippy pass. `Windows drift harness` runs the drift harness
+  on Windows. The two Windows jobs have the same trigger.
+- `Miri` runs `cargo miri test` for `fallow-types`, `fallow-graph` and
+  `fallow-extract` as parallel processes in one step. The Miri interpreter
+  uses one core, so the job takes as long as the slowest process.
+  `fallow-graph` runs as three shards with test name filters. The last shard
+  skips every filter of the other two, so each test runs exactly once.
+  Do not use `cargo miri nextest run`: it starts a new Miri process for each
+  test, and each start costs seconds. A test that only checks safe logic at
+  scale gets `#[cfg_attr(miri, ignore = "too slow under Miri: ...")]`. Miri
+  looks for undefined behavior, and the normal test run still covers the
+  logic. One such test once took 16 minutes under Miri.
+  Before a push, run
+  `cargo +<MIRI_TOOLCHAIN> miri test -p <crate> --lib --tests -- --skip proptests`
+  when a change adds a file system call or a `par_iter` to code that the
+  Miri crates test. `MIRI_TOOLCHAIN` is set in the `miri` job of
+  `.github/workflows/ci.yml`.
+
+`Check`, `Lint and contracts` and `NAPI package` have the same trigger. Only
+`Check (1/3)` and `Lint and contracts` may use the runner that the
+`heavy-runner` selector step picks, because the Blacksmith credit model
+reserves those two jobs. Each split job uses one more runner slot in a run. `scripts/workflow-policy.test.mjs` asserts that each moved step runs in
+exactly one of these jobs.
+
+## Rule for new workflows
+
+A job that runs on pull requests must meet one of these conditions:
+
+1. It is a required status check on `main`.
+2. It catches a bug class that `main` cannot catch one commit later. An example
+   is a comparison of the pull request with its base.
+
+Put every other job on push to `main`, on a schedule, or behind the `ci:perf`
+label. When you add a workflow that runs on push to `main`, or move a check
+from pull requests to `main`, update `REQUIRED_WORKFLOWS` in
+`scripts/verify-release-ci.mjs`.
+
+## Release gate
+
+A release must not start unless every check passed on the release commit.
+The `release-context` job in `release.yml` runs
+`scripts/verify-release-ci.mjs --sha "$GITHUB_SHA"` before anything builds or
+publishes. The script reads the workflow runs for the release SHA and:
+
+- requires a successful run of each workflow in `REQUIRED_WORKFLOWS`;
+- requires every other push run on that SHA to end as success, skipped, or
+  neutral;
+- ignores pull request runs and the release workflows;
+- uses the newest run per workflow, and the latest attempt of that run;
+- waits while a run is queued or in progress, and polls every 60 s for up to
+  150 min (`--timeout-minutes`).
+
+Path filters can skip a required workflow on a release commit. Run the gate
+locally with `--dispatch-missing` before the release dispatch. After the grace
+period, the script starts each missing workflow once with
+`gh workflow run <file> --ref main` and waits for it. It starts runs only while
+`main` on GitHub is the release commit. Outside GitHub Actions, the token
+defaults to `gh auth token` and `--repo` defaults to the `origin` remote.
+
+The release procedure tells you how to fix a missing or failed run.
+
+## CI metrics
+
+`node scripts/ci-metrics.mjs` reads recent completed runs with `gh api`. It
+prints the queue time, run time, and wall time as p50 and p90 per workflow and
+per job, and the number of jobs per pull request run. Use `--limit`,
+`--workflow`, `--event`, and `--json` to select and export the data. Measure
+before and after a CI change.
+
+## Optional bounded Blacksmith Miri trial
+
+Miri uses `ubuntu-26.04` by default. A maintainer can opt in to a small trial
+with the repository variable `BLACKSMITH_MIRI_ALLOCATION` on `fallow-rs/fallow`:
+
+```json
+{"month":"2026-09","firstRunNumber":100,"slots":2}
+```
+
+These are example values, not an active allocation. Before setting the variable,
+check Blacksmith's current allowance, consumption, and running jobs across the
+whole organization. Choose the current UTC month and a future CI workflow run
+number. Do not set an organization-wide variable with this name: CI run numbers
+are unique within this workflow, not across repositories or workflows.
+
+Each slot reserves 150 equivalent 2-vCPU minutes: the existing Miri timeout of
+60 minutes on a 4-vCPU runner consumes up to 120, with 30 reserved for overhead.
+The three-key allocation permits at most 16 slots, reserving at most 2,400
+equivalent minutes. An extended allocation accepts exactly these five keys:
+
+```json
+{"month":"2026-09","firstRunNumber":100,"slots":2,"budgetCredits":8000,"priorReservedCredits":0}
+```
+
+This example does not activate a larger allowance. `budgetCredits` is a positive
+safe integer up to 8,000. `priorReservedCredits` is a nonnegative safe integer
+no greater than that budget. The new slots must fit the remaining envelope:
+`slots <= floor((budgetCredits - priorReservedCredits) / 150)`. The original
+three-key schema keeps its 2,400-credit cap. Partial schemas, extra keys, numeric
+strings, unsafe integers and malformed values fail closed to GitHub.
+
+Before authorizing more than 2,400 credits, manually confirm the organization's
+larger allowance for that UTC month. Leave at least 20% of the confirmed
+allowance as organization headroom and reduce the envelope for other usage and
+outstanding reservations. An offered allowance is not an active allowance.
+Use fewer slots when other usage reduces available capacity.
+
+The allocation covers a fixed range of CI run numbers, so concurrent runs
+cannot claim the same slot. Slots spent on skipped, cancelled, ineligible, or
+failed CI runs are not recycled. Only the first attempt of a push to `main` or
+an internal pull request may use Blacksmith. Forks, Dependabot, and every rerun
+use GitHub. The runner expression checks the attempt again because rerunning
+failed jobs can reuse a successful selector's old output.
+
+Allocations expire at the end of their UTC month and never renew automatically.
+Keep a ledger before replacing a variable. Reserve all earlier windows in full,
+including unused slots, and include their sum in `priorReservedCredits`. Include
+comparison work if it shares this envelope. Replacement windows must start
+strictly after every earlier window ends. Never overlap windows, move them
+backwards or recycle reservations. The stateless parser checks arithmetic in
+one record; it cannot validate truthful history. Reconfirm allowance and usage
+at each month change, including carried-over work. Removing the variable
+disables new selections; it does not stop already selected or running jobs.
+
+The selectors are steps of the `Detect changes` job, so `Check`, `Lint and
+contracts` and `Miri` wait for no extra runner. A separate selector job added
+its own queue wait, about 2 minutes at the median and up to 8 minutes at p90
+on pull requests. The steps check out `scripts/` from `main` into
+`.ci-selectors` and run the helper from there, with read-only access. An old helper rejects extended allocations and uses GitHub until
+the new helper is merged. A failed selector step discards even partial output,
+so Miri uses GitHub. Direct local tests do not establish live extended selection.
+An unavailable Blacksmith runner after selection does not migrate an existing
+job: cancel or rerun that job on GitHub. Miri's checks, toolchain, cache, and timeout
+remain the same; a selector failure does not suppress them. Miri restores caches
+on pull requests and saves them only on `main`. Type-aware benchmarks cancel
+superseded runs of the same pull request. Push and manual runs use distinct
+concurrency groups and are never cancelled by that policy.
+
+This is a bounded trial allocation, not a live billing integration or an
+organization-wide spending limit. Provider billing rules, cleanup overhead, and
+other workflows can affect total usage. Verify those separately before enabling
+the trial. No Blacksmith API token, paid storage, or other add-on is required.
+
+## Optional bounded Blacksmith heavy jobs
+
+`Check` and Release Validation's `drift-full` use GitHub by default. Set the
+repository variable `BLACKSMITH_HEAVY_ALLOCATION` only after confirming the
+current monthly allowance, usage and organization headroom:
+
+```json
+{"month":"2026-09","budgetCredits":2280,"priorReservedCredits":2100,"allocations":[{"workflow":"ci.yml","job":"check","firstRunNumber":12345,"slots":1}]}
+```
+
+This example activates nothing. Each 4-vCPU Ubuntu 24.04 Check slot reserves
+180 credits, because one slot gives the runner to two parallel 30-minute jobs:
+`Check` and `Lint and contracts`. Each full drift slot reserves 210. Each job
+costs its timeout at 2 credits per minute plus 30 credits for its own runner
+start, checkout and cache overhead. A Check slot is 2 x (30 x 2 + 30) = 180,
+and a drift slot is 90 x 2 + 30 = 210.
+
+When a change raises a slot cost, update `BLACKSMITH_HEAVY_ALLOCATION` in the
+same step. Otherwise the selector rejects the complete record, and every heavy
+job falls back to GitHub-hosted runners, including the release `drift-full`
+jobs.
+
+For the change from 90 to 180 credits per Check slot, halve the `slots` of each
+`ci.yml/check` window. The reservation in credits stays the same. Put the
+`drift-full` windows first in `allocations`, because the selector reserves
+credits in array order. The selector before this change also accepts the
+migrated record, so set the variable before the merge.
+
+The only supported pairs are `ci.yml/check`,
+`release-validation.yml/drift-full` and `release.yml/drift-full`. Reusable
+validation uses its caller's workflow identity and run number, so direct and
+called release windows are separate. Every window must fit the shared budget,
+including unmatched windows. Duplicate pairs, malformed fields, unsafe numbers,
+expired months and budgets above 8,000 fail closed. Confirm larger allowances before use.
+
+The heavy prior must cover the live same-month Miri variable's full cumulative
+reservation. Invalid Miri accounting rejects heavy admission. Keep a manual
+ledger of all earlier heavy and Miri windows when replacing either variable.
+Reserve skipped and cancelled slots in full. Start replacement windows after
+previous endpoints; never recycle slots or renew automatically. Earlier-month
+Miri windows expire, but already-running work still needs manual accounting.
+Avoid month-end admission when queue delay could cross billing months.
+
+Selectors use trusted `main` code with read-only permissions. CI publishes
+each selection as an output of `Detect changes`; Release Validation keeps its
+own `heavy-runner` job. Missing variables
+skip startup. Failed selection, unknown callers, forks, Dependabot and reruns
+use GitHub while substantive validation still runs. Only CI main pushes or
+internal PRs, direct main release dispatches or schedules, and Release main
+dispatches are eligible. Reusable validation still checks the caller's SHA.
+Verify actual runner placement and results before claiming an enabled trial or
+a speed improvement. Reservations estimate cost; they do not enforce billing.

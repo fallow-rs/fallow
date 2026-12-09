@@ -5,7 +5,9 @@ paths:
 
 # MCP constraints
 
-- Read `docs/reference/mcp-internals.md` for the affected tool.
+- `docs/reference/mcp-internals.md` documents each tool and resource. Search it
+  for the tool that you change, for example "Contract rules", "Resources",
+  "Root scope", or "Verification". Do not read the whole file.
 - Keep tools thin over public API or CLI contracts.
 - Return structured JSON and preserve exit, timeout, filtering, and sibling-tool
   parity.

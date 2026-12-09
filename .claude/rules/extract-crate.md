@@ -5,8 +5,11 @@ paths:
 
 # Extraction constraints
 
-- Read `docs/reference/extract-internals.md` for the affected syntax or parser.
+- Follow `crates/extract/AGENTS.md`.
+- `docs/reference/extract-internals.md` documents the parsers and the
+  embedded-source handling. Search it for the syntax or parser that you change,
+  for example "Invariants" or "Embedded-source and import regression
+  boundaries".
 - Keep cache keys and `CACHE_VERSION` aligned with serialized extraction data.
-- Preserve byte offsets, source maps, BOM behavior, and framework embedding.
-- Add fixtures for each syntactic form and a real-consumer smoke.
+- Preserve source maps, BOM behavior, and framework embedding.
 - Check reachability after extraction, not only visitor output.

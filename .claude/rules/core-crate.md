@@ -5,9 +5,8 @@ paths:
 
 # Core constraints
 
-- Read `crates/core/AGENTS.md`, `docs/development/repo-map.md`, and the
-  relevant implementation reference.
-- Keep detection conservative and deterministic.
+- Follow `crates/core/AGENTS.md`. Search `docs/development/repo-map.md` and
+  the matching reference under `docs/reference/` for the section that you
+  change.
 - Keep project discovery and analysis free of user-project code execution.
 - Preserve workspace, suppression, baseline, cache, and output parity.
-- Add focused fixtures and real-project evidence for behavior changes.

@@ -8,10 +8,11 @@ paths:
 
 # Detection constraints
 
-- Read `docs/reference/detection-internals.md` for the affected analyzer stage.
+- `docs/reference/detection-internals.md` documents each analyzer stage.
+  Search it for the stage that you change, for example "Pipeline ownership",
+  "Accuracy invariants", "Discovery and resolver fallback boundaries", or
+  "Adding or changing an analyzer". Do not read the whole file.
 - Fix the earliest incorrect pipeline layer.
 - Preserve production, workspace, changed-file, suppression, baseline, audit,
   cache, LSP, MCP, and output-format parity.
-- Add a minimal regression fixture and verify behavior on a real consumer
-  project.
 - Update durable reference knowledge when an invariant changes.

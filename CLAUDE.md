@@ -1,47 +1,20 @@
 # Fallow repository adapter for Claude
 
-Fallow is a Rust-native codebase analyzer for JavaScript and TypeScript.
-
 @AGENTS.md
 @docs/README.md
 
-Both files above are imported: the universal repository contract for Claude,
-Codex, and contributors, and the central documentation index. Read
-`docs/development/task-context-map.md` next to load only the references the
-current task needs.
+`AGENTS.md` is the repository contract for every agent host. It holds the
+lifecycle, the definition of done, and the publication boundaries.
+`docs/README.md` is the documentation index. Use
+`docs/development/task-context-map.md` to pick the references for a task.
 
-## Knowledge layers
+Claude-specific facts:
 
-- `.agents/skills/` is the canonical, client-neutral maintainer workflow tree.
-- `.claude/skills/` is generated from `.agents/skills/`. Never edit it by hand.
-- `.claude/rules/` contains only Claude-specific, path-scoped constraints.
-- `docs/` contains durable public maintainer architecture and references.
-- `.plans/` is gitignored task state. Promote durable decisions into indexed
-  public documentation.
+- `.claude/skills/` and `.claude/agents/` are generated from `.agents/skills/`
+  and `.agents/agents/`. Edit the `.agents/` source, then run
+  `npm run generate:agent-adapters`.
+- `.claude/rules/` holds short constraints that load when Claude touches a
+  matching path.
 
-## Workflow
-
-Use the native lifecycle for non-trivial work:
-
-1. `implement`
-2. `panel-review` when the change has design or user-facing decisions
-3. `review`
-4. `ship`
-5. `sweep`
-
-The controlling workflow lives in the matching `.agents/skills/<name>/SKILL.md`.
-Do not layer unrelated workflow systems onto this lifecycle.
-
-## Trust boundary
-
-This public repository must contain only public OSS knowledge and contracts.
-Private cloud architecture, operations, customers, commercial context, and
-incidents belong in the private cloud repository. Public behavior may be
-documented here or in the public user documentation repository, but private
-prose must never be copied or automatically exported.
-
-## Generated surfaces
-
-Run `npm run generate:contracts:check` and
-`npm run check:agent-adapters` after changing public contracts or skills.
-Generated files identify their source and must not be edited directly.
+Run `npm run check:agent-adapters` after a skill or agent change, and
+`npm run generate:contracts:check` after a public contract change.

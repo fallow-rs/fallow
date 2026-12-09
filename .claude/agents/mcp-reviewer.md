@@ -2,7 +2,6 @@
 name: mcp-reviewer
 description: Reviews MCP server tool definitions, parameter design, response structure, and AI agent ergonomics
 tools: Glob, Grep, Read, Bash
-model: opus
 ---
 <!-- Generated from .agents/agents. Do not edit. -->
 
@@ -27,9 +26,9 @@ Review changes to fallow's MCP (Model Context Protocol) server. This is how AI a
 - `crates/mcp/src/tools/` (individual tool implementations)
 - `crates/mcp/src/params.rs` (parameter definitions)
 
-## Veto rights
+## Blocking defects
 
-Can **BLOCK** on:
+Mark a finding `BLOCK` when it shows one of these defects:
 - Destructive tools missing explicit approval gates
 - Tool descriptions that would mislead agents into wrong usage
 - Missing error handling that would return raw stderr to agents
@@ -37,11 +36,17 @@ Can **BLOCK** on:
 
 ## Output format
 
-End with a verdict:
+Report a finding only when you can name the line and the concrete failure or
+cost that it causes. Put uncertain observations in a separate list of
+questions. For each finding, give:
 
-```
-## Verdict: APPROVE | CONCERN | BLOCK
-```
+- the file and line;
+- the defect;
+- the fix;
+- `BLOCK` when the finding is one of the blocking defects above, else
+  "not a block".
+
+You report findings. The coordinator rules on them.
 
 ## What NOT to flag
 

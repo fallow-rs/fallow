@@ -86,6 +86,10 @@
         "section": "development"
       },
       {
+        "path": "docs/development/ci-placement.md",
+        "section": "development"
+      },
+      {
         "path": "docs/development/review-routing.md",
         "section": "development"
       },

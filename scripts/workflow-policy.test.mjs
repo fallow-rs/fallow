@@ -4513,7 +4513,7 @@ test("optional Marketplace publisher proof installs only the frozen CLI before A
 
 // Each pull request job takes a runner slot from every other open pull
 // request. A new workflow with a pull request trigger must pass the "Rule for
-// new workflows" in docs/development/quality-gates.md before it joins this list.
+// new workflows" in docs/development/ci-placement.md before it joins this list.
 const PULL_REQUEST_WORKFLOWS = [
   "bench.yml",
   "ci.yml",
@@ -4538,7 +4538,7 @@ test("only reviewed workflows run on pull requests", () => {
     PULL_REQUEST_WORKFLOWS,
     "A workflow with a pull_request trigger must be a required check, or catch a bug " +
       "that main cannot catch one commit later. Read the Rule for new workflows in " +
-      "docs/development/quality-gates.md, then update PULL_REQUEST_WORKFLOWS.",
+      "docs/development/ci-placement.md, then update PULL_REQUEST_WORKFLOWS.",
   );
 });
 
