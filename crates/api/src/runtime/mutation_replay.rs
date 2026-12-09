@@ -22,7 +22,7 @@ use crate::mutation::discovery::discover_runtime;
 use crate::mutation::ignore_cache_dir;
 use crate::mutation::manifest::manifest;
 use crate::mutation::protocol::{
-    InitRequest, LinkFault, ReplayRequest, ReplayResult, Request, Response,
+    InitRequest, LinkFault, Ready, ReplayRequest, ReplayResult, Request, Response,
 };
 use crate::mutation::recorded_args;
 use crate::mutation::replay::{check_calls, output_outcome, output_side, verdict};
@@ -206,6 +206,29 @@ fn start(
     runner_name: &str,
     timeout: Duration,
 ) -> ProgrammaticResult<()> {
+    let ready = start_runner(link, init, runner_name, timeout, |fault| {
+        link_error("init", fault)
+    })?;
+    if !ready.capabilities.replay {
+        return Err(mutation_error(
+            "FALLOW_MUTATION_REPLAY_UNSUPPORTED",
+            format!("the {runner_name} runner has no replay"),
+        )
+        .with_context("mutation.replay")
+        .with_help("replay supports the Vitest and node:test runners"));
+    }
+    Ok(())
+}
+
+/// Sends `init` and checks that the companion runs a supported version of
+/// the runner. `fault_error` gives the error of a link fault at `init`.
+pub(super) fn start_runner(
+    link: &mut Box<dyn CompanionLink>,
+    init: InitRequest,
+    runner_name: &str,
+    timeout: Duration,
+    fault_error: impl FnOnce(&LinkFault) -> crate::ProgrammaticError,
+) -> ProgrammaticResult<Ready> {
     let manifest = manifest()
         .map_err(|message| mutation_error("FALLOW_MUTATION_PROTOCOL_INVALID", message))?;
     let range = manifest.runner(runner_name).ok_or_else(|| {
@@ -225,7 +248,7 @@ fn start(
                     .with_help(runner_version_help(range)),
             );
         }
-        Err(fault) => return Err(link_error("init", &fault)),
+        Err(fault) => return Err(fault_error(&fault)),
     };
     if !range.contains(&ready.runner_version) {
         return Err(mutation_error(
@@ -237,15 +260,7 @@ fn start(
         )
         .with_help(runner_version_help(range)));
     }
-    if !ready.capabilities.replay {
-        return Err(mutation_error(
-            "FALLOW_MUTATION_REPLAY_UNSUPPORTED",
-            format!("the {runner_name} runner has no replay"),
-        )
-        .with_context("mutation.replay")
-        .with_help("replay supports the Vitest and node:test runners"));
-    }
-    Ok(())
+    Ok(ready)
 }
 
 fn link_error(stage: &str, fault: &LinkFault) -> crate::ProgrammaticError {
