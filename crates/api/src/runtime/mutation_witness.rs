@@ -17,7 +17,7 @@ use fallow_output::{
 };
 use rustc_hash::FxHashMap;
 
-use super::mutation_replay::{ReplayTarget, recorded_inputs, replay_inputs};
+use super::mutation_replay::{MAX_RECORDED_INPUTS, ReplayTarget, recorded_inputs, replay_inputs};
 use crate::mutation::protocol::{InitRequest, Request, Response};
 use crate::mutation::recorded_args::now_secs;
 use crate::mutation::recorded_args::witnesses::{StoredSide, StoredWitness, store_witnesses};
@@ -26,7 +26,7 @@ use crate::mutation::transport::{CompanionLink, CompanionSpawner, ProcessSpawner
 /// The most open tasks that one run replays, in rank order.
 const MAX_WITNESS_MUTANTS: usize = 20;
 /// The time limit of one replay call of the search.
-const WITNESS_CALL_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const WITNESS_CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// The time that one recorded input of the search needs at most: six calls
 /// and their worker starts.
 const INPUT_COST: Duration = Duration::from_secs(60);
@@ -34,13 +34,17 @@ const INPUT_COST: Duration = Duration::from_secs(60);
 /// The time that the replay of `inputs` recorded inputs needs at most. A
 /// task starts only when all of its inputs fit, so the time budget never
 /// changes the verdict or `inputs_checked` of a task (issue #5994).
-fn task_cost(inputs: usize) -> Duration {
+pub(super) fn task_cost(inputs: usize) -> Duration {
     INPUT_COST.saturating_mul(u32::try_from(inputs).unwrap_or(u32::MAX))
 }
 
 /// `cap`, clamped to the time left before `deadline`. `None` when the time
 /// left is shorter than `need`.
-fn within_budget(deadline: Option<Instant>, cap: Duration, need: Duration) -> Option<Duration> {
+pub(super) fn within_budget(
+    deadline: Option<Instant>,
+    cap: Duration,
+    need: Duration,
+) -> Option<Duration> {
     let Some(deadline) = deadline else {
         return Some(cap);
     };
@@ -57,7 +61,7 @@ pub(super) struct WitnessSearch {
 }
 
 /// A companion of the search, started on first use.
-struct SearchLink<'a> {
+pub(super) struct SearchLink<'a> {
     search: &'a WitnessSearch,
     link: Option<Box<dyn CompanionLink>>,
     /// False when the companion cannot start or cannot replay. The search
@@ -65,8 +69,17 @@ struct SearchLink<'a> {
     usable: bool,
 }
 
-impl SearchLink<'_> {
-    fn get(&mut self) -> Option<&mut Box<dyn CompanionLink>> {
+impl<'a> SearchLink<'a> {
+    /// A link that starts its companion on first use.
+    pub(super) const fn new(search: &'a WitnessSearch) -> Self {
+        Self {
+            search,
+            link: None,
+            usable: true,
+        }
+    }
+
+    pub(super) fn get(&mut self) -> Option<&mut Box<dyn CompanionLink>> {
         if self.link.is_none() && self.usable {
             self.link = self.start();
             self.usable = self.link.is_some();
@@ -88,7 +101,7 @@ impl SearchLink<'_> {
 
     /// Drops the companion after a fault, so the next replay starts a new
     /// one.
-    fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         if let Some(mut link) = self.link.take() {
             link.shutdown();
         }
@@ -129,7 +142,7 @@ fn stored_witness(output: &MutationReplayOutput, now: u64) -> Option<StoredWitne
 }
 
 /// The export that a replay of `mutant_id` calls, from the current source.
-fn export_of(
+pub(super) fn export_of(
     plan: &MutationPlan,
     root: &Path,
     sources: &mut FxHashMap<String, Option<String>>,
@@ -156,6 +169,17 @@ fn export_of(
     Some((file, export))
 }
 
+/// The most recorded inputs that the search of one task replays. The
+/// outcome `no_difference_found` of a `reverted-change` mutant claims each
+/// recorded input, so its search runs each stored input.
+const fn input_limit(reverted_change: bool) -> usize {
+    if reverted_change {
+        usize::MAX
+    } else {
+        MAX_RECORDED_INPUTS
+    }
+}
+
 /// Replays the recorded inputs of the open tasks of `results`, sets the
 /// `witness` of each task that has recorded inputs, and stores the values
 /// of each witness in the cache.
@@ -179,11 +203,7 @@ pub(super) fn search_witnesses(
         )
     });
     let mut sources = FxHashMap::default();
-    let mut link = SearchLink {
-        search,
-        link: None,
-        usable: true,
-    };
+    let mut link = SearchLink::new(search);
     let mut stored = BTreeMap::new();
     let mut searched = 0;
     // The search covers the open tasks with recorded inputs in rank order.
@@ -200,7 +220,8 @@ pub(super) fn search_witnesses(
         let Some((file, export)) = export_of(plan, root, &mut sources, &mutant_id) else {
             continue;
         };
-        let Ok(inputs) = recorded_inputs(cache_dir, &file, &export) else {
+        let reverted = fallow_output::is_reverted_change(&results[index]);
+        let Ok(inputs) = recorded_inputs(cache_dir, &file, &export, input_limit(reverted)) else {
             continue;
         };
         let need = task_cost(inputs.len());
@@ -221,7 +242,7 @@ pub(super) fn search_witnesses(
             mutant_id: &mutant_id,
             export: &export,
         };
-        let Ok(output) = replay_inputs(companion, &target, &inputs, call_timeout) else {
+        let Ok(output) = replay_inputs(companion, &target, &inputs, call_timeout, reverted) else {
             link.reset();
             continue;
         };
@@ -237,7 +258,7 @@ pub(super) fn search_witnesses(
         // at a witness, an unstable input or a timeout.
         let partial = output.verdict == MutationReplayVerdict::NoWitnessFound
             && (output.inputs_checked as usize) < inputs.len();
-        if partial && fallow_output::is_reverted_change(&results[index]) {
+        if partial && reverted {
             continue;
         }
         results[index].witness = Some(MutantWitness {

@@ -472,6 +472,11 @@ pub struct MutationRunOptions {
     /// Record the arguments of the changed exported functions in a record
     /// pass after the mutant runs. Off by default.
     pub record_args: RecordArgsMode,
+    /// Replay each recorded input of each `reverted-change` mutant on the
+    /// base body and on the head body, and report the inputs whose results
+    /// differ. Needs a changed scope, the `reverted-change` operator and
+    /// [`RecordArgsMode::Values`]. Off by default.
+    pub divergences: bool,
     /// Run an observe pass after the mutant runs and give each `survived`
     /// mutant of a pure expression site an advisory `cause`. Off by default.
     pub survivor_causes: bool,

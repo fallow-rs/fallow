@@ -8,10 +8,12 @@
 //! outside the mutation score: the summary, the per-function results and the
 //! `mutation-min-score` gate leave these mutants out.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::mutation::{MutantResult, MutantStatus};
-use crate::mutation_replay::MutationReplayVerdict;
+use crate::mutation_replay::{MutationReplayVerdict, MutationWitnessSide};
 
 /// The operator name of the mutants of this section.
 pub const REVERTED_CHANGE_OPERATOR: &str = "reverted-change";
@@ -105,6 +107,43 @@ pub struct MutationRevertedChange {
     /// ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs_checked: Option<u32>,
+    /// The replay of each recorded input on the base body and on the head
+    /// body (`--divergences`). Absent when the run did not ask for it, or
+    /// when not every recorded input of the function ran.
+    #[serde(flatten)]
+    pub replay: Option<MutationRevertReplay>,
+}
+
+/// One recorded input that gives a different result on the base body and on
+/// the head body. A divergence is a behavior change, never a defect: an
+/// intended change diverges too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationDivergence {
+    /// The id of the recorded input.
+    pub input_id: String,
+    /// The export that the replay called.
+    pub export: String,
+    /// The result with the base body. Each call of this side gave this result.
+    pub base: MutationWitnessSide,
+    /// The result with the head body. Each call of this side gave this result.
+    pub head: MutationWitnessSide,
+}
+
+/// The base and head replay of the recorded inputs of one changed function.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationRevertReplay {
+    /// The recorded inputs with a different result on each side, by input id.
+    pub divergences: Vec<MutationDivergence>,
+    /// The recorded inputs that ran on both bodies.
+    pub inputs_replayed: u32,
+    /// The recorded inputs without a comparable result: the calls of one side
+    /// gave different results, a call did not end before its timeout, the
+    /// module load threw or the export is not a function, or the base body
+    /// threw a `ReferenceError` because it reads a name that the head file no
+    /// longer declares. Such an input is never a divergence.
+    pub inputs_unstable: u32,
 }
 
 /// A changed function that has no `reverted-change` mutant.
@@ -203,6 +242,7 @@ impl MutationRevertedChanges {
                         .witness
                         .as_ref()
                         .map(|witness| witness.inputs_checked),
+                    replay: None,
                 }
             })
             .collect();
@@ -219,5 +259,26 @@ impl MutationRevertedChanges {
             skipped,
             note,
         }
+    }
+
+    /// The replay of each change that has one, by mutant id.
+    #[must_use]
+    pub fn replays(&self) -> BTreeMap<String, MutationRevertReplay> {
+        self.changes
+            .iter()
+            .filter_map(|change| {
+                let replay = change.replay.clone()?;
+                Some((change.mutant_id.clone(), replay))
+            })
+            .collect()
+    }
+
+    /// Sets the replay of each change from `replays`, by mutant id.
+    #[must_use]
+    pub fn with_replays(mut self, mut replays: BTreeMap<String, MutationRevertReplay>) -> Self {
+        for change in &mut self.changes {
+            change.replay = replays.remove(&change.mutant_id);
+        }
+        self
     }
 }

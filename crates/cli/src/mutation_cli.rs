@@ -232,6 +232,13 @@ pub struct MutationArgs {
     /// (by key name or by entropy) is not kept.
     #[arg(long, value_name = "MODE", value_enum, help_heading = "Detection")]
     pub record_args: Option<RecordArgsFlag>,
+    /// Replay each recorded input of each changed function on its base body
+    /// and on its head body, and list each input with another result in
+    /// `reverted_changes.changes[].divergences`. Needs a changed scope,
+    /// `--operators reverted-change` and `--record-args values`. A divergence
+    /// is a behavior change, not a defect.
+    #[arg(long, help_heading = "Detection")]
+    pub divergences: bool,
     /// Run the tests once more after the mutant runs, and give each survived
     /// mutant of a pure expression an advisory `cause`: no test took the
     /// other branch, the change never changed the value, or no assertion saw
@@ -629,6 +636,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
             Some(RecordArgsFlag::Shapes) => fallow_api::mutation::RecordArgsMode::Shapes,
             Some(RecordArgsFlag::Values) => fallow_api::mutation::RecordArgsMode::Values,
         },
+        divergences: input.args.divergences,
         survivor_causes: input.args.survivor_causes,
         reach_selection,
         reach_selection_source,

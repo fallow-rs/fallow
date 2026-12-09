@@ -124,6 +124,8 @@ The mutants stay out of `summary`, `functions`, the `mutation-min-score` gate, `
 
 The `outcome` is `detected`, `unprotected`, `no_difference_found`, `survived`, `compile_error`, `no_coverage` or `inconclusive`. An `unprotected` change has a recorded input that gives a different result on the base body; read the `witness` of the mutant in the run report. A `no_difference_found` change is often a refactor. A surviving mutant reports an unprotected behavior change, not a defect.
 
+Add `--divergences` to replay each recorded input of each changed function on the base body and on the head body, whatever the test result. It needs `--operators reverted-change` and `--record-args values`, or the run exits 2. Each change then has `divergences` (`input_id`, `export`, `base`, `head`; each side has `outcome`, `value`, `text`), `inputs_replayed` and `inputs_unstable`. A divergence is a behavior change, not a defect: an intended change diverges too. An `unprotected` change with a divergence is a behavior change that no test pins. The replay runs each recorded input in the cache. An input without a stable result, a module load that throws, an export that is no function, or a base body that throws a `ReferenceError` for a name that the head file removed, counts in `inputs_unstable` and is never a divergence. The base body runs in the head file, so a divergence is the behavior change of that function alone: the rest of the file stays at head. `--plan` refuses `--divergences`.
+
 ## `mutation --survivor-causes`: Why a survivor survived
 
 ```bash

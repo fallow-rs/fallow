@@ -800,6 +800,7 @@ fn each_run_option_has_a_result_key_decision() {
         // Not keyed: they run after the stored results.
         typecheck: _,
         record_args: _,
+        divergences: _,
         survivor_causes: _,
         // Not keyed: it selects dry-run files. The covering tests of a mutant
         // are in the key.

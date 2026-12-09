@@ -34,8 +34,9 @@ use crate::mutation::{
     MutationReplayOptions, MutationRunOptions, MutationRunScope, RecordArgsMode,
 };
 
-/// The most recorded inputs that one replay runs.
-const MAX_RECORDED_INPUTS: usize = 3;
+/// The most recorded inputs that one replay of a mutant runs. A
+/// `reverted-change` replay runs each stored input instead.
+pub(super) const MAX_RECORDED_INPUTS: usize = 3;
 /// The calls of each side. Three calls show a value that changes from one
 /// call to the next, for example from a clock that the replay does not fix.
 const CALLS_PER_SIDE: u32 = 3;
@@ -57,7 +58,7 @@ const REPLAY_REQUEST_MARGIN: Duration = Duration::from_secs(30);
 
 /// The wall limit of one replay request: each call with its margin, and the
 /// margin of the request.
-fn wall_limit(call_timeout: Duration) -> Duration {
+pub(super) fn wall_limit(call_timeout: Duration) -> Duration {
     (call_timeout + REPLAY_CALL_MARGIN) * (2 * CALLS_PER_SIDE) + REPLAY_REQUEST_MARGIN
 }
 
@@ -370,14 +371,23 @@ fn verdict_reason(verdict: MutationReplayVerdict, export: &str) -> Option<String
     }
 }
 
+/// The output of one replayed input, and whether a module load threw in a
+/// call. The export did not run in such a call, so its result compares no
+/// behavior. The output contract has no field for it.
+pub(super) struct Replayed {
+    pub output: MutationReplayOutput,
+    pub load_failed: bool,
+}
+
 /// The output of a replay result that keeps the contract.
 fn completed(
     input: &MutationReplayInput,
     export: String,
     result: ReplayResult,
     call_timeout: Duration,
-) -> ProgrammaticResult<MutationReplayOutput> {
+) -> ProgrammaticResult<Replayed> {
     check_calls(&result.calls, CALLS_PER_SIDE).map_err(replay_error)?;
+    let load_failed = result.calls.iter().any(|call| call.load_failed);
     let verdict = verdict(&result.calls);
     let mut output = without_calls(input, Some(export), verdict, String::new(), call_timeout)?;
     output.reason = verdict_reason(verdict, output.export.as_deref().unwrap_or_default());
@@ -393,7 +403,10 @@ fn completed(
             text: call.text,
         })
         .collect();
-    Ok(output)
+    Ok(Replayed {
+        output,
+        load_failed,
+    })
 }
 
 /// Calls one export of a source file with one input on the original and on
@@ -469,7 +482,7 @@ pub fn replay_mutation(
         mutant_id: &options.mutant_id,
         export: &export,
     };
-    let output = replay_inputs(&mut link, &replay_target, &inputs, call_timeout);
+    let output = replay_inputs(&mut link, &replay_target, &inputs, call_timeout, false);
     link.shutdown();
     output
 }
@@ -478,15 +491,29 @@ pub fn replay_mutation(
 /// the search, and gives the result with `inputs_checked` and the rule 3
 /// reason of "no witness found". No clock ends the list early, so the
 /// result depends only on the inputs and the verdict of each call.
+///
+/// With `reverted_change`, the mutant side is a base body spliced into the
+/// head file. An input whose module load threw, or whose base body reads a
+/// name that the head file removed, compares no behavior of the base
+/// revision. Such an input is `unstable`, so it is no witness and the
+/// search goes on to the next input.
 pub(super) fn replay_inputs(
     link: &mut Box<dyn CompanionLink>,
     target: &ReplayTarget<'_>,
     inputs: &[MutationReplayInput],
     call_timeout: Duration,
+    reverted_change: bool,
 ) -> ProgrammaticResult<MutationReplayOutput> {
     let mut outputs = Vec::new();
     for input in inputs {
-        let output = replay_one(link, target, input, call_timeout)?;
+        let Replayed {
+            mut output,
+            load_failed,
+        } = replay_one(link, target, input, call_timeout)?;
+        if reverted_change && let Some(reason) = splice_fault(&output, load_failed) {
+            output.verdict = MutationReplayVerdict::Unstable;
+            output.reason = Some(reason.to_owned());
+        }
         let stop = ends_search(output.verdict);
         outputs.push(output);
         if stop {
@@ -500,6 +527,20 @@ pub(super) fn replay_inputs(
         output.reason = Some(no_witness_reason(&output));
     }
     Ok(output)
+}
+
+/// Why a `reverted-change` replay of one input compares no behavior of the
+/// base revision, or `None` when it does.
+pub(super) fn splice_fault(
+    output: &MutationReplayOutput,
+    load_failed: bool,
+) -> Option<&'static str> {
+    if load_failed {
+        return Some("the module load threw, so the export did not run");
+    }
+    (output.verdict == MutationReplayVerdict::Witness
+        && super::mutation_divergence::base_body_reads_a_removed_name(output))
+    .then_some("the base body reads a name that the head file no longer declares")
 }
 
 /// True when the replay of the next input cannot change the result: a
@@ -558,15 +599,16 @@ fn input_list(
             args: args.clone(),
         }]);
     }
-    recorded_inputs(cache_dir, &options.file, export)
+    recorded_inputs(cache_dir, &options.file, export, MAX_RECORDED_INPUTS)
 }
 
-/// Up to [`MAX_RECORDED_INPUTS`] recorded inputs of `file#export` with their
-/// values. The error is the reason why none can run.
+/// Up to `limit` recorded inputs of `file#export` with their values, in
+/// recording order. The error is the reason why none can run.
 pub(super) fn recorded_inputs(
     cache_dir: &Path,
     file: &str,
     export: &str,
+    limit: usize,
 ) -> Result<Vec<MutationReplayInput>, String> {
     let key = format!("{file}#{export}");
     let hint = "run `fallow mutation --record-args values` for this code, or pass --args";
@@ -590,7 +632,7 @@ pub(super) fn recorded_inputs(
                 args: input.args?,
             })
         })
-        .take(MAX_RECORDED_INPUTS)
+        .take(limit)
         .collect();
     if inputs.is_empty() {
         let reasons: Vec<String> = stored
@@ -619,12 +661,12 @@ pub(super) struct ReplayTarget<'a> {
 
 /// Replays one input on an open companion. A wall-limit timeout gives the
 /// verdict `timeout`, and the companion is then gone.
-fn replay_one(
+pub(super) fn replay_one(
     link: &mut Box<dyn CompanionLink>,
     target: &ReplayTarget<'_>,
     input: &MutationReplayInput,
     call_timeout: Duration,
-) -> ProgrammaticResult<MutationReplayOutput> {
+) -> ProgrammaticResult<Replayed> {
     let export = target.export;
     let request = ReplayRequest {
         file: target.file.to_owned(),
@@ -655,7 +697,10 @@ fn replay_one(
                 call_timeout,
             )?;
             output.duration_ms = millis(started.elapsed());
-            Ok(output)
+            Ok(Replayed {
+                output,
+                load_failed: false,
+            })
         }
         Err(fault) => Err(link_error("replay", &fault)),
     }
@@ -814,6 +859,94 @@ mod tests {
         assert_eq!(
             error.code.as_deref(),
             Some("FALLOW_MUTATION_UNKNOWN_MUTANT")
+        );
+    }
+
+    /// A link that answers each replay from its first argument: `1` makes the
+    /// base body read a removed name, `2` gives two stable, different values.
+    struct ScriptedLink;
+
+    impl CompanionLink for ScriptedLink {
+        fn request(&mut self, request: &Request, _: Duration) -> Result<Response, LinkFault> {
+            use crate::mutation::protocol::{ReplayCall, ReplayOutcome, ReplaySide};
+            let Request::Replay(replay) = request else {
+                panic!("only replay requests");
+            };
+            let removed = replay.args.first() == Some(&serde_json::json!(1));
+            let call = |side, index| {
+                let (outcome, value) = match (side, removed) {
+                    (ReplaySide::Original, _) => (ReplayOutcome::Returned, serde_json::json!(6)),
+                    (ReplaySide::Mutant, true) => (
+                        ReplayOutcome::Threw,
+                        serde_json::json!({
+                            "$replay": "error",
+                            "name": "ReferenceError",
+                            "message": "FACTOR is not defined",
+                        }),
+                    ),
+                    (ReplaySide::Mutant, false) => (ReplayOutcome::Returned, serde_json::json!(4)),
+                };
+                ReplayCall {
+                    side,
+                    index,
+                    outcome,
+                    text: value.to_string(),
+                    value,
+                    load_failed: false,
+                }
+            };
+            let calls = (1..=CALLS_PER_SIDE)
+                .flat_map(|index| {
+                    [
+                        call(ReplaySide::Original, index),
+                        call(ReplaySide::Mutant, index),
+                    ]
+                })
+                .collect();
+            Ok(Response::Replay(ReplayResult {
+                calls,
+                duration_ms: 0,
+            }))
+        }
+
+        fn shutdown(&mut self) {}
+    }
+
+    #[test]
+    fn a_reverted_change_search_passes_an_input_that_reads_a_removed_name() {
+        let input = |id: &str, arg: i64| MutationReplayInput {
+            source: MutationReplayInputSource::Recorded,
+            input_id: Some(id.to_owned()),
+            args: vec![serde_json::json!(arg)],
+        };
+        let inputs = [input("removed", 1), input("real", 2)];
+        let target = ReplayTarget {
+            file: "src/a.ts",
+            mutant_id: "m1",
+            export: "f",
+        };
+        let mut link: Box<dyn CompanionLink> = Box::new(ScriptedLink);
+        let output = replay_inputs(&mut link, &target, &inputs, DEFAULT_CALL_TIMEOUT, true)
+            .expect("the replay runs");
+        assert_eq!(output.verdict, MutationReplayVerdict::Witness);
+        assert_eq!(output.input.input_id.as_deref(), Some("real"));
+        assert_eq!(output.inputs_checked, 2);
+
+        let only_removed =
+            replay_inputs(&mut link, &target, &inputs[..1], DEFAULT_CALL_TIMEOUT, true)
+                .expect("the replay runs");
+        assert_eq!(
+            only_removed.verdict,
+            MutationReplayVerdict::Unstable,
+            "the throw of the base body in the head file is no witness"
+        );
+
+        let any_mutant = replay_inputs(&mut link, &target, &inputs, DEFAULT_CALL_TIMEOUT, false)
+            .expect("the replay runs");
+        assert_eq!(
+            any_mutant.input.input_id.as_deref(),
+            Some("removed"),
+            "for another operator the throw of the mutant is a witness"
         );
     }
 }

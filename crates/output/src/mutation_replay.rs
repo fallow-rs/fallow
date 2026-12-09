@@ -227,7 +227,7 @@ pub struct MutantWitness {
 }
 
 /// The result of one side of a witness.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationWitnessSide {
     /// How the call ended.

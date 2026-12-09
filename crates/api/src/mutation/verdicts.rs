@@ -229,11 +229,15 @@ pub fn apply_mutation_verdicts(
 
     report.summary = MutationSummary::from_results(&report.mutants);
     if let Some(section) = report.reverted_changes.take() {
-        report.reverted_changes = Some(fallow_output::MutationRevertedChanges::from_results(
-            &report.mutants,
-            section.skipped,
-            section.note,
-        ));
+        let replays = section.replays();
+        report.reverted_changes = Some(
+            fallow_output::MutationRevertedChanges::from_results(
+                &report.mutants,
+                section.skipped,
+                section.note,
+            )
+            .with_replays(replays),
+        );
     }
     fallow_output::MutationSurvivorCausesOutput::recount(
         &mut report.survivor_causes,

@@ -21,6 +21,16 @@ const HEAD_SOURCE: &str = "export function add(a: number, b: number): number {\n
 
 const TESTS: &str = "import { expect, test } from \"vitest\";\nimport { LIMIT, add, clamp, double, isPositive } from \"../src/math\";\n\ntest(\"adds\", () => {\n  expect(add(2, 3)).toBe(5);\n});\n\ntest(\"limit\", () => {\n  expect(LIMIT).toBe(10);\n});\n\ntest(\"positive\", () => {\n  expect(isPositive(5)).toBe(true);\n});\n\ntest(\"double runs\", () => {\n  double(2);\n  expect(1).toBe(1);\n});\n\ntest(\"clamp keeps a small value\", () => {\n  expect(clamp(3)).toBe(3);\n});\n";
 
+/// `scaled` keeps its behavior, but its base body reads `FACTOR`, which the
+/// head file no longer declares. The base body then throws in the head file
+/// only, so its result says nothing about the base revision. The test catches
+/// the throw, so the mutant survives and the witness search replays it.
+/// `sign` changes only for a negative input, and the tests pass it last, as
+/// the fourth recorded input.
+const SCALE_BASE: &str = "const FACTOR = 2;\n\nexport function scaled(n: number): number {\n  return n * FACTOR;\n}\n\nexport function sign(n: number): number {\n  return n > 0 ? 1 : 0;\n}\n";
+const SCALE_HEAD: &str = "export function scaled(n: number): number {\n  return n * 2;\n}\n\nexport function sign(n: number): number {\n  return n > 0 ? 1 : n < 0 ? -1 : 0;\n}\n";
+const SCALE_TESTS: &str = "import { expect, test } from \"vitest\";\nimport { scaled, sign } from \"../src/scale\";\n\ntest(\"scaled runs\", () => {\n  try {\n    scaled(2);\n  } catch {}\n  expect(1).toBe(1);\n});\n\ntest(\"sign runs\", () => {\n  for (const n of [1, 2, 3, -1]) sign(n);\n  expect(1).toBe(1);\n});\n";
+
 fn commit(root: &Path, message: &str) -> String {
     git(root, &["add", "."]);
     git(root, &["commit", "-q", "-m", message]);
@@ -36,6 +46,10 @@ fn commit(root: &Path, message: &str) -> String {
 }
 
 fn run(root: &Path, base: &str) -> MutationRevertedChanges {
+    run_with(root, base, false)
+}
+
+fn run_with(root: &Path, base: &str, divergences: bool) -> MutationRevertedChanges {
     let options = MutationRunOptions {
         analysis: AnalysisOptions {
             root: Some(root.to_path_buf()),
@@ -48,6 +62,7 @@ fn run(root: &Path, base: &str) -> MutationRevertedChanges {
         concurrency: Some(1),
         operators: Some(vec![Operator::RevertedChange]),
         record_args: RecordArgsMode::Values,
+        divergences,
         ..MutationRunOptions::default()
     };
     let report = run_mutation(&options).expect("the run completes");
@@ -67,9 +82,12 @@ fn each_changed_function_runs_with_its_base_body() {
     };
     let (_project, root) = vitest_project(&package);
     fs::write(root.join("src/math.ts"), BASE_SOURCE).expect("write");
+    fs::write(root.join("src/scale.ts"), SCALE_BASE).expect("write");
     fs::write(root.join("test/math.test.ts"), TESTS).expect("write");
+    fs::write(root.join("test/scale.test.ts"), SCALE_TESTS).expect("write");
     let base = commit(&root, "base");
     fs::write(root.join("src/math.ts"), HEAD_SOURCE).expect("write");
+    fs::write(root.join("src/scale.ts"), SCALE_HEAD).expect("write");
     commit(&root, "head");
 
     let section = run(&root, &base);
@@ -85,17 +103,127 @@ fn each_changed_function_runs_with_its_base_body() {
             (Some("isPositive"), MutationRevertOutcome::NoDifferenceFound),
             (Some("double"), MutationRevertOutcome::Unprotected),
             (Some("clamp"), MutationRevertOutcome::NoDifferenceFound),
+            (Some("scaled"), MutationRevertOutcome::Survived),
+            (Some("sign"), MutationRevertOutcome::Unprotected),
         ],
         "{section:#?}"
     );
     assert!(section.skipped.is_empty(), "{:#?}", section.skipped);
     assert_eq!(section.note, None);
-    assert_eq!(section.counts.total, 4);
+    assert_eq!(section.counts.total, 6);
 
     assert_eq!(
         run(&root, &base),
         section,
         "a repeat run gives the same section"
+    );
+    assert!(
+        section.changes.iter().all(|change| change.replay.is_none()),
+        "a run without --divergences has no replay: {section:#?}"
+    );
+}
+
+/// A function name, its divergences as (export, base value, head value), and
+/// the replayed and unstable input counts.
+type ChangeFacts<'a> = (Option<&'a str>, Vec<(&'a str, String, String)>, u32, u32);
+
+/// Each change replays its recorded inputs on both bodies, also a change
+/// that a test detects. Only a different stable result is a divergence.
+#[test]
+fn divergences_list_each_recorded_input_with_another_result_on_the_base_body() {
+    let Some(package) = companion_fixture() else {
+        return;
+    };
+    let (_project, root) = vitest_project(&package);
+    fs::write(root.join("src/math.ts"), BASE_SOURCE).expect("write");
+    fs::write(root.join("src/scale.ts"), SCALE_BASE).expect("write");
+    fs::write(root.join("test/math.test.ts"), TESTS).expect("write");
+    fs::write(root.join("test/scale.test.ts"), SCALE_TESTS).expect("write");
+    let base = commit(&root, "base");
+    fs::write(root.join("src/math.ts"), HEAD_SOURCE).expect("write");
+    fs::write(root.join("src/scale.ts"), SCALE_HEAD).expect("write");
+    commit(&root, "head");
+
+    let section = run_with(&root, &base, true);
+    let facts: Vec<ChangeFacts<'_>> = section
+        .changes
+        .iter()
+        .map(|change| {
+            let replay = change.replay.as_ref().expect("each change has a replay");
+            let divergences = replay
+                .divergences
+                .iter()
+                .map(|divergence| {
+                    assert!(!divergence.input_id.is_empty());
+                    (
+                        divergence.export.as_str(),
+                        divergence.base.value.to_string(),
+                        divergence.head.value.to_string(),
+                    )
+                })
+                .collect();
+            (
+                change.function.as_deref(),
+                divergences,
+                replay.inputs_replayed,
+                replay.inputs_unstable,
+            )
+        })
+        .collect();
+    assert_eq!(
+        facts,
+        vec![
+            (
+                Some("add"),
+                vec![("add", "-1".to_owned(), "5".to_owned())],
+                1,
+                0
+            ),
+            (Some("isPositive"), Vec::new(), 1, 0),
+            (
+                Some("double"),
+                vec![("double", "4".to_owned(), "6".to_owned())],
+                1,
+                0
+            ),
+            (Some("clamp"), Vec::new(), 1, 0),
+            (Some("scaled"), Vec::new(), 1, 1),
+            (
+                Some("sign"),
+                vec![("sign", "0".to_owned(), "-1".to_owned())],
+                4,
+                0
+            ),
+        ],
+        "{section:#?}"
+    );
+
+    let first = serde_json::to_string(&section).expect("serialize");
+    let again = serde_json::to_string(&run_with(&root, &base, true)).expect("serialize");
+    assert_eq!(first, again, "a repeat run gives the same bytes");
+}
+
+#[test]
+fn divergences_need_recorded_values_and_the_reverted_change_operator() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let options = MutationRunOptions {
+        analysis: AnalysisOptions {
+            root: Some(dir.path().to_path_buf()),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        scope: MutationRunScope::Changed {
+            base: Some("HEAD".to_owned()),
+        },
+        operators: Some(vec![Operator::RevertedChange]),
+        divergences: true,
+        ..MutationRunOptions::default()
+    };
+    let error = run_mutation(&options).expect_err("the run refuses the options");
+    assert!(
+        error.message.contains("--record-args values"),
+        "{}",
+        error.message
     );
 }
 
@@ -126,4 +254,21 @@ fn a_run_without_a_git_base_says_why_it_has_no_mutant() {
             .is_some_and(|note| note.contains("git base ref")),
         "{section:#?}"
     );
+}
+
+#[test]
+fn a_plan_refuses_divergences_because_it_runs_no_mutant() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let options = MutationRunOptions {
+        analysis: AnalysisOptions {
+            root: Some(dir.path().to_path_buf()),
+            no_cache: true,
+            ..AnalysisOptions::default()
+        },
+        record_args: RecordArgsMode::Values,
+        divergences: true,
+        ..MutationRunOptions::default()
+    };
+    let error = crate::plan_mutation(&options).expect_err("the plan refuses the flag");
+    assert!(error.message.contains("--divergences"), "{}", error.message);
 }

@@ -30,6 +30,7 @@ mod mutation_after_run;
 mod mutation_authored;
 mod mutation_cache;
 mod mutation_claims;
+mod mutation_divergence;
 mod mutation_observe;
 mod mutation_reach;
 mod mutation_record;

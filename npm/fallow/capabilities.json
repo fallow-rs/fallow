@@ -1435,6 +1435,16 @@
           ]
         },
         {
+          "name": "--divergences",
+          "type": "bool",
+          "required": false,
+          "description": "Replay each recorded input of each changed function on its base body and on its head body, and list each input with another result in `reverted_changes.changes[].divergences`. Needs a changed scope, `--operators reverted-change` and `--record-args values`. A divergence is a behavior change, not a defect",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--survivor-causes",
           "type": "bool",
           "required": false,

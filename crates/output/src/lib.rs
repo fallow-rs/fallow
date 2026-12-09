@@ -439,8 +439,9 @@ pub use mutation_replay::{
     MutationTaskWitness, MutationWitnessSide,
 };
 pub use mutation_revert::{
-    MutationRevertCounts, MutationRevertOutcome, MutationRevertSkipOutput, MutationRevertedChange,
-    MutationRevertedChanges, REVERTED_CHANGE_OPERATOR, is_reverted_change,
+    MutationDivergence, MutationRevertCounts, MutationRevertOutcome, MutationRevertReplay,
+    MutationRevertSkipOutput, MutationRevertedChange, MutationRevertedChanges,
+    REVERTED_CHANGE_OPERATOR, is_reverted_change,
 };
 pub use next_steps::{
     AuditNextStepsInput, BaselineRecheckInput, CombinedNextStepsInput, DeadCodeNextStepsInput,

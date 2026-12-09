@@ -22,7 +22,7 @@ use fallow_output::{
 use fallow_types::envelope::ElapsedMs;
 use rustc_hash::FxHashSet;
 
-use super::mutation_after_run::{AfterRun, scored_results};
+use super::mutation_after_run::{AfterRun, reverted_section, scored_results};
 pub(super) use super::mutation_authored::schedule_plan;
 use super::mutation_authored::{has_unretried, validated_authored, write_run};
 use super::mutation_cache::{dry_run_cache, key_files, open_result_cache, store_results};
@@ -43,8 +43,7 @@ use crate::mutation::protocol::{InitOptions, InitRequest};
 use crate::mutation::recorded_args::RecordPass;
 use crate::mutation::report::{
     CompletionFacts, baseline_failures, completion, function_results, issues, kebab, plan_counts,
-    plan_files, plan_mutants, reverted_changes, skipped_files, skipped_tests_issue, tool_version,
-    unmatched_paths,
+    plan_files, plan_mutants, skipped_files, skipped_tests_issue, tool_version, unmatched_paths,
 };
 use crate::mutation::result_cache::ResultCache;
 use crate::mutation::run_dir::{RunDir, RunFile};
@@ -134,7 +133,7 @@ fn validate(options: &MutationRunOptions) -> ProgrammaticResult<()> {
             "a mutation time limit must be more than zero",
         ));
     }
-    Ok(())
+    super::mutation_divergence::validate_divergences(options)
 }
 
 /// The separator between the file and the name in a runner test id.
@@ -307,7 +306,7 @@ pub(super) struct Planned {
     /// The test runner, selected from the config value and the first plan.
     pub(super) runner: Runner,
     pub(super) plan: MutationPlan,
-    base_ref: Option<String>,
+    pub(super) base_ref: Option<String>,
     /// The selected runner config file, relative to the project root.
     pub(super) runner_config: Option<String>,
     /// The selected Vitest project names. Empty uses each project.
@@ -453,6 +452,7 @@ pub fn plan_mutation(options: &MutationRunOptions) -> ProgrammaticResult<Mutatio
             "authored mutants need a run; a plan runs no mutant",
         ));
     }
+    super::mutation_divergence::refuse_in_plan(options)?;
     let started = Instant::now();
     let planned = plan_for(options, |_, _| Ok(()))?;
     let plan = &planned.plan;
@@ -655,6 +655,7 @@ fn guard_planned(
         guard_test_changes_only(planned, start)?;
     }
     guard_mutant_ids(options, &planned.plan)?;
+    super::mutation_divergence::guard_divergences(options, planned.operators.as_deref())?;
     guard_cache_holds_no_planned_file(planned.resolved.root(), &planned.cache_dir, &planned.plan)?;
     guard_typecheck_companion(options.typecheck, planned.resolved.root())
 }
@@ -1392,6 +1393,7 @@ pub fn run_mutation_with_progress(
         typecheck,
         recording,
         survivor_causes,
+        divergences,
     } = after;
     let WorktreeEnd {
         changed_paths,
@@ -1456,12 +1458,7 @@ pub fn run_mutation_with_progress(
         authored,
         journal_run_id: execution.journal_run_id,
     };
-    report.reverted_changes = reverted_changes(
-        plan,
-        &report.mutants,
-        planned.operators.as_deref(),
-        planned.base_ref.as_deref(),
-    );
+    report.reverted_changes = reverted_section(&planned, plan, &report.mutants, divergences);
     report.withhold_target_first_scores();
     Ok(report)
 }
