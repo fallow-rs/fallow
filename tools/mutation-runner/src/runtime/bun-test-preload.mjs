@@ -16,20 +16,29 @@ const active = takeChildEnv(CHILD_ENV.active);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
 const loaded = serveBunOverlay(readOverlay(overlayPath));
 
-const isBun = (command) =>
+const FALLOW_PRELOAD = /fallow-subprocess-[0-9a-f]{16}\.cjs|node-subprocess-preload\.mjs/u;
+
+/** True when `env` forwards a subprocess preload of Fallow to the child. */
+const forwardsPreload = (env) =>
+  FALLOW_PRELOAD.test(env.NODE_OPTIONS ?? "") || FALLOW_PRELOAD.test(env.BUN_OPTIONS ?? "");
+
+/** True for a Bun or Node command, whose process loads a subprocess preload. */
+const isRuntime = (command) =>
   typeof command === "string" &&
-  (command === process.execPath || /^bun(?:\.exe)?$/iu.test(basename(command)));
+  (command === process.execPath || /^(?:bun|node)(?:\.exe)?$/iu.test(basename(command)));
 
 /**
- * Gives each Bun child of a dry run the token of the test that starts it.
+ * Gives each Bun or Node child of a dry run the token of the test that starts it.
  *
  * A `node:child_process` child gets the environment of `process.env`, so the
  * token goes there. A `Bun.spawn` or `Bun.spawnSync` call without an `env`
  * option gives the child the environment of the process start instead, and
  * a later change of `process.env` does not reach it. The wrapper then passes
  * that start environment with the token, so the child gets the token at its
- * start, also when the test does not wait for it. The wrapper also tracks
- * each Bun child, so a child that a signal ends before it writes its run
+ * start, also when the test does not wait for it. A call with its own `env`
+ * that forwards a subprocess preload (for example `NODE_OPTIONS`) gets the
+ * token as well, because the child serves the instrumented files. The wrapper also tracks
+ * each Bun or Node child, so a child that a signal ends before it writes its run
  * marker still makes the record of the file incomplete.
  */
 const childHooks = () => {
@@ -46,10 +55,12 @@ const childHooks = () => {
     },
     afterAll,
   );
-  const withToken = (options) =>
-    options?.env === undefined
-      ? { ...options, env: { ...startEnv, [CHILD_TOKEN_ENV]: token } }
-      : options;
+  const withToken = (options) => {
+    const env = options?.env;
+    if (env === undefined) return { ...options, env: { ...startEnv, [CHILD_TOKEN_ENV]: token } };
+    if (env === null || CHILD_TOKEN_ENV in env || !forwardsPreload(env)) return options;
+    return { ...options, env: { ...env, [CHILD_TOKEN_ENV]: token } };
+  };
   const wrap = (original, track) =>
     function (command, options) {
       const args = Array.isArray(command)
@@ -57,7 +68,7 @@ const childHooks = () => {
         : [withToken(command), options];
       const result = original.apply(this, args);
       const argv = Array.isArray(command) ? command : command?.cmd;
-      if (Array.isArray(argv) && isBun(argv[0])) track(result);
+      if (Array.isArray(argv) && isRuntime(argv[0])) track(result);
       return result;
     };
   const { spawn, spawnSync } = Bun;

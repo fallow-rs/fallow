@@ -12,8 +12,9 @@ const EARLIER_REQUIRE = new RegExp(
   "gu",
 );
 // A flag of the project that makes Node load the entry file through the ESM
-// loader and that can register module hooks.
-const PROJECT_LOADER = /(?:^|\s)(?:--import|--loader|--experimental-loader)(?:[=\s]|$)/u;
+// loader and that can register module hooks. NODE_OPTIONS also accepts a
+// quoted flag.
+const PROJECT_LOADER = /(?:^|\s)["']?(?:--import|--loader|--experimental-loader)(?:[=\s"']|$)/u;
 const written = new Map();
 
 const builtin = (name) => process.getBuiltinModule(name);
@@ -28,6 +29,13 @@ const builtin = (name) => process.getBuiltinModule(name);
  * On Node 22, a `--require` preload also runs in the internal thread of the
  * async loader hooks that `module.register` starts. `registerHooks` throws
  * there, so the start file does nothing in that thread.
+ *
+ * The start file also does nothing in a Node version without
+ * `registerHooks`. The bun-test adapter sets the preload for each Node child
+ * of a test, and that child can run an older Node than the companion. The
+ * preload imports `registerHooks`, so it would end the child with an error.
+ * Bun has no `registerHooks`, but the Bun subprocess preload serves the files
+ * with a Bun plugin, so the check passes in Bun.
  */
 export const writeStartFile = (url) => {
   const { createHash } = builtin("node:crypto");
@@ -40,7 +48,8 @@ export const writeStartFile = (url) => {
   const preload = fileURLToPath(base);
   const params = Object.fromEntries(url.searchParams);
   const content = [
-    'if (!require("node:worker_threads").isInternalThread) {',
+    'const hooksReady = process.versions.bun !== undefined || typeof require("node:module").registerHooks === "function";',
+    'if (hooksReady && !require("node:worker_threads").isInternalThread) {',
     `  globalThis[Symbol.for("fallow.mutation.subprocessParams")] = ${JSON.stringify(params)};`,
     `  require(${JSON.stringify(preload)});`,
     "}",
@@ -68,6 +77,9 @@ export const writeStartFile = (url) => {
   written.set(content, path);
   return path;
 };
+
+/** True when `nodeOptions` has a loader flag of the project (see `subprocessPreloadFlag`). */
+export const hasProjectLoader = (nodeOptions) => PROJECT_LOADER.test(nodeOptions);
 
 /** The preload URL of `preload` with the query values of `params`; a null value is not added. */
 const preloadUrl = (preload, params) => {
@@ -98,7 +110,7 @@ const preloadUrl = (preload, params) => {
  */
 export const subprocessPreloadFlag = (preload, params, nodeOptions) => {
   const url = preloadUrl(preload, params);
-  if (PROJECT_LOADER.test(nodeOptions)) return `--import=${url.href}`;
+  if (hasProjectLoader(nodeOptions)) return `--import=${url.href}`;
   const path = writeStartFile(url);
   return `--require="${path.replace(/[\\"]/gu, "\\$&")}"`;
 };

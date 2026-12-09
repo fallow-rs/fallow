@@ -1,10 +1,15 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
-import { CHILD_ENV } from "../runtime/child.mjs";
-import { writeStartFile } from "../runtime/subprocess-options.mjs";
+import { CHILD_ENV, overlayErrorsPath } from "../runtime/child.mjs";
+import {
+  hasProjectLoader,
+  subprocessPreloadFlag,
+  writeStartFile,
+} from "../runtime/subprocess-options.mjs";
 import {
   childProcessAdapter,
   createWorkDir,
@@ -24,6 +29,7 @@ import {
 const RUNNER_NAME = "bun-test";
 const PRELOAD = fileURLToPath(new URL("../runtime/bun-test-preload.mjs", import.meta.url));
 const SUBPROCESS_PRELOAD = new URL("../runtime/bun-subprocess-preload.mjs", import.meta.url);
+const NODE_SUBPROCESS_PRELOAD = new URL("../runtime/node-subprocess-preload.mjs", import.meta.url);
 const STDERR_TAIL_BYTES = 4000;
 const NO_MATCH = /matched 0 tests/u;
 /** The first line of an error in the Bun output, such as `error: load failure`. */
@@ -290,12 +296,46 @@ const bunOptions = (overlayPath, mutantId) => {
   return current.trim().length > 0 ? `${flag} ${current}` : flag;
 };
 
+/**
+ * The NODE_OPTIONS of a `bun test` process: the project value and then the
+ * Node subprocess preload with the active mutant. Bun does not read
+ * NODE_OPTIONS, so only a Node process that a test starts loads the preload
+ * (issue #6031). In a dry run, that process takes the token of its test from
+ * the environment (see `bun-test-preload.mjs`).
+ */
+let pathNodeHasHooks;
+
+/**
+ * True when the `node` on PATH has `module.registerHooks`. A loader flag of
+ * the project makes the preload an `--import` flag, and a Node version
+ * without that function ends at the import of the preload. A `--require`
+ * start file checks the version itself.
+ */
+const nodeHasHooks = () => {
+  pathNodeHasHooks ??=
+    spawnSync("node", ["-p", 'typeof require("node:module").registerHooks'], {
+      encoding: "utf8",
+      env: { ...process.env, NODE_OPTIONS: "" },
+    }).stdout?.trim() === "function";
+  return pathNodeHasHooks;
+};
+
+const nodeOptions = (overlayPath, mutantId) => {
+  const current = process.env.NODE_OPTIONS ?? "";
+  if (hasProjectLoader(current) && !nodeHasHooks()) return current;
+  const params = { overlay: overlayPath, active: mutantId };
+  return [current, subprocessPreloadFlag(NODE_SUBPROCESS_PRELOAD.href, params, current)]
+    .filter(Boolean)
+    .join(" ");
+};
+
 const childEnv = (workDir, hits, mutantId) => {
   const env = {
     ...process.env,
     [CHILD_ENV.overlay]: workDir.overlayPath,
     [CHILD_ENV.hits]: hits,
     BUN_OPTIONS: bunOptions(workDir.overlayPath, mutantId),
+    NODE_OPTIONS: nodeOptions(workDir.overlayPath, mutantId),
   };
   if (mutantId !== null) env[CHILD_ENV.active] = mutantId;
   return env;
@@ -520,6 +560,10 @@ export const createAdapter = async (init) => {
     const junit = join(workDir.dir, `junit-${processCount}.xml`);
     const hits = join(workDir.dir, `hits-${processCount}.jsonl`);
     const folder = folderOf(file);
+    // A Node child of a test writes a file that its overlay hook cannot serve
+    // for certain (see `overlay-hook.mjs`).
+    const errorsPath = overlayErrorsPath(workDir.overlayPath);
+    writeFileSync(errorsPath, "");
     const started = performance.now();
     try {
       const exit = await spawnBun(bunArgs(folder.file, junit, folder.config, options), {
@@ -527,6 +571,8 @@ export const createAdapter = async (init) => {
         env: childEnv(workDir, hits, options.mutantId),
       });
       const durationMs = performance.now() - started;
+      const incomplete = readFileSync(errorsPath, "utf8").trim();
+      if (incomplete.length > 0) throw new CompanionError("overlay-incomplete", incomplete);
       return fileResult({
         file,
         exit,
