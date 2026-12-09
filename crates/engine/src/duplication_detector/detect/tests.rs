@@ -659,10 +659,28 @@ fn extract_clone_groups_for_test(
     files: &[FileData],
     focus_file_ids: Option<&[bool]>,
 ) -> Vec<extraction::RawGroup> {
+    let sa_u32: Vec<u32> = sa
+        .iter()
+        .map(|&v| u32::try_from(v).expect("test sa fits u32"))
+        .collect();
+    let lcp_u32: Vec<u32> = lcp
+        .iter()
+        .map(|&v| u32::try_from(v).expect("test lcp fits u32"))
+        .collect();
+    let file_of_u32: Vec<u32> = file_of
+        .iter()
+        .map(|&fid| {
+            if fid == usize::MAX {
+                u32::MAX
+            } else {
+                u32::try_from(fid).expect("test file_id fits u32")
+            }
+        })
+        .collect();
     extraction::extract_clone_groups(&extraction::CloneGroupExtractionInput {
-        sa,
-        lcp,
-        file_of,
+        sa: &sa_u32,
+        lcp: &lcp_u32,
+        file_of: &file_of_u32,
         file_offsets,
         min_tokens,
         files,
@@ -1487,5 +1505,64 @@ fn stats_duplication_percentage_within_bounds() {
         ]);
         assert!(report.stats.duplication_percentage >= 0.0);
         assert!(report.stats.duplication_percentage <= 100.0);
+    }
+}
+
+#[test]
+fn compact_index_capacity_falls_back_to_wide_above_limit() {
+    assert!(concatenation::total_len_fits_compact(
+        concatenation::COMPACT_MAX_LEN,
+        0
+    ));
+    assert!(!concatenation::total_len_fits_compact(
+        concatenation::COMPACT_MAX_LEN + 1,
+        0
+    ));
+    assert!(!concatenation::total_len_fits_compact(
+        32_768 * 32_767 + 1,
+        32_767
+    ));
+    assert!(!concatenation::total_len_fits_compact(usize::MAX, 1));
+}
+
+#[test]
+fn compact_and_wide_detection_cores_produce_identical_raw_groups() {
+    let detector = CloneDetector::new(3, 1, false);
+    let shared: Vec<u64> = vec![10, 20, 30, 40, 10, 20, 30, 40];
+    let files = vec![
+        FileData {
+            path: PathBuf::from("a.ts"),
+            hashed_tokens: make_hashed_tokens(&shared),
+            file_tokens: make_file_tokens("a\nb\nc\nd\ne\nf\ng\nh", shared.len()),
+            atomic_invocation_spans: Vec::new(),
+        },
+        FileData {
+            path: PathBuf::from("b.ts"),
+            hashed_tokens: make_hashed_tokens(&shared),
+            file_tokens: make_file_tokens("a\nb\nc\nd\ne\nf\ng\nh", shared.len()),
+            atomic_invocation_spans: Vec::new(),
+        },
+        make_boundary_test_file("c.vue", true),
+    ];
+
+    for focus in [None, Some([true, false, false].as_slice())] {
+        let compact = detector
+            .extract_raw_groups_typed::<i32, u32>(&files, focus)
+            .expect("compact core produces groups");
+        let wide = detector
+            .extract_raw_groups_typed::<i64, usize>(&files, focus)
+            .expect("wide core produces groups");
+
+        let compact_groups: Vec<(usize, Vec<(usize, usize)>)> = compact
+            .0
+            .into_iter()
+            .map(|g| (g.length, g.instances))
+            .collect();
+        let wide_groups: Vec<(usize, Vec<(usize, usize)>)> = wide
+            .0
+            .into_iter()
+            .map(|g| (g.length, g.instances))
+            .collect();
+        assert_eq!(compact_groups, wide_groups);
     }
 }

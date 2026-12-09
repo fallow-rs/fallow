@@ -15,7 +15,7 @@ use super::FileData;
 pub(super) fn rank_reduce(files: &[FileData]) -> Vec<Vec<u32>> {
     let total: usize = files.iter().map(|f| f.hashed_tokens.len()).sum();
     let mut hash_to_rank: FxHashMap<u64, u32> =
-        FxHashMap::with_capacity_and_hasher(total / 2, rustc_hash::FxBuildHasher);
+        FxHashMap::with_capacity_and_hasher((total / 16).min(65_536), rustc_hash::FxBuildHasher);
     let mut next_rank: u32 = 0;
 
     files
