@@ -435,8 +435,8 @@ pub fn export_names_at_base(
 /// through the signal registry instead of leaving it orphaned.
 pub struct BaseFileReader {
     /// The registered `cat-file --batch` child. `Drop` closes both pipes,
-    /// waits briefly for a normal exit, and lets [`ScopedChild`] terminate
-    /// and reap the process when it does not exit.
+    /// waits briefly for a normal exit, and lets [`fallow_process::ScopedChild`]
+    /// terminate and reap the process when it does not exit.
     child: Option<fallow_process::ScopedChild>,
     /// Closed in `Drop` before waiting so the child observes EOF.
     stdin: Option<std::process::ChildStdin>,
