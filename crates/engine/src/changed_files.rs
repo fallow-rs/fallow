@@ -441,14 +441,6 @@ const UNTRACKED_FILES_ARGS: &[&str] = &[
     "--exclude-standard",
     "-z",
 ];
-const STAGED_RENAMES_ARGS: &[&str] = &[
-    "diff",
-    "--name-status",
-    "-z",
-    "--find-renames",
-    "HEAD",
-    "--",
-];
 
 /// Get changed files and the git toplevel used to resolve them.
 pub fn try_get_changed_files_with_toplevel(
@@ -528,13 +520,14 @@ pub struct RenamedFile {
     pub to: PathBuf,
 }
 
-/// Detect renamed files between a git ref's merge base and the current tree.
+/// Detect renamed files between a git ref's merge base and the index.
 ///
-/// Covers the committed range (`<ref>...HEAD`) plus renames staged against
-/// `HEAD`, mirroring the tracked scope of [`try_get_changed_files_with_toplevel`].
-/// A rename committed as `a -> b` and then staged as `b -> c` is composed into
-/// one `a -> c` entry. Copies are intentionally not reported: a copy leaves
-/// the original in place, so findings on the copy are genuinely new.
+/// Runs a single rename-detecting diff from the merge base to the index
+/// (`git diff --cached --find-renames <merge-base>`), covering committed
+/// renames, staged renames, chained renames (`a -> b` committed, `b -> c`
+/// staged), and renames that span a commit deletion and a staged addition.
+/// Copies are intentionally not reported: a copy leaves the original in place,
+/// so findings on the copy are genuinely new.
 ///
 /// # Errors
 ///
@@ -545,36 +538,39 @@ pub fn try_get_renamed_files(
 ) -> Result<Vec<RenamedFile>, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
-    let range = format!("{git_ref}...HEAD");
-    let (committed, staged) = std::thread::scope(|scope| {
-        let staged = scope.spawn(|| collect_git_rename_pairs(root, &toplevel, STAGED_RENAMES_ARGS));
-        let committed = collect_git_rename_pairs(
-            root,
-            &toplevel,
-            &[
-                "diff",
-                "--name-status",
-                "-z",
-                "--find-renames",
-                "--end-of-options",
-                &range,
-                "--",
-            ],
-        );
-        let staged = staged
-            .join()
-            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-        (committed, staged)
-    });
-    let mut renames = committed?;
-    for pair in staged? {
-        if let Some(chained) = renames.iter_mut().find(|rename| rename.to == pair.from) {
-            chained.to = pair.to;
-        } else {
-            renames.push(pair);
-        }
+    let merge_base = resolve_merge_base(root, git_ref)?;
+    collect_git_rename_pairs(
+        root,
+        &toplevel,
+        &[
+            "diff",
+            "--cached",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            "--end-of-options",
+            &merge_base,
+            "--",
+        ],
+    )
+}
+
+fn resolve_merge_base(root: &Path, git_ref: &str) -> Result<String, ChangedFilesError> {
+    let output = spawn_output(&mut git_command(
+        root,
+        &["merge-base", "--end-of-options", git_ref, "HEAD"],
+    ))
+    .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
+    if !output.status.success() {
+        return Err(changed_files_error_from_output(&output));
     }
-    Ok(renames)
+    let merge_base = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if merge_base.is_empty() {
+        return Err(ChangedFilesError::GitFailed(
+            "git merge-base returned empty output".to_owned(),
+        ));
+    }
+    Ok(merge_base)
 }
 
 /// Run a `--name-status -z` diff and collect its `R` (rename) pairs.
@@ -660,19 +656,7 @@ fn changed_diff(
 ) -> Result<String, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
-    let merge_base_output = spawn_output(&mut git_command(root, &["merge-base", git_ref, "HEAD"]))
-        .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
-    if !merge_base_output.status.success() {
-        return Err(changed_files_error_from_output(&merge_base_output));
-    }
-    let merge_base = String::from_utf8_lossy(&merge_base_output.stdout)
-        .trim()
-        .to_owned();
-    if merge_base.is_empty() {
-        return Err(ChangedFilesError::GitFailed(
-            "git merge-base returned empty output".to_owned(),
-        ));
-    }
+    let merge_base = resolve_merge_base(root, git_ref)?;
 
     let mut args = vec!["diff"];
     args.extend(PATCH_DIFF_ARGS);
@@ -1818,5 +1802,44 @@ mod tests {
         let err = try_get_changed_files_with_toplevel(repo.path(), &toplevel, "nonexistent-ref")
             .expect_err("unknown ref must fail");
         assert!(matches!(err, ChangedFilesError::GitFailed(_)));
+    }
+
+    #[test]
+    fn try_get_renamed_files_detects_rename_spanning_commit_and_index() {
+        let repo = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(repo.path()).expect("canonical root");
+        for args in [
+            &["init", "--quiet", "-b", "main"][..],
+            &["config", "user.name", "Test User"][..],
+            &["config", "user.email", "test@example.com"][..],
+            &["config", "commit.gpgsign", "false"][..],
+        ] {
+            run_git(&root, args);
+        }
+
+        let pkg_a = root.join("packages/a");
+        std::fs::create_dir_all(&pkg_a).expect("pkg_a dir");
+        let manifest =
+            r#"{"name":"@repo/a","version":"1.0.0","dependencies":{"@repo/shared":"workspace:*"}}"#;
+        std::fs::write(pkg_a.join("package.json"), manifest).expect("write manifest");
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "--quiet", "-m", "base"]);
+        run_git(&root, &["branch", "base"]);
+
+        run_git(&root, &["rm", "--quiet", "packages/a/package.json"]);
+        run_git(&root, &["commit", "--quiet", "-m", "remove package"]);
+
+        let pkg_b = root.join("packages/b");
+        std::fs::create_dir_all(&pkg_b).expect("pkg_b dir");
+        std::fs::write(pkg_b.join("package.json"), manifest).expect("write moved manifest");
+        run_git(&root, &["add", "packages/b/package.json"]);
+
+        assert_eq!(
+            try_get_renamed_files(&root, "base").expect("renamed files"),
+            vec![RenamedFile {
+                from: root.join("packages/a/package.json"),
+                to: root.join("packages/b/package.json"),
+            }]
+        );
     }
 }
