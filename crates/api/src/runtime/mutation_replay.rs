@@ -437,27 +437,23 @@ pub fn replay_mutation(
         mutant_id: &options.mutant_id,
         export: &export,
     };
-    let output = replay_inputs(&mut link, &replay_target, &inputs, call_timeout, None);
+    let output = replay_inputs(&mut link, &replay_target, &inputs, call_timeout);
     link.shutdown();
     output
 }
 
 /// Replays `inputs` on an open companion, up to the first input that ends
-/// the search or the deadline, and gives the result with `inputs_checked`
-/// and the rule 3 reason of "no witness found".
+/// the search, and gives the result with `inputs_checked` and the rule 3
+/// reason of "no witness found". No clock ends the list early, so the
+/// result depends only on the inputs and the verdict of each call.
 pub(super) fn replay_inputs(
     link: &mut Box<dyn CompanionLink>,
     target: &ReplayTarget<'_>,
     inputs: &[MutationReplayInput],
     call_timeout: Duration,
-    deadline: Option<Instant>,
 ) -> ProgrammaticResult<MutationReplayOutput> {
     let mut outputs = Vec::new();
     for input in inputs {
-        // The first input always runs, so the result is never empty.
-        if !outputs.is_empty() && deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            break;
-        }
         let output = replay_one(link, target, input, call_timeout)?;
         let stop = ends_search(output.verdict);
         outputs.push(output);

@@ -3985,9 +3985,14 @@ the JSON packets, and its guide `fallow://tools/mutation_tasks` explains
 the field. A verdict other than `witness` never means that the mutant is
 equivalent.
 
-The search stops before a step that does not fit in the time budget: it
-needs a minute for each recorded input, and it clamps each call and each
-companion start to the time left. The search runs only after a record pass
+The search covers the open tasks with recorded inputs in rank order. Each
+task replays its recorded inputs in full, up to the first input that ends
+the search, so its `verdict` and `inputs_checked` depend only on the inputs
+and the calls, not on the clock (issue #5994). The time budget can only end
+the list early, at a task boundary: a task starts only when the time left
+gives a minute for each of its recorded inputs. A task after that point has
+no `witness`. The call limit of 5 seconds is a wall clock: a call that
+passes it gives the verdict `timeout`, which is never a witness. The search runs only after a record pass
 that succeeded. The end check of the worktree comes after the search,
 because the replays run project code. Two runs in one cache directory at
 the same time can replace the witnesses of each other.

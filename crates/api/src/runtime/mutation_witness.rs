@@ -31,6 +31,13 @@ const WITNESS_CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// and their worker starts.
 const INPUT_COST: Duration = Duration::from_secs(60);
 
+/// The time that the replay of `inputs` recorded inputs needs at most. A
+/// task starts only when all of its inputs fit, so the time budget never
+/// changes the verdict or `inputs_checked` of a task (issue #5994).
+fn task_cost(inputs: usize) -> Duration {
+    INPUT_COST.saturating_mul(u32::try_from(inputs).unwrap_or(u32::MAX))
+}
+
 /// `cap`, clamped to the time left before `deadline`. `None` when the time
 /// left is shorter than `need`.
 fn within_budget(deadline: Option<Instant>, cap: Duration, need: Duration) -> Option<Duration> {
@@ -172,17 +179,26 @@ pub(super) fn search_witnesses(
     };
     let mut stored = BTreeMap::new();
     let mut searched = 0;
+    // The search covers the open tasks with recorded inputs in rank order.
+    // The time budget can only end that list early, at a task boundary.
     for index in order {
-        let budget = within_budget(search.deadline, WITNESS_CALL_TIMEOUT, INPUT_COST);
-        let Some(call_timeout) = budget.filter(|_| searched < MAX_WITNESS_MUTANTS) else {
+        if searched >= MAX_WITNESS_MUTANTS {
             break;
-        };
+        }
         let mutant_id = results[index].location.mutant_id.clone();
         let Some((file, export)) = export_of(plan, root, &mut sources, &mutant_id) else {
             continue;
         };
         let Ok(inputs) = recorded_inputs(cache_dir, &file, &export) else {
             continue;
+        };
+        let budget = within_budget(
+            search.deadline,
+            WITNESS_CALL_TIMEOUT,
+            task_cost(inputs.len()),
+        );
+        let Some(call_timeout) = budget else {
+            break;
         };
         let Some(companion) = link.get() else {
             break;
@@ -193,8 +209,7 @@ pub(super) fn search_witnesses(
             mutant_id: &mutant_id,
             export: &export,
         };
-        let Ok(output) = replay_inputs(companion, &target, &inputs, call_timeout, search.deadline)
-        else {
+        let Ok(output) = replay_inputs(companion, &target, &inputs, call_timeout) else {
             link.reset();
             continue;
         };
@@ -230,5 +245,17 @@ mod tests {
         assert_eq!(within_budget(Some(later), cap, need), Some(cap));
         let soon = Instant::now() + Duration::from_secs(30);
         assert_eq!(within_budget(Some(soon), cap, need), None);
+    }
+
+    #[test]
+    fn a_task_starts_only_when_each_of_its_inputs_fits_in_the_budget() {
+        let cap = Duration::from_secs(5);
+        let left = Instant::now() + Duration::from_secs(150);
+        assert_eq!(within_budget(Some(left), cap, task_cost(2)), Some(cap));
+        assert_eq!(
+            within_budget(Some(left), cap, task_cost(3)),
+            None,
+            "three inputs need three minutes, so the task does not start and no input is cut"
+        );
     }
 }
