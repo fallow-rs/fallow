@@ -551,6 +551,7 @@ mod tests {
             cycle_introduced: Vec::new(),
             public_api_added: Vec::new(),
             public_api_removed: Vec::new(),
+            public_api_changed: Vec::new(),
             dependency_added: Vec::new(),
             dependency_major_bumped: Vec::new(),
             workspace_dependency_added: Vec::new(),

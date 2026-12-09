@@ -193,6 +193,35 @@ pub fn refine_configured_dead_code_results(
     include_private_type_leaks: bool,
     include_type_coupling: bool,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
+    refine_configured_dead_code_results_with_signatures(
+        config,
+        results,
+        projects,
+        entry_points,
+        include_symbol_use,
+        include_private_type_leaks,
+        include_type_coupling,
+        false,
+    )
+}
+
+/// [`refine_configured_dead_code_results`] that, with
+/// `include_public_signatures`, also asks the same batch for the signature
+/// fingerprint of each export of `entry_points`, for the review brief.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "semantic refinement keeps requested capability families explicit"
+)]
+pub fn refine_configured_dead_code_results_with_signatures(
+    config: &fallow_config::ResolvedConfig,
+    results: &mut AnalysisResults,
+    projects: &[std::path::PathBuf],
+    entry_points: &[std::path::PathBuf],
+    include_symbol_use: bool,
+    include_private_type_leaks: bool,
+    include_type_coupling: bool,
+    include_public_signatures: bool,
+) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     let coupling_entry_points = include_type_coupling
         .then(|| fallow_engine::project_analysis::configured_api_entry_paths(config))
         .flatten();
@@ -204,6 +233,7 @@ pub fn refine_configured_dead_code_results(
         include_symbol_use,
         include_private_type_leaks,
         include_type_coupling.then(|| coupling_entry_points.as_deref().unwrap_or(entry_points)),
+        include_public_signatures,
     )?;
     fallow_engine::dead_code::stamp_missing_finding_ids(results, &config.root);
     fallow_engine::dead_code::filter_configured_ignored_findings(results, config);

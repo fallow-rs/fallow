@@ -124,12 +124,25 @@ test("type-coupling query evidence_limit rejects values outside its bound", () =
   }
 });
 
-test("only type-coupling queries accept a query evidence_limit", () => {
+test("symbol queries do not accept a query evidence_limit", () => {
   assert.throws(
     () =>
       parseRequest(
         semanticRequest("/", [
-          { id: 1, operation: "api-surface", entry_points: [], evidence_limit: 100 },
+          {
+            id: 1,
+            operation: "symbol-trace",
+            symbol: {
+              path: "src/index.ts",
+              namespace: "value",
+              declaration_kind: "export",
+              exported_name: "value",
+              local_name: "value",
+              line: 1,
+              col: 0,
+            },
+            evidence_limit: 100,
+          },
         ]),
       ),
     /evidence_limit/u,

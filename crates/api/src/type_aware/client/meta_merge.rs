@@ -1,0 +1,96 @@
+//! Merge of the metadata of two semantic capability batches.
+
+use fallow_types::envelope::TypeAwareMeta;
+use fallow_types::semantic::{
+    DEFERRED_PROJECT_CONFIG_HASH, SemanticAnalysisIdentity, SemanticCompleteness,
+};
+
+/// Merge a second semantic capability batch into one run-level metadata block.
+/// This preserves the conservative completeness state and keeps every query
+/// visible to report, audit, SARIF, MCP, and editor consumers.
+pub fn merge_type_aware_meta(base: &mut TypeAwareMeta, overlay: TypeAwareMeta) {
+    if overlay.executed {
+        base.executed = true;
+        base.protocol_version = overlay.protocol_version;
+        base.sidecar_version.clone_from(&overlay.sidecar_version);
+        base.backend.clone_from(&overlay.backend);
+        base.backend_version.clone_from(&overlay.backend_version);
+    }
+    base.queries.extend(overlay.queries);
+    base.queries.sort_by_key(|query| query.query_id);
+    base.candidate_decisions.extend(overlay.candidate_decisions);
+    base.candidate_decisions.sort_by(|left, right| {
+        left.subject
+            .path
+            .cmp(&right.subject.path)
+            .then(left.subject.line.cmp(&right.subject.line))
+            .then(left.subject.col.cmp(&right.subject.col))
+            .then(left.query_id.cmp(&right.query_id))
+    });
+    base.symbol_traces.extend(overlay.symbol_traces);
+    base.symbol_impacts.extend(overlay.symbol_impacts);
+    if overlay.api_surface.is_some() {
+        base.api_surface = overlay.api_surface;
+    }
+    if overlay.type_coupling.is_some() {
+        base.type_coupling = overlay.type_coupling;
+    }
+    for project in overlay.selected_tsconfigs {
+        if !base.selected_tsconfigs.contains(&project) {
+            base.selected_tsconfigs.push(project);
+        }
+    }
+    base.selected_tsconfigs.sort();
+    base.warning_count += overlay.warning_count;
+    base.candidate_count += overlay.candidate_count;
+    base.confirmed_used_count += overlay.confirmed_used_count;
+    base.contract_preserved_count += overlay.contract_preserved_count;
+    base.no_static_references_count += overlay.no_static_references_count;
+    base.fix_eligible_count += overlay.fix_eligible_count;
+    base.unresolved_count += overlay.unresolved_count;
+    base.abstained_count += overlay.abstained_count;
+    base.warnings.extend(overlay.warnings);
+    base.elapsed_ms += overlay.elapsed_ms;
+    base.phase_timings_ms.project_setup += overlay.phase_timings_ms.project_setup;
+    base.phase_timings_ms.diagnostics += overlay.phase_timings_ms.diagnostics;
+    base.phase_timings_ms.symbol_scan += overlay.phase_timings_ms.symbol_scan;
+    merge_semantic_identity(&mut base.identity, overlay.identity);
+}
+
+pub(super) fn merge_semantic_identity(
+    base: &mut Option<SemanticAnalysisIdentity>,
+    overlay: Option<SemanticAnalysisIdentity>,
+) {
+    let Some(overlay) = overlay else {
+        return;
+    };
+    let Some(base) = base.as_mut() else {
+        *base = Some(overlay);
+        return;
+    };
+    if base.project_config_hash == DEFERRED_PROJECT_CONFIG_HASH
+        && overlay.project_config_hash != DEFERRED_PROJECT_CONFIG_HASH
+    {
+        base.project_config_hash
+            .clone_from(&overlay.project_config_hash);
+    }
+    for capability in overlay.capabilities {
+        if !base.capabilities.contains(&capability) {
+            base.capabilities.push(capability);
+        }
+    }
+    base.capabilities.sort();
+    if semantic_completeness_rank(overlay.completeness)
+        > semantic_completeness_rank(base.completeness)
+    {
+        base.completeness = overlay.completeness;
+    }
+}
+
+pub(super) const fn semantic_completeness_rank(completeness: SemanticCompleteness) -> u8 {
+    match completeness {
+        SemanticCompleteness::Complete => 0,
+        SemanticCompleteness::Partial => 1,
+        SemanticCompleteness::Unavailable => 2,
+    }
+}

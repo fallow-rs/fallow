@@ -422,6 +422,16 @@ pub struct ReviewDeltas {
     /// breaks external consumers of a published package. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub public_api_removed: Vec<PublicApiRemoval>,
+    /// Public exports whose TypeScript signature differs between the base and
+    /// the head, as `<declaration path>::<exported name>` keys, sorted. The
+    /// key of an export in the type namespace ends in `:type`, for example
+    /// `src/a.ts::Handler:type`.
+    /// Only a type-aware run with a complete signature set on both sides
+    /// reports it. Advisory: a change can widen or narrow the contract, so
+    /// each one needs review. Added and removed exports are not listed here.
+    /// Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_api_changed: Vec<String>,
     /// Third-party dependencies a changed `package.json` declares that the base
     /// manifest did not, as `<manifest>::<name>` keys. Every dependency section
     /// participates. Always present, empty when no manifest changed.
@@ -444,7 +454,8 @@ pub struct ReviewDeltas {
 
 impl ReviewDeltas {
     /// Whether `file` (root-relative) is named by an introduced delta: a new
-    /// boundary edge, a new cycle, or an added or removed public export.
+    /// boundary edge, a new cycle, or an added, removed or changed public
+    /// export.
     #[must_use]
     pub fn introduces_file(&self, file: &str) -> bool {
         self.boundary_introduced
@@ -459,6 +470,7 @@ impl ReviewDeltas {
                         .iter()
                         .map(|removal| &removal.export),
                 )
+                .chain(self.public_api_changed.iter())
                 .any(|key| key.split_once("::").is_some_and(|(path, _)| path == file))
     }
 }

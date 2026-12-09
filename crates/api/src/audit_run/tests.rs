@@ -911,6 +911,8 @@ impl AuditAnalyses for StubAnalyses {
                 syntactic_keys: None,
                 public_api: None,
                 public_api_consumers: None,
+                public_api_signatures: None,
+                public_api_signatures_fell_back: false,
                 own_config_unused_code: None,
             }),
             ..AuditAnalysesView::default()
@@ -1447,4 +1449,119 @@ fn rename_remap_never_rewrites_the_export_name_of_a_public_key() {
 
     let keys: Vec<&String> = snapshot.public_api.iter().collect();
     assert_eq!(keys, ["lib.ts::version"]);
+}
+
+fn signature_snapshot(signatures: Option<&[(&str, &str)]>) -> AuditKeySnapshot {
+    AuditKeySnapshot {
+        public_api_signatures: signatures.map(|pairs| {
+            pairs
+                .iter()
+                .map(|(key, fingerprint)| ((*key).to_string(), (*fingerprint).to_string()))
+                .collect()
+        }),
+        ..AuditKeySnapshot::default()
+    }
+}
+
+fn sorted_signatures(snapshot: &AuditKeySnapshot) -> Option<Vec<(String, String)>> {
+    snapshot.public_api_signatures.as_ref().map(|signatures| {
+        let mut pairs: Vec<_> = signatures
+            .iter()
+            .map(|(key, fingerprint)| (key.clone(), fingerprint.clone()))
+            .collect();
+        pairs.sort();
+        pairs
+    })
+}
+
+#[test]
+fn rename_remap_moves_public_signature_keys_onto_the_head_path() {
+    let root = Path::new("/repo");
+    let mut snapshot = signature_snapshot(Some(&[
+        ("lib/old.ts::widget", "sha256:a"),
+        ("lib/other.ts::tool", "sha256:b"),
+    ]));
+    let renames = vec![fallow_engine::changed_files::RenamedFile {
+        from: root.join("lib/old.ts"),
+        to: root.join("lib/new.ts"),
+    }];
+
+    snapshot.remap_for_renames(&renames, root);
+
+    assert_eq!(
+        sorted_signatures(&snapshot),
+        Some(vec![
+            ("lib/new.ts::widget".to_string(), "sha256:a".to_string()),
+            ("lib/other.ts::tool".to_string(), "sha256:b".to_string()),
+        ])
+    );
+}
+
+#[test]
+fn an_inherited_base_keeps_its_own_signatures_beside_the_primary_ones() {
+    let mut primary = signature_snapshot(Some(&[
+        ("lib/index.ts::kept", "sha256:a"),
+        ("lib/index.ts::upstream", "sha256:old"),
+    ]));
+    // The default branch changed `upstream`.
+    let inherited = signature_snapshot(Some(&[
+        ("lib/index.ts::kept", "sha256:a"),
+        ("lib/index.ts::upstream", "sha256:new"),
+    ]));
+
+    primary.absorb_inherited(inherited);
+
+    assert_eq!(
+        sorted_signatures(&primary),
+        Some(vec![
+            ("lib/index.ts::kept".to_string(), "sha256:a".to_string()),
+            (
+                "lib/index.ts::upstream".to_string(),
+                "sha256:old".to_string()
+            ),
+        ])
+    );
+    let bases = primary
+        .public_api_signature_bases()
+        .expect("every base has a set");
+    assert_eq!(bases.len(), 2);
+    assert_eq!(
+        bases[1].get("lib/index.ts::upstream").map(String::as_str),
+        Some("sha256:new")
+    );
+}
+
+#[test]
+fn an_inherited_base_without_signatures_leaves_no_signature_set() {
+    let mut primary = signature_snapshot(Some(&[("lib/index.ts::kept", "sha256:a")]));
+
+    primary.absorb_inherited(signature_snapshot(None));
+
+    assert_eq!(sorted_signatures(&primary), None);
+    assert!(primary.public_api_signature_bases().is_none());
+}
+
+#[test]
+fn a_head_signature_that_differs_from_every_base_is_a_change() {
+    let signatures = |fingerprint: &str| -> rustc_hash::FxHashMap<String, String> {
+        std::iter::once(("lib/index.ts::f".to_string(), fingerprint.to_string())).collect()
+    };
+    let changes_against = |head: &str| {
+        let mut primary = signature_snapshot(Some(&[("lib/index.ts::f", "sha256:string")]));
+        primary.absorb_inherited(signature_snapshot(Some(&[(
+            "lib/index.ts::f",
+            "sha256:number",
+        )])));
+        crate::review_deltas::public_api_signature_changes(
+            Some(&signatures(head)),
+            primary.public_api_signature_bases().as_deref(),
+        )
+    };
+
+    assert_eq!(
+        changes_against("sha256:boolean"),
+        vec!["lib/index.ts::f".to_string()]
+    );
+    assert!(changes_against("sha256:number").is_empty());
+    assert!(changes_against("sha256:string").is_empty());
 }

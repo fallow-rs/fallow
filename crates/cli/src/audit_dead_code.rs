@@ -24,6 +24,9 @@ pub(super) struct CheckPass<'a> {
     /// analysis root.
     pub(super) changed_files: Option<&'a FxHashSet<PathBuf>>,
     pub(super) retain_modules_for_health: bool,
+    /// Whether the type-aware pass collects the public signature
+    /// fingerprints. Both sides of a brief audit set it.
+    pub(super) public_api_signatures: bool,
     pub(super) snapshot: fallow_config::AnalysisSnapshot,
     pub(super) handover: RunHandover<'a>,
     pub(super) delta_dupes: Option<&'a fallow_engine::duplicates::AuditDupeDeltaSlot>,
@@ -198,6 +201,7 @@ fn run_audit_check<'a>(
             output: opts.output,
         },
         retain_modules_for_health,
+        public_api_signatures: pass.public_api_signatures,
         handover: pass.handover,
         defer_performance: false,
         analysis_snapshot: pass.snapshot,
@@ -315,6 +319,7 @@ pub(super) fn base_own_config_unused_code(
         changed_since: None,
         changed_files: Some(focus),
         retain_modules_for_health: false,
+        public_api_signatures: false,
         snapshot: fallow_config::AnalysisSnapshot::Base,
         handover: RunHandover::default(),
         delta_dupes: None,
