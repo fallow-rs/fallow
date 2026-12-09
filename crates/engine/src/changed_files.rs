@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fallow_types::results::{AnalysisResults, SecurityFinding};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::duplicates::{self, DuplicationReport};
 use crate::result_scope::{
@@ -533,11 +533,17 @@ pub struct RenamedFile {
 /// Covers the committed range (`<ref>...HEAD`) plus renames between `HEAD`
 /// and the working tree, mirroring the tracked scope of
 /// [`try_get_changed_files_with_toplevel`]. A rename committed as `a -> b` and
-/// then made as `b -> c` is composed into one `a -> c` entry. A third diff of
-/// the working tree against the merge base adds a move that spans the two
-/// ranges, such as a commit that deletes a file and a working tree that adds
-/// it at a new path. The two range queries keep precedence: each range has its
-/// own rename limit, and a later rewrite of a renamed file stays a rename.
+/// then made as `b -> c` is composed into one `a -> c` entry.
+///
+/// A move can also span the two ranges: a commit deletes a file and the
+/// working tree adds it at a new path. Only when the committed range deletes a
+/// file and the working tree adds one, a diff of the working tree against the
+/// merge base adds each such move. The two range queries keep precedence:
+/// each range has its own rename limit, and a later rewrite of a renamed file
+/// stays a rename. The spanning diff is best effort: when it fails, for
+/// example on a blob that a partial clone did not fetch, the range renames
+/// stay.
+///
 /// Copies are intentionally not reported: a copy leaves the original in
 /// place, so findings on the copy are genuinely new.
 ///
@@ -551,26 +557,10 @@ pub fn try_get_renamed_files(
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
     let range = format!("{git_ref}...HEAD");
-    let (committed, working, spanning) = std::thread::scope(|scope| {
+    let (committed, working) = std::thread::scope(|scope| {
         let working =
-            scope.spawn(|| collect_git_rename_pairs(root, &toplevel, WORKING_TREE_RENAMES_ARGS));
-        let spanning = scope.spawn(|| {
-            let merge_base = resolve_merge_base(root, git_ref)?;
-            collect_git_rename_pairs(
-                root,
-                &toplevel,
-                &[
-                    "diff",
-                    "--name-status",
-                    "-z",
-                    "--find-renames",
-                    "--end-of-options",
-                    &merge_base,
-                    "--",
-                ],
-            )
-        });
-        let committed = collect_git_rename_pairs(
+            scope.spawn(|| collect_git_name_status(root, &toplevel, WORKING_TREE_RENAMES_ARGS));
+        let committed = collect_git_name_status(
             root,
             &toplevel,
             &[
@@ -583,30 +573,69 @@ pub fn try_get_renamed_files(
                 "--",
             ],
         );
-        let join = |handle: std::thread::ScopedJoinHandle<'_, _>| {
-            handle
-                .join()
-                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-        };
-        (committed, join(working), join(spanning))
+        let working = working
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        (committed, working)
     });
-    let mut renames = committed?;
-    for pair in working? {
-        if let Some(chained) = renames.iter_mut().find(|rename| rename.to == pair.from) {
-            chained.to = pair.to;
+    let (committed, working) = (committed?, working?);
+    let may_span = committed.deletes_a_file && working.adds_a_file;
+    let mut renames = committed.renames;
+    let mut index_by_to: FxHashMap<PathBuf, usize> = renames
+        .iter()
+        .enumerate()
+        .map(|(index, rename)| (rename.to.clone(), index))
+        .collect();
+    for pair in working.renames {
+        if let Some(index) = index_by_to.remove(&pair.from) {
+            index_by_to.insert(pair.to.clone(), index);
+            renames[index].to = pair.to;
         } else {
+            index_by_to.insert(pair.to.clone(), renames.len());
             renames.push(pair);
         }
     }
-    for pair in spanning? {
-        if !renames
-            .iter()
-            .any(|rename| rename.from == pair.from || rename.to == pair.to)
-        {
-            renames.push(pair);
-        }
+    if may_span {
+        add_spanning_renames(root, &toplevel, git_ref, &mut renames);
     }
     Ok(renames)
+}
+
+/// Add each move of the working tree against the merge base whose source and
+/// destination no range rename uses. Best effort: a failed query adds nothing.
+fn add_spanning_renames(
+    root: &Path,
+    toplevel: &Path,
+    git_ref: &str,
+    renames: &mut Vec<RenamedFile>,
+) {
+    let Ok(merge_base) = resolve_merge_base(root, git_ref) else {
+        return;
+    };
+    let Ok(spanning) = collect_git_name_status(
+        root,
+        toplevel,
+        &[
+            "diff",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            "--end-of-options",
+            &merge_base,
+            "--",
+        ],
+    ) else {
+        return;
+    };
+    let mut sources: FxHashSet<PathBuf> = renames.iter().map(|r| r.from.clone()).collect();
+    let mut destinations: FxHashSet<PathBuf> = renames.iter().map(|r| r.to.clone()).collect();
+    for pair in spanning.renames {
+        if !sources.contains(&pair.from) && !destinations.contains(&pair.to) {
+            sources.insert(pair.from.clone());
+            destinations.insert(pair.to.clone());
+            renames.push(pair);
+        }
+    }
 }
 
 /// The merge base of `git_ref` and `HEAD`.
@@ -625,16 +654,24 @@ fn resolve_merge_base(root: &Path, git_ref: &str) -> Result<String, ChangedFiles
     Ok(merge_base)
 }
 
+/// The renames of one `--name-status -z` diff, and whether it deletes or
+/// adds a file.
+struct NameStatus {
+    renames: Vec<RenamedFile>,
+    deletes_a_file: bool,
+    adds_a_file: bool,
+}
+
 /// Run a `--name-status -z` diff and collect its `R` (rename) pairs.
 ///
 /// The `-z` stream alternates status and path fields separated by NUL; rename
 /// and copy statuses (`R<score>` / `C<score>`) carry two path fields (old then
 /// new), every other status carries one.
-fn collect_git_rename_pairs(
+fn collect_git_name_status(
     cwd: &Path,
     toplevel: &Path,
     args: &[&str],
-) -> Result<Vec<RenamedFile>, ChangedFilesError> {
+) -> Result<NameStatus, ChangedFilesError> {
     let output = spawn_output(&mut git_command(cwd, args))
         .map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
 
@@ -646,17 +683,21 @@ fn collect_git_rename_pairs(
         .stdout
         .split(|byte| *byte == 0)
         .filter(|field| !field.is_empty());
-    let mut renames = Vec::new();
-    while let Some(status) = fields.next() {
+    let mut status = NameStatus {
+        renames: Vec::new(),
+        deletes_a_file: false,
+        adds_a_file: false,
+    };
+    while let Some(code) = fields.next() {
         let Some(first_path) = fields.next() else {
             break;
         };
-        match status.first() {
+        match code.first() {
             Some(b'R') => {
                 let Some(second_path) = fields.next() else {
                     break;
                 };
-                renames.push(RenamedFile {
+                status.renames.push(RenamedFile {
                     from: toplevel.join(git_path_from_bytes(first_path)),
                     to: toplevel.join(git_path_from_bytes(second_path)),
                 });
@@ -666,10 +707,12 @@ fn collect_git_rename_pairs(
             Some(b'C') => {
                 let _ = fields.next();
             }
+            Some(b'D') => status.deletes_a_file = true,
+            Some(b'A') => status.adds_a_file = true,
             _ => {}
         }
     }
-    Ok(renames)
+    Ok(status)
 }
 
 /// Return the raw git diff from a ref's merge base through the working tree.
@@ -1501,6 +1544,21 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A failed spanning diff keeps the range renames.
+    #[test]
+    fn a_failed_spanning_diff_keeps_the_range_renames() {
+        let repo = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(repo.path()).expect("canonical root");
+        run_git(&root, &["init", "--quiet", "-b", "main"]);
+        let mut renames = vec![RenamedFile {
+            from: root.join("a.ts"),
+            to: root.join("b.ts"),
+        }];
+        let before = renames.clone();
+        add_spanning_renames(&root, &root, "no-such-ref", &mut renames);
+        assert_eq!(renames, before);
     }
 
     /// A `diff.external` program of the user prints its own diff format, so
