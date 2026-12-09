@@ -44,8 +44,9 @@ at the end of every objective, without a prompt from the maintainer.
    change an issue that another owner works on.
 7. Check each pull request in the list of `.plans/<task>.md` (or of this
    session, when the task has no plan file) with
-   `gh pr view <url> --json state,mergeCommit`. When `ship` step 6 already
-   confirmed green CI for a merge commit in this session, use that result.
+   `gh pr view <url> --json state,mergeCommit`. When the merged-commit wait
+   of `ship` already confirmed green CI for a merge commit in this session,
+   use that result.
    For each other merge commit, run
    `node scripts/ship-wait-checks.mjs --commit <sha> --follow-main` (for a
    companion repository, use the commands of the ship skill). Each pull
