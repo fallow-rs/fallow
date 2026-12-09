@@ -1,9 +1,0 @@
-### Added
-
-- **`fallow audit` and the typed audit now report added workspace packages and internal workspace dependencies.** Before, only `fallow audit --brief` reported these changes in `deltas`, and `--skip dead-code` or `--only dupes` broke workspace classification. Now the shared audit runner reads each changed `package.json` once and discovers workspaces from the manifests and `workspaces.patterns`. `fallow audit --format json` and `fallow_api::run_audit` (the MCP `audit` tool) add an optional `workspace_changes` object with `workspace_package_added` and `workspace_dependency_added`. Human `fallow audit` prints a "Workspace changes" section to stdout. The output is advisory, works with `--skip dead-code`, `--only dupes`, and `--gate all`, and does not change the verdict or exit code. `--workspace` limits it to the selected workspaces. `fallow audit --brief --gate all` now also reports the dependency and workspace keys in `deltas`.
-  (Closes [#5989](https://github.com/fallow-rs/fallow/issues/5989))
-
-### Fixed
-
-- **`fallow audit` now detects a file moved across a commit and the git index and keeps its findings inherited.** Before, when a commit deleted a file and the index added it elsewhere, the audit reported a deletion and a new file. Now the rename detection also diffs the working tree against the merge base and adds each move that the committed and the working-tree queries do not find. Those two queries keep precedence. The base snapshot remap moves existing findings to the new path, so they stay inherited. For a moved workspace package, `workspace_changes` and the brief no longer report the package and its existing internal dependencies as new. When you pass `--diff-file` or `--diff-stdin`, the shared diff now decides manifest moves.
-  (Closes [#6042](https://github.com/fallow-rs/fallow/issues/6042))
