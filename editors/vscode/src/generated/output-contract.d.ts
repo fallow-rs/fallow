@@ -23492,9 +23492,10 @@ mutant_time_capped: number
  * The `timeout` mutants with the `timeout_cause` `clock`. They are part
  * of `counts.timeout` and count as detected in `score`. Host load can
  * cause a clock timeout, so this count shows how much of the score
- * depends on the wall clock.
+ * depends on the wall clock. A report from a version before this field
+ * has no such field, so it reads as 0.
  */
-clock_timeouts: number
+clock_timeouts?: number
 }
 /**
  * One mutant of a run.

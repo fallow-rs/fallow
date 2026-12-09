@@ -35660,14 +35660,13 @@
         },
         "clock_timeouts": {
           "type": "integer",
-          "description": "The `timeout` mutants with the `timeout_cause` `clock`. They are part\nof `counts.timeout` and count as detected in `score`. Host load can\ncause a clock timeout, so this count shows how much of the score\ndepends on the wall clock."
+          "description": "The `timeout` mutants with the `timeout_cause` `clock`. They are part\nof `counts.timeout` and count as detected in `score`. Host load can\ncause a clock timeout, so this count shows how much of the score\ndepends on the wall clock. A report from a version before this field\nhas no such field, so it reads as 0."
         }
       },
       "required": [
         "counts",
         "sampled_out",
-        "mutant_time_capped",
-        "clock_timeouts"
+        "mutant_time_capped"
       ],
       "description": "The totals of a run."
     },
