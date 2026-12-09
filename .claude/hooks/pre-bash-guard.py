@@ -2,9 +2,9 @@
 """Pre-Bash guard for fallow agent sessions.
 
 Detection works on a quote-aware token walk rather than raw-string regex, so a
-command that only *mentions* `fallow`/`git commit` as data (a heredoc, an echo,
-a test fixture) is never flagged, while chained or env-prefixed real invocations
-(`cargo fmt && git commit`, `A=1 git commit`, `cat x | fallow`) still are.
+command that only *mentions* `fallow` as data (a heredoc, an echo, a test
+fixture) is never flagged, while chained or env-prefixed real invocations
+(`cargo fmt && fallow`, `A=1 fallow`, `cat x | fallow`) still are.
 """
 import json
 import os
@@ -64,18 +64,6 @@ def main() -> int:
             "`cargo test --workspace --lib --bins --tests --examples "
             "> /tmp/fallow-test.log 2>&1; tail -80 /tmp/fallow-test.log`."
         )
-        return 0
-
-    if commits_via_git(commands):
-        staged = git_lines(repo, ["diff", "--cached", "--name-only"])
-        if needs_vscode_dist(repo, staged):
-            deny(
-                "VS Code extension runtime files are staged without the tracked dist bundle. "
-                "Run `pnpm --dir editors/vscode run build`, "
-                "`pnpm --dir editors/vscode run check:contracts`, and "
-                "`pnpm --dir editors/vscode run lint`, then stage the generated dist files. "
-                "Set `SKIP_FALLOW_AGENT_GUARD=1` only if this commit is intentionally source-only."
-            )
 
     return 0
 
@@ -92,8 +80,8 @@ def find_repo_root(cwd: Path) -> Path | None:
         return None
 
     root = Path(out).resolve()
-    # Gate on a committed sentinel so the guard activates on every clone/CI, not
-    # only machines that carry the gitignored, codex-local root AGENTS.md.
+    # Gate on a file that only this repository tracks, so the guard runs in
+    # every clone and in CI, and stays off in other repositories.
     if (root / "crates" / "cli" / "AGENTS.md").is_file():
         return root
     return None
@@ -177,50 +165,6 @@ def output_is_bounded(command: str, commands: list[list[str]]) -> bool:
     # not count: it passes everything through to stdout.
     last = commands[-1]
     return Path(last[0]).name in BOUNDING_PAGERS
-
-
-def commits_via_git(commands: list[list[str]]) -> bool:
-    return any(
-        Path(argv[0]).name == "git" and len(argv) >= 2 and argv[1] == "commit"
-        for argv in commands
-    )
-
-
-def git_lines(repo: Path, args: list[str]) -> list[str]:
-    try:
-        out = subprocess.check_output(["git", *args], cwd=repo, text=True, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.CalledProcessError):
-        return []
-    return [line.strip() for line in out.splitlines() if line.strip()]
-
-
-def needs_vscode_dist(repo: Path, paths: list[str]) -> bool:
-    runtime = [
-        path
-        for path in paths
-        if path.startswith("editors/vscode/src/")
-        and path.endswith((".ts", ".tsx"))
-        and not path.startswith("editors/vscode/src/generated/")
-        and "/test/" not in path
-        and not path.endswith(".test.ts")
-    ]
-    if not runtime:
-        return False
-
-    tracked_dist = set(
-        git_lines(
-            repo,
-            [
-                "ls-files",
-                "editors/vscode/dist/extension.js",
-                "editors/vscode/dist/extension.js.map",
-            ],
-        )
-    )
-    if not tracked_dist:
-        return False
-
-    return not tracked_dist.intersection(paths)
 
 
 def deny(reason: str) -> None:

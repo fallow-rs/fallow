@@ -1,20 +1,21 @@
 ---
-name: open-draft-pr
+name: open-pr
 description: Prepare local changes for review with an intentional commit, push, and ready PR for fallow. Use when the user wants to publish work, open a PR, or turn local changes into a reviewable branch.
 ---
 <!-- Generated from .agents/skills. Do not edit. -->
 
-# Open Review PR
+# Open a pull request
 
-This skill keeps its historical file/name for compatibility, but fallow PRs are
-ready for review by default. Do not open draft PRs unless the user explicitly
-asks for a draft.
+Fallow pull requests are ready for review. Open a draft only when the user
+asks for a draft, because a draft does not start the review.
 
-Workflow:
 1. Review the changed files and confirm the scope.
-2. Run the smallest relevant validation for the touched area.
-3. Prepare a concise conventional commit message.
-4. Commit with `-S -s` (signature and DCO sign-off) if committing is requested.
+2. Run the smallest relevant validation for the touched area. Write down each
+   check that you did not run.
+3. Use a branch name with a conventional prefix, for example `feat/<slug>`,
+   `fix/<slug>`, `refactor/<slug>`, `docs/<slug>`, or `chore/<slug>`.
+4. Commit with a conventional message and `git commit -S -s` (signature and
+   DCO sign-off). Add no AI attribution.
 5. Push the branch. GitHub refuses a PR for a branch with no commits; make an
    intentional empty coordination commit before the first push when the
    branch is fresh.
@@ -27,14 +28,6 @@ Workflow:
    limit goes under "Known limits". Call a docs change a companion
    fallow-docs PR, not a follow-up.
 7. Open a ready PR with a high-signal conventional title and that body.
+   Report the checks that you did not run in the body.
    After a later body edit, do not rerun the failed commit-message job:
    the `edited` event starts a new run with the new body.
-
-Requirements:
-- Use conventional commits.
-- Use signed commits with a DCO sign-off: `git commit -S -s`.
-- Use a descriptive non-`codex/` branch name, for example `feat/<slug>`,
-  `fix/<slug>`, `refactor/<slug>`, `docs/<slug>`, or `chore/<slug>`.
-- Do not pass `--draft` to `gh pr create` unless the user explicitly asks for a draft.
-- Do not add AI attribution.
-- Summarize validation honestly if some checks were not run.
