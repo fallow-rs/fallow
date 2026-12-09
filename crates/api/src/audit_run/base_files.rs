@@ -434,14 +434,14 @@ pub fn export_names_at_base(
 /// (SIGINT/SIGTERM) during a large read loop kills the `cat-file` process
 /// through the signal registry instead of leaving it orphaned.
 pub struct BaseFileReader {
-    /// The registered `cat-file --batch` child. `Drop` takes it and calls the
-    /// consuming wait after it closes stdin, which reaps the child and
-    /// deregisters its PID.
+    /// The registered `cat-file --batch` child. `Drop` closes both pipes,
+    /// waits briefly for a normal exit, and lets [`ScopedChild`] terminate
+    /// and reap the process when it does not exit.
     child: Option<fallow_process::ScopedChild>,
-    /// `Drop` takes and drops it before the blocking wait, which closes the
-    /// pipe so the wait cannot block.
+    /// Closed in `Drop` before waiting so the child observes EOF.
     stdin: Option<std::process::ChildStdin>,
-    stdout: std::io::BufReader<std::process::ChildStdout>,
+    /// Closed in `Drop` before waiting so a full stdout pipe cannot block exit.
+    stdout: Option<std::io::BufReader<std::process::ChildStdout>>,
 }
 
 impl BaseFileReader {
@@ -463,7 +463,7 @@ impl BaseFileReader {
         Some(Self {
             child: Some(child),
             stdin: Some(stdin),
-            stdout: std::io::BufReader::new(stdout),
+            stdout: Some(std::io::BufReader::new(stdout)),
         })
     }
 
@@ -485,12 +485,15 @@ impl BaseFileReader {
         let Some(stdin) = self.stdin.as_mut() else {
             return BaseRead::Error;
         };
+        let Some(stdout) = self.stdout.as_mut() else {
+            return BaseRead::Error;
+        };
         if writeln!(stdin, "{base_ref}:{relative}").is_err() || stdin.flush().is_err() {
             return BaseRead::Error;
         }
 
         let mut header = String::new();
-        if !matches!(self.stdout.read_line(&mut header), Ok(n) if n > 0) {
+        if !matches!(stdout.read_line(&mut header), Ok(n) if n > 0) {
             return BaseRead::Error;
         }
         // `git cat-file --batch` reports a missing object as `<spec> missing\n`.
@@ -507,13 +510,13 @@ impl BaseFileReader {
             return BaseRead::Error;
         };
         let mut buf = vec![0u8; size];
-        if self.stdout.read_exact(&mut buf).is_err() {
+        if stdout.read_exact(&mut buf).is_err() {
             return BaseRead::Error;
         }
         // Consume the one newline after the object content. An off-by-one
         // here corrupts every later read in the batch.
         let mut newline = [0u8; 1];
-        if self.stdout.read_exact(&mut newline).is_err() {
+        if stdout.read_exact(&mut newline).is_err() {
             return BaseRead::Error;
         }
 
@@ -538,11 +541,13 @@ pub enum BaseRead {
 
 impl Drop for BaseFileReader {
     fn drop(&mut self) {
-        // Close stdin so the child sees EOF and exits, then reap it through the
-        // blocking wait of the scoped child, which also deregisters the PID.
+        // Close both pipes so the child sees EOF on stdin and EPIPE on any
+        // unread stdout. Wait briefly for a clean exit, then let ScopedChild
+        // terminate and reap a stuck child instead of blocking indefinitely.
         self.stdin.take();
-        if let Some(child) = self.child.take() {
-            let _ = child.wait();
+        self.stdout.take();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.wait_timeout(std::time::Duration::from_millis(200));
         }
     }
 }
