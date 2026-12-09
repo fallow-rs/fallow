@@ -9,9 +9,9 @@ describe("checkout", () => {
   });
 
   it("only checks mock calls", () => {
-    const logger = vi.fn();
-    logger(applyDiscount(100));
-    expect(logger).toHaveBeenCalledWith(90);
+    const round = vi.spyOn(Math, "round");
+    applyDiscount(100);
+    expect(round).toHaveBeenCalledWith(90);
   });
 
   it("waits on a real timer", async () => {

@@ -7,7 +7,7 @@ use fallow_types::extract::byte_offset_to_line_col;
 use fallow_types::results::LowSignalTestCategory;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionBody, AwaitExpression, BinaryOperator,
-    BindingPattern, CallExpression, Expression, FunctionBody, NewExpression, Program, Statement,
+    BindingPattern, CallExpression, Expression, FunctionBody, NewExpression, Program,
     UnaryOperator, VariableDeclaration,
 };
 use oxc_ast_visit::{Visit, walk};
@@ -86,7 +86,18 @@ pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLo
             return Vec::new();
         }
         let line_offsets = compute_line_offsets(source);
-        let file_facts = collect_file_facts(&parsed.program);
+        let mut file_facts = collect_file_facts(&parsed.program);
+        file_facts.type_assertion_comments = parsed
+            .program
+            .comments
+            .iter()
+            .filter(|comment| {
+                source
+                    .get(comment.span.start as usize..comment.span.end as usize)
+                    .is_some_and(|text| text.contains("@ts-expect-error"))
+            })
+            .map(|comment| comment.span.start)
+            .collect();
 
         let mut collector = FileCollector {
             source,
@@ -117,6 +128,12 @@ struct FileFacts {
     uses_fake_timers: bool,
     uses_set_system_time: bool,
     assertion_helpers: FxHashSet<String>,
+    /// Names that the file binds to a function double of its own, see
+    /// [`is_callback_double`].
+    callback_doubles: FxHashSet<String>,
+    /// Start offsets of the `@ts-expect-error` comments. A type test asserts
+    /// with such a comment: the type check fails when the error goes away.
+    type_assertion_comments: Vec<u32>,
 }
 
 fn collect_file_facts(program: &Program<'_>) -> FileFacts {
@@ -124,12 +141,15 @@ fn collect_file_facts(program: &Program<'_>) -> FileFacts {
         uses_fake_timers: false,
         uses_set_system_time: false,
         assertion_helpers: FxHashSet::default(),
+        callback_doubles: FxHashSet::default(),
     };
     scanner.visit_program(program);
     FileFacts {
         uses_fake_timers: scanner.uses_fake_timers,
         uses_set_system_time: scanner.uses_set_system_time,
         assertion_helpers: scanner.assertion_helpers,
+        callback_doubles: scanner.callback_doubles,
+        type_assertion_comments: Vec::new(),
     }
 }
 
@@ -137,6 +157,7 @@ struct FileFactScanner {
     uses_fake_timers: bool,
     uses_set_system_time: bool,
     assertion_helpers: FxHashSet<String>,
+    callback_doubles: FxHashSet<String>,
 }
 
 impl<'a> Visit<'a> for FileFactScanner {
@@ -168,11 +189,24 @@ impl<'a> Visit<'a> for FileFactScanner {
     fn visit_variable_declarator(&mut self, decl: &oxc_ast::ast::VariableDeclarator<'a>) {
         if let BindingPattern::BindingIdentifier(id) = &decl.id
             && let Some(init) = &decl.init
-            && expr_function_has_direct_assertion(init)
         {
-            self.assertion_helpers.insert(id.name.to_string());
+            if expr_function_has_direct_assertion(init) {
+                self.assertion_helpers.insert(id.name.to_string());
+            }
+            if is_callback_double(init) {
+                self.callback_doubles.insert(id.name.to_string());
+            }
         }
         walk::walk_variable_declarator(self, decl);
+    }
+
+    fn visit_assignment_expression(&mut self, assign: &oxc_ast::ast::AssignmentExpression<'a>) {
+        if let oxc_ast::ast::AssignmentTarget::AssignmentTargetIdentifier(id) = &assign.left
+            && is_callback_double(&assign.right)
+        {
+            self.callback_doubles.insert(id.name.to_string());
+        }
+        walk::walk_assignment_expression(self, assign);
     }
 }
 
@@ -180,6 +214,31 @@ impl<'a> Visit<'a> for FileFactScanner {
 enum CallbackBody<'b, 'a> {
     Function(&'b FunctionBody<'a>),
     Arrow(&'b ArrowFunctionBody<'a>),
+}
+
+/// A function double that the test creates and hands to the code under test:
+/// `vi.fn()`, `jest.fn()`, `sinon.fake()`, or `sinon.spy()` / `sinon.stub()`
+/// with no argument, also with configuration calls such as
+/// `vi.fn().mockReturnValue(1)`. A call assertion on such a double checks an
+/// output of the code (a callback, a query function), not a mirror of its
+/// calls to a collaborator. A spy on an existing object (`vi.spyOn`) is not
+/// a callback double.
+fn is_callback_double(expr: &Expression<'_>) -> bool {
+    let mut current = expr.without_parentheses();
+    while let Expression::CallExpression(call) = current {
+        if let Some(chain) = collect_member_chain(&call.callee) {
+            match chain.as_slice() {
+                ["vi" | "jest", "fn"] | ["sinon", "fake"] => return true,
+                ["sinon", "spy" | "stub"] => return call.arguments.is_empty(),
+                _ => {}
+            }
+        }
+        let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
+            return false;
+        };
+        current = member.object.without_parentheses();
+    }
+    false
 }
 
 fn expr_function_has_direct_assertion(expr: &Expression<'_>) -> bool {
@@ -374,21 +433,43 @@ fn extract_title(call: &CallExpression<'_>) -> Option<String> {
 }
 
 fn extract_callback<'b, 'a>(call: &'b CallExpression<'a>) -> Option<CallbackBody<'b, 'a>> {
+    extract_callback_with_context(call).map(|(body, _)| body)
+}
+
+/// The callback of a test or suite call, and the name of its first
+/// parameter when that parameter is a plain identifier. Test runners such as
+/// `node:test` pass a context object there that carries the assertions
+/// (`t.assert.equal`, `t.is`).
+fn extract_callback_with_context<'b, 'a>(
+    call: &'b CallExpression<'a>,
+) -> Option<(CallbackBody<'b, 'a>, Option<&'b str>)> {
     for arg in call.arguments.iter().rev() {
         let Some(expr) = arg.as_expression() else {
             continue;
         };
         match expr.without_parentheses() {
             Expression::ArrowFunctionExpression(arrow) => {
-                return Some(CallbackBody::Arrow(&arrow.body));
+                let context = first_param_name(&arrow.params);
+                return Some((CallbackBody::Arrow(&arrow.body), context));
             }
             Expression::FunctionExpression(func) => {
-                return func.body.as_deref().map(CallbackBody::Function);
+                let context = first_param_name(&func.params);
+                return func
+                    .body
+                    .as_deref()
+                    .map(|body| (CallbackBody::Function(body), context));
             }
             _ => {}
         }
     }
     None
+}
+
+fn first_param_name<'b>(params: &'b oxc_ast::ast::FormalParameters<'_>) -> Option<&'b str> {
+    match &params.items.first()?.pattern {
+        BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
+        _ => None,
+    }
 }
 
 struct FileCollector<'a> {
@@ -446,7 +527,7 @@ impl FileCollector<'_> {
         call: &CallExpression<'b>,
         each_table: Option<&oxc_ast::ast::ArrayExpression<'b>>,
     ) {
-        let Some(body) = extract_callback(call) else {
+        let Some((body, context_param)) = extract_callback_with_context(call) else {
             return;
         };
         let title = extract_title(call);
@@ -456,6 +537,7 @@ impl FileCollector<'_> {
         let mut analyzer = TestBodyAnalyzer {
             source: self.source,
             assertion_helpers: &self.file_facts.assertion_helpers,
+            context_param,
             assertions: Vec::new(),
             real_timer_wait: None,
             advances_timers: false,
@@ -466,6 +548,14 @@ impl FileCollector<'_> {
         match body {
             CallbackBody::Function(f) => analyzer.visit_function_body(f),
             CallbackBody::Arrow(a) => analyzer.visit_arrow_function_body(a),
+        }
+        if self
+            .file_facts
+            .type_assertion_comments
+            .iter()
+            .any(|&start| start > call.span.start && start < call.span.end)
+        {
+            analyzer.assertions.push(AssertionKind::Other);
         }
 
         let (line, col) = byte_offset_to_line_col(self.line_offsets, call.span.start);
@@ -485,7 +575,8 @@ impl FileCollector<'_> {
         if self
             .categories
             .contains(LowSignalTestCategory::MockCallMirror)
-            && let Some(evidence) = evaluate_mock_call_mirror(&analyzer.assertions)
+            && let Some(evidence) =
+                evaluate_mock_call_mirror(&analyzer.assertions, &self.file_facts.callback_doubles)
         {
             self.findings.push(RawLowSignalTest {
                 line,
@@ -564,13 +655,21 @@ impl<'a> Visit<'a> for FileCollector<'a> {
 }
 
 enum AssertionKind {
-    Expect { matcher: String, negated: bool },
+    Expect {
+        matcher: String,
+        negated: bool,
+        /// The subject of `expect(subject)` when it is a plain identifier.
+        subject: Option<String>,
+    },
     Other,
 }
 
 struct TestBodyAnalyzer<'a> {
     source: &'a str,
     assertion_helpers: &'a FxHashSet<String>,
+    /// The first parameter of the test callback, see
+    /// [`extract_callback_with_context`].
+    context_param: Option<&'a str>,
     assertions: Vec<AssertionKind>,
     real_timer_wait: Option<String>,
     advances_timers: bool,
@@ -637,9 +736,16 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             {
                 self.wall_clock_perf = Some(parsed.matcher.to_string());
             }
+            let subject = parsed
+                .subject
+                .and_then(|subject| match subject.without_parentheses() {
+                    Expression::Identifier(id) => Some(id.name.to_string()),
+                    _ => None,
+                });
             self.assertions.push(AssertionKind::Expect {
                 matcher: parsed.matcher.to_string(),
                 negated: parsed.negated,
+                subject,
             });
             walk::walk_call_expression(self, call);
             return;
@@ -660,6 +766,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
         if is_should_call(call)
             || is_custom_assertion_helper_call(call)
             || is_same_file_helper_call(call, self.assertion_helpers)
+            || is_context_method_call(call, self.context_param)
         {
             self.assertions.push(AssertionKind::Other);
         }
@@ -677,8 +784,11 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
         walk::walk_static_member_expression(self, member);
     }
 
-    fn visit_statement(&mut self, stmt: &Statement<'a>) {
-        walk::walk_statement(self, stmt);
+    fn visit_expression_statement(&mut self, stmt: &oxc_ast::ast::ExpressionStatement<'a>) {
+        if is_property_assertion(&stmt.expression) {
+            self.assertions.push(AssertionKind::Other);
+        }
+        walk::walk_expression_statement(self, stmt);
     }
 }
 
@@ -737,11 +847,42 @@ fn is_expect_root_callee(callee: &Expression<'_>) -> bool {
     }
 }
 
+/// A call through an `assert` object: `assert(x)`, `assert.equal(..)`,
+/// `chai.assert.equal(..)` or `t.assert.ok(..)`.
 fn is_assert_call(call: &CallExpression<'_>) -> bool {
     let Some(chain) = collect_member_chain(&call.callee) else {
         return false;
     };
-    chain.first() == Some(&"assert")
+    chain.contains(&"assert")
+}
+
+/// A method call on the test context parameter, such as `t.is(a, b)` or
+/// `t.deepEqual(a, b)`. The rule cannot tell an assertion method of the
+/// context from another method, so each call counts as an assertion.
+fn is_context_method_call(call: &CallExpression<'_>, context_param: Option<&str>) -> bool {
+    let Some(context) = context_param else {
+        return false;
+    };
+    collect_member_chain(&call.callee)
+        .is_some_and(|chain| chain.len() >= 2 && chain.first() == Some(&context))
+}
+
+/// A property chain on an `expect(..)` call that asserts when it is read, as
+/// in chai: `expect(flag).to.be.true;`.
+fn is_property_assertion(expr: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(member) = expr.without_parentheses() else {
+        return false;
+    };
+    let mut current = member.object.without_parentheses();
+    loop {
+        match current {
+            Expression::StaticMemberExpression(inner) => {
+                current = inner.object.without_parentheses();
+            }
+            Expression::CallExpression(root) => return is_expect_root_callee(&root.callee),
+            _ => return false,
+        }
+    }
 }
 
 fn is_should_call(call: &CallExpression<'_>) -> bool {
@@ -841,7 +982,10 @@ fn evaluate_smoke(assertions: &[AssertionKind]) -> Option<String> {
     }
     let mut matchers = Vec::new();
     for assertion in assertions {
-        let AssertionKind::Expect { matcher, negated } = assertion else {
+        let AssertionKind::Expect {
+            matcher, negated, ..
+        } = assertion
+        else {
             return None;
         };
         if !is_smoke_matcher(matcher, *negated) {
@@ -859,16 +1003,28 @@ fn evaluate_smoke(assertions: &[AssertionKind]) -> Option<String> {
     Some(format!("only {}", matchers.join(", ")))
 }
 
-fn evaluate_mock_call_mirror(assertions: &[AssertionKind]) -> Option<String> {
+fn evaluate_mock_call_mirror(
+    assertions: &[AssertionKind],
+    callback_doubles: &FxHashSet<String>,
+) -> Option<String> {
     if assertions.is_empty() {
         return None;
     }
     let mut matchers = Vec::new();
     for assertion in assertions {
-        let AssertionKind::Expect { matcher, negated } = assertion else {
+        let AssertionKind::Expect {
+            matcher,
+            negated,
+            subject,
+        } = assertion
+        else {
             return None;
         };
-        if !is_mock_call_matcher(matcher) {
+        if !is_mock_call_matcher(matcher)
+            || subject
+                .as_deref()
+                .is_some_and(|name| callback_doubles.contains(name))
+        {
             return None;
         }
         let label = if *negated {
@@ -1253,6 +1409,57 @@ it('calls arrow helper', () => {
     }
 
     #[test]
+    fn smoke_negative_type_test_with_ts_expect_error() {
+        let src = r"
+it('rejects a number', () => {
+  // @ts-expect-error a number is not a string
+  takesString(1);
+});
+";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn smoke_negative_chai_property_assertion() {
+        let src = r"
+it('is enabled', () => {
+  expect(flag).to.be.true;
+});
+";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn smoke_negative_test_context_assertions() {
+        let src = r"
+test('ava style', (t) => {
+  t.is(add(1, 2), 3);
+});
+test('node test style', (t) => {
+  t.assert.equal(add(1, 2), 3);
+});
+it('chai assert namespace', () => {
+  chai.assert.equal(add(1, 2), 3);
+});
+";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn smoke_reports_a_ts_expect_error_outside_the_test() {
+        let src = r"
+// @ts-expect-error a number is not a string
+takesString(1);
+it('does nothing', () => {
+  run();
+});
+";
+        let findings = run(src);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].category, LowSignalTestCategory::Smoke);
+    }
+
+    #[test]
     fn mock_call_mirror_positive() {
         let src = r"
 test('calls logger', () => {
@@ -1285,6 +1492,41 @@ test('checks call and custom helper', () => {
 });
 ";
         assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn mock_call_mirror_negative_for_a_callback_double_of_the_test() {
+        let src = r"
+let onSettled;
+beforeEach(() => {
+  onSettled = jest.fn();
+});
+test('refetches twice', async () => {
+  const queryFn = vi.fn().mockReturnValue('data');
+  await client.refetch(queryFn);
+  expect(queryFn).toHaveBeenCalledTimes(2);
+});
+test('calls the settled callback', () => {
+  run({ onSettled });
+  expect(onSettled).toHaveBeenCalledWith('done');
+});
+";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn mock_call_mirror_reports_a_spy_on_a_collaborator() {
+        let src = r"
+const fetchSpy = vi.spyOn(api, 'fetch');
+const onDone = vi.fn();
+test('calls the api', () => {
+  load(onDone);
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+});
+";
+        let findings = run(src);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].category, LowSignalTestCategory::MockCallMirror);
     }
 
     #[test]
