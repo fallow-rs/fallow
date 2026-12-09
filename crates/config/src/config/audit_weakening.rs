@@ -19,15 +19,20 @@ pub enum WeakeningKind {
     /// source file was replaced by another sink of the same class or moved out
     /// of the static sink view.
     SecurityCheckRemoved,
+    /// A file that a proof producer rule names in `allowedFiles` changed.
+    /// Such a file holds a trusted proof or brand factory, so each edit
+    /// needs a review.
+    TrustedFileEdited,
 }
 
 impl WeakeningKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::TestWeakened,
         Self::ThresholdLowered,
         Self::SuppressionAdded,
         Self::SecurityCheckRemoved,
+        Self::TrustedFileEdited,
     ];
 
     /// The kebab-case name of the kind, as the config and the output spell it.
@@ -38,6 +43,7 @@ impl WeakeningKind {
             Self::ThresholdLowered => "threshold-lowered",
             Self::SuppressionAdded => "suppression-added",
             Self::SecurityCheckRemoved => "security-check-removed",
+            Self::TrustedFileEdited => "trusted-file-edited",
         }
     }
 }

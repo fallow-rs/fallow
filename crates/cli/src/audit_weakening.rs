@@ -11,10 +11,16 @@
 //! onto the brief signals, so the brief and the `diff_risk` section agree.
 //! The removed-security-step scan of CI files and the sink substitution
 //! scan of source files (`fallow_engine::sink_substitution`) run only for the
-//! brief and for the gate.
+//! brief and for the gate. So does the trusted-file scan: an edit of a file
+//! in the `allowedFiles` of a proof producer rule.
 
+use std::path::{Path, PathBuf};
+
+use fallow_config::{PathMatcher, PlannedAnalysis, ResolvedConfig, Severity};
+use fallow_engine::resolved_run::ResolvedRun;
 use fallow_output::{DiffRiskFinding, DiffRiskReport, DiffRiskRule, WeakenedTestsKind};
 pub use fallow_output::{WeakeningKind, WeakeningSignal};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Project the findings of a diff-risk report onto weakening signals.
 ///
@@ -67,16 +73,355 @@ pub fn signals_from_diff_risk(report: &DiffRiskReport) -> Vec<WeakeningSignal> {
 }
 
 /// The weakening signals of the brief, ordered by file: the diff-risk
-/// findings for tests, thresholds and suppressions, and the signals of the
-/// security scan.
+/// findings for tests, thresholds and suppressions, the signals of the
+/// security scan, and the edited trusted files.
 pub fn brief_signals(
     diff_risk: &DiffRiskReport,
     security_step_signals: Vec<WeakeningSignal>,
+    trusted_file_signals: Vec<WeakeningSignal>,
 ) -> Vec<WeakeningSignal> {
     let mut signals = signals_from_diff_risk(diff_risk);
     signals.extend(security_step_signals);
+    signals.extend(trusted_file_signals);
     signals.sort_by(|a, b| a.file.cmp(&b.file));
     signals
+}
+
+/// The resolved config that holds the rule packs: the config of the first
+/// head analysis that runs. Every analysis reads the same rule packs, so a
+/// run with any analysis selection sees them.
+pub fn rule_pack_config(run: &ResolvedRun) -> Option<&ResolvedConfig> {
+    [
+        PlannedAnalysis::DeadCode,
+        PlannedAnalysis::Duplication,
+        PlannedAnalysis::Health,
+    ]
+    .into_iter()
+    .find_map(|analysis| crate::cli_production::runnable(run, analysis))
+    .map(|runnable| runnable.config())
+}
+
+/// The inputs of the trusted-file scan.
+#[derive(Clone, Copy)]
+pub struct TrustedScan<'a> {
+    /// The resolved config with the rule packs. `None` gives no signal.
+    pub config: Option<&'a ResolvedConfig>,
+    pub root: &'a Path,
+    /// The base ref of the audit. The scan reads the renames against it.
+    pub base_ref: &'a str,
+    pub changed_files: &'a FxHashSet<PathBuf>,
+}
+
+/// The `trusted-file-edited` signals of the review brief.
+pub(super) fn trusted_file_signals_of(
+    input: &super::AuditBriefDataInput<'_>,
+) -> Vec<WeakeningSignal> {
+    trusted_file_signals(TrustedScan {
+        config: input.rule_packs,
+        root: input.opts.root,
+        base_ref: input.base_ref,
+        changed_files: input.changed_files,
+    })
+}
+
+/// One enabled proof producer rule, with its trusted files and its scope.
+struct TrustedRule {
+    name: String,
+    allowed: Vec<PathMatcher>,
+    files: Vec<PathMatcher>,
+    exclude: Vec<PathMatcher>,
+    zones: Vec<String>,
+}
+
+impl TrustedRule {
+    /// Whether the rule trusts `relative` and its scope covers it.
+    fn trusts(&self, config: &ResolvedConfig, relative: &Path) -> bool {
+        let zone_ok = self.zones.is_empty() || {
+            let text = relative.to_string_lossy().replace('\\', "/");
+            config
+                .boundaries
+                .classify_zone(&text)
+                .is_some_and(|zone| self.zones.iter().any(|name| name == zone))
+        };
+        self.allowed
+            .iter()
+            .any(|matcher| matcher.is_match(relative))
+            && (self.files.is_empty()
+                || self.files.iter().any(|matcher| matcher.is_match(relative)))
+            && !self
+                .exclude
+                .iter()
+                .any(|matcher| matcher.is_match(relative))
+            && zone_ok
+    }
+}
+
+fn compile_globs(patterns: &[String]) -> Vec<PathMatcher> {
+    patterns
+        .iter()
+        .filter_map(|pattern| fallow_config::compile_path_glob(pattern).ok())
+        .filter_map(|glob| fallow_config::try_compile_matcher(&glob).ok())
+        .collect()
+}
+
+fn trusted_rules(config: &ResolvedConfig) -> Vec<TrustedRule> {
+    config
+        .rule_packs
+        .iter()
+        .flat_map(|pack| pack.rules.iter().map(move |rule| (pack, rule)))
+        .filter(|(_, rule)| rule.kind.is_proof_producer() && rule.severity != Some(Severity::Off))
+        .map(|(pack, rule)| TrustedRule {
+            name: format!("{}/{}", pack.name, rule.id),
+            allowed: compile_globs(&rule.allowed_files),
+            files: compile_globs(&rule.files),
+            exclude: compile_globs(&rule.exclude),
+            zones: rule.zones.clone(),
+        })
+        .collect()
+}
+
+/// The rules that trust `path`, a file under `root`. A file whose
+/// `policy-violation` severity is `off`, through the rule or an override, has
+/// none.
+fn trusting_rules<'r>(
+    rules: &'r [TrustedRule],
+    config: &ResolvedConfig,
+    root: &Path,
+    path: &Path,
+) -> Vec<&'r str> {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return Vec::new();
+    };
+    if config.resolve_rules_for_path(path).policy_violation == Severity::Off {
+        return Vec::new();
+    }
+    rules
+        .iter()
+        .filter(|rule| rule.trusts(config, relative))
+        .map(|rule| rule.name.as_str())
+        .collect()
+}
+
+/// One `trusted-file-edited` signal for each changed file that the
+/// `allowedFiles` of an enabled proof producer rule match, within the scope
+/// of the rule. A renamed file counts when its old or its new path is
+/// trusted. The evidence names each such rule as `<pack>/<rule-id>`.
+#[must_use]
+pub fn trusted_file_signals(scan: TrustedScan<'_>) -> Vec<WeakeningSignal> {
+    let renamed_from: FxHashMap<PathBuf, PathBuf> =
+        fallow_engine::changed_files::try_get_renamed_files(scan.root, scan.base_ref)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|rename| (rename.to, rename.from))
+            .collect();
+    let mut signals = rule_pack_edit_signals(scan, &renamed_from);
+    signals.extend(allowed_file_signals(scan, &renamed_from));
+    signals.sort_by(|a, b| a.file.cmp(&b.file));
+    signals.dedup_by(|a, b| a.file == b.file);
+    signals
+}
+
+/// The config and rule pack extensions that can hold a proof producer rule.
+const RULE_PACK_EXTENSIONS: [&str; 6] = ["json", "jsonc", "json5", "toml", "yaml", "yml"];
+
+/// The rule kind text that both proof producer kinds contain.
+const PROOF_PRODUCER_KIND: &str = "proof-producer";
+
+/// One signal for each changed config or rule pack file that can define a
+/// proof producer rule. A change can remove, narrow or switch off such a rule
+/// there, and the head config then no longer shows it, so the scan reads the
+/// merge-base side too:
+///
+/// - a file whose base or head text names a proof producer kind, with the
+///   base text of a renamed file read under its old path;
+/// - a Fallow config file when the head config has a proof producer rule, or
+///   when its base version loads a rule pack whose base text names one.
+fn rule_pack_edit_signals(
+    scan: TrustedScan<'_>,
+    renamed_from: &FxHashMap<PathBuf, PathBuf>,
+) -> Vec<WeakeningSignal> {
+    let candidates: Vec<(&PathBuf, String, String)> = scan
+        .changed_files
+        .iter()
+        .filter(|path| {
+            path.extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| RULE_PACK_EXTENSIONS.contains(&extension))
+        })
+        .filter(|path| path.starts_with(scan.root))
+        .map(|path| {
+            let base_path = renamed_from.get(path).unwrap_or(path);
+            (
+                path,
+                fallow_types::path_util::display_relative(scan.root, path),
+                fallow_types::path_util::display_relative(scan.root, base_path),
+            )
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let base_paths: Vec<String> = candidates.iter().map(|(_, _, base)| base.clone()).collect();
+    let base = base_texts(scan, &base_paths);
+    let head_has_proof_rules = scan.config.is_some_and(|config| {
+        config
+            .rule_packs
+            .iter()
+            .any(|pack| pack.rules.iter().any(|rule| rule.kind.is_proof_producer()))
+    });
+    candidates
+        .into_iter()
+        .filter_map(|(path, rel, base_rel)| {
+            let head = fallow_types::read_guard::read_to_string_bounded(
+                path,
+                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            )
+            .unwrap_or_default();
+            let base_text = base.get(&base_rel).map(String::as_str);
+            let evidence = if head.contains(PROOF_PRODUCER_KIND)
+                || base_text.is_some_and(|text| text.contains(PROOF_PRODUCER_KIND))
+            {
+                "config or rule pack file with a proof producer rule"
+            } else if is_config_file(path)
+                && (head_has_proof_rules
+                    || base_text.is_some_and(|text| base_loads_proof_pack(scan, &base_rel, text)))
+            {
+                "Fallow config that loads a proof producer rule"
+            } else {
+                return None;
+            };
+            Some(WeakeningSignal {
+                kind: WeakeningKind::TrustedFileEdited,
+                file: rel,
+                evidence: evidence.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The merge-base text of each root-relative path. A path that the merge
+/// base does not have is missing from the result.
+fn base_texts(
+    scan: TrustedScan<'_>,
+    paths: &[String],
+) -> std::collections::BTreeMap<String, String> {
+    fallow_engine::changed_files::try_read_merge_base_files(scan.root, scan.base_ref, paths)
+        .unwrap_or_default()
+}
+
+fn is_config_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| fallow_types::config_file_names::CONFIG_FILE_NAMES.contains(&name))
+}
+
+/// Whether the base text of the config at `config_rel` lists a rule pack
+/// whose merge-base text names a proof producer kind.
+fn base_loads_proof_pack(scan: TrustedScan<'_>, config_rel: &str, text: &str) -> bool {
+    let is_toml = Path::new(config_rel)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"));
+    let packs: Vec<String> = if is_toml {
+        toml::from_str::<toml::Value>(text)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("rulePacks")
+                    .and_then(toml::Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .collect()
+                    })
+            })
+            .unwrap_or_default()
+    } else {
+        fallow_config::jsonc::parse_to_value::<serde_json::Value>(
+            text.trim_start_matches('\u{FEFF}'),
+        )
+        .ok()
+        .and_then(|value| {
+            value
+                .get("rulePacks")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_owned))
+                        .collect()
+                })
+        })
+        .unwrap_or_default()
+    };
+    let dir = Path::new(config_rel)
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
+    let pack_paths: Vec<String> = packs
+        .iter()
+        .map(|pack| {
+            fallow_types::path_util::display_relative(Path::new(""), &dir.join(pack))
+                .trim_start_matches("./")
+                .to_owned()
+        })
+        .collect();
+    base_texts(scan, &pack_paths)
+        .values()
+        .any(|pack| pack.contains(PROOF_PRODUCER_KIND))
+}
+
+/// The signals of changed files that an enabled proof producer rule trusts.
+fn allowed_file_signals(
+    scan: TrustedScan<'_>,
+    renamed_from: &FxHashMap<PathBuf, PathBuf>,
+) -> Vec<WeakeningSignal> {
+    let Some(config) = scan.config else {
+        return Vec::new();
+    };
+    let rules = trusted_rules(config);
+    if rules.is_empty() {
+        return Vec::new();
+    }
+    scan.changed_files
+        .iter()
+        .filter_map(|path| {
+            let mut names = trusting_rules(&rules, config, scan.root, path);
+            let old = renamed_from.get(path);
+            let mut evidence_suffix = String::new();
+            if let Some(old) = old {
+                let old_names = trusting_rules(&rules, config, scan.root, old);
+                if !old_names.is_empty() {
+                    evidence_suffix = format!(
+                        " (renamed from {})",
+                        fallow_types::path_util::display_relative(scan.root, old)
+                    );
+                }
+                names.extend(old_names);
+            }
+            names.sort_unstable();
+            names.dedup();
+            (!names.is_empty()).then(|| WeakeningSignal {
+                kind: WeakeningKind::TrustedFileEdited,
+                evidence: format!(
+                    "trusted proof producer file of {}{evidence_suffix}",
+                    names.join(", ")
+                ),
+                file: fallow_types::path_util::display_relative(scan.root, path),
+            })
+        })
+        .collect()
+}
+
+/// The human label of a weakening kind in the brief output.
+#[must_use]
+pub const fn human_label(kind: WeakeningKind) -> &'static str {
+    match kind {
+        WeakeningKind::TestWeakened => "test weakened",
+        WeakeningKind::ThresholdLowered => "threshold lowered",
+        WeakeningKind::SuppressionAdded => "suppression added",
+        WeakeningKind::SecurityCheckRemoved => "security check removed",
+        WeakeningKind::TrustedFileEdited => "trusted file edited",
+    }
 }
 
 /// The evidence of a `suppression-added` signal. A `fallow-ignore` comment
@@ -290,5 +635,53 @@ mod tests {
         assert!(is_ci_file(".github/workflows/ci.yml"));
         assert!(is_ci_file(".gitlab-ci.yml"));
         assert!(!is_ci_file("src/app.ts"));
+    }
+
+    #[test]
+    fn trusted_file_signals_name_each_matching_rule() {
+        let root = std::path::Path::new("/project");
+        let mut config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        let rule: fallow_config::RulePackRule = serde_json::from_value(serde_json::json!({
+            "id": "trusted",
+            "kind": "gdp-proof-producer",
+            "allowedFiles": ["src/proofs/**"]
+        }))
+        .unwrap();
+        let mut off = rule.clone();
+        off.id = "disabled".to_owned();
+        off.severity = Some(Severity::Off);
+        config.rule_packs = vec![fallow_config::RulePackDef {
+            schema: None,
+            version: 1,
+            name: "proofs".to_owned(),
+            description: None,
+            rules: vec![rule, off],
+        }];
+        let changed: FxHashSet<PathBuf> =
+            [root.join("src/proofs/admin.ts"), root.join("src/index.ts")]
+                .into_iter()
+                .collect();
+        let scan = |config| TrustedScan {
+            config,
+            root,
+            base_ref: "main",
+            changed_files: &changed,
+        };
+        let signals = trusted_file_signals(scan(Some(&config)));
+        assert_eq!(signals.len(), 1);
+        assert_eq!(signals[0].kind, WeakeningKind::TrustedFileEdited);
+        assert_eq!(signals[0].file, "src/proofs/admin.ts");
+        assert_eq!(
+            signals[0].evidence,
+            "trusted proof producer file of proofs/trusted"
+        );
+        assert!(trusted_file_signals(scan(None)).is_empty());
     }
 }

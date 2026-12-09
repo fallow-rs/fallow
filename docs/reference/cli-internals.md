@@ -837,7 +837,19 @@ line states exit code 0.
   `NON_CORE_KINDS`, so the dead-code stale-suppression pass ignores them.
   The brief `weakening[]` signals for tests, thresholds and suppressions are
   a projection of these findings (`crates/cli/src/audit_weakening.rs`). Do not
-  add a second detector there. Two scans are local to the brief
+  add a second detector there. The trusted-file scan in the same file gives one
+  `trusted-file-edited` signal for each changed file that the `allowedFiles`
+  of an enabled proof producer rule match, within the `files`, `exclude` and
+  `zones` scope of the rule and the `policy-violation` severity of the file.
+  A renamed file counts when its old or new path is trusted. The scan reads
+  the rule packs from the head run, for any analysis selection. A changed
+  config or rule pack file whose base or head text names a `proof-producer`
+  kind also gives the signal, because a change can remove or narrow a rule
+  there; a renamed file reads its base text under the old path. A changed
+  Fallow config file gives the signal when the head config has a proof rule,
+  or when its merge-base version loads a pack whose base text names one. A config change that switches `policy-violation` off gives a
+  `threshold-lowered` signal. Two scans are local to
+  the brief
   (`crates/cli/src/audit_security_scan.rs`), and both give
   `security-check-removed` signals: the removed-security-step scan of CI
   files, and the sink substitution scan of changed non-test source files

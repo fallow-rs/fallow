@@ -11787,6 +11787,12 @@
               "aliases": [],
               "help": "A security step was removed from CI, or a security sink was swapped",
               "hidden": false
+            },
+            {
+              "name": "trusted-file-edited",
+              "aliases": [],
+              "help": "A file in the `allowedFiles` of a proof producer rule changed",
+              "hidden": false
             }
           ],
           "default": null,

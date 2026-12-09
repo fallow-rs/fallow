@@ -122,6 +122,16 @@ pub(super) fn evaluate(
     } else {
         false
     };
+    if gate.arms(WeakeningKind::TrustedFileEdited) {
+        signals.extend(super::weakening::trusted_file_signals(
+            super::weakening::TrustedScan {
+                config: scan.config,
+                root: scan.root,
+                base_ref: scan.base_ref,
+                changed_files: scan.changed_files,
+            },
+        ));
+    }
     signals.retain(|signal| gate.arms(signal.kind));
     signals.sort_by(|a, b| a.file.cmp(&b.file));
     Some(WeakeningGateResult {
@@ -134,6 +144,8 @@ pub(super) fn evaluate(
 /// The inputs of the security scan.
 #[derive(Clone, Copy)]
 pub(super) struct SecurityScanInput<'a> {
+    /// The resolved config of the head run, which holds the rule packs.
+    pub config: Option<&'a fallow_config::ResolvedConfig>,
     pub root: &'a Path,
     pub base_ref: &'a str,
     pub changed_files: &'a FxHashSet<PathBuf>,

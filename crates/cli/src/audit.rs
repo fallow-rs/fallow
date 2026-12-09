@@ -738,6 +738,7 @@ struct AuditBriefData {
 
 struct AuditBriefDataInput<'a> {
     opts: &'a AuditOptions<'a>,
+    rule_packs: Option<&'a fallow_config::ResolvedConfig>,
     check: Option<&'a CheckResult>,
     dupes: Option<&'a DupesResult>,
     health: Option<&'a HealthResult>,
@@ -1174,6 +1175,7 @@ fn execute_audit_for_host(
     let staged = (host_root != opts.root)
         .then(|| runs::staged_run(head, opts.root, opts))
         .transpose()?;
+    let rule_packs = weakening::rule_pack_config(staged.as_ref().unwrap_or(head));
     let backend = CliAuditBackend {
         opts,
         head: staged.as_ref().unwrap_or(head),
@@ -1217,6 +1219,7 @@ fn execute_audit_for_host(
     Ok(finish_audit_result(
         AuditFinishInput {
             opts,
+            rule_packs,
             changed_files_count,
             base_ref,
             base_description,
@@ -1231,6 +1234,8 @@ fn execute_audit_for_host(
 /// Inputs threaded from the audit prelude into [`finish_audit_result`].
 struct AuditFinishInput<'a> {
     opts: &'a AuditOptions<'a>,
+    /// The head config with the rule packs, for the trusted-file scan.
+    rule_packs: Option<&'a fallow_config::ResolvedConfig>,
     changed_files_count: usize,
     base_ref: String,
     base_description: Option<String>,
@@ -1283,6 +1288,7 @@ fn finish_audit_result(
     } = analyses;
     let brief = build_brief(AuditBriefDataInput {
         opts,
+        rule_packs: input.rule_packs,
         check: check.as_ref(),
         dupes: dupes.as_ref(),
         health: health.as_ref(),
@@ -1298,6 +1304,7 @@ fn finish_audit_result(
         opts.fail_on_weakening,
         &outcome.diff_risk,
         weakening_gate::SecurityScanInput {
+            config: input.rule_packs,
             root: opts.root,
             base_ref: &input.base_ref,
             changed_files: &changed_files,
@@ -1592,6 +1599,7 @@ fn benchmark_audit_review_brief_started_at(
     let mut result = finish_audit_result(
         AuditFinishInput {
             opts: &opts,
+            rule_packs: None,
             changed_files_count,
             base_ref: "benchmark-base".to_owned(),
             base_description: None,
@@ -1672,7 +1680,7 @@ fn compute_audit_brief_data_with_lookups(
         return AuditBriefData::default();
     }
 
-    let mut review_deltas = compute_review_deltas(input.check, input.base_snapshot);
+    let mut review_deltas = review_deltas::compute_review_deltas(input.check, input.base_snapshot);
     // Every git-backed pass (security steps, routing, diff evidence, manifest
     // diff) comes from the preloaded package when one exists, so the benchmark
     // path never re-spawns git per iteration.
@@ -1688,6 +1696,7 @@ fn compute_audit_brief_data_with_lookups(
         ),
         None => (None, None),
     };
+    let trusted_file_signals = weakening::trusted_file_signals_of(&input);
     let diff_evidence = preloaded_diff_evidence
         .or(input.diff_evidence)
         .unwrap_or_else(|| {
@@ -1732,7 +1741,8 @@ fn compute_audit_brief_data_with_lookups(
         &dependency_anchors,
         workspace_packages_added,
     );
-    let weakening_signals = weakening::brief_signals(input.diff_risk, security_step_signals);
+    let weakening_signals =
+        weakening::brief_signals(input.diff_risk, security_step_signals, trusted_file_signals);
 
     // Decision surface: classify the SOLID-3 candidates, rank, cap, and route.
     let decision_surface = Some(compute_decision_surface_with_lookups(
@@ -1814,7 +1824,7 @@ fn compute_decision_surface_with_lookups(
     // batch-consolidate), counting its distinct non-diff consumers as the blast.
     let closure = check.impact_closure.as_ref();
     let mut coordination: Vec<CoordinationAnchor> = closure
-        .map(|c| aggregate_coordination_gaps(&c.coordination_gap))
+        .map(|c| review_deltas::aggregate_coordination_gaps(&c.coordination_gap))
         .unwrap_or_default();
     let affected_not_shown = closure.map_or(0, |c| c.affected_not_shown.len() as u64);
 
@@ -1903,60 +1913,6 @@ fn resolve_export_line(
         .find(|(name, _)| symbols.iter().any(|s| name == s))
         .or_else(|| exports.first())
         .map_or(0, |(_, line)| *line)
-}
-
-/// Aggregate per-(changed, consumer) coordination gaps into ONE contract anchor
-/// per changed file (R1 batch-consolidate), with the distinct-consumer count as
-/// the blast and the union of consumed symbols as the contract. Sorted by changed
-/// file for deterministic output.
-fn aggregate_coordination_gaps(
-    gaps: &[fallow_engine::module_graph::CoordinationGapPaths],
-) -> Vec<crate::audit_decision_surface::CoordinationAnchor> {
-    use crate::audit_decision_surface::CoordinationAnchor;
-    let mut by_file: FxHashMap<String, (u64, FxHashSet<String>)> = FxHashMap::default();
-    for gap in gaps {
-        let entry = by_file
-            .entry(gap.changed_file.clone())
-            .or_insert_with(|| (0, FxHashSet::default()));
-        entry.0 += 1;
-        for symbol in &gap.consumed_symbols {
-            entry.1.insert(symbol.clone());
-        }
-    }
-    let mut anchors: Vec<CoordinationAnchor> = by_file
-        .into_iter()
-        .map(|(changed_file, (consumer_count, symbols))| {
-            let mut consumed_symbols: Vec<String> = symbols.into_iter().collect();
-            consumed_symbols.sort_unstable();
-            CoordinationAnchor {
-                changed_file,
-                consumed_symbols,
-                consumer_count,
-                line: 0,
-            }
-        })
-        .collect();
-    anchors.sort_by(|a, b| a.changed_file.cmp(&b.changed_file));
-    anchors
-}
-
-/// Compute the review-brief deltas from already assembled head and base data.
-fn compute_review_deltas(
-    check: Option<&CheckResult>,
-    base_snapshot: Option<&AuditKeySnapshot>,
-) -> Option<crate::audit_brief::ReviewDeltas> {
-    check.zip(base_snapshot).map(|(check, base)| {
-        let head_boundary = review_deltas::boundary_edge_keys(&check.results.boundary_violations);
-        let head_cycles =
-            review_deltas::cycle_keys(&check.results.circular_dependencies, &check.config.root);
-        let head_public_api = check.public_api_keys.clone().unwrap_or_default();
-        crate::audit_brief::build_review_deltas(
-            &head_boundary,
-            &head_cycles,
-            &head_public_api,
-            base,
-        )
-    })
 }
 
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {
