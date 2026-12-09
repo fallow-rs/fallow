@@ -837,7 +837,12 @@ line states exit code 0.
   `NON_CORE_KINDS`, so the dead-code stale-suppression pass ignores them.
   The brief `weakening[]` signals for tests, thresholds and suppressions are
   a projection of these findings (`crates/cli/src/audit_weakening.rs`). Do not
-  add a second detector there. Two scans are local to the brief
+  add a second detector there. The trusted-file scan in the same file gives one
+  `trusted-file-edited` signal for each changed file that the `allowedFiles`
+  of an enabled proof producer rule match. It reads the rule packs from the
+  head config of the dead-code run, or of the duplication run when dead code
+  is off, so a run with neither gives no such signal. Two scans are local to
+  the brief
   (`crates/cli/src/audit_security_scan.rs`), and both give
   `security-check-removed` signals: the removed-security-step scan of CI
   files, and the sink substitution scan of changed non-test source files

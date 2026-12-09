@@ -1339,7 +1339,7 @@ fn print_weakening_human(signals: &[crate::audit::weakening::WeakeningSignal]) {
     for signal in signals {
         eprintln!(
             "    {}: {} in {}",
-            weakening_label(signal.kind),
+            crate::audit::weakening::human_label(signal.kind),
             signal.evidence,
             signal.file,
         );
@@ -1642,16 +1642,6 @@ fn decision_surface_lines(surface: &crate::audit_decision_surface::DecisionSurfa
 fn print_decision_surface_human(surface: &crate::audit_decision_surface::DecisionSurface) {
     for line in decision_surface_lines(surface) {
         eprintln!("{line}");
-    }
-}
-
-fn weakening_label(kind: crate::audit::weakening::WeakeningKind) -> &'static str {
-    use crate::audit::weakening::WeakeningKind;
-    match kind {
-        WeakeningKind::TestWeakened => "test weakened",
-        WeakeningKind::ThresholdLowered => "threshold lowered",
-        WeakeningKind::SuppressionAdded => "suppression added",
-        WeakeningKind::SecurityCheckRemoved => "security check removed",
     }
 }
 

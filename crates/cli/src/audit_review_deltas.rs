@@ -42,3 +42,21 @@ pub(super) fn public_api_consumers_from_check(
         .map(|graph| public_export_consumers_for(graph, &check.config, &check.workspaces, root))
         .unwrap_or_default()
 }
+
+/// Compute the review-brief deltas from already assembled head and base data.
+pub(super) fn compute_review_deltas(
+    check: Option<&CheckResult>,
+    base_snapshot: Option<&super::AuditKeySnapshot>,
+) -> Option<crate::audit_brief::ReviewDeltas> {
+    check.zip(base_snapshot).map(|(check, base)| {
+        let head_boundary = boundary_edge_keys(&check.results.boundary_violations);
+        let head_cycles = cycle_keys(&check.results.circular_dependencies, &check.config.root);
+        let head_public_api = check.public_api_keys.clone().unwrap_or_default();
+        crate::audit_brief::build_review_deltas(
+            &head_boundary,
+            &head_cycles,
+            &head_public_api,
+            base,
+        )
+    })
+}

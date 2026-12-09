@@ -11,10 +11,15 @@
 //! onto the brief signals, so the brief and the `diff_risk` section agree.
 //! The removed-security-step scan of CI files and the sink substitution
 //! scan of source files (`fallow_engine::sink_substitution`) run only for the
-//! brief and for the gate.
+//! brief and for the gate. So does the trusted-file scan: an edit of a file
+//! in the `allowedFiles` of a proof producer rule.
 
+use std::path::{Path, PathBuf};
+
+use fallow_config::{ResolvedConfig, Severity};
 use fallow_output::{DiffRiskFinding, DiffRiskReport, DiffRiskRule, WeakenedTestsKind};
 pub use fallow_output::{WeakeningKind, WeakeningSignal};
+use rustc_hash::FxHashSet;
 
 /// Project the findings of a diff-risk report onto weakening signals.
 ///
@@ -67,16 +72,103 @@ pub fn signals_from_diff_risk(report: &DiffRiskReport) -> Vec<WeakeningSignal> {
 }
 
 /// The weakening signals of the brief, ordered by file: the diff-risk
-/// findings for tests, thresholds and suppressions, and the signals of the
-/// security scan.
+/// findings for tests, thresholds and suppressions, the signals of the
+/// security scan, and the edited trusted files.
 pub fn brief_signals(
     diff_risk: &DiffRiskReport,
     security_step_signals: Vec<WeakeningSignal>,
+    trusted_file_signals: Vec<WeakeningSignal>,
 ) -> Vec<WeakeningSignal> {
     let mut signals = signals_from_diff_risk(diff_risk);
     signals.extend(security_step_signals);
+    signals.extend(trusted_file_signals);
     signals.sort_by(|a, b| a.file.cmp(&b.file));
     signals
+}
+
+/// The resolved config of a head sub-analysis, which holds the rule packs.
+/// `None` when neither the dead-code nor the duplication analysis ran.
+pub fn rule_pack_config<'a>(
+    check: Option<&'a crate::check::CheckResult>,
+    dupes: Option<&'a crate::dupes::DupesResult>,
+) -> Option<&'a ResolvedConfig> {
+    check
+        .map(|check| &check.config)
+        .or_else(|| dupes.map(|dupes| &dupes.config))
+}
+
+/// The `trusted-file-edited` signals of the review brief.
+pub(super) fn trusted_file_signals_of(
+    input: &super::AuditBriefDataInput<'_>,
+) -> Vec<WeakeningSignal> {
+    trusted_file_signals(
+        rule_pack_config(input.check, input.dupes),
+        input.opts.root,
+        input.changed_files,
+    )
+}
+
+/// One `trusted-file-edited` signal for each changed file that the
+/// `allowedFiles` of an enabled proof producer rule match. The evidence names
+/// each such rule as `<pack>/<rule-id>`.
+#[must_use]
+pub fn trusted_file_signals(
+    config: Option<&ResolvedConfig>,
+    root: &Path,
+    changed_files: &FxHashSet<PathBuf>,
+) -> Vec<WeakeningSignal> {
+    let Some(config) = config else {
+        return Vec::new();
+    };
+    let rules: Vec<(String, Vec<fallow_config::PathMatcher>)> = config
+        .rule_packs
+        .iter()
+        .flat_map(|pack| pack.rules.iter().map(move |rule| (pack, rule)))
+        .filter(|(_, rule)| rule.kind.is_proof_producer() && rule.severity != Some(Severity::Off))
+        .map(|(pack, rule)| {
+            let matchers = rule
+                .allowed_files
+                .iter()
+                .filter_map(|pattern| fallow_config::compile_path_glob(pattern).ok())
+                .filter_map(|glob| fallow_config::try_compile_matcher(&glob).ok())
+                .collect();
+            (format!("{}/{}", pack.name, rule.id), matchers)
+        })
+        .collect();
+    if rules.is_empty() {
+        return Vec::new();
+    }
+    let mut signals: Vec<WeakeningSignal> = changed_files
+        .iter()
+        .filter_map(|path| path.strip_prefix(root).ok())
+        .filter_map(|relative| {
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            let names: Vec<&str> = rules
+                .iter()
+                .filter(|(_, matchers)| matchers.iter().any(|matcher| matcher.is_match(&relative)))
+                .map(|(name, _)| name.as_str())
+                .collect();
+            (!names.is_empty()).then(|| WeakeningSignal {
+                kind: WeakeningKind::TrustedFileEdited,
+                evidence: format!("trusted proof producer file of {}", names.join(", ")),
+                file: relative,
+            })
+        })
+        .collect();
+    signals.sort_by(|a, b| a.file.cmp(&b.file));
+    signals
+}
+
+/// The human label of a weakening kind in the brief output.
+#[must_use]
+pub const fn human_label(kind: WeakeningKind) -> &'static str {
+    match kind {
+        WeakeningKind::TestWeakened => "test weakened",
+        WeakeningKind::ThresholdLowered => "threshold lowered",
+        WeakeningKind::SuppressionAdded => "suppression added",
+        WeakeningKind::SecurityCheckRemoved => "security check removed",
+        WeakeningKind::TrustedFileEdited => "trusted file edited",
+    }
 }
 
 /// The evidence of a `suppression-added` signal. A `fallow-ignore` comment
@@ -290,5 +382,47 @@ mod tests {
         assert!(is_ci_file(".github/workflows/ci.yml"));
         assert!(is_ci_file(".gitlab-ci.yml"));
         assert!(!is_ci_file("src/app.ts"));
+    }
+
+    #[test]
+    fn trusted_file_signals_name_each_matching_rule() {
+        let root = std::path::Path::new("/project");
+        let mut config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
+            true,
+            None,
+        );
+        let rule: fallow_config::RulePackRule = serde_json::from_value(serde_json::json!({
+            "id": "trusted",
+            "kind": "gdp-proof-producer",
+            "allowedFiles": ["src/proofs/**"]
+        }))
+        .unwrap();
+        let mut off = rule.clone();
+        off.id = "disabled".to_owned();
+        off.severity = Some(Severity::Off);
+        config.rule_packs = vec![fallow_config::RulePackDef {
+            schema: None,
+            version: 1,
+            name: "proofs".to_owned(),
+            description: None,
+            rules: vec![rule, off],
+        }];
+        let changed: FxHashSet<PathBuf> =
+            [root.join("src/proofs/admin.ts"), root.join("src/index.ts")]
+                .into_iter()
+                .collect();
+        let signals = trusted_file_signals(Some(&config), root, &changed);
+        assert_eq!(signals.len(), 1);
+        assert_eq!(signals[0].kind, WeakeningKind::TrustedFileEdited);
+        assert_eq!(signals[0].file, "src/proofs/admin.ts");
+        assert_eq!(
+            signals[0].evidence,
+            "trusted proof producer file of proofs/trusted"
+        );
+        assert!(trusted_file_signals(None, root, &changed).is_empty());
     }
 }

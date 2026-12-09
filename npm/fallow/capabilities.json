@@ -2826,7 +2826,8 @@
             "test-weakened",
             "threshold-lowered",
             "suppression-added",
-            "security-check-removed"
+            "security-check-removed",
+            "trusted-file-edited"
           ]
         },
         {

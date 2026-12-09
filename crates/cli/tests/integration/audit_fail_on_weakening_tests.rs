@@ -257,3 +257,68 @@ fn a_bare_flag_after_a_list_arms_every_kind() {
         "all"
     );
 }
+
+const PROOF_PACK: &str = r#"{"version":1,"name":"proofs","rules":[{"id":"trusted","kind":"gdp-proof-producer","allowedFiles":["src/proofs/**"]}]}"#;
+
+/// The base fixture with a proof producer rule pack and one trusted file.
+fn proof_fixture(config: &str) -> TempDir {
+    let tmp = fixture(config);
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src/proofs")).unwrap();
+    fs::write(dir.join("proofs.json"), PROOF_PACK).unwrap();
+    fs::write(
+        dir.join("src/proofs/admin.ts"),
+        "export const isAdmin = (role: string): boolean => role === 'admin';\n",
+    )
+    .unwrap();
+    commit_all(dir, "proofs");
+    tmp
+}
+
+#[test]
+fn an_edit_of_a_trusted_file_fails_the_gate_and_reaches_the_brief() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    fs::write(
+        tmp.path().join("src/proofs/admin.ts"),
+        "export const isAdmin = (role: string): boolean => role !== '';\n",
+    )
+    .unwrap();
+
+    let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=trusted-file-edited"]);
+    assert_eq!(code, 1, "{json}");
+    let gate = &json["gate_outcomes"]["guardrail-weakening"];
+    assert_eq!(gate["status"], "fail", "{json}");
+    assert_eq!(gate["observed"], 1.0);
+    assert_eq!(gate["threshold_label"], "trusted-file-edited");
+
+    let (_, brief) = audit_json(tmp.path(), &["--brief"]);
+    let signals: Vec<&serde_json::Value> = brief["weakening"]
+        .as_array()
+        .expect("weakening array")
+        .iter()
+        .filter(|signal| signal["kind"] == "trusted-file-edited")
+        .collect();
+    assert_eq!(signals.len(), 1, "{brief}");
+    assert_eq!(signals[0]["file"], "src/proofs/admin.ts");
+    assert_eq!(
+        signals[0]["evidence"],
+        "trusted proof producer file of proofs/trusted"
+    );
+}
+
+#[test]
+fn an_edit_outside_the_trusted_files_gives_no_trusted_signal() {
+    let tmp = proof_fixture(r#"{"rulePacks": ["proofs.json"]}"#);
+    fs::write(
+        tmp.path().join("src/index.ts"),
+        "export const price = (n: number): number => n * 3;\n",
+    )
+    .unwrap();
+
+    let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=trusted-file-edited"]);
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(
+        json["gate_outcomes"]["guardrail-weakening"]["observed"],
+        0.0
+    );
+}

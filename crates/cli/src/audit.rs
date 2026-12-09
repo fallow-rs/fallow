@@ -1298,6 +1298,7 @@ fn finish_audit_result(
         opts.fail_on_weakening,
         &outcome.diff_risk,
         weakening_gate::SecurityScanInput {
+            config: weakening::rule_pack_config(check.as_ref(), dupes.as_ref()),
             root: opts.root,
             base_ref: &input.base_ref,
             changed_files: &changed_files,
@@ -1672,7 +1673,7 @@ fn compute_audit_brief_data_with_lookups(
         return AuditBriefData::default();
     }
 
-    let mut review_deltas = compute_review_deltas(input.check, input.base_snapshot);
+    let mut review_deltas = review_deltas::compute_review_deltas(input.check, input.base_snapshot);
     // Every git-backed pass (security steps, routing, diff evidence, manifest
     // diff) comes from the preloaded package when one exists, so the benchmark
     // path never re-spawns git per iteration.
@@ -1688,6 +1689,7 @@ fn compute_audit_brief_data_with_lookups(
         ),
         None => (None, None),
     };
+    let trusted_file_signals = weakening::trusted_file_signals_of(&input);
     let diff_evidence = preloaded_diff_evidence
         .or(input.diff_evidence)
         .unwrap_or_else(|| {
@@ -1732,7 +1734,8 @@ fn compute_audit_brief_data_with_lookups(
         &dependency_anchors,
         workspace_packages_added,
     );
-    let weakening_signals = weakening::brief_signals(input.diff_risk, security_step_signals);
+    let weakening_signals =
+        weakening::brief_signals(input.diff_risk, security_step_signals, trusted_file_signals);
 
     // Decision surface: classify the SOLID-3 candidates, rank, cap, and route.
     let decision_surface = Some(compute_decision_surface_with_lookups(
@@ -1938,25 +1941,6 @@ fn aggregate_coordination_gaps(
         .collect();
     anchors.sort_by(|a, b| a.changed_file.cmp(&b.changed_file));
     anchors
-}
-
-/// Compute the review-brief deltas from already assembled head and base data.
-fn compute_review_deltas(
-    check: Option<&CheckResult>,
-    base_snapshot: Option<&AuditKeySnapshot>,
-) -> Option<crate::audit_brief::ReviewDeltas> {
-    check.zip(base_snapshot).map(|(check, base)| {
-        let head_boundary = review_deltas::boundary_edge_keys(&check.results.boundary_violations);
-        let head_cycles =
-            review_deltas::cycle_keys(&check.results.circular_dependencies, &check.config.root);
-        let head_public_api = check.public_api_keys.clone().unwrap_or_default();
-        crate::audit_brief::build_review_deltas(
-            &head_boundary,
-            &head_cycles,
-            &head_public_api,
-            base,
-        )
-    })
 }
 
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {

@@ -1879,7 +1879,7 @@ export type VendorFlagState = ("on" | "off" | "rolled_out" | "archived" | "exper
  * Independently-versioned wire-version newtype for the brief envelope.
  * Serializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`.
  */
-export type ReviewBriefSchemaVersion = 17
+export type ReviewBriefSchemaVersion = 18
 /**
  * The exactly-three shippable decision categories (the SOLID-3). No cut category
  * (abstraction / deletion / convention / irreversibility) is representable: this
@@ -1914,7 +1914,7 @@ export type ConfidenceFlag = ("dynamic-dispatch" | "re-export-indirection")
 /**
  * The kind of guardrail that a change weakened.
  */
-export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed")
+export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed" | "trusted-file-edited")
 /**
  * Where a cognitive-complexity improvement came from.
  */

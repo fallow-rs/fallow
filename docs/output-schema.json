@@ -21683,7 +21683,7 @@
     },
     "ReviewBriefSchemaVersion": {
       "type": "integer",
-      "const": 17,
+      "const": 18,
       "description": "Independently-versioned wire-version newtype for the brief envelope.\nSerializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`."
     },
     "RiskClass": {
@@ -22001,6 +22001,11 @@
           "type": "string",
           "const": "security-check-removed",
           "description": "A security check or step was removed from CI, or a security sink in a\nsource file was replaced by another sink of the same class or moved out\nof the static sink view."
+        },
+        {
+          "type": "string",
+          "const": "trusted-file-edited",
+          "description": "A file that a proof producer rule names in `allowedFiles` changed.\nSuch a file holds a trusted proof or brand factory, so each edit\nneeds a review."
         }
       ],
       "description": "The kind of guardrail that a change weakened."
