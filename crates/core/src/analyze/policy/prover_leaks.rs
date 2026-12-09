@@ -132,11 +132,15 @@ fn collect_module_provers(
     if held.is_empty() {
         return;
     }
-    let local_sites = if scan.targets.declares_factory(file_id) {
-        gdp::local_factory_sites(module, file_id)
-    } else {
-        Vec::new()
-    };
+    let local_sites: FxHashMap<u32, (ImportedCallSite, Origin)> =
+        if scan.targets.declares_factory(file_id) {
+            gdp::local_factory_sites(module, file_id)
+                .into_iter()
+                .map(|(site, origin)| (site.span_start, (site, origin)))
+                .collect()
+        } else {
+            FxHashMap::default()
+        };
     let imported: FxHashMap<u32, &ImportedCallSite> = module
         .imported_call_sites
         .iter()
@@ -145,10 +149,7 @@ fn collect_module_provers(
     for (name, start) in held {
         let (site, origin) = if let Some(site) = imported.get(&start) {
             (*site, origins.site_origin(file_id, site))
-        } else if let Some((site, origin)) = local_sites
-            .iter()
-            .find(|(site, _)| site.span_start == start)
-        {
+        } else if let Some((site, origin)) = local_sites.get(&start) {
             (site, origin.clone())
         } else {
             continue;
