@@ -8,7 +8,7 @@
 //! producer rule therefore reports each config that governs a file of the
 //! rule and turns either option off.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use fallow_config::{MergedTsconfig, ResolvedConfig};
@@ -40,69 +40,84 @@ pub(super) fn collect_tsconfig_violations(
     input: &SoundnessInput<'_>,
     violations: &mut Vec<PolicyViolation>,
 ) {
-    let SoundnessInput {
-        graph,
-        config,
-        rules,
-        zones_by_file,
-    } = *input;
-    if !rules.iter().any(|rule| rule.rule.kind.is_proof_producer()) {
+    if !input
+        .rules
+        .iter()
+        .any(|rule| rule.rule.kind.is_proof_producer())
+    {
         return;
     }
-    let mut nearest = NearestConfigs::new(&config.root);
-    let mut rules_by_config: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
-    for node in graph.modules() {
-        let is_typescript = node
-            .path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| TYPESCRIPT_EXTENSIONS.contains(&extension));
-        if !is_typescript {
-            continue;
-        }
-        let Ok(relative) = node.path.strip_prefix(&config.root) else {
-            continue;
-        };
-        let relative = relative.to_string_lossy().replace('\\', "/");
-        let zone = zones_by_file.get(&node.file_id).copied().flatten();
-        let covering: Vec<usize> = rules
-            .iter()
-            .enumerate()
-            .filter(|(_, rule)| rule.rule.kind.is_proof_producer())
-            .filter(|(_, rule)| rule.applies_to(&relative, zone))
-            .map(|(index, _)| index)
-            .collect();
-        if covering.is_empty()
-            || config.resolve_rules_for_path(&node.path).policy_violation
-                == fallow_config::Severity::Off
-        {
-            continue;
-        }
-        let Some(tsconfig) = node.path.parent().and_then(|dir| nearest.of(dir)) else {
-            continue;
-        };
-        let indexes = rules_by_config.entry(tsconfig).or_default();
-        for index in covering {
-            if !indexes.contains(&index) {
-                indexes.push(index);
-            }
+    let mut weak: BTreeMap<PathBuf, (Vec<&'static str>, BTreeSet<usize>)> = BTreeMap::new();
+    for (tsconfig, indexes) in rules_by_config(input) {
+        for (checked, options) in weak_configs(&tsconfig, &input.config.root) {
+            weak.entry(checked)
+                .or_insert_with(|| (options, BTreeSet::new()))
+                .1
+                .extend(indexes.iter().copied());
         }
     }
-    let mut weak: BTreeMap<PathBuf, (Vec<&'static str>, Vec<usize>)> = BTreeMap::new();
-    for (tsconfig, indexes) in rules_by_config {
-        for (checked, options) in weak_configs(&tsconfig, &config.root) {
-            let entry = weak.entry(checked).or_insert_with(|| (options, Vec::new()));
-            for index in &indexes {
-                if !entry.1.contains(index) {
-                    entry.1.push(*index);
-                }
-            }
+    for (checked, (options, indexes)) in weak {
+        push_config_violations(
+            input.config,
+            input.rules,
+            &checked,
+            &options,
+            &indexes,
+            violations,
+        );
+    }
+}
+
+/// The proof producer rules that cover a TypeScript file under each
+/// nearest `tsconfig.json`.
+fn rules_by_config(input: &SoundnessInput<'_>) -> BTreeMap<PathBuf, BTreeSet<usize>> {
+    let mut nearest = NearestConfigs::new(&input.config.root);
+    let mut by_config: BTreeMap<PathBuf, BTreeSet<usize>> = BTreeMap::new();
+    for node in input.graph.modules() {
+        let covering = covering_rules(input, node);
+        if covering.is_empty() {
+            continue;
+        }
+        if let Some(tsconfig) = node.path.parent().and_then(|dir| nearest.of(dir)) {
+            by_config.entry(tsconfig).or_default().extend(covering);
         }
     }
-    for (checked, (options, mut indexes)) in weak {
-        indexes.sort_unstable();
-        push_config_violations(config, rules, &checked, &options, &indexes, violations);
+    by_config
+}
+
+/// The proof producer rules whose scope covers `node`, when it is a
+/// TypeScript file whose `policy-violation` severity is not `off`.
+fn covering_rules(input: &SoundnessInput<'_>, node: &crate::graph::ModuleNode) -> Vec<usize> {
+    let is_typescript = node
+        .path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| TYPESCRIPT_EXTENSIONS.contains(&extension));
+    let Some(relative) = node
+        .path
+        .strip_prefix(&input.config.root)
+        .ok()
+        .filter(|_| is_typescript)
+    else {
+        return Vec::new();
+    };
+    if input
+        .config
+        .resolve_rules_for_path(&node.path)
+        .policy_violation
+        == fallow_config::Severity::Off
+    {
+        return Vec::new();
     }
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    let zone = input.zones_by_file.get(&node.file_id).copied().flatten();
+    input
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, rule)| rule.rule.kind.is_proof_producer() && rule.applies_to(&relative, zone))
+        .map(|(index, _)| index)
+        .collect()
 }
 
 fn push_config_violations(
@@ -110,7 +125,7 @@ fn push_config_violations(
     rules: &[CompiledRule<'_>],
     checked: &Path,
     options: &[&'static str],
-    indexes: &[usize],
+    indexes: &BTreeSet<usize>,
     violations: &mut Vec<PolicyViolation>,
 ) {
     let master = config.resolve_rules_for_path(checked).policy_violation;
