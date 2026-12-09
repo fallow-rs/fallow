@@ -406,13 +406,7 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
         "low-signal-test",
         this.result.low_signal_tests.map(
           (t) =>
-            new IssueItem(
-              `${t.category}: ${t.evidence}`,
-              t.path,
-              t.line,
-              t.col,
-              "low-signal-test",
-            ),
+            new IssueItem(`${t.category}: ${t.evidence}`, t.path, t.line, t.col, "low-signal-test"),
         ),
       );
     }
