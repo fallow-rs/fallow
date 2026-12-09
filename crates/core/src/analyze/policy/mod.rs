@@ -167,11 +167,14 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     let mut zones_by_file: FxHashMap<FileId, Option<&str>> = FxHashMap::default();
 
     let producer_rules_enabled = rules.iter().any(|rule| rule.rule.kind.is_proof_producer());
-    let mut origins = gdp::ProofOrigins::new(if producer_rules_enabled {
-        resolved_modules
-    } else {
-        &[]
-    });
+    let mut origins = gdp::ProofOrigins::new(
+        if producer_rules_enabled {
+            resolved_modules
+        } else {
+            &[]
+        },
+        gdp::EdgeKinds::Values,
+    );
     let files_by_path = if producer_rules_enabled {
         relative_paths(graph, config)
     } else {

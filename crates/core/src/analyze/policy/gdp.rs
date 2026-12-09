@@ -43,20 +43,38 @@ impl Origin {
     }
 }
 
+/// The import and export edges that origin resolution follows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EdgeKinds {
+    /// Value edges only: a type-only edge carries no runtime value.
+    Values,
+    /// Value and type-only edges, for the origin of a type reference.
+    ValuesAndTypes,
+}
+
+impl EdgeKinds {
+    /// Whether resolution follows an edge with this `is_type_only` flag.
+    fn follows(self, is_type_only: bool) -> bool {
+        !is_type_only || self == Self::ValuesAndTypes
+    }
+}
+
 pub(super) struct ProofOrigins<'a> {
     modules: FxHashMap<FileId, &'a ResolvedModule>,
+    edges: EdgeKinds,
     memo: FxHashMap<SymbolKey, Origin>,
     active: FxHashSet<SymbolKey>,
     sites: FxHashMap<SymbolKey, Origin>,
 }
 
 impl<'a> ProofOrigins<'a> {
-    pub(super) fn new(modules: &'a [ResolvedModule]) -> Self {
+    pub(super) fn new(modules: &'a [ResolvedModule], edges: EdgeKinds) -> Self {
         Self {
             modules: modules
                 .iter()
                 .map(|module| (module.file_id, module))
                 .collect(),
+            edges,
             memo: FxHashMap::default(),
             active: FxHashSet::default(),
             sites: FxHashMap::default(),
@@ -107,10 +125,10 @@ impl<'a> ProofOrigins<'a> {
         member: &[String],
         depth: usize,
     ) -> Origin {
-        let mut imports = module
-            .resolved_imports
-            .iter()
-            .filter(|import| import.info.local_name == local && !import.info.is_type_only);
+        let edges = self.edges;
+        let mut imports = module.resolved_imports.iter().filter(|import| {
+            import.info.local_name == local && edges.follows(import.info.is_type_only)
+        });
         let Some(first) = imports.next() else {
             return Origin::Local(module.file_id, symbol_path(local, member));
         };
@@ -242,11 +260,12 @@ impl<'a> ProofOrigins<'a> {
         let Some((name, member)) = symbol.split_first() else {
             return Origin::Unknown;
         };
+        let edges = self.edges;
         // The existing edge shape cannot distinguish `export *` from
         // `export * as "*"`. Neither may invent a named-star object origin.
         if name == "*"
             && module.re_exports.iter().any(|edge| {
-                !edge.info.is_type_only
+                edges.follows(edge.info.is_type_only)
                     && edge.info.exported_name == "*"
                     && is_whole_module_reexport(&edge.info)
             })
@@ -256,7 +275,8 @@ impl<'a> ProofOrigins<'a> {
         let mut declared = Origin::Missing;
         let mut has_declared = false;
         for re_export in &module.re_exports {
-            if re_export.info.is_type_only || re_export.info.exported_name != *name {
+            if !edges.follows(re_export.info.is_type_only) || re_export.info.exported_name != *name
+            {
                 continue;
             }
             has_declared = true;
@@ -278,7 +298,7 @@ impl<'a> ProofOrigins<'a> {
         for export in module
             .exports
             .iter()
-            .filter(|export| !export.is_type_only && export.name.matches_str(name))
+            .filter(|export| edges.follows(export.is_type_only) && export.name.matches_str(name))
         {
             has_declared = true;
             let local = export.local_name.as_deref().unwrap_or(name.as_str());
@@ -300,7 +320,7 @@ impl<'a> ProofOrigins<'a> {
             .re_exports
             .iter()
             .filter(|re_export| {
-                !re_export.info.is_type_only
+                edges.follows(re_export.info.is_type_only)
                     && is_whole_module_reexport(&re_export.info)
                     && re_export.info.exported_name == "*"
             })
