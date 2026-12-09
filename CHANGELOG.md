@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.56.0] - 2026-12-08
+## [3.56.0] - 2026-12-09
 
 ### Added
 
@@ -16,6 +16,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The opt-in `added-dependency` rule gives an internal dependency its own message. These lists and messages do not change the exit code. Thanks [@brixtonpham](https://github.com/brixtonpham) for the patch in [#5985](https://github.com/fallow-rs/fallow/pull/5985). (Closes [#5974](https://github.com/fallow-rs/fallow/issues/5974))
 
 - **`fallow coverage upload-inventory --include-paths <glob>` limits the upload to matching files.** You can give the flag more than one time. It applies to the functions, the caller edges and the entry routes. A file that matches `--exclude-paths` stays out of the upload, also when it matches an `--include-paths` glob. A monorepo can now upload one service with one include glob. Before, it needed one exclude glob for each other folder.
+
+- **`fallow mutation` now reports the cause of each timeout mutant.** Each `timeout` mutant in JSON output gets an optional `timeout_cause` field with the value `loop_check` or `clock`. `loop_check` means the loop check stopped a test by thread CPU time, so load from other processes does not move it. `clock` means a wall clock stopped the run, which host load can cause. The JSON summary adds `summary.clock_timeouts`, and the score formula does not change. When `summary.clock_timeouts` is above `0`, the human score line shows the clock timeout count and its score points.
+  (Refs [#5994](https://github.com/fallow-rs/fallow/issues/5994))
+
+- **`fallow audit` and the typed audit now report added workspace packages and internal workspace dependencies.** Before, only `fallow audit --brief` reported these changes in `deltas`, and `--skip dead-code` or `--only dupes` broke workspace classification. Now the shared audit runner reads each changed `package.json` once and discovers workspaces from the manifests and `workspaces.patterns`. `fallow audit --format json` and `fallow_api::run_audit` (the MCP `audit` tool) add an optional `workspace_changes` object with `workspace_package_added` and `workspace_dependency_added`. Human `fallow audit` prints a "Workspace changes" section to stdout. The output is advisory, works with `--skip dead-code`, `--only dupes`, and `--gate all`, and does not change the verdict or exit code. `--workspace` limits it to the selected workspaces. `fallow audit --brief --gate all` now also reports the dependency and workspace keys in `deltas`.
+  (Closes [#5989](https://github.com/fallow-rs/fallow/issues/5989))
+
+- **Add the opt-in `reverted-change` mutation operator.** Enable it with `--operators reverted-change`, `mutation.operators`, or the MCP `operators` parameter alongside `--changed-since <ref>`. For each changed named function, Fallow replaces the head body with the merge-base body and runs the covering tests. Fallow skips changed signatures, kinds, body forms, directives, or hoisted names, empty or invalid bodies, and Vue, Svelte, or Astro scripts. These mutants stay in `mutants[]` outside `summary`, `functions`, `mutation-min-score`, "Survived", `--mutants-per-line`, `--max-mutants`, `--compare`, `--recheck`, and `fallow mutation tasks`. Fallow also excludes them from the export, kill matrix, CI survivor findings, audit mutation focus, verdict function moves, and flaky-rate flips. Fallow adds an optional `reverted_changes` JSON object (`schema_version` `"2"`), a "Reverted changes" human section, and witness priority with `--record-args values`. (Closes [#5996](https://github.com/fallow-rs/fallow/issues/5996))
+
+- **`fallow mutation --repeat-dry-run` finds nondeterministic tests before the mutant runs.**
+  The flag is off by default and has no configuration key.
+  With this flag, Fallow dry-runs the test files a second time in new companions before any mutant runs.
+  A test that passed becomes a baseline failure with `nondeterministic:` if it fails, has a new duplicate id, or reaches another mutant set.
+  Fallow excludes baseline failures from every mutant run path and from the kill matrix.
+  A mutant stays static only when both dry runs reach it at module load, and Fallow rejects `--reach-selection check` with exit code `2`.
+  (Closes [#5994](https://github.com/fallow-rs/fallow/issues/5994))
+
+- **`fallow similar-code review --check-runtime` calls functions with `behaviorally_equivalent: true` verdicts and compares their results.** The check reads recorded test inputs from an earlier `fallow mutation --record-args values` run in `<cache dir>/mutation/recorded-args.json`. It runs project code in fresh workers with a fixed clock and a fixed `Math.random` seed. When two stable results differ, the check runs a confirmation request with a second clock and seed before it reports `contradicted`. Both functions must be top-level exports that match `source_sha256`, declare the same parameter count, and share an input shape from the last 7 days. A module that does not load or a runner that cannot start gives `not-checked`. Each checked candidate receives an optional `runtime_check` field with status `contradicted`, `no-contradiction-found`, `unstable`, `timeout`, or `not-checked`. The check does not change verdicts, outcomes, exit codes, or the output without `--check-runtime`.
+  (Closes [#5999](https://github.com/fallow-rs/fallow/issues/5999))
+
+- **Classify mutation survivors and separate error kills.** Pass `fallow mutation --survivor-causes` to run an extra observe pass over all test files after the mutant runs. Fallow checks each pure expression site and adds an advisory `cause` object to each observed `survived` mutant in the JSON report. The three causes are `not-observed` (`wanted`: `"assertion"`), `branch-never-taken` (`wanted`: `"true-condition"` or `"false-condition"`), and `not-infected` (`wanted`: `"different-value"`). Each `killed` mutant now includes `failure_kind` (`assertion`, `error`, or `timeout`), and `summary.killed_by_error` counts kills by `error` when greater than zero. The mutation score, mutant statuses, and exit codes do not change. (Closes [#5993](https://github.com/fallow-rs/fallow/issues/5993))
+
+- **`fallow mutation --mutants <PATH>` tests authored source edits against the test suite in memory.** The input is a JSON array of entries with `id`, `source`, `find`, `replace`, `intent`, `author`, and optional `source_sha256`. Fallow validates the input before tests run, writes no patched project file and no patch file, omits patch text from reports, and removes the run directory at the end. Fallow adds an `authored` section (`counts`, `mutants`) to JSON output and prints `Authored mutants (not in the score)`. `--max-mutants` never counts authored mutants, and they do not change `summary`, `functions`, `mutants`, the mutation score, gates, or the exit code. With `--typecheck`, Fallow checks every authored mutant. An entry that does not apply reports `does_not_apply` with `out-of-scope`, `file-skipped`, `unsupported-file`, `source-changed`, `no-match`, `multiple-matches`, `parse-error`, `type-error`, or `not-switchable`.
+  (Part of [#5991](https://github.com/fallow-rs/fallow/issues/5991), closes [#5995](https://github.com/fallow-rs/fallow/issues/5995))
 
 ### Changed
 
@@ -28,6 +52,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The MCP save tools do not overwrite a file that is not a Fallow file.** `save_baseline`, `save_regression_baseline` and `save_snapshot` return `FALLOW_MCP_SAVE_TARGET_NOT_FALLOW` for an existing file that is not a Fallow file, is empty, is binary, or cannot be read. This check also applies with `FALLOW_MCP_ALLOW_ANY_ROOT=1`.
 
 - **The JSON schema versions go up for runtime coverage.** The JSON output of `fallow health`, the review brief and `fallow coverage analyze` contains the runtime coverage block, which has new cloud fields. `HEALTH_SCHEMA_VERSION` goes from 13 to 14, `REVIEW_BRIEF_SCHEMA_VERSION` goes from 15 to 16, and the `fallow coverage analyze` schema version goes from 3 to 4.
+
+- **The witness search of `fallow mutation` checks `--time-budget` only between tasks.**
+  When `fallow mutation --record-args values` runs with `--time-budget`, it starts a task only when one minute remains for each recorded input.
+  After a task starts, the run replays its recorded inputs up to the first witness, timeout, or export that is not callable.
+  The wall clock no longer stops replay mid-task, so `verdict` and `inputs_checked` depend only on the inputs and calls.
+  The 5 second call limit stays a wall clock and gives `timeout`, which is never a witness.
+  Runs without `--time-budget`, JSON fields, flags, defaults, and exit codes do not change.
+  (Refs [#5994](https://github.com/fallow-rs/fallow/issues/5994))
 
 ### Fixed
 
@@ -84,9 +116,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Audit cache sizing no longer opens too many file descriptors on wide `node_modules` trees.** On Unix, `directory_size_bytes` now opens no more descriptors than the depth of the tree, with `openat` and `statat`. On other platforms, it opens one handle at a time. Before, it opened every sibling directory at the same time.
 
+- **`fallow coverage upload-static-findings` now reads the global `--production` and `--no-production` flags.** Before, the command accepted the flags and ignored them, and read production mode from the config file only. With `--production`, the uploaded findings now come from production-mode analysis, which leaves out test, story and dev files.
+
+- **Fallow Cloud uploads retry a transient failure.** `fallow coverage upload-inventory` and `fallow coverage upload-static-findings` made one attempt, so a short DNS or network failure in a deploy lost the upload. Both commands now make up to 3 attempts, with a delay of 2 seconds and then 4 seconds, or the `Retry-After` value of the server (capped at 60 seconds). `upload-static-findings` and `upload-source-maps` retry a DNS, connect, timeout or reset error, a response that breaks off, and HTTP 429, 502, 503 and 504. `upload-inventory` retries only a request that did not reach the server (a DNS, connect or connect timeout error, HTTP 429 or 503), because each inventory upload also registers a deployment. A validation, auth, certificate or other permanent error gets no retry. The retries of one upload end 30 seconds after one full request timeout. After the last attempt the exit codes are as before: 7 for a network error, 13 for a server error. Each retry prints one stderr line with the attempt number and the cause, and after a retry stderr names the attempt that succeeded. `FALLOW_API_RETRIES` and `FALLOW_API_RETRY_DELAY` change the number of attempts and the first delay.
+
+- **`fallow mutation` now gives the active mutant to a Bun child process of a `bun test` test.** Before, a test that started `bun` with `Bun.spawn` or `node:child_process` and asserted on its output never killed a mutant. The child loaded the original source file, and the dry run did not count the hits of the child for the test. Now the `bun test` adapter sets `BUN_OPTIONS` with a preload, before the project value. Each Bun child serves the instrumented files with the active mutant, and the dry run counts its hits for the test that started it. The test file must reach the source file through a static import, for example `import "./a"`.
+  (Closes [#6027](https://github.com/fallow-rs/fallow/issues/6027))
+  Thanks [@ismoiliy98](https://github.com/ismoiliy98) for the report in [#6027](https://github.com/fallow-rs/fallow/issues/6027).
+
+- **Match forbidden-call patterns on `this`-rooted receiver chains.** Before this fix, Fallow dropped every call chain that started at `this`, so `boundaries.calls.forbidden`, `banned-call`, and `banned-effect` missed `this.prismaClient.booking.update()`. Fallow now records static member chains on fields of `this`, so `*.booking.update` matches `this.prismaClient.booking.update()`, `this.dbWrite.prisma.booking.update()`, `this.db?.booking.update()`, and `(this.db).booking.update()`. Fallow also unwraps TypeScript wrappers (`x!`, `x as T`, `x satisfies T`, `<T>x`) on `this` roots and identifier roots. Fallow still skips direct methods of `this` such as `this.update()` and `this.update!()`, so `*.update` does not match class methods. `fallow trace --callees` now lists a `this` field chain under `unresolved_callees` with reason `member-or-dynamic`. A project with a `*.member` rule in `boundaries.calls.forbidden`, `banned-call`, or `banned-effect` can receive new findings on class code. The extraction cache version changes, so Fallow parses every file again on the first run after the upgrade. (Closes [#6007](https://github.com/fallow-rs/fallow/issues/6007))
+- **Classify calls in `banned-effect` only with call rows.** Before this fix, `banned-effect` matched calls against member-assignment rows such as `el.innerHTML = x`, also for identifier roots. Because of this, `view.innerHTML()` got the `dom` effect. Fallow now uses only call rows (call, member call, new expression) to classify a call, so `view.innerHTML()` no longer gets the `dom` effect.
+
+- **`fallow mutation` now runs its `bun test` preload before project preloads in `bunfig.toml` and `BUN_OPTIONS`.** Before, the `bun test` adapter passed its preload with `--preload`, which Bun ran after `[test] preload` in `bunfig.toml` and `BUN_OPTIONS`. When a project preload imported a source file, Bun loaded the original file before the Fallow load hook existed. Fallow then reported every mutant of that file as `no_coverage` and marked completion as `partial` with reason `unloaded-files`. Now the adapter writes a temporary config file with its preload first in `[test] preload` and passes that file with `--config`. The adapter copies the other settings of `bunfig.toml`, or of the file that a `--config=<path>` option in `BUN_OPTIONS` names. When that file fails to parse, the adapter uses `--preload`.
+  (Closes [#6030](https://github.com/fallow-rs/fallow/issues/6030))
+
+- **`fallow mutation` now gives the active mutant to a Node child process of a `bun test` test.** Before, a Node child that a test started with `Bun.spawn`, `Bun.spawnSync` or `node:child_process` loaded the original source files. The dry run counted no hits from that child, so a test that asserted only on its output never killed a mutant. Now the `bun test` adapter adds the Node subprocess preload to `NODE_OPTIONS`, after the project value. Each Node child serves the instrumented files with the active mutant, and the dry run counts its hits for the test that started it.
+
+  The adapter also passes the test token to `Bun.spawn` or `Bun.spawnSync` calls whose `env` forwards the preload in `NODE_OPTIONS` or `BUN_OPTIONS`. When a Node child loads a source copy that matches two planned files, the adapter reports `overlay-incomplete`. On Node 20 or Node 22 before 22.15, the preload does nothing and the child loads the original files. With a project loader flag in `NODE_OPTIONS`, the adapter skips the Node preload when `node` on `PATH` has no `module.registerHooks`. A child that runs a different old Node version still ends with an error.
+  (Closes [#6031](https://github.com/fallow-rs/fallow/issues/6031))
+
+- **`fallow audit` now detects a file moved across a commit and the git index and keeps its findings inherited.** Before, when a commit deleted a file and the index added it elsewhere, the audit reported a deletion and a new file. Now the rename detection also diffs the working tree against the merge base and adds each move that the committed and the working-tree queries do not find. Those two queries keep precedence. The base snapshot remap moves existing findings to the new path, so they stay inherited. For a moved workspace package, `workspace_changes` and the brief no longer report the package and its existing internal dependencies as new. When you pass `--diff-file` or `--diff-stdin`, the shared diff now decides manifest moves.
+  (Closes [#6042](https://github.com/fallow-rs/fallow/issues/6042))
+
+- **A stored kill of `fallow mutation` counts only when its killing tests still pass.**
+  This rule applies to every mutation run.
+  A stored kill now counts only when the tests that killed the mutant still pass in the current dry run.
+  The cache key covers only the tests of the first run and omits tests from a wider survivor retry.
+  Before this fix, a cached kill from a retry test that a control run dropped still resolved a mutant.
+  Fallow now runs that mutant again.
+
+- **The recorded-args store reader refuses a symbolic link at `recorded-args.json` and treats it as empty.** This behavior also applies to `fallow mutation inspect --replay`. The replay comparison sorts the entries of an object with an own `$replay` key so objects that differ only in key order compare equal. This behavior also applies to mutation witnesses.
+  (Refs [#5999](https://github.com/fallow-rs/fallow/issues/5999))
+
+- **`fallow mutation` now runs its preload before top-level `bunfig.toml` preloads in Bun child processes.** Before, a Bun child process ran the top-level `preload` of its working folder before preloads in `BUN_OPTIONS`. When that preload imported a source file, the child ran the original code and Fallow reported `no_coverage`. Now the `Bun.spawn` and `Bun.spawnSync` wrapper runs in the test process and in each Bun child. For each child, the wrapper reads the config (`bunfig.toml` or `--config=<path>`) of the working folder. When that config has a top-level `preload`, the wrapper copies it with the Fallow start file first and appends `--config=<path>` to `BUN_OPTIONS`.
+  (Closes [#6037](https://github.com/fallow-rs/fallow/issues/6037))
+
+- **The Bun plugin now registers `bunfig.toml` preload files only as setup files, not as test entry patterns.** Before, the Bun plugin added each top-level `preload` and `[test] preload` file as both a test entry pattern and a setup file. When a preload file imported a source file, `fallow mutation` expected `bun test` to list that preload file as a test file. Because `bun test` does not list preload files as test files, `fallow mutation` finished with `completion.status` `partial` and reason `test-files-not-discovered`. Now the Bun plugin registers preload files only as setup files, the same role as Vitest setup files. Preload files stay entry points in `fallow list --entry-points` with source `bun`, and dead-code results do not change.
+  Thanks [@brixtonpham](https://github.com/brixtonpham) for the regression test in [#6061](https://github.com/fallow-rs/fallow/pull/6061). (Closes [#6036](https://github.com/fallow-rs/fallow/issues/6036))
+- **The Bun plugin now reads `bunfig.toml` `preload` values in both string form and list form.** Before, the Bun plugin read only the list form of `preload` and skipped string values such as `preload = "./test/setup.ts"`. With the string form, `fallow dead-code` reported the preload file as unused, and the mutation result cache did not key on its content. Now the Bun plugin reads both string and list values for `preload`.
+- **The Bun plugin now resolves bare `preload` specifiers as packages and directory `preload` paths to their index files.** Before, the Bun plugin read a bare specifier (`preload = ["hook"]`) as a project path and reported `hook` as an unused devDependency. For a directory (`preload = ["./setup"]`), it listed `setup` as an entry point and reported `setup/index.ts` as an unused file. The mutation result cache also did not key on `setup/index.ts`. Now the Bun plugin credits the package for a bare specifier (for `@scope/register/auto`, the package `@scope/register`). For a preload path, it resolves the path, the path with a source extension, or the index file of the directory.
+
 ### Performance
 
 - **Fallow makes fewer `stat` and `canonicalize` calls when it scans workspace directories and source map directories.** A workspace scan checks the names of the skip list and `DirEntry::file_type` first, and calls `is_dir` only as a fallback. The source map collection uses the path of the verified parent directory again for regular files.
+
+- **`fallow dupes` uses less time and memory on large projects.** Fallow now extracts near-clone candidates in parallel and finds the tokens of each function without a scan of the full file. Clone detection uses compact 32-bit suffix arrays when the token count permits it, and builds line tables only for files with clones. `fallow dupes` starts its git and config checks during file discovery. `fallow dupes --format json` builds the report one time and streams it to the output. The findings do not change.
+  (Refs [#6032](https://github.com/fallow-rs/fallow/issues/6032))
+
+- **Fallow skips two file system walks that it does not need.** A run without `--workspace` or `--changed-workspaces` no longer discovers all workspace packages. For a skipped hidden directory such as `.vscode/`, Fallow first reads the directory entries and loads `.gitignore` files only when the directory contains a source file.
+  (Refs [#6032](https://github.com/fallow-rs/fallow/issues/6032))
 
 ### Security
 
