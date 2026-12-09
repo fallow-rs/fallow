@@ -434,6 +434,14 @@ impl<'a> ChangedFilesBatch<'a> {
 }
 
 const WORKING_TREE_DIFF_ARGS: &[&str] = &["diff", "--name-only", "-z", "HEAD", "--"];
+const WORKING_TREE_RENAMES_ARGS: &[&str] = &[
+    "diff",
+    "--name-status",
+    "-z",
+    "--find-renames",
+    "HEAD",
+    "--",
+];
 const UNTRACKED_FILES_ARGS: &[&str] = &[
     "ls-files",
     "--full-name",
@@ -522,13 +530,16 @@ pub struct RenamedFile {
 
 /// Detect renamed files between a git ref's merge base and the current tree.
 ///
-/// Compares the index with the merge base in one diff, so the committed range
-/// and the staged changes form one change, mirroring the tracked scope of
-/// [`try_get_changed_files_with_toplevel`]. A move that spans the two (a
-/// commit deletes the file, the index adds it at a new path) is a rename, and
-/// a rename committed as `a -> b` and then staged as `b -> c` is one `a -> c`
-/// entry. Copies are intentionally not reported: a copy leaves the original
-/// in place, so findings on the copy are genuinely new.
+/// Covers the committed range (`<ref>...HEAD`) plus renames between `HEAD`
+/// and the working tree, mirroring the tracked scope of
+/// [`try_get_changed_files_with_toplevel`]. A rename committed as `a -> b` and
+/// then made as `b -> c` is composed into one `a -> c` entry. A third diff of
+/// the working tree against the merge base adds a move that spans the two
+/// ranges, such as a commit that deletes a file and a working tree that adds
+/// it at a new path. The two range queries keep precedence: each range has its
+/// own rename limit, and a later rewrite of a renamed file stays a rename.
+/// Copies are intentionally not reported: a copy leaves the original in
+/// place, so findings on the copy are genuinely new.
 ///
 /// # Errors
 ///
@@ -539,21 +550,63 @@ pub fn try_get_renamed_files(
 ) -> Result<Vec<RenamedFile>, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
-    let merge_base = resolve_merge_base(root, git_ref)?;
-    collect_git_rename_pairs(
-        root,
-        &toplevel,
-        &[
-            "diff",
-            "--cached",
-            "--name-status",
-            "-z",
-            "--find-renames",
-            "--end-of-options",
-            &merge_base,
-            "--",
-        ],
-    )
+    let range = format!("{git_ref}...HEAD");
+    let (committed, working, spanning) = std::thread::scope(|scope| {
+        let working =
+            scope.spawn(|| collect_git_rename_pairs(root, &toplevel, WORKING_TREE_RENAMES_ARGS));
+        let spanning = scope.spawn(|| {
+            let merge_base = resolve_merge_base(root, git_ref)?;
+            collect_git_rename_pairs(
+                root,
+                &toplevel,
+                &[
+                    "diff",
+                    "--name-status",
+                    "-z",
+                    "--find-renames",
+                    "--end-of-options",
+                    &merge_base,
+                    "--",
+                ],
+            )
+        });
+        let committed = collect_git_rename_pairs(
+            root,
+            &toplevel,
+            &[
+                "diff",
+                "--name-status",
+                "-z",
+                "--find-renames",
+                "--end-of-options",
+                &range,
+                "--",
+            ],
+        );
+        let join = |handle: std::thread::ScopedJoinHandle<'_, _>| {
+            handle
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        };
+        (committed, join(working), join(spanning))
+    });
+    let mut renames = committed?;
+    for pair in working? {
+        if let Some(chained) = renames.iter_mut().find(|rename| rename.to == pair.from) {
+            chained.to = pair.to;
+        } else {
+            renames.push(pair);
+        }
+    }
+    for pair in spanning? {
+        if !renames
+            .iter()
+            .any(|rename| rename.from == pair.from || rename.to == pair.to)
+        {
+            renames.push(pair);
+        }
+    }
+    Ok(renames)
 }
 
 /// The merge base of `git_ref` and `HEAD`.
@@ -1402,6 +1455,51 @@ mod tests {
                 from: root.join("a.ts"),
                 to: root.join("b.ts")
             }]
+        );
+    }
+
+    /// The range queries keep a rename that the spanning diff loses: an
+    /// unstaged move registered with `git add -N`, and a committed rename whose
+    /// file a later change rewrites.
+    #[test]
+    fn the_range_renames_keep_precedence_over_the_spanning_diff() {
+        let repo = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(repo.path()).expect("canonical root");
+        for args in [
+            &["init", "--quiet", "-b", "main"][..],
+            &["config", "user.email", "test@example.com"][..],
+            &["config", "user.name", "Test User"][..],
+            &["config", "commit.gpgsign", "false"][..],
+        ] {
+            run_git(&root, args);
+        }
+        let content = "export const value = 1;\nexport const other = 2;\n";
+        std::fs::write(root.join("a.ts"), content).expect("first file");
+        std::fs::write(root.join("c.ts"), content.replace('1', "3")).expect("second file");
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "--quiet", "-m", "base"]);
+        run_git(&root, &["branch", "base"]);
+        run_git(&root, &["mv", "a.ts", "b.ts"]);
+        run_git(&root, &["commit", "--quiet", "-m", "rename"]);
+        std::fs::write(root.join("b.ts"), "// rewritten\nexport const value = 9;\n")
+            .expect("rewrite");
+        std::fs::rename(root.join("c.ts"), root.join("d.ts")).expect("unstaged move");
+        run_git(&root, &["add", "-N", "d.ts"]);
+
+        let mut renames = try_get_renamed_files(&root, "base").expect("renamed files");
+        renames.sort_by(|a, b| a.from.cmp(&b.from));
+        assert_eq!(
+            renames,
+            vec![
+                RenamedFile {
+                    from: root.join("a.ts"),
+                    to: root.join("b.ts")
+                },
+                RenamedFile {
+                    from: root.join("c.ts"),
+                    to: root.join("d.ts")
+                },
+            ]
         );
     }
 

@@ -219,8 +219,8 @@ fn moved_from(input: &ManifestReadInput<'_>, manifest: &str, abs: &Path) -> Opti
         .filter(|diff| diff.touches_file(&diff.key_for_root_relative(manifest)));
     let old = match shared {
         Some(diff) => diff
-            .old_path_for_root_relative(manifest)
-            .map(|old| input.root.join(old.as_ref())),
+            .old_path_for(&diff.key_for_root_relative(manifest))
+            .and_then(|old| diff_key_path(input.root, diff, old)),
         None => input
             .renames
             .iter()
@@ -228,6 +228,26 @@ fn moved_from(input: &ManifestReadInput<'_>, manifest: &str, abs: &Path) -> Opti
             .map(|rename| rename.from.clone()),
     };
     old.filter(|old| is_manifest_path(&old.to_string_lossy().replace('\\', "/")))
+}
+
+/// The absolute path of a key of `diff`. The keys are relative to the diff
+/// base, which is the analysis root without the root offset. A pre-rename
+/// path can lie outside the analysis root.
+fn diff_key_path(root: &Path, diff: &fallow_output::DiffIndex, key: &str) -> Option<PathBuf> {
+    if let Some(base) = diff.base() {
+        return Some(base.join(key));
+    }
+    let mut base = root.to_path_buf();
+    for _ in diff
+        .root_offset()
+        .split('/')
+        .filter(|part| !part.is_empty())
+    {
+        if !base.pop() {
+            return None;
+        }
+    }
+    Some(base.join(key))
 }
 
 /// The base text of a changed manifest: at its head path, else at its
@@ -254,6 +274,36 @@ mod tests {
         let manifest = root.path().join("package.json");
         std::fs::write(&manifest, "{}").expect("write manifest");
         assert_eq!(read_head(root.path(), &manifest).as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn a_shared_diff_move_from_outside_a_nested_root_keeps_its_source() {
+        let diff = fallow_output::DiffIndex::from_unified_diff(
+            "diff --git a/outside/package.json b/nested/packages/web/package.json
+similarity index 100%
+rename from outside/package.json
+rename to nested/packages/web/package.json
+",
+        )
+        .with_root_offset("nested");
+        let repo = Path::new("/repo");
+        let root = repo.join("nested");
+        let changed = FxHashSet::default();
+        let input = ManifestReadInput {
+            root: &root,
+            base_ref: "main",
+            changed_files: &changed,
+            renames: &[],
+            shared_diff: Some(&diff),
+        };
+        assert_eq!(
+            moved_from(
+                &input,
+                "packages/web/package.json",
+                &root.join("packages/web/package.json")
+            ),
+            Some(repo.join("outside/package.json"))
+        );
     }
 
     #[cfg(unix)]

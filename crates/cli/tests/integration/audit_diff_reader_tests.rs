@@ -480,17 +480,10 @@ fn a_base_branch_that_moved_on_adds_no_workspace_dependency() {
 
 /// Move `packages/app` to `packages/web` across a commit (the manifest
 /// deletion) and the index (the manifest at its new path), and add the new
-/// workspace package `@acme/extra` as a positive control. With `template`,
-/// the base also has a byte-identical `fixtures/template.json` that the index
-/// deletes, so git can pair the new manifest with the template instead.
-fn split_move_fixture(dir: &std::path::Path, template: bool) {
+/// workspace package `@acme/extra` as a positive control.
+fn split_move_fixture(dir: &std::path::Path) {
     workspace_change_fixture(dir);
     let manifest = fs::read_to_string(dir.join("packages/app/package.json")).unwrap();
-    if template {
-        fs::create_dir_all(dir.join("fixtures")).unwrap();
-        fs::write(dir.join("fixtures/template.json"), &manifest).unwrap();
-        commit_all(dir, "add a template");
-    }
     git(dir, &["branch", "-m", "head", "feature"]);
     git(dir, &["checkout", "-b", "move"]);
     git(dir, &["rm", "-q", "packages/app/package.json"]);
@@ -499,9 +492,10 @@ fn split_move_fixture(dir: &std::path::Path, template: bool) {
     fs::write(dir.join("packages/web/package.json"), &manifest).unwrap();
     git(dir, &["mv", "packages/app/src", "packages/web/src"]);
     git(dir, &["add", "packages/web/package.json"]);
-    if template {
-        git(dir, &["rm", "-q", "fixtures/template.json"]);
-    }
+    add_extra_package(dir);
+}
+
+fn add_extra_package(dir: &std::path::Path) {
     fs::create_dir_all(dir.join("packages/extra/src")).unwrap();
     fs::write(
         dir.join("packages/extra/package.json"),
@@ -540,44 +534,24 @@ fn assert_only_the_control_is_new(output: &std::process::Output) {
 fn a_move_across_a_commit_and_the_index_keeps_a_package_old() {
     let tmp = TempDir::new().expect("temp dir");
     let dir = tmp.path();
-    split_move_fixture(dir, false);
-    let output = Command::new(fallow_bin())
-        .args(["audit", "--base", "feature", "--format", "json"])
-        .current_dir(dir)
-        .output()
-        .expect("audit runs");
-    assert_only_the_control_is_new(&output);
+    split_move_fixture(dir);
+    assert_only_the_control_is_new(&audit_output(dir, None));
 }
 
-/// The diff of `--diff-stdin` decides the moves of the manifests it touches,
-/// also when the git rename query pairs the manifest with another file.
-#[test]
-fn a_shared_diff_rename_decides_a_manifest_move() {
-    let tmp = TempDir::new().expect("temp dir");
-    let dir = tmp.path();
-    split_move_fixture(dir, true);
-    let diff = git_capture(dir, &["diff", "-M", "feature"]);
-    assert!(
-        diff.contains("rename from packages/app/package.json")
-            && diff.contains("rename to packages/web/package.json"),
-        "fixture: the diff must record the manifest move, got:\n{diff}"
-    );
-    let mut child = Command::new(fallow_bin())
-        .args([
-            "audit",
-            "--base",
-            "feature",
-            "--format",
-            "json",
-            "--diff-stdin",
-        ])
+fn audit_output(dir: &std::path::Path, diff: Option<&str>) -> std::process::Output {
+    let mut command = Command::new(fallow_bin());
+    command
+        .args(["audit", "--base", "feature", "--format", "json"])
         .current_dir(dir)
-        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("audit runs");
-    {
+        .stderr(std::process::Stdio::piped());
+    if diff.is_some() {
+        command
+            .arg("--diff-stdin")
+            .stdin(std::process::Stdio::piped());
+    }
+    let mut child = command.spawn().expect("audit runs");
+    if let Some(diff) = diff {
         use std::io::Write as _;
         child
             .stdin
@@ -586,6 +560,67 @@ fn a_shared_diff_rename_decides_a_manifest_move() {
             .write_all(diff.as_bytes())
             .expect("write diff");
     }
-    let output = child.wait_with_output().expect("audit output");
-    assert_only_the_control_is_new(&output);
+    child.wait_with_output().expect("audit output")
+}
+
+/// The diff of `--diff-stdin` decides the move of a manifest that it
+/// touches. Git pairs the new manifest with a deleted template of the same
+/// text, so without the diff the package reads as new. The supplied diff,
+/// limited to `packages/`, pairs it with the old manifest.
+#[test]
+fn a_shared_diff_rename_decides_a_manifest_move() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    workspace_change_fixture(dir);
+    let manifest = fs::read_to_string(dir.join("packages/app/package.json")).unwrap();
+    let moved = manifest.replace(
+        "\"main\": \"src/index.ts\",",
+        "\"main\": \"src/index.ts\",\n  \"private\": true,",
+    );
+    assert_ne!(moved, manifest, "fixture: the moved manifest must differ");
+    fs::create_dir_all(dir.join("fixtures")).unwrap();
+    fs::write(dir.join("fixtures/template.json"), &moved).unwrap();
+    commit_all(dir, "add a template");
+    git(dir, &["branch", "-m", "head", "feature"]);
+    git(dir, &["checkout", "-b", "move"]);
+    git(
+        dir,
+        &[
+            "rm",
+            "-q",
+            "packages/app/package.json",
+            "fixtures/template.json",
+        ],
+    );
+    fs::create_dir_all(dir.join("packages/web")).unwrap();
+    fs::write(dir.join("packages/web/package.json"), &moved).unwrap();
+    git(dir, &["mv", "packages/app/src", "packages/web/src"]);
+    git(dir, &["add", "packages/web/package.json"]);
+    add_extra_package(dir);
+
+    let git_pairing = git_capture(dir, &["diff", "--cached", "-M", "--name-status", "feature"]);
+    assert!(
+        git_pairing.contains("fixtures/template.json\tpackages/web/package.json"),
+        "fixture: git must pair the manifest with the template, got:\n{git_pairing}"
+    );
+    let without_diff: Value =
+        serde_json::from_slice(&audit_output(dir, None).stdout).expect("audit JSON");
+    assert!(
+        without_diff["workspace_changes"]["workspace_package_added"]
+            .as_array()
+            .is_some_and(|added| added
+                .iter()
+                .any(|key| key == "packages/web/package.json::@acme/app")),
+        "fixture: without the diff the package reads as new: {without_diff}"
+    );
+
+    let diff = git_capture(
+        dir,
+        &["diff", "--cached", "-M", "feature", "--", "packages/"],
+    );
+    assert!(
+        diff.contains("rename from packages/app/package.json"),
+        "fixture: the supplied diff must pair the old manifest, got:\n{diff}"
+    );
+    assert_only_the_control_is_new(&audit_output(dir, Some(&diff)));
 }
