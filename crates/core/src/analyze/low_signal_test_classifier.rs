@@ -1234,67 +1234,70 @@ fn detect_assert_wall_clock(
 /// Normalize a `.each` array row: strip comments and remove whitespace outside
 /// string and template literals.
 fn normalize_table_row(input: &str) -> String {
-    let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
-    let mut i = 0usize;
-    let mut quote: Option<u8> = None;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            out.push(b as char);
-            if b == b'\\' && i + 1 < bytes.len() {
-                i += 1;
-                out.push(bytes[i] as char);
-            } else if b == q {
-                quote = None;
+    let mut rest = input;
+    while let Some(ch) = rest.chars().next() {
+        if let Some(after) = skip_comment(rest) {
+            rest = after;
+        } else if matches!(ch, '\'' | '"' | '`') {
+            let literal_len = quoted_literal_len(rest, ch);
+            out.push_str(&rest[..literal_len]);
+            rest = &rest[literal_len..];
+        } else {
+            if !ch.is_whitespace() {
+                out.push(ch);
             }
-            i += 1;
-            continue;
+            rest = &rest[ch.len_utf8()..];
         }
-
-        if b == b'/' && i + 1 < bytes.len() {
-            if bytes[i + 1] == b'/' {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            if bytes[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(bytes.len());
-                continue;
-            }
-        }
-
-        if matches!(b, b'\'' | b'"' | b'`') {
-            quote = Some(b);
-            out.push(b as char);
-            i += 1;
-            continue;
-        }
-
-        let Some(ch) = input[i..].chars().next() else {
-            break;
-        };
-        if !ch.is_whitespace() {
-            out.push(ch);
-        }
-        i += ch.len_utf8();
     }
-
     out
+}
+
+/// The text after a comment at the start of `text`, or `None` when `text` does
+/// not start with a comment.
+fn skip_comment(text: &str) -> Option<&str> {
+    if let Some(after) = text.strip_prefix("//") {
+        return Some(after.find('\n').map_or("", |end| &after[end..]));
+    }
+    let after = text.strip_prefix("/*")?;
+    Some(after.find("*/").map_or("", |end| &after[end + 2..]))
+}
+
+/// The byte length of the quoted literal at the start of `text`, including
+/// both quotes. An unterminated literal runs to the end of `text`.
+fn quoted_literal_len(text: &str, quote: char) -> usize {
+    let mut escaped = false;
+    for (index, ch) in text.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == quote {
+            return index + ch.len_utf8();
+        }
+    }
+    text.len()
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{CategorySet, LowSignalTestCategory, RawLowSignalTest, classify};
+    use super::{
+        CategorySet, LowSignalTestCategory, RawLowSignalTest, classify, normalize_table_row,
+    };
+
+    #[test]
+    fn table_row_normalization_keeps_literals_and_drops_comments() {
+        assert_eq!(
+            normalize_table_row("[ 1, /* a */ 'a b', // tail\n `x\\` y`, \"é \\\" z\" ]"),
+            "[1,'a b',`x\\` y`,\"é \\\" z\"]"
+        );
+        assert_ne!(
+            normalize_table_row("['a b']"),
+            normalize_table_row("['ab']")
+        );
+    }
 
     fn run(source: &str) -> Vec<RawLowSignalTest> {
         classify(source, Path::new("src/example.test.ts"), CategorySet::all())

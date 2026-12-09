@@ -1077,6 +1077,21 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
     }
 }
 
+/// Warn about filters for test-side rules, which find nothing in production
+/// mode.
+fn warn_test_side_filters_in_production(filters: &IssueFilters) {
+    if filters.test_only_exports {
+        eprintln!(
+            "Warning: --test-only-exports finds nothing in production mode. A production run reports these exports as unused exports."
+        );
+    }
+    if filters.low_signal_tests {
+        eprintln!(
+            "Warning: --low-signal-tests finds nothing in production mode because production mode skips test files."
+        );
+    }
+}
+
 /// Run analysis, filtering, and baseline handling. Returns results without printing.
 #[expect(
     clippy::too_many_lines,
@@ -1087,15 +1102,8 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
 
     let mut config = process_clock::time(ProcessSpan::Config, || prepare_check_config(opts))?;
     validate_effective_type_aware_output(opts.output, config.type_aware.enabled)?;
-    if opts.filters.test_only_exports && config.production && !opts.quiet {
-        eprintln!(
-            "Warning: --test-only-exports finds nothing in production mode. A production run reports these exports as unused exports."
-        );
-    }
-    if opts.filters.low_signal_tests && config.production && !opts.quiet {
-        eprintln!(
-            "Warning: --low-signal-tests finds nothing in production mode because production mode skips test files."
-        );
+    if config.production && !opts.quiet {
+        warn_test_side_filters_in_production(opts.filters);
     }
 
     let ws_roots = filtering::resolve_workspace_scope(

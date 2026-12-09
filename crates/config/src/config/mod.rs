@@ -356,7 +356,7 @@ impl LowSignalTestsConfig {
 }
 
 impl FallowConfig {
-    pub(super) fn validate_ignore_and_test_globs(
+    fn validate_ignore_and_test_globs(
         &self,
         errors: &mut Vec<glob_validation::GlobValidationError>,
     ) {
