@@ -18,6 +18,7 @@ read-only next steps. It never writes a test and never proposes a code change.
 | `fallow mutation tasks [--report <file>]` | no | `mutation-tasks` |
 | `fallow mutation export [--report <file>]` | no | `mutation-testing-report-schema` document |
 | `fallow mutation claims --claims <file>` | yes | `mutation-claims` |
+| `fallow mutation laws --laws <file>` | yes | `mutation-laws` |
 | `fallow mutation --recheck [--report <file>] [--mutant <id>]` | yes | `mutation` |
 | `fallow mutation --compare <file>` | yes | `mutation` |
 | `fallow health --mutation-report <file>` | no | `health` |
@@ -4005,6 +4006,130 @@ The first rule that matches gives the verdict:
   gives the run `error`.
 - The command runs the tests of the project on the code of the control
   ref. Run it only on a ref that you trust as you trust `npm test`.
+
+
+## Adopted laws
+
+`fallow mutation laws --laws <file>` checks laws that a project adopts. A
+law is a rule over the results of one exported function, for example "a
+swap of the two colors keeps the contrast ratio". The project writes the
+law, so the law is the authority. Fallow does not infer or generate laws or
+inputs. It decides only what the calls show.
+
+```json
+{
+  "schema_version": "1",
+  "laws": [
+    {
+      "id": "contrast-symmetry",
+      "target": { "file": "laws/contrast.ts", "export": "contrast" },
+      "predicate": { "kind": "symmetry", "swap": [0, 1] },
+      "equality": { "kind": "exact" },
+      "cases": [
+        { "id": "purple-peach", "args": ["hsl(258 24% 36%)", "hsl(13 62% 77%)"] }
+      ],
+      "calibration": {
+        "case": { "id": "black-white", "args": ["#000", "#fff"] },
+        "wrong": 1
+      },
+      "challenge": [
+        {
+          "id": "round-second-color",
+          "source": "src/plugins/a11y.ts",
+          "find": "getContrast(this.rgba, instance2.rgba)",
+          "replace": "getContrast(this.rgba, instance2.toRgb())",
+          "intent": "rounds only the second color",
+          "author": "maintainer"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `target` names a module and an export. A method or a plugin is no export,
+  so the project can add a small module that calls it, as in the example.
+- `args`, `expected` and `wrong` are JSON values in the replay encoding of
+  `fallow mutation inspect --replay`: plain JSON, or a `$replay` tag for a
+  value that JSON has no form for.
+- Each predicate compares a left and a right value:
+  - `equals` (`expected`): left `expected`, right `f(...args)`.
+  - `symmetry` (`swap`, two 0-based argument positions): left `f(...args)`,
+    right `f` with the two arguments exchanged.
+  - `round-trip` (`inverse`, an export of the same module): left the first
+    argument, right `inverse(f(...args))`.
+  - `idempotent`: left `f(...args)`, right `f` with the first argument
+    replaced by the left value.
+- `equality` is `exact` (the default: equal JSON values, with numbers as
+  JavaScript numbers, so `1` equals `1.0`, and with object keys, set items
+  and map entries in sorted order) or `absolute` with a finite
+  `tolerance` of at least 0 (two numbers, at most `tolerance` apart; other
+  values compare as `exact`).
+- `challenge` holds authored mutants in the entry format of `fallow mutation
+  --mutants`, without `source_sha256`. Each id occurs one time in the
+  document.
+- The command checks the document before any call runs. An invalid
+  document, an unknown field, an empty or repeated id, a case with too few
+  arguments for its predicate, an argument with a `$replay` tag that no
+  argument can hold, a path that leaves the root, a missing target
+  or challenge file, and a challenge entry that gives no mutant exit 2 with
+  `FALLOW_MUTATION_LAWS_INVALID`. The check is
+  `fallow_api::validate_mutation_laws`, and the document schema is
+  `MutationLawsInput`.
+
+Each observation is one replay request of the runner companion: the export
+runs 3 times on each side, each call in a fresh worker with a fixed clock
+and a fixed seed of `Math.random`. An observation of the unchanged code
+uses a mutant id that no file holds, so all 6 calls run the unchanged code.
+An observation of a challenge mutant reads its 3 mutant calls. Each read
+call must give the same outcome and value. The JSON output lists these
+fixed values in `parameters`.
+
+For each law, the calibration runs first. The law must hold on the
+calibration case, and it must reject `wrong` in place of the right value of
+that case. A calibration that fails, also when the calibration case throws
+or the export is not a function, gives each case of the law the verdict
+`not-checked` and runs no challenge. A calibration shows that the predicate
+and the equality can reject a wrong observation, so a tolerance that is too
+wide cannot hide a defect.
+
+The first rule that matches gives the verdict of a case:
+
+1. `not-checked`: the calibration failed.
+2. `error`: a call threw, timed out or did not load its module, or the
+   export is not a function. One call that throws is enough, also when the
+   other calls return. A violation whose repeat throws is an `error` too.
+   `reason` says which.
+3. `unstable`: the calls of one observation gave different results, or a
+   violation did not repeat with a clock one day later and the next seed.
+4. `violated`: the predicate rejected the two values. `left` and `right`
+   hold them.
+5. `holds`.
+
+Each challenge mutant gets one result:
+
+- `caught`: on a case that holds on the unchanged code, the mutant gives
+  stable values that the predicate rejects, also with the second clock and
+  seed. `case` names the first such case.
+- `error-not-predicate`: no case caught the mutant, and on a case the mutant
+  threw, timed out or gave unstable values. A throw is not a catch.
+- `missed`.
+
+- The laws, the cases and the challenge results come back sorted by id, and
+  the report holds no duration, so a repeat run and a run of a reordered
+  document give the same bytes.
+- The exit code is 0 for each valid document, also when a case is
+  `violated`. The verdicts are data. The command changes no mutation score
+  and no gate.
+- A companion that does not start stops the command. A companion that a
+  call stopped starts again for the next call. When it does not start
+  again, the command stops too.
+- Two document paths of one file, for example through a symbolic link, run
+  one module. `target_file` keeps the path of the document.
+- `left` and `right` hold the values in a fixed form: numbers as
+  JavaScript numbers, object keys, set items and map entries sorted.
+- The calls run project code. `changed_paths` lists each project path that
+  the calls changed.
 
 ## The change of a mutant
 

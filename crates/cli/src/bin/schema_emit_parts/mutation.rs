@@ -1,8 +1,9 @@
 //! The mutation definitions that `fallow-schema-emit` derives.
 
 use fallow_output::{
-    MutationClaimsInput, MutationClaimsOutput, MutationInspectOutput, MutationPlanOutput,
-    MutationReport, MutationTasksOutput, MutationVerdictInput,
+    MutationClaimsInput, MutationClaimsOutput, MutationInspectOutput, MutationLawsInput,
+    MutationLawsOutput, MutationPlanOutput, MutationReport, MutationTasksOutput,
+    MutationVerdictInput,
 };
 
 /// The mutation definitions owned by the schema emitter.
@@ -30,6 +31,27 @@ pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationClaimSide",
     "MutationClaimControlKind",
     "MutationClaimsSummary",
+    "MutationLawsInput",
+    "MutationLawsInputSchemaVersion",
+    "MutationLawInput",
+    "MutationLawTarget",
+    "MutationLawPredicate",
+    "MutationLawEquality",
+    "MutationLawCase",
+    "MutationLawCalibration",
+    "MutationLawChallenge",
+    "MutationLawsOutput",
+    "MutationLawsSchemaVersion",
+    "MutationLawsParameters",
+    "MutationLawsSummary",
+    "MutationLawResult",
+    "MutationLawPredicateKind",
+    "MutationLawCalibrationResult",
+    "MutationLawCalibrationStatus",
+    "MutationLawCaseResult",
+    "MutationLawCaseVerdict",
+    "MutationLawChallengeResult",
+    "MutationLawChallengeStatus",
     "MutationSchemaVersion",
     "MutationPlanSchemaVersion",
     "MutationInspectSchemaVersion",
@@ -69,7 +91,7 @@ pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationCompareChange",
 ];
 
-/// Register the independent mutation report, plan, inspect, verdict and claim contracts.
+/// Register the independent mutation report, plan, inspect, verdict, claim and law contracts.
 pub fn register_mutation_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<MutationReport>();
     let _ = generator.subschema_for::<MutationPlanOutput>();
@@ -78,4 +100,6 @@ pub fn register_mutation_definitions(generator: &mut schemars::SchemaGenerator) 
     let _ = generator.subschema_for::<MutationVerdictInput>();
     let _ = generator.subschema_for::<MutationClaimsOutput>();
     let _ = generator.subschema_for::<MutationClaimsInput>();
+    let _ = generator.subschema_for::<MutationLawsOutput>();
+    let _ = generator.subschema_for::<MutationLawsInput>();
 }

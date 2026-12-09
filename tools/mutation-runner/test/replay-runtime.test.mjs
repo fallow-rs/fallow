@@ -240,3 +240,26 @@ test("a module that does not load gives a threw record with load_failed", async 
   assert.equal(thrown.outcome, "threw");
   assert.equal(thrown.load_failed, undefined);
 });
+
+test("an inherited property of the namespace is not an export", async () => {
+  const control = installFallowMutation();
+  control.enableContext(new AsyncLocalStorage());
+  const request = {
+    export: "toString",
+    args: [],
+    mutant_id: "m1",
+    call_timeout_ms: 1000,
+    clock_ms: 0,
+    seed: 1,
+  };
+  const record = await runCall(request, "original", {
+    control,
+    load: async () => ({ foo: () => 1 }),
+  });
+  assert.equal(record.outcome, "not_callable");
+  const own = await runCall({ ...request, export: "foo" }, "original", {
+    control,
+    load: async () => ({ foo: () => 1 }),
+  });
+  assert.equal(own.outcome, "returned");
+});

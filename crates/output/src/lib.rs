@@ -93,6 +93,15 @@ pub use mutation_claims::{
     MutationClaimsOutput, MutationClaimsSchemaVersion, MutationClaimsSummary,
     serialize_mutation_claims_json_output,
 };
+mod mutation_laws;
+pub use mutation_laws::{
+    MutationLawCalibration, MutationLawCalibrationResult, MutationLawCalibrationStatus,
+    MutationLawCase, MutationLawCaseResult, MutationLawCaseVerdict, MutationLawChallenge,
+    MutationLawChallengeResult, MutationLawChallengeStatus, MutationLawEquality, MutationLawInput,
+    MutationLawPredicate, MutationLawPredicateKind, MutationLawResult, MutationLawTarget,
+    MutationLawsInput, MutationLawsInputSchemaVersion, MutationLawsOutput, MutationLawsParameters,
+    MutationLawsSchemaVersion, MutationLawsSummary, serialize_mutation_laws_json_output,
+};
 mod mutation_ci;
 mod mutation_plan_runner;
 mod mutation_replay;

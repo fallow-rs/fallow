@@ -182,6 +182,43 @@ impl<'r> FileEdits<'r> {
     }
 }
 
+/// Instruments `source` with only the authored edits of `requests`, all of
+/// them for the file `path`. `bytes` are the file bytes, and `source` is
+/// their text without a byte order mark. Gives `None` for a path that is no
+/// script, module or component file. The outcomes are sorted by key: the
+/// mutant id of each edit, or why the edit gives no mutant.
+///
+/// # Errors
+///
+/// Returns the error of the instrumentation, for example a source that
+/// does not parse.
+pub fn instrument_authored(
+    source: &str,
+    bytes: &[u8],
+    path: &str,
+    requests: &[AuthoredRequest],
+) -> Option<Result<(Instrumented, Vec<AuthoredOutcome>), fallow_mutation::MutationError>> {
+    let layout = Layout::from_path(path)?;
+    let requests: Vec<&AuthoredRequest> = requests.iter().collect();
+    let mut edits = FileEdits::bind(&requests, layout, source, bytes);
+    let mut options = MutationOptions {
+        operators: Vec::new(),
+        ..MutationOptions::default()
+    };
+    Some(
+        edits
+            .instrument(
+                &|options| layout.instrument(source, path, options),
+                &mut options,
+            )
+            .map(|instrumented| {
+                let mut outcomes = std::mem::take(&mut edits.outcomes);
+                outcomes.sort_by(|left, right| left.key.cmp(&right.key));
+                (instrumented, outcomes)
+            }),
+    )
+}
+
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest as _;
     use std::fmt::Write as _;

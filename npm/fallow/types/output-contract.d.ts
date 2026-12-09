@@ -24,7 +24,7 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
 export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
 /**
@@ -126,6 +126,8 @@ kind: "mutation-inspect"
 kind: "mutation-tasks"
 }) | (MutationClaimsOutput & {
 kind: "mutation-claims"
+}) | (MutationLawsOutput & {
+kind: "mutation-laws"
 }))
 /**
  * Schema projection for the audit envelope's exact version.
@@ -2219,6 +2221,27 @@ export type MutationClaimControlKind = ("ref" | "patch")
  * The result of one run of the test of a claim.
  */
 export type MutationClaimRunOutcome = ("pass" | "assertion" | "error" | "timeout" | "missing")
+/**
+ * Version singleton for the verdicts of a law document.
+ */
+export type MutationLawsSchemaVersion = "1"
+/**
+ * The kind of predicate of a law.
+ */
+export type MutationLawPredicateKind = ("equals" | "symmetry" | "round-trip" | "idempotent")
+/**
+ * The result of the calibration of a law.
+ */
+export type MutationLawCalibrationStatus = ("passed" | "failed")
+/**
+ * The verdict of one case. The first rule that matches decides, in this
+ * order.
+ */
+export type MutationLawCaseVerdict = ("not-checked" | "error" | "unstable" | "violated" | "holds")
+/**
+ * The result of one authored mutant of a law.
+ */
+export type MutationLawChallengeStatus = ("caught" | "error-not-predicate" | "missed")
 /**
  * Discriminator value for [`CodeClimateIssue::kind`].
  */
@@ -25540,6 +25563,178 @@ assertion_failures: number
  * test.
  */
 error_failures: number
+}
+/**
+ * The envelope of `fallow mutation laws`: the calibration and the verdict
+ * of each case of each law of one law document. It runs project code.
+ */
+export interface MutationLawsOutput {
+schema_version: MutationLawsSchemaVersion
+version: ToolVersion
+parameters: MutationLawsParameters
+/**
+ * The paths of the project, relative to the git toplevel and sorted,
+ * that the calls changed. Fallow writes no project file, so a path here
+ * is a write of the called code. Absent when no path changed.
+ */
+changed_paths?: string[]
+summary: MutationLawsSummary
+/**
+ * The laws, sorted by id.
+ */
+laws: MutationLawResult[]
+/**
+ * Output discriminator. The root envelope always has the value `mutation-laws`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "mutation-laws"
+}
+/**
+ * The fixed values of the calls of a law check.
+ */
+export interface MutationLawsParameters {
+/**
+ * The calls of each side of one replay request. An observation of the
+ * unchanged code reads both sides, and an observation of a mutant reads
+ * the mutant side. Each read call must give the same result.
+ */
+calls_per_side: number
+/**
+ * The time limit of one call, in milliseconds.
+ */
+call_timeout_ms: number
+/**
+ * The fixed `Date.now()` of the first observation, in milliseconds.
+ */
+clock_ms: number
+/**
+ * The seed of `Math.random` of the first observation.
+ */
+seed: number
+/**
+ * The fixed clock of the repeat of a violation.
+ */
+confirmation_clock_ms: number
+/**
+ * The seed of the repeat of a violation.
+ */
+confirmation_seed: number
+}
+/**
+ * The counts of a law document.
+ */
+export interface MutationLawsSummary {
+/**
+ * The number of laws.
+ */
+laws: number
+/**
+ * The laws whose calibration failed.
+ */
+calibration_failed: number
+/**
+ * The number of cases.
+ */
+cases: number
+/**
+ * The cases with the verdict `holds`.
+ */
+holds: number
+/**
+ * The cases with the verdict `violated`.
+ */
+violated: number
+/**
+ * The cases with another verdict.
+ */
+not_decided: number
+}
+/**
+ * The result of one law.
+ */
+export interface MutationLawResult {
+/**
+ * The id of the law in the document.
+ */
+id: string
+/**
+ * The project-root-relative path of the module of the target.
+ */
+target_file: string
+/**
+ * The name of the export.
+ */
+export: string
+predicate: MutationLawPredicateKind
+calibration: MutationLawCalibrationResult
+/**
+ * The cases, sorted by id.
+ */
+cases: MutationLawCaseResult[]
+/**
+ * The authored mutants, sorted by id. Absent when the law has none or
+ * its calibration failed.
+ */
+challenge?: MutationLawChallengeResult[]
+}
+/**
+ * The calibration of a law with its evidence.
+ */
+export interface MutationLawCalibrationResult {
+status: MutationLawCalibrationStatus
+/**
+ * True when the law held on the calibration case.
+ */
+accepts_unchanged: boolean
+/**
+ * True when the law rejected the wrong value in place of the right
+ * value of the calibration case.
+ */
+rejects_wrong: boolean
+/**
+ * Why the calibration failed. Absent when it passed.
+ */
+reason?: (string | null)
+}
+/**
+ * The verdict of one case with its evidence.
+ */
+export interface MutationLawCaseResult {
+/**
+ * The id of the case in the document.
+ */
+id: string
+verdict: MutationLawCaseVerdict
+/**
+ * The left value, in the replay encoding. Present for `violated`.
+ */
+left?: (null | boolean | number | string | unknown[] | {
+
+})
+/**
+ * The right value, in the replay encoding. Present for `violated`.
+ */
+right?: (null | boolean | number | string | unknown[] | {
+
+})
+/**
+ * Why the case has the verdict `error` or `unstable`.
+ */
+reason?: (string | null)
+}
+/**
+ * One authored mutant of a law with its result.
+ */
+export interface MutationLawChallengeResult {
+/**
+ * The id of the mutant in the document.
+ */
+id: string
+status: MutationLawChallengeStatus
+/**
+ * The id of the first case that caught the mutant. Present for
+ * `caught`.
+ */
+case?: (string | null)
 }
 /**
  * Single CodeClimate-compatible issue inside [`CodeClimateOutput`].
