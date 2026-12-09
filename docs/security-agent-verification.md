@@ -35,7 +35,7 @@ For each `security_findings[]` item, build a verifier packet from these fields:
 - `kind`, `category`, `cwe`, `path`, `line`, `col`, and `evidence`
 - `severity`, the review-priority tier, not a verified vulnerability verdict
 - `candidate.source_kind`, the deterministic untrusted-input kind or `null`
-- `candidate.sink`, the sink location and catalogue metadata. `callee` is the name at the call site. When the code calls an import under an alias, `imported_callee` gives the exported name, and the evidence reads `redirect() (imported as go)`. For URL categories it may include `url_shape` (`fixed-origin-dynamic-path` or `dynamic-origin`) so verifiers can prioritize origin-control cases without parsing evidence prose.
+- `candidate.sink`, the sink location and catalogue metadata. For a call sink, `callee` is the name at the call site. When the code calls an import under an alias, `imported_callee` gives the exported name, and the evidence reads `redirect() (imported as go)`. For URL categories it may include `url_shape` (`fixed-origin-dynamic-path` or `dynamic-origin`) so verifiers can prioritize origin-control cases without parsing evidence prose.
 - `candidate.boundary`, the crossed boundary fallow can derive
 - `trace`, the structural import-hop trace
 - `taint_flow`, if present

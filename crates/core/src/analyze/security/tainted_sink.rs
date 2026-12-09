@@ -242,21 +242,20 @@ fn tainted_sink_evidence(
         }
         None => (format!("{}()", sink.callee_path), sink.callee_path.clone()),
     };
-    // The `{callee}` / `{pattern}` tokens are catalogue placeholders, not Rust
-    // format args; the clippy lint misreads the literal.
+    let regex = sink.regex_pattern.as_deref().unwrap_or("unknown");
     #[expect(
         clippy::literal_string_with_formatting_args,
         reason = "catalogue evidence placeholders, not format args"
     )]
-    let mut evidence = matcher
-        .evidence_template
-        .replace("{callee}()", &called)
-        .replace("{callee}", &callee)
-        .replace("{pattern}", pattern)
-        .replace(
-            "{regex}",
-            sink.regex_pattern.as_deref().unwrap_or("unknown"),
-        );
+    let mut evidence = fill_evidence_template(
+        &matcher.evidence_template,
+        &[
+            ("{callee}()", &called),
+            ("{callee}", &callee),
+            ("{pattern}", pattern),
+            ("{regex}", regex),
+        ],
+    );
     if matches!(url_shape, Some(SecurityUrlShape::FixedOriginDynamicPath)) {
         evidence = format!(
             "Fixed-origin dynamic URL at {callee}. Verify the dynamic path or query encoding and destination policy. {evidence}"
@@ -269,6 +268,31 @@ fn tainted_sink_evidence(
         ),
         None => evidence,
     }
+}
+
+/// Replace each catalogue placeholder of `template` in one pass. A value that
+/// holds placeholder text, such as a callee written as `ranges["{callee}"]`,
+/// stays as written. The first token in `tokens` that matches at a position
+/// wins, so list `{callee}()` before `{callee}`.
+fn fill_evidence_template(template: &str, tokens: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        match tokens.iter().find(|(token, _)| tail.starts_with(token)) {
+            Some((token, value)) => {
+                out.push_str(value);
+                rest = &tail[token.len()..];
+            }
+            None => {
+                out.push('{');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The exported callee path of a sink that the row matched through an aliased
@@ -1341,6 +1365,29 @@ mod tests {
         assert!(
             candidate_matchers(&active, &sink, None)
                 .all(|m| !std::ptr::eq(m, &raw const matchers[rows[0]]))
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::literal_string_with_formatting_args,
+        reason = "catalogue evidence placeholders, not format args"
+    )]
+    fn evidence_template_keeps_placeholder_text_inside_a_value() {
+        let callee = "ranges.{callee}.createContextualFragment";
+        let called = format!("{callee}()");
+        let evidence = fill_evidence_template(
+            "Non-literal HTML passed to {callee}(). See {pattern} and {callee}. {other}",
+            &[
+                ("{callee}()", &called),
+                ("{callee}", callee),
+                ("{pattern}", "*.createContextualFragment"),
+            ],
+        );
+        assert_eq!(
+            evidence,
+            "Non-literal HTML passed to ranges.{callee}.createContextualFragment(). \
+             See *.createContextualFragment and ranges.{callee}.createContextualFragment. {other}"
         );
     }
 }
