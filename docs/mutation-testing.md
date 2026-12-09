@@ -5195,49 +5195,65 @@ repository `url` and a `cutoff` commit. The rule is frozen in `SELECTION`:
 
 - First-parent commits after the cutoff, oldest first, with no merge commits.
 - A committer date on or before `2026-12-09T00:00:00Z`.
-- A subject that starts with `fix`.
+- A subject with `fix`, `fixes`, `fixed` or `fixing` as the first word, in
+  any case. A word such as `fixture` does not count.
 - At least one changed source file and one changed test file.
 - At most 5 commits for each project.
 
 A fix commit with a source file and no test file gives no fact (c). The
 ledger counts these commits apart (`fix_without_test`).
 
-The runner comes from the `package.json` of the package that holds the
-changed files, at the parent of the fix. A commit with a runner that
-`fallow mutation` does not support is `unsupported-runner`.
+The package of a commit is the nearest directory with a `package.json` that
+holds each changed file, else the repository root. The runner follows the
+`auto` selection of `fallow mutation` for that package at the parent of the
+fix (see Runners). A package where that selection finds no runner signal and
+has no Vitest dependency is `unsupported-runner`.
 
 ### Facts
 
-The script installs the dependencies with `--ignore-scripts` and runs the
-tests of the fix (the changed test files) with the runner of the project.
+The script installs the dependencies without install scripts and runs the
+changed test files of the fix with the runner of the package. A run that
+cannot start (no test file, a missing build artifact in `dist/`, `lib/`,
+`build/` or `node_modules`, or a config that does not load) is `error`, not
+`fail`.
 
 - Fact (a): at the parent of the fix, `fallow mutation --diff-file` runs on
   the reverse diff of the source files. The mutants are on the lines of the
-  parent that the fix removes or changes. `hit` means at least one of them is
-  `survived` or `no_coverage`. `miss` means each of them is `killed` or
-  `timeout`. `no-mutants` means no mutant is on these lines, for example a
-  fix that only adds lines.
-- Fact (b): the tests of the fix run on the parent sources (the revert).
+  parent that the fix removes or changes. A renamed file keeps its parent
+  name.
+  - `hit`: at least one of these mutants is `survived` or `no_coverage`.
+  - `miss`: each of them is `killed` or `timeout`.
+  - `undecided`: no `hit`, and at least one has another status, for example
+    `runtime_error`.
+  - `no-mutants`: no mutant is on these lines, for example in a fix that only
+    adds lines.
+- Fact (b): the changed test files run on the parent sources (the revert).
   `survived` means they pass. The verdict needs tests that pass on the fix.
-  A test that cannot run there also fails on the revert.
-- Fact (c): `fail-to-pass` means the tests of the fix fail on the revert,
-  pass on the fix, and also fail on the grandparent. The grandparent and
-  the parent form the placebo pair: a test that passes on the grandparent
-  changed its result without the fix (`placebo-flip`).
-- `a_confirmed`: for a `hit`, the mutation run is repeated with the tests of
-  the fix added. `confirmed` means a test of the fix kills a flagged mutant.
-  A test that fails on the parent is a baseline failure there and kills no
-  mutant. So only the tests of the fix that pass on the parent can confirm,
-  and this fact does not confirm the defect itself.
+- Fact (c): `fail-to-pass` means the changed test files fail on the revert,
+  pass on the fix, and also fail on the grandparent. The grandparent and the
+  parent form the placebo pair: a test that passes on the grandparent changed
+  its result without the fix (`placebo-flip`). `fails-on-fix` means the tests
+  fail on the fix itself.
+- `a_confirmed`: for a `hit`, the mutation run is repeated with the changed
+  test files added to the parent. `confirmed` means a changed test file is
+  one of the killers of a flagged mutant. A test that fails on the parent is
+  a baseline failure there and kills no mutant. So only the changed tests
+  that pass on the parent can confirm, and this fact does not confirm the
+  defect itself.
 
 The first 10 commits with a `hit` or `miss` and passing tests on the fix get
-3 more fresh runs. `repeats` records the verdicts of each run and the count
-of mutants with a different status.
+3 more fresh runs of fact (a), the revert, the fix and the placebo. The
+confirm run is not repeated. `repeats` records the verdicts (a), (b) and (c)
+of each run and the count of mutants with a different status.
 
 The colord fixture checks the WCAG contrast ratio of `hsl(258 24% 36%)` and
 `hsl(13 62% 77%)` in both orders, in 3 fresh processes for each revision. At
 `42528dbb` the ratios are 4.50 and 4.48, and `isReadable` is `true` and
 `false`. At `2ac7d8ed` both ratios are 4.49.
+
+Each saved result carries a key of its inputs: the Fallow version, the time
+budget, the oracles commit, the selection rule and the repeat count. A saved
+result with another key is measured again.
 
 ### Results
 
@@ -5245,24 +5261,30 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 
 | Measure | Count | Rate | Interval |
 |---|---|---|---|
-| (a) `hit` of `hit` and `miss` | 48 of 65 | 0.74 | 0.62 to 0.83 |
-| (a) `hit` of `hit` and `miss`, `fail-to-pass` commits only | 38 of 53 | 0.72 | 0.58 to 0.82 |
-| (b) the revert survives the tests of the fix | 2 of 89 | 0.02 | 0.01 to 0.08 |
-| (c) `fail-to-pass` of the commits with a test result | 87 of 132 | 0.66 | 0.58 to 0.73 |
-| `a_confirmed` of the checked `hit` commits | 8 of 45 | 0.18 | 0.09 to 0.31 |
+| (a) `hit` of `hit` and `miss` | 59 of 78 | 0.76 | 0.65 to 0.84 |
+| (a) `hit` of `hit` and `miss`, `fail-to-pass` commits only | 48 of 65 | 0.74 | 0.62 to 0.83 |
+| (b) the revert survives the tests of the fix | 2 of 104 | 0.02 | 0.01 to 0.07 |
+| (c) `fail-to-pass` of the commits whose tests pass on the fix | 102 of 104 | 0.98 | 0.93 to 1.00 |
+| `a_confirmed` of the checked `hit` commits | 8 of 56 | 0.14 | 0.07 to 0.26 |
 
-- The rule selected 283 commits in 70 projects. The corpus has 4,634 fix
-  commits with a test and 451 fix commits without a test after the cutoffs.
-- 143 commits use a runner that `fallow mutation` does not support, and 5
-  commits failed to install. 135 commits have a measurement.
-- Fact (a) failed on 45 of the 135 commits: 29 with a Vitest version below
-  4.1, 13 with a baseline failure, and 3 with a Vitest config that did not
-  load. 23 commits had no mutant on the changed lines.
-- 43 commits fail their tests on the fix. Most of these tests import build
-  output (`dist/`, compiled sources or workspace packages) that an install
-  with `--ignore-scripts` does not make.
-- The 10 repeated commits gave the same verdicts and the same status for
-  each mutant in all 4 runs.
+- The corpus has 70 projects. After the cutoffs it has 4,644 fix commits
+  with a test and 454 fix commits without a test. The rule selected 286
+  commits from 60 projects.
+- 121 commits have no supported runner, for example Jest, Mocha or AVA.
+  5 commits failed to install, because the npm config of the host refuses a
+  remote tarball dependency. 160 commits have a measurement.
+- Fact (a) failed on 54 of the 160 commits: 30 with a Vitest version below
+  4.1, 13 with a baseline failure, 7 with a Vitest config that did not load,
+  and 4 where the run starts at the root of a workspace that installs Vitest
+  only in its packages. 26 commits had no mutant on the changed lines, and 2
+  were `undecided`.
+- 26 commits fail their tests on the fix. In the logs that were read, the
+  cause is a setup gap: a workspace package that is not built, or a
+  generated file. Fact (b) and the fact (c) rate leave these commits out.
+- The 2 reverts that survive: one fix commit reverts an earlier change, and
+  in the other the changed tests pass with and without the fix.
+- The 10 repeated commits gave the same verdicts (a), (b) and (c) and the
+  same status for each mutant in all 4 runs.
 - The colord fixture passed.
 
 ### Limits
@@ -5273,6 +5295,8 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
   survivor points at the defect.
 - Fact (b) and fact (c) use only the changed test files. A test file that
   only the fix changes can depend on a helper that the fix also changes.
+- The install runs no build step, so a test that needs build output cannot
+  run. The setup patterns catch only some of these runs.
 - The corpus holds small libraries. The results do not describe large
   applications.
 

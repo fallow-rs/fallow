@@ -182,6 +182,12 @@ export const detectRunner = (
   return null;
 };
 
+/**
+ * A path in a hidden directory (such as `.github/`) or in `node_modules`.
+ * The test discovery of `fallow mutation` does not list these files.
+ */
+const HIDDEN_OR_VENDOR = /(?:^|\/)(?:\.[^/]+|node_modules)\//u;
+
 /** The `git grep -E` pattern of an import of a test module. */
 const TEST_MODULE_PATTERN =
   "(from|import|require)[ (]*[\"'](vitest|vite-plus/test|bun:test|node:test)[\"']";
@@ -195,7 +201,7 @@ export const countTestImports = (grepOutput) => {
   const modules = new Map();
   for (const line of grepOutput.split("\n")) {
     const match = /^[^:]+:(.+?):.*?["'](vitest|vite-plus\/test|bun:test|node:test)["']/u.exec(line);
-    if (match === null || !isTestFile(match[1])) continue;
+    if (match === null || !isTestFile(match[1]) || HIDDEN_OR_VENDOR.test(match[1])) continue;
     const key = {
       vitest: "vitest",
       "vite-plus/test": "vitest",
@@ -949,6 +955,7 @@ const countBy = (items, key) => {
 const ERROR_CLASSES = [
   ["runner-version", /is not supported; the supported range/u],
   ["config-load", /config-load-failed/u],
+  ["runner-not-found", /runner-not-found/u],
   ["baseline-failure", /test suite fails with no active mutant/u],
   ["diff-not-applied", /FALLOW_MUTATION_DIFF_NOT_APPLIED|cannot be placed/u],
 ];
@@ -966,7 +973,10 @@ export const summarize = (results) => {
   );
   const aCounted = measured.filter((commit) => commit.a.verdict !== "error");
   const bDecided = measured.filter((commit) => commit.b !== "error");
-  const cDecided = measured.filter((commit) => commit.c !== "error");
+  // A test that fails on the fix itself cannot show a flip. In the corpus
+  // this is mostly a setup gap (an unbuilt workspace package or a generated
+  // file), so these commits stay out of the denominator.
+  const cDecided = measured.filter((commit) => commit.c !== "error" && commit.c !== "fails-on-fix");
   const proven = measured.filter((commit) => commit.c === "fail-to-pass");
   const provenDecided = proven.filter(
     (commit) => commit.a.verdict === "hit" || commit.a.verdict === "miss",

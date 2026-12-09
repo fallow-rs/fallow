@@ -140,6 +140,8 @@ test("countTestImports counts each test file once per test module", () => {
     "abc:src/helper.ts:from 'vitest'",
     "abc:test/c.test.ts:from 'vite-plus/test'",
     "abc:test/d.test.ts:require('bun:test')",
+    "abc:.github/scripts/classify.test.cjs:require('node:test')",
+    "abc:node_modules/x/test/y.test.js:from 'vitest'",
   ].join("\n");
   assert.deepEqual(countTestImports(grep), { vitest: 2, bun: 1, node: 1 });
   assert.deepEqual(countTestImports(""), { vitest: 0, bun: 0, node: 0 });
@@ -323,6 +325,10 @@ test("errorClass sorts the messages of failed runs", () => {
     ),
     "baseline-failure",
   );
+  assert.equal(
+    errorClass("the mutation companion init failed: runner-not-found: vitest is not installed"),
+    "runner-not-found",
+  );
   assert.equal(errorClass("something else"), "other");
   assert.equal(errorClass(undefined), "other");
 });
@@ -435,6 +441,7 @@ test("summarize counts verdicts and rates over measured commits", () => {
         measured("hit", "killed", "fail-to-pass"),
         measured("miss", "survived", "no-flip"),
         measured("no-mutants", "killed", "fail-to-pass"),
+        measured("error", "error", "fails-on-fix"),
         { status: "unsupported-runner" },
       ],
     },
@@ -442,13 +449,14 @@ test("summarize counts verdicts and rates over measured commits", () => {
   ]);
   assert.equal(summary.projects, 2);
   assert.equal(summary.projects_with_selection, 1);
-  assert.equal(summary.selected, 4);
-  assert.deepEqual(summary.status, { measured: 3, "unsupported-runner": 1 });
+  assert.equal(summary.selected, 5);
+  assert.deepEqual(summary.status, { measured: 4, "unsupported-runner": 1 });
   assert.equal(summary.rates.a_hit_of_decided.total, 2);
   assert.equal(summary.rates.a_hit_of_decided.hits, 1);
   assert.equal(summary.rates.a_hit_of_measured.total, 3);
   assert.equal(summary.rates.b_revert_survives.hits, 1);
   assert.equal(summary.rates.c_fail_to_pass.hits, 2);
+  assert.equal(summary.rates.c_fail_to_pass.total, 3);
   assert.equal(summary.rates.a_hit_given_c_fail_to_pass.total, 1);
   assert.equal(summary.rates.a_hit_given_c_fail_to_pass.hits, 1);
 });
