@@ -1762,6 +1762,72 @@ fn bun_preload_files_and_their_imports_are_support_files_without_bun_types() {
     );
 }
 
+/// A Bun preload file is a setup file: `bun test` does not list it, so it
+/// is no static test file, and a source file that only the preload file
+/// reaches has no test coverage (#6036).
+#[test]
+fn bun_preload_files_are_not_static_test_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::create_dir_all(root.join("test")).expect("create test");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"bun-preload","private":true,"type":"module","exports":"./src/a.ts","scripts":{"test":"bun test"},"devDependencies":{"@types/bun":"1.4.3"}}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join("bunfig.toml"),
+        "[test]\npreload = [\"./test/setup.ts\"]\n",
+    )
+    .expect("write bunfig.toml");
+    std::fs::write(
+        root.join("test/setup.ts"),
+        "import \"../src/a\";\nimport \"../src/setup-only\";\n",
+    )
+    .expect("write setup.ts");
+    std::fs::write(
+        root.join("src/a.ts"),
+        "export function inRange(n: number): boolean {\n  return n > 0 && n < 10;\n}\n",
+    )
+    .expect("write a.ts");
+    std::fs::write(
+        root.join("src/setup-only.ts"),
+        "export function flag(n: number): boolean {\n  return n > 0;\n}\n",
+    )
+    .expect("write setup-only.ts");
+    std::fs::write(
+        root.join("src/a.test.ts"),
+        "import { inRange } from \"./a\";\ninRange(5);\n",
+    )
+    .expect("write a.test.ts");
+
+    let plan = plan_mutations_for_session(
+        &session(&root),
+        &MutationPlanRequest::new(MutationScope::All),
+    )
+    .expect("plan");
+    let a_file = plan
+        .files
+        .iter()
+        .find(|file| file.path == "src/a.ts")
+        .expect("src/a.ts is planned");
+    assert_eq!(a_file.static_test_files, vec!["src/a.test.ts"]);
+    assert_eq!(plan.test_files, vec!["src/a.test.ts"]);
+    assert!(
+        plan.support_files
+            .iter()
+            .any(|path| path == "test/setup.ts"),
+        "the result cache keys on the preload file: {:?}",
+        plan.support_files
+    );
+    assert_eq!(
+        dispositions(&plan).get("src/setup-only.ts"),
+        Some(&set(&[NO_COVERAGE])),
+        "a file that only a preload file reaches has no test coverage"
+    );
+}
+
 /// A copy of the `mutation-config-reach` fixture, with `extra` added to the
 /// end of the file at each root-relative path.
 fn config_reach_copy(extra: &[(&str, &str)]) -> tempfile::TempDir {
