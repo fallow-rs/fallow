@@ -1,6 +1,8 @@
 //! The opt-in second dry run of `--repeat-dry-run` (issue #5994).
 
-use super::repeat_dry::{NONDETERMINISTIC_HITS, NONDETERMINISTIC_RESULT};
+use super::repeat_dry::{
+    NONDETERMINISTIC_DUPLICATE, NONDETERMINISTIC_HITS, NONDETERMINISTIC_RESULT,
+};
 use super::*;
 
 fn repeat_config() -> ScheduleConfig {
@@ -77,8 +79,45 @@ fn a_test_that_loses_a_mutant_in_the_second_dry_run_decides_no_mutant() {
     assert_eq!(status(&outcome, "m1"), MutantStatus::NoCoverage);
     assert_eq!(
         outcome.results["m2"].killed_by.as_deref(),
-        Some(tid("t2").as_str()),
-        "a whole-file run must not give the dropped t1 back to m2"
+        Some(tid("t2").as_str())
+    );
+}
+
+#[test]
+fn the_whole_file_retry_of_a_survivor_leaves_out_a_dropped_test() {
+    let dry = || DryRunResult {
+        tests: vec![
+            test("t1", 2.0, TestStatus::Pass),
+            test("t2", 100.0, TestStatus::Pass),
+            test("t3", 5.0, TestStatus::Pass),
+        ],
+        ..standard_dry()
+    };
+    let spawner = FakeSpawner::new(script(
+        move |index| {
+            let mut result = dry();
+            if index == 1 {
+                result.hits.insert(tid("t1"), vec!["m2".to_owned()]);
+            }
+            result
+        },
+        |_, run| Ok(run_result(run, RunStatus::Survived, None)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &repeat_config()).expect("run");
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Survived);
+    let runs: Vec<Vec<String>> = spawner
+        .runs()
+        .into_iter()
+        .filter(|(_, run)| run.mutant_id.as_deref() == Some("m2"))
+        .map(|(_, run)| run.test_ids)
+        .collect();
+    assert!(
+        runs.iter().any(|tests| tests.contains(&tid("t3"))),
+        "the retry widens to the file: {runs:?}"
+    );
+    assert!(
+        runs.iter().all(|tests| !tests.contains(&tid("t1"))),
+        "no run of m2 gives the dropped t1 back: {runs:?}"
     );
 }
 
@@ -172,8 +211,50 @@ fn a_duplicate_id_in_the_second_dry_run_changes_the_result_of_a_test() {
     });
     assert_eq!(
         baseline_message(&outcome, &tid("t2")).as_deref(),
-        Some(NONDETERMINISTIC_RESULT)
+        Some(NONDETERMINISTIC_DUPLICATE)
     );
+}
+
+#[test]
+fn a_duplicate_id_of_an_excluded_file_is_no_change() {
+    let outcome = repeat_run(|| DryRunResult {
+        duplicate_test_ids: vec![tid("t2")],
+        unhandled_errors: vec![UnhandledError {
+            message: "after hook failed".to_owned(),
+            file: Some("test/a.test.ts".to_owned()),
+        }],
+        ..standard_dry()
+    });
+    assert_eq!(
+        baseline_message(&outcome, &tid("t2")).as_deref(),
+        Some(NONDETERMINISTIC_RESULT),
+        "the file error decides, not the duplicate"
+    );
+}
+
+#[test]
+fn a_file_target_with_no_test_left_selects_no_test() {
+    let spawner = FakeSpawner::new(script(
+        |index| DryRunResult {
+            duplicate_test_ids: if index == 1 {
+                vec![tid("t1"), tid("t2")]
+            } else {
+                Vec::new()
+            },
+            ..standard_dry()
+        },
+        |_, run| Ok(killed_by_first_test(run)),
+    ));
+    let config = ScheduleConfig {
+        targets: vec!["test/a.test.ts".to_owned()],
+        ..repeat_config()
+    };
+    let error = run_schedule(&spawner, &plan(&["m2"]), &config).expect_err("a stop");
+    let ScheduleError::UnmatchedTargets(targets) = &error else {
+        panic!("{error:?}");
+    };
+    assert!(targets[0].test_ids.is_empty());
+    assert_eq!(targets[0].unmatched, Some(targets::Unmatched::NoTest));
 }
 
 #[test]

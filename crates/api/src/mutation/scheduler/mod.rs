@@ -1881,7 +1881,7 @@ pub fn run_schedule_with_progress(
     let mut phase = joined_dry_phase(spawner, link, inputs, config, (progress, &mut outcome))?;
     let foreign_durations = std::mem::take(&mut phase.foreign_durations);
     runner.first_dry_run = phase.serial;
-    let (mut facts, target_ids, links) = read_dry_phase(
+    let (mut facts, mut target_ids, links) = read_dry_phase(
         plan,
         config,
         (runner.caps, files),
@@ -1891,9 +1891,12 @@ pub fn run_schedule_with_progress(
     )?;
     facts.foreign_durations = foreign_durations;
     let repeat = (spawner, plan, config, runner.caps);
-    if let Err(error) =
-        repeat_dry::repeat_dry_run(repeat, &dry_files, &phase.result, &mut facts, &mut outcome)
-    {
+    if let Err(error) = repeat_dry::repeat_dry_run(
+        repeat,
+        (&dry_files, &phase.result),
+        (&mut facts, &mut target_ids),
+        &mut outcome,
+    ) {
         shutdown_all(links);
         return Err(error);
     }

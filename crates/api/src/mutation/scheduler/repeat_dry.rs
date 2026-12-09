@@ -12,9 +12,13 @@
 use super::dry_phase::{DryPhase, drop_tests, dry_phase, shutdown_all};
 use super::*;
 
-/// The reason of a test that passed in the dry run and did not pass, or got
-/// a new duplicate id, in the second dry run.
+/// The reason of a test that passed in the dry run and did not pass in the
+/// second dry run.
 pub(super) const NONDETERMINISTIC_RESULT: &str = "nondeterministic: the test passed in the dry run, but not in a second dry run with no active mutant";
+
+/// The reason of a test that got a duplicate id in the second dry run only.
+pub(super) const NONDETERMINISTIC_DUPLICATE: &str =
+    "nondeterministic: the test got a duplicate id in a second dry run with no active mutant";
 
 /// The reason of a test that reached other mutants in the second dry run.
 pub(super) const NONDETERMINISTIC_HITS: &str =
@@ -47,14 +51,15 @@ fn reached<'a>(facts: &'a DryRunFacts, test: &str) -> BTreeSet<&'a str> {
         .collect()
 }
 
-/// The test ids that `second` duplicates and `first` does not. An id that
-/// the first dry run already duplicates keeps the rules of a normal run.
-fn new_duplicates<'a>(first: &DryRunResult, second: &'a DryRunResult) -> FxHashSet<&'a str> {
-    second
-        .duplicate_test_ids
-        .iter()
-        .filter(|test| !first.duplicate_test_ids.contains(test))
-        .map(String::as_str)
+/// The test ids that `second` duplicates and `first` does not. Both sides
+/// leave out the ids of a file that an unhandled error excludes, as a normal
+/// run does. An id that the first dry run already duplicates keeps the rules
+/// of a normal run.
+fn new_duplicates(first: &DryRunResult, second: &DryRunResult) -> FxHashSet<String> {
+    let known: FxHashSet<String> = reported_duplicates(first).into_iter().collect();
+    reported_duplicates(second)
+        .into_iter()
+        .filter(|test| !known.contains(test))
         .collect()
 }
 
@@ -77,8 +82,10 @@ pub(super) fn compare(
         .passing
         .iter()
         .filter_map(|(test, (file, _))| {
-            if !second.passing.contains_key(test) || duplicated.contains(test.as_str()) {
+            if !second.passing.contains_key(test) {
                 Some((test.clone(), NONDETERMINISTIC_RESULT))
+            } else if duplicated.contains(test) {
+                Some((test.clone(), NONDETERMINISTIC_DUPLICATE))
             } else if !incomplete.contains(file.as_str())
                 && reached(first, test) != reached(second, test)
             {
@@ -99,11 +106,13 @@ pub(super) fn compare(
 }
 
 /// Applies `changes` to `facts`: each changed test becomes a baseline
-/// failure, and each changed static mutant is no longer static.
-pub(super) fn apply(facts: &mut DryRunFacts, changes: Changes) {
+/// failure, and each changed static mutant is no longer static. Gives the
+/// dropped tests.
+pub(super) fn apply(facts: &mut DryRunFacts, changes: Changes) -> FxHashSet<String> {
     for id in &changes.statics {
         facts.static_ids.remove(id);
     }
+    let dropped = changes.tests.iter().map(|(test, _)| test.clone()).collect();
     drop_tests(
         facts,
         changes
@@ -111,6 +120,32 @@ pub(super) fn apply(facts: &mut DryRunFacts, changes: Changes) {
             .into_iter()
             .map(|(test, reason)| (test, reason.to_owned())),
     );
+    dropped
+}
+
+/// Removes the `dropped` tests from the `--kill-matrix-for` targets, as the
+/// first dry run removes a test with a duplicate id. A target with no test
+/// left selects no test, and the run stops when no target selects a test.
+fn retarget(
+    dropped: &FxHashSet<String>,
+    target_ids: &mut TargetIds,
+    outcome: &mut ScheduleOutcome,
+) -> Result<(), ScheduleError> {
+    let Some(ids) = target_ids else {
+        return Ok(());
+    };
+    ids.retain(|id| !dropped.contains(id));
+    for target in &mut outcome.targets {
+        let selected = !target.test_ids.is_empty();
+        target.test_ids.retain(|id| !dropped.contains(id));
+        if selected && target.test_ids.is_empty() {
+            target.unmatched = Some(targets::Unmatched::NoTest);
+        }
+    }
+    if ids.is_empty() {
+        return Err(ScheduleError::UnmatchedTargets(outcome.targets.clone()));
+    }
+    Ok(())
 }
 
 /// Dry-runs `dry_files` a second time in new companions and applies the
@@ -125,9 +160,8 @@ pub(super) fn repeat_dry_run(
         &ScheduleConfig,
         Capabilities,
     ),
-    dry_files: &[String],
-    first: &DryRunResult,
-    facts: &mut DryRunFacts,
+    (dry_files, first): (&[String], &DryRunResult),
+    (facts, target_ids): (&mut DryRunFacts, &mut TargetIds),
     outcome: &mut ScheduleOutcome,
 ) -> Result<(), ScheduleError> {
     if !config.repeat_dry_run || reserve::expired(config) {
@@ -143,7 +177,7 @@ pub(super) fn repeat_dry_run(
     let named: Vec<String> = outcome
         .targets
         .iter()
-        .filter(|target| duplicated.contains(target.target.as_str()))
+        .filter(|target| duplicated.contains(&target.target))
         .map(|target| target.target.clone())
         .collect();
     if !named.is_empty() {
@@ -157,6 +191,6 @@ pub(super) fn repeat_dry_run(
     if let Some(reach) = &mut outcome.reach {
         reach.shares.clear();
     }
-    apply(facts, changes);
-    Ok(())
+    let dropped = apply(facts, changes);
+    retarget(&dropped, target_ids, outcome)
 }
