@@ -1487,8 +1487,9 @@ gate_detail() {
       [ -n "$files" ] && printf 'fallow could not parse %s' "$files"
       ;;
     guardrail-weakening)
+      # Only a JSON number and a kebab-case kind list reach the log.
       local observed kinds
-      observed=$(read_gate_member guardrail-weakening observed)
+      observed=$(jq_debug -r '.gate_outcomes["guardrail-weakening"].observed | numbers | tostring' "$RESULTS_FILE" 2> /dev/null || true)
       kinds=$(read_gate_member guardrail-weakening threshold_label)
       case "$kinds" in *[!a-z,-]*) kinds="" ;; esac
       [ -n "$observed" ] && printf 'the change weakens %s guardrail(s) (kinds: %s)' "$(trim_gate_number "$observed")" "${kinds:-armed}"

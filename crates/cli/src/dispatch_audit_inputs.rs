@@ -182,7 +182,8 @@ pub(super) fn audit_fail_on_warnings(
 }
 
 /// `--fail-on-weakening` and `--no-fail-on-weakening` override
-/// `audit.failOnWeakening`. A bare `--fail-on-weakening` arms every kind. The
+/// `audit.failOnWeakening`. A bare `--fail-on-weakening` arms every kind, also
+/// next to a list. The
 /// review brief and the walkthrough views never fail a run, so the gate is
 /// off there.
 pub(super) fn audit_fail_on_weakening(
@@ -191,12 +192,12 @@ pub(super) fn audit_fail_on_weakening(
 ) -> audit::WeakeningGate {
     if args.no_fail_on_weakening || audit_renders_brief(args) {
         audit::WeakeningGate::default()
-    } else if let Some(kinds) = &args.fail_on_weakening {
-        if kinds.is_empty() {
-            audit::WeakeningGate::new(fallow_config::WeakeningKind::ALL)
-        } else {
-            audit::WeakeningGate::new(kinds.iter().copied().map(Into::into))
-        }
+    } else if let Some(values) = &args.fail_on_weakening {
+        audit::WeakeningGate::new(
+            values
+                .iter()
+                .flat_map(|value| value.kinds().iter().copied()),
+        )
     } else {
         config
             .fail_on_weakening

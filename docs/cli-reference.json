@@ -11690,6 +11690,12 @@
           "multiple": true,
           "possible_values": [
             {
+              "name": "all",
+              "aliases": [],
+              "help": "Every kind. A bare `--fail-on-weakening` gives this value",
+              "hidden": false
+            },
+            {
               "name": "test-weakened",
               "aliases": [],
               "help": "A test was removed, skipped or focused, or a test file lost assertions",
@@ -11717,7 +11723,7 @@
           "default": null,
           "env": null,
           "help": "Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file",
-          "long_help": "Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file.\n\nWithout a value, every kind fails the run. With a value, only the listed kinds fail it, for example `--fail-on-weakening=test-weakened,threshold-lowered`. The `guardrail-weakening` entry of `gate_outcomes` reports the result. The gate is independent of the audit verdict. The review brief never applies it.",
+          "long_help": "Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file.\n\nWithout a value or with `all`, every kind fails the run. With a list, only the listed kinds fail it, for example `--fail-on-weakening=test-weakened,threshold-lowered`. The `guardrail-weakening` entry of `gate_outcomes` reports the result. The gate is independent of the audit verdict. The review brief never applies it.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,

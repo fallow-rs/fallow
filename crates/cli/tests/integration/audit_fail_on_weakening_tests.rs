@@ -177,3 +177,83 @@ fn brief_stands_down() {
     let (code, json) = audit_json(tmp.path(), &["--brief", "--fail-on-weakening"]);
     assert_eq!(code, 0, "{json}");
 }
+
+/// The scan reads the base text at the merge base, the same commit that the
+/// changed-file list starts from. A security step that the base branch added
+/// after the branch point is not a removal by this branch.
+#[test]
+fn a_step_that_only_the_base_branch_added_is_not_a_removal() {
+    let ci_without_audit = CI.replace("      - run: npm audit --audit-level=high\n", "");
+    let tmp = fixture("{}");
+    let dir = tmp.path();
+    fs::write(dir.join(".github/workflows/ci.yml"), &ci_without_audit).unwrap();
+    commit_all(dir, "no audit step");
+    git(dir, &["checkout", "-b", "feature"]);
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join(".github/workflows/ci.yml"), CI).unwrap();
+    commit_all(dir, "main adds the audit step");
+    git(dir, &["checkout", "feature"]);
+    fs::write(
+        dir.join(".github/workflows/ci.yml"),
+        ci_without_audit.replace("npm test", "npm run test"),
+    )
+    .unwrap();
+    commit_all(dir, "feature edits another line");
+
+    let (code, json) = audit_json(dir, &["--fail-on-weakening=security-check-removed"]);
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(
+        json["gate_outcomes"]["guardrail-weakening"]["observed"],
+        0.0
+    );
+}
+
+/// A renamed workflow reads its base text from the old path, so a security
+/// step that the rename drops is a removal.
+#[test]
+fn a_renamed_workflow_that_drops_a_step_fails_the_gate() {
+    let tmp = fixture("{}");
+    let dir = tmp.path();
+    git(dir, &["checkout", "-b", "feature"]);
+    git(
+        dir,
+        &[
+            "mv",
+            ".github/workflows/ci.yml",
+            ".github/workflows/check.yml",
+        ],
+    );
+    fs::write(
+        dir.join(".github/workflows/check.yml"),
+        CI.replace("      - run: npm audit --audit-level=high\n", ""),
+    )
+    .unwrap();
+    commit_all(dir, "rename the workflow");
+
+    let (code, json) = audit_json(dir, &["--fail-on-weakening=security-check-removed"]);
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(
+        json["gate_outcomes"]["guardrail-weakening"]["observed"],
+        1.0
+    );
+}
+
+/// A bare `--fail-on-weakening` arms every kind, also next to a list.
+#[test]
+fn a_bare_flag_after_a_list_arms_every_kind() {
+    let tmp = fixture("{}");
+    skip_a_test(tmp.path());
+
+    let (code, json) = audit_json(
+        tmp.path(),
+        &[
+            "--fail-on-weakening=suppression-added",
+            "--fail-on-weakening",
+        ],
+    );
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(
+        json["gate_outcomes"]["guardrail-weakening"]["threshold_label"],
+        "all"
+    );
+}

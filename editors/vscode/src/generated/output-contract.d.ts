@@ -20935,7 +20935,8 @@ workspace_package_added?: string[]
 }
 /**
  * One weakening signal: a category, the file it was detected in, and a short
- * human-readable evidence string. Reviewer-private; never gates.
+ * human-readable evidence string. The review brief never gates on it. The
+ * opt-in `guardrail-weakening` gate of `fallow audit` counts it.
  */
 export interface WeakeningSignal {
 kind: WeakeningKind

@@ -23,6 +23,8 @@ pub enum AuditWorsenedArg {
 /// CLI value of `--fail-on-weakening`, mirroring `fallow_config::WeakeningKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum WeakeningKindArg {
+    /// Every kind. A bare `--fail-on-weakening` gives this value.
+    All,
     /// A test was removed, skipped or focused, or a test file lost assertions.
     TestWeakened,
     /// A coverage threshold was lowered, or a Fallow rule became less strict.
@@ -33,13 +35,17 @@ pub enum WeakeningKindArg {
     SecurityCheckRemoved,
 }
 
-impl From<WeakeningKindArg> for fallow_config::WeakeningKind {
-    fn from(value: WeakeningKindArg) -> Self {
-        match value {
-            WeakeningKindArg::TestWeakened => Self::TestWeakened,
-            WeakeningKindArg::ThresholdLowered => Self::ThresholdLowered,
-            WeakeningKindArg::SuppressionAdded => Self::SuppressionAdded,
-            WeakeningKindArg::SecurityCheckRemoved => Self::SecurityCheckRemoved,
+impl WeakeningKindArg {
+    /// The kinds that this value arms.
+    #[must_use]
+    pub fn kinds(self) -> &'static [fallow_config::WeakeningKind] {
+        use fallow_config::WeakeningKind;
+        match self {
+            Self::All => &WeakeningKind::ALL,
+            Self::TestWeakened => &[WeakeningKind::TestWeakened],
+            Self::ThresholdLowered => &[WeakeningKind::ThresholdLowered],
+            Self::SuppressionAdded => &[WeakeningKind::SuppressionAdded],
+            Self::SecurityCheckRemoved => &[WeakeningKind::SecurityCheckRemoved],
         }
     }
 }

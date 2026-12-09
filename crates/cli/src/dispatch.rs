@@ -1619,7 +1619,7 @@ struct AuditDispatchArgs {
     fail_on_warnings: bool,
     /// `--no-fail-on-warnings`.
     no_fail_on_warnings: bool,
-    /// `--fail-on-weakening`, with the listed kinds. Empty lists every kind.
+    /// `--fail-on-weakening`, with the listed kinds. A bare flag gives `all`.
     fail_on_weakening: Option<Vec<crate::cli_args::WeakeningKindArg>>,
     /// `--no-fail-on-weakening`.
     no_fail_on_weakening: bool,

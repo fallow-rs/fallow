@@ -64,6 +64,9 @@ pub struct WeakeningGateResult {
     pub gate: WeakeningGate,
     /// The weakening signals of the armed kinds, ordered by file.
     pub signals: Vec<WeakeningSignal>,
+    /// The security scan stopped before it compared every selected file.
+    /// The gate then fails: an unread file can hold a removed check.
+    pub scan_incomplete: bool,
 }
 
 impl WeakeningGateResult {
@@ -74,7 +77,7 @@ impl WeakeningGateResult {
         let status = if skipped {
             GateStatus::Skipped
         } else {
-            crate::gates::status_of(!self.signals.is_empty())
+            crate::gates::status_of(self.fails(false))
         };
         #[expect(
             clippy::cast_precision_loss,
@@ -94,7 +97,7 @@ impl WeakeningGateResult {
     /// Whether the gate fails the run.
     #[must_use]
     pub fn fails(&self, skipped: bool) -> bool {
-        !skipped && !self.signals.is_empty()
+        !skipped && (!self.signals.is_empty() || self.scan_incomplete)
     }
 }
 
@@ -108,16 +111,24 @@ pub(super) fn evaluate(
         return None;
     }
     let mut signals = super::weakening::signals_from_diff_risk(diff_risk);
-    if gate.arms(WeakeningKind::SecurityCheckRemoved) {
-        signals.extend(super::security_scan::compute_security_step_signals(
+    let scan_incomplete = if gate.arms(WeakeningKind::SecurityCheckRemoved) {
+        let result = super::security_scan::compute_security_step_signals(
             scan.root,
             scan.base_ref,
             scan.changed_files,
-        ));
-    }
+        );
+        signals.extend(result.signals);
+        !result.complete
+    } else {
+        false
+    };
     signals.retain(|signal| gate.arms(signal.kind));
     signals.sort_by(|a, b| a.file.cmp(&b.file));
-    Some(WeakeningGateResult { gate, signals })
+    Some(WeakeningGateResult {
+        gate,
+        signals,
+        scan_incomplete,
+    })
 }
 
 /// The inputs of the security scan.
@@ -148,6 +159,12 @@ pub fn print_failure(result: &WeakeningGateResult) {
             fallow_output::display_text(&signal.file),
             signal.kind.as_str(),
             fallow_output::display_text(&signal.evidence)
+        );
+    }
+    if result.scan_incomplete {
+        eprintln!(
+            "  The security scan stopped before it compared every changed CI and source file, \
+             so the gate fails."
         );
     }
 }
@@ -183,10 +200,24 @@ mod tests {
         let result = WeakeningGateResult {
             gate: WeakeningGate::new([WeakeningKind::TestWeakened]),
             signals: vec![signal(WeakeningKind::TestWeakened, "a.test.ts")],
+            scan_incomplete: false,
         };
         assert!(result.fails(false));
         assert_eq!(result.outcome(false).status, GateStatus::Fail);
         assert!(!result.fails(true));
         assert_eq!(result.outcome(true).status, GateStatus::Skipped);
+    }
+
+    #[test]
+    fn an_incomplete_scan_fails_the_gate_without_a_signal() {
+        let result = WeakeningGateResult {
+            gate: WeakeningGate::new([WeakeningKind::SecurityCheckRemoved]),
+            signals: Vec::new(),
+            scan_incomplete: true,
+        };
+        assert!(result.fails(false));
+        let outcome = result.outcome(false);
+        assert_eq!(outcome.status, GateStatus::Fail);
+        assert_eq!(outcome.observed, Some(0.0));
     }
 }

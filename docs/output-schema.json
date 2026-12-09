@@ -21942,7 +21942,7 @@
         "file",
         "evidence"
       ],
-      "description": "One weakening signal: a category, the file it was detected in, and a short\nhuman-readable evidence string. Reviewer-private; never gates."
+      "description": "One weakening signal: a category, the file it was detected in, and a short\nhuman-readable evidence string. The review brief never gates on it. The\nopt-in `guardrail-weakening` gate of `fallow audit` counts it."
     },
     "WeakeningKind": {
       "oneOf": [

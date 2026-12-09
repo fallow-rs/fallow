@@ -1346,8 +1346,8 @@ pub enum Command {
         /// Fail the audit with exit code 1 when the change weakens a
         /// guardrail. Overrides `audit.failOnWeakening` in the config file.
         ///
-        /// Without a value, every kind fails the run. With a value, only the
-        /// listed kinds fail it, for example
+        /// Without a value or with `all`, every kind fails the run. With a
+        /// list, only the listed kinds fail it, for example
         /// `--fail-on-weakening=test-weakened,threshold-lowered`. The
         /// `guardrail-weakening` entry of `gate_outcomes` reports the result.
         /// The gate is independent of the audit verdict. The review brief
@@ -1359,6 +1359,7 @@ pub enum Command {
             num_args = 0..,
             value_delimiter = ',',
             require_equals = true,
+            default_missing_value = "all",
             help_heading = "Gates"
         )]
         fail_on_weakening: Option<Vec<WeakeningKindArg>>,

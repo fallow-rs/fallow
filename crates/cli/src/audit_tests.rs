@@ -4546,7 +4546,7 @@ fn security_step_scan_distinguishes_deleted_head_from_unreadable_content() {
     ]
     .into_iter()
     .collect();
-    let signals = compute_security_step_signals(&repo, "HEAD", &changed);
+    let signals = compute_security_step_signals(&repo, "HEAD", &changed).signals;
 
     assert!(
         signals
@@ -4590,7 +4590,7 @@ fn security_step_scan_skips_permission_denied_head_file() {
     .expect("permissions should be set");
 
     let changed: FxHashSet<PathBuf> = std::iter::once(repo.join(".gitlab-ci.yml")).collect();
-    let signals = compute_security_step_signals(&repo, "HEAD", &changed);
+    let signals = compute_security_step_signals(&repo, "HEAD", &changed).signals;
 
     assert!(
         signals.is_empty(),

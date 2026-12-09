@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use fallow_api::audit_run::{BaseFileReader, BaseRead};
+use fallow_types::read_guard;
 use rustc_hash::FxHashSet;
 
 use super::weakening;
@@ -39,20 +40,35 @@ fn security_scan_for(root: &Path, git_root: &Path, abs: &Path) -> Option<(Securi
     .then_some((SecurityScan::SinkSubstitution, root_rel))
 }
 
+/// The signals of one security scan, and whether the scan read every file
+/// that it selected.
+pub(super) struct SecurityScanResult {
+    pub signals: Vec<weakening::WeakeningSignal>,
+    /// `false` when git was not available or a base read failed, so some
+    /// selected files were not compared.
+    pub complete: bool,
+}
+
 /// Scan the changed CI files for removed security steps, and the changed
 /// non-test source files for security sink substitution: read each file's
-/// base content via [`BaseFileReader`] and compare it with the head content
-/// on disk. Best-effort, but a read failure never reads as empty content: a
-/// file deleted at head or absent at base scans against `""`, an unreadable
-/// head file is skipped, and a base-reader error stops the scan for the
-/// remaining files (the batch pipe is no longer trustworthy).
+/// base content at the merge base of `base_ref` and `HEAD` (the commit that
+/// the changed-file list starts from), and compare it with the head content
+/// on disk. A renamed file reads its base content from its old path. A file
+/// deleted at head or absent at base scans against `""`. A head file that
+/// resolves outside the repository, is not a regular file or is too large is
+/// skipped. A base-reader error stops the scan for the remaining files (the
+/// batch pipe is no longer trustworthy) and marks the result incomplete.
 pub(super) fn compute_security_step_signals(
     root: &Path,
     base_ref: &str,
     changed_files: &FxHashSet<PathBuf>,
-) -> Vec<weakening::WeakeningSignal> {
+) -> SecurityScanResult {
+    let incomplete = SecurityScanResult {
+        signals: Vec::new(),
+        complete: false,
+    };
     let Some(git_root) = git_toplevel(root) else {
-        return Vec::new();
+        return incomplete;
     };
     let mut files: Vec<(SecurityScan, String, &PathBuf)> = changed_files
         .iter()
@@ -62,27 +78,49 @@ pub(super) fn compute_security_step_signals(
         })
         .collect();
     if files.is_empty() {
-        return Vec::new();
+        return SecurityScanResult {
+            signals: Vec::new(),
+            complete: true,
+        };
     }
     files.sort();
+    let renames = fallow_api::audit_run::renamed_files(root, base_ref);
+    let base_rev = crate::base_worktree::git_short_merge_base(root, base_ref)
+        .unwrap_or_else(|| base_ref.to_owned());
     let Some(mut reader) = BaseFileReader::spawn(root) else {
-        return Vec::new();
+        return incomplete;
     };
 
     let mut signals = Vec::new();
     for (scan, rel_str, abs) in files {
-        let Ok(relative) = abs.strip_prefix(&git_root) else {
+        // The old path of a rename is not a deletion: its text lives on at
+        // the new path, which reads its base text from the old path.
+        if renames.iter().any(|rename| rename.from == *abs) {
+            continue;
+        }
+        let base_abs = renames
+            .iter()
+            .find(|rename| rename.to == *abs)
+            .map_or(abs.as_path(), |rename| rename.from.as_path());
+        let Ok(relative) = base_abs.strip_prefix(&git_root) else {
             continue;
         };
-        let head = match std::fs::read(abs) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(_) => continue,
-        };
-        let base = match reader.read(base_ref, relative) {
+        let head =
+            match read_guard::read_bytes_inside(&git_root, abs, read_guard::DEFAULT_MAX_READ_BYTES)
+            {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(refusal) if refusal.is_not_found() => String::new(),
+                Err(_) => continue,
+            };
+        let base = match reader.read(&base_rev, relative) {
             BaseRead::Content(base) => base,
             BaseRead::Missing => String::new(),
-            BaseRead::Error => break,
+            BaseRead::Error => {
+                return SecurityScanResult {
+                    signals,
+                    complete: false,
+                };
+            }
         };
         let evidence = match scan {
             SecurityScan::CiSteps => weakening::detect_removed_security_steps(&base, &head),
@@ -100,5 +138,8 @@ pub(super) fn compute_security_step_signals(
                 }),
         );
     }
-    signals
+    SecurityScanResult {
+        signals,
+        complete: true,
+    }
 }

@@ -1381,7 +1381,8 @@ fn prepare_audit_brief_external_data(
     changed_files: &FxHashSet<PathBuf>,
     base_ref: &str,
 ) -> AuditBriefExternalData {
-    let security_step_signals = compute_security_step_signals(opts.root, base_ref, changed_files);
+    let security_step_signals =
+        compute_security_step_signals(opts.root, base_ref, changed_files).signals;
     let routing = check.map(|check| routing::brief_routing(opts.root, check, changed_files));
     let diff_evidence = compute_brief_diff_evidence(opts.root, base_ref, opts.walkthrough_file);
     let (dependency_anchors, workspace_packages_added) =
@@ -1718,7 +1719,8 @@ fn compute_audit_brief_data_with_lookups(
             );
             let workspace_packages = input.manifests.workspace_packages_added();
             (
-                compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files),
+                compute_security_step_signals(input.opts.root, input.base_ref, input.changed_files)
+                    .signals,
                 input.check.map(|check| {
                     routing::brief_routing(input.opts.root, check, input.changed_files)
                 }),
@@ -1731,7 +1733,7 @@ fn compute_audit_brief_data_with_lookups(
         &dependency_anchors,
         workspace_packages_added,
     );
-    let weakening_signals = brief_weakening_signals(input.diff_risk, security_step_signals);
+    let weakening_signals = weakening::brief_signals(input.diff_risk, security_step_signals);
 
     // Decision surface: classify the SOLID-3 candidates, rank, cap, and route.
     let decision_surface = Some(compute_decision_surface_with_lookups(
@@ -1955,19 +1957,6 @@ fn compute_review_deltas(
             &base.public_api,
         )
     })
-}
-
-/// The weakening signals of the brief, ordered by file: the diff-risk
-/// findings for tests, thresholds and suppressions, then the CI security-step
-/// signals that only the brief computes.
-fn brief_weakening_signals(
-    diff_risk: &fallow_output::DiffRiskReport,
-    security_step_signals: Vec<weakening::WeakeningSignal>,
-) -> Vec<weakening::WeakeningSignal> {
-    let mut signals = weakening::signals_from_diff_risk(diff_risk);
-    signals.extend(security_step_signals);
-    signals.sort_by(|a, b| a.file.cmp(&b.file));
-    signals
 }
 
 fn build_audit_result(parts: AuditResultParts) -> AuditResult {
