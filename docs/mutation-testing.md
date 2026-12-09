@@ -1559,6 +1559,40 @@ mutant. Their results decide no mutant status.
 
 - A test that fails in the first dry run never covers a mutant. Its message
   is the first error of the test, in the shape that the next item describes.
+- `--repeat-dry-run` (off by default) dry-runs the test files a second
+  time, in new companions, before the mutant runs (issue #5994). The first
+  dry run is then always fresh: the run reuses no stored dry run and adds no
+  dry-run entry, because a test can read an input that changed since. The comparison reads the same
+  facts that decide the jobs, so an excluded file, a file-level hit and a
+  hit that the runner pools for a file count as in a normal run.
+  - A test that passed in the first dry run and does not pass in the
+    second, that gets a new duplicate id there, or that reaches other
+    mutants there, is nondeterministic. It becomes a baseline failure, so
+    no run path selects it: not the covering tests, not the whole-file
+    retry of a survivor, and not the tests of a static mutant.
+  - A runner that pools the hits of a file (Vitest with concurrent tests)
+    gives each test of the file the same hits. A change of one such test
+    then drops each test of the file. The mutants of these tests become
+    `no_coverage`, never a kill that does not repeat.
+  - A mutant that only one dry run reaches while a module loads is not
+    static.
+  - The kill matrix leaves out each such test, as each other baseline
+    failure: a test whose result can change gives no kill evidence.
+  - A test of a file that a dry run marks as incomplete keeps its hits.
+  - A global error in the second dry run stops the run, as in the first.
+    So does a `--kill-matrix-for` target that names a test id that only
+    the second dry run duplicates.
+  - The flag cannot run with `--reach-selection check` (or
+    `mutation.reachSelection: check`), because the check compares the
+    coverage that the flag changes. The run exits with code 2.
+  - Each such message starts with `nondeterministic:`. A mutant that no
+    covering test is left for is `no_coverage`. When the second dry run
+    changes a fact, the run stores no reach record.
+  - The flag costs one more dry run. It does nothing after the
+    `--time-budget` deadline, and a second dry run that started before the
+    deadline runs to its end.
+  Use it before a score gate on a project with flaky tests, and to find
+  the tests that make repeated runs differ (see Measure the flaky rate).
 - A test that fails in a control run (see Run-path self-check) is also a
   baseline failure. Its message says that the test fails in a mutant run
   with no active mutant but passed in the dry run of its whole file. A test
@@ -2434,7 +2468,11 @@ that a retry confirmed. A budgeted run keeps time for these retries (see the
 retry section), so a repeat run with the same `--time-budget` continues
 after the stored results. The file is `<cache dir>/mutation/results.json`. A
 later run uses a stored result when the key is equal, and does not run that
-mutant. The covering tests of a mutant come from the dry run, so the
+mutant. A stored kill counts only when its killing test still passes in the
+dry run of this run. The key covers the tests of the first run, not each
+test of the wider retry of a survivor, so a kill by a retry test that a
+control run or `--repeat-dry-run` dropped makes the mutant run again. The
+journal of `--resume` follows the same rule. The covering tests of a mutant come from the dry run, so the
 dry-run cache (see "Dry-run cache") lets a repeat run skip the dry run of
 each unchanged test file.
 

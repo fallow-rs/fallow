@@ -2682,3 +2682,20 @@ mod watchdog_note;
 
 #[path = "mutation_cli_timeout_cause_tests.rs"]
 mod timeout_cause;
+
+#[test]
+fn repeat_dry_run_refuses_the_reach_check() {
+    let root = Path::new("/repo");
+    let args = MutationArgs {
+        repeat_dry_run: true,
+        reach_selection: Some(ReachSelectionFlag::Check),
+        ..MutationArgs::default()
+    };
+    let error = run_options(&input(root, args, MutationConfig::default()))
+        .expect_err("the two flags conflict");
+    assert!(
+        error.message.contains("--repeat-dry-run"),
+        "{}",
+        error.message
+    );
+}

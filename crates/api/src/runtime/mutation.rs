@@ -819,6 +819,22 @@ struct Execution {
     witness: Option<WitnessSearch>,
 }
 
+impl Execution {
+    /// The execution of a plan with no mutant run and no dry run.
+    fn without_runs(options: &MutationRunOptions, planned: &Planned) -> Self {
+        Self {
+            outcome: None,
+            runner: None,
+            cache: None,
+            resume: unread_journal(options, planned),
+            journal_run_id: None,
+            setup_ms: 0,
+            record: None,
+            witness: None,
+        }
+    }
+}
+
 /// Stores the recorded inputs, then searches the witnesses of the open
 /// tasks, because the search reads the stored inputs.
 fn recording_and_witnesses(
@@ -1155,16 +1171,7 @@ fn execute(
     if schedule.mutants.is_empty()
         && (schedule.unreached.is_empty() || schedule.test_files.is_empty())
     {
-        return Ok(Execution {
-            outcome: None,
-            runner: None,
-            cache: None,
-            resume: unread_journal(options, planned),
-            journal_run_id: None,
-            setup_ms: 0,
-            record: None,
-            witness: None,
-        });
+        return Ok(Execution::without_runs(options, planned));
     }
     progress(MutationProgress::Setup {
         mutants: schedule.mutants.len(),
@@ -1223,6 +1230,7 @@ fn execute(
         reach: super::mutation_reach::schedule_config(options, plan, dry_cache.as_ref()),
         retry_scope: options.retry_scope,
         mutant_time_cap: options.mutant_time_cap.resolve(options.kill_matrix),
+        repeat_dry_run: options.repeat_dry_run,
     };
     let spawner = ProcessSpawner {
         runtime: runtime.path.clone(),

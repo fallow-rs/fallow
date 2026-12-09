@@ -167,6 +167,22 @@ fn a_repeat_run_with_each_file_stored_sends_no_dry_run() {
 }
 
 #[test]
+fn a_repeat_dry_run_reads_and_stores_no_dry_run() {
+    let store = Arc::new(MemoryStore::default());
+    stored_run(&store, &["m9"], 1);
+    let config = ScheduleConfig {
+        repeat_dry_run: true,
+        ..stored_config(&store, 1)
+    };
+    let outcome = run_schedule(&shard_spawner(None), &reach_plan(&["m9"]), &config).expect("run");
+    assert_eq!(
+        outcome.dry_run_reused, 0,
+        "a stored dry run can describe inputs that changed since"
+    );
+    assert!(outcome.dry_run_entries.is_empty());
+}
+
+#[test]
 fn stored_facts_give_the_verdicts_of_a_run_without_the_store() {
     for concurrency in [1, 3] {
         let store = Arc::new(MemoryStore::default());

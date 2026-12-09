@@ -45,6 +45,7 @@ mod timeout_check;
 pub use time_cap::CappedMutant;
 use time_cap::JobStart;
 mod reach_select;
+mod repeat_dry;
 pub use reach_select::{
     KeptBy, ReachConfig, ReachLookup, ReachOutcome, ReachSelection, ShareProbes, is_probe,
 };
@@ -167,6 +168,9 @@ pub struct ScheduleConfig {
     pub retry_scope: RetryScope,
     /// The cap of the estimated test time of one mutant (issue #5501).
     pub mutant_time_cap: Option<Duration>,
+    /// Dry-run the test files a second time and make each test that does
+    /// not repeat its result or its hits a baseline failure (issue #5994).
+    pub repeat_dry_run: bool,
 }
 
 /// The result of one mutant.
@@ -1188,7 +1192,7 @@ fn build_jobs(
         let cache_key = job_key(context, mutant, (&tests, &targets), &test_files)
             .map(|key| narrow_key(key, narrowed));
         if record_stored(
-            context,
+            (context, facts),
             cache_key.as_ref(),
             mutant,
             &tests,
@@ -1877,7 +1881,7 @@ pub fn run_schedule_with_progress(
     let mut phase = joined_dry_phase(spawner, link, inputs, config, (progress, &mut outcome))?;
     let foreign_durations = std::mem::take(&mut phase.foreign_durations);
     runner.first_dry_run = phase.serial;
-    let (mut facts, target_ids, links) = read_dry_phase(
+    let (mut facts, mut target_ids, links) = read_dry_phase(
         plan,
         config,
         (runner.caps, files),
@@ -1886,6 +1890,16 @@ pub fn run_schedule_with_progress(
         phase.links,
     )?;
     facts.foreign_durations = foreign_durations;
+    let repeat = (spawner, plan, config, runner.caps);
+    if let Err(error) = repeat_dry::repeat_dry_run(
+        repeat,
+        (&dry_files, &phase.result),
+        (&mut facts, &mut target_ids),
+        &mut outcome,
+    ) {
+        shutdown_all(links);
+        return Err(error);
+    }
     let index = TestIndex::new(runner.caps, &phase.result);
     runner.index = index.as_ref();
     let context = JobContext {

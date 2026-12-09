@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 
 use super::super::protocol::Ready;
 use super::{
-    Attempt, Job, JobContext, MutantOutcome, Retry, ScheduleConfig, ScheduleOutcome,
+    Attempt, DryRunFacts, Job, JobContext, MutantOutcome, Retry, ScheduleConfig, ScheduleOutcome,
     ScheduledMutant, retry_of, retry_status,
 };
 
@@ -167,14 +167,23 @@ fn targets_digest(targets: &[String]) -> String {
 /// Records the result of an earlier run for `mutant`, and returns true when
 /// one exists. The mutant then needs no job.
 pub(super) fn record_stored(
-    context: &JobContext<'_>,
+    (context, facts): (&JobContext<'_>, &DryRunFacts),
     key: Option<&String>,
     mutant: &ScheduledMutant,
     tests: &[String],
     static_mutant: bool,
     outcome: &mut ScheduleOutcome,
 ) -> bool {
-    let Some(stored) = stored_result(context, key, mutant) else {
+    // The key covers the first-run tests and their files, not each test of
+    // a wider retry. A stored kill by a test that no longer passes, for
+    // example a test that a control run or the second dry run dropped, is no
+    // evidence, so the mutant runs again.
+    let Some(stored) = stored_result(context, key, mutant).filter(|(hit, _)| {
+        hit.killed_by
+            .iter()
+            .chain(&hit.killing_tests)
+            .all(|test| facts.passing.contains_key(test))
+    }) else {
         return false;
     };
     let stored = stored_outcome(stored, tests, static_mutant);

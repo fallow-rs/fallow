@@ -353,6 +353,7 @@ fn config(concurrency: usize) -> ScheduleConfig {
         journal: None,
         retry_scope: RetryScope::File,
         mutant_time_cap: None,
+        repeat_dry_run: false,
     }
 }
 
@@ -3703,6 +3704,8 @@ mod kill_order_tests;
 mod load_window_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
+#[path = "repeat_dry_tests.rs"]
+mod repeat_dry_tests;
 #[path = "retry_order_tests.rs"]
 mod retry_order_tests;
 #[path = "time_cap_tests.rs"]

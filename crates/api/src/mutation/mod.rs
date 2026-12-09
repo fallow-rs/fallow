@@ -456,4 +456,8 @@ pub struct MutationRunOptions {
     pub retry_scope: RetryScope,
     /// The cap of the estimated test time of one mutant.
     pub mutant_time_cap: MutantTimeCap,
+    /// Dry-run the test files a second time before the mutant runs. A test
+    /// that does not repeat its result or the mutants that it reaches becomes
+    /// a baseline failure, so it decides no mutant status. Off by default.
+    pub repeat_dry_run: bool,
 }

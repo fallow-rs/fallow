@@ -488,15 +488,29 @@ fn first_dry_run(
 /// Makes each test of `failed` a baseline failure that covers no mutant, the
 /// same as a test that fails in the dry run.
 fn drop_failed_tests(facts: &mut DryRunFacts, failed: &[FailedTest]) {
-    for test in failed {
-        let file = facts.passing.remove(&test.test_id).map(|(file, _)| file);
+    drop_tests(
+        facts,
+        failed
+            .iter()
+            .map(|test| (test.test_id.clone(), test.message(CONTROL_RUN_FAILURE))),
+    );
+}
+
+/// Makes each test of `tests` a baseline failure with its message. The test
+/// then covers no mutant.
+pub(super) fn drop_tests(
+    facts: &mut DryRunFacts,
+    tests: impl IntoIterator<Item = (String, String)>,
+) {
+    for (test_id, message) in tests {
+        let file = facts.passing.remove(&test_id).map(|(file, _)| file);
         for tests in facts.covering.values_mut() {
-            tests.remove(&test.test_id);
+            tests.remove(&test_id);
         }
         facts.baseline.push(BaselineFailure {
             file,
-            test_id: Some(test.test_id.clone()),
-            message: Some(test.message(CONTROL_RUN_FAILURE)),
+            test_id: Some(test_id),
+            message: Some(message),
             mutant_ids: Vec::new(),
         });
     }
