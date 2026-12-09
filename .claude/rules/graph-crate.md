@@ -5,10 +5,10 @@ paths:
 
 # Graph constraints
 
-- Read `docs/development/repo-map.md`, `docs/reference/detection-internals.md`,
-  and the graph crate source for the affected stage.
-- Preserve stable file identity, deterministic graph traversal, workspace
-  boundaries, re-export propagation, and cycle reporting.
+- Follow `crates/graph/AGENTS.md`. Search `docs/development/repo-map.md` and
+  `docs/reference/detection-internals.md` (for example "Discovery and resolver
+  fallback boundaries") for the stage that you change.
+- Preserve deterministic graph traversal, workspace boundaries, and cycle
+  reporting.
 - Keep resolution conservative across package managers and platform-specific
   extensions.
-- Add focused fixtures and real-project evidence for behavior changes.

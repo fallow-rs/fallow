@@ -1,7 +1,8 @@
 # Task context map
 
 Read the rows in order for the task at hand. Skip the listed surfaces unless
-the change reaches them.
+the change reaches them. For a large reference, search for the section that
+the task needs. Do not read the whole file.
 
 | Task | Read in order | Skip by default |
 |---|---|---|
@@ -24,6 +25,7 @@ the change reaches them.
 | Change docs, skills, or agent routing | [Knowledge architecture](knowledge-architecture.md), [AI tooling](ai-tooling.md), [quality gates](quality-gates.md) | Analyzer internals |
 | Prepare a release | [Release procedure](release-procedure.md), [quality gates](quality-gates.md), [release security](release-security.md), [backwards compatibility](../backwards-compatibility.md), changelog and companion-source contracts | Unchanged analyzer internals |
 | Triage, start, or leave work on an issue | [Issue status](issue-status.md), matching `.agents/skills` workflow | Analyzer internals |
+| Add or move a CI workflow or job | [CI placement](ci-placement.md), `.github/workflows/AGENTS.md`, [release procedure](release-procedure.md) when the release gate changes | Analyzer internals |
 | Prepare a commit or push | [Quality gates](quality-gates.md), active workflow skill | Unrelated reference catalogues |
 | Change a finding that several commands or surfaces report | [Drift contract](drift-contract.md), [review routing](review-routing.md), [quality gates](quality-gates.md) | Unaffected specialist lenses |
 | Review a cross-surface change | [Review routing](review-routing.md), [quality gates](quality-gates.md), affected durable references | Unaffected specialist lenses |

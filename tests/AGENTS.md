@@ -13,7 +13,7 @@ Use this file when editing `tests/**` or adding repo-level fixtures.
 ## Behavior Rules
 
 - Test behavior through public analysis APIs or CLI output, not private implementation details.
-- For bug fixes, include a failing minimal repro and at least one real-project smoke when practical.
+- For bug fixes, follow the bug-fix evidence rule in the root `AGENTS.md`.
 - Normalize dynamic values before snapshots: elapsed time, absolute paths, versions, and platform separators.
 - Prefer path assertions based on `Path::ends_with`, components, or normalized relative strings.
 

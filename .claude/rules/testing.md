@@ -8,13 +8,10 @@ paths:
 
 # Testing conventions
 
-- Read `tests/AGENTS.md`, the affected crate's nested `AGENTS.md`, and
-  `docs/development/quality-gates.md`.
+- Follow `tests/AGENTS.md` and the nested `AGENTS.md` of the affected crate.
+- `docs/development/quality-gates.md` has the test commands. Search it for
+  "Canonical commands" and "Test evidence". Do not read the whole file.
 - Test behavior through the narrowest stable public API, engine, or CLI
   surface that proves the contract.
-- Keep fixtures minimal. Add configuration files only when the behavior needs
-  them.
 - Normalize volatile values and platform-specific paths in assertions and
   snapshots.
-- For bug fixes, add a minimal reproduction, a real-project smoke, and the
-  relevant broad suite.

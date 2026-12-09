@@ -5,8 +5,9 @@ paths:
 
 # MCP constraints
 
-Read `docs/reference/mcp-internals.md` for typed execution, CLI fallback,
-resources, cancellation, telemetry, and Code Mode boundaries. Read the live
+Search `docs/reference/mcp-internals.md` for the section on typed execution,
+CLI fallback, resources, cancellation, telemetry, or Code Mode boundaries.
+Read the live
 `fallow_types::mcp_manifest::MCP_TOOLS` and `MCP_RESOURCES` for the catalogue;
 keep schema and router parity tests authoritative.
 
