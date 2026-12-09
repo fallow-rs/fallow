@@ -402,6 +402,14 @@ test("installCommands follows the lockfile and the package manager", () => {
     "node .yarn/releases/yarn-4.1.0.cjs install --immutable --mode=skip-build",
   );
   assert.equal(first(["yarn.lock"]), "yarn install --frozen-lockfile --ignore-scripts");
+  assert.equal(
+    first(["yarn.lock"], { packageManager: "yarn@4.5.0+sha512.abc" }),
+    "corepack yarn install --immutable --mode=skip-build",
+  );
+  assert.equal(
+    first(["yarn.lock"], { packageManager: "yarn@1.22.22" }),
+    "corepack yarn install --frozen-lockfile --ignore-scripts",
+  );
   assert.equal(first(["bun.lock"]), "bun install --frozen-lockfile --ignore-scripts");
   assert.equal(first(["package-lock.json"]), "npm ci --ignore-scripts --no-audit --no-fund");
   assert.equal(first([]), "npm install --ignore-scripts --no-audit --no-fund");

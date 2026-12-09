@@ -542,6 +542,13 @@ export const installCommands = (files, pkg) => {
       corepack("pnpm", ["install", "--no-frozen-lockfile", "--ignore-scripts"]),
     ];
   }
+  const yarnMajor = Number(/^yarn@(\d+)/u.exec(pkg?.packageManager ?? "")?.[1] ?? 1);
+  if (manager === "yarn" && yarnMajor >= 2) {
+    return [
+      corepack("yarn", ["install", "--immutable", "--mode=skip-build"]),
+      corepack("yarn", ["install", "--mode=skip-build"]),
+    ];
+  }
   if (files.has("yarn.lock") || manager === "yarn") {
     return [
       corepack("yarn", ["install", "--frozen-lockfile", "--ignore-scripts"]),
