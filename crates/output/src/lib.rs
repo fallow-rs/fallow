@@ -85,6 +85,14 @@ pub use mutation_authored::{
 };
 mod mutation_cache;
 mod mutation_cause;
+mod mutation_claims;
+pub use mutation_claims::{
+    MutationClaimAuthority, MutationClaimControl, MutationClaimControlKind, MutationClaimInput,
+    MutationClaimResult, MutationClaimRunOutcome, MutationClaimSide, MutationClaimTest,
+    MutationClaimVerdict, MutationClaimsInput, MutationClaimsInputSchemaVersion,
+    MutationClaimsOutput, MutationClaimsSchemaVersion, MutationClaimsSummary,
+    serialize_mutation_claims_json_output,
+};
 mod mutation_ci;
 mod mutation_plan_runner;
 mod mutation_replay;

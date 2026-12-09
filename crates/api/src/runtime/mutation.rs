@@ -316,6 +316,8 @@ pub(super) struct Planned {
     pub(super) operators: Option<Vec<String>>,
     /// The `dry_run_cache::shares_modules_key` of a default mode Vitest run.
     pub(super) shares_modules_key: Option<String>,
+    /// The `workspaces.patterns` of the config.
+    pub(super) workspace_patterns: Vec<String>,
 }
 
 pub(super) fn plan_for(
@@ -351,6 +353,7 @@ pub(super) fn plan_with_wraps(
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     let session = load_session(&options.analysis, options.operators.as_deref())?;
     let cache_dir = session.config().cache_dir.clone();
+    let workspace_patterns = session.config().workspace_patterns.clone();
     let configured = session.config().mutation.runner;
     before_plan(resolved.root(), &cache_dir)?;
     let (scope, base_ref) = super::mutation_scope::engine_scope(options, &resolved)?;
@@ -434,6 +437,7 @@ pub(super) fn plan_with_wraps(
         runner_projects,
         operators: operator_names,
         shares_modules_key,
+        workspace_patterns,
     })
 }
 
@@ -519,7 +523,7 @@ fn guard_cache_holds_no_planned_file(
     )))
 }
 
-fn take_worktree_snapshot(
+pub(super) fn take_worktree_snapshot(
     root: &Path,
     cache_dir: &Path,
     output_paths: &[PathBuf],

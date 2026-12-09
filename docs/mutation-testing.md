@@ -17,6 +17,7 @@ read-only next steps. It never writes a test and never proposes a code change.
 | `fallow mutation inspect <mutant_id> --replay [--args <json>] [--export <name>]` | yes | `mutation-inspect` with `replay` |
 | `fallow mutation tasks [--report <file>]` | no | `mutation-tasks` |
 | `fallow mutation export [--report <file>]` | no | `mutation-testing-report-schema` document |
+| `fallow mutation claims --claims <file>` | yes | `mutation-claims` |
 | `fallow mutation --recheck [--report <file>] [--mutant <id>]` | yes | `mutation` |
 | `fallow mutation --compare <file>` | yes | `mutation` |
 | `fallow health --mutation-report <file>` | no | `health` |
@@ -3844,6 +3845,107 @@ A verdict document replaces an inline suppression comment:
   refuses authored entries.
 - `--mutants` conflicts with `--plan` and `--recheck`. `inspect`, `tasks`,
   `--recheck` and `--verdicts` do not read authored mutants.
+
+## Claim validation
+
+`fallow mutation claims --claims <file>` checks defect claims that a person
+or a tool outside Fallow wrote. Fallow does not write the test and does not
+judge the authority. It decides only facts that a run shows.
+
+```json
+{
+  "schema_version": "1",
+  "claims": [
+    {
+      "id": "proto-attributes",
+      "test": {
+        "file": "src/Parser.spec.ts",
+        "id": "src/Parser.spec.ts::API > should preserve prototype-named attributes"
+      },
+      "authority": {
+        "file": "README.md",
+        "line": 92,
+        "text": "`attribs` is an object mapping attribute names to values."
+      },
+      "control": { "ref": "8cfe1b888a" }
+    }
+  ]
+}
+```
+
+- `test.id` is the test id of the runner, the same id as in `killed_by`.
+- `control` has exactly one key: `ref` (a git ref) or `patch` (a
+  root-relative patch that `git apply` applies to the current code). A
+  patch must not change the test file, because the control runs the test
+  of the claim.
+- The command checks the document before any test runs. An invalid
+  document, an unknown field, an empty or repeated `id`, a path that leaves
+  the root (also through a symbolic link), a missing test file, a ref that
+  is not a commit, a patch that does not apply, and a patch that changes the
+  test file exit 2 with `FALLOW_MUTATION_CLAIMS_INVALID`. The check is
+  `fallow_api::validate_mutation_claims`, and the document schema is
+  `MutationClaimsInput`.
+- The command needs a git repository. It accepts a dirty worktree, because a
+  new claim test is often not committed.
+
+Each run is a dry run of the test file in a new companion, with no mutant.
+The result of the named test counts: `pass`, `assertion`, `error`, `timeout`
+or `missing` (the file did not load, the test does not exist, the runner
+skipped it, or two tests share the id). Each side runs 3 times:
+
+- current: the project root as it is.
+- control `ref`: a detached snapshot of the ref, with the test file of the
+  worktree copied in, so both sides run the same test on other code.
+- control `patch`: a snapshot of `HEAD` with the changed and untracked files
+  of the worktree, and the patch applied.
+- placebo: a snapshot of `HEAD` with the changed and untracked files of the
+  worktree, so the same code in another directory. A test that fails on the
+  current code and passes on the placebo depends on its checkout (an ignored
+  file, a cache, an absolute path), not on the code.
+
+The snapshots use the snapshot code of `fallow audit`: they link the
+`node_modules` folders of the worktree, and the command removes them at the
+end. Unlike an audit snapshot, each file holds the exact bytes of the
+commit, also a binary file. Each claim gets its own control snapshot, and
+claims share one only when they have the same ref and the same test file.
+The command makes each snapshot before the first test runs, so a file that
+a test writes in the project never reaches a snapshot. A write that passes
+a symbolic link of a snapshot is refused.
+
+Fallow writes no project file. A test that runs on the current code can.
+The command compares the worktree before and after the runs, and
+`changed_paths` lists each path that changed (relative to the git
+toplevel, sorted). The human output shows a warning for them.
+
+The first rule that matches gives the verdict:
+
+1. `error-not-assertion`: a run on the current code failed, and the failure
+   was not an assertion.
+2. `passes-on-current`: each run on the current code passed.
+3. `unstable`: the current runs mix passes and assertion failures, or the
+   control runs mix passes and failures.
+4. `fails-on-control`: each control run failed.
+5. `stale-authority`: `authority.text` does not start on line
+   `authority.line` of `authority.file` in the worktree. Line ends compare as
+   `\n`, and the text can span lines.
+6. `placebo-flip`: a placebo run did not fail with an assertion. Only the
+   kind of the failure counts, not its message.
+7. `confirmed`.
+
+- The control runs only when the current runs did not decide, and the
+  placebo runs only for a claim that reaches rule 6. `control` and `placebo`
+  are absent when they did not run.
+- The claims come back sorted by `id`, and the report holds no duration, so
+  a repeat run and a run of the same claims in another order give the same
+  bytes.
+- The exit code is 0 for each valid document, also when no claim is
+  confirmed. The verdicts are data. The command changes no mutation score
+  and no gate.
+- A companion that does not start on the current code stops the command,
+  because then no claim can get a verdict. On a control or a placebo it
+  gives the run `error`.
+- The command runs the tests of the project on the code of the control
+  ref. Run it only on a ref that you trust as you trust `npm test`.
 
 ## The change of a mutant
 

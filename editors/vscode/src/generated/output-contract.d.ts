@@ -24,7 +24,7 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `dupes`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
 export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
 /**
@@ -124,6 +124,8 @@ kind: "mutation-plan"
 kind: "mutation-inspect"
 }) | (MutationTasksOutput & {
 kind: "mutation-tasks"
+}) | (MutationClaimsOutput & {
+kind: "mutation-claims"
 }))
 /**
  * Schema projection for the audit envelope's exact version.
@@ -2200,6 +2202,23 @@ export type MutationReplaySide = ("original" | "mutant")
  * Version singleton for the open tasks of a mutation report.
  */
 export type MutationTasksSchemaVersion = "1"
+/**
+ * Version singleton for the verdicts of a claim document.
+ */
+export type MutationClaimsSchemaVersion = "1"
+/**
+ * The verdict of one claim. The first rule that matches decides, in this
+ * order.
+ */
+export type MutationClaimVerdict = ("error-not-assertion" | "passes-on-current" | "unstable" | "fails-on-control" | "stale-authority" | "placebo-flip" | "confirmed")
+/**
+ * The kind of control of a claim.
+ */
+export type MutationClaimControlKind = ("ref" | "patch")
+/**
+ * The result of one run of the test of a claim.
+ */
+export type MutationClaimRunOutcome = ("pass" | "assertion" | "error" | "timeout" | "missing")
 /**
  * Discriminator value for [`CodeClimateIssue::kind`].
  */
@@ -25387,6 +25406,107 @@ value: (null | boolean | number | string | unknown[] | {
  * A short text of the value for people.
  */
 text: string
+}
+/**
+ * The envelope of `fallow mutation claims`: the verdict of each claim of
+ * one claim document. It runs the test of each claim.
+ */
+export interface MutationClaimsOutput {
+schema_version: MutationClaimsSchemaVersion
+version: ToolVersion
+/**
+ * The runs of the test on each side of a claim.
+ */
+runs_per_side: number
+/**
+ * The paths of the project, relative to the git toplevel and sorted,
+ * that the test runs on the current code changed. Fallow writes no
+ * project file, so a path here is a write of a test. Absent when no
+ * path changed.
+ */
+changed_paths?: string[]
+summary: MutationClaimsSummary
+/**
+ * The claims, sorted by id.
+ */
+claims: MutationClaimResult[]
+/**
+ * Output discriminator. The root envelope always has the value `mutation-claims`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "mutation-claims"
+}
+/**
+ * The number of claims for each verdict.
+ */
+export interface MutationClaimsSummary {
+/**
+ * The number of claims.
+ */
+claims: number
+/**
+ * The claims with the verdict `confirmed`.
+ */
+confirmed: number
+/**
+ * The claims with another verdict.
+ */
+not_confirmed: number
+}
+/**
+ * The verdict of one claim with its evidence.
+ */
+export interface MutationClaimResult {
+/**
+ * The id of the claim in the document.
+ */
+id: string
+verdict: MutationClaimVerdict
+/**
+ * The project-root-relative path of the test file.
+ */
+test_file: string
+/**
+ * The test id, as the runner names the test.
+ */
+test_id: string
+control_kind: MutationClaimControlKind
+/**
+ * True when the quoted text of the authority starts on the cited line.
+ */
+authority_found: boolean
+current: MutationClaimSide
+/**
+ * The runs on the control. Absent when the runs on the current code
+ * already decide the verdict.
+ */
+control?: (MutationClaimSide | null)
+/**
+ * The runs on the placebo. Absent when an earlier check decides the
+ * verdict.
+ */
+placebo?: (MutationClaimSide | null)
+}
+/**
+ * The runs of one side of a claim, in run order.
+ */
+export interface MutationClaimSide {
+/**
+ * The result of each run.
+ */
+runs: MutationClaimRunOutcome[]
+/**
+ * The runs that passed.
+ */
+passes: number
+/**
+ * The runs that failed with an assertion.
+ */
+assertion_failures: number
+/**
+ * The runs that gave another result: an error, a timeout or a missing
+ * test.
+ */
+error_failures: number
 }
 /**
  * Single CodeClimate-compatible issue inside [`CodeClimateOutput`].

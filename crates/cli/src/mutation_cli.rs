@@ -117,6 +117,20 @@ pub enum MutationSubcommand {
         #[arg(long, value_name = "PATH")]
         report: Option<PathBuf>,
     },
+    /// Check each defect claim of a claim document against its control.
+    /// Runs project code.
+    ///
+    /// Runs the test of each claim three times on the current code, on the
+    /// control (a git ref or a patch) and on a separate checkout of the
+    /// current code, and checks the quoted authority. A claim is
+    /// `confirmed` only when the test fails with an assertion on the
+    /// current code, passes on the control, also fails with an assertion on
+    /// the separate checkout, and the quoted text is on the cited line.
+    Claims {
+        /// The claim document (JSON, `schema_version` "1").
+        #[arg(long, value_name = "PATH")]
+        claims: PathBuf,
+    },
     /// Write a saved report in the open `mutation-testing-report-schema`
     /// format. Runs no code.
     ///
@@ -829,6 +843,9 @@ pub fn run(input: &MutationCliInput<'_>) -> ExitCode {
             output,
             style,
         );
+    }
+    if let Some(MutationSubcommand::Claims { claims }) = &input.subcommand {
+        return claims::run_claims(input, claims);
     }
     if let Some(MutationSubcommand::Inspect {
         mutant_id,
@@ -1663,6 +1680,9 @@ fn run_tasks(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
 
 #[path = "mutation_export.rs"]
 mod export;
+
+#[path = "mutation_claims.rs"]
+mod claims;
 
 /// Writes the saved report as a `mutation-testing-report-schema` document.
 /// The document is JSON with both `--format human` and `--format json`.

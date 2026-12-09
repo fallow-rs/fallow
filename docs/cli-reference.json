@@ -9955,6 +9955,49 @@
           "subcommands": []
         },
         {
+          "name": "claims",
+          "path": "mutation claims",
+          "aliases": [],
+          "help_group": null,
+          "about": "Check each defect claim of a claim document against its control. Runs project code",
+          "long_about": "Check each defect claim of a claim document against its control. Runs project code.\n\nRuns the test of each claim three times on the current code, on the control (a git ref or a patch) and on a separate checkout of the current code, and checks the quoted authority. A claim is `confirmed` only when the test fails with an assertion on the current code, passes on the control, also fails with an assertion on the separate checkout, and the quoted text is on the cited line.",
+          "hidden": false,
+          "usage": "fallow mutation claims [OPTIONS] --claims <PATH>",
+          "always_json": null,
+          "exit_codes": [],
+          "positionals": [],
+          "options": [
+            {
+              "id": "claims",
+              "long": "--claims",
+              "short": null,
+              "aliases": [],
+              "value_name": "PATH",
+              "value_names": [
+                "PATH"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "The claim document (JSON, `schema_version` \"1\")",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": true,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "export",
           "path": "mutation export",
           "aliases": [],

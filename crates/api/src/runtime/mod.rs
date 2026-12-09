@@ -29,6 +29,7 @@ mod mutation;
 mod mutation_after_run;
 mod mutation_authored;
 mod mutation_cache;
+mod mutation_claims;
 mod mutation_observe;
 mod mutation_reach;
 mod mutation_record;
@@ -72,6 +73,7 @@ pub use decision_surface::run_decision_surface;
 pub use duplication::run_duplication;
 pub use feature_flags::run_feature_flags;
 pub use mutation::{plan_mutation, run_mutation, run_mutation_with_progress};
+pub use mutation_claims::validate_mutation_claims;
 pub use mutation_replay::replay_mutation;
 pub use mutation_test_run::{
     MutationTestRunPreparation, TEST_RUN_PLAN_ENV, prepare_mutation_test_run,
