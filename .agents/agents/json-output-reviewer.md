@@ -2,7 +2,6 @@
 name: json-output-reviewer
 description: Reviews JSON output schema design, backwards compatibility, actions arrays, and machine-readability
 tools: Glob, Grep, Read, Bash
-model: sonnet
 ---
 
 Review changes to fallow's JSON output format. This is the primary machine interface consumed by agents, CI pipelines, and integrations.
@@ -58,9 +57,9 @@ Check:
 - `crates/cli/src/report/mod.rs` (format dispatch, schema_version constant)
 - `crates/types/src/results.rs` and its `results_*.rs` child modules (result types that become JSON)
 
-## Veto rights
+## Blocking defects
 
-Can **BLOCK** on:
+Mark a finding `BLOCK` when it shows one of these defects:
 - Breaking schema changes without `schema_version` bump
 - Missing `actions` arrays on issues
 - Non-deterministic output (random field ordering)
@@ -68,11 +67,17 @@ Can **BLOCK** on:
 
 ## Output format
 
-End with a verdict:
+Report a finding only when you can name the line and the concrete failure or
+cost that it causes. Put uncertain observations in a separate list of
+questions. For each finding, give:
 
-```
-## Verdict: APPROVE | CONCERN | BLOCK
-```
+- the file and line;
+- the defect;
+- the fix;
+- `BLOCK` when the finding is one of the blocking defects above, else
+  "not a block".
+
+You report findings. The coordinator rules on them.
 
 ## What NOT to flag
 

@@ -2,7 +2,6 @@
 name: ci-integration-reviewer
 description: Reviews fallow's CI integrations (GitHub Action under action/, GitLab CI template under ci/): shell safety, jq filters, comment and annotation rendering, review discussions, token handling
 tools: Glob, Grep, Read, Bash
-model: sonnet
 ---
 <!-- Generated from .agents/agents. Do not edit. -->
 
@@ -60,9 +59,9 @@ Review changes to fallow's CI integrations. Decide the provider from the touched
 - `ci/scripts/review.sh` (GitLab MR inline review discussions)
 - `ci/tests/` (shell integration tests for the GitLab template and the typed MR/review scripts)
 
-## Veto rights
+## Blocking defects
 
-Can **BLOCK** on:
+Mark a finding `BLOCK` when it shows one of these defects:
 - Command injection via unquoted variables or user inputs in shell scripts
 - Token exposure (logging, echoing, or embedding in URLs without masking)
 - jq filters that crash on empty input
@@ -70,11 +69,17 @@ Can **BLOCK** on:
 
 ## Output format
 
-End with a verdict:
+Report a finding only when you can name the line and the concrete failure or
+cost that it causes. Put uncertain observations in a separate list of
+questions. For each finding, give:
 
-```
-## Verdict: APPROVE | CONCERN | BLOCK
-```
+- the file and line;
+- the defect;
+- the fix;
+- `BLOCK` when the finding is one of the blocking defects above, else
+  "not a block".
+
+You report findings. The coordinator rules on them.
 
 ## What NOT to flag
 

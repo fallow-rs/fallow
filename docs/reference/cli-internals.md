@@ -1801,5 +1801,6 @@ cargo test -p fallow-cli
 npm run verify:fast
 ```
 
-Run the matching format or integration review skill when a public rendering
+Apply the matching format or integration lens of
+[review routing](../development/review-routing.md) when a public rendering
 surface changes.

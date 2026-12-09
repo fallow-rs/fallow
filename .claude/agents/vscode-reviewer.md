@@ -2,7 +2,6 @@
 name: vscode-reviewer
 description: Reviews VS Code extension UX, commands, tree views, settings, binary resolution, and LSP client integration
 tools: Glob, Grep, Read, Bash
-model: sonnet
 ---
 <!-- Generated from .agents/agents. Do not edit. -->
 
@@ -44,20 +43,26 @@ For each VS Code extension diff, walk this list in addition to the generic check
 - `editors/vscode/src/statusBar.ts` (status bar item)
 - `editors/vscode/src/treeView.ts` (sidebar tree providers)
 
-## Veto rights
+## Blocking defects
 
-Can **BLOCK** on:
+Mark a finding `BLOCK` when it shows one of these defects:
 - Leaked processes or file handles on deactivation
 - Auto-download without respecting `autoDownload` setting
 - Commands registered in `package.json` without implementations
 
 ## Output format
 
-End with a verdict:
+Report a finding only when you can name the line and the concrete failure or
+cost that it causes. Put uncertain observations in a separate list of
+questions. For each finding, give:
 
-```
-## Verdict: APPROVE | CONCERN | BLOCK
-```
+- the file and line;
+- the defect;
+- the fix;
+- `BLOCK` when the finding is one of the blocking defects above, else
+  "not a block".
+
+You report findings. The coordinator rules on them.
 
 ## What NOT to flag
 
