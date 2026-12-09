@@ -604,6 +604,9 @@ fn an_authored_task_without_its_patch_has_no_code() {
         Some(MutationStaleReason::PatchMissing)
     );
     assert!(render_text(&missing).contains("--mutants <file>"));
+    let mut control = missing;
+    control.tasks[0].authored.as_mut().unwrap().author = "a\nforged line".to_owned();
+    assert!(render_text(&control).contains("by aforged line:"));
 
     let changed: AuthoredDocument =
         std::iter::once(("positive-zero".to_owned(), authored_spec("n >= 1"))).collect();

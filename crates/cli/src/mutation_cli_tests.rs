@@ -2714,12 +2714,11 @@ fn the_mutants_document_conflicts_with_a_plan_and_fails_closed_before_a_run() {
         #[command(flatten)]
         args: MutationArgs,
     }
-    for other in ["--plan", "--recheck"] {
-        assert!(
-            Command::try_parse_from(["mutation", "--mutants", "authored.json", other]).is_err(),
-            "--mutants with {other}"
-        );
-    }
+    assert!(Command::try_parse_from(["mutation", "--mutants", "authored.json", "--plan"]).is_err());
+    // A recheck takes the document to run the authored mutants of the report.
+    assert!(
+        Command::try_parse_from(["mutation", "--mutants", "authored.json", "--recheck"]).is_ok()
+    );
     let dir = tempfile::tempdir().expect("dir");
     let document = dir.path().join("authored.json");
     std::fs::write(
@@ -2776,6 +2775,13 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
             covering_tests: Vec::new(),
         }),
     };
+    // A kill whose test file is gone does not carry, and an entry without a
+    // run result carries without a count.
+    let mut lost_kill = entry("lost-kill", AuthoredMutantStatus::Killed);
+    lost_kill.result.as_mut().unwrap().killed_by = Some("test/gone.test.js::t".to_owned());
+    let mut not_applied = entry("z-no-match", AuthoredMutantStatus::DoesNotApply);
+    not_applied.result = None;
+    not_applied.reason = Some(fallow_output::AuthoredNotAppliedReason::NoMatch);
     let saved = serde_json::json!({
         "kind": "mutation",
         "mutants": [],
@@ -2783,6 +2789,8 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
         "authored": { "mutants": [
             entry("rerun", AuthoredMutantStatus::Survived),
             entry("kept", AuthoredMutantStatus::Survived),
+            lost_kill,
+            not_applied,
         ] },
     });
     let path = dir.path().join("report.json");
@@ -2811,10 +2819,12 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
         statuses,
         [
             ("kept", AuthoredMutantStatus::Survived),
-            ("rerun", AuthoredMutantStatus::Killed)
+            ("rerun", AuthoredMutantStatus::Killed),
+            ("z-no-match", AuthoredMutantStatus::DoesNotApply)
         ]
     );
     assert_eq!(recheck.carried, 1);
+    assert!(recheck.stale_files.is_empty());
     assert_eq!(recheck.killed, 1);
     assert_eq!(recheck.mutants[0].authored_id.as_deref(), Some("rerun"));
     assert_eq!(recheck.mutants[0].mutant_id, "rerun-mutant");

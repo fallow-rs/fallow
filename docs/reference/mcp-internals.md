@@ -336,7 +336,10 @@ gets the skill of the same version as the tools, with no separate install.
   plan document, and it refuses a Rust root with
   `FALLOW_RUST_UNSUPPORTED_TOOL`. After a `--record-args values` run, a task
   packet can have `witness` with the cached input and the result of each
-  side; the CLI joins them, so the tool stays thin. No MCP tool runs
+  side; the CLI joins them, so the tool stays thin. `mutation_inspect` and
+  `mutation_tasks` forward `mutants` as `--mutants <file>`, with the path
+  rule of `report`: the authored mutants document gives the code of an
+  authored mutant. No MCP tool runs
   mutants in version 1: a run executes the tests of the project, so the agent
   host decides it through the CLI. The descriptions name `fallow mutation`
   for that reason. Code Mode refuses the three tools and names the

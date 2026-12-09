@@ -58,6 +58,8 @@ pub struct Selection {
     authored: Vec<SelectedAuthored>,
     /// Each authored entry of the earlier report.
     previous_authored: Vec<AuthoredMutantResult>,
+    /// The static test files of each file of the earlier report.
+    static_test_files: rustc_hash::FxHashMap<String, Vec<String>>,
     previous: merge::Previous,
 }
 
@@ -117,7 +119,9 @@ impl Selection {
 
     /// Gives the report the earlier entry of each authored mutant that the
     /// recheck did not select. An entry whose file changed loses its earlier
-    /// result, and its file joins the stale files.
+    /// result, and its file joins the stale files. A kill whose test file no
+    /// longer exists does not carry, as for an operator mutant. `carried`
+    /// counts the entries with a run result.
     fn merge_authored(&self, report: &mut MutationReport, merged: &mut merge::Merged) {
         if self.previous_authored.is_empty() {
             return;
@@ -151,11 +155,11 @@ impl Selection {
                     })
                     .map(|bytes| sha256_hex(&bytes))
             });
-            if current.as_deref() == Some(expected) {
-                entries.push(earlier.clone());
-                merged.carried += 1;
-            } else {
+            if current.as_deref() != Some(expected) {
                 stale.insert(earlier.file.clone());
+            } else if self.kill_holds(earlier) {
+                entries.push(earlier.clone());
+                merged.carried += usize::from(earlier.result.is_some());
             }
         }
         entries.sort_by(|left, right| left.id.cmp(&right.id));
@@ -214,6 +218,31 @@ impl Selection {
 }
 
 impl Selection {
+    /// Whether the test file of the killing test of a `killed` or `timeout`
+    /// authored entry still exists, as for an operator mutant.
+    fn kill_holds(&self, entry: &AuthoredMutantResult) -> bool {
+        if !matches!(
+            entry.status,
+            fallow_output::AuthoredMutantStatus::Killed
+                | fallow_output::AuthoredMutantStatus::Timeout
+        ) {
+            return true;
+        }
+        let static_test_files = self
+            .static_test_files
+            .get(&entry.file)
+            .map_or(&[][..], Vec::as_slice);
+        merge::test_files_exist(
+            &self.root,
+            entry
+                .result
+                .as_ref()
+                .and_then(|result| result.killed_by.as_ref())
+                .into_iter(),
+            static_test_files,
+        )
+    }
+
     /// The recheck facts of the selected authored mutants.
     fn authored_section(
         &self,
@@ -343,6 +372,11 @@ pub fn select(
         previous: merge::Previous::parse(&bytes),
         authored,
         previous_authored,
+        static_test_files: report
+            .files
+            .iter()
+            .map(|file| (file.path.clone(), file.static_test_files.clone()))
+            .collect(),
         mutants: chosen
             .into_iter()
             .map(|mutant| Selected {
@@ -425,6 +459,22 @@ fn chosen_authored(
             let mut spec = spec.cloned().ok_or_else(|| {
                 authored_patch_error(entry, fallow_output::MutationStaleReason::PatchMissing)
             })?;
+            if spec
+                .source_sha256
+                .as_deref()
+                .is_some_and(|digest| entry.source_sha256.as_deref() != Some(digest))
+            {
+                return Err(recheck_error(
+                    "FALLOW_MUTATION_SOURCE_CHANGED",
+                    format!(
+                        "the source_sha256 of the document entry `{}` is not the source_sha256 of the report",
+                        entry.id
+                    ),
+                )
+                .with_help(
+                    "a recheck runs the entry on the file of the report; remove the source_sha256 of the entry, or run `fallow mutation --mutants <file>` again",
+                ));
+            }
             spec.source_sha256.clone_from(&entry.source_sha256);
             Ok(SelectedAuthored {
                 spec,

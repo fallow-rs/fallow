@@ -228,7 +228,24 @@ pub fn build_mutation_inspect_args(params: &MutationInspectParams) -> Result<Vec
             report_path(params.root.as_deref(), report.trim()),
         ]);
     }
+    push_mutants(&mut args, params.root.as_deref(), params.mutants.as_deref())?;
     Ok(args)
+}
+
+/// Adds `--mutants <path>` for an authored mutants document.
+fn push_mutants(
+    args: &mut Vec<String>,
+    root: Option<&str>,
+    mutants: Option<&str>,
+) -> Result<(), String> {
+    let Some(mutants) = mutants else {
+        return Ok(());
+    };
+    if mutants.trim().is_empty() {
+        return Err(validation_error_body("mutants must not be empty"));
+    }
+    args.extend(["--mutants".to_owned(), report_path(root, mutants.trim())]);
+    Ok(())
 }
 
 /// Build the CLI arguments of `mutation_tasks`.
@@ -265,6 +282,7 @@ pub fn build_mutation_tasks_args(params: &MutationTasksParams) -> Result<Vec<Str
             report_path(params.root.as_deref(), report.trim()),
         ]);
     }
+    push_mutants(&mut args, params.root.as_deref(), params.mutants.as_deref())?;
     Ok(args)
 }
 
@@ -439,6 +457,29 @@ mod tests {
 
     fn inspect_params(value: serde_json::Value) -> MutationInspectParams {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn inspect_and_tasks_forward_the_authored_mutants_document() {
+        let mutants = Path::new("/repo").join("authored.json");
+        let mutants = mutants.to_string_lossy();
+        let args = build_mutation_inspect_args(&inspect_params(serde_json::json!({
+            "mutant_id": "edge",
+            "root": "/repo",
+            "mutants": "authored.json",
+        })))
+        .unwrap();
+        assert_eq!(args[args.len() - 2..], ["--mutants", mutants.as_ref()]);
+        let tasks: MutationTasksParams = serde_json::from_value(serde_json::json!({
+            "root": "/repo",
+            "mutants": "authored.json",
+        }))
+        .unwrap();
+        let args = build_mutation_tasks_args(&tasks).unwrap();
+        assert_eq!(args[args.len() - 2..], ["--mutants", mutants.as_ref()]);
+        let empty: MutationTasksParams =
+            serde_json::from_value(serde_json::json!({ "mutants": " " })).unwrap();
+        assert!(build_mutation_tasks_args(&empty).is_err());
     }
 
     #[test]

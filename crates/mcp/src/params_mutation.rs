@@ -71,6 +71,12 @@ pub struct MutationInspectParams {
     #[schemars(length(min = 1))]
     pub report: Option<String>,
 
+    /// Path to the authored mutants document of the run (`--mutants`). The
+    /// report holds no text of an authored edit, so the code of an authored
+    /// mutant needs its entry. A relative path resolves as `report` does.
+    #[schemars(length(min = 1))]
+    pub mutants: Option<String>,
+
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -97,6 +103,12 @@ pub struct MutationTasksParams {
     /// `fallow mutation` run saved in the Fallow cache of the project.
     #[schemars(length(min = 1))]
     pub report: Option<String>,
+
+    /// Path to the authored mutants document of the run (`--mutants`). The
+    /// report holds no text of an authored edit, so the code of an authored
+    /// mutant needs its entry. A relative path resolves as `report` does.
+    #[schemars(length(min = 1))]
+    pub mutants: Option<String>,
 
     /// Project root; defaults to the working directory.
     pub root: Option<String>,

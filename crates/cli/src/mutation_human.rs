@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::mutation_authored_saved::printable;
 use crate::report::colorize::Colorize as _;
 use fallow_api::mutation::split_control_run_failure;
 use fallow_output::{
@@ -1621,7 +1622,9 @@ pub fn render_inspect(packet: &MutationInspectOutput) -> String {
         let _ = writeln!(
             out,
             "Authored `{}` by {}: {}",
-            authored.id, authored.author, authored.intent
+            printable(&authored.id),
+            printable(&authored.author),
+            printable(&authored.intent)
         );
     }
     match (&packet.code, packet.stale_reason) {

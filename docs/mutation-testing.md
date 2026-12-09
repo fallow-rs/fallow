@@ -3929,7 +3929,8 @@ mutants document of the run with `--mutants <file>`
   document for the span of a packet.
 - `fallow mutation --recheck --mutants <file>` selects each open authored
   mutant, or the authored mutants of `--mutant`, by entry `id` or
-  `mutant_id`. Without `--mutants`, a recheck selects no authored mutant.
+  `mutant_id`. `--mutant` splits its value at each comma, so name an entry
+  whose `id` holds a comma by its `mutant_id`. Without `--mutants`, a recheck selects no authored mutant.
   Before a test runs, each selected entry must have the patch of the report
   (else exit 2, `FALLOW_MUTATION_AUTHORED_INVALID`), and its file the
   `source_sha256` of the report (else `FALLOW_MUTATION_SOURCE_CHANGED`). The

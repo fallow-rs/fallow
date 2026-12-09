@@ -78,6 +78,14 @@ pub fn authored_document(path: Option<&Path>) -> Result<AuthoredDocument, Progra
         .collect())
 }
 
+/// `text` without control characters, so a document cannot send terminal
+/// escape sequences or start a new output line.
+pub fn printable(text: &str) -> String {
+    text.chars()
+        .filter(|character| !character.is_control())
+        .collect()
+}
+
 /// The entry facts that a task and an inspect packet show.
 pub fn authored_ref(entry: &AuthoredMutantResult) -> MutationAuthoredRef {
     MutationAuthoredRef {

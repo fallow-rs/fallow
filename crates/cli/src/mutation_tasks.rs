@@ -21,7 +21,7 @@ use fallow_output::{
 };
 use fallow_types::envelope::ToolVersion;
 
-use crate::mutation_authored_saved::{AuthoredDocument, authored_code, authored_ref};
+use crate::mutation_authored_saved::{AuthoredDocument, authored_code, authored_ref, printable};
 use crate::mutation_human::{equivalence_hint_text, export_test_files_note};
 use crate::mutation_inspect::{
     SavedMutant, SavedReport, SavedWitness, mutant_code, report_input_error, report_relative_path,
@@ -485,7 +485,9 @@ fn item_body(task: &MutationTask) -> ItemBody {
     if let Some(authored) = &task.authored {
         body.notes.push(format!(
             "authored `{}` by {}: {}",
-            authored.id, authored.author, authored.intent
+            printable(&authored.id),
+            printable(&authored.author),
+            printable(&authored.intent)
         ));
     }
     if task.status == MutantStatus::Survived

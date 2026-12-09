@@ -753,6 +753,7 @@ mod tests {
         MutationInspectParams {
             mutant_id: mutant_id.into(),
             report: None,
+            mutants: None,
             root: None,
             config: None,
             allow_remote_extends: None,

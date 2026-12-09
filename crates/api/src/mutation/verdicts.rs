@@ -222,7 +222,8 @@ pub fn validate_mutation_verdicts(verdict_json: &[u8]) -> Result<(), Programmati
 /// is not an error, because one verdict document serves many scoped runs.
 /// The summary and the function results are recomputed. A verdict for an
 /// authored mutant matches its entry `id` or its `mutant_id`, with the same
-/// effects, and changes only the `authored` section.
+/// effects, and changes only the `authored` section. A key that matches an
+/// operator mutant matches no authored mutant.
 ///
 /// # Errors
 ///
@@ -270,10 +271,17 @@ pub fn apply_mutation_verdicts(
             }
         }
     }
+    // An operator mutant id wins over an authored id of the same text, as in
+    // `inspect` and `--recheck`, so one verdict never changes two mutants.
+    let authored_keys: FxHashSet<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| !matched.contains(*key))
+        .collect();
     if let Some(authored) = report.authored.as_mut() {
         join_authored(
             authored,
-            &keys,
+            &authored_keys,
             &mut Lists {
                 applied: &mut applied,
                 contradicted: &mut contradicted,
@@ -851,5 +859,22 @@ mod tests {
         assert_eq!(join.contradicted, ["b-killed"]);
         assert_eq!(join.deferred, ["c-not-applied"]);
         assert!(join.unmatched.is_empty());
+    }
+
+    #[test]
+    fn an_operator_id_wins_over_an_authored_id_of_the_same_text() {
+        use fallow_output::AuthoredMutantStatus as Status;
+        let mut report = report(vec![mutant("m1", MutantStatus::Survived)]);
+        report.authored = Some(fallow_output::MutationAuthoredOutput::new(vec![authored(
+            "m1",
+            Status::Survived,
+        )]));
+
+        apply_mutation_verdicts(&mut report, &document(&["m1"])).unwrap();
+
+        assert_eq!(report.mutants[0].status, MutantStatus::Equivalent);
+        let authored = report.authored.as_ref().unwrap();
+        assert_eq!(authored.mutants[0].status, Status::Survived);
+        assert_eq!(report.verdicts.as_ref().unwrap().applied, ["m1"]);
     }
 }

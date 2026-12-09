@@ -366,6 +366,14 @@ fn an_authored_recheck_needs_the_document_patch_and_the_report_source() {
     );
     assert!(error.message.contains("patch_sha256"), "{}", error.message);
 
+    let mut pinned = authored_spec("open", "a - b");
+    pinned.source_sha256 = Some("0".repeat(64));
+    let error = select(&path, dir.path(), &[], Some(&document(&[pinned]))).unwrap_err();
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_SOURCE_CHANGED")
+    );
+
     let moved = authored_report(&[], &[authored_entry("open", "survived", "0000")]);
     let (dir, path) = project(&moved);
     let doc = document(&[authored_spec("open", "a - b")]);
