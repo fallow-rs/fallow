@@ -165,7 +165,11 @@ fn find_duplicate_shingles(files: &[TokenizedFile], window: usize) -> FxHashSet<
         .iter()
         .map(|file| shingle_count(file.hashed_tokens.len(), window))
         .collect();
-    let mut hashes = vec![0_u64; counts.iter().sum()];
+    let total_shingles: usize = counts.iter().sum();
+    if total_shingles < 2 {
+        return FxHashSet::default();
+    }
+    let mut hashes = vec![0_u64; total_shingles];
     let mut slices = Vec::with_capacity(files.len());
     let mut rest = hashes.as_mut_slice();
     for &count in &counts {
@@ -173,23 +177,38 @@ fn find_duplicate_shingles(files: &[TokenizedFile], window: usize) -> FxHashSet<
         slices.push(slice);
         rest = tail;
     }
+    let base_power = shingle_base_power(window);
     files
         .par_iter()
         .zip(slices.into_par_iter())
         .for_each(|(file, slice)| {
-            let mut slots = slice.iter_mut();
-            for_each_rolling_shingle_hash(&file.hashed_tokens, window, |hash| {
-                if let Some(slot) = slots.next() {
-                    *slot = hash;
-                }
-            });
+            fill_rolling_shingle_hashes(&file.hashed_tokens, window, base_power, slice);
         });
     hashes.par_sort_unstable();
-    hashes
-        .windows(2)
-        .filter(|pair| pair[0] == pair[1])
-        .map(|pair| pair[0])
-        .collect()
+
+    // Compact duplicate hashes in place so the hash set allocates once at exact
+    // size without rehashing or re-inserting repeated entries.
+    let mut write = 0_usize;
+    let mut i = 0_usize;
+    while i + 1 < hashes.len() {
+        let h = hashes[i];
+        if hashes[i + 1] == h {
+            hashes[write] = h;
+            write += 1;
+            i += 2;
+            while i < hashes.len() && hashes[i] == h {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    hashes.truncate(write);
+    hashes.shrink_to_fit();
+
+    let mut duplicates = FxHashSet::with_capacity_and_hasher(write, rustc_hash::FxBuildHasher);
+    duplicates.extend(hashes);
+    duplicates
 }
 
 /// The number of shingles of `window` tokens in `tokens` tokens.
@@ -198,6 +217,48 @@ const fn shingle_count(tokens: usize, window: usize) -> usize {
         0
     } else {
         tokens - window + 1
+    }
+}
+
+const fn shingle_base_power(window: usize) -> u64 {
+    let mut result = 1_u64;
+    let mut base = GLOBAL_SHINGLE_BASE;
+    let mut exp = window.saturating_sub(1);
+    while exp > 0 {
+        if exp & 1 == 1 {
+            result = result.wrapping_mul(base);
+        }
+        base = base.wrapping_mul(base);
+        exp >>= 1;
+    }
+    result
+}
+
+fn fill_rolling_shingle_hashes(
+    tokens: &[HashedToken],
+    window: usize,
+    base_power: u64,
+    out: &mut [u64],
+) {
+    if tokens.len() < window || out.is_empty() {
+        return;
+    }
+
+    let mut hash = 0_u64;
+    for token in &tokens[..window] {
+        hash = hash
+            .wrapping_mul(GLOBAL_SHINGLE_BASE)
+            .wrapping_add(token.hash);
+    }
+    out[0] = hash;
+
+    for ((out_tok, in_tok), slot) in tokens.iter().zip(&tokens[window..]).zip(&mut out[1..]) {
+        let outgoing = out_tok.hash.wrapping_mul(base_power);
+        hash = hash
+            .wrapping_sub(outgoing)
+            .wrapping_mul(GLOBAL_SHINGLE_BASE)
+            .wrapping_add(in_tok.hash);
+        *slot = hash;
     }
 }
 
@@ -210,11 +271,7 @@ pub(super) fn for_each_rolling_shingle_hash(
         return;
     }
 
-    let mut base_power = 1_u64;
-    for _ in 1..window {
-        base_power = base_power.wrapping_mul(GLOBAL_SHINGLE_BASE);
-    }
-
+    let base_power = shingle_base_power(window);
     let mut hash = 0_u64;
     for token in &tokens[..window] {
         hash = hash
@@ -223,12 +280,12 @@ pub(super) fn for_each_rolling_shingle_hash(
     }
     visit(hash);
 
-    for i in window..tokens.len() {
-        let outgoing = tokens[i - window].hash.wrapping_mul(base_power);
+    for (out_tok, in_tok) in tokens.iter().zip(&tokens[window..]) {
+        let outgoing = out_tok.hash.wrapping_mul(base_power);
         hash = hash
             .wrapping_sub(outgoing)
             .wrapping_mul(GLOBAL_SHINGLE_BASE)
-            .wrapping_add(tokens[i].hash);
+            .wrapping_add(in_tok.hash);
         visit(hash);
     }
 }
@@ -242,11 +299,7 @@ pub(super) fn has_matching_rolling_shingle(
         return false;
     }
 
-    let mut base_power = 1_u64;
-    for _ in 1..window {
-        base_power = base_power.wrapping_mul(GLOBAL_SHINGLE_BASE);
-    }
-
+    let base_power = shingle_base_power(window);
     let mut hash = 0_u64;
     for token in &tokens[..window] {
         hash = hash
@@ -257,12 +310,12 @@ pub(super) fn has_matching_rolling_shingle(
         return true;
     }
 
-    for i in window..tokens.len() {
-        let outgoing = tokens[i - window].hash.wrapping_mul(base_power);
+    for (out_tok, in_tok) in tokens.iter().zip(&tokens[window..]) {
+        let outgoing = out_tok.hash.wrapping_mul(base_power);
         hash = hash
             .wrapping_sub(outgoing)
             .wrapping_mul(GLOBAL_SHINGLE_BASE)
-            .wrapping_add(tokens[i].hash);
+            .wrapping_add(in_tok.hash);
         if target_shingles.contains(&hash) {
             return true;
         }
@@ -504,5 +557,16 @@ mod tests {
             prop_assert!(kept.contains(&PathBuf::from("focus.ts")));
             prop_assert!(kept.contains(&PathBuf::from("matching.ts")));
         }
+    }
+
+    #[test]
+    fn huge_window_on_empty_or_short_corpus_returns_immediately() {
+        let mut empty: Vec<TokenizedFile> = Vec::new();
+        filter_to_duplicate_candidates(&mut empty, 1_000_000_000_000);
+        assert!(empty.is_empty());
+
+        let mut short = vec![file("short.ts", &[1, 2, 3])];
+        filter_to_duplicate_candidates(&mut short, 1_000_000_000_000);
+        assert!(short.is_empty());
     }
 }

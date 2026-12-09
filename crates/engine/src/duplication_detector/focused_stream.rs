@@ -56,11 +56,14 @@ pub(super) fn duplication_token_cache_entry(
     }
 
     let raw = std::fs::read_to_string(&file.path).ok()?;
+    let track_roles = ctx.token_cache.is_some()
+        || ctx.normalization.identifiers == super::normalize::IdentifierBlinding::LocalsOnly;
     let file_tokens = tokenize::tokenize_owned_with_options(
         &file.path,
         raw,
         ctx.type_stripping,
         ctx.skip_imports,
+        track_roles,
     );
     let mut parsed = fallow_extract::suppress::scan_suppressions_from_source(&file_tokens.source);
     range_mask::drop_markers_in_strings(&mut parsed, &file_tokens);

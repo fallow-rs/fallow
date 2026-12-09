@@ -63,7 +63,12 @@ pub(super) struct TokenExtractor<'s, 'a> {
 }
 
 impl<'s, 'a> TokenExtractor<'s, 'a> {
-    pub(super) fn new(source: &'s str, type_stripping: TypeStripping, skip_imports: bool) -> Self {
+    pub(super) fn new_with_roles(
+        source: &'s str,
+        type_stripping: TypeStripping,
+        skip_imports: bool,
+        track_roles: bool,
+    ) -> Self {
         Self {
             source,
             tokens: TokenStream::new(),
@@ -79,7 +84,7 @@ impl<'s, 'a> TokenExtractor<'s, 'a> {
             preserved_type_arg_depth: 0,
             type_name_depth: 0,
             type_query_depth: 0,
-            scopes: LocalScopeStack::default(),
+            scopes: LocalScopeStack::new(track_roles),
         }
     }
 
