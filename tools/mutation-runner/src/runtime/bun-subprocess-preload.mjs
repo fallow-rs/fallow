@@ -31,8 +31,8 @@ const wrapBunSpawn = () => {
   const wrap = (original) =>
     function (command, options) {
       return Array.isArray(command)
-        ? original.call(this, command, withChildSpawnConfig(options, startEnv))
-        : original.call(this, withChildSpawnConfig(command, startEnv), options);
+        ? original.call(this, command, withChildSpawnConfig(options, command, startEnv))
+        : original.call(this, withChildSpawnConfig(command, command?.cmd, startEnv), options);
     };
   Bun.spawn = wrap(Bun.spawn);
   Bun.spawnSync = wrap(Bun.spawnSync);

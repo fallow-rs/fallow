@@ -35,7 +35,7 @@ const isRuntime = (command) =>
  *
  * A `node:child_process` child gets the environment of `process.env`, so the
  * token goes there. A `Bun.spawn` or `Bun.spawnSync` call without an `env`
- * option gives the child the environment of the process start instead, and
+ * option, or with a null `env`, gives the child the environment of the process start instead, and
  * a later change of `process.env` does not reach it. The wrapper then passes
  * that start environment with the token, so the child gets the token at its
  * start, also when the test does not wait for it. A call with its own `env`
@@ -59,8 +59,10 @@ const childHooks = () => {
   );
   const withToken = (options) => {
     const env = options?.env;
-    if (env === undefined) return { ...options, env: { ...startEnv, [CHILD_TOKEN_ENV]: token } };
-    if (env === null || CHILD_TOKEN_ENV in env || !forwardsPreload(env)) return options;
+    if (env === undefined || env === null) {
+      return { ...options, env: { ...startEnv, [CHILD_TOKEN_ENV]: token } };
+    }
+    if (CHILD_TOKEN_ENV in env || !forwardsPreload(env)) return options;
     return { ...options, env: { ...env, [CHILD_TOKEN_ENV]: token } };
   };
   wrapBunSpawn(
@@ -78,14 +80,14 @@ const childHooks = () => {
  * the result of each Bun or Node child.
  */
 const wrapBunSpawn = (prepare, trackSpawn, trackSpawnSync) => {
-  const withConfig = (options) => withChildSpawnConfig(prepare(options), startEnv);
+  const withConfig = (options, argv) => withChildSpawnConfig(prepare(options), argv, startEnv);
   const wrap = (original, track) =>
     function (command, options) {
-      const args = Array.isArray(command)
-        ? [command, withConfig(options)]
-        : [withConfig(command), options];
-      const result = original.apply(this, args);
       const argv = Array.isArray(command) ? command : command?.cmd;
+      const args = Array.isArray(command)
+        ? [command, withConfig(options, argv)]
+        : [withConfig(command, argv), options];
+      const result = original.apply(this, args);
       if (Array.isArray(argv) && isRuntime(argv[0])) track(result);
       return result;
     };

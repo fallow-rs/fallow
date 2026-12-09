@@ -1,7 +1,7 @@
 // Generated from tools/mutation-runner/src/runtime/bun-config.mjs. Do not edit.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 // The `bunfig.toml` helpers of the bun-test adapter and of the Bun preloads.
 // Only Bun loads this module.
@@ -114,13 +114,15 @@ const optionsConfig = (options) =>
 /**
  * The parsed project config of a folder, `{}` for no file, or null when it
  * does not parse. A `--config=` option of `bunOptions` names the file, else the
- * `bunfig.toml` of the folder.
+ * `bunfig.toml` of the folder. Bun reads a `.json` config file as JSON with
+ * comments and trailing commas, and any other file as TOML.
  */
 export const projectConfig = (dir, bunOptions) => {
   const path = resolve(dir, optionsConfig(bunOptions) ?? BUNFIG);
   if (!existsSync(path)) return {};
+  const parse = /\.json$/iu.test(path) ? Bun.JSONC.parse : Bun.TOML.parse;
   try {
-    const config = Bun.TOML.parse(readFileSync(path, "utf8"));
+    const config = parse(readFileSync(path, "utf8"));
     return isPlainObject(config) ? config : null;
   } catch {
     return null;
@@ -131,23 +133,31 @@ export const asList = (value) => (value === undefined ? [] : [value].flat());
 
 /** The start file of the Bun subprocess preload (see `writeStartFile`). */
 const START_FILE = /fallow-subprocess-[0-9a-f]{16}\.cjs$/u;
-/** A child config file that `withChildConfig` writes. */
-const CHILD_CONFIG = /fallow-child-bunfig-[0-9a-f]{16}\.toml$/u;
+/** A quoted `--config` option of a child config that `withChildConfig` adds. */
+const CHILD_CONFIG_OPTION =
+  /\s*(["'])--config=(?:(?!\1).)*fallow-child-bunfig-[0-9a-f]{16}\.toml\1/gu;
 
 /** A preload entry that starts with `./` or `../`, as an absolute path from `dir`. */
 const absolutePreload = (dir, entry) =>
   typeof entry === "string" && /^\.\.?[\\/]/u.test(entry) ? resolve(dir, entry) : entry;
 
-const joinBunOptions = (args) => {
-  const quoted = args.map(quoteBunOption);
-  return quoted.includes(null) ? null : quoted.join(" ");
-};
-
-/** Writes a child config file next to the start file, and gives its path. */
+/**
+ * Writes a child config file next to the start file, and gives its path.
+ * Parallel processes can write the same file. The rename makes each write
+ * complete before a child can read it.
+ */
 const writeChildConfig = (startFile, text) => {
   const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
   const path = join(dirname(startFile), `fallow-child-bunfig-${hash}.toml`);
-  if (!existsSync(path)) writeFileSync(path, text);
+  if (existsSync(path)) return path;
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, text);
+  try {
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    if (!existsSync(path)) throw error;
+  }
   return path;
 };
 
@@ -180,37 +190,55 @@ const childConfigText = (cwd, bunOptions, startFile) => {
  *
  * The decision is made for each child, from its own working folder, because
  * `--config` replaces the config of that folder. A child config of an earlier
- * process is removed first. `env` is returned unchanged when its BUN_OPTIONS
- * has no start file of Fallow.
+ * process is removed first. The other options keep their text. `env` is
+ * returned unchanged when its BUN_OPTIONS has no start file of Fallow.
  */
 const withChildConfig = (env, cwd) => {
   const options = env.BUN_OPTIONS;
   if (typeof options !== "string") return env;
-  const args = bunOptionArgs(options);
-  const startFile = args
+  const startFile = bunOptionArgs(options)
     .map((arg) => /^--preload=(.+)$/su.exec(arg)?.[1])
     .find((path) => path !== undefined && START_FILE.test(path));
   if (startFile === undefined) return env;
-  const own = args.filter((arg) => !(arg.startsWith("--config=") && CHILD_CONFIG.test(arg)));
-  const ownOptions = joinBunOptions(own);
-  if (ownOptions === null) return env;
-  const text = childConfigText(cwd, ownOptions, startFile);
-  if (text === null && own.length === args.length) return env;
-  const flag = text === null ? null : `--config=${writeChildConfig(startFile, text)}`;
-  const next = flag === null ? ownOptions : joinBunOptions([...own, flag]);
-  if (next === null) return env;
-  return { ...env, BUN_OPTIONS: next };
+  const own = options.replace(CHILD_CONFIG_OPTION, "");
+  const text = childConfigText(cwd, own, startFile);
+  const flag =
+    text === null ? null : quoteBunOption(`--config=${writeChildConfig(startFile, text)}`);
+  const next = flag === null ? own : `${own} ${flag}`;
+  return next === options ? env : { ...env, BUN_OPTIONS: next };
+};
+
+/** True for a command that starts Bun. */
+const isBun = (command) =>
+  typeof command === "string" &&
+  (command === process.execPath || /^bun(?:\.exe)?$/iu.test(basename(command)));
+
+/**
+ * The `--cwd` option of a Bun command line, or undefined. Bun reads the config
+ * of that folder. The scan stops at the first argument that is not an option,
+ * except the `run` command.
+ */
+const argvCwd = (argv) => {
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--cwd") return argv[index + 1];
+    if (arg.startsWith("--cwd=")) return arg.slice("--cwd=".length);
+    if (!arg.startsWith("-") && arg !== "run") return undefined;
+  }
+  return undefined;
 };
 
 /**
  * Gives the options of a `Bun.spawn` or `Bun.spawnSync` call with the child
- * config of its working folder. A call with no `env` option gives the child
- * `startEnv`, the environment of the process start.
+ * config of the folder that the child reads its config from. Only a Bun
+ * command gets a child config: another process, such as a shell, can start
+ * Bun in another folder. A call with no `env` option, or a null `env`, gives
+ * the child `startEnv`, the environment of the process start.
  */
-export const withChildSpawnConfig = (options, startEnv) => {
-  const env = options?.env;
-  if (env === null) return options;
-  const base = env ?? startEnv;
-  const next = withChildConfig(base, resolve(options?.cwd ?? "."));
-  return next === base ? options : { ...options, env: next };
+export const withChildSpawnConfig = (options, argv, startEnv) => {
+  if (!Array.isArray(argv) || !isBun(argv[0])) return options;
+  const env = options?.env ?? startEnv;
+  const cwd = resolve(options?.cwd ?? ".", argvCwd(argv) ?? ".");
+  const next = withChildConfig(env, cwd);
+  return next === env ? options : { ...options, env: next };
 };

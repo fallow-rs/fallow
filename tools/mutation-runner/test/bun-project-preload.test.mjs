@@ -168,18 +168,26 @@ describe("bun-test adapter with a project preload that imports a source file", {
  * A test that starts a Bun child process in `cwd`, relative to the project
  * root, and expects `expected` on its output.
  */
-const childTestFile = (cwd, args, expected) =>
+const childTestFile = (cwd, args, expected, spawn = "argv") =>
   [
     'import { expect, test } from "bun:test";',
     'import "./a";',
     'test("inRange checks bounds", () => {',
     `  const cwd = \`\${import.meta.dir}/../${cwd}\`;`,
-    `  const child = Bun.spawnSync([process.execPath, ...${JSON.stringify(args)}], { cwd });`,
+    `  const cmd = [process.execPath, ...${JSON.stringify(args)}];`,
+    SPAWN[spawn],
     '  expect(child.stderr.toString()).toBe("");',
     `  expect(child.stdout.toString().trim()).toBe(${JSON.stringify(expected)});`,
     "});",
     "",
   ].join("\n");
+
+/** The forms of a `Bun.spawnSync` call. */
+const SPAWN = {
+  argv: "  const child = Bun.spawnSync(cmd, { cwd });",
+  "null env": "  const child = Bun.spawnSync({ cmd, cwd, env: null });",
+  shell: `  const child = Bun.spawnSync(["sh", "-c", 'cd pkg && exec "$0" "$@"', ...cmd], { cwd });`,
+};
 
 /** Prints the marker of the preload that ran, and checks `src/a.ts`. */
 const childSource = (from) =>
@@ -241,6 +249,66 @@ const CHILD_CASES = [
     killed: true,
   },
   {
+    name: "a Bun child process with a --cwd option",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: {
+      "setup.ts": 'globalThis.MARK = "root";\n',
+      "pkg/bunfig.toml": `preload = ["./setup.ts"]\n${DEFINE}`,
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "pkg";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile(".", ["--cwd=pkg", "child.ts"], "pkg,false,true"),
+    killed: true,
+  },
+  {
+    // A shell can start Bun in another folder, so it gets no child config.
+    // The child then loads the original file, as before issue #6037.
+    name: "a Bun child process of a shell in another folder",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: {
+      "setup.ts": 'globalThis.MARK = "root";\n',
+      "pkg/bunfig.toml": `preload = ["./setup.ts"]\n${DEFINE}`,
+      "pkg/setup.ts": 'import "../src/a";\nglobalThis.MARK = "pkg";\n',
+      "pkg/child.ts": childSource("../src/a"),
+    },
+    test: childTestFile(".", ["child.ts"], "pkg,false,true", "shell"),
+    killed: false,
+  },
+  {
+    name: "a Bun child process with a null env",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: {
+      "setup.ts": 'import "./src/a";\nglobalThis.MARK = "root";\n',
+      "src/child.ts": childSource("./a"),
+    },
+    test: childTestFile(".", ["src/child.ts"], "root,false,true", "null env"),
+    killed: true,
+  },
+  {
+    name: "a Bun child process with a BUN_OPTIONS value that holds both quote characters",
+    bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
+    files: {
+      "setup.ts": 'import "./src/a";\nglobalThis.MARK = String(globalThis.QUOTES).length;\n',
+      "src/child.ts": childSource("./a"),
+    },
+    env: { BUN_OPTIONS: `--define=globalThis.QUOTES:'a"b' --define=globalThis.FLAG:'set'` },
+    test: childTestFile(".", ["src/child.ts"], "3,false,true"),
+    killed: true,
+  },
+  {
+    name: "a Bun child process with a JSON config that BUN_OPTIONS names",
+    bunfig: null,
+    files: {
+      "bun.json":
+        '{\n  // a comment\n  "preload": ["./setup.ts"],\n  "define": { "globalThis.FLAG": "\'set\'" },\n}\n',
+      "setup.ts": 'import "./src/a";\nglobalThis.MARK = "json";\n',
+      "src/child.ts": childSource("./a"),
+    },
+    env: { BUN_OPTIONS: "--config=./bun.json" },
+    test: childTestFile(".", ["src/child.ts"], "json,false,true"),
+    killed: true,
+  },
+  {
     name: "a Bun child process in a folder with no config",
     bunfig: `preload = ["./setup.ts"]\n${DEFINE}`,
     files: { "setup.ts": 'globalThis.MARK = "root";\n' },
@@ -261,7 +329,7 @@ describe("bun-test adapter with a top-level preload that imports a source file",
     project?.cleanup();
   });
 
-  for (const { name, bunfig, files, test: testFile, killed } of CHILD_CASES) {
+  for (const { name, bunfig, files, env = {}, test: testFile, killed } of CHILD_CASES) {
     test(`${name} uses the config of its own folder`, async () => {
       project = createProject(bunfig, { ...files, [TEST_FILE]: testFile });
       companion = startCompanion({ runtime: "bun" });
@@ -272,7 +340,7 @@ describe("bun-test adapter with a top-level preload that imports a source file",
         config_path: null,
         run_dir: project.runDir,
         path_map: { "src/a.ts": "files/src/a.ts" },
-        options: { env: {} },
+        options: { env },
       });
       assert.equal(ready.type, "ready", JSON.stringify(ready));
       const dryRun = await request({ type: "dry_run", test_files: [TEST_FILE] });
