@@ -1,9 +1,25 @@
 //! The drain of the telemetry spool: upload the spooled events and keep
 //! the rest.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::{SPOOL_LOCK_NAME, SPOOL_MAX_EVENTS, SpoolLock, parse_spool_line, rewrite_spool};
+use super::{
+    SPOOL_LOCK_NAME, SPOOL_MAX_EVENTS, SpoolLock, parse_spool_line, post_telemetry_payload,
+    resolve_install_id_for_send, rewrite_spool,
+};
+
+/// Spawn the background spool drain thread under [`crate::signal::BackgroundTlsGuard`].
+pub(super) fn spawn_background_drain(spool: PathBuf) {
+    if crate::signal::background_exiting() {
+        return;
+    }
+    let tls_guard = crate::signal::BackgroundTlsGuard::enter();
+    std::thread::spawn(move || {
+        let _tls_guard = tls_guard;
+        let install_id = resolve_install_id_for_send();
+        drain_spool_file(&spool, install_id.as_deref(), post_telemetry_payload);
+    });
+}
 
 /// POST spooled events oldest-first and drop each delivered one in place.
 ///
@@ -39,6 +55,9 @@ where
     }
 
     for _ in 0..queue.len() {
+        if crate::signal::background_exiting() {
+            return;
+        }
         let Some(line) = queue.first() else {
             return;
         };
