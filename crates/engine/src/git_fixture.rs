@@ -79,16 +79,31 @@ pub fn fixture_git_command_with_identity(dir: &Path, identity: FixtureIdentity) 
     command
 }
 
+/// Upper bound for a single `git` invocation in a test fixture.
+const FIXTURE_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Run git in `dir` and return its trimmed stdout.
 ///
 /// # Panics
 ///
-/// Panics with stdout and stderr when git does not start or fails.
+/// Panics with stdout and stderr when git does not start, times out, or fails.
 pub fn fixture_git_capture(dir: &Path, args: &[&str]) -> String {
-    let output = fixture_git_command(dir)
-        .args(args)
-        .output()
-        .unwrap_or_else(|error| panic!("git {args:?} did not start: {error}"));
+    let mut command = fixture_git_command(dir);
+    command.args(args);
+    let output = match fallow_process::output_with_timeout(&mut command, FIXTURE_GIT_TIMEOUT)
+        .unwrap_or_else(|error| panic!("git {args:?} did not start: {error}"))
+    {
+        fallow_process::BoundedOutput::Exited(output) => output,
+        fallow_process::BoundedOutput::TimedOut(captured) => {
+            panic!(
+                "git {args:?} in {} timed out after {}s\nstdout: {}\nstderr: {}",
+                dir.display(),
+                FIXTURE_GIT_TIMEOUT.as_secs(),
+                String::from_utf8_lossy(&captured.stdout),
+                String::from_utf8_lossy(&captured.stderr),
+            );
+        }
+    };
     assert!(
         output.status.success(),
         "git {args:?} failed\nstdout: {}\nstderr: {}",

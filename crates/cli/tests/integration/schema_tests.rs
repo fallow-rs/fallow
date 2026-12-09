@@ -5,6 +5,7 @@
 )]
 
 use crate::common::{parse_json, run_fallow_raw};
+use rayon::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
@@ -267,17 +268,25 @@ fn explain_security_unknown_suggests_security_examples() {
 #[test]
 fn json_schema_vec_and_option_skip_fields_have_serde_default() {
     let root = workspace_root();
-    let mut offenders = Vec::new();
     let mut files = Vec::new();
     collect_rs_files(&root.join("crates"), &mut files);
 
-    for file in files {
-        let source = fs::read_to_string(&file)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
-        let syntax = syn::parse_file(&source)
-            .unwrap_or_else(|err| panic!("failed to parse {}: {err}", file.display()));
-        collect_schema_default_offenders(&root, &file, &syntax.items, &mut offenders);
-    }
+    let mut offenders: Vec<String> = files
+        .par_iter()
+        .flat_map(|file| {
+            let source = fs::read_to_string(file)
+                .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+            if !source.contains("JsonSchema") || !source.contains("skip_serializing_if") {
+                return Vec::new();
+            }
+            let syntax = syn::parse_file(&source)
+                .unwrap_or_else(|err| panic!("failed to parse {}: {err}", file.display()));
+            let mut local = Vec::new();
+            collect_schema_default_offenders(&root, file, &syntax.items, &mut local);
+            local
+        })
+        .collect();
+    offenders.sort();
 
     assert!(
         offenders.is_empty(),
@@ -310,24 +319,31 @@ struct Example {
 #[test]
 fn path_fields_use_serde_path_serializer() {
     let root = workspace_root();
-    let mut offenders = Vec::new();
-
+    let mut files = Vec::new();
     for source_root in [
         root.join("crates/types/src"),
         root.join("crates/core/src"),
         root.join("crates/cli/src"),
     ] {
-        let mut files = Vec::new();
         collect_rs_files(&source_root, &mut files);
+    }
 
-        for file in files {
-            let source = fs::read_to_string(&file)
+    let mut offenders: Vec<String> = files
+        .par_iter()
+        .flat_map(|file| {
+            let source = fs::read_to_string(file)
                 .unwrap_or_else(|err| panic!("failed to read {}: {err}", file.display()));
+            if !source.contains("PathBuf") || !source.contains("Serialize") {
+                return Vec::new();
+            }
             let syntax = syn::parse_file(&source)
                 .unwrap_or_else(|err| panic!("failed to parse {}: {err}", file.display()));
-            collect_path_field_offenders(&root, &file, &syntax.items, &mut offenders);
-        }
-    }
+            let mut local = Vec::new();
+            collect_path_field_offenders(&root, file, &syntax.items, &mut local);
+            local
+        })
+        .collect();
+    offenders.sort();
 
     assert!(
         offenders.is_empty(),

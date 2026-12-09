@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::Value;
 
 use super::project::{LineEndings, Project, Seeded, generate, isolate_git, materialize};
-use crate::common::fallow_bin;
+use crate::common::{fallow_bin, output_bounded, scrub_analysis_env};
 
 /// Each value of `--format` that the report commands accept.
 const REPORT_FORMATS: [&str; 12] = [
@@ -89,21 +89,25 @@ impl Form {
     /// Run `fallow <args> --format <format>` and return the exit code and the
     /// normalized stdout.
     fn run(&self, args: &[&str], format: &str) -> (Option<i32>, String) {
-        let output = isolate_git(&mut Command::new(fallow_bin()))
-            .current_dir(self.root())
+        let mut cmd = Command::new(fallow_bin());
+        isolate_git(&mut cmd);
+        scrub_analysis_env(&mut cmd);
+        cmd.current_dir(self.root())
             .args(args)
-            .args(["--root", ".", "--no-cache", "--quiet", "--format", format])
+            .args([
+                "--root",
+                ".",
+                "--no-cache",
+                "--quiet",
+                "--threads",
+                "1",
+                "--format",
+                format,
+            ])
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "")
-            .env("FALLOW_CREDENTIAL_STORE", "none")
-            .env_remove("FALLOW_COVERAGE")
-            .env_remove("FALLOW_COVERAGE_ROOT")
-            .env_remove("FALLOW_PACKAGE_BASELINES")
-            .env_remove("FALLOW_AUDIT_BASE")
-            .env_remove("CLAUDECODE")
-            .env_remove("CLAUDE_CODE_CHILD_SESSION")
-            .output()
-            .expect("run the fallow binary");
+            .env_remove("FALLOW_AUDIT_BASE");
+        let output = output_bounded(&mut cmd);
         let stdout = String::from_utf8_lossy(&output.stdout);
         (output.status.code(), self.normalize(&stdout))
     }
@@ -258,8 +262,11 @@ fn command_args<'a>(command: &'a str, form: &'a Form) -> Vec<&'a str> {
 /// Compare one command and format on the two forms. Returns a failure
 /// message, or `None` when the outputs are equal.
 fn compare(command: &str, format: &str, lf: &Form, crlf: &Form) -> Option<String> {
-    let (lf_code, lf_out) = lf.run(&command_args(command, lf), format);
-    let (crlf_code, crlf_out) = crlf.run(&command_args(command, crlf), format);
+    let ((lf_code, lf_out), (crlf_code, crlf_out)) = std::thread::scope(|scope| {
+        let crlf_handle = scope.spawn(|| crlf.run(&command_args(command, crlf), format));
+        let lf_result = lf.run(&command_args(command, lf), format);
+        (lf_result, crlf_handle.join().expect("CRLF run"))
+    });
     if !matches!(lf_code, Some(0 | 1)) {
         return Some(format!(
             "fallow {command} --format {format}: the LF run exits {lf_code:?}, not 0 or 1"
@@ -334,14 +341,13 @@ fn check_pairs(seed: u64, endings: LineEndings, pairs: &[(&str, String)]) {
     let project = generate(seed);
     let lf = Form::new(&project, LineEndings::Lf);
     let crlf = Form::new(&project, endings);
-    // The audit runs share one repository and its base worktree, so each
-    // form runs them one at a time.
     let (audit, other): (Vec<_>, Vec<_>) = pairs
         .iter()
         .cloned()
         .partition(|(command, _)| *command == "audit");
-    let mut failures = run_jobs(&other, workers(), &lf, &crlf);
-    failures.extend(run_jobs(&audit, 1, &lf, &crlf));
+    let worker_count = workers();
+    let mut failures = run_jobs(&other, worker_count, &lf, &crlf);
+    failures.extend(run_jobs(&audit, worker_count.min(3), &lf, &crlf));
     assert!(
         failures.is_empty(),
         "the output changes with the line endings\n  project seed: {seed}\n  form: {endings:?}\n{} of {} pairs differ:\n  {}\nRun this seed again with {SEED_START_ENV}={seed} {SEEDS_ENV}=1 in the seed sweep.",

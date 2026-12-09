@@ -153,8 +153,7 @@ fn run_fallow_raw_with_env(
     for arg in args {
         cmd.arg(arg);
     }
-    let output = cmd.output().expect("failed to run fallow binary");
-    crate::common::CommandOutput::from_process(output)
+    crate::common::execute_command(cmd)
 }
 
 fn audit_cache_paths(root: &Path, base_sha: &str) -> (std::path::PathBuf, std::path::PathBuf) {

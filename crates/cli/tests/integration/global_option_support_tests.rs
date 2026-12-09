@@ -10,10 +10,13 @@
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::common::{
-    configure_type_aware_sidecar, copy_fixture, fallow_bin, git, run_fallow_raw, scrub_analysis_env,
+    configure_type_aware_sidecar, copy_fixture, fallow_bin, git, output_bounded, run_fallow_raw,
+    scrub_analysis_env,
 };
 
 /// The global options that write a file.
@@ -539,18 +542,17 @@ fn check_rejected_format(
     let mut cmd = Command::new(fallow_bin());
     cmd.env("RUST_LOG", "").env("NO_COLOR", "1");
     scrub_analysis_env(&mut cmd);
-    let output = cmd
-        .current_dir(project)
-        .args(args)
-        .args([
-            "--format",
-            format,
-            option,
-            file.to_str().expect("utf8 path"),
-        ])
-        .arg("--quiet")
-        .output()
-        .expect("run fallow");
+    let output = output_bounded(
+        cmd.current_dir(project)
+            .args(args)
+            .args([
+                "--format",
+                format,
+                option,
+                file.to_str().expect("utf8 path"),
+            ])
+            .arg("--quiet"),
+    );
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -571,6 +573,32 @@ fn check_rejected_format(
     }
 }
 
+/// Run `tasks` across a bounded worker pool so parallel `fallow` subprocesses
+/// do not oversubscribe CPU on small CI runners.
+fn run_bounded_parallel<T: Sync, F>(tasks: &[T], check: F) -> Vec<String>
+where
+    F: Fn(&T) -> Vec<String> + Sync,
+{
+    let workers = std::thread::available_parallelism()
+        .map_or(2, |count| (count.get() / 2).clamp(2, 4))
+        .min(tasks.len().max(1));
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(task) = tasks.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let found = check(task);
+                    if !found.is_empty() {
+                        failures.lock().expect("failure list").extend(found);
+                    }
+                }
+            });
+        }
+    });
+    failures.into_inner().expect("failure list")
+}
+
 #[test]
 fn each_supported_file_option_writes_its_file() {
     let pairs = supported_pairs();
@@ -584,50 +612,54 @@ fn each_supported_file_option_writes_its_file() {
         pairs.iter().any(|pair| pair.formats.is_some()),
         "the reference marks some pairs as supported with some formats"
     );
-    let mut failures = Vec::new();
-    for pair in &pairs {
+    let tasks: Vec<_> = pairs
+        .iter()
+        .filter(|pair| !NOT_RUNNABLE.iter().any(|(name, _)| name == &pair.command))
+        .flat_map(|pair| {
+            let formats: Vec<Option<&str>> = pair.formats.as_ref().map_or_else(
+                || vec![None],
+                |formats| formats.iter().map(|format| Some(format.as_str())).collect(),
+            );
+            let first = pair
+                .formats
+                .as_ref()
+                .and_then(|f| f.first())
+                .map(String::as_str);
+            formats
+                .into_iter()
+                .map(move |format| (pair, format, format == first))
+        })
+        .collect();
+    let failures = run_bounded_parallel(&tasks, |&(pair, format, check_rejected)| {
         let (option, command) = (&pair.option, &pair.command);
-        if NOT_RUNNABLE.iter().any(|(name, _)| name == command) {
-            continue;
+        let mut local = Vec::new();
+        let project = committed_fixture();
+        let scratch = tempfile::tempdir().expect("scratch dir");
+        let home = scratch.path().join("home");
+        std::fs::create_dir_all(&home).expect("home dir");
+        let Some(args) = command_args(command, project.path(), scratch.path()) else {
+            local.push(format!(
+                "{command} {option}: the table marks the pair as supported, but the test has no command line for {command}"
+            ));
+            return local;
+        };
+        let file = scratch.path().join("written.out");
+        if let FileCheck::Problem(problem) =
+            check_file(&args, format, option, project.path(), &home, &file)
+        {
+            local.push(format!("{command} {option} {format:?}: {problem}"));
         }
-        let formats: Vec<Option<&str>> = pair.formats.as_ref().map_or_else(
-            || vec![None],
-            |formats| formats.iter().map(|format| Some(format.as_str())).collect(),
-        );
-        for format in formats {
-            let project = committed_fixture();
-            let scratch = tempfile::tempdir().expect("scratch dir");
-            let home = scratch.path().join("home");
-            std::fs::create_dir_all(&home).expect("home dir");
-            let Some(args) = command_args(command, project.path(), scratch.path()) else {
-                failures.push(format!(
-                    "{command} {option}: the table marks the pair as supported, but the test has no command line for {command}"
-                ));
-                break;
-            };
-            let file = scratch.path().join("written.out");
-            if let FileCheck::Problem(problem) =
-                check_file(&args, format, option, project.path(), &home, &file)
-            {
-                failures.push(format!("{command} {option} {format:?}: {problem}"));
-            }
-            if format
-                == pair
-                    .formats
-                    .as_ref()
-                    .and_then(|f| f.first())
-                    .map(String::as_str)
-            {
-                for rejected in &pair.rejected_formats {
-                    if let FileCheck::Problem(problem) =
-                        check_rejected_format(&args, rejected, option, project.path(), &file)
-                    {
-                        failures.push(format!("{command} {option}: {problem}"));
-                    }
+        if check_rejected {
+            for rejected in &pair.rejected_formats {
+                if let FileCheck::Problem(problem) =
+                    check_rejected_format(&args, rejected, option, project.path(), &file)
+                {
+                    local.push(format!("{command} {option}: {problem}"));
                 }
             }
         }
-    }
+        local
+    });
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
@@ -691,15 +723,21 @@ fn run_read_case(
             std::fs::read_to_string(log).is_ok_and(|text| text.contains("missing-input-path"))
         })
     };
+    let watch = args.first().is_some_and(|arg| arg == "watch");
     let start = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().expect("poll fallow") {
             break Some(status);
         }
+        if !with_option
+            && watch
+            && std::fs::read_to_string(&err_path).is_ok_and(|text| text.contains(WATCH_READY))
+        {
+            break stop(&mut child, Duration::ZERO);
+        }
         if with_option && names_path() {
             // `watch` runs on after it names the path and ends cleanly on
             // SIGTERM, so only the other commands get the grace time.
-            let watch = args.first().is_some_and(|arg| arg == "watch");
             break stop(&mut child, if watch { Duration::ZERO } else { STOP_GRACE });
         }
         if start.elapsed() > READ_TIMEOUT {
@@ -743,37 +781,38 @@ fn check_missing_path(args: &[String], case: &ReadCase, project: &Path, home: &P
 /// 2 of the base cannot pass the check.
 #[test]
 fn each_supported_read_option_reads_its_path() {
-    let mut failures = Vec::new();
-    for case in READ_OPTIONS {
-        for pair in &supported_pairs_for(&[case.option]) {
-            let command = &pair.command;
-            if NOT_RUNNABLE.iter().any(|(name, _)| name == command) {
-                continue;
-            }
-            let project = committed_fixture();
-            if let Some(config) = case.config {
-                std::fs::write(project.path().join(".fallowrc.json"), config).expect("config");
-            }
-            let scratch = tempfile::tempdir().expect("scratch dir");
-            let home = scratch.path().join("home");
-            std::fs::create_dir_all(&home).expect("home dir");
-            let Some(args) = command_args(command, project.path(), scratch.path()) else {
-                failures.push(format!(
-                    "{command} {}: the table marks the pair as supported, but the test has no command line for {command}",
-                    case.option
-                ));
-                continue;
-            };
-            if let FileCheck::Problem(problem) =
-                check_missing_path(&args, case, project.path(), &home)
-            {
-                failures.push(format!(
-                    "{command} {} {:?} {:?} {:?}: {problem}",
-                    case.option, case.extra, case.env, case.config
-                ));
-            }
+    let tasks: Vec<_> = READ_OPTIONS
+        .iter()
+        .flat_map(|case| {
+            supported_pairs_for(&[case.option])
+                .into_iter()
+                .filter(|pair| !NOT_RUNNABLE.iter().any(|(name, _)| name == &pair.command))
+                .map(move |pair| (case, pair))
+        })
+        .collect();
+    let failures = run_bounded_parallel(&tasks, |(case, pair)| {
+        let command = &pair.command;
+        let project = committed_fixture();
+        if let Some(config) = case.config {
+            std::fs::write(project.path().join(".fallowrc.json"), config).expect("config");
         }
-    }
+        let scratch = tempfile::tempdir().expect("scratch dir");
+        let home = scratch.path().join("home");
+        std::fs::create_dir_all(&home).expect("home dir");
+        let Some(args) = command_args(command, project.path(), scratch.path()) else {
+            return vec![format!(
+                "{command} {}: the table marks the pair as supported, but the test has no command line for {command}",
+                case.option
+            )];
+        };
+        match check_missing_path(&args, case, project.path(), &home) {
+            FileCheck::Pass => Vec::new(),
+            FileCheck::Problem(problem) => vec![format!(
+                "{command} {} {:?} {:?} {:?}: {problem}",
+                case.option, case.extra, case.env, case.config
+            )],
+        }
+    });
     assert!(failures.is_empty(), "{failures:#?}");
 }
 

@@ -445,10 +445,19 @@ fn file_problems(
 /// Run `subcommand` on `root`, with the type-aware sidecar when `type_aware`.
 fn run(root: &Path, type_aware: bool, subcommand: &str, args: &[&str]) -> CommandOutput {
     if !type_aware {
-        return run_fallow_in_root(subcommand, root, args);
+        let mut full = vec!["--threads", "1"];
+        full.extend_from_slice(args);
+        return run_fallow_in_root(subcommand, root, &full);
     }
     let root_arg = root.to_string_lossy();
-    let mut full = vec![subcommand, "--root", &root_arg, "--type-aware"];
+    let mut full = vec![
+        subcommand,
+        "--root",
+        &root_arg,
+        "--threads",
+        "1",
+        "--type-aware",
+    ];
     full.extend_from_slice(args);
     run_fallow_raw_with_type_aware_sidecar(&full)
 }
@@ -459,15 +468,14 @@ fn run(root: &Path, type_aware: bool, subcommand: &str, args: &[&str]) -> Comman
 fn check_fixture(source: &Path) -> Option<(Vec<String>, Vec<String>)> {
     let name = source.file_name()?.to_string_lossy().to_string();
     let type_aware = name.starts_with(TYPE_AWARE_PREFIX);
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    copy_fixture_tree(source, root);
 
+    // Preview directly on the read-only fixture without cache writes so
+    // fixtures with no planned source fix skip the directory copy.
     let preview = run(
-        root,
+        source,
         type_aware,
         "fix",
-        &["--dry-run", "--format", "json", "--quiet"],
+        &["--dry-run", "--no-cache", "--format", "json", "--quiet"],
     );
     let Ok(preview) = serde_json::from_str::<serde_json::Value>(&preview.stdout) else {
         return None;
@@ -483,6 +491,10 @@ fn check_fixture(source: &Path) -> Option<(Vec<String>, Vec<String>)> {
     if !planned {
         return None;
     }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    copy_fixture_tree(source, root);
 
     let files_before = script_files(root);
     let others_before = other_files(root);

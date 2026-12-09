@@ -263,7 +263,10 @@ pub fn scrub_analysis_env(cmd: &mut Command) {
         .env_remove("CLAUDE_CODE_CHILD_SESSION")
         // A test suite that `npx` or `npm exec` started must not get the
         // `npx fallow` form of the human hints.
-        .env_remove("npm_command");
+        .env_remove("npm_command")
+        // Keep integration tests offline unless a test explicitly clears these.
+        .env("FALLOW_TELEMETRY_DISABLED", "1")
+        .env("FALLOW_UPDATE_CHECK", "off");
 }
 
 /// Build a fallow command with deterministic output settings.
@@ -277,9 +280,55 @@ pub fn fallow_command() -> Command {
     cmd
 }
 
+/// Default wait limit for one CLI subprocess in integration tests.
+pub const DEFAULT_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Run `cmd` in a process tree with [`DEFAULT_COMMAND_TIMEOUT`].
+///
+/// # Panics
+///
+/// Panics with the command line and captured output when the process does not
+/// start or does not exit within the wait limit.
+pub fn output_bounded(cmd: &mut Command) -> std::process::Output {
+    output_bounded_with_timeout(cmd, DEFAULT_COMMAND_TIMEOUT)
+}
+
+/// Run `cmd` in a process tree with an explicit `timeout`.
+///
+/// # Panics
+///
+/// Panics with the command line and captured output when the process does not
+/// start or does not exit within `timeout`.
+pub fn output_bounded_with_timeout(
+    cmd: &mut Command,
+    timeout: std::time::Duration,
+) -> std::process::Output {
+    match fallow_process::output_with_timeout(cmd, timeout).expect("failed to run child binary") {
+        fallow_process::BoundedOutput::Exited(output) => output,
+        fallow_process::BoundedOutput::TimedOut(captured) => {
+            let program = cmd.get_program().to_string_lossy();
+            let args: Vec<String> = cmd
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            panic!(
+                "command timed out after {}s and its process tree was stopped: {program} {args:?}\nstdout:\n{}\nstderr:\n{}",
+                timeout.as_secs(),
+                lossy_string(captured.stdout),
+                lossy_string(captured.stderr),
+            );
+        }
+    }
+}
+
 /// Run a prepared command and convert its output to [`CommandOutput`].
-fn execute(mut cmd: Command) -> CommandOutput {
-    CommandOutput::from_process(cmd.output().expect("failed to run fallow binary"))
+pub fn execute_command(mut cmd: Command) -> CommandOutput {
+    CommandOutput::from_process(output_bounded(&mut cmd))
+}
+
+/// Run a prepared command and convert its output to [`CommandOutput`].
+fn execute(cmd: Command) -> CommandOutput {
+    execute_command(cmd)
 }
 
 /// Run an arbitrary fallow command against a fixture, returning structured output.
