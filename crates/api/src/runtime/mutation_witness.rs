@@ -233,7 +233,8 @@ pub(super) fn search_witnesses(
         }
         // The `reverted_changes` section reads "no witness" of a
         // `reverted-change` mutant as "no difference on the recorded inputs",
-        // which holds only when each recorded input ran.
+        // which holds only when each recorded input ran. A replay ends early
+        // at a witness, an unstable input or a timeout.
         let partial = output.verdict == MutationReplayVerdict::NoWitnessFound
             && (output.inputs_checked as usize) < inputs.len();
         if partial && fallow_output::is_reverted_change(&results[index]) {

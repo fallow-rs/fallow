@@ -765,9 +765,9 @@ function with an `outcome`:
 | `inconclusive` | the mutant has no final result |
 
 The witness search of `--record-args values` takes the `reverted-change`
-survivors before the other survivors. When the time budget stops the replay
-of a survivor before each recorded input ran, the survivor gets no witness,
-so its outcome is `survived`, not `no_difference_found`. Precision on real fix commits is not
+survivors before the other survivors. When the replay of a survivor does not run
+each recorded input, the survivor gets no witness, so its outcome is
+`survived`, not `no_difference_found`. Precision on real fix commits is not
 measured yet, so the operator stays opt-in.
 
 ## Mutants per line
