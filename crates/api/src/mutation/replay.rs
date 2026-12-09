@@ -23,7 +23,8 @@ fn sort_members(map: &mut serde_json::Map<String, serde_json::Value>, field: &st
 /// The JSON text of `value` with the keys of each object, the items of each
 /// set and the entries of each map in sorted order. Two results that differ
 /// only in such an order are equal, because a deep equality check of a test
-/// does not see the order.
+/// does not see the order. A plain object with an own `$replay` key is
+/// encoded as a list of entries, so its entries are sorted too.
 pub fn canonical(value: &serde_json::Value) -> String {
     fn sorted(value: &serde_json::Value) -> serde_json::Value {
         match value {
@@ -36,7 +37,7 @@ pub fn canonical(value: &serde_json::Value) -> String {
                     .collect();
                 match object.get(TAG).and_then(serde_json::Value::as_str) {
                     Some("set") => sort_members(&mut object, "values"),
-                    Some("map") => sort_members(&mut object, "entries"),
+                    Some("map" | "object") => sort_members(&mut object, "entries"),
                     _ => {}
                 }
                 serde_json::Value::Object(object)
@@ -138,6 +139,7 @@ mod tests {
             outcome,
             value,
             text: String::new(),
+            load_failed: false,
         }
     }
 
@@ -276,5 +278,14 @@ mod tests {
         swapped.swap(0, 1);
         assert!(check_calls(&swapped, 3).is_err());
         assert!(check_calls(&calls[..5], 3).is_err());
+    }
+
+    #[test]
+    fn an_escaped_object_with_a_replay_key_ignores_the_key_order() {
+        let first = json!({"$replay": "object", "entries": [["$replay", "v"], ["n", 1]]});
+        let second = json!({"$replay": "object", "entries": [["n", 1], ["$replay", "v"]]});
+        assert_eq!(canonical(&first), canonical(&second));
+        let other = json!({"$replay": "object", "entries": [["n", 2], ["$replay", "v"]]});
+        assert_ne!(canonical(&first), canonical(&other));
     }
 }

@@ -44,4 +44,18 @@ Similar-code is an opt-in, local semantic discovery workflow. It complements det
      --require-verdict-for-each-candidate --format json --quiet
    ```
 
+6. Optional: check each verdict with `behaviorally_equivalent: true` at runtime. First record test inputs with `fallow mutation --record-args values` on the files of both functions. Then add `--check-runtime` to the review:
+
+   ```bash
+   fallow similar-code review --candidates similar-code.json --verdicts verdicts.json \
+     --check-runtime --format json --quiet
+   ```
+
+   The review calls both exported functions with the recorded inputs of each function. Each reviewed candidate with such a verdict gets `runtime_check.status`:
+   - `contradicted`: both functions gave a stable result for `input_id`, the results differ, and a second request with another clock and seed gave the same results. `left` and `right` hold the two results. The check does not say which function is right. Revise the verdict.
+   - `no-contradiction-found`: the checked inputs gave equal results. This is no proof of equivalence.
+   - `unstable`, `timeout`, or `not-checked`: no comparison. `reason` says why, for example a method, a function that is not exported, unequal parameter counts, no recorded input, a module that did not load, or a test runner that did not start.
+
+   The check runs project code. The verdicts, the outcomes, and the exit code do not change.
+
 Only `completion.status: "complete"` makes an empty candidate list conclusive for the admitted scope. Candidates remain advisory and unverified until the separate verdict flow supplies source-grounded judgment.

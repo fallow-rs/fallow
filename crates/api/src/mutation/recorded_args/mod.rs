@@ -312,7 +312,13 @@ fn shape(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// The store at `path`. A symbolic link reads as an empty store: the cache
+/// check covers the directories only, and a link can point at the inputs of
+/// another project.
 fn read_store(path: &Path) -> Store {
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Store::default();
+    }
     std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Store>(&bytes).ok())
