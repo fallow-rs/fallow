@@ -454,7 +454,13 @@ fn select_mutants(
         super::sampling::sample_per_line(&mut mutants, per_line);
     }
     rank(&mut mutants, request.max_mutants);
-    mutants.into_iter().map(|entry| entry.planned).collect()
+    mutants
+        .into_iter()
+        .map(|mut entry| {
+            entry.planned.in_diff = entry.in_diff;
+            entry.planned
+        })
+        .collect()
 }
 
 /// Prunes each mutant that is not in `ids` and that no other rule pruned.
@@ -1044,20 +1050,24 @@ fn assign(
 ) -> Vec<RankEntry> {
     mutants
         .into_iter()
-        .map(|mutant| RankEntry {
-            in_diff: facts.span_in_diff(mutant.span),
-            planned: PlannedMutant {
-                disposition: facts.disposition(&mutant, covered),
-                function: mutant
-                    .enclosing_function
-                    .as_ref()
-                    .map(|function| facts.function(function)),
-                file: candidate.rel.clone(),
-                rank: None,
-                test_reach: None,
-                constant_parameter: false,
-                mutant,
-            },
+        .map(|mutant| {
+            let in_diff = facts.span_in_diff(mutant.span);
+            RankEntry {
+                in_diff,
+                planned: PlannedMutant {
+                    disposition: facts.disposition(&mutant, covered),
+                    function: mutant
+                        .enclosing_function
+                        .as_ref()
+                        .map(|function| facts.function(function)),
+                    file: candidate.rel.clone(),
+                    rank: None,
+                    test_reach: None,
+                    constant_parameter: false,
+                    in_diff,
+                    mutant,
+                },
+            }
         })
         .collect()
 }
@@ -1493,9 +1503,11 @@ const fn is_ranked(disposition: MutantDisposition) -> bool {
 }
 
 /// Orders the mutants and gives each planned mutant its rank. The order is
-/// diff membership of the mutant first, then the cyclomatic complexity of the function,
-/// then file, span and id. The `max_mutants` limit applies after the order,
-/// to the scored mutants only.
+/// diff membership of the mutant first, then its operator priority tier
+/// (behavioral operators ahead of literals, string literals, and structured
+/// logger call noise), then the cyclomatic complexity of the function, then
+/// file, span and id. The `max_mutants` limit applies after the order, to the
+/// scored mutants only.
 /// Unranked mutants follow in file, span and id order.
 pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
     mutants.sort_by(|left, right| {
@@ -1504,6 +1516,7 @@ pub(super) fn rank(mutants: &mut [RankEntry], max_mutants: Option<usize>) {
             (
                 !is_ranked(entry.planned.disposition),
                 !entry.in_diff,
+                entry.planned.mutant.priority_tier(),
                 Reverse(
                     function
                         .and_then(|function| function.cyclomatic)

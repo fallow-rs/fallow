@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
+use fallow_mutation::{Operator, OperatorTier};
 use fallow_output::{
     MutantStatus, MutationScopeKind, MutationTask, MutationTaskWitness, MutationTasksOutput,
     MutationTasksSchemaVersion, MutationTasksScope, MutationTasksSummary,
@@ -24,8 +25,8 @@ use fallow_types::envelope::ToolVersion;
 use crate::mutation_authored_saved::{AuthoredDocument, authored_code, authored_ref, printable};
 use crate::mutation_human::{equivalence_hint_text, export_test_files_note};
 use crate::mutation_inspect::{
-    SavedMutant, SavedReport, SavedWitness, mutant_code, report_input_error, report_relative_path,
-    sha256_hex,
+    SavedMutant, SavedReport, SavedWitness, mutant_code_and_logger, report_input_error,
+    report_relative_path, sha256_hex,
 };
 
 /// The current bytes of one file and their digest. `None` for a file that
@@ -51,7 +52,7 @@ pub fn tasks(
         ));
     }
     let mut files: BTreeMap<&str, CurrentFile> = BTreeMap::new();
-    let mut tasks = Vec::new();
+    let mut ranked_tasks: Vec<(OperatorTier, Option<u32>, MutationTask)> = Vec::new();
     for mutant in report.mutants.iter().filter(|mutant| is_open(mutant)) {
         let relative = report_relative_path(&mutant.file)?;
         let current = files.entry(mutant.file.as_str()).or_insert_with(|| {
@@ -60,7 +61,7 @@ pub fn tasks(
                 (bytes, digest)
             })
         });
-        let mut task = task(report, mutant, current.as_ref());
+        let (mut task, in_logger_call) = task(report, mutant, current.as_ref());
         // A stale task describes older code, so it gets no cached values.
         let fresh = task.stale_reason.is_none();
         task.witness = mutant.witness.as_ref().map(|witness| {
@@ -68,7 +69,8 @@ pub fn tasks(
                 fresh.then(|| witness_values(mutant_id, input_id)).flatten()
             })
         });
-        tasks.push(task);
+        let tier = task_priority_tier(&task.operator, in_logger_call);
+        ranked_tasks.push((tier, mutant.rank, task));
     }
     let authored = report
         .authored
@@ -86,21 +88,33 @@ pub fn tasks(
                 (bytes, digest)
             })
         });
-        tasks.extend(authored_task(
-            report,
-            entry,
-            document.get(&entry.id),
-            current.as_ref(),
-        ));
+        if let Some(authored) =
+            authored_task(report, entry, document.get(&entry.id), current.as_ref())
+        {
+            ranked_tasks.push((OperatorTier::Behavioral, None, authored));
+        }
     }
-    tasks.sort_by(|left, right| {
-        (&left.file, left.line, left.column, &left.mutant_id).cmp(&(
-            &right.file,
-            right.line,
-            right.column,
-            &right.mutant_id,
-        ))
-    });
+    ranked_tasks.sort_by(
+        |(left_tier, left_rank, left), (right_tier, right_rank, right)| {
+            (
+                *left_tier,
+                left_rank.unwrap_or(u32::MAX),
+                &left.file,
+                left.line,
+                left.column,
+                &left.mutant_id,
+            )
+                .cmp(&(
+                    *right_tier,
+                    right_rank.unwrap_or(u32::MAX),
+                    &right.file,
+                    right.line,
+                    right.column,
+                    &right.mutant_id,
+                ))
+        },
+    );
+    let tasks: Vec<MutationTask> = ranked_tasks.into_iter().map(|(_, _, task)| task).collect();
     Ok(MutationTasksOutput {
         schema_version: MutationTasksSchemaVersion::V1,
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
@@ -210,13 +224,20 @@ fn is_open(mutant: &SavedMutant) -> bool {
     ) && mutant.operator != fallow_output::REVERTED_CHANGE_OPERATOR
 }
 
+fn task_priority_tier(operator: &str, in_logger_call: bool) -> OperatorTier {
+    if in_logger_call {
+        return OperatorTier::LoggerNoise;
+    }
+    Operator::from_name(operator).map_or(OperatorTier::Behavioral, Operator::priority_tier)
+}
+
 fn task(
     report: &SavedReport,
     mutant: &SavedMutant,
     current: Option<&(Vec<u8>, String)>,
-) -> MutationTask {
+) -> (MutationTask, bool) {
     let saved_file = report.saved_file(&mutant.file);
-    let code = mutant_code(
+    let code = mutant_code_and_logger(
         current.map(|(bytes, _)| bytes.as_slice()),
         current.map(|(_, digest)| digest.as_str()),
         saved_file.map(|file| file.source_sha256.as_str()),
@@ -224,28 +245,37 @@ fn task(
     );
     let static_test_files = saved_file.map_or(&[][..], |file| file.static_test_files.as_slice());
     let covering_test_files = covering_test_files(&mutant.covering_tests, static_test_files);
-    let (original_lines, mutated_lines, stale_reason) = match code {
-        Ok(code) => (Some(code.original_lines), Some(code.mutated_lines), None),
-        Err(reason) => (None, None, Some(reason)),
+    let (original_lines, mutated_lines, stale_reason, reproduced_in_logger_call) = match code {
+        Ok((code, in_logger_call)) => (
+            Some(code.original_lines),
+            Some(code.mutated_lines),
+            None,
+            in_logger_call,
+        ),
+        Err(reason) => (None, None, Some(reason), false),
     };
-    MutationTask {
-        mutant_id: mutant.mutant_id.clone(),
-        file: mutant.file.clone(),
-        line: mutant.line,
-        column: mutant.column,
-        operator: mutant.operator.clone(),
-        function: mutant.function.clone(),
-        status: mutant.status.unwrap_or(MutantStatus::Survived),
-        original_lines,
-        mutated_lines,
-        equivalence_hint: mutant.equivalence_hint,
-        stale_reason,
-        covering_test_files,
-        test_reach: mutant.test_reach.clone(),
-        witness: None,
-        cause: mutant.cause.clone(),
-        authored: None,
-    }
+    let in_logger_call = mutant.in_logger_call || reproduced_in_logger_call;
+    (
+        MutationTask {
+            mutant_id: mutant.mutant_id.clone(),
+            file: mutant.file.clone(),
+            line: mutant.line,
+            column: mutant.column,
+            operator: mutant.operator.clone(),
+            function: mutant.function.clone(),
+            status: mutant.status.unwrap_or(MutantStatus::Survived),
+            original_lines,
+            mutated_lines,
+            equivalence_hint: mutant.equivalence_hint,
+            stale_reason,
+            covering_test_files,
+            test_reach: mutant.test_reach.clone(),
+            witness: None,
+            cause: mutant.cause.clone(),
+            authored: None,
+        },
+        in_logger_call,
+    )
 }
 
 /// The task of an open authored mutant. `None` for an entry without a run

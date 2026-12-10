@@ -41,6 +41,7 @@ fn current(id: &str, line: u32, status: MutantStatus) -> MutantResult {
             function_span: None,
             rank: None,
             change: None,
+            in_logger_call: false,
         },
         status,
         prune_reason: None,

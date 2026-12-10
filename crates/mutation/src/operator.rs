@@ -86,7 +86,56 @@ pub enum Operator {
     Authored,
 }
 
+/// Priority tier of a mutant for execution ranking and task review.
+/// Lower tiers run and appear first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OperatorTier {
+    /// Behavioral operators: control flow, comparisons, arithmetic, logic,
+    /// calls, return values, optional chaining, regexes, reverted changes and
+    /// authored edits.
+    Behavioral = 0,
+    /// Non-string literal and structural operators (`boolean-literal`,
+    /// `array-literal`, `object-literal`, `block-statement`).
+    Literal = 1,
+    /// Regular `string-literal` mutants outside structured logger calls.
+    StringLiteral = 2,
+    /// String literals inside structured logger calls (`*.debug`, `*.trace`,
+    /// `logger.*`, `log.*`) and pure structured logger call removals.
+    LoggerNoise = 3,
+}
+
 impl Operator {
+    /// The priority tier of the operator without call-site context.
+    pub const fn priority_tier(self) -> OperatorTier {
+        match self {
+            Self::StringLiteral => OperatorTier::StringLiteral,
+            Self::BooleanLiteral
+            | Self::ArrayLiteral
+            | Self::ObjectLiteral
+            | Self::BlockStatement => OperatorTier::Literal,
+            Self::ArithmeticOperator
+            | Self::RelationalOperator
+            | Self::LogicalOperator
+            | Self::NegateCondition
+            | Self::UnaryOperator
+            | Self::UpdateOperator
+            | Self::RemovedCall
+            | Self::ReturnValue
+            | Self::OptionalChaining
+            | Self::RegexLiteral
+            | Self::RemovedChainLink
+            | Self::MethodExpression
+            | Self::CallExpression
+            | Self::ThrowStatement
+            | Self::SwitchCase
+            | Self::RegexConstructor
+            | Self::RegexAssertion
+            | Self::NullishFallback
+            | Self::RevertedChange
+            | Self::Authored => OperatorTier::Behavioral,
+        }
+    }
+
     /// The operators of a run that names no operator.
     pub const DEFAULT: [Self; 13] = [
         Self::ArithmeticOperator,

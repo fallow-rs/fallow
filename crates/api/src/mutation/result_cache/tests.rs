@@ -57,6 +57,8 @@ fn mutant(id: &str) -> ScheduledMutant {
         id: id.to_owned(),
         file: "src/a.ts".to_owned(),
         function: None,
+        in_diff: false,
+        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
     }
 }
 

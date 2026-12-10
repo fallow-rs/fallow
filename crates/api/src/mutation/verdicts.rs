@@ -358,6 +358,7 @@ mod tests {
                 function_span: None,
                 rank: Some(1),
                 change: None,
+                in_logger_call: false,
             },
             status,
             prune_reason: None,

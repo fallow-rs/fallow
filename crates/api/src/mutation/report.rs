@@ -49,6 +49,7 @@ fn location(mutant: &PlannedMutant) -> MutantLocation {
             from: mutant.mutant.change.from.to_owned(),
             to: mutant.mutant.change.to.to_owned(),
         }),
+        in_logger_call: mutant.mutant.in_logger_call,
     }
 }
 
@@ -669,12 +670,14 @@ mod tests {
                 replacement: "a - b".to_owned(),
                 enclosing_function: None,
                 change: MutantChange::new("+", "-"),
+                in_logger_call: false,
             },
             file: "src/a.ts".to_owned(),
             rank,
             disposition,
             function,
             constant_parameter: false,
+            in_diff: false,
             test_reach: Some(fallow_engine::mutation::MutantTestReach {
                 reach: ExportTestReach::MockedOnly,
                 export_name: Some("add".to_owned()),

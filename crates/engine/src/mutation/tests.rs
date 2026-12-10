@@ -571,7 +571,7 @@ fn planned_files_carry_static_tests_digest_and_instrumented_code() {
 }
 
 #[test]
-fn planned_mutants_rank_by_complexity_then_file_and_span() {
+fn planned_mutants_rank_by_operator_tier_then_complexity_file_and_span() {
     let plan = plan_all(&fixture("mutation-plan"));
     let ranked: Vec<&PlannedMutant> = plan
         .mutants
@@ -595,6 +595,7 @@ fn planned_mutants_rank_by_complexity_then_file_and_span() {
         }
     }
     let expected: Vec<(String, String)> = [
+        // Behavioral tier, ordered by cyclomatic complexity then file and span.
         ("src/math.ts", "clamp"),
         ("src/page.ts", "render"),
         ("src/math.ts", "add"),
@@ -603,6 +604,9 @@ fn planned_mutants_rank_by_complexity_then_file_and_span() {
         ("src/writer.ts", "size"),
         ("src/writer.ts", "target"),
         ("src/page.ts", "<top-level>"),
+        // String-literal tier, ordered by cyclomatic complexity then file and span.
+        ("src/page.ts", "render"),
+        ("src/writer.ts", "target"),
     ]
     .into_iter()
     .map(|(file, name)| (file.to_owned(), name.to_owned()))
@@ -1930,6 +1934,155 @@ fn the_caller_decides_the_probes_before_the_plan_computes_them() {
             assert!(plan.config_support_files.is_empty());
         }
     }
+}
+
+#[test]
+fn behavioral_mutants_rank_ahead_of_string_literals_and_logger_calls() {
+    let source = "\
+export function check(x: number, limit: number, logger: { debug: (m: string) => void }): boolean {
+  logger.debug(\"checking limit\");
+  const label = \"threshold\";
+  return x <= limit && label.length > 0;
+}
+";
+    let instrumented = instrument_source(source, "src/check.ts", &MutationOptions::default())
+        .expect("supported layout")
+        .expect("source parses");
+    let mut entries: Vec<sampling::RankEntry> = instrumented
+        .mutants
+        .into_iter()
+        .map(|mutant| sampling::RankEntry {
+            in_diff: true,
+            planned: PlannedMutant {
+                mutant,
+                file: "src/check.ts".to_owned(),
+                rank: None,
+                disposition: PLANNED,
+                function: Some(FunctionFacts {
+                    name: Some("check".to_owned()),
+                    span: (0, u32::try_from(source.len()).expect("fits")),
+                    line: 1,
+                    end_line: 5,
+                    cyclomatic: Some(2),
+                    in_diff: true,
+                }),
+                test_reach: None,
+                constant_parameter: false,
+                in_diff: true,
+            },
+        })
+        .collect();
+    plan::rank(&mut entries, Some(1));
+    let first = &entries[0].planned;
+    assert_ne!(
+        first.mutant.operator,
+        Operator::StringLiteral,
+        "a behavioral mutant must rank ahead of string literals"
+    );
+    let relational_rank = entries
+        .iter()
+        .find(|entry| entry.planned.mutant.operator == Operator::RelationalOperator)
+        .and_then(|entry| entry.planned.rank)
+        .expect("relational mutant ranked");
+    let regular_string_rank = entries
+        .iter()
+        .find(|entry| {
+            entry.planned.mutant.operator == Operator::StringLiteral
+                && entry.planned.mutant.original == "\"threshold\""
+        })
+        .and_then(|entry| entry.planned.rank)
+        .expect("regular string mutant ranked");
+    let logger_string_rank = entries
+        .iter()
+        .find(|entry| {
+            entry.planned.mutant.operator == Operator::StringLiteral
+                && entry.planned.mutant.original == "\"checking limit\""
+        })
+        .and_then(|entry| entry.planned.rank)
+        .expect("logger string mutant ranked");
+    assert!(
+        relational_rank < regular_string_rank,
+        "relational ({relational_rank}) must rank ahead of regular string ({regular_string_rank})"
+    );
+    assert!(
+        regular_string_rank < logger_string_rank,
+        "regular string ({regular_string_rank}) must rank ahead of logger string ({logger_string_rank})"
+    );
+}
+
+#[test]
+fn behavioral_mutant_in_simpler_function_outranks_string_in_complex_function_but_diff_wins() {
+    let complex_source = "export function heavy(logger: any): string { logger.debug(\"noise\"); return \"message\"; }\n";
+    let simple_source =
+        "export function check(x: number, limit: number): boolean { return x <= limit; }\n";
+    let heavy_mutants =
+        instrument_source(complex_source, "src/heavy.ts", &MutationOptions::default())
+            .expect("layout")
+            .expect("parses")
+            .mutants;
+    let simple_mutants =
+        instrument_source(simple_source, "src/simple.ts", &MutationOptions::default())
+            .expect("layout")
+            .expect("parses")
+            .mutants;
+    let heavy_string = heavy_mutants
+        .iter()
+        .find(|m| m.operator == Operator::StringLiteral && m.original == "\"message\"")
+        .expect("heavy string")
+        .clone();
+    let heavy_logger = heavy_mutants
+        .iter()
+        .find(|m| m.operator == Operator::StringLiteral && m.original == "\"noise\"")
+        .expect("heavy logger")
+        .clone();
+    let simple_rel = simple_mutants
+        .iter()
+        .find(|m| m.operator == Operator::RelationalOperator && m.original == "<=")
+        .expect("simple relational")
+        .clone();
+
+    let entry = |mutant: fallow_mutation::Mutant, file: &str, cyclomatic: u16, in_diff: bool| {
+        sampling::RankEntry {
+            in_diff,
+            planned: PlannedMutant {
+                mutant,
+                file: file.to_owned(),
+                rank: None,
+                disposition: PLANNED,
+                function: Some(FunctionFacts {
+                    name: Some("f".to_owned()),
+                    span: (0, 10),
+                    line: 1,
+                    end_line: 1,
+                    cyclomatic: Some(cyclomatic),
+                    in_diff,
+                }),
+                test_reach: None,
+                constant_parameter: false,
+                in_diff,
+            },
+        }
+    };
+
+    // Same diff membership: simpler function's relational mutant outranks complex function's strings.
+    let mut same_diff = vec![
+        entry(heavy_logger.clone(), "src/heavy.ts", 12, true),
+        entry(heavy_string.clone(), "src/heavy.ts", 12, true),
+        entry(simple_rel.clone(), "src/simple.ts", 2, true),
+    ];
+    plan::rank(&mut same_diff, Some(1));
+    assert_eq!(same_diff[0].planned.mutant.id, simple_rel.id);
+    assert_eq!(same_diff[1].planned.mutant.id, heavy_string.id);
+    assert_eq!(same_diff[2].planned.mutant.id, heavy_logger.id);
+
+    // Different diff membership: in-diff string still ranks ahead of out-of-diff relational.
+    let mut diff_first = vec![
+        entry(simple_rel.clone(), "src/simple.ts", 2, false),
+        entry(heavy_string.clone(), "src/heavy.ts", 12, true),
+    ];
+    plan::rank(&mut diff_first, None);
+    assert_eq!(diff_first[0].planned.mutant.id, heavy_string.id);
+    assert_eq!(diff_first[1].planned.mutant.id, simple_rel.id);
 }
 
 #[path = "vitest_config_tests.rs"]

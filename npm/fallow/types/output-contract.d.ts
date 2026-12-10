@@ -23971,6 +23971,12 @@ rank?: (number | null)
  * that an older version wrote.
  */
 change?: (MutantChange | null)
+/**
+ * True when the mutant is a string literal inside a structured logger
+ * call (`*.debug`, `*.trace`, `logger.*`, `log.*`) or a pure removal of
+ * one. Absent for all other mutants.
+ */
+in_logger_call?: boolean
 status: MutantStatus
 /**
  * The static rule of a `pruned` mutant, kebab-case.
@@ -25198,6 +25204,12 @@ rank?: (number | null)
  * that an older version wrote.
  */
 change?: (MutantChange | null)
+/**
+ * True when the mutant is a string literal inside a structured logger
+ * call (`*.debug`, `*.trace`, `logger.*`, `log.*`) or a pure removal of
+ * one. Absent for all other mutants.
+ */
+in_logger_call?: boolean
 disposition: MutationPlanDisposition
 /**
  * The static rule of a `pruned` mutant, kebab-case.
@@ -25323,6 +25335,12 @@ rank?: (number | null)
  * that an older version wrote.
  */
 change?: (MutantChange | null)
+/**
+ * True when the mutant is a string literal inside a structured logger
+ * call (`*.debug`, `*.trace`, `logger.*`, `log.*`) or a pure removal of
+ * one. Absent for all other mutants.
+ */
+in_logger_call?: boolean
 /**
  * The status of the mutant in the report. Absent for a plan.
  */
@@ -25535,7 +25553,8 @@ scope?: (MutationTasksScope | null)
 retry_scope?: (MutationRetryScopeOutput | null)
 summary: MutationTasksSummary
 /**
- * The tasks, sorted by file, line, column and mutant id.
+ * The tasks, sorted by operator priority tier, execution rank, file, line,
+ * column and mutant id.
  */
 tasks: MutationTask[]
 /**

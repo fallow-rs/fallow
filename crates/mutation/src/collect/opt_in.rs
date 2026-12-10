@@ -406,6 +406,7 @@ impl Collector<'_> {
                 region,
                 replacement: replacement.to_owned(),
                 change,
+                in_logger_call: false,
             },
         );
     }

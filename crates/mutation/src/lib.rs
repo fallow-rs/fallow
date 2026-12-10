@@ -40,7 +40,7 @@ use serde::Serialize;
 pub use authored::{AuthoredEdit, authored_mutant_id};
 pub use blocks::{ScriptBlock, ScriptRole, instrument_blocks};
 pub use exports::export_containing;
-pub use operator::Operator;
+pub use operator::{Operator, OperatorTier};
 pub use outline::MEMBER_CALL;
 pub use reach::{Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_key};
 pub use revert::{RevertSkip, RevertSkipReason};
@@ -183,6 +183,23 @@ pub struct Mutant {
     pub enclosing_function: Option<FunctionRef>,
     /// The edit in a form without project text.
     pub change: MutantChange,
+    /// True when the mutant is a string literal inside a structured logger
+    /// call (`*.debug`, `*.trace`, `logger.*`, `log.*`) or a pure removal of
+    /// one. Ranking places these mutants behind behavioral and regular literal
+    /// mutants instead of skipping them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_logger_call: bool,
+}
+
+impl Mutant {
+    /// The priority tier of the mutant for execution ranking and task review.
+    pub const fn priority_tier(&self) -> OperatorTier {
+        if self.in_logger_call {
+            OperatorTier::LoggerNoise
+        } else {
+            self.operator.priority_tier()
+        }
+    }
 }
 
 /// The edit of a mutant without project text.
@@ -609,6 +626,7 @@ fn site_mutant(
         replacement: candidate.replacement,
         enclosing_function: site.function.clone(),
         change: candidate.change,
+        in_logger_call: candidate.in_logger_call,
     };
     (emit_mutant, mutant)
 }
@@ -698,6 +716,7 @@ fn add_reverts(
             region: revert.region,
             replacement: revert.replacement,
             change: MutantChange::new(MutantChange::FUNCTION_BODY, MutantChange::BASE_BODY),
+            in_logger_call: false,
         };
         collected.add_external(revert.region, revert.statement, revert.function, candidate);
     }
@@ -838,6 +857,7 @@ fn add_authored(
             replacement: edit.replacement.clone(),
             enclosing_function: host.function,
             change: MutantChange::new(MutantChange::AUTHORED, MutantChange::AUTHORED),
+            in_logger_call: false,
         });
     }
     // The emitter needs the order of the collector: by start, then outer
@@ -1113,6 +1133,7 @@ fn select_candidates(
             region: candidate.region,
             replacement,
             change: candidate.change,
+            in_logger_call: candidate.in_logger_call,
         });
     }
     kept

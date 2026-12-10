@@ -44,8 +44,8 @@ pub use authored::{
 };
 pub use fallow_mutation::{
     FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutationError, MutationOptions,
-    Operator, Outline, OutlineBody, RESERVED_PREFIX, RevertSkipReason, SourceKind, function_probe,
-    module_probe, outline, probe_key,
+    Operator, OperatorTier, Outline, OutlineBody, RESERVED_PREFIX, RevertSkipReason, SourceKind,
+    function_probe, module_probe, outline, probe_key,
 };
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
@@ -337,6 +337,10 @@ pub struct PlannedMutant {
     /// `constant-parameter` hint. The plan document does not hold it.
     #[serde(skip)]
     pub constant_parameter: bool,
+    /// True when the mutant span overlaps an added line of the diff.
+    /// The plan document does not hold it.
+    #[serde(skip)]
+    pub in_diff: bool,
 }
 
 /// How tests reach the code of one mutant, from the module graph.

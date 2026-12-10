@@ -34999,6 +34999,10 @@
           ],
           "description": "The edit of the mutant, without project text. Absent in a report\nthat an older version wrote."
         },
+        "in_logger_call": {
+          "type": "boolean",
+          "description": "True when the mutant is a string literal inside a structured logger\ncall (`*.debug`, `*.trace`, `logger.*`, `log.*`) or a pure removal of\none. Absent for all other mutants."
+        },
         "report_status": {
           "anyOf": [
             {
@@ -35611,6 +35615,10 @@
             }
           ],
           "description": "The edit of the mutant, without project text. Absent in a report\nthat an older version wrote."
+        },
+        "in_logger_call": {
+          "type": "boolean",
+          "description": "True when the mutant is a string literal inside a structured logger\ncall (`*.debug`, `*.trace`, `logger.*`, `log.*`) or a pure removal of\none. Absent for all other mutants."
         },
         "status": {
           "description": "The final status.",
@@ -36305,6 +36313,10 @@
             }
           ],
           "description": "The edit of the mutant, without project text. Absent in a report\nthat an older version wrote."
+        },
+        "in_logger_call": {
+          "type": "boolean",
+          "description": "True when the mutant is a string literal inside a structured logger\ncall (`*.debug`, `*.trace`, `logger.*`, `log.*`) or a pure removal of\none. Absent for all other mutants."
         },
         "disposition": {
           "description": "The status in the plan.",
@@ -38355,7 +38367,7 @@
           "items": {
             "$ref": "#/definitions/MutationTask"
           },
-          "description": "The tasks, sorted by file, line, column and mutant id."
+          "description": "The tasks, sorted by operator priority tier, execution rank, file, line,\ncolumn and mutant id."
         },
         "kind": {
           "type": "string",

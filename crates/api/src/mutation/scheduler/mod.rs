@@ -92,6 +92,11 @@ pub struct ScheduledMutant {
     /// The first line of the enclosing function. `None` for code outside
     /// each function. The test order of a run uses it (issue #5500).
     pub function: Option<u32>,
+    /// True when the mutant span overlaps an added line of the diff.
+    pub in_diff: bool,
+    /// Priority tier for execution dispatch. Lower tiers run first, and equal
+    /// tiers run cheapest-test-first.
+    pub priority_tier: fallow_engine::mutation::OperatorTier,
 }
 
 /// What the scheduler runs.
@@ -1186,10 +1191,12 @@ enum JobSource {
 /// Builds the job of each covered mutant. A mutant with a cached result gets
 /// that result and no job. The `--max-mutants` limit counts the covered
 /// mutants only: an uncovered planned mutant leaves its place to the next
-/// covered pending mutant in rank order. The regular jobs run the cheapest
-/// first (the lowest dry-run time of their tests), so a time budget settles
-/// the most mutants and the widest mutants run last (issue #5501). The sort
-/// is stable, so equal costs keep the rank order. Static mutants stay last.
+/// covered pending mutant in rank order. The regular jobs run by diff
+/// membership and operator priority tier first, then cheapest covering tests
+/// first within each priority group so a time budget settles behavioral gaps
+/// before literal and logger noise while still running cheaper tests first
+/// inside each tier (issue #5501, #6141). The sort is stable, so equal costs
+/// keep the rank order. Static mutants stay last.
 fn build_jobs(
     plan: &SchedulePlan,
     facts: &DryRunFacts,
@@ -1285,11 +1292,15 @@ fn build_jobs(
         if static_mutant {
             statics.push(job);
         } else {
-            regular.push((total, job));
+            regular.push(((!mutant.in_diff, mutant.priority_tier), total, job));
         }
     }
-    regular.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let mut jobs: Vec<Job> = regular.into_iter().map(|(_, job)| job).collect();
+    regular.sort_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| left.1.total_cmp(&right.1))
+    });
+    let mut jobs: Vec<Job> = regular.into_iter().map(|(_, _, job)| job).collect();
     jobs.extend(statics);
     jobs
 }

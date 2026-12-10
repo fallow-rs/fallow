@@ -393,6 +393,11 @@ pub struct MutantLocation {
     /// that an older version wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<MutantChange>,
+    /// True when the mutant is a string literal inside a structured logger
+    /// call (`*.debug`, `*.trace`, `logger.*`, `log.*`) or a pure removal of
+    /// one. Absent for all other mutants.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_logger_call: bool,
 }
 
 /// The edit of a mutant, without project text.

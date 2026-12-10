@@ -302,6 +302,8 @@ fn plan(ids: &[&str]) -> SchedulePlan {
                 id: (*id).to_owned(),
                 file: "src/a.ts".to_owned(),
                 function: None,
+                in_diff: false,
+                priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
             })
             .collect(),
         unreached: Vec::new(),
@@ -498,6 +500,27 @@ fn a_time_budget_starts_the_job_with_the_cheapest_tests_first() {
         mutant_run_order(&spawner),
         ["m1", "m2"],
         "m1 runs t1 (2 ms), m2 runs t1 and t2 (102 ms)"
+    );
+}
+
+#[test]
+fn a_time_budget_runs_behavioral_mutants_before_cheaper_string_and_logger_mutants() {
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
+    ));
+    let mut config = config(1);
+    config.deadline = Some(Instant::now() + Duration::from_secs(3600));
+    let mut plan = plan(&["m2", "m1"]);
+    // m1 is covered only by cheap t1 (2 ms), while m2 is covered by t1 + t2 (102 ms).
+    // Giving m1 a lower priority tier (LoggerNoise) must keep behavioral m2 ahead.
+    plan.mutants[0].priority_tier = fallow_engine::mutation::OperatorTier::Behavioral;
+    plan.mutants[1].priority_tier = fallow_engine::mutation::OperatorTier::LoggerNoise;
+    run_schedule(&spawner, &plan, &config).expect("run");
+    assert_eq!(
+        mutant_run_order(&spawner),
+        ["m2", "m1"],
+        "behavioral m2 (102 ms) must run ahead of logger-noise m1 (2 ms)"
     );
 }
 
@@ -1462,6 +1485,8 @@ fn a_capped_run_gives_no_coverage_to_the_same_mutants_as_a_full_run() {
             id: (*id).to_owned(),
             file: "src/a.ts".to_owned(),
             function: None,
+            in_diff: false,
+            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
         })
         .collect();
     let capped = run_schedule(&capped_spawner, &capped_plan, &config(1)).expect("capped");
@@ -1504,6 +1529,8 @@ fn covered_pending_mutants_fill_the_limit_that_uncovered_planned_mutants_leave()
             id: (*id).to_owned(),
             file: "src/a.ts".to_owned(),
             function: None,
+            in_diff: false,
+            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
         })
         .collect();
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
@@ -1537,6 +1564,8 @@ fn an_uncovered_exempt_mutant_frees_no_place_of_the_limit() {
         id: "m2".to_owned(),
         file: "src/a.ts".to_owned(),
         function: None,
+        in_diff: false,
+        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
     }];
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
     let ran: Vec<String> = spawner
@@ -1558,6 +1587,8 @@ fn without_a_dry_run_each_pending_mutant_is_no_coverage() {
         id: "m2".to_owned(),
         file: "src/a.ts".to_owned(),
         function: None,
+        in_diff: false,
+        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
     }];
     plan.test_files.clear();
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
@@ -1710,6 +1741,8 @@ fn a_dry_run_hit_on_a_statically_unreached_mutant_runs_it_and_reports_the_miss()
             id: id.to_owned(),
             file: "src/lazy.ts".to_owned(),
             function: None,
+            in_diff: false,
+            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
         })
         .collect();
     plan.known_ids.extend(["m4".to_owned(), "m5".to_owned()]);
@@ -2391,6 +2424,8 @@ fn a_cached_result_uses_a_place_in_the_mutant_limit() {
         id: "m2".to_owned(),
         file: "src/a.ts".to_owned(),
         function: None,
+        in_diff: false,
+        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
     }];
     let mut config = config(1);
     config.cache = Some(Arc::new(FakeCache::default()) as Arc<dyn ResultLookup>);
@@ -3140,6 +3175,8 @@ fn a_self_check_drop_inside_the_mutant_limit_gives_the_place_to_a_covered_pendin
         id: "m1".to_owned(),
         file: "src/a.ts".to_owned(),
         function: None,
+        in_diff: false,
+        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
     }];
     let outcome = run_schedule(&spawner, &plan, &config(1)).expect("run");
     assert_eq!(status(&outcome, "m2"), MutantStatus::NoCoverage);
@@ -3227,6 +3264,8 @@ fn two_file_plan(mutants: &[(&str, &str)]) -> SchedulePlan {
             id: (*id).to_owned(),
             file: (*file).to_owned(),
             function: None,
+            in_diff: false,
+            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
         })
         .collect();
     plan.known_ids.extend(["m_a", "m_b"].map(str::to_owned));
