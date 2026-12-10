@@ -134,6 +134,8 @@ pub(super) struct CachedAuditKeySnapshot {
     /// syntactic sets on both sides even on a warm cache.
     pub(super) syntactic_dead_code: Option<Vec<String>>,
     pub(super) dead_code: Vec<String>,
+    /// Unscoped dead-code keys whose identity omits the use-site file, sorted.
+    pub(super) unscoped_dead_code: Vec<String>,
     /// Dead-code collections that the base could not prove, sorted.
     pub(super) unprovable_dead_code: Vec<String>,
     /// Base complexity findings, sorted by key and line.
@@ -249,6 +251,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
             .syntactic_dead_code
             .map(|keys| keys.into_iter().collect()),
         dead_code: cached.dead_code.into_iter().collect(),
+        unscoped_dead_code: cached.unscoped_dead_code.into_iter().collect(),
         unprovable_dead_code: cached.unprovable_dead_code.into_iter().collect(),
         health: complexity_from_cached(cached.health)?,
         styling: cached.styling.into_iter().collect(),
@@ -327,6 +330,7 @@ pub(super) fn cached_from_snapshot(
         type_aware_gap_signature: snapshot.type_aware_gap_signature.clone(),
         syntactic_dead_code: snapshot.syntactic_dead_code.as_ref().map(sorted_keys),
         dead_code: sorted_keys(&snapshot.dead_code),
+        unscoped_dead_code: sorted_keys(&snapshot.unscoped_dead_code),
         unprovable_dead_code: sorted_keys(&snapshot.unprovable_dead_code),
         health: sorted_complexity(&snapshot.health),
         styling: sorted_keys(&snapshot.styling),

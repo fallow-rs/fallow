@@ -1607,5 +1607,72 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
 
     assert_eq!(snapshot.boundary_edges, boundary_edges);
     assert_eq!(snapshot.cycles, cycles);
-    assert_eq!(snapshot.dead_code, dead_code);
+    assert!(
+        snapshot.dead_code.is_empty(),
+        "primary dead_code stays focus-scoped so a new unlisted import site stays introduced"
+    );
+    assert_eq!(snapshot.unscoped_dead_code, dead_code);
+}
+
+#[test]
+fn absorb_inherited_merges_unscoped_dead_code_and_remaps_renames() {
+    let root = PathBuf::from("/repo");
+    let mut primary = AuditKeySnapshot {
+        syntactic_dead_code: Some(FxHashSet::default()),
+        // Already present outside primary focus: an unrelated merge must not
+        // absorb this key and hide a new import site added on the branch.
+        unscoped_dead_code: std::iter::once("unlisted-dependency:already-on-primary".to_string())
+            .collect(),
+        type_aware_gap_signature: vec!["primary-gap".to_string()],
+        ..AuditKeySnapshot::default()
+    };
+    let mut inherited = AuditKeySnapshot {
+        syntactic_dead_code: Some(
+            std::iter::once("unresolved-import:src/old.tsx:./missing".to_string()).collect(),
+        ),
+        unscoped_dead_code: [
+            "unlisted-dependency:already-on-primary".to_string(),
+            "unlisted-dependency:left-pad".to_string(),
+            "prop-drilling:src/old.tsx:App:user".to_string(),
+        ]
+        .into_iter()
+        .collect(),
+        // Semantic mismatch with primary must not drop syntactic unscoped keys.
+        type_aware_gap_signature: vec!["inherited-different-gap".to_string()],
+        ..AuditKeySnapshot::default()
+    };
+    inherited.remap_for_renames(
+        &[
+            RenamedFile {
+                from: root.join("src/old.tsx"),
+                to: root.join("src/new.tsx"),
+            },
+            // Renaming an unrelated root file named `left-pad` must not rewrite
+            // the package name in `unlisted-dependency:left-pad`.
+            RenamedFile {
+                from: root.join("left-pad"),
+                to: root.join("legacy"),
+            },
+        ],
+        &root,
+    );
+    primary.absorb_inherited(inherited);
+
+    assert!(
+        !primary
+            .dead_code
+            .contains("unlisted-dependency:already-on-primary"),
+        "keys already outside primary focus stay out of primary dead_code"
+    );
+    assert!(primary.dead_code.contains("unlisted-dependency:left-pad"));
+    assert!(
+        primary
+            .dead_code
+            .contains("prop-drilling:src/new.tsx:App:user")
+    );
+    assert!(primary.syntactic_dead_code.as_ref().is_some_and(|keys| {
+        keys.contains("unlisted-dependency:left-pad")
+            && keys.contains("prop-drilling:src/new.tsx:App:user")
+            && keys.contains("unresolved-import:src/new.tsx:./missing")
+    }));
 }

@@ -7574,6 +7574,27 @@ fn run_audit_json(dir: &Path) -> serde_json::Value {
     parse_json(&output)
 }
 
+fn assert_inherited_pass(json: &serde_json::Value, api: &fallow_api::AuditProgrammaticOutput) {
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(api.attribution.dead_code_introduced, 0);
+    assert_eq!(api.attribution.dead_code_inherited, 1);
+    assert_eq!(api.verdict, fallow_api::AuditVerdict::Pass);
+}
+
+fn run_audit_api(dir: &Path) -> fallow_api::AuditProgrammaticOutput {
+    fallow_api::run_audit(&fallow_api::AuditOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(dir.to_path_buf()),
+            no_cache: true,
+            ..fallow_api::AnalysisOptions::default()
+        },
+        ..fallow_api::AuditOptions::default()
+    })
+    .expect("programmatic audit should succeed")
+}
+
 /// Issue #6113: moving an inherited unlisted dependency from an unchanged file
 /// into a changed file keeps the package key inherited.
 #[test]
@@ -7626,6 +7647,32 @@ fn audit_inherited_base_keeps_unlisted_dependency_moved_into_focus() {
     assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
     assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
     assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["unlisted_dependencies"][0]["package_name"],
+        "left-pad"
+    );
+    assert_eq!(
+        json["dead_code"]["unlisted_dependencies"][0]["introduced"],
+        false
+    );
+
+    let api_audit = run_audit_api(dir);
+    assert_eq!(api_audit.attribution.dead_code_introduced, 0);
+    assert_eq!(api_audit.attribution.dead_code_inherited, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    let api_deps = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .unlisted_dependencies;
+    assert_eq!(api_deps.len(), 1);
+    assert_eq!(api_deps[0].dep.package_name, "left-pad");
+    assert_eq!(
+        api_deps[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
 }
 
 /// Issue #6113: moving an inherited unlisted binary use from an unchanged file
@@ -7686,6 +7733,32 @@ fn audit_inherited_base_keeps_unlisted_binary_moved_into_focus() {
     assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
     assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
     assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["unlisted_binaries"][0]["binary_name"],
+        "ghost-lint"
+    );
+    assert_eq!(
+        json["dead_code"]["unlisted_binaries"][0]["introduced"],
+        false
+    );
+
+    let api_audit = run_audit_api(dir);
+    assert_eq!(api_audit.attribution.dead_code_introduced, 0);
+    assert_eq!(api_audit.attribution.dead_code_inherited, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    let api_bins = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .unlisted_binaries;
+    assert_eq!(api_bins.len(), 1);
+    assert_eq!(api_bins[0].binary.binary_name, "ghost-lint");
+    assert_eq!(
+        api_bins[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
 }
 
 /// Issue #6113: moving an inherited package-cycle edge from an unchanged file
@@ -7781,6 +7854,28 @@ fn audit_inherited_base_keeps_package_cycle_moved_into_focus() {
     assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
     assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
     assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["package_cycles"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(json["dead_code"]["package_cycles"][0]["introduced"], false);
+
+    let api_audit = run_audit_api(dir);
+    assert_eq!(api_audit.attribution.dead_code_introduced, 0);
+    assert_eq!(api_audit.attribution.dead_code_inherited, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    let api_cycles = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .package_cycles;
+    assert_eq!(api_cycles.len(), 1);
+    assert_eq!(
+        api_cycles[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
 }
 
 /// Issue #6113: routing an inherited prop-drilling chain through a changed hop
@@ -7790,43 +7885,40 @@ fn audit_inherited_base_keeps_prop_drilling_moved_into_focus() {
     let tmp = TempDir::new().expect("temp dir");
     let dir = tmp.path();
     fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(
-        dir.join("package.json"),
-        r#"{"name": "inherited-prop-drilling", "main": "src/main.tsx", "dependencies": {"react": "^18.3.0", "react-dom": "^18.3.0"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.join("tsconfig.json"),
-        r#"{"compilerOptions": {"jsx": "react-jsx", "target": "ES2020", "module": "ESNext"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.join(".fallowrc.json"),
-        r#"{"entry": ["src/main.tsx"], "rules": {"prop-drilling": "error", "unused-files": "off", "unused-exports": "off", "unused-dependencies": "off", "thin-wrappers": "off", "duplicate-prop-shapes": "off"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.join("src/main.tsx"),
-        "import { Page } from './Page';\nexport const App = () => {\n  const user = { name: 'Ada' };\n  return <Page user={user} />;\n};\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("src/Page.tsx"),
-        "import { Layout } from './Layout';\nexport const Page = ({ user }: { user: { name: string } }) => (\n  <Layout user={user} />\n);\n",
-    )
-    .unwrap();
     let layout_base = "import { Sidebar } from './Sidebar';\nexport const Layout = ({ user }: { user: { name: string } }) => (\n  <div>\n    <Sidebar user={user} />\n  </div>\n);\n";
-    fs::write(dir.join("src/Layout.tsx"), layout_base).unwrap();
-    fs::write(
-        dir.join("src/Sidebar.tsx"),
-        "import { Profile } from './Profile';\nexport const Sidebar = ({ user }: { user: { name: string } }) => (\n  <aside>\n    <Profile user={user} />\n  </aside>\n);\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("src/Profile.tsx"),
-        "export const Profile = (_props: { user: { name: string } }) => <span>guest</span>;\n",
-    )
-    .unwrap();
+    for (path, content) in [
+        (
+            "package.json",
+            r#"{"name": "inherited-prop-drilling", "main": "src/main.tsx", "dependencies": {"react": "^18.3.0", "react-dom": "^18.3.0"}}"#,
+        ),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions": {"jsx": "react-jsx", "target": "ES2020", "module": "ESNext"}}"#,
+        ),
+        (
+            ".fallowrc.json",
+            r#"{"entry": ["src/main.tsx"], "rules": {"prop-drilling": "error", "unused-files": "off", "unused-exports": "off", "unused-dependencies": "off", "thin-wrappers": "off", "duplicate-prop-shapes": "off"}}"#,
+        ),
+        (
+            "src/main.tsx",
+            "import { Page } from './Page';\nexport const App = () => {\n  const user = { name: 'Ada' };\n  return <Page user={user} />;\n};\n",
+        ),
+        (
+            "src/Page.tsx",
+            "import { Layout } from './Layout';\nexport const Page = ({ user }: { user: { name: string } }) => (\n  <Layout user={user} />\n);\n",
+        ),
+        ("src/Layout.tsx", layout_base),
+        (
+            "src/Sidebar.tsx",
+            "import { Profile } from './Profile';\nexport const Sidebar = ({ user }: { user: { name: string } }) => (\n  <aside>\n    <Profile user={user} />\n  </aside>\n);\n",
+        ),
+        (
+            "src/Profile.tsx",
+            "export const Profile = (_props: { user: { name: string } }) => <span>guest</span>;\n",
+        ),
+    ] {
+        fs::write(dir.join(path), content).unwrap();
+    }
 
     init_inherited_branch_repo(dir);
 
@@ -7876,9 +7968,26 @@ fn audit_inherited_base_keeps_prop_drilling_moved_into_focus() {
     commit_all(dir, "complete prop drilling chain in Profile.tsx");
 
     let json = run_audit_json(dir);
-    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
-    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
-    assert_eq!(json["verdict"], "pass", "{json}");
+    let api_audit = run_audit_api(dir);
+    assert_inherited_pass(&json, &api_audit);
+    assert_eq!(json["dead_code"]["prop_drilling_chains"][0]["prop"], "user");
+    assert_eq!(
+        json["dead_code"]["prop_drilling_chains"][0]["introduced"],
+        false
+    );
+    let api_chains = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .prop_drilling_chains;
+    assert_eq!(api_chains.len(), 1);
+    assert_eq!(api_chains[0].chain.prop, "user");
+    assert_eq!(
+        api_chains[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
 }
 
 /// Issue #6113: renaming a file that came from an inherited base includes its
@@ -7935,4 +8044,166 @@ export const inheritedValue = () => lineOne + lineTwo + lineThree;
     assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
     assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
     assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["path"],
+        "src/renamed.ts"
+    );
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["specifier"],
+        "./missing-module"
+    );
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["introduced"],
+        false
+    );
+
+    let api_audit = run_audit_api(dir);
+    assert_eq!(api_audit.attribution.dead_code_introduced, 0);
+    assert_eq!(api_audit.attribution.dead_code_inherited, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    let api_unresolved = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .unresolved_imports;
+    assert_eq!(api_unresolved.len(), 1);
+    assert_eq!(api_unresolved[0].import.specifier, "./missing-module");
+    assert_eq!(
+        api_unresolved[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
+}
+
+/// Merging an unrelated default-branch commit must not hide a new unlisted
+/// import site when the primary base already had an unchanged site outside focus.
+#[test]
+fn audit_inherited_base_unrelated_merge_keeps_new_unlisted_import_site_introduced() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "unrelated-merge-unlisted", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(dir.join(".fallowrc.json"), r#"{"entry": ["src/index.ts"]}"#).unwrap();
+    fs::write(
+        dir.join("src/a.ts"),
+        "import pad from 'left-pad';\nexport const a = () => pad('a', 2);\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/b.ts"), "export const b = () => 'b';\n").unwrap();
+    fs::write(dir.join("src/c.ts"), "export const c = () => 'c';\n").unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { a } from './a';\nimport { b } from './b';\nimport { c } from './c';\nexport const run = () => a() + b() + c();\n",
+    )
+    .unwrap();
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("src/b.ts"), "export const b = () => 'b2';\n").unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("src/c.ts"), "export const c = () => 'c2';\n").unwrap();
+    commit_all(dir, "main unrelated change");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+
+    fs::write(
+        dir.join("src/b.ts"),
+        "import pad from 'left-pad';\nexport const b = () => pad('b', 2);\n",
+    )
+    .unwrap();
+    commit_all(dir, "add new unlisted import site in b.ts");
+
+    let json = run_audit_json(dir);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 1, "{json}");
+    assert_eq!(json["verdict"], "fail", "{json}");
+    assert_eq!(
+        json["dead_code"]["unlisted_dependencies"][0]["introduced"],
+        true
+    );
+
+    // Partial selection (`health: false`) must also keep primary focus scoping.
+    let api_audit = fallow_api::run_audit(&fallow_api::AuditOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(dir.to_path_buf()),
+            no_cache: true,
+            ..fallow_api::AnalysisOptions::default()
+        },
+        health: Some(false),
+        ..fallow_api::AuditOptions::default()
+    })
+    .expect("programmatic audit should succeed");
+    assert_eq!(api_audit.attribution.dead_code_introduced, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Fail);
+}
+
+/// Renaming an inherited file during a pending `--no-commit` merge (before
+/// `MERGE_HEAD` is committed) still maps the pre-rename path into focus.
+#[test]
+fn audit_inherited_base_pending_merge_rename_stays_inherited() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "pending-merge-rename", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{"entry": ["src/index.ts"], "rules": {"unresolved-imports": "error", "unused-files": "off", "unused-exports": "off"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("src/keep.ts"), "export const keep = () => 1;\n").unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { keep } from './keep';\nexport const run = () => keep();\n",
+    )
+    .unwrap();
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("src/keep.ts"), "export const keep = () => 2;\n").unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    let inherited_file = "\
+import './missing-module';
+export const lineOne = 'alpha';
+export const lineTwo = 'beta';
+export const lineThree = 'gamma';
+export const inheritedValue = () => lineOne + lineTwo + lineThree;
+";
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("src/old.ts"), inherited_file).unwrap();
+    commit_all(dir, "main adds src/old.ts with unresolved import");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-commit", "origin/main"]);
+    git(dir, &["mv", "src/old.ts", "src/renamed.ts"]);
+
+    let json = run_audit_json(dir);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["path"],
+        "src/renamed.ts"
+    );
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["introduced"],
+        false
+    );
 }

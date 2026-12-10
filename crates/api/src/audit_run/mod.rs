@@ -57,6 +57,7 @@ pub use outcome::{
     realign_styling_introductions, styling_finding_gates,
 };
 pub use own_config::{config_path_under_root, own_config_unused_code_keys};
+use scope::inherited_renamed_files;
 pub use scope::{
     BaseCoverageInputs, base_coverage_inputs, base_focus_files, remap_focus_files, renamed_files,
     scope_dependency_findings, scope_unchanged_unused_code,
@@ -1142,7 +1143,7 @@ fn inherited_snapshot<B: AuditBackend>(
     inherited_ref: &str,
     focus: &FxHashSet<PathBuf>,
 ) -> Result<AuditKeySnapshot, B::Error> {
-    let renames = renamed_files(root, inherited_ref);
+    let renames = inherited_renamed_files(root, inherited_ref);
     let inherited_focus = base_focus_files(focus, &renames);
     let cache_key = backend.base_cache_key(inherited_ref, &inherited_focus)?;
     if let Some(mut cached) = cache_key
