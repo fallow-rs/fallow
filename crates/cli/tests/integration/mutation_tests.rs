@@ -1897,7 +1897,7 @@ mod interrupt {
                 "json",
                 "--quiet",
             ])
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut child = command.spawn().expect("spawn fallow mutation");
         let deadline = Instant::now() + Duration::from_secs(120);
@@ -1914,8 +1914,32 @@ mod interrupt {
             .status()
             .expect("kill");
         assert!(interrupted.success());
-        let status = child.wait().expect("wait");
-        assert_eq!(status.code(), Some(130), "{status:?}");
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(output.status.code(), Some(130), "{:?}", output.status);
+        // Issue #6110: a signal during the mutant runs prints the report of
+        // the finished mutants. A mutant whose run the signal stopped is
+        // `pending`, never a `runtime_error` from the killed companion.
+        let partial: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("the partial report");
+        assert_eq!(partial["completion"]["status"], "partial", "{partial}");
+        let reasons = partial["completion"]["reasons"]
+            .as_array()
+            .expect("reasons");
+        assert!(reasons.contains(&"interrupted".into()), "{partial}");
+        assert!(!reasons.contains(&"time-budget".into()), "{partial}");
+        let statuses: Vec<&str> = partial["mutants"]
+            .as_array()
+            .expect("mutants")
+            .iter()
+            .filter_map(|mutant| mutant["status"].as_str())
+            .collect();
+        assert!(
+            statuses
+                .iter()
+                .all(|status| ["killed", "survived", "pending"].contains(status)),
+            "{statuses:?}"
+        );
+        assert!(statuses.contains(&"pending"), "{statuses:?}");
         // A signal ends Fallow without its normal cleanup, so the signal
         // handler deletes the temp directory of each companion.
         let left: Vec<_> = fs::read_dir(temp.path())

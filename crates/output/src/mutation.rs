@@ -266,6 +266,10 @@ pub enum MutationIncompleteReason {
     TypecheckFailed,
     /// The end-of-run worktree check failed, so stray writes are unknown.
     WorktreeUnchecked,
+    /// A signal stopped the run during the mutant runs. Each mutant whose
+    /// run did not end before the signal is `pending`, and a survivor or a
+    /// timeout that got no retry keeps its first status.
+    Interrupted,
 }
 
 /// The completion status of a run.

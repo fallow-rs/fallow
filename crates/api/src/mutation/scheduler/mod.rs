@@ -317,6 +317,9 @@ pub struct ScheduleOutcome {
     pub dry_run_entries: Vec<DryRunEntry>,
     /// The reach selection and the probe ids of the dry run.
     pub reach: Option<ReachOutcome>,
+    /// A signal stopped the mutant runs. Each mutant whose run did not end
+    /// before the signal is `pending`.
+    pub interrupted: bool,
 }
 
 impl ScheduleOutcome {
@@ -344,6 +347,7 @@ impl ScheduleOutcome {
             dry_run_miss_reasons: BTreeMap::new(),
             dry_run_entries: Vec::new(),
             reach: None,
+            interrupted: false,
         }
     }
 }
@@ -1351,6 +1355,13 @@ impl Phase<'_> {
         }
     }
 
+    /// True when a new job must stay `pending`: the time budget ended, or a
+    /// signal stopped the run.
+    fn halted(&self) -> bool {
+        self.deadline.as_ref().is_some_and(PhaseDeadline::passed)
+            || fallow_process::stop_requested()
+    }
+
     /// Stops the phase with its first fatal error.
     fn fail(&self, error: ScheduleError) {
         self.stop.store(true, Ordering::SeqCst);
@@ -1389,7 +1400,7 @@ impl Phase<'_> {
                 }
                 continue;
             }
-            if self.deadline.as_ref().is_some_and(PhaseDeadline::passed) {
+            if self.halted() {
                 self.push(job, Attempt::decided(MutantStatus::Pending, None, None));
                 continue;
             }
@@ -1934,6 +1945,9 @@ pub fn run_schedule_with_progress(
         journal: config.journal.as_deref(),
         retry_scope: config.retry_scope,
     };
+    // From here, a signal leaves the finished mutants as evidence, so the
+    // signal handler waits for the report of the run before the exit.
+    fallow_process::report_on_signal();
     let mutants_started = config.clock.now();
     let (jobs, phase_files, links) =
         checked_jobs(runner, plan, &mut facts, &context, links, &mut outcome)?;
@@ -1953,6 +1967,7 @@ pub fn run_schedule_with_progress(
     }
     start.restore_covering(&mut outcome);
     finish_outcome(&mut outcome, &memo);
+    outcome.interrupted = fallow_process::stop_requested();
     Ok(outcome)
 }
 

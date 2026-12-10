@@ -1408,6 +1408,7 @@ pub fn run_mutation_with_progress(
         worktree_changed: !changed_paths.is_empty(),
         worktree_unchecked: check_error.is_some(),
         unretried: outcome.is_some_and(|outcome| has_unretried(plan, outcome)),
+        interrupted: outcome.is_some_and(|outcome| outcome.interrupted),
         unloaded_paths: outcome.map_or(&[], |outcome| outcome.unloaded_paths.as_slice()),
         undiscovered_test_files: outcome
             .map_or(&[], |outcome| outcome.undiscovered_test_files.as_slice()),

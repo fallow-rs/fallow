@@ -354,8 +354,11 @@ pub struct CompletionFacts<'a> {
     pub worktree_changed: bool,
     /// The end-of-run worktree check failed.
     pub worktree_unchecked: bool,
-    /// The time budget ended before each survivor and timeout got its retry.
+    /// The time budget ended, or a signal stopped the run, before each
+    /// survivor and timeout got its retry.
     pub unretried: bool,
+    /// A signal stopped the mutant runs.
+    pub interrupted: bool,
     /// The `path_map` keys that the runner did not load in the dry run.
     pub unloaded_paths: &'a [String],
     /// The static test files that the runner does not list.
@@ -365,6 +368,50 @@ pub struct CompletionFacts<'a> {
     /// The pending mutants that the scheduler ran in the place of an
     /// uncovered planned mutant.
     pub promoted: &'a [String],
+}
+
+/// The reasons that the `pending` mutants of `facts` give, in this order:
+/// the mutant limit, the sample, the time budget or the signal, the mutant
+/// time cap.
+fn pending_reasons(
+    facts: &CompletionFacts<'_>,
+    promoted: &FxHashSet<&str>,
+    reasons: &mut Vec<MutationIncompleteReason>,
+) {
+    let mut limit_pending = false;
+    let mut sampled_pending = false;
+    let mut budget_pending = false;
+    let mut capped_pending = false;
+    for (mutant, result) in facts.plan.mutants.iter().zip(facts.results) {
+        if result.status != MutantStatus::Pending {
+            continue;
+        }
+        if result.pending_reason.as_deref() == Some(MUTANT_TIME_CAP_REASON) {
+            capped_pending = true;
+        } else if is_scheduled(mutant, promoted) {
+            budget_pending = true;
+        } else if mutant.disposition == MutantDisposition::Pending {
+            limit_pending = true;
+        } else if mutant.disposition == MutantDisposition::SampledOut {
+            sampled_pending = true;
+        }
+    }
+    if limit_pending {
+        reasons.push(MutationIncompleteReason::MutantLimit);
+    }
+    if sampled_pending {
+        reasons.push(MutationIncompleteReason::SampledOut);
+    }
+    // A signal leaves the same pending mutants as the time budget. The
+    // signal is the cause, so the reason names it instead.
+    if facts.interrupted {
+        reasons.push(MutationIncompleteReason::Interrupted);
+    } else if budget_pending || facts.unretried {
+        reasons.push(MutationIncompleteReason::TimeBudget);
+    }
+    if capped_pending {
+        reasons.push(MutationIncompleteReason::MutantTimeCap);
+    }
 }
 
 /// The completion: `partial` when a planned mutant has no final status or a
@@ -379,36 +426,7 @@ pub fn completion(facts: &CompletionFacts<'_>) -> MutationCompletion {
         reasons.push(MutationIncompleteReason::RuntimeError);
     }
     let promoted: FxHashSet<&str> = facts.promoted.iter().map(String::as_str).collect();
-    let mut limit_pending = false;
-    let mut sampled_pending = false;
-    let mut budget_pending = false;
-    let mut capped_pending = false;
-    for (mutant, result) in facts.plan.mutants.iter().zip(facts.results) {
-        if result.status != MutantStatus::Pending {
-            continue;
-        }
-        if result.pending_reason.as_deref() == Some(MUTANT_TIME_CAP_REASON) {
-            capped_pending = true;
-        } else if is_scheduled(mutant, &promoted) {
-            budget_pending = true;
-        } else if mutant.disposition == MutantDisposition::Pending {
-            limit_pending = true;
-        } else if mutant.disposition == MutantDisposition::SampledOut {
-            sampled_pending = true;
-        }
-    }
-    if limit_pending {
-        reasons.push(MutationIncompleteReason::MutantLimit);
-    }
-    if sampled_pending {
-        reasons.push(MutationIncompleteReason::SampledOut);
-    }
-    if budget_pending || facts.unretried {
-        reasons.push(MutationIncompleteReason::TimeBudget);
-    }
-    if capped_pending {
-        reasons.push(MutationIncompleteReason::MutantTimeCap);
-    }
+    pending_reasons(facts, &promoted, &mut reasons);
     if !facts.plan.skipped_files.is_empty() {
         reasons.push(MutationIncompleteReason::SkippedFiles);
     }
@@ -708,6 +726,7 @@ mod tests {
             dry_run_miss_reasons: BTreeMap::new(),
             dry_run_entries: Vec::new(),
             reach: None,
+            interrupted: false,
             ready: None,
             results: results
                 .iter()
@@ -831,6 +850,7 @@ mod tests {
                 worktree_changed: false,
                 worktree_unchecked: false,
                 unretried: false,
+                interrupted: false,
                 unloaded_paths: &[],
                 undiscovered_test_files: &[],
                 typecheck_failed: false,
@@ -887,6 +907,7 @@ mod tests {
             worktree_changed: false,
             worktree_unchecked: false,
             unretried: false,
+            interrupted: false,
             unloaded_paths: &[],
             undiscovered_test_files: &[],
             typecheck_failed: false,
@@ -1100,6 +1121,7 @@ mod tests {
             worktree_changed: false,
             worktree_unchecked: false,
             unretried: false,
+            interrupted: false,
             unloaded_paths: &[],
             undiscovered_test_files: &[],
             typecheck_failed: false,
@@ -1177,6 +1199,7 @@ mod tests {
             worktree_changed: false,
             worktree_unchecked: false,
             unretried: false,
+            interrupted: false,
             unloaded_paths: &[],
             undiscovered_test_files: &[],
             typecheck_failed: false,
@@ -1271,6 +1294,7 @@ mod tests {
                 worktree_changed: false,
                 worktree_unchecked: false,
                 unretried: false,
+                interrupted: false,
                 unloaded_paths: &[],
                 undiscovered_test_files: &[],
                 typecheck_failed: false,
@@ -1306,6 +1330,7 @@ mod tests {
             worktree_changed: true,
             worktree_unchecked: false,
             unretried: false,
+            interrupted: false,
             unloaded_paths: &[],
             undiscovered_test_files: &[],
             typecheck_failed: false,
@@ -1338,6 +1363,7 @@ mod tests {
             worktree_changed: false,
             worktree_unchecked: true,
             unretried: true,
+            interrupted: false,
             unloaded_paths: &[],
             undiscovered_test_files: &[],
             typecheck_failed: false,
@@ -1349,6 +1375,39 @@ mod tests {
                 MutationIncompleteReason::TimeBudget,
                 MutationIncompleteReason::WorktreeUnchecked,
             ]
+        );
+    }
+
+    /// Issue #6110: a signal leaves the same pending mutants as the time
+    /// budget, and the reason names the signal.
+    #[test]
+    fn a_signal_gives_the_reason_interrupted_and_not_the_time_budget() {
+        let plan = plan(
+            vec![
+                planned("m1", Some(1), MutantDisposition::Planned, None),
+                planned("m2", Some(2), MutantDisposition::Planned, None),
+            ],
+            0,
+        );
+        let outcome = outcome(&[("m1", MutantStatus::Killed), ("m2", MutantStatus::Pending)]);
+        let results = mutant_results(&plan, Some(&outcome));
+        let completion = completion(&CompletionFacts {
+            plan: &plan,
+            results: &results,
+            baseline_failures: &[],
+            worktree_changed: false,
+            worktree_unchecked: false,
+            unretried: true,
+            interrupted: true,
+            unloaded_paths: &[],
+            undiscovered_test_files: &[],
+            typecheck_failed: false,
+            promoted: &[],
+        });
+        assert_eq!(completion.status, MutationCompletionStatus::Partial);
+        assert_eq!(
+            completion.reasons,
+            vec![MutationIncompleteReason::Interrupted]
         );
     }
 
@@ -1373,6 +1432,7 @@ mod tests {
                 worktree_changed: false,
                 worktree_unchecked: false,
                 unretried: false,
+                interrupted: false,
                 unloaded_paths: unloaded,
                 undiscovered_test_files: &[],
                 typecheck_failed: false,
@@ -1407,6 +1467,7 @@ mod tests {
                 worktree_changed: false,
                 worktree_unchecked: false,
                 unretried: false,
+                interrupted: false,
                 unloaded_paths: &[],
                 undiscovered_test_files: undiscovered,
                 typecheck_failed: false,

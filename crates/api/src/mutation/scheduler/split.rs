@@ -462,7 +462,7 @@ impl Phase<'_> {
         let group = &part.group;
         let attempt = if group.skips(&part.first, self.config.kill_matrix) {
             None
-        } else if self.deadline.as_ref().is_some_and(PhaseDeadline::passed) {
+        } else if self.halted() {
             Some(Attempt::decided(MutantStatus::Pending, None, None))
         } else {
             Some(self.run_job(worker, job)?.1)

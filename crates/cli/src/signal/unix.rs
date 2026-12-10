@@ -73,7 +73,16 @@ pub fn install() -> io::Result<()> {
         .name("fallow-signal-listener".into())
         .spawn(move || {
             for signal in signals.forever() {
-                handle_signal(exit_code(signal));
+                // Each signal gets its own thread, so that a second signal
+                // can end the process while the first one waits for the
+                // report of the command.
+                let code = exit_code(signal);
+                let spawned = thread::Builder::new()
+                    .name("fallow-signal-handler".into())
+                    .spawn(move || handle_signal(code));
+                if spawned.is_err() {
+                    handle_signal(code);
+                }
             }
         })?;
     Ok(())
