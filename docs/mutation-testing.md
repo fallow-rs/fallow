@@ -1658,19 +1658,23 @@ that reference the export, so it cannot give that list.
 
 ## Setup timeout
 
-`--setup-timeout` limits the start, the dry run and each reload of a runner
-process. The default is 2 minutes, and units from `ms` to `h` are valid. A
-slow or busy host can need more, because the dry run executes each test file.
+`--setup-timeout` (config key `mutation.setupTimeout`) limits the start, each
+dry-run test file, and each reload of a runner process. The default is 2
+minutes, and units from `ms` to `h` are valid. `--setup-timeout` wins over
+`mutation.setupTimeout`.
 
-- For the first runner process, the run stops with exit code 2 and
-  `FALLOW_MUTATION_RUNNER_FAILED`, and the help names the flag.
-- The dry run of a restarted runner process gets the larger of
-  `--setup-timeout` and a limit that scales with the first dry run (see
-  Baseline failures).
+- During a multi-file dry run, the companion emits a `dry_run_progress`
+  notification after each completed test file. Each notification resets the
+  stall timer to the setup timeout, so a healthy batch whose files each finish
+  below the limit does not time out when the combined batch exceeds it. A
+  single hung test file still fails at the limit.
+- For the first runner process, a timeout stops the run with exit code 2 and
+  `FALLOW_MUTATION_RUNNER_FAILED`, and the help names `--setup-timeout`.
+- The dry run of a restarted runner process uses the same `--setup-timeout`
+  per-file stall limit with per-file `dry_run_progress` resets.
 - For a restarted runner process, the mutant is `runtime_error`, and its error
-  names the flag. The run continues.
+  names `--setup-timeout`. The run continues.
 - A reload that passes the limit restarts the runner process.
-- The config has no key for this limit.
 
 ## Baseline failures
 
@@ -1831,14 +1835,10 @@ mutant. Their results decide no mutant status.
   files, whereas other replacements dry-run all covering test files of the
   phase. A kept companion with a narrow dry run restarts when a later job
   needs a test file outside it.
-- The dry run of a restarted companion shares the host with the other
-  workers. Its timeout is the first dry-run time times 2 times the worker
-  count, and at least `--setup-timeout` (2 minutes by default). When the
-  first dry run has more than one companion, the first dry-run time is the
-  sum of the dry-run times of the companions. On a slow
-  or loaded host, a fixed timeout made each mutant of a restarted companion a
-  `runtime_error`. The time budget does not stop a dry run in progress, so a
-  companion that hangs in its dry run can extend the run past the budget.
+- The dry run of a restarted companion uses `--setup-timeout` (2 minutes by
+  default) as the per-file stall limit, reset after each completed test file
+  by `dry_run_progress`. The time budget does not stop a dry run in progress,
+  so a companion that hangs in its dry run can extend the run past the budget.
 - A baseline failure makes the completion `partial` (`baseline-failure`).
 - A run in which baseline failures leave each mutant without a test
   result exits `2` (see Exit codes).
@@ -5162,6 +5162,8 @@ reads files only. It runs no test.
   See [Retry scope](#retry-scope).
 - `mutantTimeCap` is a duration such as `90s` or `3m`, or `off`.
   `--mutant-time-cap` wins. See [Mutant time cap](#mutant-time-cap).
+- `setupTimeout` is a duration such as `2m` or `5m`. `--setup-timeout` wins.
+  See [Setup timeout](#setup-timeout).
 - `typecheck: true` turns on the survivor type check for each run.
   `--typecheck` turns it on for one run. No flag turns it off.
 - `include` and `ignore` are project-root-relative glob lists that narrow
@@ -5170,9 +5172,9 @@ reads files only. It runs no test.
   CLI paths override `include`. `ignore` excludes matching files from `--all`,
   changed-code, and explicit path runs and takes precedence over `include`.
   Top-level `ignorePatterns` still run first during discovery.
-- The section has no timeout keys and rejects unknown keys, so a config with
-  `exclude`, `timeoutFactor` or `timeoutMs` fails to load. Add a key only
-  together with its run option.
+- The section has no per-test timeout multiplier keys and rejects unknown keys,
+  so a config with `exclude`, `timeoutFactor` or `timeoutMs` fails to load. Add
+  a key only together with its run option.
 - The section is not part of the detection digest of dead-code findings.
 
 ## CI

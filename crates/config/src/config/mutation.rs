@@ -374,6 +374,17 @@ pub struct MutationConfig {
     /// `--mutant-time-cap` CLI flag takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mutant_time_cap: Option<String>,
+
+    /// Wait limit for each mutation runner process to start, complete each
+    /// dry-run test file, or reload, as a duration such as `2m` or `5m`.
+    ///
+    /// Multi-file dry runs reset this timer after each completed test file, so
+    /// healthy suites do not fail against one flat batch timeout while a single
+    /// hung test file still fails at the limit.
+    ///
+    /// Defaults to `2m`. The `--setup-timeout` CLI flag takes precedence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_timeout: Option<String>,
 }
 
 impl MutationConfig {
@@ -399,7 +410,7 @@ mod tests {
                 "operators":["arithmetic-operator","removed-call"],
                 "minScore":80,"minCoverage":70,"concurrency":4,"mutantsPerLine":2,"functionScope":true,"typecheck":true,
                 "runnerConfig":"vitest.integration.config.mjs","runnerProjects":["unit"],
-                "reachSelection":"check"}"#,
+                "reachSelection":"check","setupTimeout":"5m"}"#,
         )
         .expect("valid config");
         assert_eq!(config.runner, MutationRunner::Vitest);
@@ -424,6 +435,7 @@ mod tests {
             Some("vitest.integration.config.mjs")
         );
         assert_eq!(config.runner_projects, Some(vec!["unit".to_owned()]));
+        assert_eq!(config.setup_timeout.as_deref(), Some("5m"));
     }
 
     #[test]

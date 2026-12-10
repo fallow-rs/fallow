@@ -482,6 +482,17 @@ pub struct ReplayResult {
     pub duration_ms: u64,
 }
 
+/// One per-file progress notification emitted by the companion during `dry_run`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DryRunProgress {
+    /// The root-relative path of the completed test file.
+    pub file: String,
+    /// The 1-based count of completed test files in this `dry_run` request.
+    pub completed: usize,
+    /// The total count of test files in this `dry_run` request.
+    pub total: usize,
+}
+
 /// One decoded response.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response {
@@ -494,6 +505,14 @@ pub enum Response {
     Replay(ReplayResult),
     Record(RecordResult),
     UnselectedListed(UnselectedListed),
+}
+
+/// One decoded protocol message for an open request: either the final
+/// [`Response`] or an intermediate [`DryRunProgress`] notification.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResponseMessage {
+    Final(Response),
+    DryRunProgress(DryRunProgress),
 }
 
 /// Why a companion exchange failed.
@@ -541,18 +560,20 @@ struct Header {
     kind: String,
 }
 
-/// Decodes one response line for the open request with `id`.
+/// Decodes one response or progress line for the open request with `id`.
 ///
 /// Fail-closed rules of `protocol.md` section 4: a line that is not JSON, has
 /// another `v`, an unknown or unexpected `type`, or another `id` is a
 /// [`LinkFault::Protocol`]. An `error` response with the open `id` or a null
-/// `id` is a [`LinkFault::Remote`].
-pub fn decode_response(
+/// `id` is a [`LinkFault::Remote`]. A `dry_run_progress` message is accepted
+/// only while awaiting `dry_run_result`, and must carry a non-empty `file`
+/// with `1 <= completed <= total`.
+pub fn decode_message(
     line: &str,
     version: u32,
     id: u64,
     expected_type: &str,
-) -> Result<Response, LinkFault> {
+) -> Result<ResponseMessage, LinkFault> {
     let value: serde_json::Value = serde_json::from_str(line)
         .map_err(|error| LinkFault::Protocol(format!("a response line is not JSON: {error}")))?;
     let header = Header::deserialize(&value).map_err(|error| {
@@ -584,6 +605,23 @@ pub fn decode_response(
             header.id
         )));
     }
+    if header.kind == "dry_run_progress" && expected_type == "dry_run_result" {
+        let progress: DryRunProgress = serde_json::from_value(value).map_err(|error| {
+            LinkFault::Protocol(format!(
+                "a `dry_run_progress` notification does not parse: {error}"
+            ))
+        })?;
+        if progress.file.is_empty()
+            || progress.completed == 0
+            || progress.completed > progress.total
+        {
+            return Err(LinkFault::Protocol(format!(
+                "a `dry_run_progress` notification has invalid bounds: completed {} of {} for {:?}",
+                progress.completed, progress.total, progress.file
+            )));
+        }
+        return Ok(ResponseMessage::DryRunProgress(progress));
+    }
     if header.kind != expected_type {
         return Err(LinkFault::Protocol(format!(
             "a response has type `{}`, expected `{expected_type}`",
@@ -595,7 +633,7 @@ pub fn decode_response(
             "a `{expected_type}` response does not parse: {error}"
         ))
     };
-    Ok(match expected_type {
+    let response = match expected_type {
         "ready" => Response::Ready(serde_json::from_value(value).map_err(body)?),
         "dry_run_result" => Response::DryRun(serde_json::from_value(value).map_err(body)?),
         "adopted" => Response::Adopted(serde_json::from_value(value).map_err(body)?),
@@ -612,7 +650,24 @@ pub fn decode_response(
                 "no response type `{other}` exists"
             )));
         }
-    })
+    };
+    Ok(ResponseMessage::Final(response))
+}
+
+/// Decodes one final response line for the open request with `id`.
+#[cfg(test)]
+pub fn decode_response(
+    line: &str,
+    version: u32,
+    id: u64,
+    expected_type: &str,
+) -> Result<Response, LinkFault> {
+    match decode_message(line, version, id, expected_type)? {
+        ResponseMessage::Final(response) => Ok(response),
+        ResponseMessage::DryRunProgress(_) => Err(LinkFault::Protocol(format!(
+            "a response has type `dry_run_progress`, expected `{expected_type}`"
+        ))),
+    }
 }
 
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
@@ -732,6 +787,35 @@ mod tests {
         let line = RUN_RESULT.replace("run_result", "dry_run_result");
         let message = protocol_error(decode_response(&line, 1, 3, "run_result"));
         assert!(message.contains("type `dry_run_result`"), "{message}");
+    }
+
+    #[test]
+    fn dry_run_progress_decodes_only_for_dry_run_with_valid_bounds() {
+        let valid = r#"{"v":1,"id":2,"type":"dry_run_progress","file":"test/a.test.ts","completed":1,"total":3}"#;
+        assert_eq!(
+            decode_message(valid, 1, 2, "dry_run_result").unwrap(),
+            ResponseMessage::DryRunProgress(DryRunProgress {
+                file: "test/a.test.ts".to_owned(),
+                completed: 1,
+                total: 3,
+            })
+        );
+        let wrong_request = decode_message(valid, 1, 2, "run_result").unwrap_err();
+        assert!(
+            matches!(wrong_request, LinkFault::Protocol(_)),
+            "{wrong_request:?}"
+        );
+        for invalid in [
+            r#"{"v":1,"id":2,"type":"dry_run_progress","file":"","completed":1,"total":3}"#,
+            r#"{"v":1,"id":2,"type":"dry_run_progress","file":"a.test.ts","completed":0,"total":3}"#,
+            r#"{"v":1,"id":2,"type":"dry_run_progress","file":"a.test.ts","completed":4,"total":3}"#,
+        ] {
+            let fault = decode_message(invalid, 1, 2, "dry_run_result").unwrap_err();
+            assert!(
+                matches!(fault, LinkFault::Protocol(_)),
+                "{invalid}: {fault:?}"
+            );
+        }
     }
 
     #[test]

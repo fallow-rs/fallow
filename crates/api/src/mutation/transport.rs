@@ -15,9 +15,13 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use rustc_hash::FxHashSet;
+
 use super::companion::InstalledCompanion;
 use super::companion_temp::CompanionTemp;
-use super::protocol::{LinkFault, Request, Response, decode_response};
+use super::protocol::{
+    DryRunProgress, LinkFault, Request, Response, ResponseMessage, decode_message,
+};
 
 /// The size of the stderr tail that an error report keeps.
 pub const STDERR_TAIL_BYTES: usize = 64 * 1024;
@@ -72,9 +76,25 @@ impl SessionToken {
 pub trait CompanionLink: Send {
     /// Sends `request` and waits at most `timeout` for its response.
     ///
-    /// A timeout, an exit, or a protocol violation kills the companion tree.
-    /// An `error` response leaves the companion alive.
+    /// During `dry_run`, each valid `dry_run_progress` notification resets the
+    /// stall timer to `timeout`. A timeout, an exit, or a protocol violation
+    /// kills the companion tree. An `error` response leaves the companion
+    /// alive.
     fn request(&mut self, request: &Request, timeout: Duration) -> Result<Response, LinkFault>;
+
+    /// Like [`Self::request`], capped by `hard_deadline` even when progress
+    /// notifications reset the per-file stall timer.
+    fn request_until(
+        &mut self,
+        request: &Request,
+        timeout: Duration,
+        hard_deadline: Option<Instant>,
+    ) -> Result<Response, LinkFault> {
+        let bounded = hard_deadline.map_or(timeout, |deadline| {
+            timeout.min(deadline.saturating_duration_since(Instant::now()))
+        });
+        self.request(request, bounded)
+    }
 
     /// Sends `shutdown` and kills the tree after the grace period.
     fn shutdown(&mut self);
@@ -310,17 +330,170 @@ impl ProcessLink {
     }
 }
 
+/// Tracks the per-file stall deadline and optional hard deadline of one request.
+struct RequestWatchdog {
+    timeout: Duration,
+    hard_deadline: Option<Instant>,
+    deadline: Instant,
+}
+
+impl RequestWatchdog {
+    fn start(timeout: Duration, hard_deadline: Option<Instant>) -> Result<Self, LinkFault> {
+        let deadline = Self::compute(timeout, hard_deadline)?;
+        Ok(Self {
+            timeout,
+            hard_deadline,
+            deadline,
+        })
+    }
+
+    fn compute(timeout: Duration, hard_deadline: Option<Instant>) -> Result<Instant, LinkFault> {
+        match Instant::now().checked_add(timeout) {
+            Some(stall) => Ok(hard_deadline.map_or(stall, |limit| stall.min(limit))),
+            None => hard_deadline.ok_or_else(|| {
+                LinkFault::Io("the companion request timeout overflows the system clock".to_owned())
+            }),
+        }
+    }
+
+    fn hard_expired(&self) -> bool {
+        self.hard_deadline
+            .is_some_and(|limit| Instant::now() >= limit)
+    }
+
+    fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
+    fn reset(&mut self) -> Result<(), LinkFault> {
+        self.deadline = Self::compute(self.timeout, self.hard_deadline)?;
+        Ok(())
+    }
+}
+
+/// Validates per-file `dry_run_progress` notifications for one `dry_run` request:
+/// consecutive 1-based ordinals (`1..=total`), constant `total`, and membership
+/// in explicit `test_files` selections (allowing repeated paths when multiple
+/// Vitest projects include one file).
+struct ProgressGuard {
+    allowed_files: Option<FxHashSet<String>>,
+    completed: usize,
+    total: Option<usize>,
+}
+
+impl ProgressGuard {
+    fn for_request(request: &Request) -> Self {
+        let allowed_files = match request {
+            Request::DryRun { test_files } if !test_files.is_empty() => Some(
+                test_files
+                    .iter()
+                    .map(|file| file.replace('\\', "/"))
+                    .collect(),
+            ),
+            _ => None,
+        };
+        Self {
+            allowed_files,
+            completed: 0,
+            total: None,
+        }
+    }
+
+    fn record(&mut self, progress: &DryRunProgress) -> Result<(), LinkFault> {
+        if let Some(allowed) = &self.allowed_files {
+            let file = progress.file.replace('\\', "/");
+            if !allowed.contains(&file) {
+                return Err(LinkFault::Protocol(format!(
+                    "dry_run_progress named unrequested file `{}`",
+                    progress.file
+                )));
+            }
+        }
+        let expected_completed = self.completed + 1;
+        let expected_total = *self.total.get_or_insert(progress.total);
+        if progress.total != expected_total || progress.completed != expected_completed {
+            return Err(LinkFault::Protocol(format!(
+                "dry_run_progress out of order: got {} of {}, expected {} of {}",
+                progress.completed, progress.total, expected_completed, expected_total
+            )));
+        }
+        self.completed = progress.completed;
+        Ok(())
+    }
+}
+
+impl ProcessLink {
+    fn await_response(
+        &mut self,
+        id: u64,
+        expected: &str,
+        mut progress_guard: ProgressGuard,
+        mut watchdog: RequestWatchdog,
+    ) -> Result<Response, LinkFault> {
+        loop {
+            match self.lines.recv_timeout(watchdog.remaining()) {
+                Ok(LineEvent::Line(line)) => {
+                    match decode_message(&line, self.version, id, expected) {
+                        Ok(ResponseMessage::Final(response)) => return Ok(response),
+                        Ok(ResponseMessage::DryRunProgress(progress)) => {
+                            if let Err(fault) = progress_guard.record(&progress) {
+                                self.kill();
+                                return Err(fault);
+                            }
+                            if watchdog.hard_expired() {
+                                self.kill();
+                                return Err(LinkFault::Timeout);
+                            }
+                            watchdog.reset()?;
+                        }
+                        Err(fault) => {
+                            if matches!(fault, LinkFault::Protocol(_)) {
+                                self.kill();
+                            }
+                            return Err(fault);
+                        }
+                    }
+                }
+                Ok(LineEvent::Failed(message)) => {
+                    self.kill();
+                    return Err(LinkFault::Protocol(message));
+                }
+                Ok(LineEvent::End) | Err(RecvTimeoutError::Disconnected) => {
+                    return Err(self.exited());
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    self.kill();
+                    return Err(LinkFault::Timeout);
+                }
+            }
+        }
+    }
+}
+
 impl CompanionLink for ProcessLink {
     fn request(&mut self, request: &Request, timeout: Duration) -> Result<Response, LinkFault> {
+        self.request_until(request, timeout, None)
+    }
+
+    fn request_until(
+        &mut self,
+        request: &Request,
+        timeout: Duration,
+        hard_deadline: Option<Instant>,
+    ) -> Result<Response, LinkFault> {
         if !self.alive {
             return Err(LinkFault::Io("the companion is not running".to_owned()));
+        }
+        let watchdog = RequestWatchdog::start(timeout, hard_deadline)?;
+        if watchdog.hard_expired() {
+            self.kill();
+            return Err(LinkFault::Timeout);
         }
         let id = self.next_id;
         self.next_id += 1;
         // The watchdog covers the write too: a companion that never reads
         // stdin must not block a request larger than the pipe buffer.
-        let deadline = Instant::now() + timeout;
-        match self.write_line(request.to_line(self.version, id), deadline) {
+        match self.write_line(request.to_line(self.version, id), watchdog.deadline) {
             Ok(()) => {}
             Err(WriteFault::Closed) => return Err(self.exited()),
             Err(WriteFault::Timeout) => {
@@ -334,27 +507,8 @@ impl CompanionLink for ProcessLink {
                 request.type_name()
             )));
         };
-        match self
-            .lines
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
-            Ok(LineEvent::Line(line)) => {
-                let decoded = decode_response(&line, self.version, id, expected);
-                if matches!(decoded, Err(LinkFault::Protocol(_))) {
-                    self.kill();
-                }
-                decoded
-            }
-            Ok(LineEvent::Failed(message)) => {
-                self.kill();
-                Err(LinkFault::Protocol(message))
-            }
-            Ok(LineEvent::End) | Err(RecvTimeoutError::Disconnected) => Err(self.exited()),
-            Err(RecvTimeoutError::Timeout) => {
-                self.kill();
-                Err(LinkFault::Timeout)
-            }
-        }
+        let guard = ProgressGuard::for_request(request);
+        self.await_response(id, expected, guard, watchdog)
     }
 
     fn shutdown(&mut self) {
@@ -749,5 +903,150 @@ mod tests {
         assert_ne!(first.value, second.value);
         assert_eq!(first.value.len(), 32);
         assert!(first.value.chars().all(|char| char.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn dry_run_progress_resets_the_stall_timer_while_a_hung_file_times_out() {
+        let progress_1 = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"a.test.ts","completed":1,"total":3}"#;
+        let progress_2 = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"b.test.ts","completed":2,"total":3}"#;
+        let progress_3 = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"c.test.ts","completed":3,"total":3}"#;
+        let result = r#"{"v":1,"id":1,"type":"dry_run_result","tests":[]}"#;
+        let script = format!(
+            "read line; sleep 0.15; {}; sleep 0.15; {}; sleep 0.15; {}; {}; read rest",
+            framed(progress_1),
+            framed(progress_2),
+            framed(progress_3),
+            framed(result),
+        );
+        let mut link = spawn(&script);
+        let request = Request::DryRun {
+            test_files: vec![
+                "a.test.ts".to_owned(),
+                "b.test.ts".to_owned(),
+                "c.test.ts".to_owned(),
+            ],
+        };
+        let response = link
+            .request(&request, Duration::from_millis(350))
+            .expect("progress notifications keep the multi-file batch alive");
+        assert!(matches!(response, Response::DryRun(_)), "{response:?}");
+        link.shutdown();
+
+        let hung_script = format!("read line; sleep 0.1; {}; sleep 30", framed(progress_1));
+        let mut hung = spawn(&hung_script);
+        let started = Instant::now();
+        let fault = hung
+            .request(&request, Duration::from_millis(350))
+            .unwrap_err();
+        assert_eq!(fault, LinkFault::Timeout);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn non_monotonic_or_non_dry_run_progress_kills_the_companion() {
+        let progress_1 = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"a.test.ts","completed":1,"total":2}"#;
+        let repeated = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"a.test.ts","completed":1,"total":2}"#;
+        let dry_run = Request::DryRun {
+            test_files: vec!["a.test.ts".to_owned(), "b.test.ts".to_owned()],
+        };
+        let mut dup = spawn(&format!(
+            "read line; {}; {}; sleep 30",
+            framed(progress_1),
+            framed(repeated),
+        ));
+        let fault = dup.request(&dry_run, Duration::from_secs(5)).unwrap_err();
+        assert!(matches!(fault, LinkFault::Protocol(_)), "{fault:?}");
+        assert!(matches!(
+            dup.request(&dry_run, Duration::from_secs(1)),
+            Err(LinkFault::Io(_))
+        ));
+
+        let mut wrong_request = spawn(&format!("read line; {}; sleep 30", framed(progress_1)));
+        let fault = wrong_request
+            .request(&init(), Duration::from_secs(5))
+            .unwrap_err();
+        assert!(matches!(fault, LinkFault::Protocol(_)), "{fault:?}");
+
+        let skipped = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"b.test.ts","completed":3,"total":3}"#;
+        let dry_run_three = Request::DryRun {
+            test_files: vec![
+                "a.test.ts".to_owned(),
+                "b.test.ts".to_owned(),
+                "c.test.ts".to_owned(),
+            ],
+        };
+        let mut jump = spawn(&format!(
+            "read line; {}; {}; sleep 30",
+            framed(
+                r#"{"v":1,"id":1,"type":"dry_run_progress","file":"a.test.ts","completed":1,"total":3}"#
+            ),
+            framed(skipped),
+        ));
+        let fault = jump
+            .request(&dry_run_three, Duration::from_secs(5))
+            .unwrap_err();
+        assert!(matches!(fault, LinkFault::Protocol(_)), "{fault:?}");
+
+        let unrequested = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"other.test.ts","completed":1,"total":2}"#;
+        let mut stray = spawn(&format!("read line; {}; sleep 30", framed(unrequested)));
+        let fault = stray.request(&dry_run, Duration::from_secs(5)).unwrap_err();
+        assert!(matches!(fault, LinkFault::Protocol(_)), "{fault:?}");
+
+        let shared_1 = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"a.test.ts","completed":1,"total":2}"#;
+        let shared_2 = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"a.test.ts","completed":2,"total":2}"#;
+        let result = r#"{"v":1,"id":1,"type":"dry_run_result","tests":[]}"#;
+        let mut multi_project = spawn(&format!(
+            "read line; {}; {}; {}; read rest",
+            framed(shared_1),
+            framed(shared_2),
+            framed(result),
+        ));
+        let single_file = Request::DryRun {
+            test_files: vec!["a.test.ts".to_owned()],
+        };
+        assert!(matches!(
+            multi_project
+                .request(&single_file, Duration::from_secs(5))
+                .expect("repeated path across Vitest projects is valid"),
+            Response::DryRun(_)
+        ));
+        multi_project.shutdown();
+    }
+
+    #[test]
+    fn overflowing_request_timeout_returns_io_fault_instead_of_panicking() {
+        let mut link = spawn("read line; sleep 30");
+        let fault = link.request(&init(), Duration::MAX).unwrap_err();
+        assert!(matches!(fault, LinkFault::Io(_)), "{fault:?}");
+        link.shutdown();
+    }
+
+    #[test]
+    fn request_until_caps_dry_run_progress_at_the_hard_deadline() {
+        let progress_1 = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"a.test.ts","completed":1,"total":3}"#;
+        let progress_2 = r#"{"v":1,"id":1,"type":"dry_run_progress","file":"b.test.ts","completed":2,"total":3}"#;
+        let script = format!(
+            "read line; sleep 0.15; {}; sleep 0.15; {}; sleep 30",
+            framed(progress_1),
+            framed(progress_2),
+        );
+        let mut link = spawn(&script);
+        let request = Request::DryRun {
+            test_files: vec![
+                "a.test.ts".to_owned(),
+                "b.test.ts".to_owned(),
+                "c.test.ts".to_owned(),
+            ],
+        };
+        let started = Instant::now();
+        let fault = link
+            .request_until(
+                &request,
+                Duration::from_secs(5),
+                Some(Instant::now() + Duration::from_millis(250)),
+            )
+            .unwrap_err();
+        assert_eq!(fault, LinkFault::Timeout);
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

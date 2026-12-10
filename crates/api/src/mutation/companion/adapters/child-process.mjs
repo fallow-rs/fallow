@@ -346,13 +346,15 @@ const createChildProcessRunner = ({
   const fileTests = new Map();
   const directories = errorDirectories(init.root, init.run_dir);
 
-  const dryRun = async (request) => {
+  const dryRun = async (request, { reportProgress } = {}) => {
     validateDryRun(request);
     const files = selectTestFiles(request.test_files, testFiles, runnerName);
     const started = performance.now();
     const summary = emptySummary();
     const tail = tailProbesPath(workDir.overlayPath);
     const childFile = fileChildHitsPath(workDir.overlayPath);
+    let completed = 0;
+    const total = files.length;
     for (const file of files) {
       rmSync(tail, { force: true });
       rmSync(childFile, { force: true });
@@ -376,6 +378,8 @@ const createChildProcessRunner = ({
       );
       for (const test of result.tests) testIndex.set(test.testId, { file, parts: test.parts });
       recordDryRunFile(file, result, summary, directories);
+      completed += 1;
+      await reportProgress?.({ file, completed, total });
     }
     const report = dryRunResult({
       started,

@@ -1420,6 +1420,13 @@
             "string",
             "null"
           ]
+        },
+        "setupTimeout": {
+          "description": "Wait limit for each mutation runner process to start, complete each\ndry-run test file, or reload, as a duration such as `2m` or `5m`.\n\nMulti-file dry runs reset this timer after each completed test file, so\nhealthy suites do not fail against one flat batch timeout while a single\nhung test file still fails at the limit.\n\nDefaults to `2m`. The `--setup-timeout` CLI flag takes precedence.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false

@@ -17,6 +17,7 @@
   ],
   "response_types": [
     "ready",
+    "dry_run_progress",
     "dry_run_result",
     "adopted",
     "workers_checked",

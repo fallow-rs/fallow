@@ -13,6 +13,7 @@ const REQUIRED_REQUESTS: &[&str] = &["init", "dry_run", "run", "reload", "replay
 /// The response types that the transport decodes.
 const REQUIRED_RESPONSES: &[&str] = &[
     "ready",
+    "dry_run_progress",
     "dry_run_result",
     "run_result",
     "reloaded",

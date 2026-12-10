@@ -114,10 +114,19 @@ export const startCompanion = ({
   };
   const sendRaw = (text) => child.stdin.write(`${text}\n`);
   const send = (message) => sendRaw(JSON.stringify(message));
-  const request = async (message) => {
+  const requestWithProgress = async (message) => {
     send(message);
-    return JSON.parse(await nextLine());
+    const progress = [];
+    for (;;) {
+      const parsed = JSON.parse(await nextLine());
+      if (parsed.type === "dry_run_progress") {
+        progress.push(parsed);
+        continue;
+      }
+      return { response: parsed, progress };
+    }
   };
+  const request = async (message) => (await requestWithProgress(message)).response;
   return {
     child,
     exited,
@@ -125,6 +134,7 @@ export const startCompanion = ({
     strayLines,
     nextLine,
     request,
+    requestWithProgress,
     send,
     sendRaw,
     stderr: () => stderr,

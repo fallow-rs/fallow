@@ -62,3 +62,58 @@ fn a_value_that_is_no_duration_is_an_input_error() {
         key.message
     );
 }
+
+fn setup_timeout_of(
+    flags: &[&str],
+    configured: Option<&str>,
+) -> Result<Option<Duration>, ProgrammaticError> {
+    let args = args_of(flags);
+    let config = MutationConfig {
+        setup_timeout: configured.map(str::to_owned),
+        ..MutationConfig::default()
+    };
+    run_options(&input(Path::new("/project"), args, config)).map(|options| options.runner_timeout)
+}
+
+#[test]
+fn setup_timeout_flag_wins_over_config_and_rejects_invalid_values() {
+    assert_eq!(setup_timeout_of(&[], None).unwrap(), None);
+    assert_eq!(
+        setup_timeout_of(&[], Some("5m")).unwrap(),
+        Some(Duration::from_secs(300))
+    );
+    assert_eq!(
+        setup_timeout_of(&["--setup-timeout", "90s"], Some("5m")).unwrap(),
+        Some(Duration::from_secs(90))
+    );
+
+    let flag = setup_timeout_of(&["--setup-timeout", "later"], None).unwrap_err();
+    assert!(
+        flag.message.contains("--setup-timeout `later`"),
+        "{}",
+        flag.message
+    );
+    assert_eq!(flag.context.as_deref(), Some("mutation.setupTimeout"));
+
+    let key = setup_timeout_of(&[], Some("0s")).unwrap_err();
+    assert!(
+        key.message.contains("mutation.setupTimeout `0s`"),
+        "{}",
+        key.message
+    );
+    assert_eq!(key.context.as_deref(), Some("mutation.setupTimeout"));
+
+    let overflow_config = setup_timeout_of(&[], Some("18446744073709551615s")).unwrap_err();
+    assert_eq!(overflow_config.exit_code, 2);
+    assert_eq!(
+        overflow_config.context.as_deref(),
+        Some("mutation.setupTimeout")
+    );
+    let overflow_flag =
+        setup_timeout_of(&["--setup-timeout", "18446744073709551615s"], None).unwrap_err();
+    assert_eq!(overflow_flag.exit_code, 2);
+    assert_eq!(
+        overflow_flag.context.as_deref(),
+        Some("mutation.setupTimeout")
+    );
+}

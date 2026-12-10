@@ -501,18 +501,24 @@ const projectFilter = (projects) =>
  * sets none. The protocol paths stay relative to `init.root`, because the
  * adapter maps each path from its absolute module id.
  */
-const createVitestInstance = async ({ createVitest, init, plugin, cacheOptions }) => {
+const createVitestInstance = async ({
+  createVitest,
+  init,
+  plugin,
+  cacheOptions,
+  reporter = {},
+}) => {
   const configPath = resolveConfigPath(init);
   process.chdir(init.root);
   try {
-    // Vitest 4 crashes on an empty reporter list, so one empty reporter
-    // object keeps the console quiet on both majors.
+    // Vitest 4 crashes on an empty reporter list, so one reporter object keeps
+    // the console quiet on both majors and forwards dry-run progress.
     return await createVitest(
       "test",
       {
         config: configPath,
         watch: false,
-        reporters: [{}],
+        reporters: [reporter],
         fileParallelism: false,
         maxWorkers: 1,
         bail: 0,
@@ -1189,6 +1195,10 @@ export const createAdapter = async (init) => {
   clearWorkerCountEnv();
 
   const cacheOptions = moduleCacheOptions(version, root, init.run_dir);
+  let onDryRunModuleEnd = null;
+  const reporter = {
+    onTestModuleEnd: (testModule) => onDryRunModuleEnd?.(testModule),
+  };
   const vitest = await createVitestInstance({
     createVitest,
     init: { ...init, root },
@@ -1199,6 +1209,7 @@ export const createAdapter = async (init) => {
       new Set(init.options?.probe_only_files ?? []),
     ),
     cacheOptions,
+    reporter,
   });
   await assertOverlayInEachProject(vitest);
   forceRunnerOptions(vitest, majorVersion);
@@ -1316,15 +1327,29 @@ export const createAdapter = async (init) => {
     summary.setup[file] = (summary.setup[file] ?? 0) + moduleSetupMs(testModule, entries);
   };
 
-  const dryRun = async (request) => {
+  const dryRun = async (request, { reportProgress } = {}) => {
     validateDryRun(request);
     const selected = dryRunSelection(request.test_files);
     const started = performance.now();
     const specifications = selected.map(([, specification]) => specification);
-    const result = await runSpecifications(specifications, { mutantId: null, bail: false });
     const fileByModule = new Map(
       selected.map(([file, spec]) => [moduleKey(spec.project, spec.moduleId), file]),
     );
+    const reported = new Set();
+    const total = fileByModule.size;
+    onDryRunModuleEnd = (testModule) => {
+      const key = moduleKey(testModule.project, testModule.moduleId);
+      const file = fileByModule.get(key);
+      if (file === undefined || reported.has(key)) return;
+      reported.add(key);
+      return reportProgress?.({ file, completed: reported.size, total });
+    };
+    let result;
+    try {
+      result = await runSpecifications(specifications, { mutantId: null, bail: false });
+    } finally {
+      onDryRunModuleEnd = null;
+    }
     const summary = {
       tests: [],
       hits: {},

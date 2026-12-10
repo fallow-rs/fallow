@@ -110,11 +110,12 @@ fn observe_with(
     let pass = match link.request(&Request::Init(init.clone()), timeout) {
         Ok(Response::Ready(_)) => match left() {
             None => ObservePass::failed(Some("the time budget ended before the observe pass")),
-            Some(timeout) => match link.request(
+            Some(dry_timeout) => match link.request_until(
                 &Request::DryRun {
                     test_files: Vec::new(),
                 },
-                timeout,
+                dry_timeout,
+                deadline,
             ) {
                 Ok(Response::DryRun(result)) => ObservePass {
                     observations: Observations::from_dry_run(&result),

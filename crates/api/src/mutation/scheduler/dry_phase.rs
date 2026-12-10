@@ -587,13 +587,7 @@ fn self_check(
         Some(index) => (Some(links.remove(index)), files),
         None => (None, job.test_files.as_slice()),
     };
-    let mut worker = Worker::new(
-        runner.spawner,
-        runner.config,
-        scope,
-        runner.config.runner_timeout,
-        runner.memo,
-    );
+    let mut worker = Worker::new(runner.spawner, runner.config, scope, runner.memo);
     worker.index = runner.index;
     if let Some(warm) = warm {
         worker.link = Some(warm.link);

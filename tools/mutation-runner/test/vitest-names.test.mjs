@@ -33,7 +33,14 @@ for (const { packageName, version } of VITEST_MAJORS) {
       });
       assert.equal(ready.type, "ready", JSON.stringify(ready));
       companion.send({ v: 1, id: nextId++, type: "dry_run", test_files: [FILE] });
-      dryRunLine = await companion.nextLine();
+      for (;;) {
+        const line = await companion.nextLine();
+        assert.doesNotMatch(line, LONE_SURROGATE_ESCAPE);
+        if (JSON.parse(line).type !== "dry_run_progress") {
+          dryRunLine = line;
+          break;
+        }
+      }
     });
 
     after(() => {
