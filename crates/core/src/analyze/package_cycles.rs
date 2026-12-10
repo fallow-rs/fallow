@@ -5,8 +5,9 @@
 //! package to a file in another package is an edge. Declared `package.json`
 //! dependencies are not edges. Type-only imports are edges too, because they
 //! can still force a build order; each hop reports whether it is type-only.
-//! Imports from test, spec, story, fixture and tooling config files are not
-//! edges, because those files are not part of the package build.
+//! Imports from test, spec, story, fixture, test-runner entry, and tooling
+//! config files are not edges, because those files are not part of the package
+//! build.
 //!
 //! A `// fallow-ignore-next-line package-cycle` comment removes one import
 //! or re-export statement from the package graph. Other statements in the
@@ -31,7 +32,7 @@ use fallow_types::extract::ImportedName;
 use fallow_types::output_dead_code::PackageCycleFinding;
 use fallow_types::results::{PackageCycle, PackageCycleEdge};
 
-use super::predicates::{is_config_file, is_test_or_spec_file};
+use super::predicates::{TestImporters, is_config_file};
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
 use crate::graph::{ImportedSymbol, ModuleGraph};
@@ -102,6 +103,7 @@ pub fn find_package_cycles(
         graph,
         resolved_modules,
         &packages,
+        project_root,
         line_offsets_map,
         rule_off_for,
     );
@@ -234,26 +236,32 @@ fn relative_root(root: &Path, project_root: &Path) -> String {
     }
 }
 
-/// Whether an import from `path` can force a build order between packages.
+/// Whether an import from `file_id` can force a build order between packages.
 ///
-/// Test, spec, story and fixture files and tooling config files are not part
-/// of the package build output, so their imports are not package edges. A
-/// package commonly imports a sibling package in its tests only; counting that
-/// import would report a cycle that no build sees. The match runs on the path
-/// relative to the package root, so a parent directory named `test` does not
-/// make every file a test file.
-fn is_build_source(path: &Path, package_root: &Path) -> bool {
-    let relative = path.strip_prefix(package_root).unwrap_or(path);
-    !is_test_or_spec_file(relative) && !is_config_file(relative)
+/// Test, spec, story, fixture, test-runner entry, and tooling config files are
+/// not part of the package build output, so their imports are not package
+/// edges. A package commonly imports a sibling package in its tests only;
+/// counting that import would report a cycle that no build sees. The path
+/// check runs relative to `package_root`, so a parent directory named `test`
+/// does not mark every file in the package as a test file.
+fn is_build_source(
+    file_id: FileId,
+    path: &Path,
+    package_root: &Path,
+    test_importers: &TestImporters<'_>,
+) -> bool {
+    !is_config_file(path) && !test_importers.contains_relative_to(file_id, package_root)
 }
 
 fn collect_cross_imports(
     graph: &ModuleGraph,
     resolved_modules: &[ResolvedModule],
     packages: &PackageIndex<'_>,
+    project_root: &Path,
     line_offsets_map: &LineOffsetsMap<'_>,
     rule_off_for: &dyn Fn(&Path) -> bool,
 ) -> Vec<CrossImport> {
+    let test_importers = TestImporters::new(graph, project_root);
     let module_packages: Vec<Option<usize>> = graph
         .modules()
         .iter()
@@ -270,11 +278,9 @@ fn collect_cross_imports(
         let Some(from_pkg) = module_packages[index] else {
             continue;
         };
-        if !is_build_source(&module.path, packages.root(from_pkg)) {
-            continue;
-        }
-        // Resolve the per-file rule once, and only for a file that has a
-        // cross-package import.
+        // Resolve build-source status and per-file rule once, and only for a
+        // file that has a cross-package import.
+        let mut build_source: Option<bool> = None;
         let mut rule_off: Option<bool> = None;
         for (target, symbols) in graph.outgoing_edge_symbols(module.file_id) {
             let Some(to_pkg) = module_packages.get(target.0 as usize).copied().flatten() else {
@@ -282,6 +288,16 @@ fn collect_cross_imports(
             };
             if to_pkg == from_pkg {
                 continue;
+            }
+            if !*build_source.get_or_insert_with(|| {
+                is_build_source(
+                    module.file_id,
+                    &module.path,
+                    packages.root(from_pkg),
+                    &test_importers,
+                )
+            }) {
+                break;
             }
             if *rule_off.get_or_insert_with(|| rule_off_for(&module.path)) {
                 break;
@@ -837,11 +853,85 @@ mod tests {
 
     #[test]
     fn test_and_config_files_are_not_build_sources() {
+        use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
+
+        let project_root = Path::new("/work");
         let root = Path::new("/work/test/packages/a");
-        assert!(is_build_source(&root.join("src/index.ts"), root));
-        assert!(!is_build_source(&root.join("src/index.test.ts"), root));
-        assert!(!is_build_source(&root.join("__tests__/a.ts"), root));
-        assert!(!is_build_source(&root.join("vitest.config.ts"), root));
+        let paths = [
+            root.join("src/index.ts"),
+            root.join("src/index.test.ts"),
+            root.join("__tests__/a.ts"),
+            root.join("vitest.config.ts"),
+            root.join("vitest.unit.config.ts"),
+            root.join("src/sim.simtest.ts"),
+            root.join("src/runtime.simtest.ts"),
+            root.join("src/seed.simtest.ts"),
+        ];
+        let files: Vec<DiscoveredFile> = paths
+            .iter()
+            .enumerate()
+            .map(|(idx, path)| DiscoveredFile {
+                id: FileId(idx as u32),
+                path: path.clone(),
+                size_bytes: 10,
+            })
+            .collect();
+        let entry = |idx: usize, source: EntryPointSource| EntryPoint {
+            path: paths[idx].clone(),
+            source,
+        };
+        let all_entries = vec![
+            entry(0, EntryPointSource::PackageJsonMain),
+            entry(5, EntryPointSource::TestFile),
+            entry(6, EntryPointSource::ManualEntry),
+            entry(6, EntryPointSource::TestFile),
+            entry(
+                7,
+                EntryPointSource::PackageJsonScript {
+                    script: "seed".to_owned(),
+                },
+            ),
+            entry(7, EntryPointSource::TestFile),
+        ];
+        let runtime_entries = vec![
+            entry(0, EntryPointSource::PackageJsonMain),
+            entry(6, EntryPointSource::ManualEntry),
+        ];
+        let test_entries = vec![
+            entry(5, EntryPointSource::TestFile),
+            entry(6, EntryPointSource::TestFile),
+            entry(7, EntryPointSource::TestFile),
+        ];
+        let support_entries = vec![entry(
+            7,
+            EntryPointSource::PackageJsonScript {
+                script: "seed".to_owned(),
+            },
+        )];
+        let mut graph = ModuleGraph::build_with_reachability_roots_and_replacements(
+            &[],
+            &[],
+            &all_entries,
+            &runtime_entries,
+            &test_entries,
+            &files,
+        );
+        graph.set_support_entry_points(&support_entries);
+        let test_importers = TestImporters::new(&graph, project_root);
+        let check =
+            |idx: usize| is_build_source(FileId(idx as u32), &paths[idx], root, &test_importers);
+
+        assert!(
+            check(0),
+            "normal source under a test/ parent stays build source"
+        );
+        assert!(!check(1), "*.test.ts is excluded");
+        assert!(!check(2), "__tests__/ is excluded");
+        assert!(!check(3), "vitest.config.ts is excluded");
+        assert!(!check(4), "vitest.unit.config.ts is excluded");
+        assert!(!check(5), "test-runner-only entry is excluded");
+        assert!(check(6), "runtime-reachable test entry stays build source");
+        assert!(check(7), "support-reachable test entry stays build source");
     }
 
     #[test]
