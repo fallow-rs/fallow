@@ -1502,6 +1502,12 @@
           "description": "Exit with code 1 when the mutation score is below this percentage"
         },
         {
+          "name": "--min-coverage",
+          "type": "string",
+          "required": false,
+          "description": "Exit with code 1 when mutant coverage (`summary.coverage * 100`) is below this percentage. Applies to both capped (`--max-mutants`) and uncapped runs. Overrides `mutation.minCoverage`"
+        },
+        {
           "name": "--operators",
           "type": "string",
           "required": false,

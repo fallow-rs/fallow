@@ -8841,7 +8841,7 @@
         {
           "code": 1,
           "name": "min-score",
-          "description": "The mutation score fell below `--min-score` or `mutation.minScore`. Surviving mutants alone do not fail a run."
+          "description": "The mutation score fell below `--min-score` / `mutation.minScore`, or mutant coverage fell below `--min-coverage` / `mutation.minCoverage`. Surviving mutants alone do not fail a run."
         },
         {
           "code": 2,
@@ -9385,6 +9385,33 @@
           "negated_by": null
         },
         {
+          "id": "min_coverage",
+          "long": "--min-coverage",
+          "short": null,
+          "aliases": [],
+          "value_name": "0-100",
+          "value_names": [
+            "0-100"
+          ],
+          "value_optional": false,
+          "action": "set",
+          "takes_value": true,
+          "multiple": false,
+          "possible_values": [],
+          "default": null,
+          "env": null,
+          "help": "Exit with code 1 when mutant coverage (`summary.coverage * 100`) is below this percentage. Applies to both capped (`--max-mutants`) and uncapped runs. Overrides `mutation.minCoverage`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Gates",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "operators",
           "long": "--operators",
           "short": null,
@@ -9707,7 +9734,8 @@
             "--max-mutants",
             "--mutants-per-line",
             "--function-scope",
-            "--min-score"
+            "--min-score",
+            "--min-coverage"
           ],
           "negates": null,
           "negated_by": null
@@ -10762,6 +10790,33 @@
               "negated_by": null
             },
             {
+              "id": "min_coverage",
+              "long": "--min-coverage",
+              "short": null,
+              "aliases": [],
+              "value_name": "0-100",
+              "value_names": [
+                "0-100"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Exit with code 1 when mutant coverage (`summary.coverage * 100`) is below this percentage. Applies to both capped (`--max-mutants`) and uncapped runs. Overrides `mutation.minCoverage`",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": "Gates",
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
               "id": "operators",
               "long": "--operators",
               "short": null,
@@ -11084,7 +11139,8 @@
                 "--max-mutants",
                 "--mutants-per-line",
                 "--function-scope",
-                "--min-score"
+                "--min-score",
+                "--min-coverage"
               ],
               "negates": null,
               "negated_by": null
@@ -28903,7 +28959,7 @@
         "id": "fallow/mutation-survived",
         "name": "Survived Mutants",
         "summary": "A small code change made no test fail",
-        "rationale": "`fallow mutation` introduces a small code change, such as replacing `>=` with `>`, and runs the tests covering that line. A survived mutant means every test still passed, showing that the test suite does not verify that behavior. CI integrations report survived mutants on changed lines as warnings (CodeClimate severity `minor`) with the mutation operator, function name, and mutant ID, without including source text. Mutants not covered by any test (`no_coverage`) are excluded. Exit codes are controlled by the mutation score gate (`--min-score` or `mutation.minScore`); no `rules.*` key applies.",
+        "rationale": "`fallow mutation` introduces a small code change, such as replacing `>=` with `>`, and runs the tests covering that line. A survived mutant means every test still passed, showing that the test suite does not verify that behavior. CI integrations report survived mutants on changed lines as warnings (CodeClimate severity `minor`) with the mutation operator, function name, and mutant ID, without including source text. Mutants not covered by any test (`no_coverage`) are excluded. Exit codes are controlled by the mutation score gate (`--min-score` or `mutation.minScore`) and mutant coverage gate (`--min-coverage` or `mutation.minCoverage`); no `rules.*` key applies.",
         "example": "Tests call `isAdult(30)` and `isAdult(10)` but never test the boundary value `18`, so mutating `>=` to `>` in `isAdult` passes every test.",
         "example_files": [],
         "example_base_files": [],

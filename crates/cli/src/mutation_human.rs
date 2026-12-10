@@ -80,6 +80,8 @@ pub type CodeLookup = FxHashMap<String, CodeExcerpt>;
 pub struct RunReportOptions<'a> {
     /// The minimum score in percent, from the flag or the config.
     pub min_score: Option<f64>,
+    /// The minimum mutant coverage in percent, from the flag or the config.
+    pub min_coverage: Option<f64>,
     /// The reproduced code of the survivors and the unreached mutants.
     pub code: Option<&'a CodeLookup>,
     /// The global flags that `inspect` needs to find the saved report, for
@@ -155,11 +157,38 @@ fn first_line(text: &str) -> Option<&str> {
     text.lines().map(str::trim).find(|line| !line.is_empty())
 }
 
-fn percent(score: Option<f64>) -> String {
-    score.map_or_else(
-        || "n/a".to_owned(),
-        |score| format!("{:.1}%", score * 100.0),
-    )
+/// Formats a fraction as a percentage, increasing precision beyond one decimal
+/// when rounding would flip or collapse its ordering against `minimum`.
+fn percent_against(fraction: Option<f64>, minimum: Option<f64>) -> String {
+    let Some(fraction) = fraction else {
+        return "n/a".to_owned();
+    };
+    let pct = fraction * 100.0;
+    let default = format!("{pct:.1}%");
+    let Some(min) = minimum else {
+        return default;
+    };
+    let Some(actual) = pct.partial_cmp(&min) else {
+        return default;
+    };
+    let preserves = |text: &str| {
+        text.strip_suffix('%')
+            .and_then(|s| s.parse::<f64>().ok())
+            .is_some_and(|shown| shown.partial_cmp(&min) == Some(actual))
+    };
+    if preserves(&default) {
+        return default;
+    }
+    for decimals in 2..=15 {
+        let formatted = format!("{pct:.decimals$}");
+        let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
+        let trimmed = if trimmed == "-0" { "0" } else { trimmed };
+        let candidate = format!("{trimmed}%");
+        if preserves(&candidate) {
+            return candidate;
+        }
+    }
+    format!("{pct}%")
 }
 
 /// Collapses each whitespace run to one space. A run at an edge stays one
@@ -281,13 +310,16 @@ fn completion_text(report: &MutationReport) -> String {
 /// The score line: the score over the executed mutants and the main counts
 /// always, the rare counts only when they are not zero. The target-first mode
 /// of `--kill-matrix-for` has no score, so its line starts at the counts.
-fn summary_line(report: &MutationReport) -> String {
+fn summary_line(report: &MutationReport, min_score: Option<f64>) -> String {
     let counts = &report.summary.counts;
     let mut line =
         if report.kill_matrix.target_mode == Some(MutationKillMatrixTargetMode::TargetFirst) {
             String::new()
         } else {
-            format!("Score {}  ", percent(report.summary.score))
+            format!(
+                "Score {}  ",
+                percent_against(report.summary.score, min_score)
+            )
         };
     let _ = write!(
         line,
@@ -722,10 +754,34 @@ fn render_footer_lines(out: &mut String, report: &MutationReport) {
     }
 }
 
+/// Writes one threshold status line (`met`, `missed`, or `not measured`).
+fn write_minimum_line(out: &mut String, label: &str, measured: Option<f64>, minimum: f64) {
+    let minimum = if minimum == 0.0 { 0.0 } else { minimum };
+    let line = match measured {
+        Some(fraction) if fraction * 100.0 < minimum => {
+            human_status_line(HumanStatus::Failure, format!("{label} {minimum}%: missed"))
+                .red()
+                .bold()
+                .to_string()
+        }
+        Some(_) => human_status_line(HumanStatus::Ok, format!("{label} {minimum}%: met"))
+            .green()
+            .to_string(),
+        None => human_status_line(
+            HumanStatus::Inactive,
+            format!("{label} {minimum}%: not measured"),
+        )
+        .dimmed()
+        .to_string(),
+    };
+    let _ = writeln!(out, "{line}");
+}
+
 /// The lines under the score line: the coverage, the empty states, the
-/// minimum score and the runner facts.
+/// minimums and the runner facts.
 fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunReportOptions<'_>) {
     let min_score = options.min_score;
+    let min_coverage = options.min_coverage;
     let concurrency_source = options.concurrency_source;
     let counts = &report.summary.counts;
     if let Some(coverage) = report.summary.coverage
@@ -734,7 +790,7 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
         let _ = writeln!(
             out,
             "Coverage {}  no coverage {}",
-            percent(Some(coverage)),
+            percent_against(Some(coverage), min_coverage),
             counts.no_coverage
         );
     }
@@ -760,27 +816,15 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
         out.push_str(&no_data_line(&report.scope));
     }
     if let Some(min_score) = min_score {
-        let line = match report.summary.score {
-            Some(score) if score * 100.0 < min_score => human_status_line(
-                HumanStatus::Failure,
-                format!("Minimum score {min_score}%: missed"),
-            )
-            .red()
-            .bold()
-            .to_string(),
-            Some(_) => {
-                human_status_line(HumanStatus::Ok, format!("Minimum score {min_score}%: met"))
-                    .green()
-                    .to_string()
-            }
-            None => human_status_line(
-                HumanStatus::Inactive,
-                format!("Minimum score {min_score}%: not measured"),
-            )
-            .dimmed()
-            .to_string(),
-        };
-        let _ = writeln!(out, "{line}");
+        write_minimum_line(out, "Minimum score", report.summary.score, min_score);
+    }
+    if let Some(min_coverage) = min_coverage {
+        write_minimum_line(
+            out,
+            "Minimum coverage",
+            report.summary.coverage,
+            min_coverage,
+        );
     }
     let typecheck_not_run = report.runner.as_ref().is_some_and(|runner| {
         runner
@@ -1409,7 +1453,7 @@ pub fn render_run(report: &MutationReport, options: &RunReportOptions<'_>) -> St
         String::from("Mutation testing (no test ran)\n")
     };
     let _ = writeln!(out, "Scope: {}", scope_line(&report.scope));
-    let _ = writeln!(out, "{}", summary_line(report));
+    let _ = writeln!(out, "{}", summary_line(report, options.min_score));
     render_status_lines(&mut out, report, options);
     render_survivors(&mut out, report, options.code);
     if let Some(section) = &report.reverted_changes {

@@ -667,29 +667,46 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
     gates.into_option()
 }
 
-/// The gate of a `fallow mutation` run, `None` when no minimum score applies.
-///
-/// `score` is the fraction of `summary.score`, and `min_score` is the minimum
-/// in percent. The entry compares `score * 100` with the minimum, which is the
-/// rule that `run_exit_code` of the mutation command reads off this entry. A
-/// run with no counted mutant has no score, so the gate reports `skipped` and
-/// keeps the minimum as its `threshold`. The gate is always enforced: a
-/// recheck drops the minimum and gets no entry.
-pub fn mutation_gate_outcomes(score: Option<f64>, min_score: Option<f64>) -> Option<GateOutcomes> {
-    let minimum = min_score?;
-    let outcome = score.map_or_else(
+/// One percent-threshold mutation gate, `None` when no minimum applies.
+fn mutation_percent_gate(measured: Option<f64>, minimum: Option<f64>) -> Option<GateOutcome> {
+    let minimum = minimum?;
+    Some(measured.map_or_else(
         || GateOutcome {
             threshold: Some(minimum),
             ..GateOutcome::new(GateStatus::Skipped, true)
         },
-        |score| {
-            let percent = score * 100.0;
+        |fraction| {
+            let percent = fraction * 100.0;
             GateOutcome::measured(status_of(percent < minimum), true, percent, minimum)
         },
-    );
+    ))
+}
+
+/// The gates of a `fallow mutation` run, `None` when no minimum applies.
+///
+/// `score` is the fraction of `summary.score`, `coverage` is the fraction of
+/// `summary.coverage`, and `min_score` / `min_coverage` are the minimums in
+/// percent. Each gate compares `fraction * 100` with its minimum, which is the
+/// rule that `run_exit_code` of the mutation command reads off these entries.
+/// A run with no measured value reports `skipped` and keeps the minimum as its
+/// `threshold`. Each gate is always enforced: a recheck drops the minimums and
+/// gets no entries.
+pub fn mutation_gate_outcomes(
+    score: Option<f64>,
+    min_score: Option<f64>,
+    coverage: Option<f64>,
+    min_coverage: Option<f64>,
+) -> Option<GateOutcomes> {
     let mut gates = GateOutcomes::new();
-    gates.insert(GateName::MutationMinScore, outcome);
-    Some(gates)
+    gates.insert_if(
+        GateName::MutationMinScore,
+        mutation_percent_gate(score, min_score),
+    );
+    gates.insert_if(
+        GateName::MutationMinCoverage,
+        mutation_percent_gate(coverage, min_coverage),
+    );
+    gates.into_option()
 }
 
 /// The wire spelling of a severity floor, for `threshold_label`.
@@ -1281,8 +1298,16 @@ mod tests {
     }
 
     fn mutation_entry(score: Option<f64>, min_score: Option<f64>) -> Option<GateOutcome> {
-        mutation_gate_outcomes(score, min_score)
+        mutation_gate_outcomes(score, min_score, None, None)
             .and_then(|gates| gates.get(&GateName::MutationMinScore).cloned())
+    }
+
+    fn mutation_coverage_entry(
+        coverage: Option<f64>,
+        min_coverage: Option<f64>,
+    ) -> Option<GateOutcome> {
+        mutation_gate_outcomes(None, None, coverage, min_coverage)
+            .and_then(|gates| gates.get(&GateName::MutationMinCoverage).cloned())
     }
 
     #[test]
@@ -1312,7 +1337,36 @@ mod tests {
 
     #[test]
     fn a_mutation_run_without_a_minimum_has_no_gate_object() {
-        assert!(mutation_gate_outcomes(Some(0.1), None).is_none());
-        assert!(mutation_gate_outcomes(None, None).is_none());
+        assert!(mutation_gate_outcomes(Some(0.1), None, Some(0.1), None).is_none());
+        assert!(mutation_gate_outcomes(None, None, None, None).is_none());
+    }
+
+    #[test]
+    fn a_mutation_coverage_gate_evaluates_independently_and_alongside_min_score() {
+        assert_eq!(
+            mutation_coverage_entry(Some(0.625), Some(80.0)),
+            Some(GateOutcome::measured(GateStatus::Fail, true, 62.5, 80.0))
+        );
+        assert_eq!(
+            mutation_coverage_entry(Some(0.8), Some(80.0)),
+            Some(GateOutcome::measured(GateStatus::Pass, true, 80.0, 80.0))
+        );
+        let skipped = mutation_coverage_entry(None, Some(80.0)).expect("a minimum arms the gate");
+        assert_eq!(skipped.status, GateStatus::Skipped);
+        assert!(skipped.enforced);
+        assert_eq!(skipped.observed, None);
+        assert_eq!(skipped.threshold, Some(80.0));
+
+        let both = mutation_gate_outcomes(Some(0.9), Some(80.0), Some(0.5), Some(75.0))
+            .expect("both minimums armed");
+        assert_eq!(
+            both.get(&GateName::MutationMinScore),
+            Some(&GateOutcome::measured(GateStatus::Pass, true, 90.0, 80.0))
+        );
+        assert_eq!(
+            both.get(&GateName::MutationMinCoverage),
+            Some(&GateOutcome::measured(GateStatus::Fail, true, 50.0, 75.0))
+        );
+        assert!(both.fails_run());
     }
 }

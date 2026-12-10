@@ -116,11 +116,17 @@ pub struct MutationCiView {
     /// The mutation score, a fraction from 0 to 1. `None` when no mutant was
     /// counted.
     pub score: Option<f64>,
+    /// The share of mutants that a test reaches, a fraction from 0 to 1.
+    /// `None` when no mutant is covered or unreached.
+    pub coverage: Option<f64>,
     /// The completion of the run, when the report has one.
     pub completion: Option<MutationCompletion>,
     /// The `mutation-min-score` gate entry of the report, when a minimum
     /// applies.
     pub min_score_gate: Option<GateOutcome>,
+    /// The `mutation-min-coverage` gate entry of the report, when a minimum
+    /// applies.
+    pub min_coverage_gate: Option<GateOutcome>,
     /// The lines that no test reaches, one item for each line. The renderer
     /// sorts the list and removes duplicates.
     pub no_coverage: Vec<MutationCiLocation>,
@@ -152,8 +158,10 @@ impl MutationCiView {
             scope: None,
             counts: MutationStatusCounts::default(),
             score: None,
+            coverage: None,
             completion: None,
             min_score_gate: None,
+            min_coverage_gate: None,
             no_coverage: Vec::new(),
             stale_hidden: 0,
             off_diff_hidden: 0,
@@ -178,8 +186,8 @@ pub struct MutationRunNotice {
     pub message: String,
 }
 
-/// Whether a complete run had no mutant in its scope and no score gate, so a
-/// PR comment or review has nothing to say about it. The job summary and the
+/// Whether a complete run had no mutant in its scope and no mutation gate, so
+/// a PR comment or review has nothing to say about it. The job summary and the
 /// decision row still state the run.
 #[must_use]
 pub fn mutation_scope_was_empty(view: &MutationCiView) -> bool {
@@ -187,6 +195,7 @@ pub fn mutation_scope_was_empty(view: &MutationCiView) -> bool {
         && view.counts.total == 0
         && !is_partial(view)
         && view.min_score_gate.is_none()
+        && view.min_coverage_gate.is_none()
 }
 
 /// Render the mutation section for `heading`.
@@ -225,8 +234,8 @@ pub fn render_mutation_section(view: &MutationCiView, heading: MutationHeading) 
 /// A complete run with no survivor and no uncovered mutant is `success`. A
 /// partial run, a survivor or an uncovered mutant is `neutral`. A run that
 /// the CI job did not start is `skipped`, and a failed, stopped or unreadable
-/// run is `failure`. The row has no threshold: the `mutation-min-score` row
-/// carries the gate.
+/// run is `failure`. The row has no threshold: the `mutation-min-score` and
+/// `mutation-min-coverage` rows carry the gates.
 #[must_use]
 pub fn mutation_decision_row(view: &MutationCiView) -> PrDecisionGate {
     let (status, observed) = decision_outcome(view);
@@ -561,24 +570,100 @@ const fn reason_text(reason: MutationIncompleteReason) -> &'static str {
     }
 }
 
-fn headline(view: &MutationCiView) -> String {
-    let gate = view.min_score_gate.as_ref();
-    let minimum = gate.and_then(|gate| gate.threshold).map(minimum_percent);
-    if let Some(gate) = gate.filter(|gate| gate.status == GateStatus::Fail) {
-        let observed = gate
-            .observed
-            .or_else(|| view.score.map(|score| score * PERCENT));
-        return match (observed, minimum) {
-            (Some(observed), Some(minimum)) => format!(
-                "**Score below the minimum.** The score is {}, and the minimum is {minimum}.",
-                percent_floor(observed)
-            ),
-            (None, Some(minimum)) => {
-                format!("**Score below the minimum.** The minimum is {minimum}.")
-            }
-            (_, None) => "**Score below the minimum.**".to_owned(),
-        };
+fn single_gate_fail_headline(
+    title: &str,
+    noun: &str,
+    observed: Option<f64>,
+    minimum: Option<f64>,
+) -> String {
+    match (observed, minimum) {
+        (Some(observed), Some(minimum)) => {
+            let (obs_text, min_text) = format_gate_pair(observed, minimum);
+            format!(
+                "**{title} below the minimum.** The {noun} is {obs_text}, and the minimum is {min_text}."
+            )
+        }
+        (None, Some(minimum)) => {
+            format!(
+                "**{title} below the minimum.** The minimum is {}.",
+                minimum_percent(minimum)
+            )
+        }
+        (_, None) => format!("**{title} below the minimum.**"),
     }
+}
+
+fn gate_fail_clause(noun: &str, observed: Option<f64>, minimum: Option<f64>) -> Option<String> {
+    match (observed, minimum) {
+        (Some(observed), Some(minimum)) => {
+            let (obs_text, min_text) = format_gate_pair(observed, minimum);
+            Some(format!("{noun} is {obs_text} (minimum {min_text})"))
+        }
+        (None, Some(minimum)) => Some(format!("minimum {noun} is {}", minimum_percent(minimum))),
+        _ => None,
+    }
+}
+
+fn failed_gate_headline(view: &MutationCiView) -> Option<String> {
+    let score_fail = view
+        .min_score_gate
+        .as_ref()
+        .filter(|gate| gate.status == GateStatus::Fail);
+    let coverage_fail = view
+        .min_coverage_gate
+        .as_ref()
+        .filter(|gate| gate.status == GateStatus::Fail);
+    let score_min = score_fail.and_then(|gate| gate.threshold);
+    let coverage_min = coverage_fail.and_then(|gate| gate.threshold);
+    match (score_fail, coverage_fail) {
+        (Some(score_gate), Some(coverage_gate)) => {
+            let score_obs = score_gate
+                .observed
+                .or_else(|| view.score.map(|score| score * PERCENT));
+            let coverage_obs = coverage_gate
+                .observed
+                .or_else(|| view.coverage.map(|coverage| coverage * PERCENT));
+            let score_part = gate_fail_clause("score", score_obs, score_min);
+            let coverage_part = gate_fail_clause("coverage", coverage_obs, coverage_min);
+            Some(match (score_part, coverage_part) {
+                (Some(score_part), Some(coverage_part)) => format!(
+                    "**Score and coverage below the minimums.** The {score_part}, and the {coverage_part}."
+                ),
+                (Some(part), None) | (None, Some(part)) => {
+                    format!("**Score and coverage below the minimums.** The {part}.")
+                }
+                (None, None) => "**Score and coverage below the minimums.**".to_owned(),
+            })
+        }
+        (Some(score_gate), None) => {
+            let observed = score_gate
+                .observed
+                .or_else(|| view.score.map(|score| score * PERCENT));
+            Some(single_gate_fail_headline(
+                "Score", "score", observed, score_min,
+            ))
+        }
+        (None, Some(coverage_gate)) => {
+            let observed = coverage_gate
+                .observed
+                .or_else(|| view.coverage.map(|coverage| coverage * PERCENT));
+            Some(single_gate_fail_headline(
+                "Coverage",
+                "coverage",
+                observed,
+                coverage_min,
+            ))
+        }
+        (None, None) => None,
+    }
+}
+
+fn headline(view: &MutationCiView) -> String {
+    if let Some(failed) = failed_gate_headline(view) {
+        return failed;
+    }
+    let score_gate = view.min_score_gate.as_ref();
+    let score_min = score_gate.and_then(|gate| gate.threshold);
     if view.counts.total == 0 {
         return "The scope has no mutant.".to_owned();
     }
@@ -594,19 +679,34 @@ fn headline(view: &MutationCiView) -> String {
         );
     }
     let Some(score) = view.score else {
-        return if gate.is_some() {
-            "**No mutant was counted.** The score gate was skipped.".to_owned()
-        } else {
-            "**No mutant was counted.**".to_owned()
+        let coverage_skipped = view
+            .min_coverage_gate
+            .as_ref()
+            .is_some_and(|gate| gate.status == GateStatus::Skipped);
+        return match (score_gate.is_some(), coverage_skipped) {
+            (true, true) => {
+                "**No mutant was counted.** The score and coverage gates were skipped.".to_owned()
+            }
+            (true, false) => "**No mutant was counted.** The score gate was skipped.".to_owned(),
+            (false, true) => "**No mutant was counted.** The coverage gate was skipped.".to_owned(),
+            (false, false) => "**No mutant was counted.**".to_owned(),
         };
     };
     if view.counts.survived > 0 {
-        let minimum = minimum.map_or_else(String::new, |minimum| format!(" (minimum {minimum})"));
-        return format!(
-            "**{} survived.** Score {}{minimum}.",
-            count_noun(view.counts.survived, "mutant", "mutants"),
-            score_percent(score)
-        );
+        return match score_min {
+            Some(minimum) => {
+                let (score_text, min_text) = format_gate_pair(score * PERCENT, minimum);
+                format!(
+                    "**{} survived.** Score {score_text} (minimum {min_text}).",
+                    count_noun(view.counts.survived, "mutant", "mutants"),
+                )
+            }
+            None => format!(
+                "**{} survived.** Score {}.",
+                count_noun(view.counts.survived, "mutant", "mutants"),
+                score_percent(score)
+            ),
+        };
     }
     "The tests detected each mutant that ran.".to_owned()
 }
@@ -887,9 +987,45 @@ fn percent_floor(percent: f64) -> String {
 
 /// A configured minimum with at most two decimals and no trailing zero.
 fn minimum_percent(percent: f64) -> String {
-    let text = format!("{percent:.2}");
+    trimmed_percent(percent, 2)
+}
+
+fn trimmed_percent(percent: f64, decimals: usize) -> String {
+    let value = if percent == 0.0 { 0.0 } else { percent };
+    let text = format!("{value:.decimals$}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    let trimmed = if trimmed == "-0" { "0" } else { trimmed };
     format!("{trimmed}%")
+}
+
+/// Formats `(observed, minimum)` as percentages while preserving their numeric
+/// ordering, increasing precision when rounding would flip or collapse it.
+fn format_gate_pair(observed: f64, minimum: f64) -> (String, String) {
+    let default_obs = percent_floor(observed);
+    let default_min = minimum_percent(minimum);
+    let Some(actual) = observed.partial_cmp(&minimum) else {
+        return (default_obs, default_min);
+    };
+    let preserves = |obs_text: &str, min_text: &str| {
+        let obs_num = obs_text
+            .strip_suffix('%')
+            .and_then(|s| s.parse::<f64>().ok());
+        let min_num = min_text
+            .strip_suffix('%')
+            .and_then(|s| s.parse::<f64>().ok());
+        matches!((obs_num, min_num), (Some(o), Some(m)) if o.partial_cmp(&m) == Some(actual))
+    };
+    if preserves(&default_obs, &default_min) {
+        return (default_obs, default_min);
+    }
+    for decimals in 2..=15 {
+        let obs_text = trimmed_percent(observed, decimals);
+        let min_text = trimmed_percent(minimum, decimals);
+        if preserves(&obs_text, &min_text) {
+            return (obs_text, min_text);
+        }
+    }
+    (format!("{observed}%"), format!("{minimum}%"))
 }
 
 /// A code span around an untrusted value on one line.

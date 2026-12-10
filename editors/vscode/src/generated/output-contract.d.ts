@@ -2495,7 +2495,7 @@ diff_risk_introduced: number
  * The key set is open. A name that a consumer does not recognize means "some
  * gate", not an error.
  *
- * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score` and `guardrail-weakening`. `GateName` describes each name and the default entries of each command.
+ * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score`, `mutation-min-coverage` and `guardrail-weakening`. `GateName` describes each name and the default entries of each command.
  */
 export interface GateOutcomes {
 [k: string]: GateOutcome
@@ -23352,9 +23352,11 @@ recheck?: (MutationRecheck | null)
  */
 compare?: (MutationCompare | null)
 /**
- * The verdict of the `mutation-min-score` gate. Present only when a
- * minimum applies: from `--min-score`, or from `mutation.minScore` when
- * the run is not a recheck. The exit code of the run reads this entry.
+ * The verdicts of the configured mutation gates (`mutation-min-score` and
+ * `mutation-min-coverage`). Present only when a minimum applies: from
+ * `--min-score` / `mutation.minScore` or `--min-coverage` /
+ * `mutation.minCoverage` when the run is not a recheck. The exit code of
+ * the run reads these entries.
  */
 gate_outcomes?: (GateOutcomes | null)
 /**
@@ -23886,6 +23888,8 @@ score?: (number | null)
  * dry-run test covers is `no_coverage`, so a run that `--max-mutants`
  * caps reports the coverage of the full run. `equivalent` and `pruned`
  * mutants never count. `null` when no mutant is covered or unreached.
+ * `--min-coverage` and `mutation.minCoverage` compare this value in
+ * percent.
  */
 coverage?: (number | null)
 /**

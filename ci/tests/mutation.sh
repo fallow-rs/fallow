@@ -596,6 +596,19 @@ mut_assert_eq "$MUT_GL_STATUS" "0" "gitlab template: a passed mutation score gat
 mut_assert_eq "$(grep '^FALLOW_GATES_PASSED=' "$W/fallow-gates.env")" "FALLOW_GATES_PASSED=mutation-min-score" \
   "gitlab template: fallow-gates.env lists a passed mutation gate in FALLOW_GATES_PASSED"
 
+W="$MUT_TMP/gl-coverage-gate"
+mkdir -p "$MUT_TMP/gl-coverage-gate-tmp"
+jq '.gate_outcomes = {"mutation-min-coverage": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0}}' \
+  "$FIXTURES/mutation-clean.json" > "$MUT_TMP/mutation-coverage-gate.json"
+mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_EXIT=1 \
+  MOCK_MUTATION_REPORT="$MUT_TMP/mutation-coverage-gate.json"
+OUT=$(cat "$W/output.log")
+mut_assert_eq "$MUT_GL_STATUS" "1" "gitlab template: a failed mutation coverage gate exits 1"
+assert_contains "$OUT" "ERROR: Fallow mutation-min-coverage gate failed: mutant coverage 50% is below the minimum 80%." \
+  "gitlab template: the job log names mutant coverage and the minimum"
+mut_assert_eq "$(grep '^FALLOW_GATES_FAILED=' "$W/fallow-gates.env")" "FALLOW_GATES_FAILED=mutation-min-coverage" \
+  "gitlab template: fallow-gates.env lists mutation-min-coverage in FALLOW_GATES_FAILED"
+
 W="$MUT_TMP/gl-oldcli"
 mkdir -p "$MUT_TMP/gl-oldcli-tmp"
 mut_run_template "$W" MOCK_MUTATION_EXIT=1 MOCK_MUTATION_REPORT="$FIXTURES/mutation-partial.json" FALLOW_MUTATION_MIN_SCORE=90

@@ -260,6 +260,65 @@ fn score_text_never_rounds_up_to_the_minimum() {
 }
 
 #[test]
+fn coverage_gate_failure_headlines_cover_alone_both_and_floor_rounding() {
+    let coverage_only = MutationCiView {
+        coverage: Some(0.7996),
+        min_coverage_gate: Some(gate(GateStatus::Fail, Some(79.96), 80.0)),
+        ..ran(counts(7996, 0, 2004, 0), Some(1.0))
+    };
+    let out = render_mutation_section(&coverage_only, MutationHeading::Comment);
+    assert_eq!(
+        out.split("\n\n").nth(1).unwrap_or_default(),
+        "**Coverage below the minimum.** The coverage is 79.9%, and the minimum is 80%."
+    );
+
+    let both = MutationCiView {
+        coverage: Some(0.5),
+        min_score_gate: Some(gate(GateStatus::Fail, Some(62.5), 80.0)),
+        min_coverage_gate: Some(gate(GateStatus::Fail, Some(50.0), 75.0)),
+        ..ran(counts(5, 3, 8, 0), Some(0.625))
+    };
+    let out = render_mutation_section(&both, MutationHeading::Comment);
+    assert_eq!(
+        out.split("\n\n").nth(1).unwrap_or_default(),
+        "**Score and coverage below the minimums.** The score is 62.5% (minimum 80%), and the coverage is 50.0% (minimum 75%)."
+    );
+
+    let skipped_coverage = MutationCiView {
+        min_coverage_gate: Some(GateOutcome {
+            threshold: Some(80.0),
+            ..GateOutcome::new(GateStatus::Skipped, true)
+        }),
+        ..ran(counts(0, 0, 0, 0), None)
+    };
+    assert!(
+        !mutation_scope_was_empty(&skipped_coverage),
+        "a run with a coverage gate keeps the section even on an empty scope"
+    );
+
+    let tight_fail = MutationCiView {
+        coverage: Some(0.8),
+        min_coverage_gate: Some(gate(GateStatus::Fail, Some(80.0), 80.001)),
+        ..ran(counts(4, 0, 1, 0), Some(1.0))
+    };
+    let out = render_mutation_section(&tight_fail, MutationHeading::Comment);
+    assert_eq!(
+        out.split("\n\n").nth(1).unwrap_or_default(),
+        "**Coverage below the minimum.** The coverage is 80%, and the minimum is 80.001%."
+    );
+
+    let tight_pass = MutationCiView {
+        min_score_gate: Some(gate(GateStatus::Pass, Some(79.96), 79.95)),
+        ..ran(counts(7996, 2004, 0, 0), Some(0.7996))
+    };
+    let out = render_mutation_section(&tight_pass, MutationHeading::Comment);
+    assert_eq!(
+        out.split("\n\n").nth(1).unwrap_or_default(),
+        "**2004 mutants survived.** Score 79.96% (minimum 79.95%)."
+    );
+}
+
+#[test]
 fn not_measured_counts_pending_runtime_errors_flaky_and_compile_errors() {
     let view = ran(
         MutationStatusCounts {

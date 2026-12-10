@@ -17,9 +17,9 @@
 //! `--mutation-report` and `--mutation-not-run` join the mutation evidence of
 //! the CI job to the render. Only this command has that join, so a render
 //! with one of these flags has no live equivalent. The join merges the
-//! `mutation-min-score` gate into the envelope first, so the status note and
-//! the gate rows name it. Then the survivor findings follow the analysis
-//! findings, after the shared diff filter.
+//! `mutation-min-score` and `mutation-min-coverage` gates into the envelope
+//! first, so the status note and the gate rows name them. Then the survivor
+//! findings follow the analysis findings, after the shared diff filter.
 
 use std::path::Path;
 use std::process::ExitCode;

@@ -146,7 +146,7 @@ fallow mutation --changed-since main --operators reverted-change --record-args v
 
 The opt-in operator `reverted-change` runs each changed function with its body at the merge base of the base ref. It needs a changed scope with a git base ref. A `--diff-file`, `--all` or path scope gives no such mutant, and `reverted_changes.note` says why.
 
-The mutants stay out of `summary`, `functions`, the `mutation-min-score` gate, `fallow mutation tasks` and `--recheck`. Read the `reverted_changes` object:
+The mutants stay out of `summary`, `functions`, the `mutation-min-score` and `mutation-min-coverage` gates, `fallow mutation tasks` and `--recheck`. Read the `reverted_changes` object:
 
 | Field | Meaning |
 |---|---|
@@ -190,3 +190,13 @@ The project needs `fallow` in `devDependencies` (the version of the CLI) and `pl
 - Read `cache.test_run.refused` first. When it is set, `fallback_reasons` holds that value for each file. `no-facts`: the Vitest config did not load the plugin, or the variable did not reach Vitest. `other-scope`: the scope flags differ.
 - Runs with `--shard`, `-t`, `--no-isolate`, watch mode or a Vitest command-line option that can change the tests give no facts.
 - A run with coverage on gives no facts (`coverage-enabled`) and stays a plain run. `fallowMutation({ coverage: true })` accepts the V8 and the Istanbul provider, but then the coverage report of the planned files is not valid.
+
+## Gates: `--min-score` and `--min-coverage`
+
+```bash
+fallow mutation --min-score 80 --min-coverage 80 --format json --quiet
+```
+
+- `--min-score <0-100>` (or `mutation.minScore`) compares `summary.score * 100` against the minimum and emits `gate_outcomes["mutation-min-score"]`. `no_coverage` mutants stay out of `summary.score`.
+- `--min-coverage <0-100>` (or `mutation.minCoverage`) compares `summary.coverage * 100` against the minimum and emits `gate_outcomes["mutation-min-coverage"]`. Because `summary.coverage` measures the full plan, this gate works on both capped (`--max-mutants`) and uncapped runs.
+- Each CLI flag overrides its config key. Either failing gate exits with code `1`. When the measured value is `null`, that gate reports `status: "skipped"` and exits `0`. `--recheck` conflicts with both flags and ignores both config keys.

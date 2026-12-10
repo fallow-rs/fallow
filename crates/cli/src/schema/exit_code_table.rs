@@ -106,7 +106,7 @@ pub(super) const COMMAND_EXIT_CODES: &[CommandExitCodes] = &[
             ExitCodeDef {
                 code: crate::mutation_cli::MIN_SCORE_EXIT_CODE,
                 name: "min-score",
-                description: "The mutation score fell below `--min-score` or `mutation.minScore`. Surviving mutants alone do not fail a run.",
+                description: "The mutation score fell below `--min-score` / `mutation.minScore`, or mutant coverage fell below `--min-coverage` / `mutation.minCoverage`. Surviving mutants alone do not fail a run.",
             },
             ExitCodeDef {
                 code: crate::mutation_cli::INPUT_EXIT_CODE,

@@ -53,40 +53,87 @@ impl GateVerdict {
     /// The observed number as display text, or `None` when the gate measured
     /// nothing.
     ///
-    /// The mutation score shows one decimal, rounded down, so a score just
-    /// below the minimum never shows as equal to it. Every other number uses
-    /// [`gate_number_text`].
+    /// The mutation score and coverage gates show one decimal, rounded down,
+    /// when that keeps the ordering against the threshold. Every other number
+    /// uses [`gate_number_text`].
     ///
-    /// An observed number that differs from the threshold never shows as equal
-    /// to it. When the rounded text of the two numbers is the same, for
-    /// example `5.004` against `5`, the text shows more decimals until the two
-    /// differ.
+    /// Observed and threshold are formatted as a pair so rounding never flips
+    /// or collapses their ordering (for example `79.96` passing `79.95`, or
+    /// `80` failing `80.001`).
     #[must_use]
     pub fn observed_text(&self) -> Option<String> {
-        let observed = self.observed?;
-        let text = if self.name == GateName::MutationMinScore.as_str() {
-            gate_number_text(observed.mul_add(10.0, 1e-9).floor() / 10.0)
-        } else {
-            gate_number_text(observed)
-        };
-        let Some(threshold) = self.threshold else {
-            return Some(text);
-        };
-        // Exact equality, not a tolerance: only the same number may show the
-        // same text as the threshold.
-        let same_number = observed.partial_cmp(&threshold) == Some(std::cmp::Ordering::Equal);
-        if same_number || text != gate_number_text(threshold) {
-            return Some(text);
-        }
-        Some(distinct_number_text(observed, &text))
+        self.number_pair().0
     }
 
     /// The threshold number as display text, or `None` when the gate has no
     /// threshold number.
+    ///
+    /// Increases precision alongside [`Self::observed_text`] when rounding at
+    /// two decimals would flip or collapse the ordering against `observed`.
     #[must_use]
     pub fn threshold_number_text(&self) -> Option<String> {
-        self.threshold.map(gate_number_text)
+        self.number_pair().1
     }
+
+    fn number_pair(&self) -> (Option<String>, Option<String>) {
+        let is_mutation_gate = self.name == GateName::MutationMinScore.as_str()
+            || self.name == GateName::MutationMinCoverage.as_str();
+        let default_observed = |observed: f64| {
+            if is_mutation_gate {
+                gate_number_text(observed.mul_add(10.0, 1e-9).floor() / 10.0)
+            } else {
+                gate_number_text(observed)
+            }
+        };
+        match (self.observed, self.threshold) {
+            (None, None) => (None, None),
+            (Some(observed), None) => (Some(default_observed(observed)), None),
+            (None, Some(threshold)) => (None, Some(gate_number_text(threshold))),
+            (Some(observed), Some(threshold)) => {
+                let obs_text = default_observed(observed);
+                let thr_text = gate_number_text(threshold);
+                let actual_ord = observed.partial_cmp(&threshold);
+                if pair_preserves_order(&obs_text, &thr_text, actual_ord) {
+                    return (Some(obs_text), Some(thr_text));
+                }
+                let (obs_text, thr_text) = distinct_pair_text(observed, threshold, actual_ord);
+                (Some(obs_text), Some(thr_text))
+            }
+        }
+    }
+}
+
+fn pair_preserves_order(
+    observed_text: &str,
+    threshold_text: &str,
+    actual_ord: Option<std::cmp::Ordering>,
+) -> bool {
+    let Some(actual) = actual_ord else {
+        return true;
+    };
+    let (Ok(shown_obs), Ok(shown_thr)) =
+        (observed_text.parse::<f64>(), threshold_text.parse::<f64>())
+    else {
+        return false;
+    };
+    shown_obs.partial_cmp(&shown_thr) == Some(actual)
+}
+
+/// Formats `(observed, threshold)` at the lowest decimal precision (`2..=15`)
+/// whose rendered values preserve `actual_ord`.
+fn distinct_pair_text(
+    observed: f64,
+    threshold: f64,
+    actual_ord: Option<std::cmp::Ordering>,
+) -> (String, String) {
+    for decimals in 2..=MAX_DISTINCT_DECIMALS {
+        let obs_text = rounded_number_text(observed, decimals);
+        let thr_text = rounded_number_text(threshold, decimals);
+        if pair_preserves_order(&obs_text, &thr_text, actual_ord) {
+            return (obs_text, thr_text);
+        }
+    }
+    (format!("{observed}"), format!("{threshold}"))
 }
 
 /// A gate number as display text: a whole number without a fraction, and any
@@ -115,21 +162,9 @@ fn rounded_number_text(value: f64, decimals: usize) -> String {
     trimmed.to_owned()
 }
 
-/// The most decimals that [`distinct_number_text`] tries before it falls back
+/// The most decimals that [`distinct_pair_text`] tries before it falls back
 /// to the shortest text that reads back as the same `f64`.
 const MAX_DISTINCT_DECIMALS: usize = 15;
-
-/// `value` with the fewest decimals (three or more) whose text differs from
-/// `equal_text`, without trailing zeros.
-fn distinct_number_text(value: f64, equal_text: &str) -> String {
-    for decimals in 3..=MAX_DISTINCT_DECIMALS {
-        let text = rounded_number_text(value, decimals);
-        if text != equal_text {
-            return text;
-        }
-    }
-    format!("{value}")
-}
 
 /// Read the entries of a `gate_outcomes` member, in wire order.
 ///
@@ -495,6 +530,7 @@ mod tests {
                 "79.9999999999",
             ),
             ("mutation-min-score", 79.98, 80.0, "79.9"),
+            ("mutation-min-coverage", 79.96, 80.0, "79.9"),
         ];
         for (name, observed, threshold, text) in cases {
             assert_eq!(
@@ -503,6 +539,24 @@ mod tests {
                 "{name} {observed} against {threshold}"
             );
         }
+
+        let pair = |name: &str, observed: f64, threshold: f64| {
+            let member = serde_json::json!({
+                name: { "status": "pass", "enforced": true, "observed": observed, "threshold": threshold }
+            });
+            let gate = read_gate_verdicts(Some(&member)).remove(0);
+            (gate.observed_text(), gate.threshold_number_text())
+        };
+        assert_eq!(
+            pair("mutation-min-coverage", 79.96, 79.95),
+            (Some("79.96".to_owned()), Some("79.95".to_owned())),
+            "a passing value never floors below the threshold"
+        );
+        assert_eq!(
+            pair("mutation-min-coverage", 80.0, 80.001),
+            (Some("80".to_owned()), Some("80.001".to_owned())),
+            "a failing value against a high-precision threshold increases threshold precision"
+        );
     }
 
     #[test]

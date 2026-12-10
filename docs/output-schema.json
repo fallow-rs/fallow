@@ -30414,6 +30414,11 @@
         },
         {
           "type": "string",
+          "const": "mutation-min-coverage",
+          "description": "`fallow mutation --min-coverage` or `mutation.minCoverage`. `observed`\nis the mutant coverage (`summary.coverage * 100`) in percent, and\n`threshold` is the minimum. `skipped` when no mutant is covered or\nunreached. Absent on a recheck."
+        },
+        {
+          "type": "string",
           "const": "guardrail-weakening",
           "description": "`fallow audit --fail-on-weakening` or `audit.failOnWeakening`: the\nchange weakened a guardrail of an armed kind (a test, a threshold, a\nsuppression or a CI security check). `observed` is the number of\nweakening signals of the armed kinds, `threshold` is zero, and\n`threshold_label` is `all` or the armed kinds, comma-separated.\nAbsent unless the flag or the config key armed it, and absent on the\nreview brief, which never fails a run. `skipped` in a shallow clone\nwhose auto-detected base is HEAD."
         }
@@ -30425,7 +30430,7 @@
       "additionalProperties": {
         "$ref": "#/definitions/GateOutcome"
       },
-      "description": "The verdict of every gate that a run evaluated, keyed by gate name.\n\nEach tool defines its own gate names. The name of a gate is the JSON member\nname, and the members are in the order of the names. A tool never writes an\nempty object. When no gate ran, the member is absent.\n\nThe key set is open. A name that a consumer does not recognize means \"some\ngate\", not an error.\n\nThe names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score` and `guardrail-weakening`. `GateName` describes each name and the default entries of each command."
+      "description": "The verdict of every gate that a run evaluated, keyed by gate name.\n\nEach tool defines its own gate names. The name of a gate is the JSON member\nname, and the members are in the order of the names. A tool never writes an\nempty object. When no gate ran, the member is absent.\n\nThe key set is open. A name that a consumer does not recognize means \"some\ngate\", not an error.\n\nThe names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score`, `mutation-min-coverage` and `guardrail-weakening`. `GateName` describes each name and the default entries of each command."
     },
     "RequestOutcomes": {
       "type": "object",
@@ -34716,7 +34721,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of the `mutation-min-score` gate. Present only when a\nminimum applies: from `--min-score`, or from `mutation.minScore` when\nthe run is not a recheck. The exit code of the run reads this entry."
+          "description": "The verdicts of the configured mutation gates (`mutation-min-score` and\n`mutation-min-coverage`). Present only when a minimum applies: from\n`--min-score` / `mutation.minScore` or `--min-coverage` /\n`mutation.minCoverage` when the run is not a recheck. The exit code of\nthe run reads these entries."
         },
         "recording": {
           "anyOf": [
@@ -35902,7 +35907,7 @@
             "number",
             "null"
           ],
-          "description": "The share of mutants that a test reaches, a fraction from 0 to 1:\n`covered / (covered + no_coverage)` over the whole plan. `covered`\ncounts each executed mutant with a covering test and each `pending`\nmutant that a passing dry-run test covers. A `pending` mutant that no\ndry-run test covers is `no_coverage`, so a run that `--max-mutants`\ncaps reports the coverage of the full run. `equivalent` and `pruned`\nmutants never count. `null` when no mutant is covered or unreached."
+          "description": "The share of mutants that a test reaches, a fraction from 0 to 1:\n`covered / (covered + no_coverage)` over the whole plan. `covered`\ncounts each executed mutant with a covering test and each `pending`\nmutant that a passing dry-run test covers. A `pending` mutant that no\ndry-run test covers is `no_coverage`, so a run that `--max-mutants`\ncaps reports the coverage of the full run. `equivalent` and `pruned`\nmutants never count. `null` when no mutant is covered or unreached.\n`--min-coverage` and `mutation.minCoverage` compare this value in\npercent."
         },
         "sampled_out": {
           "type": "integer",

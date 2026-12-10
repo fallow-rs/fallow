@@ -457,6 +457,94 @@ fn a_clean_analysis_with_only_a_failed_gate_keeps_the_check_conclusion_and_posts
     );
 }
 
+#[test]
+fn report_renders_mutation_min_coverage_gate_in_comment_check_run_summary_and_annotations() {
+    let fixture = Fixture::new();
+    let mut report = mutation_report(
+        fixture.root(),
+        &[
+            mutant("cccc0001", UNCHANGED_LINE, "killed"),
+            mutant("cccc0002", ADDED_LINE, "no_coverage"),
+        ],
+        Some(80.0),
+    );
+    report["summary"]["coverage"] = json!(0.5);
+    report["gate_outcomes"]["mutation-min-coverage"] = json!({
+        "status": "fail",
+        "enforced": true,
+        "observed": 50.0,
+        "threshold": 80.0
+    });
+    let report_path = fixture.write_report("coverage-gate.json", &report);
+    let report_arg = report_path.display().to_string();
+
+    let joined = fixture.pr_comment(
+        "pr-comment-github",
+        "coverage-joined",
+        &["--mutation-report", &report_arg],
+    );
+    assert!(
+        joined.body.contains(
+            "**Coverage below the minimum.** The coverage is 50.0%, and the minimum is 80%."
+        ),
+        "PR comment missing coverage headline:\n{}",
+        joined.body
+    );
+    assert!(
+        joined
+            .body
+            .contains("mutation-min-coverage (50 against 80)"),
+        "PR comment missing coverage gate status:\n{}",
+        joined.body
+    );
+    let ids = gate_ids(&joined.decision);
+    assert!(ids.contains(&"mutation-min-score"), "{ids:?}");
+    assert!(ids.contains(&"mutation-min-coverage"), "{ids:?}");
+    assert_eq!(
+        gate(&joined.decision, "mutation-min-coverage")["label"],
+        "Mutation coverage"
+    );
+    assert_eq!(
+        gate(&joined.decision, "mutation-min-coverage")["status"],
+        "failure"
+    );
+    assert_eq!(
+        gate(&joined.decision, "mutation-min-score")["status"],
+        "success"
+    );
+
+    let summary = fixture.report("github-summary", &["--mutation-report", &report_arg], &[]);
+    assert_eq!(summary.status.code(), Some(0), "{}", stderr(&summary));
+    let summary_body = stdout(&summary);
+    assert!(
+        summary_body.contains(
+            "**Coverage below the minimum.** The coverage is 50.0%, and the minimum is 80%."
+        ),
+        "{summary_body}"
+    );
+    assert!(
+        summary_body.contains("mutation-min-coverage (50 against 80)"),
+        "{summary_body}"
+    );
+
+    let annotations = fixture.report(
+        "github-annotations",
+        &["--mutation-report", &report_arg],
+        &[],
+    );
+    assert_eq!(
+        annotations.status.code(),
+        Some(0),
+        "{}",
+        stderr(&annotations)
+    );
+    assert!(
+        stdout(&annotations).contains("mutation-min-coverage (50 against 80)"),
+        "{}",
+        stdout(&annotations)
+    );
+}
+
 /// The saved results at `path` with no finding and no gate outcome.
 fn clean_results(path: &Path) -> Value {
     let mut results = read_json(path);

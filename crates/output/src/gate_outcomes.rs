@@ -147,6 +147,11 @@ pub enum GateName {
     /// mutant was counted. Absent on a recheck, because the score of a
     /// recheck covers only the rechecked mutants.
     MutationMinScore,
+    /// `fallow mutation --min-coverage` or `mutation.minCoverage`. `observed`
+    /// is the mutant coverage (`summary.coverage * 100`) in percent, and
+    /// `threshold` is the minimum. `skipped` when no mutant is covered or
+    /// unreached. Absent on a recheck.
+    MutationMinCoverage,
     /// `fallow audit --fail-on-weakening` or `audit.failOnWeakening`: the
     /// change weakened a guardrail of an armed kind (a test, a threshold, a
     /// suppression or a CI security check). `observed` is the number of
@@ -166,7 +171,7 @@ impl GateName {
     /// the emitter rather than against a hand-kept list. A new variant belongs
     /// here as well as in [`Self::as_str`], whose match will not compile until
     /// it is named.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::ErrorSeverityFindings,
         Self::Regression,
         Self::StaleBaseline,
@@ -185,6 +190,7 @@ impl GateName {
         Self::TypeAwareFallback,
         Self::ParseError,
         Self::MutationMinScore,
+        Self::MutationMinCoverage,
         Self::GuardrailWeakening,
     ];
 
@@ -211,6 +217,7 @@ impl GateName {
             Self::TypeAwareFallback => "type-aware-fallback",
             Self::ParseError => "parse-error",
             Self::MutationMinScore => "mutation-min-score",
+            Self::MutationMinCoverage => "mutation-min-coverage",
             Self::GuardrailWeakening => "guardrail-weakening",
         }
     }
@@ -278,7 +285,11 @@ mod tests {
                 "{description}"
             );
         }
-        assert!(description.contains("`mutation-min-score` and `guardrail-weakening`."));
+        assert!(
+            description.contains(
+                "`mutation-min-score`, `mutation-min-coverage` and `guardrail-weakening`."
+            )
+        );
     }
 
     #[test]

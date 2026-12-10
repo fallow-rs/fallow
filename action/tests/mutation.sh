@@ -543,6 +543,15 @@ else
   fail "action gates: a minimum from the config names the gate too" "$AM_GATE_OUTPUTS"
 fi
 
+jq '.gate_outcomes = {"mutation-min-coverage": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0}}' \
+  "$AM_FIXTURES/mutation-clean.json" > "$AM_TMP/mutation-coverage-fail.json"
+am_gate_analyze "$AM_TMP/mutation-coverage-fail.json"
+if grep -qx 'gates_failed=mutation-min-coverage' <<< "$AM_GATE_OUTPUTS"; then
+  pass "action gates: gates-failed names mutation-min-coverage"
+else
+  fail "action gates: gates-failed names mutation-min-coverage" "$AM_GATE_OUTPUTS"
+fi
+
 am_gate_analyze "$AM_TMP/mutation-gate-pass.json" INPUT_MUTATION_MIN_SCORE=80
 if grep -qx 'gates_passed=mutation-min-score' <<< "$AM_GATE_OUTPUTS"; then
   pass "action gates: gates-passed names a passed mutation gate"

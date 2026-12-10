@@ -35,8 +35,9 @@ pub const MUTATION_MAX_INLINE: usize = 20;
 /// The rule of a survived mutant finding.
 pub const MUTATION_SURVIVED_RULE: &str = "fallow/mutation-survived";
 
-/// The only gate that a mutation report can add to the analysis results.
+/// The gates that a mutation report can add to the analysis results.
 const MIN_SCORE_GATE: &str = "mutation-min-score";
+const MIN_COVERAGE_GATE: &str = "mutation-min-coverage";
 
 /// The CodeClimate category of a survivor: a code change that no test
 /// detects is a risk of an undetected bug.
@@ -204,7 +205,8 @@ impl MutationEvidence {
             .summary
             .as_ref()
             .ok_or_else(|| "the report has no `summary`".to_owned())?;
-        let min_score_gate = min_score_gate(report.gate_outcomes.as_ref())?;
+        let min_score_gate = named_gate(report.gate_outcomes.as_ref(), MIN_SCORE_GATE)?;
+        let min_coverage_gate = named_gate(report.gate_outcomes.as_ref(), MIN_COVERAGE_GATE)?;
         let mut digests = FileDigests::new(report, root);
         let mut survivors = Vec::new();
         let mut no_coverage = Vec::new();
@@ -242,6 +244,7 @@ impl MutationEvidence {
                     .and_then(|scope| scope_kind(&scope.kind)),
                 counts: summary.counts,
                 score: summary.score,
+                coverage: summary.coverage,
                 completion: report.completion.as_ref().map(|completion| {
                     let mut reasons: Vec<MutationIncompleteReason> = completion
                         .reasons
@@ -256,6 +259,7 @@ impl MutationEvidence {
                     }
                 }),
                 min_score_gate,
+                min_coverage_gate,
                 no_coverage,
                 stale_hidden,
                 elapsed_ms: report.elapsed_ms,
@@ -357,20 +361,26 @@ impl MutationEvidence {
         issues
     }
 
-    /// Adds the `mutation-min-score` entry of the report to the
-    /// `gate_outcomes` of the analysis envelope, so the status note, the gate
-    /// rows and the gate lines of each surface name it. The map is created
-    /// when it is absent. An entry with the same name is replaced, with a
-    /// note on stderr. No other gate of the report reaches the envelope.
+    /// Adds the `mutation-min-score` and `mutation-min-coverage` entries of
+    /// the report to the `gate_outcomes` of the analysis envelope, so the
+    /// status note, the gate rows and the gate lines of each surface name
+    /// them. The map is created when it is absent. An entry with the same name
+    /// is replaced, with a note on stderr. No other gate of the report reaches
+    /// the envelope.
     pub fn merge_gate_outcomes(&self, envelope: &mut Value) {
-        let Some(entry) = self
-            .view
-            .min_score_gate
-            .as_ref()
-            .and_then(|gate| serde_json::to_value(gate).ok())
-        else {
+        let entries: Vec<(&str, Value)> = [
+            (MIN_SCORE_GATE, self.view.min_score_gate.as_ref()),
+            (MIN_COVERAGE_GATE, self.view.min_coverage_gate.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(name, gate)| {
+            let entry = serde_json::to_value(gate?).ok()?;
+            Some((name, entry))
+        })
+        .collect();
+        if entries.is_empty() {
             return;
-        };
+        }
         let Some(object) = envelope.as_object_mut() else {
             return;
         };
@@ -383,10 +393,12 @@ impl MutationEvidence {
         let Some(gates) = gates.as_object_mut() else {
             return;
         };
-        if gates.insert(MIN_SCORE_GATE.to_owned(), entry).is_some() {
-            eprintln!(
-                "note: the `{MIN_SCORE_GATE}` gate of the mutation report replaces the entry of the same name in the analysis results"
-            );
+        for (name, entry) in entries {
+            if gates.insert(name.to_owned(), entry).is_some() {
+                eprintln!(
+                    "note: the `{name}` gate of the mutation report replaces the entry of the same name in the analysis results"
+                );
+            }
         }
     }
 }
@@ -461,14 +473,17 @@ fn check_document(value: &Value) -> Result<(), ProgrammaticError> {
     Ok(())
 }
 
-/// The `mutation-min-score` entry of the report. A gate entry that does not
+/// One named mutation gate entry of the report. A gate entry that does not
 /// parse makes the report unreadable, so a configured gate never disappears
 /// without a trace.
-fn min_score_gate(gates: Option<&Map<String, Value>>) -> Result<Option<GateOutcome>, String> {
-    let Some(entry) = gates.and_then(|gates| gates.get(MIN_SCORE_GATE)) else {
+fn named_gate(
+    gates: Option<&Map<String, Value>>,
+    name: &str,
+) -> Result<Option<GateOutcome>, String> {
+    let Some(entry) = gates.and_then(|gates| gates.get(name)) else {
         return Ok(None);
     };
-    let invalid = || format!("the `{MIN_SCORE_GATE}` gate entry is not a valid gate outcome");
+    let invalid = || format!("the `{name}` gate entry is not a valid gate outcome");
     let status = match entry.get("status").and_then(Value::as_str) {
         Some("pass") => GateStatus::Pass,
         Some("warn") => GateStatus::Warn,
@@ -1040,6 +1055,34 @@ mod tests {
             with["gate_outcomes"]["health-score"],
             json!({ "status": "pass", "enforced": true })
         );
+    }
+
+    #[test]
+    fn merge_carries_mutation_min_coverage_and_rejects_invalid_entry() {
+        let dir = project();
+        let mut value = report(&[]);
+        let coverage_entry =
+            json!({ "status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0 });
+        value["gate_outcomes"]["mutation-min-coverage"] = coverage_entry.clone();
+        let evidence = parse(&value, dir.path()).unwrap();
+        assert_eq!(
+            evidence.view.min_coverage_gate,
+            Some(GateOutcome::measured(GateStatus::Fail, true, 50.0, 80.0))
+        );
+
+        let mut envelope = json!({ "kind": "dead-code" });
+        evidence.merge_gate_outcomes(&mut envelope);
+        assert_eq!(
+            envelope["gate_outcomes"]["mutation-min-coverage"],
+            coverage_entry
+        );
+        assert!(envelope["gate_outcomes"]["mutation-min-score"].is_object());
+
+        let mut bad_coverage = report(&[]);
+        bad_coverage["gate_outcomes"]["mutation-min-coverage"] =
+            json!({ "status": "bogus", "enforced": true });
+        let evidence = parse(&bad_coverage, dir.path()).unwrap();
+        assert!(unreadable_reason(&evidence).contains("mutation-min-coverage"));
     }
 
     #[test]

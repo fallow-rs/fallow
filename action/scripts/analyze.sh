@@ -1408,6 +1408,9 @@ gate_input_value() {
     # `mutation.minScore` in config also arms this gate, and then the entry
     # is enforced with no input set.
     mutation-min-score)    printf '%s' "${INPUT_MUTATION_MIN_SCORE:-${MUTATION_GATE_ENFORCED:-}}" ;;
+    # `mutation.minCoverage` in config or `--min-coverage` arms this gate, and
+    # the CLI publishes the entry only when a minimum applies.
+    mutation-min-coverage) printf '%s' "${MUTATION_COVERAGE_GATE_ENFORCED:-}" ;;
     *)                     printf '%s' "" ;;
   esac
 }
@@ -1699,21 +1702,29 @@ fi
 # gate outputs list it, but the mutation result step fails the job for it, so
 # a failed mutation gate is not a failure of this step.
 MUTATION_GATE_ENFORCED=""
+MUTATION_COVERAGE_GATE_ENFORCED=""
 merge_mutation_gate() {
-  local report=${FALLOW_MUTATION_RESULTS_FILE:-} status enforced
+  local report=${FALLOW_MUTATION_RESULTS_FILE:-} gate status enforced
   [ -n "$report" ] && [ -s "$report" ] || return 0
-  status=$(jq_debug -r '
-    if .kind == "mutation" and (.gate_outcomes["mutation-min-score"] | type) == "object"
-    then (.gate_outcomes["mutation-min-score"].status // "" | tostring) else "" end
-  ' "$report" || true)
-  [ -n "$status" ] || return 0
-  enforced=$(jq_debug -r '.gate_outcomes["mutation-min-score"].enforced == true' "$report" || true)
-  [ "$enforced" = "true" ] && MUTATION_GATE_ENFORCED=true
-  case "$status" in
-    fail) GATE_FAILED_NAMES+=("mutation-min-score") ;;
-    pass|skipped) classify_gate mutation-min-score "$status" "$enforced" ;;
-    *) classify_gate mutation-min-score unrecognised "$enforced" ;;
-  esac
+  for gate in mutation-min-score mutation-min-coverage; do
+    status=$(jq_debug -r --arg gate "$gate" '
+      if .kind == "mutation" and (.gate_outcomes[$gate] | type) == "object"
+      then (.gate_outcomes[$gate].status // "" | tostring) else "" end
+    ' "$report" || true)
+    [ -n "$status" ] || continue
+    enforced=$(jq_debug -r --arg gate "$gate" '.gate_outcomes[$gate].enforced == true' "$report" || true)
+    if [ "$enforced" = "true" ]; then
+      case "$gate" in
+        mutation-min-score) MUTATION_GATE_ENFORCED=true ;;
+        mutation-min-coverage) MUTATION_COVERAGE_GATE_ENFORCED=true ;;
+      esac
+    fi
+    case "$status" in
+      fail) GATE_FAILED_NAMES+=("$gate") ;;
+      pass|skipped) classify_gate "$gate" "$status" "$enforced" ;;
+      *) classify_gate "$gate" unrecognised "$enforced" ;;
+    esac
+  done
 }
 merge_mutation_gate
 

@@ -70,6 +70,10 @@ pub struct SavedSummary {
     /// The score as a fraction from 0 to 1. `null` when no mutant counted.
     #[serde(default)]
     pub score: Option<f64>,
+    /// The mutant coverage as a fraction from 0 to 1. `null` when no mutant is
+    /// covered or unreached.
+    #[serde(default)]
+    pub coverage: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]

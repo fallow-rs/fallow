@@ -763,6 +763,8 @@ pub struct MutationSummary {
     /// dry-run test covers is `no_coverage`, so a run that `--max-mutants`
     /// caps reports the coverage of the full run. `equivalent` and `pruned`
     /// mutants never count. `null` when no mutant is covered or unreached.
+    /// `--min-coverage` and `mutation.minCoverage` compare this value in
+    /// percent.
     pub coverage: Option<f64>,
     /// The `pending` mutants that the `--mutants-per-line` limit left out of
     /// the plan. They are part of `counts.pending`.
@@ -1295,9 +1297,11 @@ pub struct MutationReport {
     /// `--compare`, and absent when this run is not complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compare: Option<MutationCompare>,
-    /// The verdict of the `mutation-min-score` gate. Present only when a
-    /// minimum applies: from `--min-score`, or from `mutation.minScore` when
-    /// the run is not a recheck. The exit code of the run reads this entry.
+    /// The verdicts of the configured mutation gates (`mutation-min-score` and
+    /// `mutation-min-coverage`). Present only when a minimum applies: from
+    /// `--min-score` / `mutation.minScore` or `--min-coverage` /
+    /// `mutation.minCoverage` when the run is not a recheck. The exit code of
+    /// the run reads these entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_outcomes: Option<GateOutcomes>,
     /// The argument recording of the dry run. Present only with

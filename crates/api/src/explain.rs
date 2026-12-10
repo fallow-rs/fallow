@@ -1628,7 +1628,7 @@ pub const MUTATION_RULES: &[RuleDef] = &[RuleDef {
     category: "Tests",
     name: "Survived Mutants",
     short: "A small code change made no test fail",
-    full: "`fallow mutation` introduces a small code change, such as replacing `>=` with `>`, and runs the tests covering that line. A survived mutant means every test still passed, showing that the test suite does not verify that behavior. CI integrations report survived mutants on changed lines as warnings (CodeClimate severity `minor`) with the mutation operator, function name, and mutant ID, without including source text. Mutants not covered by any test (`no_coverage`) are excluded. Exit codes are controlled by the mutation score gate (`--min-score` or `mutation.minScore`); no `rules.*` key applies.",
+    full: "`fallow mutation` introduces a small code change, such as replacing `>=` with `>`, and runs the tests covering that line. A survived mutant means every test still passed, showing that the test suite does not verify that behavior. CI integrations report survived mutants on changed lines as warnings (CodeClimate severity `minor`) with the mutation operator, function name, and mutant ID, without including source text. Mutants not covered by any test (`no_coverage`) are excluded. Exit codes are controlled by the mutation score gate (`--min-score` or `mutation.minScore`) and mutant coverage gate (`--min-coverage` or `mutation.minCoverage`); no `rules.*` key applies.",
     docs_path: "rules/mutation-survived",
 }];
 
