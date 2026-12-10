@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -413,5 +414,91 @@ test("a base snapshot maps a resolved checkout path back into the snapshot", () 
     );
     assert.equal(realpath(path.join(root, "missing.ts")), undefined);
     assert.equal(createReadScope(root, [], "", null).realpath, null);
+  });
+});
+
+/**
+ * A workspace package `sib` of the checkout, linked from `node_modules`. Git
+ * tracks its `package.json`, and the snapshot holds its base version. Its
+ * `types` name the build output `dist/index.d.ts`, which Git ignores, so the
+ * snapshot has no version of it. `new.d.ts` is tracked only in the checkout.
+ */
+const withIgnoredBuildOutput = (callback) => {
+  withSnapshotLayout(({ root, checkout, relation }) => {
+    const manifest = '{"name":"sib","types":"dist/index.d.ts"}';
+    for (const dir of [checkout, root]) {
+      mkdirSync(path.join(dir, "packages", "sib"), { recursive: true });
+      writeFileSync(path.join(dir, "packages", "sib", "package.json"), manifest);
+    }
+    mkdirSync(path.join(checkout, "packages", "sib", "dist"));
+    writeFileSync(
+      path.join(checkout, "packages", "sib", "dist", "index.d.ts"),
+      "export declare function built(): { b: number };\n",
+    );
+    writeFileSync(
+      path.join(checkout, "packages", "sib", "new.d.ts"),
+      "export declare const fresh: 1;\n",
+    );
+    writeFileSync(path.join(checkout, ".gitignore"), "node_modules\ndist\n");
+    symlinkSync("../packages/sib", path.join(checkout, "node_modules", "sib"));
+    execFileSync("git", ["init", "-q"], { cwd: checkout });
+    execFileSync("git", ["add", "-A"], { cwd: checkout });
+    callback({ root, checkout, relation });
+  });
+};
+
+test("a base snapshot reads the base version of a linked workspace package", () => {
+  withIgnoredBuildOutput(({ root, checkout, relation }) => {
+    const scope = createReadScope(root, [], "", relation);
+    const real = realpathSync(root);
+    const manifest = scope.baseFile(path.join(root, "node_modules", "sib", "package.json"));
+    assert.equal(manifest?.source, path.join(real, "packages", "sib", "package.json"));
+    const linked = path.join(root, "node_modules", "sib", "dist", "index.d.ts");
+    const built = scope.baseFile(linked);
+    assert.equal(built?.path, path.join(real, "packages", "sib", "dist", "index.d.ts"));
+    assert.equal(
+      built?.source,
+      path.join(realpathSync(checkout), "packages", "sib", "dist", "index.d.ts"),
+      "Git ignores the build output, so the base reads it from the checkout",
+    );
+    assert.equal(scope.realpath(linked), built.path);
+    assert.equal(scope.baseFile(built.path)?.source, built.source);
+    assert.equal(
+      scope.baseFile(path.join(root, "node_modules", "sib", "new.d.ts")),
+      null,
+      "a tracked file that the base does not have stays missing",
+    );
+    assert.equal(scope.baseFile(path.join(root, "packages", "sib", "package.json")), null);
+  });
+});
+
+test("the checker of a base snapshot reads the ignored build output of a workspace package", () => {
+  withIgnoredBuildOutput(({ root, relation }) => {
+    writeFileSync(
+      path.join(root, "src", "own.ts"),
+      'import { built } from "sib";\nexport const h = built();\n',
+    );
+    writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
+        files: ["src/own.ts"],
+      }),
+    );
+    const config = path.join(root, "tsconfig.json");
+    const builtTypes = (baseSnapshot) => {
+      const api = createApi({ cwd: root, scopeRoot: "", baseSnapshot });
+      const snapshot = api.updateSnapshot({ openProjects: [config] });
+      try {
+        const program = snapshot.getProject(config).program;
+        const inSnapshot = path.join(realpathSync(root), "packages", "sib", "dist", "index.d.ts");
+        return program.getSourceFile(inSnapshot)?.text ?? null;
+      } finally {
+        snapshot.dispose();
+        api.close();
+      }
+    };
+    assert.ok(builtTypes(relation)?.includes("built"));
+    assert.equal(builtTypes(null), null);
   });
 });

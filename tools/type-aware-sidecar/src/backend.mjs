@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -192,7 +192,66 @@ export const withReadScope = (scope, fs = {}) => {
     const realpath = fs.realpath ?? (() => FS_CALLBACK_DEFAULTS.realpath);
     scoped.realpath = (fileName) => scope.realpath(fileName) ?? realpath(fileName);
   }
-  return scoped;
+  return scope.baseFile ? withBaseFiles(scope.baseFile, scoped) : scoped;
+};
+
+const baseEntries = (directory) => {
+  const entries = { files: [], directories: [] };
+  try {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isFile()) entries.files.push(entry.name);
+      else if (entry.isDirectory()) entries.directories.push(entry.name);
+    }
+  } catch {
+    // A directory that disappears lists no entries.
+  }
+  return entries;
+};
+
+const baseText = ({ source, stats }) => {
+  if (!stats.isFile() || stats.size > MAX_BASE_FILE_BYTES) return MISSING_FILE;
+  try {
+    return readFileSync(source, "utf8");
+  } catch {
+    return MISSING_FILE;
+  }
+};
+
+/** The size limit for one base file, the same as for each checker read. */
+const MAX_BASE_FILE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Give the checker of a base snapshot the base version of each path that the
+ * read scope does not give (see `createBaseVersions`). A workspace package
+ * that a `node_modules` link points to then reads as its base version, and
+ * its ignored build output reads from the checkout. Each other path goes to
+ * the callbacks of `scoped`.
+ */
+const withBaseFiles = (baseFile, scoped) => {
+  const fallback = (name) => scoped[name] ?? (() => FS_CALLBACK_DEFAULTS[name]);
+  const readFile = fallback("readFile");
+  const fileExists = fallback("fileExists");
+  const directoryExists = fallback("directoryExists");
+  const getAccessibleEntries = fallback("getAccessibleEntries");
+  return {
+    ...scoped,
+    readFile: (fileName) => {
+      const file = baseFile(fileName);
+      return file ? baseText(file) : readFile(fileName);
+    },
+    fileExists: (fileName) => {
+      const file = baseFile(fileName);
+      return file ? file.stats.isFile() : fileExists(fileName);
+    },
+    directoryExists: (fileName) => {
+      const file = baseFile(fileName);
+      return file ? file.stats.isDirectory() : directoryExists(fileName);
+    },
+    getAccessibleEntries: (fileName) => {
+      const file = baseFile(fileName);
+      return file?.stats.isDirectory() ? baseEntries(file.source) : getAccessibleEntries(fileName);
+    },
+  };
 };
 
 /** Drop the path cache of `scope` before each snapshot update of `api`. */
