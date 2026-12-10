@@ -207,7 +207,7 @@
       }
     },
     "mutation": {
-      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
+      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
       "$ref": "#/$defs/MutationConfig"
     },
     "health": {
@@ -1309,6 +1309,16 @@
         },
         "minScore": {
           "description": "Minimum mutation score (0 to 100). If the run scores lower,\n`fallow mutation` exits with code 1.\n\nOmit to never fail on score. The `--min-score` CLI flag takes\nprecedence.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 100.0
+        },
+        "minCoverage": {
+          "description": "Minimum mutant coverage (0 to 100). If the share of mutants reached by\ntests (`summary.coverage * 100`) is lower, `fallow mutation` exits with\ncode 1.\n\nApplies to both capped (`--max-mutants`) and uncapped runs because\ncoverage measures the full plan. Omit to never fail on coverage. The\n`--min-coverage` CLI flag takes precedence.",
           "type": [
             "number",
             "null"

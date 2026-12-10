@@ -594,15 +594,20 @@ or relational mutant, so it adds little test-strength signal for its run time.
 | Code | Meaning |
 |---|---|
 | `0` | The plan, the run or inspect finished. Survivors do not fail a run. |
-| `1` | `--min-score` or `mutation.minScore` is set, and the score is lower. |
+| `1` | `--min-score` / `mutation.minScore` is set and the score is lower, or `--min-coverage` / `mutation.minCoverage` is set and mutant coverage is lower. |
 | `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
 | `128 + signal` | SIGINT, SIGTERM, SIGHUP or SIGQUIT stopped the run (`130` for SIGINT). A run that a signal stops during the mutant runs prints the report of the finished mutants, with the completion `partial` and the reason `interrupted`. Each mutant whose run did not end before the signal is `pending`, and `--resume` continues the run from its journal. The signal also ends the end-of-run worktree check, so the report also has the reason `worktree-unchecked`. A second signal ends the run at once, without the report. A run with `--compare` is not complete after a signal, so it prints no report. A run that a signal stops earlier prints no report and no error. |
 
-The flag wins over the config key. The minimum applies to the score, in
-percent. A run with a minimum writes the result into the report as
-`gate_outcomes["mutation-min-score"]`, and the exit code `1` reads that
-entry (see [Gate](#gate)). A run in which no mutant has a test result has no score. It exits
-`0` when it has no baseline failure, also when each mutant is `no_coverage`.
+Each flag wins over its config key, and both minimums use percent (0 to 100).
+A run with a minimum writes the results into the report as
+`gate_outcomes["mutation-min-score"]` and
+`gate_outcomes["mutation-min-coverage"]`, and exit code `1` reads those entries
+(see [Gate](#gate)). A run in which no mutant has a test result has no score,
+so `mutation-min-score` reports `skipped` and exits `0` when it has no baseline
+failure. When that run has `no_coverage` mutants, `summary.coverage` is `0`, so
+a positive `--min-coverage` or `mutation.minCoverage` fails with exit code `1`.
+When no mutant is covered or unreached, `summary.coverage` is `null` and
+`mutation-min-coverage` reports `skipped`.
 
 A run in which baseline failures leave each mutant without a test result
 exits `2` with `FALLOW_MUTATION_BASELINE_FAILED`, the same code as a dry run
@@ -898,8 +903,16 @@ from project code, so keep the report local when the inputs are private.
   `compile_error` and `not_killed_by_target` mutants never count in the
   score. `equivalent` and `pruned`
   mutants never count in the coverage.
-- Both values are fractions from 0 to 1 in JSON. `--min-score` and
-  `mutation.minScore` use percent.
+- Both values are fractions from 0 to 1 in JSON. `--min-score`,
+  `mutation.minScore`, `--min-coverage`, and `mutation.minCoverage` use
+  percent.
+- `--min-coverage` and `mutation.minCoverage` compare `summary.coverage * 100`
+  against the minimum and emit `gate_outcomes["mutation-min-coverage"]`. The
+  gate applies to both capped (`--max-mutants`) and uncapped runs because
+  `summary.coverage` measures the full plan. When no mutant is covered or
+  unreached, `summary.coverage` is `null` and the gate reports `skipped`.
+  `--min-coverage` conflicts with `--recheck`, and `--recheck` ignores
+  `mutation.minCoverage`.
 - A `timeout` mutant counts as detected. Its `timeout_cause` tells what
   stopped the run that gave the status (issue #5994):
   - `loop_check`: the loop check of the mutant switch stopped a test. The
@@ -5509,27 +5522,36 @@ for a partial run.
 
 ```json
 "gate_outcomes": {
-  "mutation-min-score": { "status": "fail", "enforced": true, "observed": 62.5, "threshold": 80.0 }
+  "mutation-min-score": { "status": "fail", "enforced": true, "observed": 62.5, "threshold": 80.0 },
+  "mutation-min-coverage": { "status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0 }
 }
 ```
 
-- `status` is `fail` when the score in percent is lower than the minimum,
-  `pass` otherwise, and `skipped` when `summary.score` is null. A `skipped`
-  entry has `observed: null` and keeps the `threshold`.
-- `enforced` is always `true`. The exit code 1 of `fallow mutation` and a
+- `mutation-min-score`: `status` is `fail` when `summary.score * 100` is lower
+  than the minimum, `pass` otherwise, and `skipped` when `summary.score` is
+  null.
+- `mutation-min-coverage`: `status` is `fail` when `summary.coverage * 100` is
+  lower than the minimum, `pass` otherwise, and `skipped` when
+  `summary.coverage` is null. Because `summary.coverage` covers the full plan,
+  this gate works on both capped (`--max-mutants`) and uncapped runs. A
+  `skipped` entry has `observed: null` and keeps the `threshold`.
+- `enforced` is always `true`. The exit code 1 of `fallow mutation` and any
   `fail` entry are one rule.
-- A `--recheck` run drops the minimum, so its report has no entry.
+- A `--recheck` run drops both configured minimums, so its report has no entry.
 
-`fallow report --mutation-report` merges this entry into the `gate_outcomes`
-of the analysis envelope. Only the `mutation-min-score` key is merged. The
-status note, the summary gate line and the annotation gate notice then name
-it, for example `mutation-min-score (62.5 against 80)`. The Action outputs
-`gates-failed`, `gates-warned`, `gates-skipped` and `gates-passed`, and the
-GitLab `FALLOW_GATES_*` dotenv lists, name `mutation-min-score`.
+`fallow report --mutation-report` merges `mutation-min-score` and
+`mutation-min-coverage` into the `gate_outcomes` of the analysis envelope. No
+other gate key of the mutation report is merged. The status note, the summary
+gate line, and the annotation gate notice then name them, for example
+`mutation-min-score (62.5 against 80)` and
+`mutation-min-coverage (50 against 80)`. The Action outputs `gates-failed`,
+`gates-warned`, `gates-skipped` and `gates-passed`, and the GitLab
+`FALLOW_GATES_*` dotenv lists, name `mutation-min-score` and
+`mutation-min-coverage`.
 
-A gate that is set is always enforced in CI. For an advisory run, leave
-`mutation-min-score` (`FALLOW_MUTATION_MIN_SCORE`) and `mutation.minScore`
-empty.
+Any configured gate is enforced in CI. For an advisory run, leave
+`mutation-min-score` (`FALLOW_MUTATION_MIN_SCORE`), `mutation.minScore`, and
+`mutation.minCoverage` unset.
 
 ### Exit codes in CI
 

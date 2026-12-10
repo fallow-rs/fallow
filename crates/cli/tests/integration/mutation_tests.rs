@@ -269,6 +269,97 @@ fn unreached_mutants_give_a_coverage_but_no_score_so_min_score_cannot_fail() {
 }
 
 #[test]
+fn min_coverage_fails_on_unreached_mutants_via_flag_and_config() {
+    let project = untested_project();
+    let (failed, value) = json_mutation(project.path(), &["--all", "--min-coverage", "50"]);
+    assert_eq!(failed.code, 1, "{value}");
+    let gate = &value["gate_outcomes"]["mutation-min-coverage"];
+    assert_eq!(gate["status"], "fail", "{value}");
+    assert_eq!(gate["enforced"], true, "{value}");
+    assert_eq!(gate["observed"], 0.0, "{value}");
+    assert_eq!(gate["threshold"], 50.0, "{value}");
+
+    let (passed, pass_value) = json_mutation(project.path(), &["--all", "--min-coverage", "0"]);
+    assert_eq!(passed.code, 0, "{pass_value}");
+    assert_eq!(
+        pass_value["gate_outcomes"]["mutation-min-coverage"]["status"], "pass",
+        "{pass_value}"
+    );
+
+    let human = mutation(
+        project.path(),
+        &["--all", "--min-coverage", "50", "--quiet"],
+    );
+    assert_eq!(human.code, 1, "{}", human.stdout);
+    assert!(
+        human.stdout.contains("Minimum coverage 50%: missed"),
+        "{}",
+        human.stdout
+    );
+
+    let invalid = mutation(
+        project.path(),
+        &["--all", "--min-coverage", "120", "--quiet"],
+    );
+    assert_eq!(invalid.code, 2, "{}", invalid.stderr);
+
+    let negative = mutation(
+        project.path(),
+        &["--all", "--min-coverage", "-1", "--quiet"],
+    );
+    assert_eq!(negative.code, 2, "{}", negative.stderr);
+    assert!(
+        negative
+            .stderr
+            .contains("--min-coverage must be between 0 and 100"),
+        "{}",
+        negative.stderr
+    );
+
+    let neg_zero = mutation(
+        project.path(),
+        &["--all", "--min-coverage", "-0.0", "--quiet"],
+    );
+    assert_eq!(neg_zero.code, 0, "{}", neg_zero.stderr);
+    assert!(
+        neg_zero.stdout.contains("Minimum coverage 0%: met"),
+        "{}",
+        neg_zero.stdout
+    );
+
+    // Config `mutation.minCoverage` gates the run, and `--min-coverage` overrides it.
+    fs::write(
+        project.path().join(".fallowrc.json"),
+        r#"{"mutation":{"minCoverage":50}}"#,
+    )
+    .expect("write config");
+    let (from_config, config_value) = json_mutation(project.path(), &["--all", "--allow-dirty"]);
+    assert_eq!(from_config.code, 1, "{config_value}");
+    assert_eq!(
+        config_value["gate_outcomes"]["mutation-min-coverage"]["status"], "fail",
+        "{config_value}"
+    );
+    assert_eq!(
+        config_value["gate_outcomes"]["mutation-min-coverage"]["threshold"], 50.0,
+        "{config_value}"
+    );
+
+    let (overridden, override_value) = json_mutation(
+        project.path(),
+        &["--all", "--allow-dirty", "--min-coverage", "0"],
+    );
+    assert_eq!(overridden.code, 0, "{override_value}");
+    assert_eq!(
+        override_value["gate_outcomes"]["mutation-min-coverage"]["status"], "pass",
+        "{override_value}"
+    );
+    assert_eq!(
+        override_value["gate_outcomes"]["mutation-min-coverage"]["threshold"], 0.0,
+        "{override_value}"
+    );
+}
+
+#[test]
 fn an_output_file_in_the_worktree_is_written_after_the_run_and_never_makes_it_dirty() {
     let project = untested_project();
     let report = project.path().join("reports/mutation.json");

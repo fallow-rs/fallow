@@ -19,7 +19,7 @@ use fallow_api::{
 };
 use fallow_config::{MutationConfig, OutputFormat};
 use fallow_output::{
-    GateName, GateOutcome, MutantStatus, MutationPlanOutput, MutationReport,
+    GateOutcomes, MutantStatus, MutationPlanOutput, MutationReport,
     serialize_mutation_inspect_json_output, serialize_mutation_json_output,
     serialize_mutation_plan_json_output, serialize_mutation_tasks_json_output,
 };
@@ -30,7 +30,7 @@ use crate::mutation_human::{
 };
 use crate::mutation_progress::MutationProgressReporter;
 
-/// The exit code of a run with a score below the minimum.
+/// The exit code of a run that misses a score or coverage minimum.
 pub const MIN_SCORE_EXIT_CODE: u8 = 1;
 /// The exit code of invalid input and execution errors.
 pub const INPUT_EXIT_CODE: u8 = 2;
@@ -307,6 +307,16 @@ pub struct MutationArgs {
     /// Exit with code 1 when the mutation score is below this percentage.
     #[arg(long, value_name = "0-100", help_heading = "Gates")]
     pub min_score: Option<f64>,
+    /// Exit with code 1 when mutant coverage (`summary.coverage * 100`) is
+    /// below this percentage. Applies to both capped (`--max-mutants`) and
+    /// uncapped runs. Overrides `mutation.minCoverage`.
+    #[arg(
+        long,
+        value_name = "0-100",
+        allow_negative_numbers = true,
+        help_heading = "Gates"
+    )]
+    pub min_coverage: Option<f64>,
     /// The operators to use, comma-separated. Default: the default set. The
     /// opt-in operators (block-statement, array-literal, object-literal,
     /// method-expression, switch-case, call-expression, throw-statement,
@@ -401,7 +411,7 @@ pub struct MutationArgs {
     /// are still open.
     #[arg(
         long,
-        conflicts_with_all = ["all", "paths", "plan", "resume", "allow_dirty", "max_mutants", "mutants_per_line", "function_scope", "min_score"],
+        conflicts_with_all = ["all", "paths", "plan", "resume", "allow_dirty", "max_mutants", "mutants_per_line", "function_scope", "min_score", "min_coverage"],
         help_heading = "Reruns",
     )]
     pub recheck: bool,
@@ -541,17 +551,37 @@ fn scope(input: &MutationCliInput<'_>) -> Result<MutationRunScope, ProgrammaticE
     Ok(MutationRunScope::Paths(paths))
 }
 
-/// The minimum score in percent: the flag, else the config.
-fn min_score(input: &MutationCliInput<'_>) -> Result<Option<f64>, ProgrammaticError> {
-    let value = input.args.min_score.or(input.config.min_score);
-    if let Some(score) = value
-        && (!score.is_finite() || !(0.0..=100.0).contains(&score))
+/// Configured score and coverage minimums in percent for one run.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct MutationThresholds {
+    min_score: Option<f64>,
+    min_coverage: Option<f64>,
+}
+
+/// Validates a percentage threshold in 0..=100.
+fn validate_percent_flag(
+    value: Option<f64>,
+    flag: &str,
+    context: &str,
+) -> Result<Option<f64>, ProgrammaticError> {
+    if let Some(percent) = value
+        && (!percent.is_finite() || !(0.0..=100.0).contains(&percent))
     {
         return Err(input_error(
-            format!("--min-score must be between 0 and 100 (got {score})"),
-            "mutation.minScore",
+            format!("{flag} must be between 0 and 100 (got {percent})"),
+            context,
         ));
     }
+    Ok(value.map(|percent| if percent == 0.0 { 0.0 } else { percent }))
+}
+
+/// The minimum score in percent: the flag, else the config.
+fn min_score(input: &MutationCliInput<'_>) -> Result<Option<f64>, ProgrammaticError> {
+    let value = validate_percent_flag(
+        input.args.min_score.or(input.config.min_score),
+        "--min-score",
+        "mutation.minScore",
+    )?;
     if input.args.min_score.is_some()
         && !input.args.kill_matrix_for.is_empty()
         && !input.args.kill_matrix_full
@@ -562,6 +592,15 @@ fn min_score(input: &MutationCliInput<'_>) -> Result<Option<f64>, ProgrammaticEr
         ));
     }
     Ok(value)
+}
+
+/// The minimum mutant coverage in percent: the flag, else the config.
+fn min_coverage(input: &MutationCliInput<'_>) -> Result<Option<f64>, ProgrammaticError> {
+    validate_percent_flag(
+        input.args.min_coverage.or(input.config.min_coverage),
+        "--min-coverage",
+        "mutation.minCoverage",
+    )
 }
 
 /// Builds the run options from the flags and the `mutation` config section.
@@ -694,14 +733,14 @@ fn absolute_output_path(path: &Path) -> PathBuf {
     std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
 }
 
-/// The exit code of the score of a finished run, read off the
-/// `mutation-min-score` entry of `gate_outcomes`: 1 only when the entry is an
-/// enforced `fail`, so the exit code and the published verdict are one rule.
-/// Survivors alone never fail a run. A run with no counted mutant has a
-/// `skipped` entry and passes here; a run in which baseline failures leave
-/// each mutant without a test result exits 2 through
-/// [`baseline_blocked_run_error`] instead. A `--reach-selection check` run
-/// whose selection dropped a test file that covers a mutant exits 2: the
+/// The exit code of the gates of a finished run, read off `gate_outcomes`:
+/// 1 only when at least one gate entry (`mutation-min-score` or
+/// `mutation-min-coverage`) is an enforced `fail`, so the exit code and the
+/// published verdicts are one rule. Survivors alone never fail a run. A run
+/// with no measured value has a `skipped` entry and passes here; a run in
+/// which baseline failures leave each mutant without a test result exits 2
+/// through [`baseline_blocked_run_error`] instead. A `--reach-selection check`
+/// run whose selection dropped a test file that covers a mutant exits 2: the
 /// selection is wrong, so the run found a defect of the tool.
 #[must_use]
 pub fn run_exit_code(report: &MutationReport) -> u8 {
@@ -716,8 +755,7 @@ pub fn run_exit_code(report: &MutationReport) -> u8 {
     let failed = report
         .gate_outcomes
         .as_ref()
-        .and_then(|gates| gates.get(&GateName::MutationMinScore))
-        .is_some_and(GateOutcome::fails_run);
+        .is_some_and(GateOutcomes::fails_run);
     if failed { MIN_SCORE_EXIT_CODE } else { 0 }
 }
 
@@ -981,7 +1019,7 @@ mod diff;
 fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError> {
     let mut options = run_options(input)?;
     let recheck = recheck_selection(input)?;
-    let min_score = apply_recheck(input, &mut options, recheck.as_ref())?;
+    let thresholds = apply_recheck(input, &mut options, recheck.as_ref())?;
     let stdin_diff = diff::prepare(&mut options, input.root)?;
     let baseline = input
         .args
@@ -1029,7 +1067,12 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     let (compare_section, compare_blocked) = compare_with(baseline.as_ref(), &report);
     report.compare = compare_section;
     let blocked = blocked.or(compare_blocked);
-    report.gate_outcomes = crate::gates::mutation_gate_outcomes(report.summary.score, min_score);
+    report.gate_outcomes = crate::gates::mutation_gate_outcomes(
+        report.summary.score,
+        thresholds.min_score,
+        report.summary.coverage,
+        thresholds.min_coverage,
+    );
     let exit = run_exit_code(&report);
     crate::telemetry::note_result_count(report.summary.counts.survived);
     let value = serialize_mutation_json_output(report.clone()).map_err(|error| {
@@ -1059,7 +1102,7 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
         if json {
             emit_json(&value, input.json_style)?;
         } else {
-            emit_human(input, &report, min_score, saved);
+            emit_human(input, &report, thresholds, saved);
         }
         if let Some(path) = input.output_file
             && let Err(code) = crate::finalize_report_file(path, input.quiet, input.output)
@@ -1100,7 +1143,7 @@ const fn concurrency_source(input: &MutationCliInput<'_>) -> Option<&'static str
 fn emit_human(
     input: &MutationCliInput<'_>,
     report: &MutationReport,
-    min_score: Option<f64>,
+    thresholds: MutationThresholds,
     saved: bool,
 ) {
     let code = code_lookup(report, input.root);
@@ -1108,7 +1151,8 @@ fn emit_human(
     let text = render_run(
         report,
         &RunReportOptions {
-            min_score,
+            min_score: thresholds.min_score,
+            min_coverage: thresholds.min_coverage,
             code: Some(&code),
             inspect_flags: saved.then_some(flags.as_str()),
             concurrency_source: concurrency_source(input),
@@ -1157,16 +1201,19 @@ fn compare_with(
 }
 
 /// Narrows the run options to the mutants of a recheck and gives the minimum
-/// score. A recheck runs only the selected mutants, and the other results
-/// come from the earlier report, so the project gate of `mutation.minScore`
-/// does not apply to it.
+/// score and coverage thresholds. A recheck runs only the selected mutants,
+/// and the other results come from the earlier report, so the project gates of
+/// `mutation.minScore` and `mutation.minCoverage` do not apply to it.
 fn apply_recheck(
     input: &MutationCliInput<'_>,
     options: &mut MutationRunOptions,
     recheck: Option<&recheck::Selection>,
-) -> Result<Option<f64>, ProgrammaticError> {
+) -> Result<MutationThresholds, ProgrammaticError> {
     let Some(selection) = recheck else {
-        return min_score(input);
+        return Ok(MutationThresholds {
+            min_score: min_score(input)?,
+            min_coverage: min_coverage(input)?,
+        });
     };
     options.scope = MutationRunScope::Paths(selection.files());
     options.mutant_ids = selection.mutant_ids();
@@ -1174,7 +1221,7 @@ fn apply_recheck(
     options.test_changes_only = true;
     options.mutants_per_line = None;
     options.function_scope = false;
-    Ok(None)
+    Ok(MutationThresholds::default())
 }
 
 /// The mutants of a `--recheck` run, from the saved report. `None` without

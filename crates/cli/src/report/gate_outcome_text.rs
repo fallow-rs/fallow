@@ -460,6 +460,7 @@ fn known_gate_label(name: &str) -> Option<&'static str> {
         "type-aware-fallback" => "Type-aware sidecar not found",
         "parse-error" => "Parse errors",
         "mutation-min-score" => "Mutation score",
+        "mutation-min-coverage" => "Mutation coverage",
         "guardrail-weakening" => "Guardrail weakening",
         _ => return None,
     })

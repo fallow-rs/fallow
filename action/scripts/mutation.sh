@@ -246,10 +246,20 @@ gate_step() {
       exit 0
       ;;
     gate-failed)
-      local score=""
-      [ -n "${FALLOW_MUTATION_RESULTS_FILE:-}" ] && [ -f "$FALLOW_MUTATION_RESULTS_FILE" ] \
-        && score=$(report_score "$FALLOW_MUTATION_RESULTS_FILE")
-      gate_error "The mutation score${score:+ of ${score}%} is below the minimum (outcome gate-failed, exit code ${exit_code:-1})."
+      local score="" coverage="" score_failed=false coverage_failed=false
+      if [ -n "${FALLOW_MUTATION_RESULTS_FILE:-}" ] && [ -f "$FALLOW_MUTATION_RESULTS_FILE" ]; then
+        score=$(report_score "$FALLOW_MUTATION_RESULTS_FILE")
+        coverage=$(jq -r 'if (.summary.coverage | type) == "number" then ((.summary.coverage * 1000 | floor) / 10 | tostring) else "" end' "$FALLOW_MUTATION_RESULTS_FILE" 2> /dev/null || true)
+        [ "$(jq -r '.gate_outcomes["mutation-min-score"].status // ""' "$FALLOW_MUTATION_RESULTS_FILE" 2> /dev/null || true)" = "fail" ] && score_failed=true
+        [ "$(jq -r '.gate_outcomes["mutation-min-coverage"].status // ""' "$FALLOW_MUTATION_RESULTS_FILE" 2> /dev/null || true)" = "fail" ] && coverage_failed=true
+      fi
+      if [ "$score_failed" = "true" ] && [ "$coverage_failed" = "true" ]; then
+        gate_error "The mutation score${score:+ of ${score}%} and mutant coverage${coverage:+ of ${coverage}%} are below the configured minimums (outcome gate-failed, exit code ${exit_code:-1})."
+      elif [ "$coverage_failed" = "true" ]; then
+        gate_error "The mutant coverage${coverage:+ of ${coverage}%} is below the minimum (outcome gate-failed, exit code ${exit_code:-1})."
+      else
+        gate_error "The mutation score${score:+ of ${score}%} is below the minimum (outcome gate-failed, exit code ${exit_code:-1})."
+      fi
       exit 1
       ;;
     refused)

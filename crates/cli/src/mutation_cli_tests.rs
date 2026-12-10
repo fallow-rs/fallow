@@ -53,6 +53,7 @@ fn run_text(report: &MutationReport, options: &RunReportOptions<'_>) -> String {
 
 const OPTIONS: RunReportOptions<'static> = RunReportOptions {
     min_score: None,
+    min_coverage: None,
     code: None,
     inspect_flags: Some(""),
     concurrency_source: None,
@@ -513,7 +514,8 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
 /// The report with the gate entry of `min_score`, as the run sets it before
 /// the serialization.
 fn gated(mut report: MutationReport, min_score: Option<f64>) -> MutationReport {
-    report.gate_outcomes = crate::gates::mutation_gate_outcomes(report.summary.score, min_score);
+    report.gate_outcomes =
+        crate::gates::mutation_gate_outcomes(report.summary.score, min_score, None, None);
     report
 }
 
@@ -553,6 +555,22 @@ fn the_exit_code_reads_the_gate_entry_and_not_the_score() {
     assert_eq!(run_exit_code(&failed), 1);
     failed.gate_outcomes = None;
     assert_eq!(run_exit_code(&failed), 0);
+
+    let mut coverage_failed = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed)],
+        Vec::new(),
+    );
+    let mut gates = fallow_output::GateOutcomes::new();
+    gates.insert(
+        fallow_output::GateName::MutationMinScore,
+        fallow_output::GateOutcome::measured(fallow_output::GateStatus::Pass, true, 100.0, 80.0),
+    );
+    gates.insert(
+        fallow_output::GateName::MutationMinCoverage,
+        fallow_output::GateOutcome::measured(fallow_output::GateStatus::Fail, true, 50.0, 80.0),
+    );
+    coverage_failed.gate_outcomes = Some(gates);
+    assert_eq!(run_exit_code(&coverage_failed), 1);
 }
 
 /// Every score and minimum on a half-percent grid: the exit code is 1
@@ -609,15 +627,28 @@ fn a_recheck_drops_the_configured_minimum_so_its_report_has_no_gate_object() {
     std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
     let config = MutationConfig {
         min_score: Some(80.0),
+        min_coverage: Some(70.0),
         ..MutationConfig::default()
     };
     let cli = input(dir.path(), MutationArgs::default(), config);
     let mut options = run_options(&cli).unwrap();
-    assert_eq!(apply_recheck(&cli, &mut options, None).unwrap(), Some(80.0));
+    assert_eq!(
+        apply_recheck(&cli, &mut options, None).unwrap(),
+        MutationThresholds {
+            min_score: Some(80.0),
+            min_coverage: Some(70.0),
+        }
+    );
     let selection = recheck::select(&path, dir.path(), &[], None).unwrap();
-    let min_score = apply_recheck(&cli, &mut options, Some(&selection)).unwrap();
-    assert_eq!(min_score, None);
-    let rechecked = gated(report(Vec::new(), Vec::new()), min_score);
+    let thresholds = apply_recheck(&cli, &mut options, Some(&selection)).unwrap();
+    assert_eq!(thresholds, MutationThresholds::default());
+    let mut rechecked = report(Vec::new(), Vec::new());
+    rechecked.gate_outcomes = crate::gates::mutation_gate_outcomes(
+        rechecked.summary.score,
+        thresholds.min_score,
+        rechecked.summary.coverage,
+        thresholds.min_coverage,
+    );
     assert!(rechecked.gate_outcomes.is_none());
     assert_eq!(run_exit_code(&rechecked), 0);
 }
@@ -862,6 +893,7 @@ fn human_run_report_groups_survivors_by_file_in_rank_order() {
         &report,
         &RunReportOptions {
             min_score: Some(50.0),
+            min_coverage: None,
             code: Some(&code),
             inspect_flags: Some(""),
             concurrency_source: None,
@@ -1112,6 +1144,7 @@ fn the_only_next_step_is_a_read_only_inspect_of_the_saved_report() {
         &survivor,
         &RunReportOptions {
             min_score: None,
+            min_coverage: None,
             code: None,
             inspect_flags: Some(" --root packages/app"),
             concurrency_source: None,
@@ -1130,6 +1163,7 @@ fn the_only_next_step_is_a_read_only_inspect_of_the_saved_report() {
         &survivor,
         &RunReportOptions {
             min_score: None,
+            min_coverage: None,
             code: None,
             inspect_flags: None,
             concurrency_source: None,
@@ -1256,6 +1290,7 @@ fn a_long_line_keeps_the_changed_token_in_the_excerpt() {
         &report,
         &RunReportOptions {
             min_score: None,
+            min_coverage: None,
             code: Some(&code),
             inspect_flags: None,
             concurrency_source: None,
@@ -2005,6 +2040,7 @@ fn min_score_line(score: Option<f64>, min_score: f64) -> String {
     scored.summary.score = score;
     let options = RunReportOptions {
         min_score: Some(min_score),
+        min_coverage: None,
         code: None,
         inspect_flags: Some(""),
         concurrency_source: None,
@@ -2170,6 +2206,7 @@ fn excerpt_sides(code: CodeExcerpt) -> (String, String) {
         &report,
         &RunReportOptions {
             min_score: None,
+            min_coverage: None,
             code: Some(&lookup),
             inspect_flags: None,
             concurrency_source: None,
@@ -2672,6 +2709,109 @@ fn min_score_flag_with_the_target_first_mode_is_an_input_error() {
         min_score(&input(root, targets_only, configured)).unwrap(),
         Some(80.0),
         "the project minScore skips the gate instead of failing the run"
+    );
+}
+
+#[test]
+fn min_coverage_validates_range_and_prefers_flag_over_config() {
+    let root = Path::new(".");
+    let configured = MutationConfig {
+        min_coverage: Some(75.0),
+        ..MutationConfig::default()
+    };
+    assert_eq!(
+        min_coverage(&input(root, MutationArgs::default(), configured.clone())).unwrap(),
+        Some(75.0)
+    );
+    let flagged = MutationArgs {
+        min_coverage: Some(90.0),
+        ..MutationArgs::default()
+    };
+    assert_eq!(
+        min_coverage(&input(root, flagged, configured)).unwrap(),
+        Some(90.0)
+    );
+    for invalid in [-1.0, 100.1, f64::NAN, f64::INFINITY] {
+        let args = MutationArgs {
+            min_coverage: Some(invalid),
+            ..MutationArgs::default()
+        };
+        let error = min_coverage(&input(root, args, MutationConfig::default()))
+            .expect_err("out of range min-coverage fails");
+        assert_eq!(error.exit_code, 2);
+        assert!(
+            error.message.contains("--min-coverage"),
+            "{}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn human_output_renders_minimum_coverage_met_missed_and_not_measured() {
+    let covered_half = {
+        let mut r = report(
+            vec![
+                mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+                mutant("m2", "src/a.ts", 2, MutantStatus::NoCoverage),
+            ],
+            Vec::new(),
+        );
+        r.summary.coverage = Some(0.5);
+        r
+    };
+    let missed = run_text(
+        &covered_half,
+        &RunReportOptions {
+            min_coverage: Some(80.0),
+            ..OPTIONS
+        },
+    );
+    assert!(missed.contains("Minimum coverage 80%: missed"), "{missed}");
+
+    let met = run_text(
+        &covered_half,
+        &RunReportOptions {
+            min_coverage: Some(50.0),
+            ..OPTIONS
+        },
+    );
+    assert!(met.contains("Minimum coverage 50%: met"), "{met}");
+
+    let unmeasured = report(Vec::new(), Vec::new());
+    let skipped = run_text(
+        &unmeasured,
+        &RunReportOptions {
+            min_coverage: Some(50.0),
+            ..OPTIONS
+        },
+    );
+    assert!(
+        skipped.contains("Minimum coverage 50%: not measured"),
+        "{skipped}"
+    );
+
+    // 399 of 499 covered (79.9599...%) at minimum 80 must not print "Coverage 80.0%".
+    let mut tight = report(Vec::new(), Vec::new());
+    tight.summary.counts.total = 499;
+    tight.summary.counts.killed = 399;
+    tight.summary.counts.no_coverage = 100;
+    tight.summary.score = Some(1.0);
+    tight.summary.coverage = Some(399.0 / 499.0);
+    let tight_text = run_text(
+        &tight,
+        &RunReportOptions {
+            min_coverage: Some(80.0),
+            ..OPTIONS
+        },
+    );
+    assert!(
+        tight_text.contains("Coverage 79.96%  no coverage 100"),
+        "{tight_text}"
+    );
+    assert!(
+        tight_text.contains("Minimum coverage 80%: missed"),
+        "{tight_text}"
     );
 }
 

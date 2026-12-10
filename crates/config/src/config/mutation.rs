@@ -140,19 +140,33 @@ impl MutationOperatorName {
     }
 }
 
-fn deserialize_min_score<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+fn deserialize_percent<'de, D>(deserializer: D, key: &str) -> Result<Option<f64>, D::Error>
 where
     D: Deserializer<'de>,
 {
     let value = Option::<f64>::deserialize(deserializer)?;
-    if let Some(score) = value
-        && (!score.is_finite() || !(0.0..=100.0).contains(&score))
+    if let Some(percent) = value
+        && (!percent.is_finite() || !(0.0..=100.0).contains(&percent))
     {
         return Err(serde::de::Error::custom(crate::parse_error::own_message(
-            format!("mutation.minScore must be between 0 and 100 (got {score})"),
+            format!("{key} must be between 0 and 100 (got {percent})"),
         )));
     }
     Ok(value)
+}
+
+fn deserialize_min_score<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    deserialize_percent(deserializer, "mutation.minScore")
+}
+
+fn deserialize_min_coverage<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    deserialize_percent(deserializer, "mutation.minCoverage")
 }
 
 fn deserialize_concurrency<'de, D>(deserializer: D) -> Result<Option<usize>, D::Error>
@@ -212,6 +226,21 @@ pub struct MutationConfig {
     )]
     #[schemars(range(min = 0.0, max = 100.0))]
     pub min_score: Option<f64>,
+
+    /// Minimum mutant coverage (0 to 100). If the share of mutants reached by
+    /// tests (`summary.coverage * 100`) is lower, `fallow mutation` exits with
+    /// code 1.
+    ///
+    /// Applies to both capped (`--max-mutants`) and uncapped runs because
+    /// coverage measures the full plan. Omit to never fail on coverage. The
+    /// `--min-coverage` CLI flag takes precedence.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_min_coverage"
+    )]
+    #[schemars(range(min = 0.0, max = 100.0))]
+    pub min_coverage: Option<f64>,
 
     /// Number of parallel mutation runner processes.
     ///
@@ -343,7 +372,7 @@ mod tests {
     fn every_key_parses_in_camel_case() {
         let config = parse(
             r#"{"runner":"vitest","operators":["arithmetic-operator","removed-call"],
-                "minScore":80,"concurrency":4,"mutantsPerLine":2,"functionScope":true,"typecheck":true,
+                "minScore":80,"minCoverage":70,"concurrency":4,"mutantsPerLine":2,"functionScope":true,"typecheck":true,
                 "runnerConfig":"vitest.integration.config.mjs","runnerProjects":["unit"],
                 "reachSelection":"check"}"#,
         )
@@ -357,6 +386,7 @@ mod tests {
             ])
         );
         assert_eq!(config.min_score, Some(80.0));
+        assert_eq!(config.min_coverage, Some(70.0));
         assert_eq!(config.concurrency, Some(4));
         assert_eq!(config.mutants_per_line, Some(2));
         assert_eq!(config.function_scope, Some(true));
@@ -384,6 +414,7 @@ mod tests {
         assert!(config.is_default());
         assert_eq!(config.runner, MutationRunner::Auto);
         assert!(!parse(r#"{"minScore":10}"#).expect("set").is_default());
+        assert!(!parse(r#"{"minCoverage":10}"#).expect("set").is_default());
     }
 
     #[test]
@@ -410,6 +441,8 @@ mod tests {
         for (json, needle) in [
             (r#"{"minScore":101}"#, "between 0 and 100"),
             (r#"{"minScore":-1}"#, "between 0 and 100"),
+            (r#"{"minCoverage":101}"#, "between 0 and 100"),
+            (r#"{"minCoverage":-1}"#, "between 0 and 100"),
             (r#"{"concurrency":0}"#, "concurrency must be at least 1"),
             (
                 r#"{"mutantsPerLine":0}"#,
@@ -427,6 +460,14 @@ mod tests {
         );
         assert_eq!(
             parse(r#"{"minScore":100}"#).expect("max").min_score,
+            Some(100.0)
+        );
+        assert_eq!(
+            parse(r#"{"minCoverage":0}"#).expect("zero").min_coverage,
+            Some(0.0)
+        );
+        assert_eq!(
+            parse(r#"{"minCoverage":100}"#).expect("max").min_coverage,
             Some(100.0)
         );
     }

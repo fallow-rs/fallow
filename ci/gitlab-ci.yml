@@ -1903,10 +1903,11 @@ variables:
           parse-error)           printf '%s' "true" ;;
           # Same for audit.failOnWeakening and --fail-on-weakening.
           guardrail-weakening)   printf '%s' "true" ;;
-          # FALLOW_MUTATION_MIN_SCORE or mutation.minScore in config sets the
-          # minimum. The CLI publishes the entry only when a minimum applies,
-          # and always enforces it.
+          # FALLOW_MUTATION_MIN_SCORE, mutation.minScore, or mutation.minCoverage
+          # sets the minimum. The CLI publishes each entry only when a minimum
+          # applies, and always enforces it.
           mutation-min-score)    printf '%s' "true" ;;
+          mutation-min-coverage) printf '%s' "true" ;;
           *)                     printf '%s' "" ;;
         esac
       }
@@ -2000,6 +2001,13 @@ variables:
             threshold=$(jq -r '.gate_outcomes["mutation-min-score"].threshold | numbers | tostring' fallow-mutation.json 2> /dev/null || true)
             [ -n "$observed" ] && [ -n "$threshold" ] \
               && printf 'mutation score %s%% is below the minimum %s%%' "$(trim_gate_number "$observed")" "$(trim_gate_number "$threshold")"
+            ;;
+          mutation-min-coverage)
+            local observed threshold
+            observed=$(jq -r '.gate_outcomes["mutation-min-coverage"].observed | numbers | tostring' fallow-mutation.json 2> /dev/null || true)
+            threshold=$(jq -r '.gate_outcomes["mutation-min-coverage"].threshold | numbers | tostring' fallow-mutation.json 2> /dev/null || true)
+            [ -n "$observed" ] && [ -n "$threshold" ] \
+              && printf 'mutant coverage %s%% is below the minimum %s%%' "$(trim_gate_number "$observed")" "$(trim_gate_number "$threshold")"
             ;;
         esac
         # An empty detail must not make this function return non-zero: the case
@@ -2307,17 +2315,19 @@ variables:
       MUTATION_FAILURE=""
       MUTATION_GATE_RECORDED=false
       if [ -n "$MUTATION_OUTCOME" ] && [ -s fallow-mutation.json ]; then
-        MUTATION_GATE_STATUS=$(read_gate_member mutation-min-score status fallow-mutation.json)
-        if [ -n "$MUTATION_GATE_STATUS" ]; then
-          case "$MUTATION_GATE_STATUS" in
-            fail|warn|skipped|pass) ;;
-            *) MUTATION_GATE_STATUS=unknown ;;
-          esac
-          GATE_FAILURE_COUNT=${#GATE_FAILURES[@]}
-          classify_gate mutation-min-score "$MUTATION_GATE_STATUS" \
-            "$(read_gate_member mutation-min-score enforced fallow-mutation.json)"
-          [ "${#GATE_FAILURES[@]}" -gt "$GATE_FAILURE_COUNT" ] && MUTATION_GATE_RECORDED=true
-        fi
+        for MUTATION_GATE_NAME in mutation-min-score mutation-min-coverage; do
+          MUTATION_GATE_STATUS=$(read_gate_member "$MUTATION_GATE_NAME" status fallow-mutation.json)
+          if [ -n "$MUTATION_GATE_STATUS" ]; then
+            case "$MUTATION_GATE_STATUS" in
+              fail|warn|skipped|pass) ;;
+              *) MUTATION_GATE_STATUS=unknown ;;
+            esac
+            GATE_FAILURE_COUNT=${#GATE_FAILURES[@]}
+            classify_gate "$MUTATION_GATE_NAME" "$MUTATION_GATE_STATUS" \
+              "$(read_gate_member "$MUTATION_GATE_NAME" enforced fallow-mutation.json)"
+            [ "${#GATE_FAILURES[@]}" -gt "$GATE_FAILURE_COUNT" ] && MUTATION_GATE_RECORDED=true
+          fi
+        done
       fi
       MUTATION_EXIT_CODE=$(jq -r '.exit_code | numbers | tostring' fallow-mutation-status.json 2> /dev/null || true)
       case "$MUTATION_OUTCOME" in
