@@ -112,11 +112,15 @@ fn register_snapshot_checkout(
     let root = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
     let scope = fallow_config::project_scope_base(&root);
     links.retain(|link| link.checkout.starts_with(&scope));
+    // The tree pair covers only the read scope base of the checkout. The
+    // companion reads an ignored checkout file below the tree pair, so the
+    // base pass reads no file that the head pass may not read.
     let tree = fallow_types::audit_snapshot::snapshot_root(snapshot).and_then(|top| {
-        let checkout = fallow_config::project_checkout_top(&root)?.to_path_buf();
+        let checkout_top = fallow_config::project_checkout_top(&root)?;
+        let inside = scope.strip_prefix(checkout_top).ok()?;
         Some(fallow_config::SnapshotLink {
-            snapshot: top.to_path_buf(),
-            checkout,
+            snapshot: top.join(inside),
+            checkout: scope.clone(),
         })
     });
     fallow_config::register_snapshot_checkout(

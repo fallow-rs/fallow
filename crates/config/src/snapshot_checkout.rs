@@ -30,9 +30,11 @@ pub struct SnapshotCheckout {
     /// links to (or copies) a directory of the checkout. A reader may read
     /// the checkout directory.
     pub links: Vec<SnapshotLink>,
-    /// The top of the snapshot and the Git top level of the checkout. A
-    /// tracked file of the checkout has its base version at the same
-    /// relative path in the snapshot. This pair gives no read access.
+    /// The directory of the snapshot that stands for the read scope base of
+    /// the checkout, and that base. A tracked file of the checkout has its
+    /// base version at the same relative path in the snapshot. Below this
+    /// pair, a reader may read a checkout file that Git ignores and that has
+    /// no base version.
     pub tree: Option<SnapshotLink>,
 }
 

@@ -21,10 +21,30 @@ const SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
  * [snapshot, checkout] | null}`. fallow sets it only when the root is inside
  * a base snapshot (see `crates/config/src/snapshot_checkout.rs`). Each link
  * is a `node_modules` or generated-context directory of the snapshot and the
- * checkout directory that it links to. The tree pair is the top of the
- * snapshot and the Git top level of the checkout.
+ * checkout directory that it links to. The tree pair is the directory of the
+ * snapshot that stands for the read scope base of the checkout, and that
+ * base.
  */
 const BASE_SNAPSHOT_ENV = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
+
+/**
+ * The dependency and generated-context directories that fallow links or
+ * copies into a base snapshot (`AUDIT_MATERIALIZED_CONTEXT_DIRS` in
+ * `crates/engine/src/base_worktree_context.rs`). The links of the checkout
+ * relation give these directories. A missing one has no place in the
+ * snapshot, so a path below it is never shared from the checkout.
+ */
+const OVERLAY_DIRS = new Set(["node_modules", ".nuxt", ".astro", ".svelte-kit"]);
+
+/** The Git variables of the environment that name another repository. */
+const AMBIENT_GIT_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+];
 
 /**
  * True when Git ignores the path `relative` below the work tree `checkout`.
@@ -35,8 +55,15 @@ const BASE_SNAPSHOT_ENV = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
  * @param {string} relative
  */
 const gitIgnores = (checkout, relative) => {
+  // The same limits as the Git commands of fallow: no repository from the
+  // environment, no fsmonitor program and no hook of the repository.
+  const env = { ...process.env, LC_ALL: "C" };
+  for (const name of AMBIENT_GIT_ENV) delete env[name];
+  const args = ["-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"];
+  args.push("-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`);
   try {
-    execFileSync("git", ["-C", checkout, "check-ignore", "-q", "--", relative], {
+    execFileSync("git", [...args, "-C", checkout, "check-ignore", "-q", "--", relative], {
+      env,
       stdio: "ignore",
       windowsHide: true,
     });
@@ -176,6 +203,9 @@ export const parseBaseSnapshot = (text) => {
  *   workspace package, has no base version. The base pass reads it from the
  *   checkout, as it reads the shared `node_modules` and generated-context
  *   directories. A tracked file that the base does not have stays missing.
+ *   A path below a dependency or generated-context directory is never
+ *   shared this way, because the links of the relation place those
+ *   directories in the snapshot.
  *
  * The answer names the snapshot `path` that the checker sees, the `source`
  * file that holds the content, and the stats of that file.
@@ -204,6 +234,7 @@ const createBaseVersions = (tree, resolve, ignored) => {
         ? { path: base.real, source: base.real, stats: base.stats }
         : null;
     }
+    if (relative.split(path.sep).some((segment) => OVERLAY_DIRS.has(segment))) return null;
     const checkout = resolve(path.join(tree.checkout, relative));
     if (!checkout.stats || !isWithin(tree.checkout, checkout.real)) return null;
     return isIgnored(relative)

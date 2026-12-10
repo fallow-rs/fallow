@@ -469,6 +469,14 @@ test("a base snapshot reads the base version of a linked workspace package", () 
       "a tracked file that the base does not have stays missing",
     );
     assert.equal(scope.baseFile(path.join(root, "packages", "sib", "package.json")), null);
+    // The links of the relation place each `node_modules` directory, so an
+    // ignored one of the checkout is not shared at a new place.
+    mkdirSync(path.join(checkout, "packages", "sib", "node_modules", "dep"), { recursive: true });
+    writeFileSync(path.join(checkout, "packages", "sib", "node_modules", "dep", "index.d.ts"), "");
+    assert.equal(
+      scope.baseFile(path.join(root, "packages", "sib", "node_modules", "dep", "index.d.ts")),
+      null,
+    );
   });
 });
 
