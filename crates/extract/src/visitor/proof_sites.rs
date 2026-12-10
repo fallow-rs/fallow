@@ -627,8 +627,11 @@ impl ModuleInfoExtractor {
             .collect();
         let mut dropped: FxHashSet<u32> = FxHashSet::default();
         let mut open_wrappers: FxHashMap<u32, Vec<&'static str>> = FxHashMap::default();
+        // A namespace body can declare a type with a wrapper name, such as
+        // `type Promise<T> = (value: T) => void`. Another body of the same
+        // namespace then binds that name, so it is not the global wrapper.
         for (wrapper, name, start) in &scan.wrapped {
-            if unresolved.contains(wrapper) {
+            if unresolved.contains(wrapper) && !merged_members.contains(&wrapper.start) {
                 open_wrappers.entry(*start).or_default().push(name);
             } else {
                 dropped.insert(*start);

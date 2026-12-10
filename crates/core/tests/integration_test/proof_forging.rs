@@ -1126,6 +1126,44 @@ fn proof_forging_resolves_a_name_in_a_merged_namespace_first() {
 }
 
 #[test]
+fn proof_forging_ignores_a_wrapper_name_that_a_merged_namespace_declares() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "src/proofs/index.ts",
+                "export interface Brand { id: number }\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { Brand } from './proofs';\n\
+                 export declare namespace API {\n\
+                   type Promise<T> = (value: T) => void;\n\
+                 }\n\
+                 export declare namespace API {\n\
+                   let callback: Promise<Brand>;\n\
+                 }\n\
+                 export declare namespace Control {\n\
+                   let genuine: Promise<Brand>;\n\
+                 }\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    let lines: Vec<(String, u32)> = results
+        .policy_violations
+        .iter()
+        .map(|finding| (finding.violation.matched.clone(), finding.violation.line))
+        .collect();
+    // The `Promise` of `API` is a callback type that the namespace declares.
+    // Only the global `Promise` in `Control` makes a proof value.
+    assert_eq!(
+        lines,
+        [("forged proof Brand (declare const)".to_owned(), 9)]
+    );
+}
+
+#[test]
 fn proof_forging_keeps_same_named_component_aliases_apart() {
     let ordinary = (
         "src/ordinary.ts",
