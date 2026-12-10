@@ -176,13 +176,14 @@ fn is_test_runner_config_file(path: &std::path::Path) -> bool {
     starts_with_runner && CONFIG_NAME_SEGMENTS.iter().any(|s| name.contains(s))
 }
 
-/// Tells which modules are test code for `test-only-dependencies`.
+/// Tells which modules are test code for `test-only-dependencies` and
+/// `package-cycle`.
 pub(in crate::analyze) struct TestImporters<'a> {
     graph: &'a crate::graph::ModuleGraph,
     root: &'a std::path::Path,
     /// The modules that a support entry point, such as a file that a
     /// package.json script runs, reaches. Computed on first use.
-    support_reach: std::cell::OnceCell<rustc_hash::FxHashSet<crate::discover::FileId>>,
+    support_reach: std::cell::OnceCell<fixedbitset::FixedBitSet>,
 }
 
 impl<'a> TestImporters<'a> {
@@ -199,16 +200,8 @@ impl<'a> TestImporters<'a> {
 
     fn support_reaches(&self, id: crate::discover::FileId) -> bool {
         self.support_reach
-            .get_or_init(|| {
-                let reach = self.graph.support_reachable();
-                self.graph
-                    .modules()
-                    .iter()
-                    .map(|module| module.file_id)
-                    .filter(|id| reach.contains(id.0 as usize))
-                    .collect()
-            })
-            .contains(&id)
+            .get_or_init(|| self.graph.support_reachable())
+            .contains(id.0 as usize)
     }
 
     /// Whether a module is test code: a test file by name, a test runner
@@ -219,10 +212,22 @@ impl<'a> TestImporters<'a> {
     /// also match a production file that a script runs, so a support entry
     /// point keeps its reach production code.
     pub(in crate::analyze) fn contains(&self, id: crate::discover::FileId) -> bool {
+        self.contains_relative_to(id, self.root)
+    }
+
+    /// Same as [`Self::contains`], except the path-based test check runs
+    /// relative to `base_root` (for example a workspace package root, so a
+    /// parent directory named `test` does not mark every file in the package
+    /// as a test file).
+    pub(in crate::analyze) fn contains_relative_to(
+        &self,
+        id: crate::discover::FileId,
+        base_root: &std::path::Path,
+    ) -> bool {
         let Some(module) = self.graph.module(id) else {
             return false;
         };
-        let relative = module.path.strip_prefix(self.root).unwrap_or(&module.path);
+        let relative = module.path.strip_prefix(base_root).unwrap_or(&module.path);
         is_test_or_spec_file(relative)
             || is_test_runner_config_file(&module.path)
             || (self.graph.test_entry_points.contains(&id)

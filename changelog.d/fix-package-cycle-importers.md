@@ -1,0 +1,3 @@
+### Fixed
+
+- **`package-cycle` now excludes test files discovered by test runner configs and test runner config variants.** Before, the detector filtered out only built-in test name patterns and fixed config prefixes. Custom test entries from Vitest `test.projects[].test.include`, Jest `testMatch`, Playwright `testDir`, or test-role plugins still produced package cycles. Now `package-cycle` reuses `TestImporters`, so test-runner entries that no runtime or support entry reaches create no cycle edge. Custom test-runner entries reached by a manual `entry`, a package export, or a script stay build sources. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6163](https://github.com/fallow-rs/fallow/issues/6163))
