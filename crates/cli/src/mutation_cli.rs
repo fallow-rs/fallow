@@ -281,12 +281,13 @@ pub struct MutationArgs {
     /// the changed value. The cause never changes the status or the score.
     #[arg(long, help_heading = "Detection")]
     pub survivor_causes: bool,
-    /// Select the dry-run test files by recorded function reach (off by
-    /// default). `on` records in the cache which functions each test file
-    /// enters, and leaves a test file out of a later dry run when its record
-    /// proves that it cannot run a mutant. `check` records, dry-runs each
-    /// file, and reports each dropped file that covers a mutant. Needs the
-    /// cache. Overrides `mutation.reachSelection`.
+    /// Select the dry-run test files by recorded function reach (default:
+    /// `on` for Vitest, `off` for other runners). `on` records in the cache
+    /// which functions each test file enters, and leaves a test file out of a
+    /// later dry run when its record proves that it cannot run a mutant.
+    /// `check` records, dry-runs each file, and reports each dropped file
+    /// that covers a mutant. Needs the cache. Overrides
+    /// `mutation.reachSelection`.
     #[arg(long, value_name = "MODE", value_enum, help_heading = "Run")]
     pub reach_selection: Option<ReachSelectionFlag>,
     /// The tests of the retry that confirms a survivor (default: `file`).

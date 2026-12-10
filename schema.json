@@ -1367,7 +1367,7 @@
           }
         },
         "reachSelection": {
-          "description": "Filter dry-run test files by recorded function reach (`off`, `on`, or\n`check`). Requires the cache.\n\nRuns with `on` or `check` record in the cache which functions each test\nfile enters. A later `on` run skips a test file during the dry run if\nits cached record proves it cannot reach any mutant in that run. `check`\ndry-runs every file and reports any file that would be dropped but still\ncovers a mutant.\n\nDefaults to `off`. The `--reach-selection` CLI flag takes precedence.",
+          "description": "Filter dry-run test files by recorded function reach (`off`, `on`, or\n`check`). Requires the cache.\n\nRuns with `on` or `check` record in the cache which functions each test\nfile enters. A later `on` run skips a test file during the dry run if\nits cached record proves it cannot reach any mutant in that run. `check`\ndry-runs every file and reports any file that would be dropped but still\ncovers a mutant.\n\nDefaults to `on` for Vitest and `off` for other runners. The\n`--reach-selection` CLI flag takes precedence.",
           "anyOf": [
             {
               "$ref": "#/$defs/MutationReachSelection"

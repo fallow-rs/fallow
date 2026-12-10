@@ -50,8 +50,8 @@ fn unset_gives_the_default_mode() {
     );
     assert_eq!(
         fallow_api::mutation::DEFAULT_REACH_SELECTION,
-        ReachSelectionMode::Off,
-        "the default stays off until the corpus and the rule meet the conditions of issue #5533"
+        ReachSelectionMode::On,
+        "the default mode is on for Vitest runs (issue #5533)"
     );
 }
 
