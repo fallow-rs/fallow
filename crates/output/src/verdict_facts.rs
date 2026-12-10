@@ -90,14 +90,15 @@ impl GateVerdict {
             (Some(observed), None) => (Some(default_observed(observed)), None),
             (None, Some(threshold)) => (None, Some(gate_number_text(threshold))),
             (Some(observed), Some(threshold)) => {
-                let obs_text = default_observed(observed);
-                let thr_text = gate_number_text(threshold);
+                let observed_text = default_observed(observed);
+                let threshold_text = gate_number_text(threshold);
                 let actual_ord = observed.partial_cmp(&threshold);
-                if pair_preserves_order(&obs_text, &thr_text, actual_ord) {
-                    return (Some(obs_text), Some(thr_text));
+                if pair_preserves_order(&observed_text, &threshold_text, actual_ord) {
+                    return (Some(observed_text), Some(threshold_text));
                 }
-                let (obs_text, thr_text) = distinct_pair_text(observed, threshold, actual_ord);
-                (Some(obs_text), Some(thr_text))
+                let (observed_text, threshold_text) =
+                    distinct_pair_text(observed, threshold, actual_ord);
+                (Some(observed_text), Some(threshold_text))
             }
         }
     }
@@ -111,12 +112,12 @@ fn pair_preserves_order(
     let Some(actual) = actual_ord else {
         return true;
     };
-    let (Ok(shown_obs), Ok(shown_thr)) =
+    let (Ok(shown_observed), Ok(shown_threshold)) =
         (observed_text.parse::<f64>(), threshold_text.parse::<f64>())
     else {
         return false;
     };
-    shown_obs.partial_cmp(&shown_thr) == Some(actual)
+    shown_observed.partial_cmp(&shown_threshold) == Some(actual)
 }
 
 /// Formats `(observed, threshold)` at the lowest decimal precision (`2..=15`)
@@ -127,10 +128,10 @@ fn distinct_pair_text(
     actual_ord: Option<std::cmp::Ordering>,
 ) -> (String, String) {
     for decimals in 2..=MAX_DISTINCT_DECIMALS {
-        let obs_text = rounded_number_text(observed, decimals);
-        let thr_text = rounded_number_text(threshold, decimals);
-        if pair_preserves_order(&obs_text, &thr_text, actual_ord) {
-            return (obs_text, thr_text);
+        let observed_text = rounded_number_text(observed, decimals);
+        let threshold_text = rounded_number_text(threshold, decimals);
+        if pair_preserves_order(&observed_text, &threshold_text, actual_ord) {
+            return (observed_text, threshold_text);
         }
     }
     (format!("{observed}"), format!("{threshold}"))
