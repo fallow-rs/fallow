@@ -35,8 +35,10 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             template_reads_root: extractor.template_reads_root(),
             proof_roots: !extractor.proof_root_candidates().is_empty(),
             block_wrappers: extractor.sfc_script,
+            sink_callee_roots: extractor.sink_callee_roots(),
         },
     );
+    extractor.mark_shadowed_sink_callees(&semantic_usage.shadowed_sink_callee_roots);
     extractor.resolve_computed_enum_key_uses(&semantic_usage.module_binding_reference_spans);
     extractor.resolve_namespace_whole_object_uses(&semantic_usage.module_binding_reference_spans);
     extractor.retain_module_scope_proof_roots(
@@ -243,4 +245,50 @@ pub(super) fn proof_scope_facts(
         Vec::new()
     };
     (unresolved, wrappers)
+}
+
+/// The sink callee roots that resolve to a binding of an inner scope while a
+/// module-scope binding has the same name. A root that no module-scope
+/// binding names is not in the set: no import or module `require()` binds
+/// it, so the provenance check does not compare it.
+pub(super) fn shadowed_callee_roots(
+    semantic: &oxc_semantic::Semantic<'_>,
+    roots: &[crate::visitor::SinkCalleeRoot],
+) -> rustc_hash::FxHashSet<Span> {
+    let mut shadowed = rustc_hash::FxHashSet::default();
+    if roots.is_empty() {
+        return shadowed;
+    }
+    let scoping = semantic.scoping();
+    let root_scope = scoping.root_scope_id();
+    // The spans of the references of each module-scope binding that a root
+    // names, keyed by the name.
+    let mut module_references: rustc_hash::FxHashMap<&str, Option<rustc_hash::FxHashSet<Span>>> =
+        rustc_hash::FxHashMap::default();
+    for root in roots {
+        let references = module_references
+            .entry(root.name.as_str())
+            .or_insert_with(|| {
+                let symbol =
+                    scoping.get_binding(root_scope, oxc_str::Ident::from(root.name.as_str()))?;
+                Some(
+                    scoping
+                        .get_resolved_references(symbol)
+                        .filter_map(
+                            |reference| match semantic.nodes().kind(reference.node_id()) {
+                                AstKind::IdentifierReference(identifier) => Some(identifier.span),
+                                _ => None,
+                            },
+                        )
+                        .collect(),
+                )
+            });
+        if references
+            .as_ref()
+            .is_some_and(|references| !references.contains(&root.root))
+        {
+            shadowed.insert(root.root);
+        }
+    }
+    shadowed
 }

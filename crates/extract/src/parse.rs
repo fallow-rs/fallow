@@ -3,7 +3,7 @@ mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
     BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
-    module_binding_reference_spans, proof_scope_facts,
+    module_binding_reference_spans, proof_scope_facts, shadowed_callee_roots,
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
@@ -1462,6 +1462,9 @@ pub struct SemanticUsage {
     pub declaration_merges: Vec<fallow_types::extract::DeclarationMergeFact>,
     mock_api_reference_spans: MockApiReferenceSpans,
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
+    /// The sink callee roots that an inner-scope binding resolves while a
+    /// module-scope binding has the same name.
+    shadowed_sink_callee_roots: rustc_hash::FxHashSet<Span>,
     /// The module binding candidate spans that no binding declares.
     unresolved_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The value wrapper names, such as `Promise`, of the top-level type bindings.
@@ -1541,6 +1544,7 @@ struct SemanticReferenceCandidates<'a> {
     /// Whether the program is an SFC script block, so the pass must list
     /// the value wrapper names that its top-level bindings declare.
     block_wrappers: bool,
+    sink_callee_roots: &'a [crate::visitor::SinkCalleeRoot],
 }
 
 #[derive(Default)]
@@ -1730,6 +1734,7 @@ fn compute_semantic_usage_with_candidates(
         declaration_merges: declaration_merge_facts(&semantic),
         mock_api_reference_spans,
         module_binding_reference_spans,
+        shadowed_sink_callee_roots: shadowed_callee_roots(&semantic, candidates.sink_callee_roots),
         unresolved_reference_spans,
         root_value_wrappers,
         subclass_binding_reference_spans: subclass.bindings,
@@ -1960,6 +1965,7 @@ pub fn compute_import_binding_usage(
             template_reads_root: false,
             proof_roots: false,
             block_wrappers: false,
+            sink_callee_roots: &[],
         },
     );
     // The exported form is exempt, exactly as it is on the extractor path, but

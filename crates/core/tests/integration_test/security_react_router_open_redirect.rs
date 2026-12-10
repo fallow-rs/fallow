@@ -109,6 +109,17 @@ fn local_redirect_and_replace_functions_do_not_fire() {
 }
 
 #[test]
+fn a_local_binding_that_hides_the_import_does_not_fire() {
+    // A parameter, a local `const`, a hoisted inner function and a catch
+    // parameter hide the import of the same name, so their calls do not use
+    // React Router (#6102). The `loader` calls the import and still fires.
+    let results = analyze_fixture("security-react-router-open-redirect");
+    let findings = findings_on(&results, "app/routes/shadowed.tsx");
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0].line, 35, "{findings:#?}");
+}
+
+#[test]
 fn aliased_import_of_a_redirect_helper_fires() {
     // `import { redirect as go }` binds the imported name to a local alias
     // (#5597). The row matches the imported name. The candidate keeps the

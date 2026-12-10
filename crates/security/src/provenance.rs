@@ -6,7 +6,7 @@
 //! name such as `get` never counts as `https.get` in a module that does not
 //! import `node:https`.
 
-use fallow_types::extract::{ImportedName, ModuleInfo};
+use fallow_types::extract::{ImportedName, ModuleInfo, SinkSite};
 
 use crate::Matcher;
 
@@ -29,6 +29,45 @@ pub enum ProvenanceBindings {
     /// mode. An identifier that an ES import of another source or a local
     /// export binds does not satisfy the row.
     ReleasedModule,
+}
+
+/// A callee path as written at a call site, and whether a binding of an
+/// inner scope hides the module-scope binding of its leading identifier.
+///
+/// A plain `&str` converts to a callee whose leading identifier the caller
+/// did not resolve. The provenance check then compares names only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WrittenCallee<'a> {
+    path: &'a str,
+    root_shadowed: bool,
+}
+
+impl<'a> WrittenCallee<'a> {
+    /// The callee of a sink site, with the scope fact of the extractor (see
+    /// [`SinkSite::callee_root_shadowed`]).
+    #[must_use]
+    pub fn of_sink(site: &'a SinkSite) -> Self {
+        Self {
+            path: &site.callee_path,
+            root_shadowed: site.callee_root_shadowed,
+        }
+    }
+
+    /// The leading identifier of the path, and the rest from the first `.`.
+    fn split_leading(self) -> (&'a str, &'a str) {
+        self.path
+            .find('.')
+            .map_or((self.path, ""), |dot| self.path.split_at(dot))
+    }
+}
+
+impl<'a> From<&'a str> for WrittenCallee<'a> {
+    fn from(path: &'a str) -> Self {
+        Self {
+            path,
+            root_shadowed: false,
+        }
+    }
 }
 
 /// Rows that must bind the provenance import to the leading identifier of the
@@ -58,49 +97,66 @@ impl Matcher {
     }
 
     /// Whether the module satisfies the row's import provenance for the
-    /// callee path.
+    /// callee.
     ///
     /// A row without provenance is always satisfied. Otherwise the module
     /// must import a source that matches the spec (see
     /// [`import_source_matches`]). For a binding-trace row
     /// ([`Self::requires_binding_trace`]), the import must also bind the
-    /// leading identifier of `callee_path`.
+    /// leading identifier of the callee path.
+    ///
+    /// When an inner-scope binding hides the module binding of the leading
+    /// identifier, an import or a `require()` of that name does not prove
+    /// the provenance: the call does not use it.
     #[must_use]
-    pub fn provenance_satisfied(
+    pub fn provenance_satisfied<'a>(
         &self,
         module: &ModuleInfo,
-        callee_path: &str,
+        callee: impl Into<WrittenCallee<'a>>,
         bindings: ProvenanceBindings,
     ) -> bool {
         let Some(spec) = &self.import_provenance else {
             return true;
         };
-        let leading_ident = callee_path.split('.').next().unwrap_or(callee_path);
+        let callee = callee.into();
+        let (leading_ident, _) = callee.split_leading();
         // A `node:` root is not an identifier. The extractor writes it only
         // for a binding that it traced to that module import.
         if leading_ident.starts_with("node:") {
-            return import_source_matches(leading_ident, spec);
+            return !callee.root_shadowed && import_source_matches(leading_ident, spec);
         }
         let binding_trace = self.requires_binding_trace();
+        // Whether a module binding with the name `local` can be the callee
+        // root, and is the callee root when the row traces the binding.
+        let admits_binding = |local: bool| {
+            if local {
+                !callee.root_shadowed
+            } else {
+                !binding_trace
+            }
+        };
         let by_import = module.imports.iter().any(|import| {
             import_source_matches(&import.source, spec)
-                && (!binding_trace || import.local_name == leading_ident)
+                && admits_binding(import.local_name == leading_ident)
         });
         if by_import || bindings == ProvenanceBindings::Imports {
             return by_import;
         }
         let by_require = module.require_calls.iter().any(|call| {
             import_source_matches(&call.source, spec)
-                && (!binding_trace
-                    || call.local_name.as_deref() == Some(leading_ident)
-                    || call
-                        .destructured_names
-                        .iter()
-                        .any(|name| name == leading_ident))
+                && admits_binding(
+                    call.local_name.as_deref() == Some(leading_ident)
+                        || call
+                            .destructured_names
+                            .iter()
+                            .any(|name| name == leading_ident),
+                )
         });
+        // A released module keeps no `require()` facts, so an inner binding
+        // that hides a module binding can still hold a `require()` result.
         by_require
             || (bindings == ProvenanceBindings::ReleasedModule
-                && !binds_locally(module, leading_ident))
+                && (callee.root_shadowed || !binds_locally(module, leading_ident)))
     }
 
     /// The callee path that the row's callee patterns match.
@@ -143,16 +199,19 @@ impl<'m> AliasedCallee<'m> {
         &self.exported_path
     }
 
-    /// Find the aliased import that binds the leading identifier of
-    /// `callee_path`. A default import (also `{ default as x }`), a
-    /// namespace import, a type-only import and an import without a rename
-    /// give `None`. Look this up once per call site, then pass it to
+    /// Find the aliased import that binds the leading identifier of the
+    /// callee. A default import (also `{ default as x }`), a namespace
+    /// import, a type-only import and an import without a rename give
+    /// `None`. A callee whose root an inner-scope binding hides also gives
+    /// `None`. Look this up once per call site, then pass it to
     /// [`Matcher::pattern_callee_path`] for each row.
     #[must_use]
-    pub fn find(module: &'m ModuleInfo, callee_path: &str) -> Option<Self> {
-        let (leading_ident, rest) = callee_path
-            .find('.')
-            .map_or((callee_path, ""), |dot| callee_path.split_at(dot));
+    pub fn find<'c>(module: &'m ModuleInfo, callee: impl Into<WrittenCallee<'c>>) -> Option<Self> {
+        let callee = callee.into();
+        if callee.root_shadowed {
+            return None;
+        }
+        let (leading_ident, rest) = callee.split_leading();
         module.imports.iter().find_map(|import| {
             if import.local_name != leading_ident || import.is_type_only {
                 return None;
@@ -430,6 +489,51 @@ mod tests {
         assert!(!get.provenance_satisfied(&exported, "get", mode));
         let imported = module(vec![import("node:https", "get")], Vec::new());
         assert!(get.provenance_satisfied(&imported, "get", mode));
+    }
+
+    #[test]
+    fn a_shadowed_callee_root_does_not_use_the_module_binding() {
+        let shadowed = |path: &'static str| WrittenCallee {
+            path,
+            root_shadowed: true,
+        };
+        let rr = row("react-router-open-redirect", SinkShape::Call, "redirect");
+        let renamed = module(vec![aliased("react-router", "redirect", "go")], Vec::new());
+        assert!(rr.provenance_satisfied(&renamed, "go", ProvenanceBindings::Imports));
+        assert!(!rr.provenance_satisfied(&renamed, shadowed("go"), ProvenanceBindings::Imports));
+        assert_eq!(AliasedCallee::find(&renamed, shadowed("go")), None);
+
+        let tls = row(
+            "tls-validation-disabled",
+            SinkShape::MemberCall,
+            "https.get",
+        );
+        let required = module(Vec::new(), vec![require("https", Some("https"), &[])]);
+        let mode = ProvenanceBindings::ImportsAndRequires;
+        assert!(!tls.provenance_satisfied(&required, shadowed("https.get"), mode));
+        // A released module keeps no `require()` facts, so the inner binding
+        // can still hold one.
+        let imported = module(vec![import("https", "https")], Vec::new());
+        let released = ProvenanceBindings::ReleasedModule;
+        assert!(tls.provenance_satisfied(&imported, shadowed("https.get"), released));
+
+        // A row without binding trace still accepts another import of the
+        // source, but not the import that the inner binding hides.
+        let fs = row("path-traversal", SinkShape::MemberCall, "fs.readFile");
+        let hidden = module(vec![import("fs", "fs")], Vec::new());
+        let other = module(vec![import("fs", "files")], Vec::new());
+        let imports = ProvenanceBindings::Imports;
+        assert!(!fs.provenance_satisfied(&hidden, shadowed("fs.readFile"), imports));
+        assert!(fs.provenance_satisfied(&other, shadowed("fs.readFile"), imports));
+
+        let vm = row(
+            "code-injection",
+            SinkShape::MemberCall,
+            "node:vm.runInNewContext",
+        );
+        let bare = module(Vec::new(), Vec::new());
+        let node_path = shadowed("node:vm.runInNewContext");
+        assert!(!vm.provenance_satisfied(&bare, node_path, imports));
     }
 
     #[test]

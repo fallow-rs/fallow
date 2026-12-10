@@ -747,6 +747,7 @@ fn sink_site_span_reconstructs_from_offsets() {
         url_arg_literal: None,
         url_shape: None,
         call_options: None,
+        callee_root_shadowed: false,
     };
     let s = site.span();
     assert_eq!(s.start, 5);
