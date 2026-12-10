@@ -28,7 +28,7 @@ impl BaselineData {
 impl DuplicationBaselineData {
     /// The analysis mode recorded by the saving run.
     #[must_use]
-    pub fn saved_mode(&self) -> fallow_output::BaselineMode {
+    pub(crate) fn saved_mode(&self) -> fallow_output::BaselineMode {
         fallow_output::BaselineMode::from_saved_names(&self.scope_reasons)
     }
 
