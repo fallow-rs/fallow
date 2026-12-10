@@ -235,6 +235,7 @@ pub fn refine_configured_dead_code_results_with_signatures(
         include_private_type_leaks,
         include_type_coupling.then(|| coupling_entry_points.as_deref().unwrap_or(entry_points)),
         public_signature_entry_points,
+        config.production,
     )?;
     fallow_engine::dead_code::stamp_missing_finding_ids(results, &config.root);
     fallow_engine::dead_code::filter_configured_ignored_findings(results, config);
@@ -271,6 +272,7 @@ pub fn refine_configured_dead_code_results_in_session(
         include_symbol_use,
         include_private_type_leaks,
         include_type_coupling.then(|| coupling_entry_points.as_deref().unwrap_or(entry_points)),
+        config.production,
     )?;
     fallow_engine::dead_code::stamp_missing_finding_ids(results, &config.root);
     fallow_engine::dead_code::filter_configured_ignored_findings(results, config);

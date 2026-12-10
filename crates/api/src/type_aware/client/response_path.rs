@@ -296,6 +296,7 @@ mod tests {
             root: ".".to_string(),
             projects: vec!["tsconfig.json".to_string()],
             evidence_limit: EVIDENCE_LIMIT,
+            scope_files: None,
             queries: vec![SemanticQuery::SymbolImpact {
                 id: 0,
                 symbol: target.clone(),

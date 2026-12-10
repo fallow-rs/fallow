@@ -203,6 +203,29 @@ impl TypeAwareSession {
         }
     }
 
+    pub(in crate::type_aware) fn serialized_request_byte_len<Request>(
+        request: &Request,
+        changes: Option<&TypeAwareFileChanges>,
+    ) -> Result<usize, TypeAwareError>
+    where
+        Request: Serialize + ?Sized,
+    {
+        let envelope = SessionRequest {
+            r#type: SESSION_ENVELOPE_TYPES[0],
+            request_id: u64::MAX,
+            revision: u64::MAX,
+            request,
+            file_changes: changes,
+        };
+        serde_json::to_vec(&envelope)
+            .map(|bytes| bytes.len())
+            .map_err(|error| {
+                TypeAwareError::from(format!(
+                    "failed to serialize persistent type-aware request: {error}"
+                ))
+            })
+    }
+
     fn request_once<Request, Response>(
         &mut self,
         request: &Request,

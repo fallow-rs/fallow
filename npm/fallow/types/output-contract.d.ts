@@ -214,7 +214,7 @@ export type SemanticFrameworkRelation = ("extends" | "implements")
  * Stable reason why a semantically confirmed finding is withheld from
  * automatic source edits while remaining semantically complete.
  */
-export type SemanticEditBlocker = "attached-comment"
+export type SemanticEditBlocker = ("attached-comment" | "out-of-scope-dynamic-behavior" | "out-of-scope-dynamic-member-access" | "out-of-scope-virtual-dispatch")
 /**
  * Confidence of exact-symbol impact analysis after known dynamic gaps.
  */

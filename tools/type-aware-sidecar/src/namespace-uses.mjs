@@ -279,6 +279,7 @@ const batchCache = (state, project) => {
       modulesBySymbol: new Map(),
       nestedModules: new Map(),
       escapedModules: new Set(),
+      outOfScopeEscapedModules: new Set(),
     });
   }
   return byProject.get(project);
@@ -312,18 +313,19 @@ const namespaceModule = (project, cache, symbol) => {
 const canMatchEntry = (state, symbol) =>
   (symbol.flags & SymbolFlags.Alias) !== 0 || state.exportedNames.has(symbol.name);
 
-const recordModuleEscape = (state, project, cache, moduleSymbol) => {
+const recordModuleEscape = (state, project, cache, moduleSymbol, inScope = true) => {
   if (cache.escapedModules.has(moduleSymbol)) return;
-  cache.escapedModules.add(moduleSymbol);
+  if (!inScope && cache.outOfScopeEscapedModules.has(moduleSymbol)) return;
+  (inScope ? cache.escapedModules : cache.outOfScopeEscapedModules).add(moduleSymbol);
   const identity = sourceFileIdentity(moduleSourceFile(project, moduleSymbol));
   const entries = new Set(state.exportEntriesByModule.get(identity) ?? []);
   const exports = project.checker.getExportsOfModule(moduleSymbol);
   for (const exported of exports.filter((symbol) => canMatchEntry(state, symbol))) {
     matchingAliasEntries(project, exported, "value", state).forEach((entry) => entries.add(entry));
     const reexported = namespaceModule(project, cache, exported);
-    if (reexported) recordModuleEscape(state, project, cache, reexported);
+    if (reexported) recordModuleEscape(state, project, cache, reexported, inScope);
   }
-  entries.forEach((entry) => recordSymbolUncertainty(state, entry, "dynamic-behavior"));
+  entries.forEach((entry) => recordSymbolUncertainty(state, entry, "dynamic-behavior", inScope));
 };
 
 const nestedNamespaceModules = (project, cache, moduleSymbol) => {
@@ -340,7 +342,7 @@ const nestedNamespaceModules = (project, cache, moduleSymbol) => {
   return cache.nestedModules.get(moduleSymbol);
 };
 
-const recordExpressionUse = (state, project, cache, expression, moduleSymbol) => {
+const recordExpressionUse = (state, project, cache, expression, moduleSymbol, inScope) => {
   if (ruleResult(MEMBER_USE_RULES, expression)) return;
   const keys = ruleResult(KEYED_USE_RULES, expression);
   const escaped = keys
@@ -348,7 +350,9 @@ const recordExpressionUse = (state, project, cache, expression, moduleSymbol) =>
         .filter(({ name }) => keys.includes(name))
         .map(({ module }) => module)
     : [moduleSymbol];
-  escaped.forEach((escapedModule) => recordModuleEscape(state, project, cache, escapedModule));
+  escaped.forEach((escapedModule) =>
+    recordModuleEscape(state, project, cache, escapedModule, inScope),
+  );
 };
 
 // The checker gives no symbol for the specifier of `module.exports =
@@ -380,14 +384,14 @@ const initializesTrackedName = (cache, expression) => {
 
 // A `require` call that does not initialize a tracked name, such as
 // `module.exports = require("./values")`, is a namespace object use.
-const recordRequireUse = (state, project, cache, node) => {
+const recordRequireUse = (state, project, cache, node, inScope) => {
   const call = requireCallOf(node);
   if (!call || !hasLiteralSpecifier(call)) return;
   const expression = outermostWrapper(call);
   if (initializesTrackedName(cache, expression)) return;
   const moduleSymbol = requiredModule(project, call);
   if (isOwnModule(moduleSourceFile(project, moduleSymbol))) {
-    recordExpressionUse(state, project, cache, expression, moduleSymbol);
+    recordExpressionUse(state, project, cache, expression, moduleSymbol, inScope);
   }
 };
 
@@ -395,11 +399,11 @@ const recordRequireUse = (state, project, cache, node) => {
  * Records a `dynamic-behavior` uncertainty for the exports that a namespace
  * object use can read, unless the use is a static member read.
  */
-export const recordNamespaceUse = (state, project, node, symbol) => {
+export const recordNamespaceUse = (state, project, node, symbol, inScope = true) => {
   if (state.exportedNames.size === 0 || !isIdentifier(node)) return;
   const cache = batchCache(state, project);
   if (node.text === "require" && isJavaScriptFile(node.getSourceFile())) {
-    recordRequireUse(state, project, cache, node);
+    recordRequireUse(state, project, cache, node, inScope);
     return;
   }
   if (!cache.names.has(node.text) || isBindingDeclarationName(node)) return;
@@ -408,22 +412,24 @@ export const recordNamespaceUse = (state, project, node, symbol) => {
     : symbol;
   const moduleSymbol = namespaceModule(project, cache, valueSymbol);
   if (moduleSymbol) {
-    recordExpressionUse(state, project, cache, namespaceExpression(node), moduleSymbol);
+    recordExpressionUse(state, project, cache, namespaceExpression(node), moduleSymbol, inScope);
   }
 };
 
-const recordImportedModuleEscape = (state, project, specifier) => {
+const recordImportedModuleEscape = (state, project, specifier, inScope) => {
   const moduleSymbol = project.checker.getSymbolAtLocation(specifier);
   if (isOwnModule(moduleSourceFile(project, moduleSymbol))) {
-    recordModuleEscape(state, project, batchCache(state, project), moduleSymbol);
+    recordModuleEscape(state, project, batchCache(state, project), moduleSymbol, inScope);
   }
 };
 
 const isDynamicImportCall = (node) =>
   isCallExpression(node) && node.expression.getText(node.getSourceFile()) === "import";
 
-const recordModuleEntriesUncertainty = (state, entries) =>
-  (entries ?? []).forEach((entry) => recordSymbolUncertainty(state, entry, "dynamic-behavior"));
+const recordModuleEntriesUncertainty = (state, entries, inScope) =>
+  (entries ?? []).forEach((entry) =>
+    recordSymbolUncertainty(state, entry, "dynamic-behavior", inScope),
+  );
 
 /**
  * Records a `dynamic-behavior` uncertainty for the exports that a dynamic
@@ -431,17 +437,23 @@ const recordModuleEntriesUncertainty = (state, entries) =>
  * A literal specifier loads one namespace object, which also holds the exports
  * that the module re-exports.
  */
-export const recordDynamicImportUncertainty = (state, project, node, moduleIdentityOf) => {
+export const recordDynamicImportUncertainty = (
+  state,
+  project,
+  node,
+  moduleIdentityOf,
+  inScope = true,
+) => {
   if (!isDynamicImportCall(node)) return;
   const specifier = node.arguments[0];
   if (!specifier || !isStringLiteralLikeNode(specifier)) {
-    recordModuleEntriesUncertainty(state, state.exportEntriesByProject.get(project));
+    recordModuleEntriesUncertainty(state, state.exportEntriesByProject.get(project), inScope);
     return;
   }
-  if (state.exportedNames.size > 0) recordImportedModuleEscape(state, project, specifier);
+  if (state.exportedNames.size > 0) recordImportedModuleEscape(state, project, specifier, inScope);
   const moduleIdentity = moduleIdentityOf(project, specifier);
   if (moduleIdentity) {
-    recordModuleEntriesUncertainty(state, state.exportEntriesByModule.get(moduleIdentity));
+    recordModuleEntriesUncertainty(state, state.exportEntriesByModule.get(moduleIdentity), inScope);
   }
 };
 
