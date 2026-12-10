@@ -80,9 +80,6 @@ use control::{
 
 /// The extra wait of the watchdog after `timeout_ms` (section 8).
 const WATCHDOG_GRACE_MS: u64 = 2000;
-/// The factor on the first dry-run time, for each worker, in the dry-run
-/// timeout of a respawned companion.
-const RESPAWN_DRY_RUN_FACTOR: u32 = 2;
 
 /// One planned mutant, in rank order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -568,7 +565,6 @@ struct Worker<'a> {
     spawner: &'a dyn CompanionSpawner,
     config: &'a ScheduleConfig,
     dry_files: &'a [String],
-    dry_run_timeout: Duration,
     link: Option<Box<dyn CompanionLink>>,
     known_tests: FxHashSet<String>,
     /// The test files of the dry run of `link`. `None` means `dry_files`.
@@ -596,7 +592,6 @@ impl<'a> Worker<'a> {
         spawner: &'a dyn CompanionSpawner,
         config: &'a ScheduleConfig,
         dry_files: &'a [String],
-        dry_run_timeout: Duration,
         memo: &'a ControlMemo,
     ) -> Self {
         Self {
@@ -604,7 +599,6 @@ impl<'a> Worker<'a> {
             spawner,
             config,
             dry_files,
-            dry_run_timeout,
             link: None,
             known_tests: FxHashSet::default(),
             loaded_files: None,
@@ -1100,20 +1094,6 @@ impl<'a> Worker<'a> {
     }
 }
 
-/// The timeout of the dry run of a respawned companion: the first dry-run
-/// time times [`RESPAWN_DRY_RUN_FACTOR`] times the worker count, and at least
-/// `runner_timeout`. The first dry run has the host to itself, but a
-/// respawned companion shares it with each other worker.
-fn respawn_dry_run_timeout(
-    runner_timeout: Duration,
-    first_dry_run: Duration,
-    workers: usize,
-) -> Duration {
-    let workers = u32::try_from(workers).unwrap_or(u32::MAX);
-    let scaled = first_dry_run.saturating_mul(RESPAWN_DRY_RUN_FACTOR.saturating_mul(workers));
-    runner_timeout.max(scaled)
-}
-
 fn version_error(range: &RunnerRange, version: &str) -> ScheduleError {
     ScheduleError::RunnerVersion(format!(
         "{} {version} is not supported; the supported range is >={} <{}",
@@ -1160,7 +1140,6 @@ struct Phase<'a> {
     spawner: &'a dyn CompanionSpawner,
     config: &'a ScheduleConfig,
     dry_files: &'a [String],
-    dry_run_timeout: Duration,
     memo: &'a ControlMemo,
     index: Option<&'a TestIndex>,
     /// The dry-run facts that divide a wide job into parts.
@@ -1260,13 +1239,7 @@ impl Phase<'_> {
     }
 
     fn work(&self, slot: usize, primary: Option<WarmLink>) {
-        let mut worker = Worker::new(
-            self.spawner,
-            self.config,
-            self.dry_files,
-            self.dry_run_timeout,
-            self.memo,
-        );
+        let mut worker = Worker::new(self.spawner, self.config, self.dry_files, self.memo);
         worker.workers = self.workers;
         worker.index = self.index;
         if let Some(warm) = primary {
@@ -1374,11 +1347,6 @@ fn run_phase(
         spawner: runner.spawner,
         config: runner.config,
         dry_files,
-        dry_run_timeout: respawn_dry_run_timeout(
-            runner.config.runner_timeout,
-            runner.first_dry_run,
-            workers,
-        ),
         memo: runner.memo,
         index: runner.index,
         facts,

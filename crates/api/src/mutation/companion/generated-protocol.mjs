@@ -27,6 +27,7 @@ export const MUTATION_RUNNER_PROTOCOL = deepFreeze({
   ],
   response_types: [
     "ready",
+    "dry_run_progress",
     "dry_run_result",
     "adopted",
     "workers_checked",

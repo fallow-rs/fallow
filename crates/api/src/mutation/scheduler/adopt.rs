@@ -152,7 +152,7 @@ impl Worker<'_> {
         let request = Request::DryRun {
             test_files: scope.unwrap_or(self.dry_files).to_vec(),
         };
-        match link.request(&request, self.dry_run_timeout) {
+        match link.request(&request, self.config.runner_timeout) {
             Ok(Response::DryRun(result)) => {
                 for test in &result.tests {
                     if test.status == TestStatus::Fail

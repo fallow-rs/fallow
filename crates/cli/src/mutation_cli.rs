@@ -346,8 +346,9 @@ pub struct MutationArgs {
         help_heading = "Detection"
     )]
     pub authored_mutants: Option<PathBuf>,
-    /// Wait this long for each runner process to start, finish its dry run or
-    /// reload, for example `5m` on a slow or busy host (default: `2m`).
+    /// Wait this long for each runner process to start, finish each dry-run
+    /// test file, or reload, for example `5m` on a slow or busy host (default:
+    /// `2m`). Overrides `mutation.setupTimeout`.
     #[arg(long, value_name = "DURATION", help_heading = "Run")]
     pub setup_timeout: Option<String>,
     /// The config file of the test runner, for example
@@ -480,7 +481,7 @@ fn input_error(message: impl Into<String>, context: &str) -> ProgrammaticError {
 }
 
 /// Parses a duration: a number with the unit `ms`, `s`, `m` or `h`. A bare
-/// number is seconds.
+/// number is seconds. Rejects zero and values that overflow the monotonic clock.
 pub fn parse_duration(text: &str) -> Option<Duration> {
     let text = text.trim();
     let split = text
@@ -495,7 +496,8 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
         "h" => Duration::from_secs(value.checked_mul(3600)?),
         _ => return None,
     };
-    (!duration.is_zero()).then_some(duration)
+    (!duration.is_zero() && std::time::Instant::now().checked_add(duration).is_some())
+        .then_some(duration)
 }
 
 /// The operators of the `--operators` flag. `None` when the flag is not
@@ -637,11 +639,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
     )?;
     let mutant_time_cap = mutant_time_cap(input)?;
     let (reach_selection, reach_selection_source) = reach_selection(input)?;
-    let runner_timeout = duration_flag(
-        input.args.setup_timeout.as_deref(),
-        "--setup-timeout",
-        "mutation.setupTimeout",
-    )?;
+    let runner_timeout = setup_timeout(input)?;
     let runner_config = match input.args.runner_config.as_deref() {
         Some(raw) => Some(
             crate::scope_path::resolve_scope_path(input.root, raw)
@@ -1368,6 +1366,22 @@ fn mutant_time_cap(
                 "mutation.mutantTimeCap",
             )
         })
+}
+
+/// The setup timeout of the run: the flag, else the config key, else `None`
+/// (which uses the API default).
+fn setup_timeout(input: &MutationCliInput<'_>) -> Result<Option<Duration>, ProgrammaticError> {
+    let (text, name) = match (&input.args.setup_timeout, &input.config.setup_timeout) {
+        (Some(text), _) => (text.as_str(), "--setup-timeout"),
+        (None, Some(text)) => (text.as_str(), "mutation.setupTimeout"),
+        (None, None) => return Ok(None),
+    };
+    parse_duration(text).map(Some).ok_or_else(|| {
+        input_error(
+            format!("{name} `{text}` is not a duration such as 90s, 10m or 1h"),
+            "mutation.setupTimeout",
+        )
+    })
 }
 
 /// The retry scope of the run: the flag, else the config key, else `file`.

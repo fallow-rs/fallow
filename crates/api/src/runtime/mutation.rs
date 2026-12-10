@@ -134,6 +134,18 @@ fn validate(options: &MutationRunOptions) -> ProgrammaticResult<()> {
             "a mutation time limit must be more than zero",
         ));
     }
+    if options
+        .time_budget
+        .is_some_and(|budget| Instant::now().checked_add(budget).is_none())
+        || options
+            .runner_timeout
+            .is_some_and(|timeout| Instant::now().checked_add(timeout).is_none())
+    {
+        return Err(mutation_error(
+            "FALLOW_INVALID_MUTATION_OPTIONS",
+            "a mutation time limit is too large for the system clock",
+        ));
+    }
     super::mutation_divergence::validate_divergences(options)
 }
 
@@ -1369,7 +1381,9 @@ pub fn run_mutation_with_progress(
     let validated = validated_authored(options)?;
     let options = validated.as_ref().unwrap_or(options);
     let started = Instant::now();
-    let deadline = options.time_budget.map(|budget| started + budget);
+    let deadline = options
+        .time_budget
+        .and_then(|budget| started.checked_add(budget));
     let mut start_snapshot = None;
     let planned = plan_for(options, |root, cache_dir| {
         guard_cache_dir(root, cache_dir)?;

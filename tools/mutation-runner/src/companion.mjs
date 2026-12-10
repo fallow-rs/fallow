@@ -69,7 +69,7 @@ const loadAdapter = async (runner) => {
 const withDeadline = (promise, milliseconds) =>
   Promise.race([promise, new Promise((resolve) => setTimeout(resolve, milliseconds).unref())]);
 
-const createSession = () => {
+const createSession = (send) => {
   let adapter = null;
 
   const requireAdapter = () => {
@@ -103,8 +103,21 @@ const createSession = () => {
 
   const handlers = {
     init,
-    dry_run: async (request) =>
-      response(request.id, "dry_run_result", await requireAdapter().dryRun(request)),
+    dry_run: async (request) => {
+      let pendingProgress = Promise.resolve();
+      const reportProgress = (progress) => {
+        const message = response(request.id, "dry_run_progress", progress);
+        pendingProgress = pendingProgress.then(() => send(message));
+        return pendingProgress;
+      };
+      let result;
+      try {
+        result = await requireAdapter().dryRun(request, { reportProgress });
+      } finally {
+        await pendingProgress;
+      }
+      return response(request.id, "dry_run_result", result);
+    },
     adopt: async (request) => {
       const current = requireAdapter();
       expectRequest(
@@ -169,7 +182,7 @@ const main = () => {
     process.exit(EXIT_NO_SESSION_TOKEN);
   }
   const send = createSender(token);
-  const session = createSession();
+  const session = createSession(send);
   let queue = Promise.resolve();
   let stopping = false;
 

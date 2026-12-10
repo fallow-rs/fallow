@@ -38,7 +38,7 @@ struct FakeLink {
     script: Arc<Script>,
     log: Arc<Mutex<Vec<(usize, Request)>>>,
     waits: Arc<Mutex<Vec<Duration>>>,
-    respawn_dry_run: Option<Duration>,
+    dry_run_waits: Arc<Mutex<Vec<(usize, Duration)>>>,
     control: Arc<ControlScript>,
     controls: Arc<Mutex<Vec<(usize, RunRequest)>>>,
     check_waits: Arc<Mutex<Vec<Duration>>>,
@@ -60,11 +60,10 @@ impl CompanionLink for FakeLink {
         if let Ok(mut log) = self.log.lock() {
             log.push((self.index, request.clone()));
         }
-        if let (Request::DryRun { .. }, Some(needed)) = (request, self.respawn_dry_run)
-            && self.index > 0
-            && timeout < needed
+        if let (Request::DryRun { .. }, Ok(mut dry_run_waits)) =
+            (request, self.dry_run_waits.lock())
         {
-            return Err(LinkFault::Timeout);
+            dry_run_waits.push((self.index, timeout));
         }
         if let (Request::Run(_), Ok(mut waits)) = (request, self.waits.lock()) {
             waits.push(timeout);
@@ -90,10 +89,9 @@ struct FakeSpawner {
     log: Arc<Mutex<Vec<(usize, Request)>>>,
     /// The watchdog wait of each `run` request.
     waits: Arc<Mutex<Vec<Duration>>>,
+    /// The watchdog wait of each `dry_run` request, with the companion index.
+    dry_run_waits: Arc<Mutex<Vec<(usize, Duration)>>>,
     integrity: Option<String>,
-    /// The time that the dry run of a respawned companion needs. A shorter
-    /// timeout gives a watchdog timeout.
-    respawn_dry_run: Option<Duration>,
     /// The answer of each control run. The default passes each test.
     control: Arc<ControlScript>,
     controls: Arc<Mutex<Vec<(usize, RunRequest)>>>,
@@ -113,8 +111,8 @@ impl FakeSpawner {
             spawns: AtomicUsize::new(0),
             log: Arc::new(Mutex::new(Vec::new())),
             waits: Arc::new(Mutex::new(Vec::new())),
+            dry_run_waits: Arc::new(Mutex::new(Vec::new())),
             integrity: None,
-            respawn_dry_run: None,
             control: Arc::new(|_, run| Ok(default_control(run))),
             controls: Arc::new(Mutex::new(Vec::new())),
             check_waits: Arc::new(Mutex::new(Vec::new())),
@@ -169,7 +167,7 @@ impl CompanionSpawner for FakeSpawner {
             script: Arc::clone(&self.script),
             log: Arc::clone(&self.log),
             waits: Arc::clone(&self.waits),
-            respawn_dry_run: self.respawn_dry_run,
+            dry_run_waits: Arc::clone(&self.dry_run_waits),
             control: Arc::clone(&self.control),
             controls: Arc::clone(&self.controls),
             check_waits: Arc::clone(&self.check_waits),
@@ -753,22 +751,40 @@ fn a_companion_exit_is_retried_once_in_a_new_companion() {
 }
 
 #[test]
-fn the_respawn_dry_run_timeout_is_at_least_the_runner_timeout() {
-    let floor = Duration::from_secs(120);
-    assert_eq!(
-        respawn_dry_run_timeout(floor, Duration::from_secs(10), 2),
-        floor,
-        "a fast first dry run keeps the runner timeout"
-    );
-    assert_eq!(
-        respawn_dry_run_timeout(floor, Duration::from_secs(26), 5),
-        Duration::from_secs(26 * 2 * 5),
-        "each worker shares the host, so the wait grows with the worker count"
-    );
-    assert_eq!(
-        respawn_dry_run_timeout(floor, Duration::MAX, usize::MAX),
-        Duration::MAX
-    );
+fn a_restarted_companion_dry_run_uses_runner_timeout_as_per_file_stall_limit() {
+    let clock = FakeClock::new();
+    let dry_clock = Arc::clone(&clock);
+    let spawner = FakeSpawner::new(script(
+        move |index| {
+            if index == 0 {
+                dry_clock.advance(Duration::from_secs(26));
+            }
+            standard_dry()
+        },
+        |index, run| {
+            if index == 0 {
+                Err(LinkFault::Exited {
+                    stderr_tail: "segfault".to_owned(),
+                })
+            } else {
+                Ok(run_result(run, RunStatus::Killed, Some(&tid("t1"))))
+            }
+        },
+    ));
+    let mut cfg = config(5);
+    cfg.runner_timeout = Duration::from_secs(120);
+    cfg.clock = clock;
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    let restarted_waits: Vec<Duration> = spawner
+        .dry_run_waits
+        .lock()
+        .expect("dry_run_waits")
+        .iter()
+        .filter(|(index, _)| *index > 0)
+        .map(|(_, wait)| *wait)
+        .collect();
+    assert_eq!(restarted_waits, vec![Duration::from_secs(120)]);
 }
 
 #[test]
@@ -3127,7 +3143,7 @@ fn a_load_kill_control_keys_the_memo_on_the_tests_that_are_not_marked_failed() {
         CONTROL_RUN_FAILURE,
     );
     let dry_files = vec!["test/a.test.ts".to_owned()];
-    let mut worker = Worker::new(&spawner, &config, &dry_files, Duration::from_secs(5), &memo);
+    let mut worker = Worker::new(&spawner, &config, &dry_files, &memo);
     worker.link = Some(spawner.spawn().expect("link"));
     worker.known_tests = [tid("t1"), tid("t2")].into_iter().collect();
     let job = load_kill_job();
