@@ -8,7 +8,7 @@ pub struct SeveritySlotMatch {
     /// Saved slots per severity that a current finding uses.
     pub used: [usize; 3],
     /// Current findings per severity that a saved slot covers.
-    pub(super) covered: [usize; 3],
+    pub covered: [usize; 3],
     /// `true` for a severity that has more current findings than
     /// compatible slots.
     pub overflow: [bool; 3],

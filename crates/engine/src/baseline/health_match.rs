@@ -327,7 +327,7 @@ pub struct HealthBaselineComparison {
 
 impl HealthBaselineData {
     #[cfg(test)]
-    pub(crate) fn finding_entry_count(&self) -> usize {
+    pub(super) fn finding_entry_count(&self) -> usize {
         self.finding_entry_count_for_mode(HealthBaselineMode::Count)
     }
 
@@ -353,7 +353,7 @@ impl HealthBaselineData {
     /// prunes (`finding_counts` plus `identity_finding_counts`), so
     /// `entries_before - entries_after == sum(removed)` holds for both count
     /// and identity baselines.
-    pub(crate) fn prunable_slot_count(&self) -> usize {
+    pub(super) fn prunable_slot_count(&self) -> usize {
         let map_total = |map: &HealthFindingCountMap| -> usize {
             map.values()
                 .flat_map(BTreeMap::values)
