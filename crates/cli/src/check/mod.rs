@@ -40,10 +40,12 @@ use baseline_compare::load_and_compare_baseline;
 mod benchmark;
 mod configuration;
 mod issue_filters;
+mod public_signatures;
 mod type_aware_summary;
 pub use benchmark::benchmark_dead_code_json;
 use configuration::prepare_check_config;
 pub use configuration::{TypeAwareRequest, apply_type_aware_overrides_from, type_aware_values};
+pub use public_signatures::PublicApiSignatures;
 #[cfg(test)]
 use type_aware_summary::format_type_aware_summary;
 use type_aware_summary::print_type_aware_summary;
@@ -385,43 +387,6 @@ pub struct CheckOptions<'a> {
     pub explain_skipped: bool,
     /// The command this run reports for. Only the standalone print reads it.
     pub surface: CheckSurface,
-}
-
-/// The signature set of the public exports of one check run.
-#[derive(Debug)]
-pub enum PublicApiSignatures {
-    /// The run did not ask for the set, or the companion returned no complete
-    /// set. A later run gets the same result.
-    Absent,
-    /// The companion failed the batch with the signature query, so the run
-    /// sent the batch again without it. A later run can get the set, so the
-    /// audit base snapshot cache must not keep this run.
-    FellBack,
-    /// The fingerprint of each public export.
-    Complete(rustc_hash::FxHashMap<String, String>),
-}
-
-impl PublicApiSignatures {
-    fn from_outcome(outcome: &mut fallow_api::SemanticDeadCodeOutcome) -> Self {
-        match outcome.public_signatures.take() {
-            Some(signatures) => Self::Complete(signatures),
-            None if outcome.public_signatures_fell_back => Self::FellBack,
-            None => Self::Absent,
-        }
-    }
-
-    /// The complete signature set, if the run has one.
-    pub const fn complete(&self) -> Option<&rustc_hash::FxHashMap<String, String>> {
-        match self {
-            Self::Complete(signatures) => Some(signatures),
-            Self::Absent | Self::FellBack => None,
-        }
-    }
-
-    /// Whether the signature query fell back.
-    pub const fn fell_back(&self) -> bool {
-        matches!(self, Self::FellBack)
-    }
 }
 
 /// Result of executing check analysis without printing.
@@ -1202,33 +1167,44 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             .iter()
             .map(std::path::PathBuf::from)
             .collect::<Vec<_>>();
-        let entry_points = data.trace_graph.as_ref().map_or_else(Vec::new, |graph| {
-            fallow_engine::project_analysis::public_api_entry_paths_for_graph(
-                graph,
-                &config,
-                &data.workspaces,
-            )
-        });
+        let entry_points = data
+            .trace_graph
+            .as_ref()
+            .map_or_else(Default::default, |graph| {
+                fallow_engine::project_analysis::public_api_entry_points_for_graph(
+                    graph,
+                    &config,
+                    &data.workspaces,
+                )
+            });
+        let signature_paths =
+            public_signatures::query_paths(opts.public_api_signatures, &entry_points);
         let reported_unused_files =
             std::mem::replace(&mut data.results.unused_files, unfiltered_unused_files);
         let outcome = fallow_api::refine_type_aware_results_with_signatures(
             &config,
             &mut data.results,
             &type_aware_projects,
-            &entry_points,
+            &entry_points.paths,
             include_symbol_use,
             config.rules.private_type_leaks != Severity::Off,
             opts.retain_modules_for_health,
-            opts.public_api_signatures,
+            signature_paths.as_deref(),
         );
+        let signature_root = config.root.clone();
+        let signatures = |outcome: Option<&mut fallow_api::SemanticDeadCodeOutcome>| {
+            let paths = signature_paths.as_deref();
+            PublicApiSignatures::from_outcome(outcome, paths, &entry_points, &signature_root)
+        };
         data.results.unused_files = reported_unused_files;
         match outcome {
-            Ok(outcome) => {
-                outcome.map_or((None, None, PublicApiSignatures::Absent), |mut outcome| {
-                    let signatures = PublicApiSignatures::from_outcome(&mut outcome);
+            Ok(outcome) => outcome.map_or_else(
+                || (None, None, signatures(None)),
+                |mut outcome| {
+                    let signatures = signatures(Some(&mut outcome));
                     (Some(outcome.type_aware), outcome.type_coupling, signatures)
-                })
-            }
+                },
+            ),
             Err(error) => {
                 let meta = crate::type_aware_degrade::degrade_dead_code(
                     &error,
@@ -1247,7 +1223,11 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
                         warnings: Vec::new(),
                     }),
                     None,
-                    PublicApiSignatures::Absent,
+                    PublicApiSignatures::from_degraded(
+                        signature_paths.as_deref(),
+                        &entry_points,
+                        &signature_root,
+                    ),
                 )
             }
         }

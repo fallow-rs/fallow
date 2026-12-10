@@ -47,6 +47,11 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
             eprintln!("    changed {key}");
         }
     }
+    if let Some(coverage) = &deltas.public_api_signature_coverage {
+        for line in signature_coverage_lines(coverage) {
+            eprintln!("{line}");
+        }
+    }
     for line in crate::audit::manifest_deltas::workspace_change_lines(
         &deltas.workspace_package_added,
         &deltas.workspace_dependency_added,
@@ -70,5 +75,164 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
             crate::report::plural(deltas.dependency_major_bumped.len()),
             crate::audit::manifest_deltas::dependency_key_names(&deltas.dependency_major_bumped)
         );
+    }
+}
+
+/// The most `skipped` lines of the signature coverage block.
+const MAX_SKIPPED_LINES: usize = 10;
+
+/// The human lines of the entry points that the signature comparison skipped.
+/// Empty when no entry point is skipped. A `skipped` line names an entry point
+/// that the change touches, at most [`MAX_SKIPPED_LINES`] of them. One count
+/// line holds the rest, so a fixed gap does not repeat in each brief.
+pub fn signature_coverage_lines(
+    coverage: &fallow_output::PublicApiSignatureCoverage,
+) -> Vec<String> {
+    let skipped = &coverage.entry_points_skipped;
+    if skipped.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "  public API signatures not compared: {} entry point{} (type-aware)",
+        skipped.len(),
+        crate::report::plural(skipped.len()),
+    )];
+    let named = skipped
+        .iter()
+        .filter(|entry| entry.touched)
+        .take(MAX_SKIPPED_LINES)
+        .collect::<Vec<_>>();
+    for entry in &named {
+        lines.push(format!(
+            "    skipped {} ({})",
+            entry.entry_point,
+            skipped_reason_text(entry)
+        ));
+    }
+    let rest = skipped.len() - named.len();
+    if rest > 0 {
+        let touched_rest = skipped.iter().filter(|entry| entry.touched).count() - named.len();
+        let more = if named.is_empty() { "" } else { " more" };
+        let qualifier = if touched_rest == 0 {
+            " that this change does not touch"
+        } else {
+            ""
+        };
+        lines.push(format!("    {rest}{more}{qualifier} (see --format json)"));
+    }
+    lines
+}
+
+/// The text of the reasons of one skipped entry point. When only one side
+/// has a gap, the text ends with `, base only` or `, head only`.
+fn skipped_reason_text(entry: &fallow_output::SkippedSignatureEntryPoint) -> String {
+    let project = entry.project.as_deref();
+    match (entry.base.as_deref(), entry.head.as_deref()) {
+        (Some(base), Some(head)) if base == head => reason_text(head, project),
+        (Some(base), Some(head)) => format!(
+            "head: {}, base: {}",
+            reason_text(head, project),
+            reason_text(base, project)
+        ),
+        (Some(base), None) => format!("{}, base only", reason_text(base, project)),
+        (None, Some(head)) => format!("{}, head only", reason_text(head, project)),
+        (None, None) => "no reason".to_string(),
+    }
+}
+
+fn reason_text(reason: &str, project: Option<&str>) -> String {
+    match reason {
+        "unknown-entry-point" => "in no TypeScript project".to_string(),
+        "declaration-file" => "declaration file".to_string(),
+        "wildcard-subpath" => "wildcard subpath".to_string(),
+        "blocking-diagnostics" => project.map_or_else(
+            || "blocking diagnostics".to_string(),
+            |project| format!("{project} has blocking diagnostics"),
+        ),
+        "evidence-limit" => "too many exports for one query".to_string(),
+        "signatures-unavailable" => "no signature data".to_string(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::signature_coverage_lines;
+    use fallow_output::{PublicApiSignatureCoverage, SkippedSignatureEntryPoint};
+
+    fn skipped(
+        entry_point: &str,
+        base: Option<&str>,
+        head: Option<&str>,
+        project: Option<&str>,
+        touched: bool,
+    ) -> SkippedSignatureEntryPoint {
+        SkippedSignatureEntryPoint {
+            entry_point: entry_point.to_string(),
+            base: base.map(str::to_string),
+            head: head.map(str::to_string),
+            project: project.map(str::to_string),
+            touched,
+        }
+    }
+
+    #[test]
+    fn signature_coverage_lines_caps_touched_rows_and_formats_side_qualifiers() {
+        let mut entries = vec![
+            skipped(
+                "packages/a/src/index.ts",
+                None,
+                Some("blocking-diagnostics"),
+                Some("packages/a/tsconfig.json"),
+                true,
+            ),
+            skipped(
+                "packages/b/src/index.ts",
+                Some("evidence-limit"),
+                None,
+                None,
+                true,
+            ),
+            skipped(
+                "packages/c/src/index.ts",
+                Some("signatures-unavailable"),
+                Some("unknown-entry-point"),
+                None,
+                true,
+            ),
+        ];
+        for index in 3..12 {
+            entries.push(skipped(
+                &format!("packages/p{index:02}/src/index.ts"),
+                Some("declaration-file"),
+                Some("declaration-file"),
+                None,
+                true,
+            ));
+        }
+        let lines = signature_coverage_lines(&PublicApiSignatureCoverage {
+            entry_points_compared: Vec::new(),
+            entry_points_skipped: entries,
+            entry_points_out_of_scope: Vec::new(),
+        });
+
+        assert_eq!(
+            lines[0],
+            "  public API signatures not compared: 12 entry points (type-aware)"
+        );
+        assert_eq!(
+            lines[1],
+            "    skipped packages/a/src/index.ts (packages/a/tsconfig.json has blocking diagnostics, head only)"
+        );
+        assert_eq!(
+            lines[2],
+            "    skipped packages/b/src/index.ts (too many exports for one query, base only)"
+        );
+        assert_eq!(
+            lines[3],
+            "    skipped packages/c/src/index.ts (head: in no TypeScript project, base: no signature data)"
+        );
+        assert_eq!(lines.len(), 12);
+        assert_eq!(lines[11], "    2 more (see --format json)");
     }
 }

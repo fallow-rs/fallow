@@ -552,6 +552,7 @@ mod tests {
             public_api_added: Vec::new(),
             public_api_removed: Vec::new(),
             public_api_changed: Vec::new(),
+            public_api_signature_coverage: None,
             dependency_added: Vec::new(),
             dependency_major_bumped: Vec::new(),
             workspace_dependency_added: Vec::new(),

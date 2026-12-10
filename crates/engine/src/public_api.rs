@@ -3,7 +3,8 @@
 use std::path::{Component, Path, PathBuf};
 
 use fallow_config::{
-    PackageJson, ResolvedConfig, TsconfigOutputMap, TsconfigOutputResolution, WorkspaceInfo,
+    PackageEntryField, PackageJson, ResolvedConfig, TsconfigOutputMap, TsconfigOutputResolution,
+    WorkspaceInfo,
 };
 use fallow_types::discover::FileId;
 use fallow_types::extract::ImportedName;
@@ -24,30 +25,182 @@ pub fn public_api_package_entry_points(
     root_pkg: Option<&PackageJson>,
     workspaces: &[WorkspaceInfo],
 ) -> FxHashSet<FileId> {
-    let graph = graph.as_graph();
-    let mut public_api_entry_points = FxHashSet::default();
-    let path_to_file_id = graph_path_to_file_id(graph);
-    let canonical_project_root =
-        dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
+    collect_public_api_entry_points(graph, config, root_pkg, workspaces).files
+}
 
-    add_root_public_api_entry_points(
-        &mut public_api_entry_points,
-        graph,
-        &path_to_file_id,
-        config,
-        root_pkg,
-        &canonical_project_root,
-    );
+/// The published entry points of a project graph, with the facts that the
+/// signature comparison of the review brief reads.
+#[derive(Debug, Default)]
+pub struct PublicApiEntryPoints {
+    /// The source path of each resolved entry point, sorted, without
+    /// duplicates. [`public_api_entry_paths_for_graph`] returns the same list.
+    pub paths: Vec<PathBuf>,
+    /// The paths of `paths` that only the `bin` field of a manifest names and
+    /// that have a JavaScript extension. Such a file runs as a command, so no
+    /// consumer imports it.
+    pub bin_scripts: FxHashSet<PathBuf>,
+    /// The target of each `exports` subpath with a `*`, as a root-relative
+    /// path with `/` separators, mapped to the sorted root-relative directories
+    /// of the manifests that declare it (`""` for the root package). The
+    /// resolver gives such a target no source file.
+    pub wildcard_targets: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// The published entry points of a project graph with their origin facts.
+#[must_use]
+pub fn public_api_entry_points_for_graph(
+    graph: &RetainedModuleGraph,
+    config: &ResolvedConfig,
+    workspaces: &[WorkspaceInfo],
+) -> PublicApiEntryPoints {
+    let root_pkg = fallow_config::load_dir_package_json(&config.root);
+    let collected = collect_public_api_entry_points(graph, config, root_pkg.as_ref(), workspaces);
+    let modules = graph.as_graph().modules();
+    let path_of = |file_id: &FileId| {
+        modules
+            .get(file_id.0 as usize)
+            .map(|module| module.path.clone())
+    };
+    let mut paths = collected
+        .files
+        .iter()
+        .filter_map(path_of)
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths.dedup();
+    let bin_scripts = collected
+        .bin_manifest_files
+        .difference(&collected.non_bin_manifest_files)
+        .filter_map(path_of)
+        .filter(|path| is_javascript_path(path))
+        .collect();
+    let wildcard_targets = collected
+        .wildcard_targets
+        .into_iter()
+        .map(|(target, packages)| (target, packages.into_iter().collect()))
+        .collect();
+    PublicApiEntryPoints {
+        paths,
+        bin_scripts,
+        wildcard_targets,
+    }
+}
+
+fn is_javascript_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "js" | "mjs" | "cjs" | "jsx"))
+}
+
+/// The entry points that the manifests of a project name.
+struct EntryPointCollector<'a> {
+    project_root: &'a Path,
+    canonical_project_root: PathBuf,
+    files: FxHashSet<FileId>,
+    /// The files that a manifest `bin` field names.
+    bin_manifest_files: FxHashSet<FileId>,
+    /// The files that a manifest field other than `bin` names.
+    non_bin_manifest_files: FxHashSet<FileId>,
+    /// Each `exports` wildcard target mapped to the root-relative directories
+    /// of the manifests that declare it (`""` for the root package).
+    wildcard_targets: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+}
+
+impl EntryPointCollector<'_> {
+    fn add_manifest_entry(&mut self, file_id: FileId, is_bin: bool) {
+        self.files.insert(file_id);
+        if is_bin {
+            self.bin_manifest_files.insert(file_id);
+        } else {
+            self.non_bin_manifest_files.insert(file_id);
+        }
+    }
+
+    /// Record a fallback source-index entry for a package without `exports`.
+    /// This fallback is not a manifest field, so a file that only `bin` names
+    /// keeps its `bin`-only origin.
+    fn add_fallback_entry(&mut self, file_id: FileId) {
+        self.files.insert(file_id);
+    }
+
+    fn relative_to_project(&self, path: &Path) -> Option<PathBuf> {
+        path.strip_prefix(self.project_root)
+            .ok()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                dunce::canonicalize(path)
+                    .ok()?
+                    .strip_prefix(&self.canonical_project_root)
+                    .ok()
+                    .map(Path::to_path_buf)
+            })
+    }
+
+    /// Record the root-relative target of an `exports` wildcard subpath and
+    /// the declaring package root.
+    fn add_wildcard_target(&mut self, package_root: &Path, entry: &str) {
+        let package_relative = self
+            .relative_to_project(package_root)
+            .unwrap_or_default()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let target = package_root.join(entry.trim_start_matches("./"));
+        let relative = target
+            .strip_prefix(self.project_root)
+            .ok()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                let canonical_package = dunce::canonicalize(package_root).ok()?;
+                let target = canonical_package.join(entry.trim_start_matches("./"));
+                target
+                    .strip_prefix(&self.canonical_project_root)
+                    .ok()
+                    .map(Path::to_path_buf)
+            });
+        if let Some(relative) = relative {
+            self.wildcard_targets
+                .entry(relative.to_string_lossy().replace('\\', "/"))
+                .or_default()
+                .insert(package_relative);
+        }
+    }
+}
+
+fn collect_public_api_entry_points<'a>(
+    graph: &RetainedModuleGraph,
+    config: &'a ResolvedConfig,
+    root_pkg: Option<&PackageJson>,
+    workspaces: &[WorkspaceInfo],
+) -> EntryPointCollector<'a> {
+    let graph = graph.as_graph();
+    let path_to_file_id = graph_path_to_file_id(graph);
+    let mut collector = EntryPointCollector {
+        project_root: &config.root,
+        canonical_project_root: dunce::canonicalize(&config.root)
+            .unwrap_or_else(|_| config.root.clone()),
+        files: FxHashSet::default(),
+        bin_manifest_files: FxHashSet::default(),
+        non_bin_manifest_files: FxHashSet::default(),
+        wildcard_targets: std::collections::BTreeMap::new(),
+    };
+    if let Some(pkg) = root_pkg {
+        add_package_public_api_entry_points(
+            &mut collector,
+            graph,
+            &path_to_file_id,
+            &config.root,
+            pkg,
+        );
+        add_exportless_package_source_indexes(&mut collector, graph, &config.root, pkg);
+    }
     add_workspace_public_api_entry_points(
-        &mut public_api_entry_points,
+        &mut collector,
         graph,
         &path_to_file_id,
         workspaces,
         &config.public_packages,
-        &canonical_project_root,
     );
-
-    public_api_entry_points
+    collector
 }
 
 /// Compute public export keys for a retained project graph.
@@ -152,22 +305,7 @@ pub fn public_api_entry_paths_for_graph(
     config: &ResolvedConfig,
     workspaces: &[WorkspaceInfo],
 ) -> Vec<PathBuf> {
-    let root_pkg = fallow_config::load_dir_package_json(&config.root);
-    let public_entries =
-        public_api_package_entry_points(graph, config, root_pkg.as_ref(), workspaces);
-    let mut paths = public_entries
-        .into_iter()
-        .filter_map(|file_id| {
-            graph
-                .as_graph()
-                .modules()
-                .get(file_id.0 as usize)
-                .map(|module| module.path.clone())
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
-    paths.dedup();
-    paths
+    public_api_entry_points_for_graph(graph, config, workspaces).paths
 }
 
 fn graph_path_to_file_id(graph: &fallow_graph::graph::ModuleGraph) -> FxHashMap<PathBuf, FileId> {
@@ -178,34 +316,12 @@ fn graph_path_to_file_id(graph: &fallow_graph::graph::ModuleGraph) -> FxHashMap<
         .collect()
 }
 
-fn add_root_public_api_entry_points(
-    public_api_entry_points: &mut FxHashSet<FileId>,
-    graph: &fallow_graph::graph::ModuleGraph,
-    path_to_file_id: &FxHashMap<PathBuf, FileId>,
-    config: &ResolvedConfig,
-    root_pkg: Option<&PackageJson>,
-    canonical_project_root: &Path,
-) {
-    if let Some(pkg) = root_pkg {
-        add_package_public_api_entry_points(
-            public_api_entry_points,
-            graph,
-            path_to_file_id,
-            &config.root,
-            pkg,
-            canonical_project_root,
-        );
-        add_exportless_package_source_indexes(public_api_entry_points, graph, &config.root, pkg);
-    }
-}
-
 fn add_workspace_public_api_entry_points(
-    public_api_entry_points: &mut FxHashSet<FileId>,
+    collector: &mut EntryPointCollector<'_>,
     graph: &fallow_graph::graph::ModuleGraph,
     path_to_file_id: &FxHashMap<PathBuf, FileId>,
     workspaces: &[WorkspaceInfo],
     public_packages: &[String],
-    canonical_project_root: &Path,
 ) {
     for workspace in workspaces
         .iter()
@@ -215,29 +331,22 @@ fn add_workspace_public_api_entry_points(
             continue;
         };
         add_package_public_api_entry_points(
-            public_api_entry_points,
+            collector,
             graph,
             path_to_file_id,
             &workspace.root,
             &pkg,
-            canonical_project_root,
         );
-        add_exportless_package_source_indexes(
-            public_api_entry_points,
-            graph,
-            &workspace.root,
-            &pkg,
-        );
+        add_exportless_package_source_indexes(collector, graph, &workspace.root, &pkg);
     }
 }
 
 fn add_package_public_api_entry_points(
-    public_api_entry_points: &mut FxHashSet<FileId>,
+    collector: &mut EntryPointCollector<'_>,
     graph: &fallow_graph::graph::ModuleGraph,
     path_to_file_id: &FxHashMap<PathBuf, FileId>,
     package_root: &Path,
     package_json: &PackageJson,
-    canonical_project_root: &Path,
 ) {
     if package_json.private.unwrap_or(false) {
         return;
@@ -247,11 +356,19 @@ fn add_package_public_api_entry_points(
     let resolver = graph.package_entry_resolver(package_root);
     let file_id_for =
         |path: &Path| resolver.file_id(path, |candidate| path_to_file_id.get(candidate).copied());
-    for entry in package_json.entry_points() {
+    let canonical_project_root = collector.canonical_project_root.clone();
+    for (field, entry) in package_json.entry_points_by_field() {
+        if field == PackageEntryField::Exports
+            && entry.contains('*')
+            && !entry_has_parent_dir(&entry)
+        {
+            collector.add_wildcard_target(package_root, &entry);
+            continue;
+        }
         let Some(entry_point) = resolve_public_api_entry_path(
             package_root,
             &entry,
-            canonical_project_root,
+            &canonical_project_root,
             EntryPointSource::PackageJsonExports,
             &output_map,
             &|path| file_id_for(path).is_some(),
@@ -260,7 +377,7 @@ fn add_package_public_api_entry_points(
         };
 
         if let Some(file_id) = file_id_for(&entry_point.path) {
-            public_api_entry_points.insert(file_id);
+            collector.add_manifest_entry(file_id, field == PackageEntryField::Bin);
         }
     }
 }
@@ -405,7 +522,7 @@ fn try_source_index_fallback(base: &Path) -> Option<PathBuf> {
 }
 
 fn add_exportless_package_source_indexes(
-    public_api_entry_points: &mut FxHashSet<FileId>,
+    collector: &mut EntryPointCollector<'_>,
     graph: &fallow_graph::graph::ModuleGraph,
     package_root: &Path,
     package_json: &PackageJson,
@@ -424,7 +541,7 @@ fn add_exportless_package_source_indexes(
             .iter()
             .any(|root| is_source_index_under_package(&module.path, root))
         {
-            public_api_entry_points.insert(module.file_id);
+            collector.add_fallback_entry(module.file_id);
         }
     }
 }
@@ -826,6 +943,143 @@ mod tests {
                 .iter()
                 .any(|path| path.ends_with("src/index.ts")),
             "the legacy dist/src convention should still resolve without a matching config"
+        );
+    }
+
+    #[test]
+    fn public_entry_points_classify_bin_scripts_and_wildcard_subpaths() {
+        let directory = tempfile::tempdir().expect("temporary project directory");
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("src")).expect("src directory");
+        std::fs::create_dir_all(root.join("bin")).expect("bin directory");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{
+                "name": "cli-and-lib",
+                "exports": {
+                    ".": "./src/index.ts",
+                    "./shared": "./bin/shared.js",
+                    "./*": "./src/*.ts"
+                },
+                "bin": {
+                    "only-js": "./bin/cli.js",
+                    "shared": "./bin/shared.js",
+                    "typed": "./bin/typed.ts"
+                }
+            }"#,
+        )
+        .expect("package manifest");
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").expect("index");
+        std::fs::write(root.join("bin/cli.js"), "console.log(1);\n").expect("cli");
+        std::fs::write(root.join("bin/shared.js"), "export const b = 2;\n").expect("shared");
+        std::fs::write(root.join("bin/typed.ts"), "export const c = 3;\n").expect("typed");
+
+        let session = AnalysisSession::load_with_config(root, None, |_| {}).expect("project loads");
+        let artifacts = session
+            .analyze_dead_code_with_artifacts(false, true)
+            .expect("analysis succeeds");
+        let graph = artifacts.graph.expect("retained graph");
+        let entry_points =
+            public_api_entry_points_for_graph(&graph, session.config(), session.workspaces());
+
+        assert!(entry_points.bin_scripts.contains(&root.join("bin/cli.js")));
+        assert!(
+            !entry_points
+                .bin_scripts
+                .contains(&root.join("bin/shared.js")),
+            "a file that exports also names is not bin-only"
+        );
+        assert!(
+            !entry_points
+                .bin_scripts
+                .contains(&root.join("bin/typed.ts")),
+            "a TypeScript bin file is not a JS-only bin script"
+        );
+        assert_eq!(
+            entry_points.wildcard_targets,
+            std::collections::BTreeMap::from([("src/*.ts".to_string(), vec![String::new()])])
+        );
+    }
+
+    #[test]
+    fn bin_source_index_without_exports_stays_bin_only() {
+        let directory = tempfile::tempdir().expect("temporary project directory");
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("src/cli")).expect("cli directory");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name": "cli-only", "bin": "./src/cli/index.js"}"#,
+        )
+        .expect("package manifest");
+        std::fs::write(root.join("src/cli/index.js"), "console.log(1);\n").expect("cli");
+        std::fs::write(root.join("src/index.js"), "export const x = 1;\n").expect("lib");
+
+        let session = AnalysisSession::load_with_config(root, None, |_| {}).expect("project loads");
+        let artifacts = session
+            .analyze_dead_code_with_artifacts(false, true)
+            .expect("analysis succeeds");
+        let graph = artifacts.graph.expect("retained graph");
+        let entry_points =
+            public_api_entry_points_for_graph(&graph, session.config(), session.workspaces());
+
+        assert!(
+            entry_points
+                .bin_scripts
+                .contains(&root.join("src/cli/index.js")),
+            "source-index fallback must not erase a bin-only origin"
+        );
+        assert!(
+            !entry_points
+                .bin_scripts
+                .contains(&root.join("src/index.js")),
+            "an unmentioned source index is not a bin script"
+        );
+    }
+
+    #[test]
+    fn wildcard_target_records_its_declaring_manifest_package() {
+        let directory = tempfile::tempdir().expect("temporary project directory");
+        let root = directory.path();
+        std::fs::create_dir_all(root.join("src")).expect("src directory");
+        std::fs::create_dir_all(root.join("packages/nested/features")).expect("nested dir");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{
+                "name": "root-pkg",
+                "workspaces": ["packages/*"],
+                "exports": {
+                    ".": "./src/index.ts",
+                    "./features/*": "./packages/nested/features/*.js"
+                }
+            }"#,
+        )
+        .expect("root manifest");
+        std::fs::write(
+            root.join("packages/nested/package.json"),
+            r#"{"name": "nested", "private": true}"#,
+        )
+        .expect("nested manifest");
+        std::fs::write(root.join("src/index.ts"), "export const root = 1;\n").expect("root");
+        std::fs::write(
+            root.join("packages/nested/features/a.js"),
+            "export const a = 1;\n",
+        )
+        .expect("feature");
+
+        let session = AnalysisSession::load_with_config(root, None, |_| {}).expect("project loads");
+        let artifacts = session
+            .analyze_dead_code_with_artifacts(false, true)
+            .expect("analysis succeeds");
+        let graph = artifacts.graph.expect("retained graph");
+        let entry_points =
+            public_api_entry_points_for_graph(&graph, session.config(), session.workspaces());
+
+        assert_eq!(
+            entry_points.wildcard_targets,
+            std::collections::BTreeMap::from([(
+                "packages/nested/features/*.js".to_string(),
+                vec![String::new()],
+            )])
         );
     }
 }

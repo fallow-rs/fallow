@@ -397,7 +397,7 @@ fn build_partition_facts(result: &AuditResult) -> PartitionFacts {
 #[path = "audit_brief_branching.rs"]
 mod branching;
 #[path = "audit_brief_deltas_human.rs"]
-mod deltas_human;
+pub mod deltas_human;
 use deltas_human::print_deltas_human;
 #[path = "audit_brief_focus.rs"]
 mod focus;

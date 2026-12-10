@@ -1,7 +1,8 @@
 pub use fallow_api::review_deltas::*;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use fallow_api::public_signature_coverage::{PublicSignatureSide, compare_public_signatures};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::audit_brief::ReviewDeltas;
@@ -10,33 +11,41 @@ use crate::check::CheckResult;
 /// The review deltas of the head check against the base snapshot, when both
 /// exist.
 pub(super) fn compute_review_deltas(
-    check: Option<&CheckResult>,
-    base_snapshot: Option<&fallow_api::audit_run::AuditKeySnapshot>,
+    input: &super::AuditBriefDataInput<'_>,
 ) -> Option<ReviewDeltas> {
-    check.zip(base_snapshot).map(|(check, base)| {
+    input.check.zip(input.base_snapshot).map(|(check, base)| {
         let head_public_api = check.public_api_keys.clone().unwrap_or_default();
-        build_review_deltas(
+        let mut deltas = build_review_deltas(
             &boundary_edge_keys(&check.results.boundary_violations),
             &cycle_keys(&check.results.circular_dependencies, &check.config.root),
             &head_public_api,
-            check.public_api_signatures.complete(),
+            check.public_api_signatures.side(),
             base,
-        )
+        );
+        if let Some(coverage) = deltas.public_api_signature_coverage.as_mut() {
+            mark_touched_entry_points(coverage, check, input.opts.root, input.changed_files);
+        }
+        deltas
     })
 }
 
 /// Build the deltas from head sets vs the base snapshot, sorted for
 /// determinism. An addition compares against every base, a removal against
 /// the keys that every base exposes. A signature change compares the head
-/// fingerprints with those of every base.
+/// signatures of each compared entry point with those of every base.
 #[must_use]
 fn build_review_deltas(
     head_boundary: &FxHashSet<String>,
     head_cycles: &FxHashSet<String>,
     head_public_api: &FxHashSet<String>,
-    head_signatures: Option<&FxHashMap<String, String>>,
+    head_signatures: Option<&PublicSignatureSide>,
     base: &fallow_api::audit_run::AuditKeySnapshot,
 ) -> ReviewDeltas {
+    let signatures = compare_public_signatures(
+        head_signatures,
+        base.public_api_signatures.as_ref(),
+        &base.inherited_public_api_signatures,
+    );
     ReviewDeltas {
         boundary_introduced: introduced_keys(head_boundary, &base.boundary_edges),
         cycle_introduced: introduced_keys(head_cycles, &base.cycles),
@@ -46,15 +55,76 @@ fn build_review_deltas(
             base.public_api_removal_base(),
             &base.public_api_consumers,
         ),
-        public_api_changed: public_api_signature_changes(
-            head_signatures,
-            base.public_api_signature_bases().as_deref(),
-        ),
+        public_api_changed: signatures.changed,
+        public_api_signature_coverage: signatures.coverage,
         dependency_added: Vec::new(),
         dependency_major_bumped: Vec::new(),
         workspace_dependency_added: Vec::new(),
         workspace_package_added: Vec::new(),
     }
+}
+
+/// Mark each skipped entry point that the change touches. An entry point is
+/// touched when its file, or a file that it reaches in the module graph, is a
+/// changed file. A wildcard subpath has no file, so it is touched when the
+/// change has a file in its package.
+fn mark_touched_entry_points(
+    coverage: &mut fallow_output::PublicApiSignatureCoverage,
+    check: &CheckResult,
+    root: &Path,
+    changed_files: &FxHashSet<PathBuf>,
+) {
+    let changed = changed_files
+        .iter()
+        .map(|path| fallow_engine::module_graph::relative_key_path(path, root))
+        .collect::<FxHashSet<_>>();
+    let reaching = check.impact_closure.as_ref().map(|closure| {
+        closure
+            .in_diff
+            .iter()
+            .chain(&closure.affected_not_shown)
+            .map(String::as_str)
+            .collect::<FxHashSet<_>>()
+    });
+    let package_roots = check
+        .workspaces
+        .iter()
+        .map(|workspace| fallow_engine::module_graph::relative_key_path(&workspace.root, root))
+        .collect::<Vec<_>>();
+    let head_wildcard_packages = check
+        .public_api_signatures
+        .side()
+        .map(|side| &side.wildcard_packages);
+    for skipped in &mut coverage.entry_points_skipped {
+        let path = skipped.entry_point.as_str();
+        skipped.touched = if path.contains('*') {
+            if let Some(declaring_packages) = head_wildcard_packages.and_then(|map| map.get(path)) {
+                changed.iter().any(|file| {
+                    let changed_package = package_of(file, &package_roots);
+                    declaring_packages
+                        .iter()
+                        .any(|package| package == changed_package)
+                })
+            } else {
+                let package = package_of(path, &package_roots);
+                changed
+                    .iter()
+                    .any(|file| package_of(file, &package_roots) == package)
+            }
+        } else {
+            changed.contains(path) || reaching.as_ref().is_some_and(|files| files.contains(path))
+        };
+    }
+}
+
+/// The root-relative directory of the package that holds `path`: the longest
+/// workspace root that contains it, or the empty root package.
+fn package_of<'a>(path: &str, package_roots: &'a [String]) -> &'a str {
+    package_roots
+        .iter()
+        .filter(|package| !package.is_empty() && path.starts_with(&format!("{package}/")))
+        .max_by_key(|package| package.len())
+        .map_or("", String::as_str)
 }
 
 /// Compute the exports-aware public-export key set from a check result's retained

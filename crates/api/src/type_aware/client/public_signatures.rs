@@ -7,6 +7,8 @@
 
 use super::queries::MAX_REQUESTED_ENTRY_POINTS;
 use super::*;
+use crate::public_signature_coverage::{EntryPointSignatures, SignatureGap};
+use rustc_hash::FxHashSet;
 
 /// The most items of each API-surface collection that the signature query
 /// returns. The companion accepts the same bound as for a type-coupling query.
@@ -15,16 +17,19 @@ const PUBLIC_SIGNATURE_EVIDENCE_LIMIT: usize = TYPE_COUPLING_EVIDENCE_LIMIT;
 /// Append the signature query for `entry_points` to a dead-code batch, and
 /// return whether the batch now holds it.
 ///
-/// No query is sent without an entry point, with more entry points than one
+/// No query is sent when the caller asked for no signatures, without an entry point, with more entry points than one
 /// query accepts, or when the batch already holds the most queries that the
 /// companion accepts. The run then has no signature set, and the brief does
 /// not report signature changes.
 pub(super) fn append_query(
     root: &Path,
-    entry_points: &[PathBuf],
+    entry_points: Option<&[PathBuf]>,
     queries: &mut Vec<SemanticQuery>,
     targets: &mut BTreeMap<usize, QueryTarget>,
 ) -> Result<bool, TypeAwareError> {
+    let Some(entry_points) = entry_points else {
+        return Ok(false);
+    };
     if entry_points.is_empty()
         || entry_points.len() > MAX_REQUESTED_ENTRY_POINTS
         || queries.len() >= MAX_SEMANTIC_QUERIES
@@ -94,52 +99,108 @@ pub(super) fn send_with_fallback(
     }
 }
 
-/// The signature fingerprint of each public export, or `None` when the
-/// companion did not return the complete set.
+/// The signature evidence of each requested entry point, in request order,
+/// or `None` when the result does not decode.
 ///
-/// A partial set cannot prove that the other exports kept their signature,
-/// so the brief must not compare it.
+/// An entry point is complete when its row is complete and the result holds
+/// each of its entries. A row with fewer entries than its `entry_count` lost
+/// entries to the evidence limit, so it gets the reason `evidence-limit`. A
+/// row that is not complete keeps the reason of the companion and names the
+/// first owner project that is not ready.
 pub(super) fn decode(
     query: &SemanticQuery,
     result: &SemanticQueryResponse,
-) -> Option<FxHashMap<String, String>> {
-    if result.status != SemanticCompleteness::Complete
-        || result.truncated
-        || !result.omissions.is_empty()
-    {
-        return None;
+    projects: &[SemanticProjectResponse],
+) -> Option<Vec<EntryPointSignatures>> {
+    let (rows, entries) = match decode_api_surface_data(query, result).ok()? {
+        Some(data) => (data.entry_points, data.entries),
+        None => (
+            serde_json::from_value::<Vec<ApiSurfaceEntryPointData>>(
+                result.data.get("entry_points")?.clone(),
+            )
+            .ok()?,
+            Vec::new(),
+        ),
+    };
+    let mut signatures = vec![Vec::new(); rows.len()];
+    for entry in &entries {
+        let key = signature_key(entry);
+        for index in &entry.entry_point_indexes {
+            signatures[*index].push((key.clone(), entry.signature_fingerprint.clone()));
+        }
     }
-    let data = decode_api_surface_data(query, result).ok().flatten()?;
-    (data.entries.len() == data.total_entry_count).then(|| signature_map(&data.entries))
+    let not_ready = projects
+        .iter()
+        .filter(|project| {
+            matches!(
+                project.status,
+                TypeAwareProjectStatus::Unavailable | TypeAwareProjectStatus::Abstained
+            )
+        })
+        .map(|project| project.config.as_str())
+        .collect::<FxHashSet<_>>();
+    Some(
+        rows.iter()
+            .zip(signatures)
+            .map(|(row, mut signatures)| {
+                let returned = signatures.len();
+                signatures.sort_unstable();
+                signatures.dedup();
+                EntryPointSignatures {
+                    gap: row_gap(row, returned, &not_ready),
+                    bin_script: false,
+                    signatures,
+                }
+            })
+            .collect(),
+    )
 }
 
-/// Key each entry as `<declaration path>::<exported name>`. The key of a
+fn row_gap(
+    row: &ApiSurfaceEntryPointData,
+    returned: usize,
+    not_ready: &FxHashSet<&str>,
+) -> Option<SignatureGap> {
+    if row.status != SemanticCompleteness::Complete {
+        return Some(SignatureGap {
+            reason: row
+                .reason_code
+                .map_or_else(|| "unknown-entry-point".to_string(), gap_reason_code),
+            project: row
+                .projects
+                .iter()
+                .find(|project| not_ready.contains(project.as_str()))
+                .cloned(),
+        });
+    }
+    (returned < row.entry_count).then(|| SignatureGap {
+        reason: crate::public_signature_coverage::EVIDENCE_LIMIT.to_string(),
+        project: None,
+    })
+}
+
+/// The wire code of a gap reason, for example `blocking-diagnostics`.
+fn gap_reason_code(reason: SemanticGapReason) -> String {
+    serde_json::to_value(reason)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{reason:?}"))
+}
+
+/// Key an entry as `<declaration path>::<exported name>`. The key of a
 /// type-namespace entry ends in `:type`, so a value and a type with one name
 /// keep separate keys, and a new value beside a type does not move a key.
-/// One key with fingerprints from more than one project keeps all of them, so
-/// a change in any project shows.
-fn signature_map(entries: &[ApiSurfaceEntryData]) -> FxHashMap<String, String> {
-    let mut fingerprints: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
-    for entry in entries {
-        let suffix = if entry.exposed.namespace == SemanticNamespace::Type {
-            ":type"
-        } else {
-            ""
-        };
-        let key = format!(
-            "{}::{}{suffix}",
-            entry.exposed.path.to_string_lossy().replace('\\', "/"),
-            entry.exposed.exported_name
-        );
-        fingerprints
-            .entry(key)
-            .or_default()
-            .insert(entry.signature_fingerprint.as_str());
-    }
-    fingerprints
-        .into_iter()
-        .map(|(key, values)| (key, values.into_iter().collect::<Vec<_>>().join(",")))
-        .collect()
+fn signature_key(entry: &ApiSurfaceEntryData) -> String {
+    let suffix = if entry.exposed.namespace == SemanticNamespace::Type {
+        ":type"
+    } else {
+        ""
+    };
+    format!(
+        "{}::{}{suffix}",
+        entry.exposed.path.to_string_lossy().replace('\\', "/"),
+        entry.exposed.exported_name
+    )
 }
 
 #[cfg(test)]
@@ -151,6 +212,7 @@ mod tests {
         name: &str,
         namespace: SemanticNamespace,
         fingerprint: &str,
+        entry_point_indexes: Vec<usize>,
     ) -> ApiSurfaceEntryData {
         let symbol = SemanticSymbol {
             path: PathBuf::from(path),
@@ -168,62 +230,321 @@ mod tests {
             signature_fingerprint: fingerprint.to_string(),
             referenced_types: Vec::new(),
             total_referenced_type_count: 0,
-            entry_point_indexes: vec![0],
+            entry_point_indexes,
+        }
+    }
+
+    fn api_surface_query(entry_points: &[&str]) -> SemanticQuery {
+        SemanticQuery::ApiSurface {
+            id: 0,
+            entry_points: entry_points
+                .iter()
+                .map(|path| (*path).to_string())
+                .collect(),
+            include_cycles: false,
+            private_leak_candidates: Vec::new(),
+            evidence_limit: Some(PUBLIC_SIGNATURE_EVIDENCE_LIMIT),
+        }
+    }
+
+    fn project_response(config: &str, status: TypeAwareProjectStatus) -> SemanticProjectResponse {
+        SemanticProjectResponse {
+            config: config.to_string(),
+            effective_config_hash: "hash".to_string(),
+            source: TypeAwareProjectSource::Auto,
+            status,
+            candidate_count: 0,
+            confirmed_used_count: 0,
+            contract_preserved_count: 0,
+            no_static_references_count: 0,
+            fix_eligible_count: 0,
+            unresolved_count: 0,
+            abstained_count: 0,
+            reason_code: (status == TypeAwareProjectStatus::Unavailable)
+                .then_some(SemanticGapReason::BlockingDiagnostics),
+            blocking_diagnostic_count: usize::from(status == TypeAwareProjectStatus::Unavailable),
+            source_file_count: 1,
+            program_reused: false,
+            program_reused_from_previous_snapshot: None,
+            snapshot_revision: None,
+            invalidation_kind: None,
+        }
+    }
+
+    fn api_surface_response(
+        status: SemanticCompleteness,
+        entry_points: &[ApiSurfaceEntryPointData],
+        entries: &[ApiSurfaceEntryData],
+        total_entry_count: usize,
+        omissions: Vec<SemanticOmission>,
+    ) -> SemanticQueryResponse {
+        let confirmation_complete = status != SemanticCompleteness::Unavailable
+            && omissions
+                .iter()
+                .all(|omission| omission.reason_code == SemanticGapReason::EvidenceLimit);
+        let data = serde_json::json!({
+            "entry_points": entry_points.iter().map(|row| serde_json::json!({
+                "path": row.path,
+                "status": row.status,
+                "reason_code": row.reason_code,
+                "projects": row.projects,
+                "entry_count": row.entry_count,
+            })).collect::<Vec<_>>(),
+            "exports": [],
+            "total_export_count": 0,
+            "entries": entries.iter().map(|item| serde_json::json!({
+                "exposed": item.exposed,
+                "origin": item.origin,
+                "signature_fingerprint": item.signature_fingerprint,
+                "referenced_types": [],
+                "total_referenced_type_count": item.total_referenced_type_count,
+                "entry_point_indexes": item.entry_point_indexes,
+            })).collect::<Vec<_>>(),
+            "total_entry_count": total_entry_count,
+            "leaks": [],
+            "total_leak_count": 0,
+            "public_signature_edges": [],
+            "total_public_signature_edge_count": 0,
+            "private_leak_confirmation": {
+                "requested_candidate_count": 0,
+                "confirmed_candidate_ids": [],
+                "confirmation_complete": confirmation_complete,
+            },
+        });
+        SemanticQueryResponse {
+            query_id: 0,
+            operation: SemanticOperation::ApiSurface,
+            assertion: "api-surface".to_string(),
+            status,
+            reason_code: None,
+            evidence: Vec::new(),
+            total_evidence_count: 0,
+            truncated: entries.len() < total_entry_count,
+            omissions,
+            actions: Vec::new(),
+            data,
         }
     }
 
     #[test]
-    fn a_type_that_shares_a_value_name_keeps_its_own_key() {
-        let map = signature_map(&[
-            entry("src/a.ts", "Shape", SemanticNamespace::Value, "sha256:v"),
-            entry("src/a.ts", "Shape", SemanticNamespace::Type, "sha256:t"),
-            entry("src/a.ts", "Only", SemanticNamespace::Type, "sha256:o"),
+    fn decode_returns_complete_and_skipped_entry_points_for_a_partial_result() {
+        let query = api_surface_query(&[
+            "packages/core/src/index.ts",
+            "packages/forms/src/index.ts",
+            "packages/tool/src/main.ts",
         ]);
+        let result = api_surface_response(
+            SemanticCompleteness::Partial,
+            &[
+                ApiSurfaceEntryPointData {
+                    path: "packages/core/src/index.ts".to_string(),
+                    status: SemanticCompleteness::Complete,
+                    reason_code: None,
+                    projects: vec!["packages/core/tsconfig.json".to_string()],
+                    entry_count: 2,
+                },
+                ApiSurfaceEntryPointData {
+                    path: "packages/forms/src/index.ts".to_string(),
+                    status: SemanticCompleteness::Unavailable,
+                    reason_code: Some(SemanticGapReason::BlockingDiagnostics),
+                    projects: vec![
+                        "packages/core/tsconfig.json".to_string(),
+                        "packages/forms/tsconfig.json".to_string(),
+                    ],
+                    entry_count: 0,
+                },
+                ApiSurfaceEntryPointData {
+                    path: "packages/tool/src/main.ts".to_string(),
+                    status: SemanticCompleteness::Unavailable,
+                    reason_code: Some(SemanticGapReason::UnknownEntryPoint),
+                    projects: Vec::new(),
+                    entry_count: 0,
+                },
+            ],
+            &[
+                entry(
+                    "packages/core/src/a.ts",
+                    "Shape",
+                    SemanticNamespace::Value,
+                    "sha256:v",
+                    vec![0],
+                ),
+                entry(
+                    "packages/core/src/a.ts",
+                    "Shape",
+                    SemanticNamespace::Type,
+                    "sha256:t",
+                    vec![0],
+                ),
+            ],
+            2,
+            vec![SemanticOmission {
+                reason_code: SemanticGapReason::BlockingDiagnostics,
+                count: 1,
+            }],
+        );
+        let projects = vec![
+            project_response(
+                "packages/core/tsconfig.json",
+                TypeAwareProjectStatus::Complete,
+            ),
+            project_response(
+                "packages/forms/tsconfig.json",
+                TypeAwareProjectStatus::Unavailable,
+            ),
+        ];
 
+        let decoded = decode(&query, &result, &projects).expect("partial result decodes");
+
+        assert_eq!(decoded.len(), 3);
+        assert_eq!(decoded[0].gap, None);
         assert_eq!(
-            map.get("src/a.ts::Shape").map(String::as_str),
-            Some("sha256:v")
+            decoded[0].signatures,
+            vec![
+                (
+                    "packages/core/src/a.ts::Shape".to_string(),
+                    "sha256:v".to_string()
+                ),
+                (
+                    "packages/core/src/a.ts::Shape:type".to_string(),
+                    "sha256:t".to_string()
+                ),
+            ]
         );
         assert_eq!(
-            map.get("src/a.ts::Shape:type").map(String::as_str),
-            Some("sha256:t")
+            decoded[1].gap,
+            Some(SignatureGap {
+                reason: "blocking-diagnostics".to_string(),
+                project: Some("packages/forms/tsconfig.json".to_string()),
+            })
         );
         assert_eq!(
-            map.get("src/a.ts::Only:type").map(String::as_str),
-            Some("sha256:o")
+            decoded[2].gap,
+            Some(SignatureGap {
+                reason: "unknown-entry-point".to_string(),
+                project: None,
+            })
         );
-        assert_eq!(map.len(), 3);
     }
 
     #[test]
-    fn one_export_in_two_projects_keeps_both_fingerprints() {
-        let map = signature_map(&[
-            entry("src/a.ts", "f", SemanticNamespace::Value, "sha256:2"),
-            entry("src/a.ts", "f", SemanticNamespace::Value, "sha256:1"),
-        ]);
+    fn decode_skips_only_entry_points_that_lost_entries_to_the_evidence_limit() {
+        let query = api_surface_query(&["packages/a/src/index.ts", "packages/b/src/index.ts"]);
+        let result = api_surface_response(
+            SemanticCompleteness::Partial,
+            &[
+                ApiSurfaceEntryPointData {
+                    path: "packages/a/src/index.ts".to_string(),
+                    status: SemanticCompleteness::Complete,
+                    reason_code: None,
+                    projects: vec!["tsconfig.json".to_string()],
+                    entry_count: 1,
+                },
+                ApiSurfaceEntryPointData {
+                    path: "packages/b/src/index.ts".to_string(),
+                    status: SemanticCompleteness::Complete,
+                    reason_code: None,
+                    projects: vec!["tsconfig.json".to_string()],
+                    entry_count: 2,
+                },
+            ],
+            &[
+                entry(
+                    "packages/a/src/index.ts",
+                    "a",
+                    SemanticNamespace::Value,
+                    "sha256:a",
+                    vec![0],
+                ),
+                entry(
+                    "packages/b/src/index.ts",
+                    "b1",
+                    SemanticNamespace::Value,
+                    "sha256:b1",
+                    vec![1],
+                ),
+            ],
+            3,
+            vec![SemanticOmission {
+                reason_code: SemanticGapReason::EvidenceLimit,
+                count: 1,
+            }],
+        );
+        let projects = vec![project_response(
+            "tsconfig.json",
+            TypeAwareProjectStatus::Complete,
+        )];
 
+        let decoded = decode(&query, &result, &projects).expect("truncated result decodes");
+
+        assert_eq!(decoded[0].gap, None, "a received all of its entries");
         assert_eq!(
-            map.get("src/a.ts::f").map(String::as_str),
-            Some("sha256:1,sha256:2")
+            decoded[1].gap,
+            Some(SignatureGap {
+                reason: "evidence-limit".to_string(),
+                project: None,
+            }),
+            "b lost one entry to the evidence limit"
         );
     }
 
     #[test]
-    fn a_new_value_beside_an_unchanged_type_is_no_signature_change() {
-        let base = signature_map(&[entry(
-            "src/a.ts",
-            "Shape",
-            SemanticNamespace::Type,
-            "sha256:t",
-        )]);
-        let head = signature_map(&[
-            entry("src/a.ts", "Shape", SemanticNamespace::Value, "sha256:v"),
-            entry("src/a.ts", "Shape", SemanticNamespace::Type, "sha256:t"),
-        ]);
+    fn decode_counts_returned_entries_before_deduping_identical_fingerprints() {
+        // Two owner projects can emit two entries with the same key and
+        // fingerprint. Counting after dedup would misread the entry point as
+        // truncated by the evidence limit.
+        let query = api_surface_query(&["packages/vite/src/node/index.ts"]);
+        let result = api_surface_response(
+            SemanticCompleteness::Complete,
+            &[ApiSurfaceEntryPointData {
+                path: "packages/vite/src/node/index.ts".to_string(),
+                status: SemanticCompleteness::Complete,
+                reason_code: None,
+                projects: vec![
+                    "packages/vite/src/module-runner/tsconfig.json".to_string(),
+                    "packages/vite/src/node/tsconfig.json".to_string(),
+                ],
+                entry_count: 2,
+            }],
+            &[
+                entry(
+                    "packages/vite/src/node/utils.ts",
+                    "normalizePath",
+                    SemanticNamespace::Value,
+                    "sha256:same",
+                    vec![0],
+                ),
+                entry(
+                    "packages/vite/src/node/utils.ts",
+                    "normalizePath",
+                    SemanticNamespace::Value,
+                    "sha256:same",
+                    vec![0],
+                ),
+            ],
+            2,
+            Vec::new(),
+        );
+        let projects = vec![
+            project_response(
+                "packages/vite/src/module-runner/tsconfig.json",
+                TypeAwareProjectStatus::Complete,
+            ),
+            project_response(
+                "packages/vite/src/node/tsconfig.json",
+                TypeAwareProjectStatus::Complete,
+            ),
+        ];
 
-        assert!(
-            crate::review_deltas::public_api_signature_changes(Some(&head), Some(&[&base]))
-                .is_empty()
+        let decoded = decode(&query, &result, &projects).expect("complete result decodes");
+
+        assert_eq!(decoded[0].gap, None);
+        assert_eq!(
+            decoded[0].signatures,
+            vec![(
+                "packages/vite/src/node/utils.ts::normalizePath".to_string(),
+                "sha256:same".to_string()
+            )]
         );
     }
 
@@ -270,14 +591,10 @@ mod tests {
         };
         let mut queries = vec![coupling];
         let mut targets = BTreeMap::new();
+        let entry_paths = [root.join("src/index.ts")];
         assert!(
-            append_query(
-                root,
-                &[root.join("src/index.ts")],
-                &mut queries,
-                &mut targets
-            )
-            .expect("the query fits")
+            append_query(root, Some(&entry_paths), &mut queries, &mut targets)
+                .expect("the query fits")
         );
         let mut request = request_with(queries);
         let mut sends = 0;
@@ -324,14 +641,10 @@ mod tests {
         };
         let mut queries = vec![filler; MAX_SEMANTIC_QUERIES];
         let mut targets = BTreeMap::new();
+        let entry_paths = [root.join("src/index.ts")];
 
-        append_query(
-            root,
-            &[root.join("src/index.ts")],
-            &mut queries,
-            &mut targets,
-        )
-        .expect("a full batch is no error");
+        append_query(root, Some(&entry_paths), &mut queries, &mut targets)
+            .expect("a full batch is no error");
 
         assert_eq!(queries.len(), MAX_SEMANTIC_QUERIES);
         assert!(targets.is_empty());

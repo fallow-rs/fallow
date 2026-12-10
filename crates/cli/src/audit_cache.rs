@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
+use fallow_api::public_signature_coverage::{
+    EntryPointSignatures, PublicSignatureSide, SignatureGap,
+};
 use fallow_output::{ExceededThreshold, FindingSeverity};
 use fallow_types::audit_cache::{
     AuditCacheKeyBuilder, AuditConfigFingerprint, AuditCoverageFileFingerprint,
@@ -96,7 +99,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// `package_cycles`, `prop_drilling_chains`) before focus filtering (#6113). A
 /// version-31 snapshot drops those keys when their use sites fall outside the
 /// focus set, so a moved inherited finding looks new.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 32;
+/// Version 33 stores the signature evidence of each published entry point
+/// (#6094). A version-32 snapshot holds only one flat map for all entry
+/// points, so the comparison cannot report coverage for each entry point.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 33;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -147,9 +153,9 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) public_api: Vec<String>,
     /// Workspace consumers of each public export, sorted by key.
     pub(super) public_api_consumers: Vec<(String, Vec<String>)>,
-    /// Signature fingerprint of each public export, sorted by key. `None`
-    /// when the base pass had no complete type-aware signature set.
-    pub(super) public_api_signatures: Option<Vec<(String, String)>>,
+    /// Signature evidence of each published entry point, sorted by path.
+    /// `None` when the base pass did not ask for signatures.
+    pub(super) public_api_signatures: Option<Vec<CachedEntryPointSignatures>>,
     /// Branching totals per root-relative path, sorted by path so the encoded
     /// bytes are stable for identical input.
     pub(super) branching: Vec<CachedFileBranching>,
@@ -162,6 +168,53 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) accepted_dupe_groups: Vec<CachedAcceptedCloneGroup>,
     /// Unused-code keys of the base under its own config, sorted.
     pub(super) own_config_unused_code: Option<Vec<String>>,
+}
+
+/// The signature evidence of one published entry point in the cached
+/// snapshot.
+#[derive(bitcode::Encode, bitcode::Decode)]
+pub(super) struct CachedEntryPointSignatures {
+    pub(super) path: String,
+    /// The gap reason, `None` when the base has the complete set.
+    pub(super) reason: Option<String>,
+    /// The first owner project that is not ready.
+    pub(super) project: Option<String>,
+    pub(super) bin_script: bool,
+    /// The `(key, fingerprint)` pairs, sorted.
+    pub(super) signatures: Vec<(String, String)>,
+}
+
+fn cached_signature_side(side: &PublicSignatureSide) -> Vec<CachedEntryPointSignatures> {
+    side.entry_points
+        .iter()
+        .map(|(path, evidence)| CachedEntryPointSignatures {
+            path: path.clone(),
+            reason: evidence.gap.as_ref().map(|gap| gap.reason.clone()),
+            project: evidence.gap.as_ref().and_then(|gap| gap.project.clone()),
+            bin_script: evidence.bin_script,
+            signatures: evidence.signatures.clone(),
+        })
+        .collect()
+}
+
+fn signature_side_from_cached(cached: Vec<CachedEntryPointSignatures>) -> PublicSignatureSide {
+    PublicSignatureSide {
+        entry_points: cached
+            .into_iter()
+            .map(|entry| {
+                let evidence = EntryPointSignatures {
+                    gap: entry.reason.map(|reason| SignatureGap {
+                        reason,
+                        project: entry.project,
+                    }),
+                    bin_script: entry.bin_script,
+                    signatures: entry.signatures,
+                };
+                (entry.path, evidence)
+            })
+            .collect(),
+        wildcard_packages: std::collections::BTreeMap::new(),
+    }
 }
 
 fn cached_span(span: &fallow_api::diff_risk::clones::CloneSpan) -> CachedCloneSpan {
@@ -261,9 +314,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         public_api: cached.public_api.into_iter().collect(),
         public_api_consumers: cached.public_api_consumers.into_iter().collect(),
         public_api_in_every_base: None,
-        public_api_signatures: cached
-            .public_api_signatures
-            .map(|signatures| signatures.into_iter().collect()),
+        public_api_signatures: cached.public_api_signatures.map(signature_side_from_cached),
         public_api_signatures_fell_back: false,
         branching: cached
             .branching
@@ -347,14 +398,10 @@ pub(super) fn cached_from_snapshot(
             consumers.sort_unstable();
             consumers
         },
-        public_api_signatures: snapshot.public_api_signatures.as_ref().map(|signatures| {
-            let mut signatures: Vec<(String, String)> = signatures
-                .iter()
-                .map(|(key, fingerprint)| (key.clone(), fingerprint.clone()))
-                .collect();
-            signatures.sort_unstable();
-            signatures
-        }),
+        public_api_signatures: snapshot
+            .public_api_signatures
+            .as_ref()
+            .map(cached_signature_side),
         branching: sorted_branching(&snapshot.branching),
         split_facts: sorted_split_facts(&snapshot.split_facts),
         dupe_groups: snapshot

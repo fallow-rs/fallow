@@ -35,7 +35,7 @@ pub(super) struct DeadCodeRequestScope<'a> {
     pub(super) include_symbol_use: bool,
     pub(super) include_private_type_leaks: bool,
     pub(super) type_coupling: Option<&'a [PathBuf]>,
-    pub(super) include_public_signatures: bool,
+    pub(super) public_signature_entry_points: Option<&'a [PathBuf]>,
 }
 
 /// The semantic queries of one dead-code batch.

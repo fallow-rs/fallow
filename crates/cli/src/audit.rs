@@ -415,7 +415,7 @@ fn analyses_view<'a>(
             syntactic_keys: check.syntactic_dead_code_keys.as_ref(),
             public_api: check.public_api_keys.as_ref(),
             public_api_consumers: check.public_api_consumers.as_ref(),
-            public_api_signatures: check.public_api_signatures.complete(),
+            public_api_signatures: check.public_api_signatures.side(),
             public_api_signatures_fell_back: check.public_api_signatures.fell_back(),
             own_config_unused_code: None,
             unscoped_keys: check.unscoped_base_keys.as_ref(),
@@ -1683,7 +1683,7 @@ fn compute_audit_brief_data_with_lookups(
         return AuditBriefData::default();
     }
 
-    let mut review_deltas = review_deltas::compute_review_deltas(input.check, input.base_snapshot);
+    let mut review_deltas = review_deltas::compute_review_deltas(&input);
     // Every git-backed pass (security steps, routing, diff evidence, manifest
     // diff) comes from the preloaded package when one exists, so the benchmark
     // path never re-spawns git per iteration.

@@ -1453,22 +1453,36 @@ fn rename_remap_never_rewrites_the_export_name_of_a_public_key() {
 }
 
 fn signature_snapshot(signatures: Option<&[(&str, &str)]>) -> AuditKeySnapshot {
+    use crate::public_signature_coverage::{EntryPointSignatures, PublicSignatureSide};
+
     AuditKeySnapshot {
         public_api_signatures: signatures.map(|pairs| {
-            pairs
+            let mut sorted: Vec<(String, String)> = pairs
                 .iter()
                 .map(|(key, fingerprint)| ((*key).to_string(), (*fingerprint).to_string()))
-                .collect()
+                .collect();
+            sorted.sort();
+            let mut side = PublicSignatureSide::default();
+            side.entry_points.insert(
+                "lib/index.ts".to_string(),
+                EntryPointSignatures {
+                    gap: None,
+                    bin_script: false,
+                    signatures: sorted,
+                },
+            );
+            side
         }),
         ..AuditKeySnapshot::default()
     }
 }
 
 fn sorted_signatures(snapshot: &AuditKeySnapshot) -> Option<Vec<(String, String)>> {
-    snapshot.public_api_signatures.as_ref().map(|signatures| {
-        let mut pairs: Vec<_> = signatures
-            .iter()
-            .map(|(key, fingerprint)| (key.clone(), fingerprint.clone()))
+    snapshot.public_api_signatures.as_ref().map(|side| {
+        let mut pairs: Vec<_> = side
+            .entry_points
+            .values()
+            .flat_map(|entry| entry.signatures.iter().cloned())
             .collect();
         pairs.sort();
         pairs
@@ -1522,41 +1536,59 @@ fn an_inherited_base_keeps_its_own_signatures_beside_the_primary_ones() {
             ),
         ])
     );
-    let bases = primary
-        .public_api_signature_bases()
-        .expect("every base has a set");
-    assert_eq!(bases.len(), 2);
+    assert_eq!(primary.inherited_public_api_signatures.len(), 1);
+    let inherited_side = primary.inherited_public_api_signatures[0]
+        .as_ref()
+        .expect("inherited base keeps its side");
     assert_eq!(
-        bases[1].get("lib/index.ts::upstream").map(String::as_str),
-        Some("sha256:new")
+        inherited_side.entry_points["lib/index.ts"].signatures,
+        vec![
+            ("lib/index.ts::kept".to_string(), "sha256:a".to_string()),
+            (
+                "lib/index.ts::upstream".to_string(),
+                "sha256:new".to_string()
+            ),
+        ]
     );
 }
 
 #[test]
-fn an_inherited_base_without_signatures_leaves_no_signature_set() {
+fn an_inherited_base_without_signatures_skips_the_entry_point() {
     let mut primary = signature_snapshot(Some(&[("lib/index.ts::kept", "sha256:a")]));
+    let head = signature_snapshot(Some(&[("lib/index.ts::kept", "sha256:b")]));
 
     primary.absorb_inherited(signature_snapshot(None));
 
-    assert_eq!(sorted_signatures(&primary), None);
-    assert!(primary.public_api_signature_bases().is_none());
+    let comparison = crate::public_signature_coverage::compare_public_signatures(
+        head.public_api_signatures.as_ref(),
+        primary.public_api_signatures.as_ref(),
+        &primary.inherited_public_api_signatures,
+    );
+    assert!(comparison.changed.is_empty());
+    let coverage = comparison.coverage.expect("coverage is present");
+    assert!(coverage.entry_points_compared.is_empty());
+    assert_eq!(coverage.entry_points_skipped.len(), 1);
+    assert_eq!(
+        coverage.entry_points_skipped[0].base.as_deref(),
+        Some("signatures-unavailable")
+    );
 }
 
 #[test]
 fn a_head_signature_that_differs_from_every_base_is_a_change() {
-    let signatures = |fingerprint: &str| -> rustc_hash::FxHashMap<String, String> {
-        std::iter::once(("lib/index.ts::f".to_string(), fingerprint.to_string())).collect()
-    };
     let changes_against = |head: &str| {
         let mut primary = signature_snapshot(Some(&[("lib/index.ts::f", "sha256:string")]));
         primary.absorb_inherited(signature_snapshot(Some(&[(
             "lib/index.ts::f",
             "sha256:number",
         )])));
-        crate::review_deltas::public_api_signature_changes(
-            Some(&signatures(head)),
-            primary.public_api_signature_bases().as_deref(),
+        let head = signature_snapshot(Some(&[("lib/index.ts::f", head)]));
+        crate::public_signature_coverage::compare_public_signatures(
+            head.public_api_signatures.as_ref(),
+            primary.public_api_signatures.as_ref(),
+            &primary.inherited_public_api_signatures,
         )
+        .changed
     };
 
     assert_eq!(

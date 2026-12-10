@@ -2457,12 +2457,35 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ))
         .collect(),
         public_api_in_every_base: None,
-        public_api_signatures: Some(
-            [("src/z.ts::g", "sha256:2"), ("src/a.ts::f", "sha256:1")]
-                .map(|(key, fingerprint)| (key.to_string(), fingerprint.to_string()))
-                .into_iter()
-                .collect(),
-        ),
+        public_api_signatures: Some(fallow_api::public_signature_coverage::PublicSignatureSide {
+            entry_points: [
+                (
+                    "src/index.ts".to_string(),
+                    fallow_api::public_signature_coverage::EntryPointSignatures {
+                        gap: None,
+                        bin_script: false,
+                        signatures: vec![
+                            ("src/a.ts::f".to_string(), "sha256:1".to_string()),
+                            ("src/z.ts::g".to_string(), "sha256:2".to_string()),
+                        ],
+                    },
+                ),
+                (
+                    "src/broken.ts".to_string(),
+                    fallow_api::public_signature_coverage::EntryPointSignatures {
+                        gap: Some(fallow_api::public_signature_coverage::SignatureGap {
+                            reason: "blocking-diagnostics".to_string(),
+                            project: Some("tsconfig.broken.json".to_string()),
+                        }),
+                        bin_script: false,
+                        signatures: Vec::new(),
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            wildcard_packages: std::collections::BTreeMap::new(),
+        }),
         accepted_dupe_groups: vec![fallow_api::diff_risk::clones::AcceptedCloneGroup {
             key: "dup:0bbbe8b1:2".to_string(),
             instances: vec![
