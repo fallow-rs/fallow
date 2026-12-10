@@ -57,7 +57,9 @@ pub fn merge_type_aware_meta(base: &mut TypeAwareMeta, overlay: TypeAwareMeta) {
     merge_semantic_identity(&mut base.identity, overlay.identity);
 }
 
-pub(super) fn merge_semantic_identity(
+/// Merge a second semantic identity into `base`, keeping sorted unique
+/// capabilities and the more conservative completeness.
+pub fn merge_semantic_identity(
     base: &mut Option<SemanticAnalysisIdentity>,
     overlay: Option<SemanticAnalysisIdentity>,
 ) {

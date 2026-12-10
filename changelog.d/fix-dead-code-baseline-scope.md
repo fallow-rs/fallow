@@ -1,0 +1,7 @@
+### Added
+
+- **`fallow baselines prune` accepts `--only <dead-code|health|dupes>` to select specific baseline kinds.** Pass `--only` repeatedly or with a comma-separated list when other configured baselines use a different mode such as `--production`. Explicit `--dead-code-baseline`, `--health-baseline`, and `--dupes-baseline` flags keep their per-kind override semantics so configured baselines are not dropped silently. Refusals with `scope-mismatch` now mention `--only`, single-kind prune suggestions include `--only <kind>`, and `--check` rerun commands repeat `--only` and explicit baseline flags. (Closes [#6160](https://github.com/fallow-rs/fallow/issues/6160))
+
+### Fixed
+
+- **Type-aware dead-code semantic identity no longer changes when health analysis runs alongside dead code.** Before, piggybacking health `TypeCoupling` queries onto a combined type-aware batch added `type-coupling` to dead-code `analysis_identity.capabilities` and allowed type-coupling completeness to degrade dead-code `analysis_identity.completeness`. Adding `baselines.health` to `.fallowrc.json` then caused `fallow baselines prune` to refuse an unchanged dead-code baseline with `incompatible-identity`. Dead-code reconciliation now excludes `TypeCoupling` from dead-code identity completeness and capabilities, and combined output merges health type-coupling metadata into its own copy instead of mutating `check.type_aware_meta`. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6160](https://github.com/fallow-rs/fallow/issues/6160))

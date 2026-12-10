@@ -51,10 +51,10 @@ use api_surface::{
 use contract_decision::deciding_contract;
 use empty::empty_semantic_outcome;
 #[cfg(test)]
-use fallow_types::semantic::SemanticFrameworkRelation;
+use fallow_types::semantic::{DEFERRED_PROJECT_CONFIG_HASH, SemanticFrameworkRelation};
 use gap_reason::{CandidateExplanationInput, candidate_explanation};
-pub use meta_merge::merge_type_aware_meta;
 use meta_merge::semantic_completeness_rank;
+pub use meta_merge::{merge_semantic_identity, merge_type_aware_meta};
 use queries::{DeadCodeRequestScope, build_dead_code_queries, query_supports_guarded_fix};
 use reconcile::apply_dead_code_response;
 #[cfg(test)]
@@ -62,8 +62,6 @@ use reconcile::semantic_only_candidate_stays_hidden;
 use response_path::{
     ResponseScope, contract_paths_in_scope, impact_paths, reference_paths_in_scope,
 };
-#[cfg(test)]
-use {fallow_types::semantic::DEFERRED_PROJECT_CONFIG_HASH, meta_merge::merge_semantic_identity};
 
 const EVIDENCE_LIMIT: usize = 40;
 /// A type-coupling result is one project-wide report, not one symbol, so it
@@ -619,7 +617,7 @@ fn empty_dead_code_outcome(
     let backend_family = selected_backend().map_err(TypeAwareError::from)?.family;
     discard_unverified_semantic_candidates(results);
     Ok(empty_semantic_outcome(
-        requested_capabilities,
+        reconcile::dead_code_identity_capabilities(requested_capabilities),
         backend_family,
     ))
 }
@@ -1103,7 +1101,7 @@ pub fn type_coupling(
         ))
     })?;
     let entry_points = queries::type_coupling_wire_entry_points(&canonical_root, entry_points)?;
-    let (request, response) = run_single_query(
+    let (_request, response) = run_single_query(
         &canonical_root,
         projects,
         SemanticQuery::TypeCoupling {
@@ -1116,17 +1114,16 @@ pub fn type_coupling(
     let result = response.results.first().ok_or_else(|| {
         TypeAwareError::from("type-aware coupling response omitted its query result".to_string())
     })?;
-    let report = decode_type_coupling(&response, &request, result)?;
+    let report = decode_type_coupling(&response, result)?;
     let summary = query_summary(result);
     Ok(build_coupling_outcome(response, report, summary))
 }
 
 fn decode_type_coupling(
     response: &SemanticResponse,
-    request: &SemanticRequest,
     result: &SemanticQueryResponse,
 ) -> Result<TypeCouplingReport, TypeAwareError> {
-    let identity = semantic_identity(response, request, result.status);
+    let identity = reconcile::type_coupling_identity(response, result.status);
     if result.status == SemanticCompleteness::Unavailable {
         return Ok(TypeCouplingReport {
             identity,
@@ -2145,7 +2142,7 @@ mod tests {
         }
     }
 
-    fn complete_response(request: &SemanticRequest) -> SemanticResponse {
+    pub(super) fn complete_response(request: &SemanticRequest) -> SemanticResponse {
         SemanticResponse {
             protocol_version: PROTOCOL_VERSION,
             operation: OPERATION.to_string(),
@@ -3015,7 +3012,7 @@ mod tests {
             &results,
             &[root.join("src/index.ts")],
             true,
-            false,
+            true,
             Some(&[root.join("src/index.ts")]),
         )
         .expect("bounded semantic query batch");
@@ -3024,7 +3021,7 @@ mod tests {
         assert_eq!(batch.capacity.unrequested_symbol_count, 2);
         assert!(matches!(
             batch.queries.last(),
-            Some(SemanticQuery::TypeCoupling { .. })
+            Some(SemanticQuery::ApiSurface { .. })
         ));
     }
 

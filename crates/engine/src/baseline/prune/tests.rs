@@ -55,7 +55,7 @@ fn dead_code_prune_refuses_a_file_saved_in_another_mode() {
     assert_eq!(
         refusal.reason(),
         "the file was saved with --production and this run does not use it, so a prune would \
-         remove valid entries"
+         remove valid entries. Pass `--only <kind>` to prune only matching baseline kinds"
     );
 
     let plain = dead_code_content(&results);
@@ -70,7 +70,7 @@ fn dead_code_prune_refuses_a_file_saved_in_another_mode() {
     assert_eq!(
         refusal.reason(),
         "the file does not record production mode and this run uses it, so a prune would remove \
-         valid entries"
+         valid entries. Pass `--only <kind>` to prune only matching baseline kinds"
     );
 }
 

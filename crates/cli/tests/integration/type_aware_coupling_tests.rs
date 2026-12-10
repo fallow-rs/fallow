@@ -231,6 +231,11 @@ fn combined_dead_code_and_health_json_report_type_coupling_in_both_sections() {
 
     let health = &json["_meta"]["health"]["type_aware"];
     assert_eq!(health["type_coupling"]["status"], "complete", "{json}");
+    assert_eq!(
+        health["identity"]["capabilities"],
+        serde_json::json!(["type-coupling"]),
+        "{json}"
+    );
     let queries = health["queries"].as_array().unwrap();
     assert!(!queries.is_empty(), "{json}");
     assert!(
@@ -241,6 +246,54 @@ fn combined_dead_code_and_health_json_report_type_coupling_in_both_sections() {
     );
     assert_eq!(
         json["_meta"]["check"]["type_aware"]["type_coupling"]["status"], "complete",
+        "{json}"
+    );
+    assert!(
+        json["_meta"]["check"]["type_aware"]["identity"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "type-coupling"),
+        "{json}"
+    );
+}
+
+/// When dead code has all semantic rules turned off, a combined run that
+/// piggybacks health `type-coupling` must still pass `--type-aware-require complete`.
+#[test]
+fn combined_coupling_only_batch_passes_require_complete() {
+    let dir = tempfile::tempdir().expect("temp project");
+    write_wide_coupling_project(dir.path());
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{
+            "typeAware": { "enabled": true, "require": "complete" },
+            "rules": {
+                "unused-exports": "off",
+                "unused-types": "off",
+                "unused-class-members": "off",
+                "test-only-exports": "off",
+                "private-type-leaks": "off"
+            }
+        }"#,
+    )
+    .unwrap();
+    let output = crate::common::type_aware_sidecar_command(&[
+        "--root",
+        &dir.path().to_string_lossy(),
+        "--only",
+        "dead-code,health",
+        "--format",
+        "json",
+        "--quiet",
+    ])
+    .output()
+    .unwrap();
+    let output = crate::common::CommandOutput::from_process(output);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(
+        json["_meta"]["health"]["type_aware"]["type_coupling"]["status"], "complete",
         "{json}"
     );
 }

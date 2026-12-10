@@ -25,7 +25,7 @@ fn baseline_clients_can_count_stale_entries_and_format_a_prune_command() {
     assert_eq!(
         BaselineKind::Health.prune_command(&baseline, mode),
         format!(
-            "fallow baselines prune --production --health-baseline {}",
+            "fallow baselines prune --production --only health --health-baseline {}",
             shell_quote(baseline.to_str().unwrap())
         )
     );
@@ -72,7 +72,7 @@ fn check_prune_advice(command: &str, production: bool) {
     assert_eq!(loaded.code, 1, "{}", loaded.stderr);
     let mode = if production { " --production" } else { "" };
     let expected = format!(
-        "fallow baselines prune{mode} --{command}-baseline {} --root {}",
+        "fallow baselines prune{mode} --only {command} --{command}-baseline {} --root {}",
         shell_quote(cwd.join(baseline).to_str().unwrap()),
         shell_quote(root.to_str().unwrap())
     );

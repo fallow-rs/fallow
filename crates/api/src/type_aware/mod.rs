@@ -20,9 +20,9 @@ use crate::{DeadCodeFilters, ProgrammaticError, TypeAwareOptions};
 
 pub use client::{
     SemanticCouplingOutcome, SemanticDeadCodeOutcome, SemanticInspectOutcome,
-    discard_unverified_semantic_candidates, inspect_symbol, merge_type_aware_meta,
-    refine_dead_code_results, refine_dead_code_results_in_session, symbol_impact, trace_symbol,
-    type_coupling,
+    discard_unverified_semantic_candidates, inspect_symbol, merge_semantic_identity,
+    merge_type_aware_meta, refine_dead_code_results, refine_dead_code_results_in_session,
+    symbol_impact, trace_symbol, type_coupling,
 };
 pub use mutant_typecheck::{TypecheckFile, TypecheckMutant, TypecheckOutcome, typecheck_mutants};
 pub use transport::{

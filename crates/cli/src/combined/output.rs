@@ -1128,9 +1128,7 @@ fn build_combined_json_output(
         root: input.root,
         elapsed: input.elapsed,
         explain: input.explain,
-        type_aware: input
-            .check_result
-            .and_then(|result| result.type_aware_meta.clone()),
+        type_aware: combined_check_type_aware_meta(input.check_result, input.health_result),
         health_type_aware: input
             .health_result
             .and_then(|result| result.type_aware_meta.clone()),
@@ -1229,18 +1227,53 @@ pub fn combined_type_aware_gate_failed(
         || health_result.is_some_and(crate::health::type_aware_completeness_incomplete)
 }
 
+/// Build `_meta.check.type_aware` for combined JSON and SARIF output without
+/// mutating `check.type_aware_meta`, so dead-code baselines keep their own
+/// semantic identity.
+///
+/// When `TypeCoupling` piggybacked on the dead-code batch, queries and timings
+/// are already present on `check.type_aware_meta`, so only `health_meta.identity`
+/// is merged into the run-level identity. When health ran a separate coupling
+/// batch, the full `health_meta` is merged.
+fn combined_check_type_aware_meta(
+    check_result: Option<&CheckResult>,
+    health_result: Option<&HealthResult>,
+) -> Option<fallow_types::envelope::TypeAwareMeta> {
+    let check = check_result?;
+    let mut meta = check.type_aware_meta.clone();
+    if let Some(health_meta) = health_result.and_then(|result| result.type_aware_meta.as_ref()) {
+        match meta.as_mut() {
+            Some(base) if base.type_coupling.is_none() => {
+                fallow_api::merge_type_aware_meta(base, health_meta.clone());
+            }
+            Some(base) => {
+                fallow_api::merge_semantic_identity(
+                    &mut base.identity,
+                    health_meta.identity.clone(),
+                );
+            }
+            None => meta = Some(health_meta.clone()),
+        }
+    }
+    meta
+}
+
 fn combined_identity_incomplete(
     check_result: Option<&CheckResult>,
     health_result: Option<&crate::health::HealthResult>,
 ) -> bool {
     combined_type_aware_requested(check_result, health_result)
-        && check_result
-            .and_then(|result| result.type_aware_meta.as_ref())
-            .or_else(|| health_result.and_then(|result| result.type_aware_meta.as_ref()))
-            .and_then(|meta| meta.identity.as_ref())
-            .is_some_and(|identity| {
+        && [
+            check_result.and_then(|result| result.type_aware_meta.as_ref()),
+            health_result.and_then(|result| result.type_aware_meta.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|meta| {
+            meta.identity.as_ref().is_some_and(|identity| {
                 identity.completeness != fallow_types::semantic::SemanticCompleteness::Complete
             })
+        })
 }
 
 /// The combined run's verdicts, merged into one root-level object.
@@ -1413,7 +1446,8 @@ fn print_combined_sarif(
     if let Some(result) = check {
         let mut sarif =
             report::api_sarif_document(&result.results, &result.config.root, &result.config.rules);
-        report::sarif::annotate_type_aware_sarif(&mut sarif, result.type_aware_meta.as_ref());
+        let combined_meta = combined_check_type_aware_meta(Some(result), health);
+        report::sarif::annotate_type_aware_sarif(&mut sarif, combined_meta.as_ref());
         report::sarif::annotate_config_pattern_sarif(&mut sarif, &result.workspace_diagnostics);
         fallow_output::extend_sarif_runs_with_category(
             &mut all_runs,
