@@ -914,6 +914,8 @@ impl AuditAnalyses for StubAnalyses {
                 public_api_signatures: None,
                 public_api_signatures_fell_back: false,
                 own_config_unused_code: None,
+                boundary_edges: None,
+                cycles: None,
             }),
             ..AuditAnalysesView::default()
         }
@@ -1564,4 +1566,41 @@ fn a_head_signature_that_differs_from_every_base_is_a_change() {
     );
     assert!(changes_against("sha256:number").is_empty());
     assert!(changes_against("sha256:string").is_empty());
+}
+
+#[test]
+fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
+    let root = PathBuf::from("/repo");
+    let config = fallow_config::FallowConfig::default().resolve(
+        root.clone(),
+        fallow_config::OutputFormat::Json,
+        1,
+        true,
+        true,
+        None,
+    );
+    let results = AnalysisResults::default();
+    let boundary_edges: FxHashSet<String> = std::iter::once("domain->-app".to_string()).collect();
+    let cycles: FxHashSet<String> = std::iter::once("src/a.ts|src/b.ts".to_string()).collect();
+
+    let snapshot = AuditKeySnapshot::from_view(&AuditAnalysesView {
+        dead_code: Some(DeadCodeView {
+            results: &results,
+            config: &config,
+            root: &root,
+            type_aware: None,
+            syntactic_keys: None,
+            public_api: None,
+            public_api_consumers: None,
+            public_api_signatures: None,
+            public_api_signatures_fell_back: false,
+            own_config_unused_code: None,
+            boundary_edges: Some(&boundary_edges),
+            cycles: Some(&cycles),
+        }),
+        ..AuditAnalysesView::default()
+    });
+
+    assert_eq!(snapshot.boundary_edges, boundary_edges);
+    assert_eq!(snapshot.cycles, cycles);
 }

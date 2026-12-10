@@ -560,6 +560,8 @@ fn compute_in_memory_base_snapshot(
         config: base_config,
         public_api: base_public_api,
         public_api_consumers: base_public_api_consumers,
+        boundary_edges: base_boundary_edges,
+        cycles: base_cycles,
         shared_parse,
     } = prepare_base_dead_code(opts, &base_opts, base_dead_code, ws_roots.as_ref(), focus);
 
@@ -592,6 +594,8 @@ fn compute_in_memory_base_snapshot(
             public_api_signatures: None,
             public_api_signatures_fell_back: false,
             own_config_unused_code: None,
+            boundary_edges: Some(&base_boundary_edges),
+            cycles: Some(&base_cycles),
         }),
         duplication: base_dupes.as_ref().map(|analysis| DuplicationView {
             clone_groups: analysis.report.clone_groups.iter().collect(),
@@ -611,6 +615,8 @@ struct PreparedBaseDeadCode {
     config: fallow_config::ResolvedConfig,
     public_api: Option<FxHashSet<String>>,
     public_api_consumers: Option<rustc_hash::FxHashMap<String, Vec<String>>>,
+    boundary_edges: FxHashSet<String>,
+    cycles: FxHashSet<String>,
     shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
 }
 
@@ -676,6 +682,8 @@ fn prepare_base_dead_code(
             )
         })
         .flatten();
+    let boundary_edges = review_deltas::boundary_edge_keys(&results.boundary_violations);
+    let cycles = review_deltas::cycle_keys(&results.circular_dependencies, &config.root);
     scope_audit_dead_code(base_opts, &mut results, focus, true);
     scope_dependency_findings(&mut results, &config.root, focus);
     PreparedBaseDeadCode {
@@ -683,6 +691,8 @@ fn prepare_base_dead_code(
         config,
         public_api,
         public_api_consumers,
+        boundary_edges,
+        cycles,
         shared_parse,
     }
 }

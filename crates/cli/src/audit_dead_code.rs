@@ -210,12 +210,31 @@ fn run_audit_check<'a>(
     }) {
         Ok(mut result) => {
             if let Some(changed_files) = pass.changed_files {
-                scope_audit_dead_code(opts, &mut result.results, changed_files, keep_unused_code);
+                scope_audit_check_result(opts, pass, &mut result, changed_files, keep_unused_code);
             }
             Ok(Some(result))
         }
         Err(code) => Err(code),
     }
+}
+
+fn scope_audit_check_result(
+    opts: &AuditOptions<'_>,
+    pass: CheckPass<'_>,
+    result: &mut CheckResult,
+    changed_files: &FxHashSet<PathBuf>,
+    keep_unused_code: bool,
+) {
+    if matches!(pass.snapshot, fallow_config::AnalysisSnapshot::Base) {
+        let boundary_edges =
+            fallow_api::review_deltas::boundary_edge_keys(&result.results.boundary_violations);
+        let cycles = fallow_api::review_deltas::cycle_keys(
+            &result.results.circular_dependencies,
+            &result.config.root,
+        );
+        result.unscoped_base_keys = Some((boundary_edges, cycles));
+    }
+    scope_audit_dead_code(opts, &mut result.results, changed_files, keep_unused_code);
 }
 
 /// Scope the dead-code findings of one audit side to `changed_files`.

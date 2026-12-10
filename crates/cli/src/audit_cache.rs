@@ -88,7 +88,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 30 includes the content hash of each head rule pack in the cache
 /// key. A version-29 snapshot was built from base rule packs without head
 /// pack hashes, so an edited head pack could reuse a stale snapshot.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 30;
+/// Version 31 keeps the boundary-edge and cycle keys of the whole base before
+/// focus filtering (#6105). A version-30 snapshot drops keys whose files fall
+/// outside the focus set, so a moved or inherited boundary edge looks new.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 31;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

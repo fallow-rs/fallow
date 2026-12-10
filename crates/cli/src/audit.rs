@@ -419,6 +419,8 @@ fn analyses_view<'a>(
             public_api_signatures: check.public_api_signatures.complete(),
             public_api_signatures_fell_back: check.public_api_signatures.fell_back(),
             own_config_unused_code: None,
+            boundary_edges: check.unscoped_base_keys.as_ref().map(|(edges, _)| edges),
+            cycles: check.unscoped_base_keys.as_ref().map(|(_, cycles)| cycles),
         }),
         duplication: dupes.map(DupesResult::audit_view),
         health: health.map(HealthResult::audit_view),

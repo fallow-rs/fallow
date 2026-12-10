@@ -98,6 +98,14 @@ pub struct DeadCodeView<'a> {
     /// under the config of the base commit, when the change touched the config
     /// (see [`AuditKeySnapshot::own_config_unused_code`]).
     pub own_config_unused_code: Option<&'a FxHashSet<String>>,
+    /// Cross-zone boundary edge keys of the whole side before change scoping,
+    /// when the surface captured them. `None` falls back to deriving them from
+    /// `results.boundary_violations`.
+    pub boundary_edges: Option<&'a FxHashSet<String>>,
+    /// Canonical circular-dependency keys of the whole side before change
+    /// scoping, when the surface captured them. `None` falls back to deriving
+    /// them from `results.circular_dependencies`.
+    pub cycles: Option<&'a FxHashSet<String>>,
 }
 
 /// The duplication analysis of one audit side, as the audit reads it.

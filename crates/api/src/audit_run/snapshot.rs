@@ -151,8 +151,13 @@ impl AuditKeySnapshot {
                     .into_iter()
                     .map(str::to_owned)
                     .collect();
-            snapshot.boundary_edges = boundary_edge_keys(&dead_code.results.boundary_violations);
-            snapshot.cycles = cycle_keys(&dead_code.results.circular_dependencies, dead_code.root);
+            snapshot.boundary_edges = dead_code
+                .boundary_edges
+                .cloned()
+                .unwrap_or_else(|| boundary_edge_keys(&dead_code.results.boundary_violations));
+            snapshot.cycles = dead_code.cycles.cloned().unwrap_or_else(|| {
+                cycle_keys(&dead_code.results.circular_dependencies, dead_code.root)
+            });
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();
             snapshot.public_api_consumers =
                 dead_code.public_api_consumers.cloned().unwrap_or_default();

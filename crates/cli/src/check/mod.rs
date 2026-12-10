@@ -470,6 +470,9 @@ pub struct CheckResult {
     /// back to syntactic attribution when base and head semantic identities
     /// cannot be compared.
     pub syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
+    /// Boundary-edge and cycle keys captured before an audit base pass scopes
+    /// `results` to the focus set.
+    pub unscoped_base_keys: Option<(rustc_hash::FxHashSet<String>, rustc_hash::FxHashSet<String>)>,
     /// Impact closure for the review brief: the transitive
     /// affected-but-not-in-diff set plus coordination gaps. Populated by the
     /// audit brief path from the retained graph against the changed-file set;
@@ -982,9 +985,6 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         finding_id_query,
         health_results,
     } = input;
-    let baseline_matched = baseline_staleness
-        .as_ref()
-        .map(|loaded| (loaded.staleness.entries, loaded.staleness.matched));
     let CheckAnalysisData {
         results,
         trace_graph,
@@ -1042,7 +1042,9 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         fail_on_issues: opts.fail_on_issues,
         regression: regression_outcome,
         baseline_deltas: None,
-        baseline_matched,
+        baseline_matched: baseline_staleness
+            .as_ref()
+            .map(|loaded| (loaded.staleness.entries, loaded.staleness.matched)),
         baseline_staleness,
         fail_on_stale_baseline: opts.fail_on_stale_baseline,
         finding_id_query,
@@ -1055,6 +1057,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         discovered_file_count,
         explain_skipped: opts.explain_skipped,
         syntactic_dead_code_keys,
+        unscoped_base_keys: None,
         impact_closure: None,
         co_change_gaps: Vec::new(),
         brief_churn: None,
