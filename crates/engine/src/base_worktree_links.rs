@@ -15,7 +15,17 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use rustc_hash::FxHashSet;
+use fallow_types::audit_cache::{AuditIgnoredPackageFingerprint, AuditWorkspaceLinkFingerprint};
+use fallow_types::source_fingerprint::SourceFingerprint;
+use rustc_hash::{FxHashMap, FxHashSet};
+use xxhash_rust::xxh3::Xxh3;
+
+/// Maximum entries hashed across all linked workspace packages for one cache
+/// key. When exceeded, the fingerprint marks `incomplete` and the caller skips
+/// base snapshot caching.
+const MAX_IGNORED_OUTPUT_ENTRIES: u64 = 65_536;
+/// Maximum directory nesting walked below an ignored output link.
+const MAX_IGNORED_WALK_DEPTH: usize = 64;
 
 /// Directories below a workspace package that a listing of ignored paths
 /// skips. The overlay slots share the dependency and generated context, and
@@ -151,35 +161,101 @@ fn workspace_target(
     worktree: &Path,
     packages: &FxHashSet<PathBuf>,
 ) -> LinkTarget {
-    let Ok(text) = fs::read_link(entry) else {
+    let Some(relative) = workspace_link_relative(entry, root) else {
         return LinkTarget::Checkout;
     };
-    let Some(parent) = entry.parent() else {
-        return LinkTarget::Checkout;
-    };
+    let target = worktree.join(&relative);
+    if fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+        LinkTarget::Snapshot(target)
+    } else if packages.contains(&relative) {
+        LinkTarget::Omitted
+    } else {
+        LinkTarget::Checkout
+    }
+}
+
+/// The path relative to `root` that the symlink `entry` targets inside `root`
+/// and outside every `node_modules` directory, or `None` when the link leaves
+/// `root` or points into `node_modules`.
+fn workspace_link_relative(entry: &Path, root: &Path) -> Option<PathBuf> {
+    let text = fs::read_link(entry).ok()?;
+    let parent = entry.parent()?;
     let lexical = normalize(&parent.join(text));
     if !lexical
         .strip_prefix(root)
         .is_ok_and(|inside| !in_dependencies(inside))
     {
-        return LinkTarget::Checkout;
+        return None;
     }
-    let Ok(real) = dunce::canonicalize(entry) else {
-        return LinkTarget::Checkout;
-    };
-    let Ok(relative) = real.strip_prefix(root) else {
-        return LinkTarget::Checkout;
-    };
+    let real = dunce::canonicalize(entry).ok()?;
+    let relative = real.strip_prefix(root).ok()?;
     if in_dependencies(relative) {
-        return LinkTarget::Checkout;
+        return None;
     }
-    let target = worktree.join(relative);
-    if fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.file_type().is_dir()) {
-        LinkTarget::Snapshot(target)
-    } else if packages.contains(relative) {
-        LinkTarget::Omitted
-    } else {
-        LinkTarget::Checkout
+    Some(relative.to_path_buf())
+}
+
+/// Collect workspace package symlinks from a canonical `node_modules`
+/// directory `source` at slot path `slot`, relative to the resolved analysis
+/// root `root`.
+fn collect_workspace_links_in(
+    slot: &str,
+    source: &Path,
+    root: &Path,
+    out: &mut Vec<AuditWorkspaceLinkFingerprint>,
+) {
+    let Ok(entries) = fs::read_dir(source) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name();
+        if file_type.is_dir() && is_scope(&name) {
+            collect_scoped_workspace_links(slot, &name, &entry.path(), root, out);
+        } else if file_type.is_symlink() {
+            let link = name.to_string_lossy().into_owned();
+            push_workspace_link(slot, link, &entry.path(), root, out);
+        }
+    }
+}
+
+fn collect_scoped_workspace_links(
+    slot: &str,
+    scope_name: &OsStr,
+    scope_dir: &Path,
+    root: &Path,
+    out: &mut Vec<AuditWorkspaceLinkFingerprint>,
+) {
+    let Ok(children) = fs::read_dir(scope_dir) else {
+        return;
+    };
+    let scope_prefix = scope_name.to_string_lossy();
+    for child in children.flatten() {
+        if child.file_type().is_ok_and(|kind| kind.is_symlink()) {
+            let link = format!("{scope_prefix}/{}", child.file_name().to_string_lossy());
+            push_workspace_link(slot, link, &child.path(), root, out);
+        }
+    }
+}
+
+fn push_workspace_link(
+    slot: &str,
+    link: String,
+    entry: &Path,
+    root: &Path,
+    out: &mut Vec<AuditWorkspaceLinkFingerprint>,
+) {
+    if let Some(relative) = workspace_link_relative(entry, root)
+        && !relative.as_os_str().is_empty()
+        && real_directories(root, &relative)
+    {
+        out.push(AuditWorkspaceLinkFingerprint {
+            slot: slot.to_owned(),
+            link,
+            target: normalize_path_key(&relative),
+        });
     }
 }
 
@@ -280,25 +356,9 @@ pub fn ignored_output_links(
     if packages.is_empty() {
         return Vec::new();
     }
-    let Ok(output) = crate::git_env::git_command(root)
-        .args([
-            "ls-files",
-            "-z",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-            "--no-empty-directory",
-            "--",
-        ])
-        .args(&packages)
-        .output()
-    else {
+    let Some(stdout) = git_ignored_paths(root, &packages) else {
         return Vec::new();
     };
-    if !output.status.success() {
-        return Vec::new();
-    }
     let finder = IgnoredFinder {
         root,
         worktree,
@@ -306,7 +366,7 @@ pub fn ignored_output_links(
         previous,
     };
     let mut links = Vec::new();
-    for line in output.stdout.split(|byte| *byte == 0) {
+    for line in stdout.split(|byte| *byte == 0) {
         let Ok(line) = std::str::from_utf8(line) else {
             continue;
         };
@@ -341,12 +401,7 @@ impl IgnoredFinder<'_> {
     /// snapshot has `relative` as a real directory, add the links for the
     /// missing paths below it instead.
     fn collect(&self, relative: PathBuf, package: &Path, links: &mut Vec<IgnoredOutputLink>) {
-        if relative.components().any(|part| {
-            SKIPPED_IGNORED_DIRS
-                .iter()
-                .any(|dir| part.as_os_str() == *dir)
-        }) || crate::repo_refs::validate_materialized_path(&relative).is_err()
-        {
+        if is_skipped_or_unsafe_ignored_path(&relative) {
             return;
         }
         match fs::symlink_metadata(self.worktree.join(&relative)) {
@@ -391,6 +446,355 @@ fn real_directories(worktree: &Path, relative: &Path) -> bool {
         current.push(name);
         fs::symlink_metadata(&current).is_ok_and(|metadata| metadata.file_type().is_dir())
     })
+}
+
+/// Run `git ls-files` for ignored entries below `packages` in `root`.
+fn git_ignored_paths(root: &Path, packages: &[&PathBuf]) -> Option<Vec<u8>> {
+    let output = crate::git_env::git_command(root)
+        .args([
+            "--literal-pathspecs",
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            "--no-empty-directory",
+            "--",
+        ])
+        .args(packages)
+        .output()
+        .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+fn is_skipped_or_unsafe_ignored_path(relative: &Path) -> bool {
+    relative.components().any(|part| {
+        SKIPPED_IGNORED_DIRS
+            .iter()
+            .any(|dir| part.as_os_str() == *dir)
+    }) || crate::repo_refs::validate_materialized_path(relative).is_err()
+}
+
+/// Fingerprint workspace links and Git-ignored outputs inside linked workspace
+/// packages that a base snapshot shares with the checkout at `root`.
+///
+/// `root` is the resolved analysis root, and `node_modules_slots` holds
+/// `(slot_relative, canonical_source)` pairs for the root and workspace
+/// `node_modules` directories. Returns empty lists without running Git when no
+/// `node_modules` directory links a workspace package.
+pub fn fingerprint_ignored_outputs(
+    root: &Path,
+    node_modules_slots: &[(PathBuf, PathBuf)],
+) -> (
+    Vec<AuditWorkspaceLinkFingerprint>,
+    Vec<AuditIgnoredPackageFingerprint>,
+) {
+    let mut links = Vec::new();
+    for (slot_relative, source) in node_modules_slots {
+        let slot = normalize_path_key(slot_relative);
+        collect_workspace_links_in(&slot, source, root, &mut links);
+    }
+    links.sort_by(|left, right| {
+        (&left.slot, &left.link, &left.target).cmp(&(&right.slot, &right.link, &right.target))
+    });
+    links.dedup();
+    if links.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let mut linked: Vec<PathBuf> = links
+        .iter()
+        .map(|entry| PathBuf::from(&entry.target))
+        .collect();
+    linked.sort();
+    linked.dedup();
+    let scope = fallow_config::project_scope_base(root);
+    let ignored =
+        fingerprint_ignored_outputs_for_packages(root, &linked, &scope, MAX_IGNORED_OUTPUT_ENTRIES);
+    (links, ignored)
+}
+
+fn fingerprint_ignored_outputs_for_packages(
+    root: &Path,
+    packages: &[PathBuf],
+    scope: &Path,
+    entry_limit: u64,
+) -> Vec<AuditIgnoredPackageFingerprint> {
+    let package_refs: Vec<&PathBuf> = packages.iter().collect();
+    let Some(stdout) = git_ignored_paths(root, &package_refs) else {
+        return Vec::new();
+    };
+    let mut by_package: FxHashMap<&Path, Vec<PathBuf>> = FxHashMap::default();
+    for line in stdout.split(|byte| *byte == 0) {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        if line.is_empty() {
+            continue;
+        }
+        let relative = PathBuf::from(line.trim_end_matches('/'));
+        if is_skipped_or_unsafe_ignored_path(&relative) {
+            continue;
+        }
+        if let Some(package) = packages
+            .iter()
+            .find(|package| relative.starts_with(package) && relative != **package)
+        {
+            by_package
+                .entry(package.as_path())
+                .or_default()
+                .push(relative);
+        }
+    }
+
+    let mut remaining_budget = entry_limit;
+    let mut result = Vec::with_capacity(packages.len());
+    for package in packages {
+        let mut paths = by_package.remove(package.as_path()).unwrap_or_default();
+        paths.sort_by_key(|path| normalize_path_key(path));
+        paths.dedup();
+        let mut walker = IgnoredOutputWalker::new(root, scope, &mut remaining_budget);
+        for relative in &paths {
+            walker.visit_top_level(relative);
+            if walker.incomplete {
+                break;
+            }
+        }
+        let incomplete = walker.incomplete;
+        result.push(AuditIgnoredPackageFingerprint {
+            package: normalize_path_key(package),
+            entry_count: walker.entry_count,
+            digest: format!("{:016x}", walker.hasher.digest()),
+            incomplete,
+        });
+        if incomplete {
+            break;
+        }
+    }
+    result
+}
+
+fn normalize_path_key(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+struct IgnoredOutputWalker<'a> {
+    root: &'a Path,
+    scope: &'a Path,
+    hasher: Xxh3,
+    entry_count: u64,
+    remaining_budget: &'a mut u64,
+    visited_dirs: FxHashSet<PathBuf>,
+    incomplete: bool,
+}
+
+impl<'a> IgnoredOutputWalker<'a> {
+    fn new(root: &'a Path, scope: &'a Path, remaining_budget: &'a mut u64) -> Self {
+        Self {
+            root,
+            scope,
+            hasher: Xxh3::new(),
+            entry_count: 0,
+            remaining_budget,
+            visited_dirs: FxHashSet::default(),
+            incomplete: false,
+        }
+    }
+
+    fn take_budget(&mut self) -> bool {
+        if *self.remaining_budget == 0 {
+            self.incomplete = true;
+            return false;
+        }
+        *self.remaining_budget -= 1;
+        self.entry_count += 1;
+        true
+    }
+
+    fn hash_bytes(&mut self, bytes: &[u8]) {
+        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        self.hasher.update(&len.to_le_bytes());
+        self.hasher.update(bytes);
+    }
+
+    fn hash_path(&mut self, path: &Path) {
+        self.hash_bytes(normalize_path_key(path).as_bytes());
+    }
+
+    fn hash_source(&mut self, metadata: &fs::Metadata) {
+        let source = SourceFingerprint::from_metadata(metadata);
+        self.hasher.update(&source.mtime_ns.to_le_bytes());
+        self.hasher.update(&source.ctime_ns.to_le_bytes());
+        self.hasher.update(&source.file_size.to_le_bytes());
+    }
+
+    fn visit_top_level(&mut self, relative: &Path) {
+        if self.incomplete {
+            return;
+        }
+        let full = self.root.join(relative);
+        let target = match dunce::canonicalize(&full) {
+            Ok(target) => target,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => {
+                self.incomplete = true;
+                return;
+            }
+        };
+        if !target.starts_with(self.scope) {
+            return;
+        }
+        let Ok(metadata) = fs::metadata(&target) else {
+            self.incomplete = true;
+            return;
+        };
+        if !self.take_budget() {
+            return;
+        }
+        if metadata.is_dir() {
+            self.hasher.update(b"D");
+            self.hash_path(relative);
+            self.hash_path(&target);
+            if self.visited_dirs.insert(target.clone()) {
+                self.walk_dir(relative, &target, 0);
+            }
+        } else {
+            self.hash_leaf_entry(relative, &target, &metadata);
+        }
+    }
+
+    #[expect(
+        clippy::filetype_is_file,
+        reason = "regular files are tagged separately from special files for cache-key fingerprinting"
+    )]
+    fn hash_leaf_entry(&mut self, relative: &Path, target: &Path, metadata: &fs::Metadata) {
+        let tag = if metadata.file_type().is_file() {
+            b"F"
+        } else {
+            b"O"
+        };
+        self.hasher.update(tag);
+        self.hash_path(relative);
+        self.hash_path(target);
+        self.hash_source(metadata);
+    }
+
+    fn walk_dir(&mut self, relative: &Path, dir_path: &Path, depth: usize) {
+        if self.incomplete {
+            return;
+        }
+        if depth >= MAX_IGNORED_WALK_DEPTH {
+            self.incomplete = true;
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir_path) else {
+            // A directory with execute-only permissions (0111) rejects listing
+            // while still allowing direct file reads inside it.
+            self.incomplete = true;
+            return;
+        };
+        let mut children = Vec::new();
+        for entry in entries {
+            let Ok(entry) = entry else {
+                self.incomplete = true;
+                return;
+            };
+            if u64::try_from(children.len()).unwrap_or(u64::MAX) >= *self.remaining_budget {
+                self.incomplete = true;
+                return;
+            }
+            children.push(entry.file_name());
+        }
+        children.sort();
+        for name in children {
+            if self.incomplete {
+                break;
+            }
+            self.visit_child(relative, dir_path, &name, depth);
+        }
+    }
+
+    #[expect(
+        clippy::filetype_is_file,
+        reason = "regular files are tagged separately from special files for cache-key fingerprinting"
+    )]
+    fn visit_child(&mut self, parent_rel: &Path, parent_dir: &Path, name: &OsStr, depth: usize) {
+        if !self.take_budget() {
+            return;
+        }
+        let child_rel = parent_rel.join(name);
+        let child_path = parent_dir.join(name);
+        let Ok(metadata) = fs::symlink_metadata(&child_path) else {
+            self.incomplete = true;
+            return;
+        };
+        let file_type = metadata.file_type();
+        if file_type.is_dir() {
+            self.hasher.update(b"D");
+            self.hash_path(&child_rel);
+            if self.visited_dirs.insert(child_path.clone()) {
+                self.walk_dir(&child_rel, &child_path, depth + 1);
+            }
+        } else if file_type.is_symlink() {
+            self.visit_symlink(&child_rel, &child_path, parent_dir, &metadata, depth);
+        } else {
+            let tag = if file_type.is_file() { b"F" } else { b"O" };
+            self.hasher.update(tag);
+            self.hash_path(&child_rel);
+            self.hash_source(&metadata);
+        }
+    }
+
+    fn visit_symlink(
+        &mut self,
+        relative: &Path,
+        path: &Path,
+        parent_dir: &Path,
+        link_metadata: &fs::Metadata,
+        depth: usize,
+    ) {
+        self.hasher.update(b"L");
+        self.hash_path(relative);
+        self.hash_source(link_metadata);
+        if let Ok(link_target) = fs::read_link(path) {
+            self.hash_bytes(link_target.as_os_str().as_encoded_bytes());
+        } else {
+            self.incomplete = true;
+            return;
+        }
+        let target = match dunce::canonicalize(path) {
+            Ok(target) => target,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.hasher.update(b"X");
+                return;
+            }
+            Err(_) => {
+                self.incomplete = true;
+                return;
+            }
+        };
+        if !target.starts_with(self.scope) {
+            self.hasher.update(b"X");
+            return;
+        }
+        self.hasher.update(b"I");
+        self.hash_path(&target);
+        match fs::metadata(&target) {
+            Ok(target_meta) if target_meta.is_dir() => {
+                self.hasher.update(b"D");
+                if !parent_dir.starts_with(&target) && self.visited_dirs.insert(target.clone()) {
+                    self.walk_dir(relative, &target, depth + 1);
+                }
+            }
+            Ok(target_meta) => {
+                self.hasher.update(b"F");
+                self.hash_source(&target_meta);
+            }
+            Err(_) => {
+                self.incomplete = true;
+            }
+        }
+    }
 }
 
 /// Create the link of `link` in the snapshot at `worktree`. A link of an
@@ -512,5 +916,229 @@ mod tests {
             Path::new("packages/linked/lib")
         ));
         assert!(!real_directories(&worktree, Path::new("packages/missing")));
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let output = crate::git_fixture::fixture_git_command_with_identity(
+            root,
+            crate::git_fixture::FixtureIdentity::RepositoryConfig,
+        )
+        .args(args)
+        .output()
+        .expect("git command starts");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn linked_workspace_fixture(parent: &Path) -> PathBuf {
+        let repo = parent.join("repo");
+        fs::create_dir_all(repo.join("packages/sib/dist")).unwrap();
+        fs::create_dir_all(repo.join("packages/sib/src")).unwrap();
+        fs::create_dir_all(repo.join("node_modules")).unwrap();
+        fs::write(repo.join(".gitignore"), "node_modules\ndist\n.fallow\n").unwrap();
+        fs::write(
+            repo.join("package.json"),
+            r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            repo.join("packages/sib/package.json"),
+            r#"{"name":"sib","types":"dist/index.d.ts"}"#,
+        )
+        .unwrap();
+        fs::write(
+            repo.join("packages/sib/src/index.ts"),
+            "export const value = 1;\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("packages/sib/dist/index.d.ts"),
+            "export declare function make(): number;\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("../packages/sib", repo.join("node_modules/sib")).unwrap();
+        git(&repo, &["init", "-b", "main"]);
+        git(&repo, &["config", "user.name", "Test User"]);
+        git(&repo, &["config", "user.email", "test@example.com"]);
+        git(&repo, &["config", "commit.gpgsign", "false"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "initial"]);
+        dunce::canonicalize(repo).unwrap()
+    }
+
+    #[test]
+    fn ignored_output_fingerprint_tracks_changes_and_stays_stable_without_them() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = linked_workspace_fixture(temp.path());
+        let slots = vec![(PathBuf::from("node_modules"), root.join("node_modules"))];
+
+        let (links, first) = fingerprint_ignored_outputs(&root, &slots);
+        let (unchanged_links, unchanged) = fingerprint_ignored_outputs(&root, &slots);
+        assert_eq!(links, unchanged_links);
+        assert_eq!(first, unchanged);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].package, "packages/sib");
+        assert!(!first[0].incomplete);
+
+        // Editing an untracked non-ignored file must not change the fingerprint.
+        fs::write(root.join("packages/sib/src/scratch.ts"), "export {};\n").unwrap();
+        assert_eq!(first, fingerprint_ignored_outputs(&root, &slots).1);
+
+        // Package-level skipped directories (`packages/sib/node_modules`) stay
+        // out of the ignored-output fingerprint.
+        fs::create_dir_all(root.join("packages/sib/node_modules/pkg")).unwrap();
+        fs::write(
+            root.join("packages/sib/node_modules/pkg/index.d.ts"),
+            "export {};\n",
+        )
+        .unwrap();
+        assert_eq!(first, fingerprint_ignored_outputs(&root, &slots).1);
+
+        // A nested `node_modules` inside an already-linked ignored directory is
+        // reachable through the `dist` symlink and must invalidate the key.
+        fs::create_dir_all(root.join("packages/sib/dist/node_modules/dep")).unwrap();
+        fs::write(
+            root.join("packages/sib/dist/node_modules/dep/index.d.ts"),
+            "export declare const n: number;\n",
+        )
+        .unwrap();
+        let nested_dep = fingerprint_ignored_outputs(&root, &slots).1;
+        assert_ne!(first, nested_dep);
+
+        // Mutating an ignored build output changes the fingerprint.
+        fs::write(
+            root.join("packages/sib/dist/index.d.ts"),
+            "export declare function make(): string | number;\n",
+        )
+        .unwrap();
+        let mutated = fingerprint_ignored_outputs(&root, &slots).1;
+        assert_ne!(nested_dep, mutated);
+
+        // Adding and removing an ignored file both change the fingerprint.
+        fs::write(
+            root.join("packages/sib/dist/extra.d.ts"),
+            "export declare const extra: number;\n",
+        )
+        .unwrap();
+        let added = fingerprint_ignored_outputs(&root, &slots).1;
+        assert_ne!(mutated, added);
+        fs::remove_file(root.join("packages/sib/dist/extra.d.ts")).unwrap();
+        assert_eq!(mutated, fingerprint_ignored_outputs(&root, &slots).1);
+    }
+
+    #[test]
+    fn ignored_output_fingerprint_handles_symlink_cycles_ancestors_and_entry_cap() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = linked_workspace_fixture(temp.path());
+        fs::write(
+            root.join(".gitignore"),
+            "node_modules\ndist\n.fallow\na-link\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("packages/sib/dist/subdir")).unwrap();
+        fs::write(
+            root.join("packages/sib/dist/subdir/sub.d.ts"),
+            "export {};\n",
+        )
+        .unwrap();
+        // `a-link` sorts before `dist` and points to `dist/subdir`; walking
+        // `a-link` must not mark `dist` as visited and skip `dist/index.d.ts`.
+        std::os::unix::fs::symlink("dist/subdir", root.join("packages/sib/a-link")).unwrap();
+        std::os::unix::fs::symlink("..", root.join("packages/sib/dist/loop")).unwrap();
+        fs::write(root.join("packages/sib/dist/a.d.ts"), "export {};\n").unwrap();
+        fs::write(root.join("packages/sib/dist/b.d.ts"), "export {};\n").unwrap();
+        let slots = vec![(PathBuf::from("node_modules"), root.join("node_modules"))];
+
+        let (_, first) = fingerprint_ignored_outputs(&root, &slots);
+        let (_, second) = fingerprint_ignored_outputs(&root, &slots);
+        assert_eq!(first, second, "symlink cycle traversal must stay stable");
+        assert!(!first[0].incomplete);
+
+        fs::write(
+            root.join("packages/sib/dist/index.d.ts"),
+            "export declare function make(): string | boolean;\n",
+        )
+        .unwrap();
+        let (_, after_dist_edit) = fingerprint_ignored_outputs(&root, &slots);
+        assert_ne!(
+            first, after_dist_edit,
+            "a-link pointing into dist/subdir must not suppress walking dist/index.d.ts"
+        );
+
+        let scope = fallow_config::project_scope_base(&root);
+        let packages = vec![PathBuf::from("packages/sib")];
+        let capped = fingerprint_ignored_outputs_for_packages(&root, &packages, &scope, 2);
+        assert_eq!(capped.len(), 1);
+        assert!(
+            capped[0].incomplete,
+            "exceeding entry cap must mark incomplete"
+        );
+    }
+
+    #[test]
+    fn ignored_output_fingerprint_marks_unreadable_directory_incomplete() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if rustix::process::geteuid().as_raw() == 0 {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = linked_workspace_fixture(temp.path());
+        let types_dir = root.join("packages/sib/dist/types");
+        fs::create_dir_all(&types_dir).unwrap();
+        fs::write(
+            types_dir.join("index.d.ts"),
+            "export declare const hidden: number;\n",
+        )
+        .unwrap();
+        fs::set_permissions(&types_dir, fs::Permissions::from_mode(0o111)).unwrap();
+
+        let slots = vec![(PathBuf::from("node_modules"), root.join("node_modules"))];
+        let (_, ignored) = fingerprint_ignored_outputs(&root, &slots);
+        fs::set_permissions(&types_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(ignored.len(), 1);
+        assert!(
+            ignored[0].incomplete,
+            "execute-only unreadable directory must disable cache reuse"
+        );
+    }
+
+    #[test]
+    fn workspace_links_fingerprint_detects_swapped_scoped_targets() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = linked_workspace_fixture(temp.path());
+        fs::create_dir_all(root.join("packages/alt/dist")).unwrap();
+        fs::write(
+            root.join("packages/alt/package.json"),
+            r#"{"name":"alt","types":"dist/index.d.ts"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("packages/alt/dist/index.d.ts"),
+            "export declare function make(): string;\n",
+        )
+        .unwrap();
+        let scope_dir = root.join("node_modules/@acme");
+        fs::create_dir_all(&scope_dir).unwrap();
+        std::os::unix::fs::symlink("../../packages/sib", scope_dir.join("a")).unwrap();
+        std::os::unix::fs::symlink("../../packages/alt", scope_dir.join("b")).unwrap();
+        let slots = vec![(PathBuf::from("node_modules"), root.join("node_modules"))];
+
+        let (before_links, before_ignored) = fingerprint_ignored_outputs(&root, &slots);
+        fs::remove_file(scope_dir.join("a")).unwrap();
+        fs::remove_file(scope_dir.join("b")).unwrap();
+        std::os::unix::fs::symlink("../../packages/alt", scope_dir.join("a")).unwrap();
+        std::os::unix::fs::symlink("../../packages/sib", scope_dir.join("b")).unwrap();
+        let (after_links, after_ignored) = fingerprint_ignored_outputs(&root, &slots);
+
+        assert_eq!(before_ignored, after_ignored);
+        assert_ne!(
+            before_links, after_links,
+            "swapping @acme/a and @acme/b targets must change workspace_links"
+        );
     }
 }

@@ -110,6 +110,7 @@ fn optional_key_hash(
     let base_run = BaseRunInputs::resolve(opts);
     audit_base_snapshot_cache_key(&BaseKeyRequest {
         opts,
+        host_root: opts.root,
         base_run: &base_run,
         base_ref: "HEAD",
         changed_files: &FxHashSet::default(),
@@ -351,5 +352,28 @@ fn an_edited_head_rule_pack_changes_the_base_key() {
     assert_ne!(
         first, edited,
         "editing a head rule pack must change the base snapshot cache key"
+    );
+}
+
+#[test]
+fn auto_discovered_config_path_stays_stable_across_ephemeral_staged_roots() {
+    let config = r#"{"typeAware":{"enabled":true}}"#;
+    let first_tmp = repo(&[(".fallowrc.json", config)]);
+    let second_tmp = repo(&[(".fallowrc.json", config)]);
+    let config_path = None;
+
+    let first_cache = first_tmp.path().join(".fallow/cache");
+    let second_cache = second_tmp.path().join(".fallow/cache");
+    let first_opts = options(first_tmp.path(), &config_path, &first_cache);
+    let second_opts = options(second_tmp.path(), &config_path, &second_cache);
+
+    let first_fp = super::super::cache::config_file_fingerprint(&first_opts)
+        .expect("first config fingerprint");
+    let second_fp = super::super::cache::config_file_fingerprint(&second_opts)
+        .expect("second config fingerprint");
+    assert_eq!(first_fp.path.as_deref(), Some(".fallowrc.json"));
+    assert_eq!(
+        first_fp, second_fp,
+        "identical configs in distinct staged roots must share the same config fingerprint"
     );
 }

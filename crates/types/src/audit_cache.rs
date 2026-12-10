@@ -44,6 +44,35 @@ pub struct AuditContextDirectoryFingerprint {
     pub markers: Vec<AuditContextFileFingerprint>,
 }
 
+/// One workspace package symlink inside a materialized `node_modules`
+/// directory that the base snapshot rewrites to point into the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuditWorkspaceLinkFingerprint {
+    /// Materialized `node_modules` directory relative to the analysis root.
+    pub slot: String,
+    /// Symlink name relative to `slot` (for example `sib` or `@scope/sib`).
+    pub link: String,
+    /// Linked workspace package directory relative to the analysis root.
+    pub target: String,
+}
+
+/// Bounded fingerprint of the Git-ignored outputs inside one linked
+/// workspace package that the base snapshot shares with the checkout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuditIgnoredPackageFingerprint {
+    /// Package directory relative to the analysis root, forward-slash separated.
+    pub package: String,
+    /// Number of entries hashed below the package's ignored outputs.
+    pub entry_count: u64,
+    /// Stable hash over the sorted relative paths and metadata fingerprints
+    /// of entries below the package's ignored outputs.
+    pub digest: String,
+    /// True when traversal hit the entry or depth cap or failed to enumerate a
+    /// directory or entry, so the digest does not cover every file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
+}
+
 /// Bounded host context shared with an audit base worktree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AuditMaterializedContextFingerprint {
@@ -51,6 +80,14 @@ pub struct AuditMaterializedContextFingerprint {
     pub lockfiles: Vec<AuditContextFileFingerprint>,
     /// Dependency and generated-context directories shared with the base view.
     pub directories: Vec<AuditContextDirectoryFingerprint>,
+    /// Workspace package symlinks discovered in materialized `node_modules`
+    /// directories, sorted by `(slot, link, target)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_links: Vec<AuditWorkspaceLinkFingerprint>,
+    /// Git-ignored outputs inside linked workspace packages shared with the
+    /// base view.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_outputs: Vec<AuditIgnoredPackageFingerprint>,
 }
 
 /// Fingerprint of one rule pack file read from the head root.
@@ -364,6 +401,8 @@ mod tests {
         AuditMaterializedContextFingerprint {
             lockfiles: Vec::new(),
             directories: Vec::new(),
+            workspace_links: Vec::new(),
+            ignored_outputs: Vec::new(),
         }
     }
 
@@ -514,6 +553,8 @@ mod tests {
                 content_hash: Some("lock-hash".to_string()),
             }],
             directories: Vec::new(),
+            workspace_links: Vec::new(),
+            ignored_outputs: Vec::new(),
         };
         let build = |materialized_context| {
             AuditCacheKeyBuilder::new(
@@ -536,6 +577,28 @@ mod tests {
             String::from_utf8(present_json)
                 .expect("utf8 json")
                 .contains("pnpm-lock.yaml")
+        );
+
+        let with_ignored = build(AuditMaterializedContextFingerprint {
+            lockfiles: Vec::new(),
+            directories: Vec::new(),
+            workspace_links: vec![AuditWorkspaceLinkFingerprint {
+                slot: "node_modules".to_string(),
+                link: "sib".to_string(),
+                target: "packages/sib".to_string(),
+            }],
+            ignored_outputs: vec![AuditIgnoredPackageFingerprint {
+                package: "packages/sib".to_string(),
+                entry_count: 1,
+                digest: "0123456789abcdef".to_string(),
+                incomplete: false,
+            }],
+        });
+        assert_ne!(missing_json, with_ignored);
+        assert!(
+            String::from_utf8(with_ignored)
+                .expect("utf8 json")
+                .contains("packages/sib")
         );
     }
 }

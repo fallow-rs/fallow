@@ -4418,6 +4418,7 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
     let head = runs::options_run(&opts).expect("head run should resolve");
     let key = audit_base_snapshot_cache_key(&BaseKeyRequest {
         opts: &opts,
+        host_root: opts.root,
         base_run: &base_run,
         base_ref: "HEAD",
         changed_files: &changed_files,
