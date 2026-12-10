@@ -1791,34 +1791,34 @@ pub enum BaselinesCli {
     /// `--include-entry-exports`) are skipped with the command to re-run.
     Prune {
         /// Report entries that would be removed or tightened without modifying any baseline file.
-        #[arg(long)]
+        #[arg(long, help_heading = "Gates")]
         check: bool,
 
         /// Prune only these baseline kinds (`dead-code`, `health`, `dupes`).
         /// Repeatable or comma-separated.
-        #[arg(long, value_enum, value_delimiter = ',')]
+        #[arg(long, value_enum, value_delimiter = ',', help_heading = "Scope")]
         only: Vec<BaselineKindArg>,
 
         /// Dead-code baseline file to prune. Overrides `baselines.deadCode`.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", help_heading = "Baselines")]
         dead_code_baseline: Option<PathBuf>,
 
         /// Health baseline file to prune. Overrides `baselines.health`.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", help_heading = "Baselines")]
         health_baseline: Option<PathBuf>,
 
         /// Duplication baseline file to prune. Overrides `baselines.dupes`.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", help_heading = "Baselines")]
         dupes_baseline: Option<PathBuf>,
 
         /// Coverage input for CRAP scores, matching `fallow health --coverage`.
         /// Pass the same input used when saving the health baseline.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
         coverage: Option<PathBuf>,
 
         /// Absolute path prefix to strip from coverage file paths before
         /// joining with the project root.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", help_heading = "Coverage")]
         coverage_root: Option<PathBuf>,
     },
 }
