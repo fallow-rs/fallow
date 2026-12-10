@@ -107,6 +107,7 @@ pub(super) fn build_unused_member_sections(
         },
     });
     build_test_only_export_section(lines, results, root, rules, max_grouped_files);
+    build_low_signal_test_section(lines, results, root, rules, max_grouped_files);
 }
 
 fn build_test_only_export_section(
@@ -133,6 +134,81 @@ fn build_test_only_export_section(
             )
         },
     });
+}
+
+fn build_low_signal_test_section(
+    lines: &mut Vec<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+    max_grouped_files: usize,
+) {
+    build_human_grouped_section(GroupedSectionInput {
+        lines,
+        items: &results.low_signal_tests,
+        title: "Low-signal tests",
+        level: severity_to_level(rules.low_signal_tests),
+        root,
+        max_files: max_grouped_files,
+        get_path: |t| t.test.path.as_path(),
+        format_detail: &|t: &LowSignalTestFinding| {
+            let test = &t.test;
+            format!("{} {}", format!(":{}", test.line).dimmed(), test.message())
+        },
+    });
+}
+
+pub(super) fn check_summary_member_categories(
+    results: &AnalysisResults,
+    rules: &RulesConfig,
+) -> Vec<(&'static str, usize, Level)> {
+    vec![
+        (
+            "Unused enum members",
+            results.unused_enum_members.len(),
+            severity_to_level(rules.unused_enum_members),
+        ),
+        (
+            "Unused class members",
+            results.unused_class_members.len(),
+            severity_to_level(rules.unused_class_members),
+        ),
+        (
+            "Unused store members",
+            results.unused_store_members.len(),
+            severity_to_level(rules.unused_store_members),
+        ),
+        (
+            "Unused namespace members",
+            results.unused_namespace_members.len(),
+            severity_to_level(rules.unused_namespace_members),
+        ),
+        (
+            "Unused protected class members",
+            results.unused_protected_class_members.len(),
+            severity_to_level(rules.unused_protected_class_members),
+        ),
+        (
+            "Namespace escapes",
+            results.namespace_escapes.len(),
+            severity_to_level(rules.namespace_escapes),
+        ),
+        (
+            "Test-only exports",
+            results.test_only_exports.len(),
+            severity_to_level(rules.test_only_exports),
+        ),
+        (
+            "Low-signal tests",
+            results.low_signal_tests.len(),
+            severity_to_level(rules.low_signal_tests),
+        ),
+        (
+            "Unresolved imports",
+            results.unresolved_imports.len(),
+            severity_to_level(rules.unresolved_imports),
+        ),
+    ]
 }
 
 #[cfg(test)]

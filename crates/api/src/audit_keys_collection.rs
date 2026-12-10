@@ -17,6 +17,7 @@ pub(super) enum AuditCollection {
     UnusedProtectedClassMembers,
     NamespaceEscapes,
     TestOnlyExports,
+    LowSignalTests,
     UnusedStoreMembers,
     UnresolvedImports,
     UnlistedDependencies,
@@ -62,7 +63,7 @@ pub(super) enum AuditCollection {
 
 impl AuditCollection {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 58] = [
+    pub(super) const ALL: [Self; 59] = [
         Self::PropDrillingChains,
         Self::ThinWrappers,
         Self::DuplicatePropShapes,
@@ -80,6 +81,7 @@ impl AuditCollection {
         Self::UnusedProtectedClassMembers,
         Self::NamespaceEscapes,
         Self::TestOnlyExports,
+        Self::LowSignalTests,
         Self::UnusedStoreMembers,
         Self::UnresolvedImports,
         Self::UnlistedDependencies,
@@ -142,6 +144,7 @@ impl AuditCollection {
             Self::UnusedProtectedClassMembers => "unused_protected_class_members",
             Self::NamespaceEscapes => "namespace_escapes",
             Self::TestOnlyExports => "test_only_exports",
+            Self::LowSignalTests => "low_signal_tests",
             Self::UnusedStoreMembers => "unused_store_members",
             Self::UnresolvedImports => "unresolved_imports",
             Self::UnlistedDependencies => "unlisted_dependencies",

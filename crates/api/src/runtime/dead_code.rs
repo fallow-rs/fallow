@@ -1008,6 +1008,9 @@ fn activate_explicit_dead_code_opt_ins(
     if filters.test_only_exports && rules.test_only_exports == fallow_config::Severity::Off {
         rules.test_only_exports = fallow_config::Severity::Warn;
     }
+    if filters.low_signal_tests && rules.low_signal_tests == fallow_config::Severity::Off {
+        rules.low_signal_tests = fallow_config::Severity::Warn;
+    }
 }
 
 fn apply_dead_code_scope(
@@ -1077,6 +1080,7 @@ fn dead_code_filters_active(filters: &DeadCodeFilters) -> bool {
         || filters.unused_protected_class_members
         || filters.namespace_escapes
         || filters.test_only_exports
+        || filters.low_signal_tests
         || filters.unused_store_members
         || filters.unprovided_injects
         || filters.unrendered_components
@@ -1150,6 +1154,9 @@ fn apply_dead_code_core_filters(filters: &DeadCodeFilters, results: &mut Analysi
     }
     if !filters.test_only_exports {
         results.test_only_exports.clear();
+    }
+    if !filters.low_signal_tests {
+        results.low_signal_tests.clear();
     }
     if !filters.unlisted_deps {
         results.unlisted_dependencies.clear();

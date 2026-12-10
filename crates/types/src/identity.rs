@@ -38,19 +38,19 @@ use crate::output_dead_code::{
     BoundaryViolationFinding, CircularDependencyFinding, DeprecatedExportInUseFinding,
     DevDependencyInProductionFinding, DuplicateExportAliasFinding, DuplicateExportFinding,
     DuplicatePropShapeFinding, DynamicSegmentNameConflictFinding, EmptyCatalogGroupFinding,
-    InvalidClientExportFinding, MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
-    MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
-    PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
-    RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding, ThinWrapperFinding,
-    TypeOnlyDependencyFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
-    UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
-    UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
-    UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
-    UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
-    UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
-    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
-    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
-    UnusedSvelteEventFinding, UnusedTypeFinding,
+    InvalidClientExportFinding, LowSignalTestFinding, MisconfiguredDependencyOverrideFinding,
+    MisplacedDirectiveFinding, MixedClientServerBarrelFinding, NamespaceEscapeFinding,
+    PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding,
+    ReExportCycleFinding, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
+    ThinWrapperFinding, TypeOnlyDependencyFinding, UnlistedBinaryFinding,
+    UnlistedDependencyFinding, UnprovidedInjectFinding, UnrenderedComponentFinding,
+    UnresolvedCatalogReferenceFinding, UnresolvedImportFinding, UnusedCatalogEntryFinding,
+    UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
+    UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
+    UnusedDependencyOverrideFinding, UnusedDevDependencyFinding, UnusedEnumMemberFinding,
+    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
+    UnusedOptionalDependencyFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
+    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
 };
 use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -458,6 +458,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        low_signal_tests,
         unused_store_members,
         unresolved_imports,
         unlisted_dependencies,
@@ -543,6 +544,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(unused_protected_class_members);
     visitor.visit(namespace_escapes);
     visitor.visit(test_only_exports);
+    visitor.visit(low_signal_tests);
     visitor.visit(unused_store_members);
     visitor.visit(unresolved_imports);
     visitor.visit(unlisted_dependencies);
@@ -829,6 +831,17 @@ identified!(
     token: |_t| "test-only-export",
     parts: |f, p| vec![p.key(&f.export.path), f.export.export_name.clone()],
     position: |g| (g.export.line, g.export.col, 0),
+);
+
+identified!(
+    LowSignalTestFinding,
+    token: |_t| "low-signal-test",
+    parts: |f, p| vec![
+        p.key(&f.test.path),
+        f.test.category.as_str().to_string(),
+        f.test.identity_title_key(),
+    ],
+    position: |g| (g.test.line, g.test.col, 0),
 );
 
 identified!(

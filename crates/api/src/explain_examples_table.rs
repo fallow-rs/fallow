@@ -580,6 +580,18 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "low-signal-test",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("low-signal-test", "files", ".fallowrc.json", false),
+            file!("low-signal-test", "files", "package.json", true),
+            file!("low-signal-test", "files", "src/index.ts", false),
+            file!("low-signal-test", "files", "src/price.test.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "mass-assignment",
         args: &[],
         anchor: ExampleAnchor::Line,

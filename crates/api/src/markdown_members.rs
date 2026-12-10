@@ -71,6 +71,20 @@ pub(super) fn push_markdown_member_sections(
             )
         },
     );
+    markdown_grouped_section(
+        out,
+        &results.low_signal_tests,
+        "Low-signal tests",
+        root,
+        |t| t.test.path.as_path(),
+        |t: &LowSignalTestFinding| {
+            format!(
+                ":{} {}",
+                t.test.line,
+                escape_markdown_inline(&t.test.message())
+            )
+        },
+    );
 }
 
 fn format_namespace_escape(escape: &NamespaceEscape, root: &Path) -> String {

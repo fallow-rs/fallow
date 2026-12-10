@@ -4224,7 +4224,7 @@ pub use output_dead_code_namespace_escape::NamespaceEscapeFinding;
 mod output_dead_code_class_member;
 #[path = "output_dead_code_test_only_export.rs"]
 mod output_dead_code_test_only_export;
-pub use output_dead_code_test_only_export::TestOnlyExportFinding;
+pub use output_dead_code_test_only_export::{LowSignalTestFinding, TestOnlyExportFinding};
 
 #[path = "output_dead_code_actions.rs"]
 mod output_dead_code_actions;

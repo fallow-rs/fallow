@@ -673,6 +673,7 @@ describe("DIAGNOSTIC_CATEGORIES", () => {
       "unused-protected-class-member",
       "namespace-escape",
       "test-only-export",
+      "low-signal-test",
       "unused-store-member",
       "unused-server-action",
       "unused-load-data-key",

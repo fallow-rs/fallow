@@ -93,6 +93,7 @@ pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
         },
     );
     collect_test_only_exports(env, out);
+    collect_low_signal_tests(env, out);
 }
 
 fn collect_test_only_exports(env: &Value, out: &mut Vec<Annotation>) {
@@ -106,6 +107,23 @@ fn collect_test_only_exports(env: &Value, out: &mut Vec<Annotation>) {
             format!(
                 "{}.\n\nRemove the export and its tests, or test through the public interface of the module. To keep it, suppress the line with // fallow-ignore-next-line test-only-export.",
                 test_only_export_message(it)
+            )
+        },
+    );
+}
+
+fn collect_low_signal_tests(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "low_signal_tests",
+        "Low-signal test",
+        Anchor::line_col,
+        |it| {
+            format!(
+                "low-signal test ({}): {}.\n\nStrengthen the test assertion or timing, or suppress the line with // fallow-ignore-next-line low-signal-test.",
+                s(it, "category"),
+                s(it, "evidence")
             )
         },
     );

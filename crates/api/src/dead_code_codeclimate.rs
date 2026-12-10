@@ -23,6 +23,8 @@ mod caller_review;
 mod catalog_issues;
 #[path = "dead_code_codeclimate_component_io.rs"]
 mod component_io;
+#[path = "dead_code_codeclimate_low_signal_test.rs"]
+mod low_signal_test;
 #[path = "dead_code_codeclimate_namespace_escape.rs"]
 mod namespace_escape;
 #[path = "dead_code_codeclimate_test_only_export.rs"]
@@ -1720,6 +1722,12 @@ impl CodeClimateBuilder<'_> {
             &self.results.test_only_exports,
             self.root,
             self.rules.test_only_exports,
+        );
+        low_signal_test::push_low_signal_test_issues(
+            &mut self.issues,
+            &self.results.low_signal_tests,
+            self.root,
+            self.rules.low_signal_tests,
         );
     }
 

@@ -1,0 +1,602 @@
+use std::path::Path;
+
+use super::{CategorySet, LowSignalTestCategory, RawLowSignalTest, classify};
+
+fn run(source: &str) -> Vec<RawLowSignalTest> {
+    classify(source, Path::new("src/example.test.ts"), CategorySet::all())
+}
+
+#[test]
+fn duplicate_table_case_ignores_comments_and_layout_outside_literals() {
+    let src = "
+it.each([
+  [1, /* first */ 'a b', `x`],
+  [ 1,'a b' , // same row
+    `x` ],
+  [1, 'ab', `x`],
+])('row %s', (n, s, t) => {
+  expect(run(n, s, t)).toBe(true);
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        findings[0].category,
+        LowSignalTestCategory::DuplicateTableCase
+    );
+    assert_eq!(findings[0].evidence, "row 2 repeats row 1");
+    assert_eq!(findings[0].line, 4);
+}
+
+#[test]
+fn smoke_no_assertion() {
+    let src = r"
+describe('checkout', () => {
+  it('runs without crashing', () => {
+    const total = 1 + 2;
+    void total;
+  });
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].category, LowSignalTestCategory::Smoke);
+    assert_eq!(findings[0].evidence, "no assertion");
+    assert_eq!(findings[0].line, 3);
+    assert_eq!(findings[0].col, 2);
+    assert_eq!(
+        findings[0].title_path,
+        vec![
+            Some("checkout".to_string()),
+            Some("runs without crashing".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn smoke_only_weak_matchers() {
+    let src = r"
+it('renders', () => {
+  expect(result).toBeDefined();
+  expect(() => run()).not.toThrow();
+  expect(value).toBeTruthy();
+  expect(other).not.toBeNull();
+  expect(another).not.toBeUndefined();
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].category, LowSignalTestCategory::Smoke);
+    assert_eq!(
+        findings[0].evidence,
+        "only not.toBeNull, not.toBeUndefined, not.toThrow, toBeDefined, toBeTruthy"
+    );
+}
+
+#[test]
+fn smoke_expect_assertions_does_not_count_as_assertion() {
+    let src = r"
+it('counts assertions only', () => {
+  expect.assertions(1);
+  expect.hasAssertions();
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].category, LowSignalTestCategory::Smoke);
+    assert_eq!(findings[0].evidence, "no assertion");
+}
+
+#[test]
+fn smoke_negative_real_matcher() {
+    let src = r"
+it('checks value', () => {
+  expect(result).toBeDefined();
+  expect(result).toBe(42);
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn smoke_negative_custom_expect_and_assert_helpers() {
+    let src = r"
+it('uses custom expect helper', () => {
+  expectValidUser(user);
+});
+it('uses custom assert helper', () => {
+  assertRendered();
+});
+it('uses node assert', () => {
+  assert.strictEqual(1, 1);
+});
+it('uses should chain', () => {
+  value.should.equal(1);
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn smoke_negative_same_file_helper_with_expect() {
+    let src = r"
+function checkResult(x: number) {
+  expect(x).toBe(1);
+}
+const verifyOutput = (x: number) => {
+  expect(x).toEqual({ ok: true });
+};
+it('calls declaration helper', () => {
+  checkResult(1);
+});
+it('calls arrow helper', () => {
+  verifyOutput(1);
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn smoke_negative_type_test_with_ts_expect_error() {
+    let src = r"
+it('rejects a number', () => {
+  // @ts-expect-error a number is not a string
+  takesString(1);
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn smoke_negative_chai_property_assertion() {
+    let src = r"
+it('is enabled', () => {
+  expect(flag).to.be.true;
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn smoke_negative_test_context_assertions() {
+    let src = r"
+test('ava style', (t) => {
+  t.is(add(1, 2), 3);
+});
+test('node test style', (t) => {
+  t.assert.equal(add(1, 2), 3);
+});
+it('chai assert namespace', () => {
+  chai.assert.equal(add(1, 2), 3);
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn smoke_reports_a_ts_expect_error_outside_the_test() {
+    let src = r"
+// @ts-expect-error a number is not a string
+takesString(1);
+it('does nothing', () => {
+  run();
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].category, LowSignalTestCategory::Smoke);
+}
+
+#[test]
+fn smoke_negative_named_assert_imports_and_chai_expect() {
+    let src = r"
+import { strictEqual } from 'node:assert';
+import { assert as check } from 'chai';
+test('sum', () => strictEqual(add(1, 2), 3));
+test('chai assert alias', () => {
+  check.equal(add(1, 2), 3);
+});
+test('chai namespace expect', () => {
+  chai.expect(add(1, 2)).to.equal(3);
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn smoke_negative_property_assertion_in_helper_and_expression_body() {
+    let src = r"
+function verify(x) {
+  expect(x).to.be.true;
+}
+it('helper', () => verify(flag));
+it('expression body', () => expect(flag).to.be.true);
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn node_test_subtests_are_tests_and_their_parent_is_a_suite() {
+    let src = r"
+test('parent', async (t) => {
+  await t.test('child', () => {
+    run();
+  });
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].category, LowSignalTestCategory::Smoke);
+    assert_eq!(
+        findings[0].title_path,
+        vec![Some("parent".to_string()), Some("child".to_string())]
+    );
+    assert_eq!(findings[0].line, 3);
+}
+
+#[test]
+fn tests_skipped_through_an_options_object_are_ignored() {
+    let src = r"
+test('disabled', { skip: true }, () => {});
+it('todo', { todo: 'later' }, () => {});
+test('enabled', { skip: false }, () => {});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].title_path, vec![Some("enabled".to_string())]);
+}
+
+#[test]
+fn wall_clock_perf_negative_for_constant_dates() {
+    let src = r"
+it('orders dates', () => {
+  expect(new Date('2020-01-02').getTime() - new Date('2020-01-01').getTime()).toBeGreaterThan(0);
+  expect(+new Date(5) - +new Date(1)).toBeGreaterThan(0);
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn duplicate_table_case_keeps_regex_whitespace() {
+    let src = r"
+it.each([/a b/, /ab/])('matches %s', (pattern) => {
+  expect(pattern.test('ab')).toBe(true);
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn callback_double_exemption_follows_the_binding() {
+    let src = r"
+test('a', () => {
+  const spy = vi.fn();
+  run(spy);
+  expect(spy).toHaveBeenCalled();
+});
+test('b', () => {
+  const spy = vi.spyOn(api, 'load');
+  run();
+  expect(spy).toHaveBeenCalled();
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].category, LowSignalTestCategory::MockCallMirror);
+    assert_eq!(findings[0].title_path, vec![Some("b".to_string())]);
+}
+
+#[test]
+fn byte_order_mark_does_not_shift_the_column() {
+    let findings = run("\u{feff}it('empty', () => {});\n");
+    assert_eq!(findings.len(), 1);
+    assert_eq!((findings[0].line, findings[0].col), (1, 0));
+}
+
+#[test]
+fn real_timer_evidence_is_one_line() {
+    let src = r"
+it('waits', async () => {
+  await page
+    .waitForTimeout(20);
+  expect(1).toBe(1);
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].evidence, "page.waitForTimeout");
+}
+
+#[test]
+fn mock_call_mirror_positive() {
+    let src = r"
+test('calls logger', () => {
+  run();
+  expect(logger.info).toHaveBeenCalledWith('done');
+  expect(logger.info).toHaveBeenCalledTimes(1);
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].category, LowSignalTestCategory::MockCallMirror);
+    assert_eq!(
+        findings[0].evidence,
+        "only call assertions: toHaveBeenCalledTimes, toHaveBeenCalledWith"
+    );
+}
+
+#[test]
+fn mock_call_mirror_negative_with_value_or_helper_assertion() {
+    let src = r"
+test('checks call and result', () => {
+  const out = run();
+  expect(logger.info).toHaveBeenCalledWith('done');
+  expect(out).toBe(true);
+});
+test('checks call and custom helper', () => {
+  run();
+  expect(logger.info).toHaveBeenCalled();
+  expectValidState();
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn mock_call_mirror_negative_for_a_callback_double_of_the_test() {
+    let src = r"
+let onSettled;
+beforeEach(() => {
+  onSettled = jest.fn();
+});
+test('refetches twice', async () => {
+  const queryFn = vi.fn().mockReturnValue('data');
+  await client.refetch(queryFn);
+  expect(queryFn).toHaveBeenCalledTimes(2);
+});
+test('calls the settled callback', () => {
+  run({ onSettled });
+  expect(onSettled).toHaveBeenCalledWith('done');
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn mock_call_mirror_reports_a_spy_on_a_collaborator() {
+    let src = r"
+const fetchSpy = vi.spyOn(api, 'fetch');
+const onDone = vi.fn();
+test('calls the api', () => {
+  load(onDone);
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].category, LowSignalTestCategory::MockCallMirror);
+}
+
+#[test]
+fn real_timer_wait_positive_variants() {
+    let src = r"
+it('awaits setTimeout promise', async () => {
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(1).toBe(1);
+});
+it('awaits sleep', async () => {
+  await sleep(50);
+  expect(1).toBe(1);
+});
+it('uses playwright waitForTimeout', async () => {
+  await page.waitForTimeout(100);
+  expect(1).toBe(1);
+});
+it('uses cypress numeric wait', () => {
+  cy.wait(250);
+  expect(1).toBe(1);
+});
+it('awaits scheduler wait', async () => {
+  await scheduler.wait(10);
+  expect(1).toBe(1);
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 5);
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.category == LowSignalTestCategory::RealTimerWait)
+    );
+    assert_eq!(findings[1].evidence, "sleep");
+    assert_eq!(findings[2].evidence, "page.waitForTimeout");
+    assert_eq!(findings[3].evidence, "cy.wait");
+    assert_eq!(findings[4].evidence, "scheduler.wait");
+}
+
+#[test]
+fn real_timer_wait_negative_cypress_alias_and_fake_timers() {
+    let cypress_alias = r"
+it('waits for network alias', () => {
+  cy.wait('@getUsers');
+  expect(1).toBe(1);
+});
+";
+    assert!(run(cypress_alias).is_empty());
+
+    let fake_timers_file = r"
+vi.useFakeTimers();
+it('uses sleep with fake timers', async () => {
+  await sleep(50);
+  expect(1).toBe(1);
+});
+";
+    assert!(run(fake_timers_file).is_empty());
+
+    let fake_timers_advance = r"
+it('advances timers in test body', async () => {
+  vi.advanceTimersByTime(50);
+  await sleep(50);
+  expect(1).toBe(1);
+});
+";
+    assert!(run(fake_timers_advance).is_empty());
+    let control = r"
+it('waits without advancing timers', async () => {
+  await sleep(50);
+  expect(1).toBe(1);
+});
+";
+    assert_eq!(run(control).len(), 1);
+}
+
+#[test]
+fn wall_clock_perf_positive() {
+    let src = r"
+it('runs fast enough', () => {
+  const start = performance.now();
+  doWork();
+  const elapsed = performance.now() - start;
+  expect(elapsed).toBeLessThan(100);
+});
+it('inline subtraction with Date.now', () => {
+  const t0 = Date.now();
+  doWork();
+  expect(Date.now() - t0).toBeLessThanOrEqual(50);
+});
+it('uses assert.ok with comparison', () => {
+  const start = Date.now();
+  doWork();
+  assert.ok(Date.now() - start < 200);
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 3);
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.category == LowSignalTestCategory::WallClockPerf)
+    );
+    assert_eq!(findings[0].evidence, "asserts elapsed time: toBeLessThan");
+    assert_eq!(
+        findings[1].evidence,
+        "asserts elapsed time: toBeLessThanOrEqual"
+    );
+}
+
+#[test]
+fn wall_clock_perf_negative_no_ordering_or_fake_system_time() {
+    let no_ordering = r"
+it('stamps createdAt', () => {
+  const now = Date.now();
+  const item = createItem(now);
+  expect(item.createdAt).toBe(now);
+});
+";
+    assert!(run(no_ordering).is_empty());
+
+    let fake_system_time = r"
+vi.setSystemTime(new Date('2026-01-01'));
+it('checks elapsed with frozen clock', () => {
+  const start = Date.now();
+  expect(Date.now() - start).toBeLessThan(10);
+});
+";
+    assert!(run(fake_system_time).is_empty());
+}
+
+#[test]
+fn duplicate_table_case_positive_and_negative() {
+    let src = r"
+describe('math', () => {
+  it.each([
+    [1, 2, 3],
+    [2, 3, 5],
+    [1, /* repeat */ 2, 3],
+  ])('adds %i + %i', (a, b, expected) => {
+    expect(a + b).toBe(expected);
+  });
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].category,
+        LowSignalTestCategory::DuplicateTableCase
+    );
+    assert_eq!(findings[0].evidence, "row 3 repeats row 1");
+    assert_eq!(findings[0].line, 6);
+    assert_eq!(findings[0].col, 4);
+    assert_eq!(
+        findings[0].title_path,
+        vec![Some("math".to_string()), Some("adds %i + %i".to_string()),]
+    );
+
+    let distinct = r"
+it.each([
+  ['a b', 1],
+  ['ab', 1],
+])('keeps spaces inside strings', (s, n) => {
+  expect(s.length).toBeGreaterThan(n);
+});
+";
+    assert!(run(distinct).is_empty());
+}
+
+#[test]
+fn skipped_tests_and_hooks_are_ignored() {
+    let src = r"
+beforeEach(() => {
+  setup();
+});
+it.skip('skipped smoke', () => {});
+it.todo('todo test');
+xit('legacy xit', () => {});
+xdescribe('skipped suite', () => {
+  it('inside skipped suite', () => {});
+});
+test.describe('playwright suite', () => {
+  test('real test', () => {
+    expect(1).toBe(1);
+  });
+});
+";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn nested_describe_title_path_and_template_literal_null() {
+    let src = r"
+describe('outer', () => {
+  describe(`plain template`, () => {
+    const name = 'x';
+    it(`dynamic ${name}`, () => {});
+  });
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].title_path,
+        vec![
+            Some("outer".to_string()),
+            Some("plain template".to_string()),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn category_filter_restricts_findings() {
+    let src = r"
+it('smoke and timer', async () => {
+  await sleep(10);
+});
+";
+    let mut only_timer = CategorySet::empty();
+    only_timer.insert(LowSignalTestCategory::RealTimerWait);
+    let findings = classify(src, Path::new("a.test.ts"), only_timer);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].category, LowSignalTestCategory::RealTimerWait);
+}

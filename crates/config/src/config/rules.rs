@@ -166,6 +166,14 @@ pub struct RulesConfig {
         alias = "test-only-export"
     )]
     pub test_only_exports: Severity,
+    /// Tests with weak or noisy verification signal: smoke tests, mock-call
+    /// mirrors, real timer waits, wall-clock performance assertions, and
+    /// duplicate `.each` table rows. Opt-in; defaults to `off`.
+    #[serde(
+        default = "RulesConfig::default_low_signal_tests",
+        alias = "low-signal-test"
+    )]
+    pub low_signal_tests: Severity,
     /// Pinia store members (`state`, `getters`, `actions`, or setup-store
     /// return keys) declared but never accessed anywhere in the project.
     ///
@@ -601,6 +609,7 @@ impl Default for RulesConfig {
             unused_protected_class_members: Severity::Off,
             namespace_escapes: Self::NAMESPACE_ESCAPES_DEFAULT,
             test_only_exports: Self::TEST_ONLY_EXPORTS_DEFAULT,
+            low_signal_tests: Self::LOW_SIGNAL_TESTS_DEFAULT,
             unused_store_members: Severity::Warn,
             unprovided_injects: Severity::Warn,
             unrendered_components: Severity::Warn,
@@ -692,6 +701,13 @@ impl RulesConfig {
         Self::TEST_ONLY_EXPORTS_DEFAULT
     }
 
+    /// Default severity of the `low-signal-tests` rule.
+    pub const LOW_SIGNAL_TESTS_DEFAULT: Severity = Severity::Off;
+
+    const fn default_low_signal_tests() -> Severity {
+        Self::LOW_SIGNAL_TESTS_DEFAULT
+    }
+
     /// Map an [`IssueKind`] to its configured [`Severity`] in this config.
     ///
     /// Single source of truth for the kind-to-severity mapping, shared by core
@@ -720,6 +736,7 @@ impl RulesConfig {
             IssueKind::UnusedProtectedClassMember => self.unused_protected_class_members,
             IssueKind::NamespaceEscape => self.namespace_escapes,
             IssueKind::TestOnlyExport => self.test_only_exports,
+            IssueKind::LowSignalTest => self.low_signal_tests,
             IssueKind::UnusedStoreMember => self.unused_store_members,
             IssueKind::UnprovidedInject => self.unprovided_injects,
             IssueKind::UnresolvedImport => self.unresolved_imports,
@@ -829,6 +846,7 @@ impl RulesConfig {
                 unused_protected_class_members,
                 namespace_escapes,
                 test_only_exports,
+                low_signal_tests,
                 unused_store_members,
                 unprovided_injects,
                 unrendered_components,
@@ -885,6 +903,10 @@ impl RulesConfig {
                 misconfigured_dependency_overrides,
             ]
         );
+        self.apply_partial_security_and_audit(partial);
+    }
+
+    const fn apply_partial_security_and_audit(&mut self, partial: &PartialRulesConfig) {
         apply_partial_rules!(
             self,
             partial,
@@ -1110,6 +1132,13 @@ pub struct PartialRulesConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub test_only_exports: Option<Severity>,
+    /// Override severity for `low-signal-tests` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        alias = "low-signal-test",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub low_signal_tests: Option<Severity>,
     /// Override severity for `unused-store-members` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
@@ -1549,6 +1578,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "unused-protected-class-members",
     "namespace-escapes",
     "test-only-exports",
+    "low-signal-tests",
     "unused-store-members",
     "unprovided-injects",
     "unrendered-components",
@@ -1621,6 +1651,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "unused-protected-class-member",
     "namespace-escape",
     "test-only-export",
+    "low-signal-test",
     "unused-store-member",
     "unprovided-inject",
     "unrendered-component",

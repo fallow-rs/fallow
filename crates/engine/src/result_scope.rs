@@ -108,6 +108,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        low_signal_tests,
         unused_store_members,
         unresolved_imports,
         unlisted_dependencies,
@@ -209,6 +210,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
     retain_lines(test_only_exports, scope, |f| {
         (&f.export.path, f.export.line)
     });
+    retain_lines(low_signal_tests, scope, |f| (&f.test.path, f.test.line));
     retain_lines(unused_store_members, scope, |f| {
         (&f.member.path, f.member.line)
     });

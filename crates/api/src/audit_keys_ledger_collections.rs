@@ -24,6 +24,7 @@ macro_rules! for_each_ledger_collection {
                 unused_protected_class_members,
                 namespace_escapes,
                 test_only_exports,
+                low_signal_tests,
                 unused_store_members,
                 unresolved_imports,
                 unlisted_dependencies,
@@ -110,6 +111,7 @@ macro_rules! for_each_ledger_collection {
             );
             $apply!(namespace_escapes, "namespace_escapes");
             $apply!(test_only_exports, "test_only_exports");
+            $apply!(low_signal_tests, "low_signal_tests");
             $apply!(unused_store_members, "unused_store_members");
             $apply!(unresolved_imports, "unresolved_imports");
             $apply!(unlisted_dependencies, "unlisted_dependencies");

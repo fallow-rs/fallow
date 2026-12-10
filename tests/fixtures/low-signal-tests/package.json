@@ -1,0 +1,9 @@
+{
+  "name": "low-signal-tests-fixture",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

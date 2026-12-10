@@ -478,6 +478,7 @@ mod tests {
                 ("UnusedFile", "UnusedFileFinding"),
                 ("NamespaceEscape", "NamespaceEscapeFinding"),
                 ("TestOnlyExport", "TestOnlyExportFinding"),
+                ("LowSignalTest", "LowSignalTestFinding"),
                 ("UnusedMember", "UnusedClassMemberFinding"),
                 ("UnusedMember", "UnusedEnumMemberFinding"),
                 ("UnusedMember", "UnusedNamespaceMemberFinding"),

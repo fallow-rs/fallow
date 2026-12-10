@@ -177,6 +177,11 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         detail: r#"Select issue_types: ["test-only-exports"] to enable this default-off rule. It runs in the default scope only; with production=true the same export is an unused-exports finding. Each finding carries the export, test_importers (at most 5 files, plus a remaining count) and colocated_only. Remove the export together with its tests, or test through the public interface of the module and make the item internal. A removal of the export alone breaks the test-side importers, so its actions are not auto-fixable."#,
     },
     ToolGuideSection {
+        topic: "low_signal_tests",
+        summary: "Tests that provide weak or noisy verification signal.",
+        detail: r#"Select issue_types: ["low-signal-tests"] to enable this default-off rule. It analyzes test files for five categories: smoke, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case. Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,
+    },
+    ToolGuideSection {
         topic: "boundary_violations",
         summary: "The alias that limits a run to architecture boundary violations.",
         detail: r#"Set boundary_violations=true to check only architecture boundary violations. It is a convenience alias for issue_types: ["boundary-violations"]. The response is the same structured JSON as a full run, with all issues found of that one type."#,

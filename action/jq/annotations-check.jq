@@ -70,6 +70,8 @@ def dependency_action(pkg):
   (.test_only_exports[]? |
     ((.test_importers.files // [] | length) + (.test_importers.remaining | n(0))) as $count |
     "::\(lvl("warning")) file=\(.path | prop),line=\(.line | n(1)),col=\((.col | n(0)) + 1),title=Test-only export::export \(.export_name | san) is used only by \($count) test-side \(if $count == 1 then "file" else "files" end).\(nl)\(nl)Remove the export and its tests, or test through the public interface of the module. To keep it, suppress the line with // fallow-ignore-next-line test-only-export."),
+  (.low_signal_tests[]? |
+    "::\(lvl("warning")) file=\(.path | prop),line=\(.line | n(1)),col=\((.col | n(0)) + 1),title=Low-signal test::low-signal test (\(.category | san)): \(.evidence | san).\(nl)\(nl)Strengthen the test assertion or timing, or suppress the line with // fallow-ignore-next-line low-signal-test."),
   (.unused_store_members[]? |
     "::\(lvl("warning")) file=\(.path | prop),line=\(.line | n(1)),col=\((.col | n(0)) + 1),title=Unused store member::Store member '\(.parent_name | san).\(.member_name | san)' is never accessed by any consumer.\(nl)\(nl)Consider removing the unused store state, getter, or action."),
   (.unresolved_imports[]? |

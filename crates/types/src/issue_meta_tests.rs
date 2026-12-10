@@ -246,6 +246,7 @@ fn ts_alias_policy_is_explicit() {
             ("ReExportCycle", "ReExportCycleFinding"),
             ("TestOnlyDependency", "TestOnlyDependencyFinding"),
             ("TestOnlyExport", "TestOnlyExportFinding"),
+            ("LowSignalTest", "LowSignalTestFinding"),
             ("TypeOnlyDependency", "TypeOnlyDependencyFinding"),
             (
                 "UnresolvedCatalogReference",

@@ -442,6 +442,11 @@ fn apply_source_issue_meta(bare_id: &str, m: &mut IssueTypeMeta) -> bool {
                 "Opt-in check for default-scope runs; the rule defaults to off. No automatic fix, because a removal breaks the test-side importers.",
             );
         }
+        "low-signal-test" => {
+            m.note = Some(
+                "Opt-in check for test files; the rule defaults to off. Production mode skips test files.",
+            );
+        }
         "unused-export"
         | "unused-enum-member"
         | "unused-file"
@@ -1627,6 +1632,11 @@ mod tests {
             "test-only-export".to_string(),
             "TestOnlyExport".to_string(),
             "TestOnlyExportFinding".to_string()
+        )));
+        assert!(aliases.contains(&(
+            "low-signal-test".to_string(),
+            "LowSignalTest".to_string(),
+            "LowSignalTestFinding".to_string()
         )));
         assert_eq!(
             expected, aliases,

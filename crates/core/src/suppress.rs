@@ -594,7 +594,12 @@ fn stale_entry_for_suppression(
 
     // A production run does not run the rule, so no pass can consume the
     // marker. The marker stays valid for the default-scope run.
-    if config.production && s.issue_kind_target() == Some(IssueKind::TestOnlyExport) {
+    if config.production
+        && matches!(
+            s.issue_kind_target(),
+            Some(IssueKind::TestOnlyExport | IssueKind::LowSignalTest)
+        )
+    {
         return None;
     }
 
@@ -853,6 +858,7 @@ mod tests {
             IssueKind::UnusedProtectedClassMember,
             IssueKind::NamespaceEscape,
             IssueKind::TestOnlyExport,
+            IssueKind::LowSignalTest,
             IssueKind::UnprovidedInject,
             IssueKind::UnresolvedImport,
             IssueKind::DuplicateExport,

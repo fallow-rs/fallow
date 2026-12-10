@@ -37,6 +37,7 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 | `--unused-protected-class-members` | Protected class member is never referenced |
 | `--namespace-escapes` | Namespace binding is used as a whole value, so its exports are not checked |
 | `--test-only-exports` | Export is used only by test-side files |
+| `--low-signal-tests` | Test provides weak or noisy verification signal |
 | `--unprovided-injects` | inject() / getContext() reads a key that no provide() / setContext() supplies |
 | `--unrendered-components` | A Vue / Svelte component is reachable through a barrel but rendered nowhere |
 | `--unused-component-props` | A Vue defineProps prop or React component prop is referenced nowhere in its own component |

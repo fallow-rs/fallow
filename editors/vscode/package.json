@@ -312,6 +312,7 @@
             "unused-protected-class-members": true,
             "namespace-escapes": true,
             "test-only-exports": true,
+            "low-signal-tests": true,
             "unused-namespace-members": true,
             "unused-store-members": true,
             "unresolved-imports": true,
@@ -392,6 +393,9 @@
               "type": "boolean"
             },
             "test-only-exports": {
+              "type": "boolean"
+            },
+            "low-signal-tests": {
               "type": "boolean"
             },
             "unused-namespace-members": {

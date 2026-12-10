@@ -90,6 +90,13 @@ pub const ISSUE_TS_ALIAS_META: &[IssueTsAliasMeta] = &[
         },
     },
     IssueTsAliasMeta {
+        code: "low-signal-test",
+        alias: TsAliasMeta {
+            name: "LowSignalTest",
+            parent: "LowSignalTestFinding",
+        },
+    },
+    IssueTsAliasMeta {
         code: "unused-namespace-member",
         alias: TsAliasMeta {
             name: "UnusedMember",

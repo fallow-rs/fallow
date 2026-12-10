@@ -106,6 +106,7 @@ pub(super) fn push_member_sarif_results(
         }
     });
     push_test_only_export_sarif_results(sarif_results, ctx, snippets);
+    push_low_signal_test_sarif_results(sarif_results, ctx, snippets);
 }
 
 fn push_test_only_export_sarif_results(
@@ -127,6 +128,30 @@ fn push_test_only_export_sarif_results(
             uri: relative_uri(&export.path, root),
             region: Some((export.line, export.col + 1)),
             source_path: Some(export.path.clone()),
+            properties: None,
+        }
+    });
+}
+
+fn push_low_signal_test_sarif_results(
+    sarif_results: &mut Vec<serde_json::Value>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    let SarifCtx {
+        results,
+        root,
+        rules,
+    } = *ctx;
+    push_sarif_results(sarif_results, &results.low_signal_tests, snippets, |t| {
+        let test = &t.test;
+        SarifFields {
+            rule_id: "fallow/low-signal-test",
+            level: finding_level(t, rules.low_signal_tests),
+            message: test.message(),
+            uri: relative_uri(&test.path, root),
+            region: Some((test.line, test.col + 1)),
+            source_path: Some(test.path.clone()),
             properties: None,
         }
     });

@@ -84,6 +84,10 @@ pub enum Command {
         #[arg(long, help_heading = "Issue types")]
         test_only_exports: bool,
 
+        /// Only report low-signal tests (enables this opt-in rule).
+        #[arg(long, help_heading = "Issue types")]
+        low_signal_tests: bool,
+
         /// Only report unprovided injects.
         #[arg(long, help_heading = "Issue types")]
         unprovided_injects: bool,

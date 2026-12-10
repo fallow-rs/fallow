@@ -34,6 +34,7 @@ const CATEGORY_ICONS: Record<IssueCategory, string> = {
   "unused-protected-class-member": "symbol-field",
   "namespace-escape": "symbol-namespace",
   "test-only-export": "beaker",
+  "low-signal-test": "beaker",
   "unused-store-member": "symbol-field",
   "unused-server-action": "symbol-method",
   "unused-load-data-keys": "symbol-property",
@@ -397,6 +398,15 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
         "test-only-export",
         this.result.test_only_exports.map(
           (e) => new IssueItem(e.export_name, e.path, e.line, e.col, "test-only-export"),
+        ),
+      );
+    }
+    if (this.result.low_signal_tests) {
+      addCategory(
+        "low-signal-test",
+        this.result.low_signal_tests.map(
+          (t) =>
+            new IssueItem(`${t.category}: ${t.evidence}`, t.path, t.line, t.col, "low-signal-test"),
         ),
       );
     }

@@ -278,11 +278,8 @@ fn backtick_join(item: &Value, key: &str) -> String {
         .join(", ")
 }
 
-// ---------------------------------------------------------------------------
-// Dead-code category table (shared by the check summary and the combined
-// code-issues breakdown). Labels, result keys, and issue codes come from the
-// issue registry; a unit test below holds the two equal.
-// ---------------------------------------------------------------------------
+// Dead-code category table (shared by check summary and combined breakdown).
+// Labels, result keys, and issue codes come from the issue registry.
 
 const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
     ("Prop drilling", "prop_drilling_chains", "prop-drilling"),
@@ -347,6 +344,7 @@ const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
     ),
     ("Namespace escapes", "namespace_escapes", "namespace-escape"),
     ("Test-only exports", "test_only_exports", "test-only-export"),
+    ("Low-signal tests", "low_signal_tests", "low-signal-test"),
     (
         "Unresolved imports",
         "unresolved_imports",

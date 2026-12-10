@@ -191,6 +191,7 @@ mod license_refresh_tests;
 mod line_free_baseline_tests;
 mod list_tests;
 mod logging_tests;
+mod low_signal_test_tests;
 mod migrate_tests;
 mod monorepo_report_paths_tests;
 mod mutation_cause_tests;

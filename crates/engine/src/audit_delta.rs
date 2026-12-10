@@ -146,12 +146,8 @@ impl AuditDeadCodeDeltaState {
         // scoped HEAD collections are empty. Restore `rules` immediately after
         // detection.
         let saved_rules = base_config.rules.clone();
-        disable_manifest_anchored_rules(&mut base_config.rules);
-        if let Some(head) = head_results
-            && base_config.overrides.is_empty()
-            && head.stale_suppressions.is_empty()
-        {
-            prune_base_rules_for_head(&mut base_config.rules, head);
+        if !configure_base_delta_rules(&mut base_config, head_results) {
+            return None;
         }
         let prelude = core_backend::prelude_from_owned_parts(&base_config, self.prelude_parts);
         let mut resolved = match self.delta_resolve {
@@ -194,6 +190,33 @@ impl AuditDeadCodeDeltaState {
             script_used_packages,
         })
     }
+}
+
+/// Narrow the rules of the in-memory base run, and return `false` when that
+/// run cannot serve the delta. The `low-signal-test` detector reads each test
+/// file from disk, so in memory it would see the HEAD text in place of the
+/// base text. The caller then uses the base worktree.
+fn configure_base_delta_rules(
+    base_config: &mut ResolvedConfig,
+    head_results: Option<&AnalysisResults>,
+) -> bool {
+    disable_manifest_anchored_rules(&mut base_config.rules);
+    if let Some(head) = head_results
+        && base_config.overrides.is_empty()
+        && head.stale_suppressions.is_empty()
+    {
+        prune_base_rules_for_head(&mut base_config.rules, head);
+    }
+    !low_signal_tests_active(base_config)
+}
+
+fn low_signal_tests_active(config: &ResolvedConfig) -> bool {
+    config.rules.low_signal_tests != fallow_config::Severity::Off
+        || config.overrides.iter().any(|ov| {
+            ov.rules
+                .low_signal_tests
+                .is_some_and(|s| s != fallow_config::Severity::Off)
+        })
 }
 
 fn disable_manifest_anchored_rules(rules: &mut fallow_config::RulesConfig) {
@@ -266,6 +289,10 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
     off_if_empty(
         &mut rules.test_only_exports,
         head.test_only_exports.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.low_signal_tests,
+        head.low_signal_tests.is_empty(),
     );
     off_if_empty(
         &mut rules.unused_store_members,

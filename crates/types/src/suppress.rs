@@ -256,6 +256,8 @@ pub enum IssueKind {
     /// An exported value that only test-side files use: test, story, fixture
     /// and bench files, `production.ignore` files, and test helpers.
     TestOnlyExport,
+    /// A test case that provides weak or noisy verification signal.
+    LowSignalTest,
 }
 
 impl IssueKind {
@@ -333,6 +335,7 @@ impl IssueKind {
         Self::UnusedProtectedClassMember,
         Self::NamespaceEscape,
         Self::TestOnlyExport,
+        Self::LowSignalTest,
     ];
 
     /// Parse an issue kind from the string tokens used in CLI output and suppression comments.
@@ -417,6 +420,7 @@ impl IssueKind {
             Self::UnusedProtectedClassMember => 70,
             Self::NamespaceEscape => 71,
             Self::TestOnlyExport => 72,
+            Self::LowSignalTest => 73,
         }
     }
 
@@ -496,6 +500,7 @@ impl IssueKind {
             70 => Some(Self::UnusedProtectedClassMember),
             71 => Some(Self::NamespaceEscape),
             72 => Some(Self::TestOnlyExport),
+            73 => Some(Self::LowSignalTest),
             _ => None,
         }
     }
@@ -1199,6 +1204,7 @@ mod tests {
             (70, IssueKind::UnusedProtectedClassMember),
             (71, IssueKind::NamespaceEscape),
             (72, IssueKind::TestOnlyExport),
+            (73, IssueKind::LowSignalTest),
         ];
         for &(discriminant, kind) in cases {
             assert_eq!(kind.to_discriminant(), discriminant, "{kind:?} drifted");

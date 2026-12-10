@@ -34,7 +34,7 @@ use fallow_types::output_dead_code::{
     BoundaryViolationFinding, CircularDependencyFinding, DeprecatedExportInUseFinding,
     DevDependencyInProductionFinding, DuplicateExportAliasFinding, DuplicateExportFinding,
     DuplicatePropShapeFinding, DynamicSegmentNameConflictFinding, EffectiveSeverity,
-    EmptyCatalogGroupFinding, GatedFinding, InvalidClientExportFinding,
+    EmptyCatalogGroupFinding, GatedFinding, InvalidClientExportFinding, LowSignalTestFinding,
     MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
     MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
     PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
@@ -187,6 +187,7 @@ file_scoped! {
     UnusedProtectedClassMemberFinding => member.path, unused_protected_class_members;
     NamespaceEscapeFinding => escape.path, namespace_escapes;
     TestOnlyExportFinding => export.path, test_only_exports;
+    LowSignalTestFinding => test.path, low_signal_tests;
     UnusedStoreMemberFinding => member.path, unused_store_members;
     UnprovidedInjectFinding => inject.path, unprovided_injects;
     UnresolvedImportFinding => import.path, unresolved_imports;
@@ -547,6 +548,7 @@ fn for_each_gated_finding(
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        low_signal_tests,
         unused_store_members,
         unresolved_imports,
         unlisted_dependencies,
@@ -631,6 +633,7 @@ fn for_each_gated_finding(
     visit(unused_protected_class_members, f);
     visit(namespace_escapes, f);
     visit(test_only_exports, f);
+    visit(low_signal_tests, f);
     visit(unused_store_members, f);
     visit(unresolved_imports, f);
     visit(unlisted_dependencies, f);
@@ -699,6 +702,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        low_signal_tests,
         unused_store_members,
         unresolved_imports,
         unlisted_dependencies,
@@ -779,6 +783,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(unused_protected_class_members)
         || tally.add(namespace_escapes)
         || tally.add(test_only_exports)
+        || tally.add(low_signal_tests)
         || tally.add(unused_store_members)
         || tally.add(unresolved_imports)
         || tally.add(unlisted_dependencies)
@@ -851,6 +856,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.unused_protected_class_members,
         &mut rules.namespace_escapes,
         &mut rules.test_only_exports,
+        &mut rules.low_signal_tests,
         &mut rules.unused_store_members,
         &mut rules.unprovided_injects,
         &mut rules.unrendered_components,
