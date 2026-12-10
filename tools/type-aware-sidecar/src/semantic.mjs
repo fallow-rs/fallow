@@ -59,6 +59,7 @@ import {
   entryPointItems,
   joinEntries,
   ownedEntryPointIndexes,
+  ownedEntrySources,
 } from "./api-surface-entry-points.mjs";
 import {
   MODULE_SOURCE_EXTENSIONS,
@@ -1338,7 +1339,11 @@ const collectApiSurfaceGraph = (root, query, ready, ownership) => {
     entryPoints.forEach((entryPoint) =>
       collected.resolvedEntryPoints.add(sourceFileIdentity(entryPoint)),
     );
-    const graph = publicApiGraph(root, state.project, entryPoints);
+    // Discovery of this project can miss an entry point that it owns.
+    const owned = ownedEntrySources(ownership, state.project).filter(
+      (sourceFile) => !entryPoints.includes(sourceFile),
+    );
+    const graph = publicApiGraph(root, state.project, [...entryPoints, ...owned]);
     collected.exports.push(
       ...graph.exports.map((entry) =>
         stableSymbolIdentity(root, entry.declaration, entry.namespace, entry.exportedName),
@@ -1408,8 +1413,8 @@ const apiConfirmationComplete = (unavailableCount, missingCount) =>
 
 const analyzeApiSurface = (root, query, states, evidenceLimit) => {
   const readiness = readyProjectStates(query, states);
-  if (readiness.error) return readiness.error;
   const ownership = apiSurfaceEntryPoints(root, query, states, discoverEntryPoints);
+  if (readiness.error) return withEntryPointRows(readiness.error, ownership);
   const collected = collectApiSurfaceGraph(root, query, readiness.ready, ownership);
   const orderedExports = uniqueSorted(collected.exports);
   const orderedEntries = uniqueSorted(joinEntries(collected.entries));
@@ -1459,16 +1464,31 @@ const analyzeApiSurface = (root, query, states, evidenceLimit) => {
   });
 };
 
-const emptySemanticAnalysis = (queries) => ({
+// An unavailable api-surface result still reports each entry point.
+const withEntryPointRows = (result, ownership) => ({
+  ...result,
+  data: { entry_points: entryPointItems(ownership, []) },
+});
+
+const emptyQueryResult = (root, query, result) =>
+  query.operation === "api-surface"
+    ? withEntryPointRows(result, apiSurfaceEntryPoints(root, query, [], discoverEntryPoints))
+    : result;
+
+const emptySemanticAnalysis = (root, queries) => ({
   selectedTsconfigs: [],
   projectResults: [],
   results: queries.map((query) =>
-    unavailable(
+    emptyQueryResult(
+      root,
       query,
-      isSupportedSemanticQuery(query) ? "no-project" : "unsupported-syntax",
-      isSupportedSemanticQuery(query)
-        ? "Pass an explicit tsconfig with --type-aware-project and retry."
-        : "Use a supported TypeScript or JavaScript declaration or retain the syntactic finding.",
+      unavailable(
+        query,
+        isSupportedSemanticQuery(query) ? "no-project" : "unsupported-syntax",
+        isSupportedSemanticQuery(query)
+          ? "Pass an explicit tsconfig with --type-aware-project and retry."
+          : "Use a supported TypeScript or JavaScript declaration or retain the syntactic finding.",
+      ),
     ),
   ),
   phaseTimings: { project_setup: 0, diagnostics: 0, semantic_queries: 0 },
@@ -1772,7 +1792,7 @@ const executeSemanticAnalysis = ({
   setupStartedAt,
   setup,
 }) => {
-  if (setup.selectedProjects.length === 0) return emptySemanticAnalysis(queries);
+  if (setup.selectedProjects.length === 0) return emptySemanticAnalysis(root, queries);
   const projectSetupMs = performance.now() - setupStartedAt;
   const diagnosticsStartedAt = performance.now();
   const states = semanticStates(root, projects, setup.selectedProjects);

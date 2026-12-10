@@ -285,3 +285,125 @@ test("a request of protocol version 15 is refused", () => {
     /unsupported protocol_version 15/u,
   );
 });
+
+test("discovery makes the entries of an entry point in the project that owns it", () => {
+  withRoot(
+    {
+      "package.json": JSON.stringify({ name: "app", exports: "./src/main.ts" }),
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src/**/*.ts", "lib/src/**/*.ts"],
+      }),
+      "src/main.ts": "export const main = 1;\n",
+      "lib/package.json": JSON.stringify({ name: "lib", exports: "./src/index.ts" }),
+      "lib/tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        files: ["probe.ts"],
+      }),
+      "lib/probe.ts": 'import { helper } from "./src/index";\nexport const probe = helper;\n',
+      "lib/src/index.ts": "export const helper = (value: number): number => value;\n",
+    },
+    (root) => {
+      const result = apiSurface(root, ["tsconfig.json", "lib/tsconfig.json"], []);
+      const index = result.data.entry_points.findIndex(
+        (entryPoint) => entryPoint.path === "lib/src/index.ts",
+      );
+      assert.notEqual(index, -1);
+      assert.deepEqual(result.data.entry_points[index], {
+        path: "lib/src/index.ts",
+        status: "complete",
+        reason_code: null,
+        projects: ["tsconfig.json"],
+        entry_count: 1,
+      });
+      assert.deepEqual(exportedNames(result, index), ["helper"]);
+    },
+  );
+});
+
+test("an unavailable result still reports each entry point", () => {
+  withRoot({ "tsconfig.json": tsconfig(), "src/index.ts": "export const broken = ;\n" }, (root) => {
+    const result = apiSurface(root, ["tsconfig.json"], ["src/index.ts", "src/missing.ts"]);
+    assert.equal(result.status, "unavailable");
+    assert.deepEqual(result.data.entry_points, [
+      {
+        path: "src/index.ts",
+        status: "unavailable",
+        reason_code: "blocking-diagnostics",
+        projects: ["tsconfig.json"],
+        entry_count: 0,
+      },
+      {
+        path: "src/missing.ts",
+        status: "unavailable",
+        reason_code: "unknown-entry-point",
+        projects: [],
+        entry_count: 0,
+      },
+    ]);
+  });
+});
+
+test("a request without a project still reports each entry point", () => {
+  withRoot({ "src/index.ts": "export const value = 1;\n" }, (root) => {
+    const result = apiSurface(root, [], ["src/index.ts"]);
+    assert.equal(result.status, "unavailable");
+    assert.deepEqual(result.data.entry_points, [
+      {
+        path: "src/index.ts",
+        status: "unavailable",
+        reason_code: "unknown-entry-point",
+        projects: [],
+        entry_count: 0,
+      },
+    ]);
+  });
+});
+
+test("a config that names a declaration file or a missing file is its owner", () => {
+  withRoot(
+    {
+      ...CORE,
+      "packages/types/tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        files: ["api.d.ts"],
+      }),
+      "packages/types/api.d.ts": "export declare const api: number;\n",
+      "packages/gone/tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        files: ["src/gone.ts"],
+      }),
+    },
+    (root) => {
+      const result = apiSurface(
+        root,
+        [
+          "packages/core/tsconfig.json",
+          "packages/types/tsconfig.json",
+          "packages/gone/tsconfig.json",
+        ],
+        ["packages/types/api.d.ts", "packages/gone/src/gone.ts", "packages/core/src/index.ts"],
+      );
+      assert.deepEqual(
+        result.data.entry_points.map(({ status, reason_code, projects }) => ({
+          status,
+          reason_code,
+          projects,
+        })),
+        [
+          {
+            status: "unavailable",
+            reason_code: "unknown-entry-point",
+            projects: ["packages/types/tsconfig.json"],
+          },
+          {
+            status: "unavailable",
+            reason_code: "blocking-diagnostics",
+            projects: ["packages/gone/tsconfig.json"],
+          },
+          { status: "complete", reason_code: null, projects: ["packages/core/tsconfig.json"] },
+        ],
+      );
+    },
+  );
+});

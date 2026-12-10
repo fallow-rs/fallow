@@ -8,6 +8,9 @@
 // projects that load it. A consumer project with diagnostics thus does not
 // change the status of a library entry point.
 
+import path from "node:path";
+
+import { projectRootFiles } from "./backend.mjs";
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { projectSourceFiles, relativePath, sourceFileIdentity } from "./semantic-identity.mjs";
 
@@ -15,48 +18,75 @@ const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.fr
 
 // A session snapshot can give a project a new Program, so the caches use
 // the Program as key.
-const loadedFilesByProgram = new WeakMap();
+const sourcesByProgram = new WeakMap();
 const rootFilesByProgram = new WeakMap();
 
-const cachedIdentities = (cache, project, files) => {
-  const cached = cache.get(project.program);
-  if (cached) return cached;
-  const identities = new Set(files());
-  cache.set(project.program, identities);
-  return identities;
+const cached = (cache, project, compute) => {
+  const value = cache.get(project.program) ?? compute();
+  cache.set(project.program, value);
+  return value;
 };
 
-const loadedFiles = (project) =>
-  cachedIdentities(loadedFilesByProgram, project, () =>
-    projectSourceFiles(project).map(sourceFileIdentity),
+/** The project source files of `project` by file identity. */
+const loadedSources = (project) =>
+  cached(
+    sourcesByProgram,
+    project,
+    () =>
+      new Map(
+        projectSourceFiles(project).map((sourceFile) => [
+          sourceFileIdentity(sourceFile),
+          sourceFile,
+        ]),
+      ),
   );
 
+// A root file can be missing or a declaration file, so the check does not
+// depend on the loaded source files.
 const rootFiles = (project) =>
-  cachedIdentities(rootFilesByProgram, project, () =>
-    (project.rootFiles ?? []).map(canonicalFileIdentity),
+  cached(
+    rootFilesByProgram,
+    project,
+    () => new Set(projectRootFiles(project).map(canonicalFileIdentity)),
   );
 
 const ownerStates = (identity, states) => {
-  const loaders = states.filter((state) => loadedFiles(state.project).has(identity));
-  const named = loaders.filter((state) => rootFiles(state.project).has(identity));
-  return (named.length > 0 ? named : loaders).toSorted((left, right) =>
-    compareText(left.config, right.config),
-  );
+  const named = states.filter((state) => rootFiles(state.project).has(identity));
+  const owners =
+    named.length > 0 ? named : states.filter((state) => loadedSources(state.project).has(identity));
+  return owners.toSorted((left, right) => compareText(left.config, right.config));
 };
 
-const requestedIdentities = (query) =>
-  query.entryPoints.map((entryPoint) => canonicalFileIdentity(entryPoint.absolutePath));
+/** An owner that can make the entries of the entry point: ready, and it loads the file. */
+const usableOwner = (identity, state) =>
+  state.status === "complete" && loadedSources(state.project).has(identity);
 
-const discoveredIdentities = (root, states, discoverEntryPoints) => {
+const ownerReason = (state) =>
+  state.status === "complete"
+    ? "unknown-entry-point"
+    : (state.reason_code ?? "blocking-diagnostics");
+
+const slashRelative = (root, absolutePath) =>
+  path.relative(path.resolve(root), absolutePath).split(path.sep).join("/");
+
+// A requested entry point keeps the path of the request, so a reader can
+// match each item with its request.
+const requestedEntryPoints = (root, query) =>
+  query.entryPoints.map((entryPoint) => ({
+    identity: canonicalFileIdentity(entryPoint.absolutePath),
+    path: slashRelative(root, entryPoint.absolutePath),
+  }));
+
+const discoveredEntryPoints = (root, states, discoverEntryPoints) => {
   const identities = new Set();
   states.forEach((state) =>
     discoverEntryPoints(root, state.project, []).forEach((sourceFile) =>
       identities.add(sourceFileIdentity(sourceFile)),
     ),
   );
-  return [...identities].toSorted((left, right) =>
-    compareText(relativePath(root, left), relativePath(root, right)),
-  );
+  return [...identities]
+    .map((identity) => ({ identity, path: relativePath(root, identity) }))
+    .toSorted((left, right) => compareText(left.path, right.path));
 };
 
 /**
@@ -65,14 +95,13 @@ const discoveredIdentities = (root, states, discoverEntryPoints) => {
  * discovery finds in the selected projects, sorted by path.
  */
 export const apiSurfaceEntryPoints = (root, query, states, discoverEntryPoints) => {
-  const identities =
+  const listed =
     query.entryPoints.length > 0
-      ? requestedIdentities(query)
-      : discoveredIdentities(root, states, discoverEntryPoints);
-  const entryPoints = identities.map((identity) => ({
-    identity,
-    path: relativePath(root, identity),
-    owners: ownerStates(identity, states),
+      ? requestedEntryPoints(root, query)
+      : discoveredEntryPoints(root, states, discoverEntryPoints);
+  const entryPoints = listed.map((entryPoint) => ({
+    ...entryPoint,
+    owners: ownerStates(entryPoint.identity, states),
   }));
   const indexesByIdentity = new Map();
   entryPoints.forEach((entryPoint, index) =>
@@ -84,33 +113,48 @@ export const apiSurfaceEntryPoints = (root, query, states, discoverEntryPoints) 
   return { entryPoints, indexesByIdentity };
 };
 
+/** The source files of the entry points whose entries `project` makes. */
+export const ownedEntrySources = (ownership, project) =>
+  ownership.entryPoints
+    .filter((entryPoint) =>
+      entryPoint.owners.some(
+        (state) => state.project === project && usableOwner(entryPoint.identity, state),
+      ),
+    )
+    .map((entryPoint) => loadedSources(project).get(entryPoint.identity));
+
 /** The indexes of the entry points that `project` owns and that load `identity`. */
 export const ownedEntryPointIndexes = (ownership, project, identity) =>
   (ownership.indexesByIdentity.get(identity) ?? []).filter((index) =>
     ownership.entryPoints[index].owners.some((state) => state.project === project),
   );
 
-const projectReason = (state) => state.reason_code ?? "blocking-diagnostics";
-
-const entryPointStatus = (owners) => {
+const entryPointStatus = ({ identity, owners }) => {
   if (owners.length === 0) return { status: "unavailable", reason_code: "unknown-entry-point" };
-  const waiting = owners.find((state) => state.status !== "complete");
+  const waiting = owners.find((state) => !usableOwner(identity, state));
   if (!waiting) return { status: "complete", reason_code: null };
-  const anyReady = owners.some((state) => state.status === "complete");
-  return { status: anyReady ? "partial" : "unavailable", reason_code: projectReason(waiting) };
+  const anyUsable = owners.some((state) => usableOwner(identity, state));
+  return { status: anyUsable ? "partial" : "unavailable", reason_code: ownerReason(waiting) };
 };
 
 /**
  * The `data.entry_points` items. `entry_count` counts the entries that name
  * each entry point before the evidence limit.
  */
-export const entryPointItems = (ownership, entries) =>
-  ownership.entryPoints.map((entryPoint, index) => ({
+export const entryPointItems = (ownership, entries) => {
+  const counts = Array.from({ length: ownership.entryPoints.length }, () => 0);
+  entries.forEach((entry) =>
+    entry.entry_point_indexes.forEach((index) => {
+      counts[index] += 1;
+    }),
+  );
+  return ownership.entryPoints.map((entryPoint, index) => ({
     path: entryPoint.path,
-    ...entryPointStatus(entryPoint.owners),
+    ...entryPointStatus(entryPoint),
     projects: entryPoint.owners.map((state) => state.config),
-    entry_count: entries.filter((entry) => entry.entry_point_indexes.includes(index)).length,
+    entry_count: counts[index],
   }));
+};
 
 /**
  * Join the entry point indexes of entries that differ only in their indexes.

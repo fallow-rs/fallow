@@ -391,15 +391,19 @@ whitespace. That whitespace is part of the signature.
 The API-surface result also reports each entry point. `data.entry_points`
 holds one item for each requested entry point, in request order. A query
 without entry points gets one item for each entry point that discovery
-finds, sorted by path. Each item has these fields:
+finds, sorted by path. An `unavailable` result also holds these items, with
+no other `data` field. Each item has these fields:
 
-- `path`: the root-relative path of the file, with `/` separators.
+- `path`: the root-relative path of the file, with `/` separators. For a
+  requested entry point, it is the path of the request.
 - `projects`: the sorted config paths of the owner projects.
-- `status` and `reason_code`: `complete` when each owner project is ready,
-  `partial` when one owner project is ready and another is not, and
-  `unavailable` when no owner project is ready. An entry point without an
+- `status` and `reason_code`: `complete` when each owner project is ready and
+  loads the file as a source file, `partial` when only some owner projects
+  do, and `unavailable` when no owner project does. An entry point without an
   owner project is `unavailable` with `unknown-entry-point`. Otherwise the
-  reason is the reason of the first owner project that is not ready.
+  reason is the reason of the first owner project that does not give
+  entries. A ready owner project that does not load the file, for example a
+  declaration file or a missing file in `files`, gives `unknown-entry-point`.
 - `entry_count`: the number of entries that name the entry point, before the
   evidence limit.
 
@@ -409,10 +413,11 @@ selected project names the file, the owner projects are the selected projects
 that load the file. A project loads each file that it imports, so this rule
 keeps a consumer project with diagnostics out of the status of a library
 entry point. Only the ready owner projects of an entry point make its
-entries. `entries[].entry_point_indexes` holds the sorted indexes of the
-entry points that expose the entry. The companion joins two entries that
-differ only in these indexes. The `status`, `reason_code`, `truncated` and
-`omissions` fields of the result keep their meaning for the whole query.
+entries, also for an entry point that discovery found in another project.
+`entries[].entry_point_indexes` holds the sorted indexes of the entry points
+that expose the entry. The companion joins two entries that differ only in
+these indexes. The `status`, `reason_code`, `truncated` and `omissions`
+fields of the result keep their meaning for the whole query.
 `fallow inspect` does not show the new fields.
 
 Find exact consumers, affected files, and targeted tests:

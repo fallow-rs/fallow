@@ -17,6 +17,7 @@ pub(super) fn decode_api_surface_data(
     result: &SemanticQueryResponse,
 ) -> Result<Option<ApiSurfaceData>, TypeAwareError> {
     if result.status == SemanticCompleteness::Unavailable {
+        check_unavailable_entry_points(query, result)?;
         return Ok(None);
     }
     let data: ApiSurfaceData = serde_json::from_value(result.data.clone()).map_err(|error| {
@@ -75,7 +76,7 @@ fn validate_api_surface_data(
             .entries
             .iter()
             .any(|entry| entry.total_referenced_type_count < entry.referenced_types.len())
-        || !entry_points_are_valid(data)
+        || !entry_points_are_valid(query, data)
     {
         return Err(TypeAwareError::from(
             "type-aware API surface totals are smaller than their returned arrays".to_string(),
@@ -84,19 +85,79 @@ fn validate_api_surface_data(
     Ok(())
 }
 
-/// Each entry names known entry points in sorted order without duplicates,
-/// and no entry point counts more entries than the result holds.
-fn entry_points_are_valid(data: &ApiSurfaceData) -> bool {
+/// An unavailable result has no entry data. When it reports the entry
+/// points, the rows must follow the rules of a decoded result.
+fn check_unavailable_entry_points(
+    query: &SemanticQuery,
+    result: &SemanticQueryResponse,
+) -> Result<(), TypeAwareError> {
+    let Some(rows) = result.data.get("entry_points") else {
+        return Ok(());
+    };
+    let rows: Vec<ApiSurfaceEntryPointData> =
+        serde_json::from_value(rows.clone()).map_err(|error| {
+            TypeAwareError::from(format!(
+                "failed to decode type-aware API entry points: {error}"
+            ))
+        })?;
+    let valid = rows_match_request(query, &rows)
+        && rows.iter().all(|row| {
+            row.is_consistent()
+                && row.status == SemanticCompleteness::Unavailable
+                && row.entry_count == 0
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err(TypeAwareError::from(
+            "type-aware API surface returned invalid entry point rows".to_string(),
+        ))
+    }
+}
+
+/// A query with entry points gets one row for each of them, in request
+/// order.
+fn rows_match_request(query: &SemanticQuery, rows: &[ApiSurfaceEntryPointData]) -> bool {
+    let SemanticQuery::ApiSurface { entry_points, .. } = query else {
+        return false;
+    };
+    entry_points.is_empty()
+        || (rows.len() == entry_points.len()
+            && rows
+                .iter()
+                .zip(entry_points)
+                .all(|(row, path)| row.path == *path))
+}
+
+/// The rows match the request, each entry names at least one known row in
+/// sorted order without duplicates, and no row returns more entries than it
+/// counts or counts more entries than the result holds.
+fn entry_points_are_valid(query: &SemanticQuery, data: &ApiSurfaceData) -> bool {
     let count = data.entry_points.len();
-    data.entry_points.iter().all(|entry_point| {
-        entry_point.is_consistent() && entry_point.entry_count <= data.total_entry_count
-    }) && data.entries.iter().all(|entry| {
-        entry
-            .entry_point_indexes
-            .windows(2)
-            .all(|pair| pair[0] < pair[1])
-            && entry.entry_point_indexes.iter().all(|index| *index < count)
-    })
+    let mut returned = vec![0_usize; count];
+    let indexes_are_valid = data.entries.iter().all(|entry| {
+        let indexes = &entry.entry_point_indexes;
+        let valid = !indexes.is_empty()
+            && indexes.windows(2).all(|pair| pair[0] < pair[1])
+            && indexes.iter().all(|index| *index < count);
+        if valid {
+            for index in indexes {
+                returned[*index] += 1;
+            }
+        }
+        valid
+    });
+    indexes_are_valid
+        && rows_match_request(query, &data.entry_points)
+        && data
+            .entry_points
+            .iter()
+            .zip(returned)
+            .all(|(row, returned)| {
+                row.is_consistent()
+                    && returned <= row.entry_count
+                    && row.entry_count <= data.total_entry_count
+            })
 }
 
 fn api_surface_result(result: &SemanticQueryResponse, data: ApiSurfaceData) -> ApiSurfaceResult {
@@ -138,14 +199,15 @@ fn api_surface_result(result: &SemanticQueryResponse, data: ApiSurfaceData) -> A
 }
 
 impl ApiSurfaceEntryPointData {
-    /// A complete entry point has no reason, an incomplete one has a reason,
-    /// and only an entry point without an owner project is unknown.
+    /// A complete entry point has no reason and an incomplete one has a
+    /// reason. An entry point without an owner project is unavailable with
+    /// `unknown-entry-point`.
     fn is_consistent(&self) -> bool {
-        let unknown = self.reason_code == Some(SemanticGapReason::UnknownEntryPoint);
+        let unowned = self.status == SemanticCompleteness::Unavailable
+            && self.reason_code == Some(SemanticGapReason::UnknownEntryPoint);
         is_root_relative(&self.path)
             && (self.status == SemanticCompleteness::Complete) == self.reason_code.is_none()
-            && unknown == self.projects.is_empty()
-            && (!unknown || self.status == SemanticCompleteness::Unavailable)
+            && (!self.projects.is_empty() || unowned)
             && self.projects.windows(2).all(|pair| pair[0] < pair[1])
     }
 }
@@ -243,11 +305,13 @@ fn attach_or_add_private_type_leak(results: &mut AnalysisResults, upsert: Privat
 }
 
 /// True for a relative path with `/` separators that stays below the root.
+/// A colon or a backslash is a valid file name character outside Windows, so
+/// only a Windows drive prefix is refused.
 fn is_root_relative(file: &str) -> bool {
-    !file.is_empty()
+    let drive_prefix =
+        matches!(file.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    !drive_prefix
         && !file.starts_with('/')
-        && !file.contains('\\')
-        && !file.contains(':')
         && file
             .split('/')
             .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
@@ -339,15 +403,27 @@ mod tests {
         }
     }
 
-    #[test]
-    fn rejects_entry_point_data_that_breaks_its_rules() {
-        let query = SemanticQuery::ApiSurface {
+    fn entry_point_query(path: &str) -> SemanticQuery {
+        SemanticQuery::ApiSurface {
             id: 0,
-            entry_points: vec!["src/index.ts".to_string()],
+            entry_points: vec![path.to_string()],
             include_cycles: false,
             private_leak_candidates: Vec::new(),
             evidence_limit: None,
-        };
+        }
+    }
+
+    fn entry_point_row(path: &str) -> serde_json::Value {
+        json!({
+            "path": path,
+            "status": "complete",
+            "reason_code": null,
+            "projects": ["tsconfig.json"],
+            "entry_count": 1
+        })
+    }
+
+    fn entry_point_data(rows: &serde_json::Value, indexes: &serde_json::Value) -> ApiSurfaceData {
         let symbol = json!({
             "path": "src/index.ts",
             "namespace": "value",
@@ -357,74 +433,122 @@ mod tests {
             "line": 1,
             "col": 0
         });
-        let decode = |entry_point: serde_json::Value, indexes: serde_json::Value| {
-            serde_json::from_value::<ApiSurfaceData>(json!({
-                "entry_points": [entry_point],
-                "exports": [],
-                "total_export_count": 0,
-                "entries": [{
-                    "exposed": symbol,
-                    "origin": symbol,
-                    "signature_fingerprint": "sha256:a",
-                    "referenced_types": [],
-                    "total_referenced_type_count": 0,
-                    "entry_point_indexes": indexes
-                }],
-                "total_entry_count": 1,
-                "leaks": [],
-                "private_leak_confirmation": {
-                    "requested_candidate_count": 0,
-                    "confirmation_complete": true,
-                    "confirmed_candidate_ids": []
-                },
-                "total_leak_count": 0,
-                "public_signature_edges": [],
-                "total_public_signature_edge_count": 0
-            }))
-            .expect("API surface data")
-        };
-        let complete = json!({
-            "path": "src/index.ts",
-            "status": "complete",
-            "reason_code": null,
-            "projects": ["tsconfig.json"],
-            "entry_count": 1
-        });
-        let result = complete_result(0, SemanticOperation::ApiSurface);
+        serde_json::from_value(json!({
+            "entry_points": rows,
+            "exports": [],
+            "total_export_count": 0,
+            "entries": [{
+                "exposed": symbol,
+                "origin": symbol,
+                "signature_fingerprint": "sha256:a",
+                "referenced_types": [],
+                "total_referenced_type_count": 0,
+                "entry_point_indexes": indexes
+            }],
+            "total_entry_count": 1,
+            "leaks": [],
+            "private_leak_confirmation": {
+                "requested_candidate_count": 0,
+                "confirmation_complete": true,
+                "confirmed_candidate_ids": []
+            },
+            "total_leak_count": 0,
+            "public_signature_edges": [],
+            "total_public_signature_edge_count": 0
+        }))
+        .expect("API surface data")
+    }
 
-        assert!(
-            validate_api_surface_data(&query, &result, &decode(complete.clone(), json!([0])))
-                .is_ok()
-        );
+    #[test]
+    fn rejects_entry_point_data_that_breaks_its_rules() {
+        let query = entry_point_query("src/index.ts");
+        let result = complete_result(0, SemanticOperation::ApiSurface);
+        let row = entry_point_row("src/index.ts");
+        let valid = |query: &SemanticQuery, data: &ApiSurfaceData| {
+            validate_api_surface_data(query, &result, data).is_ok()
+        };
+
+        assert!(valid(&query, &entry_point_data(&json!([row]), &json!([0]))));
+        // A colon is a valid file name character outside Windows.
+        assert!(valid(
+            &entry_point_query("src/api:v1.ts"),
+            &entry_point_data(&json!([entry_point_row("src/api:v1.ts")]), &json!([0])),
+        ));
         let mut invalid = vec![
-            decode(complete.clone(), json!([1])),
-            decode(complete.clone(), json!([0, 0])),
+            // No row for the requested entry point.
+            entry_point_data(&json!([]), &json!([])),
+            // An entry without an entry point.
+            entry_point_data(&json!([row]), &json!([])),
+            entry_point_data(&json!([row]), &json!([1])),
+            entry_point_data(&json!([row]), &json!([0, 0])),
+            // A row for another file than the request.
+            entry_point_data(&json!([entry_point_row("src/other.ts")]), &json!([0])),
         ];
         for (field, value) in [
-            ("path", json!("../outside.ts")),
             ("reason_code", json!("blocking-diagnostics")),
             ("projects", json!([])),
             ("projects", json!(["b/tsconfig.json", "a/tsconfig.json"])),
+            // More entries than the whole result holds.
             ("entry_count", json!(2)),
+            // Fewer entries than the result returns for the row.
+            ("entry_count", json!(0)),
         ] {
-            let mut entry_point = complete.clone();
+            let mut entry_point = row.clone();
             entry_point[field] = value;
-            invalid.push(decode(entry_point, json!([0])));
+            invalid.push(entry_point_data(&json!([entry_point]), &json!([0])));
         }
         for data in invalid {
-            assert!(validate_api_surface_data(&query, &result, &data).is_err());
+            assert!(!valid(&query, &data), "{:?}", data.entry_points);
         }
-        assert!(is_root_relative("packages/a/src/index.ts"));
+        for file in ["packages/a/src/index.ts", "src/api:v1.ts", "a\\b.ts"] {
+            assert!(is_root_relative(file), "{file}");
+        }
         for file in [
             "",
             "/abs.ts",
             "../up.ts",
             "a/../b.ts",
+            "./a.ts",
             "a//b.ts",
             "C:/x.ts",
-            "a\\b.ts",
+            "c:x.ts",
         ] {
             assert!(!is_root_relative(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn checks_the_entry_point_rows_of_an_unavailable_result() {
+        let query = entry_point_query("src/index.ts");
+        let mut result = complete_result(0, SemanticOperation::ApiSurface);
+        result.status = SemanticCompleteness::Unavailable;
+        result.reason_code = Some(SemanticGapReason::UnknownEntryPoint);
+        let unknown = json!({
+            "path": "src/index.ts",
+            "status": "unavailable",
+            "reason_code": "unknown-entry-point",
+            "projects": [],
+            "entry_count": 0
+        });
+        let decode = |data: serde_json::Value| {
+            let mut result = result.clone();
+            result.data = data;
+            decode_api_surface_data(&query, &result)
+        };
+
+        assert!(matches!(decode(json!({})), Ok(None)));
+        assert!(matches!(
+            decode(json!({ "entry_points": [unknown] })),
+            Ok(None)
+        ));
+        let mut outside = unknown;
+        outside["path"] = json!("../outside.ts");
+        for data in [
+            json!({ "entry_points": [] }),
+            json!({ "entry_points": [outside] }),
+            json!({ "entry_points": [entry_point_row("src/index.ts")] }),
+        ] {
+            assert!(decode(data).is_err());
         }
     }
 
@@ -471,7 +595,7 @@ mod tests {
         };
         let query = SemanticQuery::ApiSurface {
             id: 0,
-            entry_points: vec!["src/index.ts".to_string()],
+            entry_points: Vec::new(),
             include_cycles: false,
             private_leak_candidates: vec![PrivateLeakCandidate {
                 id: 0,
