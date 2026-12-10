@@ -467,8 +467,8 @@ fn count_dir_check() {
     DIR_CHECKS.with(|checks| checks.set(checks.get() + 1));
 }
 
-/// Discover config files for plugins that were not matched against the
-/// discovered source set.
+/// Discover config files that Phase 3a did not already match in the discovered
+/// source set.
 ///
 /// This intentionally probes only known search roots instead of recursively
 /// globbing the whole repository tree. Large monorepos often contain enormous
@@ -486,9 +486,13 @@ fn count_dir_check() {
 /// `**/`-prefixed matcher already finds them in the discovered source file
 /// set. In production mode, the file walker excludes `*.config.*` and dotfile
 /// configs, so the FS walk is still required to keep the discovery correct.
+///
+/// `resolved_configs` holds the exact `(path, plugin_name)` pairs that Phase 3a
+/// already checked, so Phase 3b skips only those files and still discovers
+/// sibling configs of the same plugin at other search roots.
 pub fn discover_config_files<'a>(
     config_matchers: &[(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
-    resolved_plugins: &FxHashSet<&str>,
+    resolved_configs: &FxHashSet<(&Path, &str)>,
     roots: &[&Path],
     production_mode: bool,
     candidate_index: Option<&ConfigCandidateIndex>,
@@ -500,34 +504,18 @@ pub fn discover_config_files<'a>(
     struct ExpandedPluginPatterns<'p> {
         plugin: &'p dyn Plugin,
         patterns: Vec<(String, bool)>,
-        resolved: bool,
     }
     // Filter and brace-expand each plugin's patterns once instead of repeating
     // the expansion for every workspace root.
     let expanded_by_plugin: Vec<ExpandedPluginPatterns<'a>> = config_matchers
         .iter()
         .filter_map(|(plugin, _)| {
-            // A resolved plugin still probes the patterns that Phase 3a cannot
-            // read: files under a directory that source discovery does not index,
-            // such as `build/webpack.prod.js`, and non-source files, such as a
-            // root `.eslintrc.json` next to a workspace `eslint.config.mjs`. A
-            // source config that Phase 3a read does not cover those files.
-            let resolved = resolved_plugins.contains(plugin.name());
             let mut patterns = Vec::new();
             for pat in plugin.config_patterns() {
                 if !production_mode && is_source_ext_root_pattern(pat) {
                     continue;
                 }
-                let expanded = expand_brace_pattern(pat);
-                if resolved
-                    && !pattern_needs_filesystem(pat)
-                    && expanded
-                        .iter()
-                        .all(|alt| has_source_extension(Path::new(alt)))
-                {
-                    continue;
-                }
-                for alt in expanded {
+                for alt in expand_brace_pattern(pat) {
                     let needs_fs = pattern_needs_filesystem(&alt);
                     patterns.push((alt, needs_fs));
                 }
@@ -535,29 +523,22 @@ pub fn discover_config_files<'a>(
             (!patterns.is_empty()).then_some(ExpandedPluginPatterns {
                 plugin: *plugin,
                 patterns,
-                resolved,
             })
         })
         .collect();
 
-    let mut pending: Vec<(&'a dyn Plugin, &Path, &str, bool, bool)> = Vec::new();
+    let mut pending: Vec<(&'a dyn Plugin, &Path, &str, bool)> = Vec::new();
     for entry in &expanded_by_plugin {
         for root in roots {
             for (expanded, needs_fs) in &entry.patterns {
-                pending.push((
-                    entry.plugin,
-                    *root,
-                    expanded.as_str(),
-                    *needs_fs,
-                    entry.resolved,
-                ));
+                pending.push((entry.plugin, *root, expanded.as_str(), *needs_fs));
             }
         }
     }
 
     let hits: Vec<(PathBuf, &'a dyn Plugin)> = pending
         .par_iter()
-        .flat_map_iter(|&(plugin, root, expanded, needs_fs, resolved)| {
+        .flat_map_iter(|&(plugin, root, expanded, needs_fs)| {
             let paths = match candidate_index {
                 // A pattern under a non-allowlisted hidden directory
                 // (e.g. `.config/prisma.ts`) is never descended by the
@@ -569,9 +550,7 @@ pub fn discover_config_files<'a>(
             };
             paths
                 .into_iter()
-                .filter(move |path| {
-                    !resolved || !phase_3a_read_file(path, needs_fs, candidate_index)
-                })
+                .filter(move |path| !resolved_configs.contains(&(path.as_path(), plugin.name())))
                 .map(move |path| (path, plugin))
         })
         .collect();
@@ -584,27 +563,6 @@ pub fn discover_config_files<'a>(
         }
     }
     config_files
-}
-
-fn has_source_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
-}
-
-/// True when Phase 3a already read `path` for a resolved plugin. Phase 3a
-/// reads discovered source files only. A file that only a filesystem probe
-/// finds (`needs_fs`) was read when the discovery walk indexed it, for example
-/// a config in an allowlisted hidden directory.
-fn phase_3a_read_file(
-    path: &Path,
-    needs_fs: bool,
-    candidate_index: Option<&ConfigCandidateIndex>,
-) -> bool {
-    if needs_fs {
-        return candidate_index.is_some_and(|index| index.contains_file(path));
-    }
-    has_source_extension(path)
 }
 
 fn pattern_has_glob(pattern: &str) -> bool {
@@ -732,12 +690,9 @@ fn scan_dir_for_pattern(root: &Path, dir: &Path, file_pattern: &str) -> Vec<Path
 
     entries
         .filter_map(Result::ok)
+        .filter(|entry| matcher.is_match(std::path::Path::new(&entry.file_name())))
         .map(|entry| entry.path())
         .filter(|path| crate::discover::project_read::is_project_file(root, path))
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| matcher.is_match(std::path::Path::new(name)))
-        })
         .collect()
 }
 
