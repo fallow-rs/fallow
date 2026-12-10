@@ -173,6 +173,7 @@ fn create_hardcoded_secret_finding(
             cwe: Some(CWE_ID),
             callee: Some(sink.callee_path.clone()),
             url_shape: None,
+            imported_callee: None,
         },
         boundary: SecurityCandidateBoundary::default(),
         network: None,

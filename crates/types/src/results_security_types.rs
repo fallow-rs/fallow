@@ -168,6 +168,13 @@ pub struct SecurityCandidateSink {
     /// `.server` sink, and for matches that name no callee.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callee: Option<String>,
+    /// The callee with the exported name in place of a local alias, when the
+    /// catalogue row matched an import under another name. For
+    /// `import { redirect as go } from "react-router"` and `go(next)`,
+    /// `callee` is `"go"` and `imported_callee` is `"redirect"`. Absent when
+    /// the code calls the import under its own name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_callee: Option<String>,
     /// URL construction shape for SSRF and open-redirect style candidates when
     /// fallow can classify whether the origin is fixed or dynamic. Absent for
     /// non-URL sinks and unclassified URL expressions.

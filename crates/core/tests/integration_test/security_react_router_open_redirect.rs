@@ -57,6 +57,13 @@ fn react_router_redirect_helpers_fire_with_a_non_literal_target() {
     assert_one_candidate(&results, "app/routes/login.tsx", "redirect");
     assert_one_candidate(&results, "app/routes/logout.tsx", "redirectDocument");
     assert_one_candidate(&results, "app/routes/moved.tsx", "replace");
+    let login = findings_on(&results, "app/routes/login.tsx")[0];
+    assert_eq!(login.candidate.sink.imported_callee, None);
+    assert!(
+        !login.evidence.contains("imported as"),
+        "{}",
+        login.evidence
+    );
 }
 
 /// A literal same-origin path prefix keeps the redirect on the current origin
@@ -104,10 +111,24 @@ fn local_redirect_and_replace_functions_do_not_fire() {
 #[test]
 fn aliased_import_of_a_redirect_helper_fires() {
     // `import { redirect as go }` binds the imported name to a local alias
-    // (#5597). The row matches the imported name. The evidence names the
-    // callee as the code writes it.
+    // (#5597). The row matches the imported name. The candidate keeps the
+    // callee as the code writes it, and the evidence names the React Router
+    // helper with the alias (#6097).
     let results = analyze_fixture("security-react-router-open-redirect");
-    assert_one_candidate(&results, "app/routes/aliased.tsx", "go");
+    assert_one_candidate(&results, "app/routes/aliased.tsx", "redirect");
+    let finding = findings_on(&results, "app/routes/aliased.tsx")[0];
+    assert!(
+        finding
+            .evidence
+            .contains("React Router redirect() (imported as go)."),
+        "{}",
+        finding.evidence
+    );
+    assert_eq!(finding.candidate.sink.callee.as_deref(), Some("go"));
+    assert_eq!(
+        finding.candidate.sink.imported_callee.as_deref(),
+        Some("redirect")
+    );
 }
 
 #[test]

@@ -1054,6 +1054,7 @@ mod tests {
                     cwe: Some(79),
                     callee: None,
                     url_shape: None,
+                    imported_callee: None,
                 },
                 boundary: SecurityCandidateBoundary::default(),
                 network: None,

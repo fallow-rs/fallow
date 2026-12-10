@@ -230,24 +230,35 @@ fn tainted_sink_evidence(
     let pattern = matcher
         .first_matching_pattern(pattern_path)
         .map_or("", CalleePattern::raw);
-    // The `{callee}` / `{pattern}` tokens are catalogue placeholders, not Rust
-    // format args; the clippy lint misreads the literal.
+    // An aliased import names the exported function first, so the evidence
+    // reads "redirect() (imported as go)" and not "go()" (#6097).
+    let (called, callee) = match imported_callee(sink, pattern_path) {
+        Some(imported) => {
+            let local = &sink.callee_path;
+            (
+                format!("{imported}() (imported as {local})"),
+                format!("{imported} (imported as {local})"),
+            )
+        }
+        None => (format!("{}()", sink.callee_path), sink.callee_path.clone()),
+    };
+    let regex = sink.regex_pattern.as_deref().unwrap_or("unknown");
     #[expect(
         clippy::literal_string_with_formatting_args,
         reason = "catalogue evidence placeholders, not format args"
     )]
-    let mut evidence = matcher
-        .evidence_template
-        .replace("{callee}", &sink.callee_path)
-        .replace("{pattern}", pattern)
-        .replace(
-            "{regex}",
-            sink.regex_pattern.as_deref().unwrap_or("unknown"),
-        );
+    let mut evidence = fill_evidence_template(
+        &matcher.evidence_template,
+        &[
+            ("{callee}()", &called),
+            ("{callee}", &callee),
+            ("{pattern}", pattern),
+            ("{regex}", regex),
+        ],
+    );
     if matches!(url_shape, Some(SecurityUrlShape::FixedOriginDynamicPath)) {
         evidence = format!(
-            "Fixed-origin dynamic URL at {}. Verify the dynamic path or query encoding and destination policy. {evidence}",
-            sink.callee_path
+            "Fixed-origin dynamic URL at {callee}. Verify the dynamic path or query encoding and destination policy. {evidence}"
         );
     }
     match source_title {
@@ -257,6 +268,37 @@ fn tainted_sink_evidence(
         ),
         None => evidence,
     }
+}
+
+/// Replace each catalogue placeholder of `template` in one pass. A value that
+/// holds placeholder text, such as a callee written as `ranges["{callee}"]`,
+/// stays as written. The first token in `tokens` that matches at a position
+/// wins, so list `{callee}()` before `{callee}`.
+fn fill_evidence_template(template: &str, tokens: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        match tokens.iter().find(|(token, _)| tail.starts_with(token)) {
+            Some((token, value)) => {
+                out.push_str(value);
+                rest = &tail[token.len()..];
+            }
+            None => {
+                out.push('{');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The exported callee path of a sink that the row matched through an aliased
+/// import, else `None`.
+fn imported_callee<'p>(sink: &SinkSite, pattern_path: &'p str) -> Option<&'p str> {
+    (pattern_path != sink.callee_path).then_some(pattern_path)
 }
 
 fn is_path_sanitizable_category(id: &str) -> bool {
@@ -495,6 +537,7 @@ fn build_tainted_sink_candidate(
             category: Some(matcher.id.clone()),
             cwe: Some(matcher.cwe),
             callee: Some(sink.callee_path.clone()),
+            imported_callee: None,
             url_shape,
         },
         boundary: SecurityCandidateBoundary::default(),
@@ -538,8 +581,9 @@ fn build_tainted_sink_finding(input: &TaintedSinkFindingInput<'_>) -> SecurityFi
     // (sink) carries the callee path the evidence already names. The
     // boundary slot is filled by the post-detection ranking pass once
     // reachability is known. See issue #900.
-    let candidate =
+    let mut candidate =
         build_tainted_sink_candidate(matcher, sink, node, source, (line, col), url_shape);
+    candidate.sink.imported_callee = imported_callee(sink, pattern_path).map(str::to_owned);
 
     let path = node.path.clone();
     SecurityFinding {
@@ -1321,6 +1365,29 @@ mod tests {
         assert!(
             candidate_matchers(&active, &sink, None)
                 .all(|m| !std::ptr::eq(m, &raw const matchers[rows[0]]))
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::literal_string_with_formatting_args,
+        reason = "catalogue evidence placeholders, not format args"
+    )]
+    fn evidence_template_keeps_placeholder_text_inside_a_value() {
+        let callee = "ranges.{callee}.createContextualFragment";
+        let called = format!("{callee}()");
+        let evidence = fill_evidence_template(
+            "Non-literal HTML passed to {callee}(). See {pattern} and {callee}. {other}",
+            &[
+                ("{callee}()", &called),
+                ("{callee}", callee),
+                ("{pattern}", "*.createContextualFragment"),
+            ],
+        );
+        assert_eq!(
+            evidence,
+            "Non-literal HTML passed to ranges.{callee}.createContextualFragment(). \
+             See *.createContextualFragment and ranges.{callee}.createContextualFragment. {other}"
         );
     }
 }
