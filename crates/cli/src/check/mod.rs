@@ -472,7 +472,7 @@ pub struct CheckResult {
     pub syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
     /// Boundary-edge and cycle keys captured before an audit base pass scopes
     /// `results` to the focus set.
-    pub unscoped_base_keys: Option<(rustc_hash::FxHashSet<String>, rustc_hash::FxHashSet<String>)>,
+    pub unscoped_base_keys: Option<fallow_api::audit_run::UnscopedKeys>,
     /// Impact closure for the review brief: the transitive
     /// affected-but-not-in-diff set plus coordination gaps. Populated by the
     /// audit brief path from the retained graph against the changed-file set;

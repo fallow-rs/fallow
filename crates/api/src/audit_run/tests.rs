@@ -914,8 +914,7 @@ impl AuditAnalyses for StubAnalyses {
                 public_api_signatures: None,
                 public_api_signatures_fell_back: false,
                 own_config_unused_code: None,
-                boundary_edges: None,
-                cycles: None,
+                unscoped_keys: None,
             }),
             ..AuditAnalysesView::default()
         }
@@ -1595,8 +1594,10 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
             public_api_signatures: None,
             public_api_signatures_fell_back: false,
             own_config_unused_code: None,
-            boundary_edges: Some(&boundary_edges),
-            cycles: Some(&cycles),
+            unscoped_keys: Some(&UnscopedKeys {
+                boundary_edges: boundary_edges.clone(),
+                cycles: cycles.clone(),
+            }),
         }),
         ..AuditAnalysesView::default()
     });

@@ -226,13 +226,10 @@ fn scope_audit_check_result(
     keep_unused_code: bool,
 ) {
     if matches!(pass.snapshot, fallow_config::AnalysisSnapshot::Base) {
-        let boundary_edges =
-            fallow_api::review_deltas::boundary_edge_keys(&result.results.boundary_violations);
-        let cycles = fallow_api::review_deltas::cycle_keys(
-            &result.results.circular_dependencies,
+        result.unscoped_base_keys = Some(fallow_api::audit_run::UnscopedKeys::from_results(
+            &result.results,
             &result.config.root,
-        );
-        result.unscoped_base_keys = Some((boundary_edges, cycles));
+        ));
     }
     scope_audit_dead_code(opts, &mut result.results, changed_files, keep_unused_code);
 }

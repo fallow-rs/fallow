@@ -23,8 +23,7 @@ pub use fallow_api::audit_run::{AuditKeySnapshot, DupeDemotionDiffSource, branch
 /// Full audit result containing verdict, summary, and sub-results.
 pub struct AuditResult {
     pub verdict: AuditVerdict,
-    /// The switch of `--fail-on-warnings` when it turned a `warn` verdict
-    /// into `fail`.
+    /// The switch of `--fail-on-warnings` when it turned a `warn` verdict into `fail`.
     pub failed_on_warnings: Option<&'static str>,
     /// The `guardrail-weakening` gate. `None` when no flag or config key
     /// armed it.
@@ -419,8 +418,7 @@ fn analyses_view<'a>(
             public_api_signatures: check.public_api_signatures.complete(),
             public_api_signatures_fell_back: check.public_api_signatures.fell_back(),
             own_config_unused_code: None,
-            boundary_edges: check.unscoped_base_keys.as_ref().map(|(edges, _)| edges),
-            cycles: check.unscoped_base_keys.as_ref().map(|(_, cycles)| cycles),
+            unscoped_keys: check.unscoped_base_keys.as_ref(),
         }),
         duplication: dupes.map(DupesResult::audit_view),
         health: health.map(HealthResult::audit_view),
