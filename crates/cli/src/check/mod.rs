@@ -1223,7 +1223,11 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
                         warnings: Vec::new(),
                     }),
                     None,
-                    signatures(None),
+                    PublicApiSignatures::from_degraded(
+                        signature_paths.as_deref(),
+                        &entry_points,
+                        &signature_root,
+                    ),
                 )
             }
         }

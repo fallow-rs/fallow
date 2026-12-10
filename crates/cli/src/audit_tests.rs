@@ -2483,6 +2483,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
             ]
             .into_iter()
             .collect(),
+            wildcard_packages: std::collections::BTreeMap::new(),
         }),
         accepted_dupe_groups: vec![fallow_api::diff_risk::clones::AcceptedCloneGroup {
             key: "dup:0bbbe8b1:2".to_string(),

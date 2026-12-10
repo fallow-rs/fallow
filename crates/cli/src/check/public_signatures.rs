@@ -47,6 +47,20 @@ impl PublicApiSignatures {
         }
     }
 
+    /// The evidence when the type-aware pass failed and degraded under
+    /// `best-effort`. Marks the run as fallen back so the audit base snapshot
+    /// cache does not persist the transient outage.
+    pub(super) fn from_degraded(
+        query_paths: Option<&[PathBuf]>,
+        entry_points: &PublicApiEntryPoints,
+        root: &Path,
+    ) -> Self {
+        let Some(query_paths) = query_paths else {
+            return Self::Absent;
+        };
+        Self::FellBack(public_signature_side(root, entry_points, query_paths, None))
+    }
+
     /// The signature evidence, if the run asked for it.
     pub const fn side(&self) -> Option<&PublicSignatureSide> {
         match self {

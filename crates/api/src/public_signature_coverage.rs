@@ -56,6 +56,10 @@ pub struct EntryPointSignatures {
 pub struct PublicSignatureSide {
     /// The evidence of each entry point.
     pub entry_points: BTreeMap<String, EntryPointSignatures>,
+    /// Each `exports` wildcard target mapped to the root-relative directories
+    /// of the manifests that declare it (`""` for the root package). Only the
+    /// head side reads this when checking whether a change touches a wildcard.
+    pub wildcard_packages: BTreeMap<String, Vec<String>>,
 }
 
 impl PublicSignatureSide {
@@ -138,10 +142,12 @@ pub fn public_signature_side(
             signatures,
         );
     }
-    for target in &entry_points.wildcard_targets {
+    for (target, packages) in &entry_points.wildcard_targets {
         side.entry_points
             .entry(target.clone())
             .or_insert_with(|| gap(WILDCARD_SUBPATH));
+        side.wildcard_packages
+            .insert(target.clone(), packages.clone());
     }
     side
 }
@@ -160,9 +166,14 @@ pub struct SignatureComparison {
 /// Compare the head evidence with the primary base and each inherited base.
 ///
 /// An inherited base is a commit of the default branch that the change
-/// merged. Without its complete set for an entry point, Fallow cannot prove
-/// that the default branch did not make the change. Fallow then skips the
-/// entry point. An inherited base without the entry point does not block it.
+/// merged. Without its complete set for an entry point, or when the inherited
+/// base does not expose that entry point, Fallow cannot prove that the default
+/// branch did not make the change. Fallow then skips the entry point.
+///
+/// For compared entry points, a key is reported as changed when at least one
+/// base (primary or inherited) has the key and the head fingerprint differs
+/// from every base that has it. This matches `public_api_added`, which
+/// compares against all bases.
 #[must_use]
 pub fn compare_public_signatures(
     head: Option<&PublicSignatureSide>,
@@ -224,14 +235,17 @@ pub fn compare_public_signatures(
 }
 
 /// The gap of the first inherited base that has no complete set for `path`.
-/// An inherited base without any signature result has no set for any entry
-/// point.
+/// An inherited base without any signature result, or without `path`, has no
+/// complete set for that entry point.
 fn inherited_gap(inherited: &[Option<PublicSignatureSide>], path: &str) -> Option<SignatureGap> {
     inherited.iter().find_map(|side| match side {
-        Some(side) => side
-            .entry_points
-            .get(path)
-            .and_then(|entry| entry.gap.clone()),
+        Some(side) => match side.entry_points.get(path) {
+            Some(entry) => entry.gap.clone(),
+            None => Some(SignatureGap {
+                reason: SIGNATURES_UNAVAILABLE.to_string(),
+                project: None,
+            }),
+        },
         None => Some(SignatureGap {
             reason: SIGNATURES_UNAVAILABLE.to_string(),
             project: None,

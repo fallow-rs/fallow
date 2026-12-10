@@ -206,6 +206,7 @@ fn signature_side_from_cached(cached: Vec<CachedEntryPointSignatures>) -> Public
                 (entry.path, evidence)
             })
             .collect(),
+        wildcard_packages: std::collections::BTreeMap::new(),
     }
 }
 

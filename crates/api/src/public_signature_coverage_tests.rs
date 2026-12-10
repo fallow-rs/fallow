@@ -32,6 +32,7 @@ fn side(entries: Vec<(&str, EntryPointSignatures)>) -> PublicSignatureSide {
             .into_iter()
             .map(|(path, evidence)| (path.to_string(), evidence))
             .collect(),
+        wildcard_packages: BTreeMap::new(),
     }
 }
 
@@ -272,7 +273,10 @@ fn public_signature_side_assigns_declaration_wildcard_and_unavailable_reasons() 
             root.join("packages/lib/src/index.ts"),
         ],
         bin_scripts: FxHashSet::default(),
-        wildcard_targets: vec!["packages/lib/types/*".to_string()],
+        wildcard_targets: BTreeMap::from([(
+            "packages/lib/types/*".to_string(),
+            vec!["packages/lib".to_string()],
+        )]),
     };
     let query_paths = signature_query_paths(&entry_points);
     assert_eq!(query_paths, vec![root.join("packages/lib/src/index.ts")]);
@@ -325,4 +329,72 @@ fn one_export_in_two_projects_keeps_both_fingerprints_and_new_value_beside_type_
     let result = compare_public_signatures(Some(&head), Some(&base), &[]);
 
     assert_eq!(result.changed, vec!["src/a.ts::f".to_string()]);
+}
+
+#[test]
+fn inherited_base_without_entry_point_skips_it_so_upstream_change_is_not_blamed() {
+    let base = side(vec![(
+        "src/a.ts",
+        complete_entry(&[("src/a.ts::f", "sha256:base")]),
+    )]);
+    let inherited = side(vec![]);
+    let head = side(vec![(
+        "src/a.ts",
+        complete_entry(&[("src/a.ts::f", "sha256:upstream")]),
+    )]);
+
+    let result = compare_public_signatures(Some(&head), Some(&base), &[Some(inherited)]);
+    let coverage = result.coverage.expect("coverage is present");
+
+    assert!(result.changed.is_empty());
+    assert!(coverage.entry_points_compared.is_empty());
+    assert_eq!(
+        coverage.entry_points_skipped,
+        vec![SkippedSignatureEntryPoint {
+            entry_point: "src/a.ts".to_string(),
+            base: Some("signatures-unavailable".to_string()),
+            head: None,
+            project: None,
+            touched: false,
+        }]
+    );
+}
+
+#[test]
+fn inherited_base_added_key_reports_change_when_head_edits_it_and_not_when_head_keeps_it() {
+    let base = side(vec![(
+        "src/a.ts",
+        complete_entry(&[("src/a.ts::g", "sha256:g")]),
+    )]);
+    let inherited = side(vec![(
+        "src/a.ts",
+        complete_entry(&[
+            ("src/a.ts::g", "sha256:g"),
+            ("src/a.ts::f", "sha256:upstream"),
+        ]),
+    )]);
+    let head_unchanged = side(vec![(
+        "src/a.ts",
+        complete_entry(&[
+            ("src/a.ts::g", "sha256:g"),
+            ("src/a.ts::f", "sha256:upstream"),
+        ]),
+    )]);
+    let head_edited = side(vec![(
+        "src/a.ts",
+        complete_entry(&[
+            ("src/a.ts::g", "sha256:g"),
+            ("src/a.ts::f", "sha256:edited"),
+        ]),
+    )]);
+
+    let unchanged = compare_public_signatures(
+        Some(&head_unchanged),
+        Some(&base),
+        &[Some(inherited.clone())],
+    );
+    assert!(unchanged.changed.is_empty());
+
+    let edited = compare_public_signatures(Some(&head_edited), Some(&base), &[Some(inherited)]);
+    assert_eq!(edited.changed, vec!["src/a.ts::f".to_string()]);
 }

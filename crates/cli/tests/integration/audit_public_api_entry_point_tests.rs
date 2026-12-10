@@ -364,3 +364,74 @@ fn wildcard_subpath_export_reports_wildcard_subpath_skip_reason() {
         })
     );
 }
+
+#[test]
+fn degraded_base_companion_run_is_not_cached_for_later_warm_audits() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name": "cache-recovery", "version": "1.0.0", "exports": {".": "./src/index.ts"}}"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions": {"strict": true}, "include": ["src/**/*.ts"]}"#,
+            ),
+            (".fallowrc.json", r#"{"typeAware": {"enabled": true}}"#),
+            (
+                "src/index.ts",
+                "export function greet(name: string): string { return name; }\n",
+            ),
+        ],
+    );
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    write_files(
+        root,
+        &[(
+            "src/index.ts",
+            "export function greet(name: string, loud?: boolean): string { return loud ? name.toUpperCase() : name; }\n",
+        )],
+    );
+    commit_all(root, "change");
+
+    // Simulate a transient companion outage on the first run by pointing at a
+    // missing companion binary under default best-effort degradation.
+    let root_arg = root.to_str().expect("root should be utf-8");
+    let missing_bin = root.join("missing-companion-binary");
+    let degraded = crate::common::run_fallow_raw_with_env(
+        &[
+            "audit", "--root", root_arg, "--base", "main", "--brief", "--format", "json", "--quiet",
+        ],
+        &[(
+            "FALLOW_TYPE_AWARE_BIN",
+            missing_bin.to_str().expect("utf-8 path"),
+        )],
+    );
+    assert_eq!(
+        degraded.code, 0,
+        "best-effort audit should succeed on companion outage: stderr={}",
+        degraded.stderr
+    );
+    let degraded_json = parse_json(&degraded);
+    assert!(degraded_json["deltas"].get("public_api_changed").is_none());
+
+    // A later run with a working companion and cache enabled must recompute the
+    // base snapshot and report the signature change.
+    let recovered = run_audit_brief_json(root, &[]);
+    assert_eq!(
+        recovered["deltas"]["public_api_changed"],
+        serde_json::json!(["src/index.ts::greet"]),
+        "restored companion must not reuse a degraded base snapshot: {recovered}"
+    );
+    assert_eq!(
+        recovered["deltas"]["public_api_signature_coverage"],
+        serde_json::json!({
+            "entry_points_compared": ["src/index.ts"]
+        })
+    );
+}

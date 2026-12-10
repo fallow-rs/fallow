@@ -362,7 +362,9 @@ Each API-surface entry carries a `signature_fingerprint`, the SHA-256 hash of
 the export signature. `fallow audit --brief` compares these hashes for each
 published entry point. An entry point is compared when the head, the primary
 base, and each inherited base have its complete set. One signature set of all
-compared entry points on each side gives `deltas.public_api_changed`. A
+compared entry points on each side gives `deltas.public_api_changed`. A key
+is changed when at least one base (primary or inherited) has the key and the
+head fingerprint differs from every base that has it. A
 re-export that moves between two compared entry points then keeps its change
 visible. `deltas.public_api_signature_coverage` lists the compared, skipped,
 and out-of-scope entry points. Each skipped entry names `base` and `head`

@@ -91,13 +91,26 @@ fn mark_touched_entry_points(
         .iter()
         .map(|workspace| fallow_engine::module_graph::relative_key_path(&workspace.root, root))
         .collect::<Vec<_>>();
+    let head_wildcard_packages = check
+        .public_api_signatures
+        .side()
+        .map(|side| &side.wildcard_packages);
     for skipped in &mut coverage.entry_points_skipped {
         let path = skipped.entry_point.as_str();
         skipped.touched = if path.contains('*') {
-            let package = package_of(path, &package_roots);
-            changed
-                .iter()
-                .any(|file| package_of(file, &package_roots) == package)
+            if let Some(declaring_packages) = head_wildcard_packages.and_then(|map| map.get(path)) {
+                changed.iter().any(|file| {
+                    let changed_package = package_of(file, &package_roots);
+                    declaring_packages
+                        .iter()
+                        .any(|package| package == changed_package)
+                })
+            } else {
+                let package = package_of(path, &package_roots);
+                changed
+                    .iter()
+                    .any(|file| package_of(file, &package_roots) == package)
+            }
         } else {
             changed.contains(path) || reaching.as_ref().is_some_and(|files| files.contains(path))
         };
