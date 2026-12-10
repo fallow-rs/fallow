@@ -43213,6 +43213,11 @@
         },
         {
           "type": "string",
+          "const": "no-runtime-change",
+          "description": "The edit changes only types or comments and has no runtime effect."
+        },
+        {
+          "type": "string",
           "const": "not-switchable",
           "description": "No expression or statement list around the edit can hold a mutation\nswitch without a change of the original code, for example an edit of\na top-level declaration."
         }

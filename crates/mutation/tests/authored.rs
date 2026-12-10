@@ -213,3 +213,237 @@ fn a_parenthesized_member_callee_keeps_its_receiver() {
     )]);
     assert_eq!(assert_runs_like_each_mutant(source, &options), 1);
 }
+
+#[test]
+fn same_runtime_matches_type_only_and_comment_edits() {
+    let equal_cases = [
+        (
+            "interface edit",
+            SourceKind::Ts,
+            "export interface Foo { a: number }\nexport const x = 1;\n",
+            "export interface Foo { a: string; b?: boolean }\nexport const x = 1;\n",
+        ),
+        (
+            "type alias edit",
+            SourceKind::Ts,
+            "type A = number;\nexport const x = 1;\n",
+            "type A = string | null;\nexport const x = 1;\n",
+        ),
+        (
+            "annotation edit",
+            SourceKind::Ts,
+            "export function f(x: number, y?: string): number { return x; }\n",
+            "export function f(x: unknown, y: unknown): unknown { return x; }\n",
+        ),
+        (
+            "comment edit",
+            SourceKind::Ts,
+            "// before\nexport const x = 1; /* note */\n",
+            "/* after */\nexport const x = 1;\n",
+        ),
+        (
+            "as type edit",
+            SourceKind::Ts,
+            "export const x = (a as Foo);\n",
+            "export const x = (a as Bar);\n",
+        ),
+        (
+            "as and satisfies removal",
+            SourceKind::Ts,
+            "export const x = a as Foo;\nexport const y = b satisfies Bar;\nexport const z = c!;\n",
+            "export const x = a;\nexport const y = b;\nexport const z = c;\n",
+        ),
+        (
+            "type-only import and export edits",
+            SourceKind::Ts,
+            "import type { A } from './a';\nimport { type B, c } from './b';\nexport { c, type B };\n",
+            "import { c } from './b';\nexport { c };\n",
+        ),
+        (
+            "function overload and this param",
+            SourceKind::Ts,
+            "export function f(x: number): number;\nexport function f(this: object, x: unknown) { return x; }\n",
+            "export function f(x) { return x; }\n",
+        ),
+        (
+            "class ts modifiers and implements",
+            SourceKind::Ts,
+            "abstract class C implements A, B { private readonly x?: number = 1; declare y: string; abstract m(): void; }\n",
+            "class C { x = 1; }\n",
+        ),
+        (
+            "jsx empty comment container",
+            SourceKind::Tsx,
+            "export const el = <Box<string>>{/* comment */}hi</Box>;\n",
+            "export const el = <Box<number>>hi</Box>;\n",
+        ),
+    ];
+    for (name, kind, original, patched) in equal_cases {
+        assert!(
+            fallow_mutation::same_runtime(original, patched, kind),
+            "expected equal runtime for: {name}"
+        );
+    }
+}
+
+#[test]
+fn same_runtime_rejects_runtime_and_non_erasable_edits() {
+    let unequal_cases = [
+        (
+            "value edit",
+            SourceKind::Ts,
+            "export const LIMIT = 3;\n",
+            "export const LIMIT = 4;\n",
+        ),
+        (
+            "enum edit",
+            SourceKind::Ts,
+            "export enum E { A = 1, B = 2 }\n",
+            "export enum E { A = 1, B = 3 }\n",
+        ),
+        (
+            "const enum edit",
+            SourceKind::Ts,
+            "export const enum E { A = 1 }\n",
+            "export const enum E { A = 2 }\n",
+        ),
+        (
+            "namespace edit",
+            SourceKind::Ts,
+            "export namespace N { export const x = 1; }\n",
+            "export namespace N { export const x = 2; }\n",
+        ),
+        (
+            "as operand edit",
+            SourceKind::Ts,
+            "export const x = a as Foo;\n",
+            "export const x = b as Foo;\n",
+        ),
+        (
+            "constructor parameter property",
+            SourceKind::Ts,
+            "class C { constructor(public x: number) {} }\n",
+            "class C { constructor(x: number) {} }\n",
+        ),
+        (
+            "non-declare class field removal",
+            SourceKind::Ts,
+            "class C { x?: number; }\n",
+            "class C {}\n",
+        ),
+        (
+            "asi return newline",
+            SourceKind::Ts,
+            "export function f() {\n  return\n  1;\n}\n",
+            "export function f() {\n  return 1;\n}\n",
+        ),
+        (
+            "string whitespace",
+            SourceKind::Ts,
+            "export const s = 'a  b';\n",
+            "export const s = 'a b';\n",
+        ),
+        (
+            "template literal whitespace",
+            SourceKind::Ts,
+            "export const s = `a  ${x as number}`;\n",
+            "export const s = `a ${x as number}`;\n",
+        ),
+        (
+            "regex whitespace",
+            SourceKind::Ts,
+            "export const r = /a b/g;\n",
+            "export const r = /ab/g;\n",
+        ),
+        (
+            "jsx text whitespace",
+            SourceKind::Tsx,
+            "export const el = <p>a  b</p>;\n",
+            "export const el = <p>a b</p>;\n",
+        ),
+        (
+            "static modifier removal",
+            SourceKind::Ts,
+            "class C { static x = 1; }\n",
+            "class C { x = 1; }\n",
+        ),
+        (
+            "value import removal",
+            SourceKind::Ts,
+            "import { a, b } from './x';\nexport const v = a;\n",
+            "import { a } from './x';\nexport const v = a;\n",
+        ),
+    ];
+    for (name, kind, original, patched) in unequal_cases {
+        assert!(
+            !fallow_mutation::same_runtime(original, patched, kind),
+            "expected different runtime for: {name}"
+        );
+    }
+}
+
+#[test]
+fn same_runtime_rejects_loader_pragma_decorator_and_module_edits() {
+    let unequal_cases = [
+        (
+            "inline type import side-effect removal",
+            SourceKind::Ts,
+            "import { type X } from './side';\nexport const v = 1;\n",
+            "export const v = 1;\n",
+        ),
+        (
+            "inline type re-export side-effect removal",
+            SourceKind::Ts,
+            "export { type X } from './side';\nexport const v = 1;\n",
+            "export const v = 1;\n",
+        ),
+        (
+            "jsx pragma comment edit",
+            SourceKind::Tsx,
+            "/** @jsx h */\nexport const el = <div />;\n",
+            "/** @jsx j */\nexport const el = <div />;\n",
+        ),
+        (
+            "decorated field type annotation edit",
+            SourceKind::Ts,
+            "class C { @mark x: number = 1; }\n",
+            "class C { @mark x: string = 1; }\n",
+        ),
+        (
+            "decorated parameter type annotation edit",
+            SourceKind::Ts,
+            "class C { m(@mark x: number) { return x; } }\n",
+            "class C { m(@mark x: string) { return x; } }\n",
+        ),
+        (
+            "decorated class constructor parameter type edit",
+            SourceKind::Ts,
+            "@injectable class C { constructor(x: Foo) {} }\n",
+            "@injectable class C { constructor(x: Bar) {} }\n",
+        ),
+        (
+            "decorated declare field removal",
+            SourceKind::Ts,
+            "class C { @mark declare x: number; }\n",
+            "class C { declare x: number; }\n",
+        ),
+        (
+            "declare const enum value edit",
+            SourceKind::Ts,
+            "declare const enum E { A = 1 }\nexport const out = E.A;\n",
+            "declare const enum E { A = 2 }\nexport const out = E.A;\n",
+        ),
+        (
+            "script to external module via export type",
+            SourceKind::Ts,
+            "function f() { return this; }\n",
+            "export type T = number;\nfunction f() { return this; }\n",
+        ),
+    ];
+    for (name, kind, original, patched) in unequal_cases {
+        assert!(
+            !fallow_mutation::same_runtime(original, patched, kind),
+            "expected different runtime for: {name}"
+        );
+    }
+}

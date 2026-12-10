@@ -10,7 +10,7 @@ use super::e2e_tests::end_to_end::child_runner_package;
 use crate::mutation::{AuthoredMutantSpec, MutationRunOptions, MutationRunScope};
 use crate::{AnalysisOptions, run_mutation};
 
-const RETRY: &str = "export function retry(write, attempts) {\n  let done = 0;\n  for (let i = 0; i < attempts; i++) {\n    if (write(i)) {\n      done++;\n      break;\n    }\n  }\n  return done;\n}\n\nexport const LIMIT = 3;\nexport const twice = (x) => x * 2 + 0 * 2;\n";
+const RETRY: &str = "// retry helper\nexport function retry(write, attempts) {\n  let done = 0;\n  for (let i = 0; i < attempts; i++) {\n    if (write(i)) {\n      done++;\n      break;\n    }\n  }\n  return done;\n}\n\nexport const LIMIT = 3;\nexport const twice = (x) => x * 2 + 0 * 2;\n";
 
 const TEST: &str = "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { retry } from \"../src/retry.mjs\";\n\ntest(\"retry stops after the first write\", () => {\n  let calls = 0;\n  const done = retry(() => { calls++; return true; }, 5);\n  assert.equal(done, 1);\n  assert.equal(calls, 1);\n});\n";
 
@@ -118,6 +118,10 @@ fn assert_statuses(section: &fallow_output::MutationAuthoredOutput) {
         (dna, Some(AuthoredNotAppliedReason::ParseError))
     );
     assert_eq!(
+        status("comment"),
+        (dna, Some(AuthoredNotAppliedReason::NoRuntimeChange))
+    );
+    assert_eq!(
         status("top-level"),
         (dna, Some(AuthoredNotAppliedReason::NotSwitchable))
     );
@@ -159,6 +163,7 @@ fn authored_mutants_run_outside_the_score_and_leave_no_trace() {
         spec("missing", "src/retry.mjs", skip_write, "const ok = true"),
         spec("twice", "src/retry.mjs", "* 2", "* 4"),
         spec("parse", "src/retry.mjs", "let done = 0;", "let done = ;"),
+        spec("comment", "src/retry.mjs", "// retry helper", "// changed"),
         spec("top-level", "src/retry.mjs", "LIMIT = 3", "LIMIT = 4"),
         spec("scope", "src/other.mjs", "other = 1", "other = 2"),
         AuthoredMutantSpec {

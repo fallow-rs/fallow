@@ -9,7 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use fallow_engine::mutation::{AuthoredRequest, instrument_authored};
+use fallow_engine::mutation::{
+    AuthoredBinding, AuthoredRejection, AuthoredRequest, instrument_authored,
+};
 use fallow_output::{
     MutationLawCalibrationStatus, MutationLawCaseVerdict, MutationLawResult, MutationLawsOutput,
     MutationLawsParameters, MutationLawsSchemaVersion, MutationLawsSummary,
@@ -184,21 +186,22 @@ fn run_files(root: &Path, laws: &[Law]) -> ProgrammaticResult<RunFiles> {
                 ))
             })?;
         for outcome in outcomes {
-            match outcome.result {
-                Ok(id) => {
+            let rejection = match outcome.binding {
+                AuthoredBinding::Switch(id) => {
                     mutants.insert(outcome.key, id.as_str().to_owned());
+                    continue;
                 }
-                Err(rejection) => {
-                    return Err(laws_error(format!(
-                        "the challenge `{}` gives no mutant in `{path}`: {}",
-                        outcome.key,
-                        serde_json::to_value(rejection)
-                            .ok()
-                            .and_then(|value| value.as_str().map(str::to_owned))
-                            .unwrap_or_default()
-                    )));
-                }
-            }
+                AuthoredBinding::Overlay(_) => AuthoredRejection::NotSwitchable,
+                AuthoredBinding::Rejected(rejection) => rejection,
+            };
+            return Err(laws_error(format!(
+                "the challenge `{}` gives no mutant in `{path}`: {}",
+                outcome.key,
+                serde_json::to_value(rejection)
+                    .ok()
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                    .unwrap_or_default()
+            )));
         }
         files.insert(path, instrumented.code);
     }

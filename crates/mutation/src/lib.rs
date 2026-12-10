@@ -34,6 +34,7 @@ mod record;
 mod regex;
 mod replacements;
 mod revert;
+mod runtime_eq;
 
 use serde::Serialize;
 
@@ -44,6 +45,7 @@ pub use operator::{Operator, OperatorTier};
 pub use outline::MEMBER_CALL;
 pub use reach::{Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_key};
 pub use revert::{RevertSkip, RevertSkipReason};
+pub use runtime_eq::same_runtime;
 
 /// The language of a source text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

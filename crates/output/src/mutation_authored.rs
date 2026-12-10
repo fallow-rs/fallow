@@ -62,6 +62,8 @@ pub enum AuthoredNotAppliedReason {
     ParseError,
     /// The patched file does not type-check (`--typecheck`).
     TypeError,
+    /// The edit changes only types or comments and has no runtime effect.
+    NoRuntimeChange,
     /// No expression or statement list around the edit can hold a mutation
     /// switch without a change of the original code, for example an edit of
     /// a top-level declaration.

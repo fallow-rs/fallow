@@ -3979,10 +3979,15 @@ A verdict document replaces an inline suppression comment:
   member callee or a tag (also `(a.b)()`), the operand of `delete`, an
   identifier operand of `typeof`, a direct `eval` callee, a link of an
   optional chain, and a function or class expression, also inside
-  parentheses and TypeScript wrappers. An edit with no host, for example an
-  edit of a top-level declaration, or with a host that crosses an operator
-  site, gives `not-switchable`. The plan also parses the instrumented copy,
-  and an edit that breaks it gives `not-switchable`.
+  parentheses and TypeScript wrappers. When an edit has no host, crosses an
+  operator site, or breaks the parse of the instrumented copy, the plan
+  compares the original and patched syntax trees after removing comments
+  and erasable TypeScript syntax (`crates/mutation/src/runtime_eq.rs`).
+  Equal runtime trees give `does_not_apply` with the reason
+  `no-runtime-change`. A runtime edit without a switch host binds as an
+  overlay edit in the plan (`AuthoredBinding::Overlay`) and currently
+  reports `not-switchable` until whole-file overlay execution lands
+  ([#6084](https://github.com/fallow-rs/fallow/issues/6084)).
 - The instrumented copy in the run directory holds the authored text while
   the tests run. No authored text stays after the run ends or after a
   signal stops the run. After a `SIGKILL` or a power loss, the text stays
