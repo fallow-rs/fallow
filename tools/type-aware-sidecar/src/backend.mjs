@@ -192,10 +192,15 @@ export const withReadScope = (scope, fs = {}) => {
     const realpath = fs.realpath ?? (() => FS_CALLBACK_DEFAULTS.realpath);
     scoped.realpath = (fileName) => scope.realpath(fileName) ?? realpath(fileName);
   }
-  return scope.baseFile ? withBaseFiles(scope.baseFile, scoped) : scoped;
+  return scope.baseView ? withBaseView(scope.baseView, scoped) : scoped;
 };
 
-const baseEntries = (directory) => {
+/** The size limit for one base view file, the same as for each checker read. */
+const MAX_BASE_VIEW_BYTES = 64 * 1024 * 1024;
+
+const NO_ENTRIES = Object.freeze({ files: [], directories: [] });
+
+const listedEntries = (directory) => {
   const entries = { files: [], directories: [] };
   try {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -208,8 +213,17 @@ const baseEntries = (directory) => {
   return entries;
 };
 
-const baseText = ({ source, stats }) => {
-  if (!stats.isFile() || stats.size > MAX_BASE_FILE_BYTES) return MISSING_FILE;
+const joinEntries = (left, right) => ({
+  files: [...new Set([...left.files, ...right.files])],
+  directories: [...new Set([...left.directories, ...right.directories])],
+});
+
+const isEmpty = (entries) => entries.files.length === 0 && entries.directories.length === 0;
+
+const viewText = ({ kind, source, stats }) => {
+  if (kind === "hidden" || !stats.isFile() || stats.size > MAX_BASE_VIEW_BYTES) {
+    return MISSING_FILE;
+  }
   try {
     return readFileSync(source, "utf8");
   } catch {
@@ -217,40 +231,40 @@ const baseText = ({ source, stats }) => {
   }
 };
 
-/** The size limit for one base file, the same as for each checker read. */
-const MAX_BASE_FILE_BYTES = 64 * 1024 * 1024;
-
 /**
- * Give the checker of a base snapshot the base version of each path that the
- * read scope does not give (see `createBaseVersions`). A workspace package
- * that a `node_modules` link points to then reads as its base version, and
- * its ignored build output reads from the checkout. Each other path goes to
- * the callbacks of `scoped`.
+ * Give the checker of a base snapshot the base view of each checkout path
+ * (see `createBaseView`). A `base` or `shared` path answers from its source
+ * file, and a `hidden` path does not exist. A directory of the snapshot also
+ * lists its shared children. Each other path goes to the callbacks of
+ * `scoped`.
  */
-const withBaseFiles = (baseFile, scoped) => {
+const withBaseView = (baseView, scoped) => {
   const fallback = (name) => scoped[name] ?? (() => FS_CALLBACK_DEFAULTS[name]);
   const readFile = fallback("readFile");
   const fileExists = fallback("fileExists");
   const directoryExists = fallback("directoryExists");
   const getAccessibleEntries = fallback("getAccessibleEntries");
+  const answer = (otherwise, onView) => (fileName) => {
+    const view = baseView(fileName);
+    return view ? onView(view) : otherwise(fileName);
+  };
+  const isKind = (kind) => (view) => view.kind !== "hidden" && view.stats[kind]();
+  const viewEntries = (view) =>
+    isKind("isDirectory")(view)
+      ? joinEntries(listedEntries(view.source), baseView.extraEntries(view.path))
+      : NO_ENTRIES;
+  const snapshotEntries = (directory) => {
+    const extra = baseView.extraEntries(directory);
+    return isEmpty(extra)
+      ? getAccessibleEntries(directory)
+      : joinEntries(listedEntries(directory), extra);
+  };
   return {
     ...scoped,
-    readFile: (fileName) => {
-      const file = baseFile(fileName);
-      return file ? baseText(file) : readFile(fileName);
-    },
-    fileExists: (fileName) => {
-      const file = baseFile(fileName);
-      return file ? file.stats.isFile() : fileExists(fileName);
-    },
-    directoryExists: (fileName) => {
-      const file = baseFile(fileName);
-      return file ? file.stats.isDirectory() : directoryExists(fileName);
-    },
-    getAccessibleEntries: (fileName) => {
-      const file = baseFile(fileName);
-      return file?.stats.isDirectory() ? baseEntries(file.source) : getAccessibleEntries(fileName);
-    },
+    readFile: answer(readFile, viewText),
+    fileExists: answer(fileExists, isKind("isFile")),
+    directoryExists: answer(directoryExists, isKind("isDirectory")),
+    getAccessibleEntries: answer(snapshotEntries, viewEntries),
   };
 };
 

@@ -1,6 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+
+import { createBaseView, gitIgnoredPaths } from "./base-view.mjs";
+import { isWithin } from "./path-within.mjs";
 
 /**
  * The size limit for one file that the checker reads. Generated declaration
@@ -27,66 +29,7 @@ const SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
  */
 const BASE_SNAPSHOT_ENV = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
 
-/**
- * The dependency and generated-context directories that fallow links or
- * copies into a base snapshot (`AUDIT_MATERIALIZED_CONTEXT_DIRS` in
- * `crates/engine/src/base_worktree_context.rs`). The links of the checkout
- * relation give these directories. A missing one has no place in the
- * snapshot, so a path below it is never shared from the checkout.
- */
-const OVERLAY_DIRS = new Set(["node_modules", ".nuxt", ".astro", ".svelte-kit"]);
-
-/** The Git variables of the environment that name another repository. */
-const AMBIENT_GIT_ENV = [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_COMMON_DIR",
-  "GIT_PREFIX",
-];
-
-/**
- * True when Git ignores the path `relative` below the work tree `checkout`.
- * A tracked file is not ignored, also when an ignore rule matches it. Each
- * failure of Git counts as not ignored.
- *
- * @param {string} checkout
- * @param {string} relative
- */
-const gitIgnores = (checkout, relative) => {
-  // The same limits as the Git commands of fallow: no repository from the
-  // environment, no fsmonitor program and no hook of the repository.
-  const env = { ...process.env, LC_ALL: "C" };
-  for (const name of AMBIENT_GIT_ENV) delete env[name];
-  const args = ["-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"];
-  args.push("-c", `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`);
-  try {
-    execFileSync("git", [...args, "-C", checkout, "check-ignore", "-q", "--", relative], {
-      env,
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const withSeparator = (dir) => (dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`);
-
-const lowerCase = (value) => value.toLowerCase();
-const sameCase = (value) => value;
-
-/**
- * True when `file` is `dir` or below it. Windows paths compare without case,
- * because the file system of Windows ignores case.
- */
-export const isWithin = (dir, file, platform = process.platform) => {
-  const fold = platform === "win32" ? lowerCase : sameCase;
-  const folded = fold(file);
-  return folded === fold(dir) || folded.startsWith(fold(withSeparator(dir)));
-};
+export { isWithin };
 
 const lstatOrNull = (file) => {
   try {
@@ -189,70 +132,6 @@ export const parseBaseSnapshot = (text) => {
 };
 
 /**
- * The base versions of checkout files for a base snapshot with the checkout
- * relation `tree` (see {@link parseBaseSnapshot}).
- *
- * `baseVersion(real)` gives the file that stands for the checkout path `real`
- * in the base, or `null`:
- *
- * - The file at the same relative path below the top of the snapshot, when
- *   it exists. A workspace package that a `node_modules` link points to then
- *   reads as its base version.
- * - Else the checkout file itself, when Git ignores it. The snapshot holds
- *   only tracked files, so an ignored file, such as the build output of a
- *   workspace package, has no base version. The base pass reads it from the
- *   checkout, as it reads the shared `node_modules` and generated-context
- *   directories. A tracked file that the base does not have stays missing.
- *   A path below a dependency or generated-context directory is never
- *   shared this way, because the links of the relation place those
- *   directories in the snapshot.
- *
- * The answer names the snapshot `path` that the checker sees, the `source`
- * file that holds the content, and the stats of that file.
- *
- * @param {{ snapshot: string, checkout: string }} tree
- * @param {ReturnType<typeof createResolver>} resolve the path resolver of the read scope
- * @param {(checkout: string, relative: string) => boolean} ignored
- */
-const createBaseVersions = (tree, resolve, ignored) => {
-  const ignoredResults = new Map();
-  const isIgnored = (relative) => {
-    const cached = ignoredResults.get(relative);
-    if (cached !== undefined) return cached;
-    // Git ignores each path below an ignored directory.
-    const answer =
-      ignoredResults.get(path.dirname(relative)) === true || ignored(tree.checkout, relative);
-    ignoredResults.set(relative, answer);
-    return answer;
-  };
-  const forRelative = (relative) => {
-    if (relative === "" || relative.startsWith("..")) return null;
-    const inSnapshot = path.join(tree.snapshot, relative);
-    const base = resolve(inSnapshot);
-    if (base.stats) {
-      return isWithin(tree.snapshot, base.real)
-        ? { path: base.real, source: base.real, stats: base.stats }
-        : null;
-    }
-    if (relative.split(path.sep).some((segment) => OVERLAY_DIRS.has(segment))) return null;
-    const checkout = resolve(path.join(tree.checkout, relative));
-    if (!checkout.stats || !isWithin(tree.checkout, checkout.real)) return null;
-    return isIgnored(relative)
-      ? { path: inSnapshot, source: checkout.real, stats: checkout.stats }
-      : null;
-  };
-  const baseVersion = (real) =>
-    isWithin(tree.checkout, real) ? forRelative(path.relative(tree.checkout, real)) : null;
-  // A snapshot path without a file: the place of an ignored checkout file.
-  baseVersion.ofMissing = (located) =>
-    isWithin(tree.snapshot, located) && lstatOrNull(located) === null
-      ? forRelative(path.relative(tree.snapshot, located))
-      : null;
-  baseVersion.reset = () => ignoredResults.clear();
-  return baseVersion;
-};
-
-/**
  * The `realpath` of the checker for a base snapshot whose read scope base is
  * `snapshot` and whose checkout relation is `relation`.
  *
@@ -267,8 +146,8 @@ const createBaseVersions = (tree, resolve, ignored) => {
  * - A path below the checkout directory of a link maps to the same path
  *   below the snapshot directory of the link.
  * - Another path of the checkout maps to the snapshot path of its base
- *   version (see {@link createBaseVersions}). A path without a base version
- *   keeps its checkout path, which the read scope refuses.
+ *   view (see `createBaseView`). A hidden path keeps its checkout path,
+ *   which the read scope refuses.
  *
  * The result is `undefined` for a path that does not resolve, so the
  * checker host resolves it.
@@ -276,9 +155,9 @@ const createBaseVersions = (tree, resolve, ignored) => {
  * @param {string} snapshot
  * @param {NonNullable<ReturnType<typeof parseBaseSnapshot>>} relation
  * @param {ReturnType<typeof createResolver>} resolve the path resolver of the read scope
- * @param {ReturnType<typeof createBaseVersions> | null} baseVersion
+ * @param {ReturnType<typeof createBaseView> | null} baseView
  */
-const createSnapshotRealpath = (snapshot, { links }, resolve, baseVersion) => {
+const createSnapshotRealpath = (snapshot, { links }, resolve, baseView) => {
   const results = new Map();
   const resolved = (file) => {
     const { real, stats } = resolve(file);
@@ -291,16 +170,15 @@ const createSnapshotRealpath = (snapshot, { links }, resolve, baseVersion) => {
       const mapped = path.join(link.snapshot, path.relative(link.checkout, real));
       if (resolved(mapped) === real) return mapped;
     }
-    return baseVersion?.(real)?.path ?? real;
+    return real;
   };
   const realpath = (fileName) => {
     const cached = results.get(fileName);
     if (cached !== undefined) return cached;
+    const view = baseView?.(fileName);
+    if (view && view.kind !== "hidden") return view.path;
     const real = resolved(fileName);
-    if (real === null) {
-      // An ignored checkout file has its place in the snapshot, not a file.
-      return baseVersion?.ofMissing(resolve(fileName).located ?? fileName)?.path;
-    }
+    if (real === null) return undefined;
     const answer = inSnapshot(real);
     results.set(fileName, answer);
     return answer;
@@ -327,34 +205,40 @@ const createSnapshotRealpath = (snapshot, { links }, resolve, baseVersion) => {
  * read, whether it is a regular file of at most
  * {@link MAX_CHECKER_READ_BYTES} bytes. For a base snapshot, `realpath` is
  * the `realpath` of the checker (see {@link createSnapshotRealpath}), and
- * `null` otherwise. For a base snapshot with a tree pair, `baseFile` gives
- * the base version of a path that the scope does not give (see
- * {@link createBaseVersions}), and is `null` otherwise. The checker reads
- * that file in place of the path.
+ * `null` otherwise. For a base snapshot with a tree pair, `baseView` gives
+ * the base view of a checkout path (see `createBaseView`), and is `null`
+ * otherwise.
  *
  * @param {string} root
  * @param {string[]} [compilerDirs] directories of the compiler and its library files
  * @param {string} [scopeRoot]
  * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
- * @param {(checkout: string, relative: string) => boolean} [ignored] the ignore test of the checkout
- * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, baseFile: ((fileName: string) => { path: string, source: string, stats: import("node:fs").Stats } | null) | null, reset: () => void }}
+ * @param {(checkout: string) => Set<string>} [listIgnored] the paths that Git ignores in the checkout
+ * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, baseView: ReturnType<typeof createBaseView> | null, reset: () => void }}
  */
 export const createReadScope = (
   root,
   compilerDirs = [],
   scopeRoot = undefined,
   baseSnapshot = parseBaseSnapshot(process.env[BASE_SNAPSHOT_ENV]),
-  ignored = gitIgnores,
+  listIgnored = gitIgnoredPaths,
 ) => {
   const base = readScopeBase(root, scopeRoot);
   const linked = baseSnapshot?.links.map((link) => link.checkout) ?? [];
   const allowed = [base, ...linked, ...compilerDirs.map(realOrResolved)];
   const resolve = createResolver();
-  const baseVersion = baseSnapshot?.tree
-    ? createBaseVersions(baseSnapshot.tree, resolve, ignored)
+  const passThrough = [...linked, ...compilerDirs.map(realOrResolved)];
+  const view = baseSnapshot?.tree
+    ? createBaseView(baseSnapshot.tree, resolve, passThrough, listIgnored)
+    : null;
+  const baseView = view
+    ? Object.assign((fileName) => (path.isAbsolute(fileName) ? view(fileName) : null), {
+        extraEntries: view.extraEntries,
+        reset: view.reset,
+      })
     : null;
   const realpath = baseSnapshot
-    ? createSnapshotRealpath(base, baseSnapshot, resolve, baseVersion)
+    ? createSnapshotRealpath(base, baseSnapshot, resolve, baseView)
     : null;
   // The checker asks for one file several times (`realpath`, then
   // `readFile`). A result for an existing path is kept until the next reset.
@@ -369,23 +253,15 @@ export const createReadScope = (
     if (stats) results.set(fileName, result);
     return result;
   };
-  const baseFile = baseVersion
-    ? (fileName) => {
-        if (!path.isAbsolute(fileName)) return null;
-        const { inScope, stats } = check(fileName);
-        if (!stats) return baseVersion.ofMissing(resolve(fileName).located ?? fileName);
-        return inScope ? null : baseVersion(resolve(fileName).real);
-      }
-    : null;
   return {
     reset: () => {
       results.clear();
       resolve.reset();
       realpath?.reset();
-      baseVersion?.reset();
+      baseView?.reset();
     },
     realpath,
-    baseFile,
+    baseView,
     inScope: (fileName) => check(fileName).inScope,
     readable: (fileName) => {
       const { inScope, stats } = check(fileName);
