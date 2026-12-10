@@ -532,6 +532,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
                     id.to_owned(),
                     MutantOutcome {
                         status,
+                        prune_reason: None,
                         killing_tests: Vec::new(),
                         kill_matrix_complete: false,
                         killed_by: (status == MutantStatus::Killed)
@@ -958,6 +959,9 @@ fn each_run_option_has_a_result_key_decision() {
         reach_selection_source: _,
         // Not keyed: the journal reads its own header.
         resume: _,
+        // Not keyed: skipped static mutants are pruned before cache lookup and
+        // never read or write cached entries.
+        ignore_static: _,
     } = crate::mutation::MutationRunOptions::default();
 }
 

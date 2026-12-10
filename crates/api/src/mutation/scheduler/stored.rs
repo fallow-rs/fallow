@@ -106,6 +106,7 @@ fn stored_outcome(
     covering_tests.sort_unstable();
     MutantOutcome {
         status: hit.status,
+        prune_reason: None,
         killing_tests: hit.killing_tests,
         kill_matrix_complete: hit.kill_matrix_complete,
         killed_by: hit.killed_by,

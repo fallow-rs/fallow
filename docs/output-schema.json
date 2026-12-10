@@ -35243,7 +35243,7 @@
         {
           "type": "string",
           "const": "pruned",
-          "description": "A static rule removed the mutant."
+          "description": "A static rule or a run filter (such as `--ignore-static` or\n`--kill-matrix-for`) removed the mutant."
         },
         {
           "type": "string",
@@ -35301,7 +35301,7 @@
         },
         "pruned": {
           "type": "integer",
-          "description": "Mutants that a static rule removed."
+          "description": "Mutants that a static rule or a run filter removed."
         },
         "pending": {
           "type": "integer",
@@ -35648,7 +35648,7 @@
             "string",
             "null"
           ],
-          "description": "The static rule of a `pruned` mutant, kebab-case."
+          "description": "Why a `pruned` mutant did not run, kebab-case (a static rule,\n`no-target-coverage`, `not-selected`, or `ignored-static`)."
         },
         "pending_reason": {
           "type": [
@@ -35929,7 +35929,7 @@
             "number",
             "null"
           ],
-          "description": "The share of mutants that a test reaches, a fraction from 0 to 1:\n`covered / (covered + no_coverage)` over the whole plan. `covered`\ncounts each executed mutant with a covering test and each `pending`\nmutant that a passing dry-run test covers. A `pending` mutant that no\ndry-run test covers is `no_coverage`, so a run that `--max-mutants`\ncaps reports the coverage of the full run. `equivalent` and `pruned`\nmutants never count. `null` when no mutant is covered or unreached.\n`--min-coverage` and `mutation.minCoverage` compare this value in\npercent."
+          "description": "The share of mutants that a test reaches, a fraction from 0 to 1:\n`covered / (covered + no_coverage)` over the whole plan. `covered`\ncounts each executed mutant with a covering test, each `pending`\nmutant that a passing dry-run test covers, and each `pruned` mutant\nwith `prune_reason` `ignored-static` (the dry run proved reach). A\n`pending` mutant that no dry-run test covers is `no_coverage`, so a run\nthat `--max-mutants` caps reports the coverage of the full run. Other\n`pruned` mutants and `equivalent` mutants never count. `null` when no\nmutant is covered or unreached. `--min-coverage` and\n`mutation.minCoverage` compare this value in percent."
         },
         "sampled_out": {
           "type": "integer",
@@ -35946,6 +35946,10 @@
         "killed_by_error": {
           "type": "integer",
           "description": "The `killed` mutants whose `failure_kind` is `error`. They are part\nof `counts.killed` and of the score. A `cached` or `resumed` kill has\nno `failure_kind`, so it does not count here; a `carried` kill keeps\nthe kind of the earlier report. Absent when zero."
+        },
+        "ignored_static": {
+          "type": "integer",
+          "description": "The covered static mutants that `--ignore-static` or\n`mutation.ignoreStatic` skipped without running tests. They have status\n`pruned` with `prune_reason` `ignored-static`, are part of\n`counts.pruned`, stay out of `score`, and stay counted as covered in\n`coverage`. Absent when zero."
         }
       },
       "required": [

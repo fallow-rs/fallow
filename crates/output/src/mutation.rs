@@ -81,7 +81,8 @@ pub enum MutantStatus {
     /// The second run in a new companion changed whether the tests detect
     /// the mutant.
     Flaky,
-    /// A static rule removed the mutant.
+    /// A static rule or a run filter (such as `--ignore-static` or
+    /// `--kill-matrix-for`) removed the mutant.
     Pruned,
     /// The mutant did not run: the mutant limit or the time budget ended first.
     Pending,
@@ -107,6 +108,10 @@ pub const SAMPLED_OUT_REASON: &str = "sampled-out";
 /// kill.
 pub const MUTANT_TIME_CAP_REASON: &str = "mutant-time-cap";
 
+/// The `prune_reason` of a covered static mutant that `--ignore-static` or
+/// `mutation.ignoreStatic` skipped without running tests.
+pub const IGNORED_STATIC_REASON: &str = "ignored-static";
+
 /// The number of mutants for each status, and the mutation score.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -126,7 +131,7 @@ pub struct MutationStatusCounts {
     /// Mutants where the second run in a new companion changed whether the
     /// tests detect the mutant.
     pub flaky: usize,
-    /// Mutants that a static rule removed.
+    /// Mutants that a static rule or a run filter removed.
     pub pruned: usize,
     /// Mutants that did not run.
     pub pending: usize,
@@ -427,7 +432,8 @@ pub struct MutantResult {
     pub location: MutantLocation,
     /// The final status.
     pub status: MutantStatus,
-    /// The static rule of a `pruned` mutant, kebab-case.
+    /// Why a `pruned` mutant did not run, kebab-case (a static rule,
+    /// `no-target-coverage`, `not-selected`, or `ignored-static`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prune_reason: Option<String>,
     /// Why a `pending` mutant has no final status, kebab-case.
@@ -763,13 +769,14 @@ pub struct MutationSummary {
     pub score: Option<f64>,
     /// The share of mutants that a test reaches, a fraction from 0 to 1:
     /// `covered / (covered + no_coverage)` over the whole plan. `covered`
-    /// counts each executed mutant with a covering test and each `pending`
-    /// mutant that a passing dry-run test covers. A `pending` mutant that no
-    /// dry-run test covers is `no_coverage`, so a run that `--max-mutants`
-    /// caps reports the coverage of the full run. `equivalent` and `pruned`
-    /// mutants never count. `null` when no mutant is covered or unreached.
-    /// `--min-coverage` and `mutation.minCoverage` compare this value in
-    /// percent.
+    /// counts each executed mutant with a covering test, each `pending`
+    /// mutant that a passing dry-run test covers, and each `pruned` mutant
+    /// with `prune_reason` `ignored-static` (the dry run proved reach). A
+    /// `pending` mutant that no dry-run test covers is `no_coverage`, so a run
+    /// that `--max-mutants` caps reports the coverage of the full run. Other
+    /// `pruned` mutants and `equivalent` mutants never count. `null` when no
+    /// mutant is covered or unreached. `--min-coverage` and
+    /// `mutation.minCoverage` compare this value in percent.
     pub coverage: Option<f64>,
     /// The `pending` mutants that the `--mutants-per-line` limit left out of
     /// the plan. They are part of `counts.pending`.
@@ -790,6 +797,13 @@ pub struct MutationSummary {
     /// the kind of the earlier report. Absent when zero.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub killed_by_error: usize,
+    /// The covered static mutants that `--ignore-static` or
+    /// `mutation.ignoreStatic` skipped without running tests. They have status
+    /// `pruned` with `prune_reason` `ignored-static`, are part of
+    /// `counts.pruned`, stay out of `score`, and stay counted as covered in
+    /// `coverage`. Absent when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ignored_static: usize,
 }
 
 impl MutationSummary {
@@ -803,6 +817,7 @@ impl MutationSummary {
         let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
         let mut clock_timeouts = 0usize;
         let mut killed_by_error = 0usize;
+        let mut ignored_static = 0usize;
         for result in results
             .iter()
             .filter(|result| !crate::mutation_revert::is_reverted_change(result))
@@ -818,6 +833,11 @@ impl MutationSummary {
             {
                 killed_by_error += 1;
             }
+            let is_ignored_static = result.status == MutantStatus::Pruned
+                && result.prune_reason.as_deref() == Some(IGNORED_STATIC_REASON);
+            if is_ignored_static {
+                ignored_static += 1;
+            }
             if result.status == MutantStatus::Pending {
                 match result.pending_reason.as_deref() {
                     Some(SAMPLED_OUT_REASON) => sampled_out += 1,
@@ -828,6 +848,7 @@ impl MutationSummary {
             match result.status {
                 MutantStatus::NoCoverage => uncovered += 1,
                 MutantStatus::Pending => covered += 1,
+                MutantStatus::Pruned if is_ignored_static => covered += 1,
                 MutantStatus::Killed
                 | MutantStatus::Timeout
                 | MutantStatus::Survived
@@ -850,6 +871,7 @@ impl MutationSummary {
             mutant_time_capped,
             clock_timeouts,
             killed_by_error,
+            ignored_static,
         }
     }
 }

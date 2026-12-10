@@ -1387,6 +1387,76 @@ pub(super) mod end_to_end {
         assert_math_statuses(&report);
     }
 
+    #[test]
+    fn ignore_static_skips_module_level_mutants_and_cli_override_re_enables_them() {
+        use crate::mutation::discovery::RuntimeKind;
+        let Some(package) = child_runner_package("node-test", RuntimeKind::Node) else {
+            return;
+        };
+        let (_project, root) = fixture_repository(
+            &package.join("test/fixtures/node-basic"),
+            &["package.json", "src/math.ts", "test/math.test.ts"],
+        );
+        let scope = MutationRunScope::Paths(vec![PathBuf::from("src/math.ts")]);
+
+        // Default run: LIMIT static mutant executes and is killed.
+        let baseline = run_mutation(&options(&root, scope.clone())).expect("baseline run");
+        assert_eq!(baseline.summary.ignored_static, 0);
+        let baseline_limit = baseline
+            .mutants
+            .iter()
+            .find(|mutant| mutant.location.function.is_none() && mutant.static_mutant)
+            .expect("LIMIT is static");
+        assert_eq!(baseline_limit.status, MutantStatus::Killed);
+
+        // Configure mutation.ignoreStatic: true in .fallowrc.json.
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"mutation":{"ignoreStatic":true}}"#,
+        )
+        .expect("write config");
+        commit_all(&root);
+
+        let skipped = run_mutation(&options(&root, scope.clone())).expect("ignoreStatic run");
+        assert_eq!(
+            skipped.completion.status,
+            MutationCompletionStatus::Complete,
+            "{skipped:#?}"
+        );
+        assert_eq!(skipped.summary.ignored_static, 1);
+        assert_eq!(skipped.summary.counts.pruned, 1);
+        assert_eq!(skipped.summary.coverage, baseline.summary.coverage);
+        assert_eq!(
+            skipped.summary.counts.killed,
+            baseline.summary.counts.killed - 1
+        );
+        let skipped_limit = skipped
+            .mutants
+            .iter()
+            .find(|mutant| mutant.location.mutant_id == baseline_limit.location.mutant_id)
+            .expect("LIMIT present");
+        assert_eq!(skipped_limit.status, MutantStatus::Pruned);
+        assert_eq!(
+            skipped_limit.prune_reason.as_deref(),
+            Some(fallow_output::IGNORED_STATIC_REASON)
+        );
+        assert!(skipped_limit.static_mutant);
+        assert_eq!(skipped_limit.duration_ms, None);
+
+        // Explicit override Some(false) (--no-ignore-static) re-enables static mutants.
+        let mut override_opts = options(&root, scope);
+        override_opts.ignore_static = Some(false);
+        let restored = run_mutation(&override_opts).expect("override run");
+        assert_eq!(restored.summary.ignored_static, 0);
+        assert_eq!(restored.summary.score, baseline.summary.score);
+        let restored_limit = restored
+            .mutants
+            .iter()
+            .find(|mutant| mutant.location.mutant_id == baseline_limit.location.mutant_id)
+            .expect("LIMIT present");
+        assert_eq!(restored_limit.status, MutantStatus::Killed);
+    }
+
     /// Issue #3783: a run that stops early keeps the final results in its
     /// journal, also with `--no-cache`, and `--resume` runs only the others.
     #[test]

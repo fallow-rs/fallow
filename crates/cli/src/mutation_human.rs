@@ -338,6 +338,7 @@ fn summary_line(report: &MutationReport, min_score: Option<f64>) -> String {
     for (label, count) in [
         ("pending", counts.pending),
         ("equivalent", counts.equivalent),
+        ("ignored static", report.summary.ignored_static),
         ("runtime error", counts.runtime_error),
         ("flaky", counts.flaky),
         ("compile error", counts.compile_error),
@@ -907,6 +908,14 @@ fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_sourc
     }
     if report.retry_scope.is_some() {
         out.push_str(NARROW_RETRY_NOTE);
+    }
+    if report.summary.ignored_static > 0 {
+        let count = report.summary.ignored_static;
+        let noun = plural(count, "mutant", "mutants");
+        let _ = writeln!(
+            out,
+            "Ignored static: {count} {noun} in module-level code did not run (--ignore-static); excluded from the score."
+        );
     }
 }
 

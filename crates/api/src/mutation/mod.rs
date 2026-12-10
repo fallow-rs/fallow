@@ -546,4 +546,9 @@ pub struct MutationRunOptions {
     /// The authored mutants to run with the operator mutants (`--mutants`).
     /// The report holds them in its `authored` section, outside the score.
     pub authored: Vec<AuthoredMutantSpec>,
+    /// Skip covered static mutants (module-level code executed during module
+    /// load) without running tests, marking them `pruned` with `prune_reason`
+    /// `ignored-static` and excluding them from the score. `None` defers to
+    /// `mutation.ignoreStatic` (default `false`); `Some(bool)` overrides it.
+    pub ignore_static: Option<bool>,
 }

@@ -330,6 +330,8 @@ pub(super) struct Planned {
     pub(super) shares_modules_key: Option<String>,
     /// The `workspaces.patterns` of the config.
     pub(super) workspace_patterns: Vec<String>,
+    /// Whether covered static mutants are skipped without running tests.
+    pub(super) ignore_static: bool,
 }
 
 pub(super) fn plan_for(
@@ -442,6 +444,10 @@ pub(super) fn plan_with_wraps(
         selected.unwrap_or_else(|| select_runner(configured, resolved.root(), &plan.test_files));
     let runner_config = runner_config(options, &session, resolved.root(), runner)?;
     let runner_projects = runner_projects(options, &session, runner)?;
+    let ignore_static = options
+        .ignore_static
+        .or(mutation_config.ignore_static)
+        .unwrap_or(false);
     Ok(Planned {
         resolved,
         cache_dir,
@@ -453,6 +459,7 @@ pub(super) fn plan_with_wraps(
         operators: operator_names,
         shares_modules_key,
         workspace_patterns,
+        ignore_static,
     })
 }
 
@@ -1219,6 +1226,7 @@ fn execute(
         retry_scope: options.retry_scope,
         mutant_time_cap: options.mutant_time_cap.resolve(options.kill_matrix),
         repeat_dry_run: options.repeat_dry_run,
+        ignore_static: planned.ignore_static,
     };
     let spawner = ProcessSpawner {
         runtime: runtime.path.clone(),

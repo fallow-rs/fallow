@@ -16,20 +16,30 @@ use super::targets::job_targets;
 use super::window::{loop_budget_ms, scaled_ms, timeout_ms};
 use super::{Job, JobContext, MutantOutcome, ScheduleOutcome, SchedulePlan, ScheduledMutant};
 
+/// Flags describing a mutant evaluated by [`record_unrun`].
+#[derive(Clone, Copy)]
+pub(super) struct UnrunFlags {
+    pub(super) static_mutant: bool,
+    pub(super) map_miss: bool,
+    pub(super) limit_exempt: bool,
+}
+
 /// Records a mutant that gets no job and returns true for it: a mutant with
-/// no covering test is `no_coverage`. Target mode runs only the mutants that
-/// a target test covers, so each other mutant is `pruned`. Neither uses a
-/// place inside the limit.
-fn record_unrun(
+/// no covering test is `no_coverage`; target mode prunes each mutant that no
+/// target test covers with `no-target-coverage`; a remaining covered static
+/// mutant under `ignore_static` (except authored mutants in `limit_exempt`)
+/// is `pruned` with `ignored-static`. None of these uses a place inside
+/// `--max-mutants`.
+pub(super) fn record_unrun(
     context: &JobContext<'_>,
     mutant: &ScheduledMutant,
     tests: &BTreeSet<String>,
-    static_mutant: bool,
+    flags: UnrunFlags,
     outcome: &mut ScheduleOutcome,
 ) -> bool {
     let result = if tests.is_empty() {
         MutantOutcome {
-            static_mutant,
+            static_mutant: flags.static_mutant,
             ..MutantOutcome::no_coverage()
         }
     } else if context
@@ -38,8 +48,20 @@ fn record_unrun(
     {
         MutantOutcome {
             status: MutantStatus::Pruned,
+            prune_reason: Some(crate::mutation::report::NO_TARGET_COVERAGE),
             covering_tests: tests.iter().cloned().collect(),
-            static_mutant,
+            static_mutant: flags.static_mutant,
+            ..MutantOutcome::no_coverage()
+        }
+    } else if context.ignore_static && flags.static_mutant && !flags.limit_exempt {
+        if flags.map_miss {
+            outcome.issues.push(static_map_miss_issue(mutant));
+        }
+        MutantOutcome {
+            status: MutantStatus::Pruned,
+            prune_reason: Some(fallow_output::IGNORED_STATIC_REASON),
+            covering_tests: tests.iter().cloned().collect(),
+            static_mutant: flags.static_mutant,
             ..MutantOutcome::no_coverage()
         }
     } else {
@@ -111,11 +133,17 @@ pub(super) fn build_jobs(
         if !caps.test_filter {
             tests = whole_files(facts, &tests);
         }
-        if record_unrun(context, mutant, &tests, static_mutant, outcome) {
+        let limit_exempt = plan.limit_exempt.contains(&mutant.id);
+        let flags = UnrunFlags {
+            static_mutant,
+            map_miss,
+            limit_exempt,
+        };
+        if record_unrun(context, mutant, &tests, flags, outcome) {
             continue;
         }
         match source {
-            JobSource::Planned => covered += usize::from(!plan.limit_exempt.contains(&mutant.id)),
+            JobSource::Planned => covered += usize::from(!limit_exempt),
             JobSource::Pending => {
                 covered += 1;
                 outcome.promoted.push(mutant.id.clone());
@@ -125,44 +153,10 @@ pub(super) fn build_jobs(
         if map_miss {
             outcome.issues.push(static_map_miss_issue(mutant));
         }
-        let confirmation = (!context.collects_evidence() && !static_mutant && caps.test_filter)
-            .then(|| confirmation_tests(facts, &tests))
-            .flatten();
-        let narrowed = context.retry_scope == RetryScope::Covering && confirmation.is_some();
-        let confirmation = confirmation.filter(|_| !narrowed);
-        let (tests, total) = fastest_first(facts, tests);
-        let retry_extra_ms = confirmation
-            .as_ref()
-            .map_or(0, |(_, retry_total)| retry_extra_ms(*retry_total, total));
-        let confirmation = confirmation.map(|(set, _)| set);
-        let setup = facts.setup_of(&tests);
-        let test_files = split::files_of(facts, &tests);
-        let targets = job_targets(context, &tests);
-        let cache_key = job_key(context, mutant, (&tests, &targets), &test_files)
-            .map(|key| narrow_key(key, narrowed));
-        if record_stored(
-            (context, facts),
-            cache_key.as_ref(),
-            mutant,
-            &tests,
-            static_mutant,
-            outcome,
-        ) {
+        let Some((total, job)) = prepare_job(facts, context, mutant, tests, static_mutant, outcome)
+        else {
             continue;
-        }
-        let job = build_job(
-            mutant.id.clone(),
-            facts,
-            tests,
-            targets,
-            total,
-            setup,
-            static_mutant,
-            test_files,
-            cache_key,
-            confirmation,
-            retry_extra_ms,
-        );
+        };
         if static_mutant {
             statics.push(job);
         } else {
@@ -177,6 +171,59 @@ pub(super) fn build_jobs(
     let mut jobs: Vec<Job> = regular.into_iter().map(|(_, _, job)| job).collect();
     jobs.extend(statics);
     jobs
+}
+
+/// Orders tests, checks stored cache/journal entries, and builds one runnable
+/// job. Returns `None` when a cached or resumed result already settled the
+/// mutant.
+fn prepare_job(
+    facts: &DryRunFacts,
+    context: &JobContext<'_>,
+    mutant: &ScheduledMutant,
+    tests: BTreeSet<String>,
+    static_mutant: bool,
+    outcome: &mut ScheduleOutcome,
+) -> Option<(f64, Job)> {
+    let caps = context.ready.capabilities;
+    let confirmation = (!context.collects_evidence() && !static_mutant && caps.test_filter)
+        .then(|| confirmation_tests(facts, &tests))
+        .flatten();
+    let narrowed = context.retry_scope == RetryScope::Covering && confirmation.is_some();
+    let confirmation = confirmation.filter(|_| !narrowed);
+    let (tests, total) = fastest_first(facts, tests);
+    let retry_extra_ms = confirmation
+        .as_ref()
+        .map_or(0, |(_, retry_total)| retry_extra_ms(*retry_total, total));
+    let confirmation = confirmation.map(|(set, _)| set);
+    let setup = facts.setup_of(&tests);
+    let test_files = split::files_of(facts, &tests);
+    let targets = job_targets(context, &tests);
+    let cache_key = job_key(context, mutant, (&tests, &targets), &test_files)
+        .map(|key| narrow_key(key, narrowed));
+    if record_stored(
+        (context, facts),
+        cache_key.as_ref(),
+        mutant,
+        &tests,
+        static_mutant,
+        outcome,
+    ) {
+        return None;
+    }
+    let job = build_job(
+        mutant.id.clone(),
+        facts,
+        tests,
+        targets,
+        total,
+        setup,
+        static_mutant,
+        test_files,
+        cache_key,
+        confirmation,
+        retry_extra_ms,
+    );
+    Some((total, job))
 }
 
 #[expect(

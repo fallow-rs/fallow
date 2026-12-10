@@ -9892,7 +9892,7 @@ runtime_error: number
  */
 flaky: number
 /**
- * Mutants that a static rule removed.
+ * Mutants that a static rule or a run filter removed.
  */
 pruned: number
 /**
@@ -23903,13 +23903,14 @@ score?: (number | null)
 /**
  * The share of mutants that a test reaches, a fraction from 0 to 1:
  * `covered / (covered + no_coverage)` over the whole plan. `covered`
- * counts each executed mutant with a covering test and each `pending`
- * mutant that a passing dry-run test covers. A `pending` mutant that no
- * dry-run test covers is `no_coverage`, so a run that `--max-mutants`
- * caps reports the coverage of the full run. `equivalent` and `pruned`
- * mutants never count. `null` when no mutant is covered or unreached.
- * `--min-coverage` and `mutation.minCoverage` compare this value in
- * percent.
+ * counts each executed mutant with a covering test, each `pending`
+ * mutant that a passing dry-run test covers, and each `pruned` mutant
+ * with `prune_reason` `ignored-static` (the dry run proved reach). A
+ * `pending` mutant that no dry-run test covers is `no_coverage`, so a run
+ * that `--max-mutants` caps reports the coverage of the full run. Other
+ * `pruned` mutants and `equivalent` mutants never count. `null` when no
+ * mutant is covered or unreached. `--min-coverage` and
+ * `mutation.minCoverage` compare this value in percent.
  */
 coverage?: (number | null)
 /**
@@ -23937,6 +23938,14 @@ clock_timeouts?: number
  * the kind of the earlier report. Absent when zero.
  */
 killed_by_error?: number
+/**
+ * The covered static mutants that `--ignore-static` or
+ * `mutation.ignoreStatic` skipped without running tests. They have status
+ * `pruned` with `prune_reason` `ignored-static`, are part of
+ * `counts.pruned`, stay out of `score`, and stay counted as covered in
+ * `coverage`. Absent when zero.
+ */
+ignored_static?: number
 }
 /**
  * One mutant of a run.
@@ -24003,7 +24012,8 @@ change?: (MutantChange | null)
 in_logger_call?: boolean
 status: MutantStatus
 /**
- * The static rule of a `pruned` mutant, kebab-case.
+ * Why a `pruned` mutant did not run, kebab-case (a static rule,
+ * `no-target-coverage`, `not-selected`, or `ignored-static`).
  */
 prune_reason?: (string | null)
 /**

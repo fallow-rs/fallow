@@ -113,6 +113,13 @@ fn ignored_statuses_say_why() {
     assert!(
         reason("pruned", &json!({ "prune_reason": "logging-only" })).contains("`logging-only`")
     );
+    assert_eq!(
+        reason(
+            "pruned",
+            &json!({ "prune_reason": fallow_output::IGNORED_STATIC_REASON, "static_mutant": true })
+        ),
+        "Ignored: static mutant skipped by `--ignore-static` / `mutation.ignoreStatic`."
+    );
     assert!(reason("compile_error", &json!({ "type_error_codes": [2322] })).contains("TS2322"));
 }
 

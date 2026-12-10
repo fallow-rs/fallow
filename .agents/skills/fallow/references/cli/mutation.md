@@ -203,3 +203,14 @@ fallow mutation --min-score 80 --min-coverage 80 --format json --quiet
 ## Setup timeout
 
 `--setup-timeout <duration>` (default `2m`) sets the wait limit for runner startup, each dry-run test file, and reload. Set `mutation.setupTimeout` in config to persist a longer value such as `"5m"`; `--setup-timeout` takes precedence. Multi-file dry runs reset this timer after each completed test file, while a single hung file still fails at the limit.
+
+## Skipping static mutants
+
+`--ignore-static` (or `mutation.ignoreStatic: true` in config, default `false`) skips covered static mutants without running tests. Pass `--no-ignore-static` on the CLI to run static mutants when `mutation.ignoreStatic` is `true`.
+
+- Skipped static mutants get `status: "pruned"`, `prune_reason: "ignored-static"`, and `static_mutant: true`.
+- They stay out of `summary.score` and `functions[].score`, and leave `completion.status` as `complete`.
+- `summary.ignored_static` reports the skipped static count and is omitted when `0`.
+- `summary.coverage` still counts them as covered because the dry run proved test reach.
+- Uncovered static mutants stay `no_coverage`. Authored mutants (`--mutants`) stay unaffected.
+- `--plan` rejects `--ignore-static` and `--no-ignore-static` with exit code `2` because static mutants require a dry run. `--recheck` rejects both flags and ignores `mutation.ignoreStatic`.
