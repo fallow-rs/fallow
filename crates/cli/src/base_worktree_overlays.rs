@@ -53,7 +53,9 @@ pub(super) fn sync_reusable_worktree_overlays(
         union.dedup();
         if write_reusable_overlays(worktree_path, &union).is_err() {
             // Do not create untracked overlays if the pre-mutation sidecar
-            // could not be persisted safely.
+            // could not be persisted safely. The overlays of an earlier run
+            // may belong to another checkout, so no relation stays recorded.
+            fallow_config::forget_snapshot_checkout(worktree_path);
             return;
         }
     }

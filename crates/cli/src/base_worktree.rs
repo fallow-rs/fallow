@@ -1922,6 +1922,7 @@ pub fn paths_equal(left: &Path, right: &Path) -> bool {
 
 impl Drop for BaseWorktree {
     fn drop(&mut self) {
+        fallow_config::forget_snapshot_checkout(&self.path);
         if self.persistent {
             return;
         }

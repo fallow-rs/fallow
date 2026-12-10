@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow audit --brief` with type-aware analysis no longer reports an unchanged export in `public_api_changed` when its type comes from a dependency.** The base pass runs in a snapshot whose `node_modules` directories link to the checkout. The type-aware companion now reads these link targets, and sees them at their paths in the snapshot, the same as the head pass sees them in the checkout. A workspace package that such a link points to resolves to its base version in the snapshot. The companion still refuses a path outside the snapshot, outside the linked directories and outside its compiler directories. ([#6106](https://github.com/fallow-rs/fallow/issues/6106))

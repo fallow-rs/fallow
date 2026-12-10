@@ -485,7 +485,10 @@ mod tests {
     #[test]
     fn environment_registry_matches_the_maintainer_list() {
         const SET_BY_CI_SCRIPTS: &[&str] = &["FALLOW_MAX_COMMENTS"];
-        const SET_BY_THE_CLI: &[&str] = &["FALLOW_TYPE_AWARE_SCOPE_ROOT"];
+        const SET_BY_THE_CLI: &[&str] = &[
+            "FALLOW_TYPE_AWARE_SCOPE_ROOT",
+            "FALLOW_TYPE_AWARE_BASE_SNAPSHOT",
+        ];
         let doc = include_str!("../../../../docs/environment-variables.md");
         let registry: FxHashSet<&str> = ENVIRONMENT_VARIABLES
             .iter()

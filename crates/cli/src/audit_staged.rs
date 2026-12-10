@@ -86,6 +86,7 @@ impl StagedTree {
 
 impl Drop for StagedTree {
     fn drop(&mut self) {
+        fallow_config::forget_snapshot_checkout(&self.path);
         fallow_engine::repo_refs::remove_staged_index_worktree(&self.host_toplevel, &self.path);
     }
 }

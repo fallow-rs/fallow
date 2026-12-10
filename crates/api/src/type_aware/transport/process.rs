@@ -136,6 +136,29 @@ pub(super) fn sidecar_command_with_script(
 /// The companion accepts it only when it is the root or a directory above it.
 pub(super) const SCOPE_ROOT_ENV: &str = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
 
+/// The environment variable that gives the checkout relation of an audit
+/// base snapshot (see [`fallow_config::snapshot_checkout`]) as JSON. fallow
+/// sets it only for a root inside a base snapshot.
+pub(super) const BASE_SNAPSHOT_ENV: &str = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
+
+fn snapshot_pair(link: &fallow_config::SnapshotLink) -> Option<[&str; 2]> {
+    Some([link.snapshot.to_str()?, link.checkout.to_str()?])
+}
+
+/// The JSON value of [`BASE_SNAPSHOT_ENV`] for the analysis root `root`:
+/// `{"links": [[snapshot, checkout], ...], "tree": [snapshot, checkout] | null}`.
+/// A pair with a path that is not UTF-8 is left out.
+fn base_snapshot_env(root: &Path) -> Option<String> {
+    let relation = fallow_config::snapshot_checkout(root)?;
+    let links = relation
+        .links
+        .iter()
+        .filter_map(snapshot_pair)
+        .collect::<Vec<_>>();
+    let tree = relation.tree.as_ref().and_then(snapshot_pair);
+    serde_json::to_string(&serde_json::json!({ "links": links, "tree": tree })).ok()
+}
+
 fn restrict_sidecar_environment(command: &mut Command, root: &Path) {
     const ALLOWED_ENV: &[&str] = &[
         "HOME",
@@ -156,9 +179,13 @@ fn restrict_sidecar_environment(command: &mut Command, root: &Path) {
         .search_path
         .and_then(|value| sanitize_search_path(root, &value));
     let scope_root = fallow_config::project_scope_base(root);
+    let base_snapshot = base_snapshot_env(root);
     command.env_clear();
     command.envs(values);
     command.env(SCOPE_ROOT_ENV, scope_root);
+    if let Some(base_snapshot) = base_snapshot {
+        command.env(BASE_SNAPSHOT_ENV, base_snapshot);
+    }
     if let Ok(backend) = selected_backend() {
         command.env(BACKEND_ENV, backend.family);
     }
@@ -325,5 +352,11 @@ mod scope_root_tests {
             .map(PathBuf::from);
 
         assert_eq!(scope_root, Some(top));
+        assert!(
+            command
+                .get_envs()
+                .all(|(key, _)| key != std::ffi::OsStr::new(BASE_SNAPSHOT_ENV)),
+            "a root outside a base snapshot gets no checkout relation",
+        );
     }
 }
