@@ -1630,6 +1630,12 @@ fn subclass_reference_spans(
     }
 }
 
+fn sorted_names(names: rustc_hash::FxHashSet<String>) -> Vec<String> {
+    let mut names: Vec<String> = names.into_iter().collect();
+    names.sort_unstable();
+    names
+}
+
 fn compute_semantic_usage_with_candidates(
     program: &Program<'_>,
     imports: &[ImportInfo],
@@ -1686,12 +1692,8 @@ fn compute_semantic_usage_with_candidates(
 
     unused.sort_unstable();
 
-    let mut type_referenced_bindings: Vec<String> = type_referenced_bindings.into_iter().collect();
-    type_referenced_bindings.sort_unstable();
-
-    let mut value_referenced_bindings: Vec<String> =
-        value_referenced_bindings.into_iter().collect();
-    value_referenced_bindings.sort_unstable();
+    let type_referenced_bindings = sorted_names(type_referenced_bindings);
+    let value_referenced_bindings = sorted_names(value_referenced_bindings);
     let mock_api_reference_spans = compute_mock_api_reference_spans(&semantic, imports, root_scope);
     let module_binding_reference_spans =
         module_binding_reference_spans(&semantic, candidates.module_bindings);
