@@ -45,8 +45,6 @@ pub struct CappedMutant {
 #[derive(Debug)]
 pub(super) struct TimeCap {
     cap_ms: u64,
-    /// The mutants that reached the cap before each covering test ran.
-    capped: Mutex<FxHashMap<String, CappedMutant>>,
     /// The covering tests of each staged job that ended before its last
     /// stage. The phase records such a job with the tests that ran.
     covering: Mutex<FxHashMap<String, Vec<String>>>,
@@ -56,52 +54,6 @@ impl TimeCap {
     /// True when `job` runs in stages: its estimate is over the cap.
     fn stages(&self, job: &Job) -> bool {
         job.estimate_ms > self.cap_ms && job.part.is_none() && job.targets.is_empty()
-    }
-
-    /// Lists `job` as a mutant that reached the cap after `tests_run` tests.
-    fn note_capped(&self, job: &Job, tests_run: usize) {
-        if let Ok(mut capped) = self.capped.lock() {
-            capped.insert(
-                job.id.clone(),
-                CappedMutant {
-                    covering_tests: job.tests.len(),
-                    tests_run,
-                    estimated_test_ms: job.estimate_ms,
-                    cap_ms: self.cap_ms,
-                },
-            );
-        }
-    }
-
-    /// True when the cap stopped `id`.
-    fn capped_job(&self, id: &str) -> bool {
-        self.capped
-            .lock()
-            .is_ok_and(|capped| capped.contains_key(id))
-    }
-
-    /// Gives each capped job with no detection the status `pending` and
-    /// lists it in `outcome`: a survivor, and a job whose run tests all
-    /// failed in a control run (`no_coverage`), because the tests after the
-    /// cap did not run.
-    fn settle(&self, attempts: &mut [(Job, Attempt)], outcome: &mut ScheduleOutcome) {
-        let Ok(capped) = self.capped.lock() else {
-            return;
-        };
-        for (job, attempt) in attempts {
-            let Some(facts) = capped.get(&job.id) else {
-                continue;
-            };
-            attempt.kill_matrix_complete = false;
-            if matches!(
-                attempt.status,
-                MutantStatus::Survived | MutantStatus::NoCoverage
-            ) {
-                attempt.status = MutantStatus::Pending;
-                attempt.dropped_tests.clear();
-                outcome.capped.insert(job.id.clone(), *facts);
-            }
-        }
     }
 
     /// Lists each covering test of a staged job that ended early in the
@@ -243,8 +195,9 @@ const fn continues(status: MutantStatus) -> bool {
 impl Phase<'_> {
     /// Runs `job` in stages when its estimate is over the cap, see the
     /// module documentation. Gives the job that the phase records: `job`
-    /// when each covering test ran, otherwise `job` with the tests that ran.
-    /// `None` when `job` does not run in stages.
+    /// when each covering test ran or when the cap settled the mutant as
+    /// `pending`, otherwise `job` with the tests that ran. `None` when
+    /// `job` does not run in stages.
     pub(super) fn run_staged(
         &self,
         worker: &mut Worker<'_>,
@@ -269,6 +222,7 @@ impl Phase<'_> {
         let mut merged = Attempt::decided(MutantStatus::NoCoverage, None, None);
         merged.kill_matrix_complete = true;
         let mut budget_ms = cap.cap_ms;
+        let mut capped = None;
         loop {
             let (stage, after) = next_stage(self.facts, rest, budget_ms, whole_files);
             rest = after;
@@ -286,12 +240,28 @@ impl Phase<'_> {
             match stage_budget(cap.cap_ms, spent_ms, ran_estimate) {
                 Some(next) => budget_ms = next,
                 None => {
-                    cap.note_capped(job, ran.len());
+                    capped = Some(CappedMutant {
+                        covering_tests: job.tests.len(),
+                        tests_run: ran.len(),
+                        estimated_test_ms: job.estimate_ms,
+                        cap_ms: cap.cap_ms,
+                    });
                     break;
                 }
             }
         }
         merged.duration_ms = Some(spent_ms);
+        if let Some(facts) = capped {
+            // Settle capped mutants before the job leaves the worker so the
+            // journal and the retry reserve see `pending` instead of a
+            // partial survivor (#6118).
+            merged.status = MutantStatus::Pending;
+            merged.dropped_tests.clear();
+            merged.kill_matrix_complete = false;
+            merged.settled = false;
+            merged.capped = Some(Box::new(facts));
+            return Ok((job.clone(), merged));
+        }
         if survived && continues(merged.status) {
             merged.status = MutantStatus::Survived;
             merged.settled = false;
@@ -349,7 +319,6 @@ impl JobStart {
             .filter(|_| config.targets.is_empty())
             .map(|cap| TimeCap {
                 cap_ms: duration_ms(cap),
-                capped: Mutex::default(),
                 covering: Mutex::default(),
             });
         Self {
@@ -370,28 +339,11 @@ impl JobStart {
         self.cap.as_ref().is_some_and(|cap| cap.stages(job))
     }
 
-    /// The attempt that the journal records for `job`: a capped job has no
-    /// complete kill matrix, the same as after [`Self::settle`].
-    pub(super) fn journaled(&self, job: &Job, attempt: &Attempt) -> Attempt {
-        let cut = self.cap.as_ref().is_some_and(|cap| cap.capped_job(&job.id));
-        Attempt {
-            kill_matrix_complete: attempt.kill_matrix_complete && !cut,
-            ..attempt.clone()
-        }
-    }
-
     /// Lists each covering test of a staged job that ended early, see
     /// [`TimeCap::restore_covering`].
     pub(super) fn restore_covering(&self, outcome: &mut ScheduleOutcome) {
         if let Some(cap) = &self.cap {
             cap.restore_covering(outcome);
-        }
-    }
-
-    /// Settles the capped jobs of the first pass, see [`TimeCap::settle`].
-    pub(super) fn settle(&self, attempts: &mut [(Job, Attempt)], outcome: &mut ScheduleOutcome) {
-        if let Some(cap) = &self.cap {
-            cap.settle(attempts, outcome);
         }
     }
 }

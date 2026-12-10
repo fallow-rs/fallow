@@ -28,6 +28,7 @@ impl Attempt {
             timeout_cause: None,
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
+            capped: None,
         }
     }
 
@@ -48,6 +49,7 @@ impl Attempt {
             timeout_cause: None,
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
+            capped: None,
         }
     }
 
@@ -77,6 +79,7 @@ impl Attempt {
             timeout_cause,
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
+            capped: None,
         }
     }
 
