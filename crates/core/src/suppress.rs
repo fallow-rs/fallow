@@ -237,6 +237,18 @@ impl<'a> SuppressionContext<'a> {
         false
     }
 
+    /// Whether the entire file is suppressed for the given kind. Unlike
+    /// [`Self::is_file_suppressed`], this check does not mark the
+    /// suppression as consumed.
+    #[must_use]
+    pub(crate) fn has_file_suppression(&self, file_id: FileId, kind: IssueKind) -> bool {
+        self.by_file.get(&file_id).is_some_and(|supps| {
+            supps
+                .iter()
+                .any(|s| s.scope == SuppressionScope::File && s.matches_issue_kind(0, kind))
+        })
+    }
+
     /// Check if a policy finding at a given line should be suppressed.
     #[must_use]
     pub(crate) fn is_policy_suppressed(

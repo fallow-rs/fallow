@@ -12,7 +12,7 @@ use crate::report::colorize::Colorize;
 use crate::report::plural;
 use crate::report::sink::outln;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,9 +27,9 @@ pub use fallow_output::{
     SecurityBlindSpotFile, SecurityBlindSpotGroup, SecurityBlindSpotsOutput,
     SecurityBlindSpotsSchemaVersion, SecurityBlindSpotsSummary, SecurityGateVerdict,
     SecuritySchemaVersion, SecuritySurvivor, SecuritySurvivorsOutput,
-    SecuritySurvivorsSchemaVersion, SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
-    SecurityUnresolvedCalleeReasonCount, SecurityUnresolvedCalleeSample,
-    SecurityUnresolvedCalleeTopFile, SecurityVerifierVerdict, SecurityVerifierVerdictStatus,
+    SecurityUnresolvedCalleeDiagnostics, SecurityUnresolvedCalleeReasonCount,
+    SecurityUnresolvedCalleeSample, SecurityUnresolvedCalleeTopFile, SecurityVerifierVerdict,
+    SecurityVerifierVerdictStatus,
 };
 use fallow_types::discover::DiscoveredFile;
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
@@ -47,10 +47,8 @@ use crate::error::emit_input_error;
 use fallow_output::{
     RuntimeCoverageFinding, RuntimeCoverageHotPath, RuntimeCoverageReport, RuntimeCoverageVerdict,
 };
-use survivors_input::{
-    CandidateInput, load_candidate_map, load_verdicts, resolve_verdict_candidate,
-    unknown_verdict_message,
-};
+#[cfg(test)]
+use survivors_input::load_candidate_map;
 
 pub use fallow_api::SecurityGateMode;
 
@@ -75,6 +73,9 @@ use runtime_health::analyze_security_runtime;
 mod sarif;
 #[path = "security_survivors_input.rs"]
 mod survivors_input;
+#[path = "security_survivors_join.rs"]
+mod survivors_join;
+use survivors_join::{build_survivors_output, render_survivors_human};
 
 pub use sarif::build_security_sarif;
 use sarif::render_sarif;
@@ -635,99 +636,6 @@ pub fn validate_derived_security_output(
             &format!("fallow security {subcommand} supports --format human or json only."),
             output,
         ))
-    }
-}
-
-fn build_survivors_output(
-    opts: &SecuritySurvivorsOptions<'_>,
-    started: Instant,
-) -> Result<SecuritySurvivorsOutput, String> {
-    let CandidateInput {
-        candidates,
-        stable_ids,
-        workspace_diagnostics,
-    } = load_candidate_map(opts.candidates)?;
-    let verdicts = load_verdicts(opts.verdicts)?;
-    let mut seen = BTreeSet::new();
-    let mut survivors = BTreeMap::new();
-    let mut needs_human_review = BTreeMap::new();
-    let mut dismissed = 0;
-
-    for verdict in &verdicts {
-        validate_verdict(verdict)?;
-        let Some((finding_id, candidate)) =
-            resolve_verdict_candidate(&candidates, &stable_ids, &verdict.finding_id)
-        else {
-            return Err(unknown_verdict_message(&verdict.finding_id, &stable_ids));
-        };
-        if !seen.insert(finding_id.clone()) {
-            return Err(format!(
-                "Verifier verdict file has duplicate verdict for finding_id `{finding_id}`."
-            ));
-        }
-        match verdict.verdict {
-            SecurityVerifierVerdictStatus::Survivor => {
-                survivors.insert(
-                    finding_id.clone(),
-                    survivor_from_verdict(verdict, candidate),
-                );
-            }
-            SecurityVerifierVerdictStatus::Dismissed => dismissed += 1,
-            SecurityVerifierVerdictStatus::NeedsHumanReview => {
-                needs_human_review.insert(
-                    finding_id.clone(),
-                    survivor_from_verdict(verdict, candidate),
-                );
-            }
-        }
-    }
-
-    let unverdicted = candidates.len().saturating_sub(seen.len());
-
-    Ok(SecuritySurvivorsOutput {
-        schema_version: SecuritySurvivorsSchemaVersion::V2,
-        version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
-        elapsed_ms: ElapsedMs(started.elapsed().as_millis() as u64),
-        workspace_diagnostics,
-        summary: SecuritySurvivorsSummary {
-            candidates: candidates.len(),
-            verdicts: verdicts.len(),
-            survivors: survivors.len(),
-            dismissed,
-            needs_human_review: needs_human_review.len(),
-            unverdicted,
-        },
-        survivors,
-        needs_human_review,
-    })
-}
-
-fn validate_verdict(verdict: &SecurityVerifierVerdict) -> Result<(), String> {
-    if verdict.schema_version != "fallow-security-verdict/v1" {
-        return Err(format!(
-            "Verifier verdict for finding_id `{}` must use schema_version `fallow-security-verdict/v1`.",
-            verdict.finding_id
-        ));
-    }
-    if verdict.finding_id.is_empty() {
-        return Err("Verifier verdict contains an empty finding_id.".to_owned());
-    }
-    Ok(())
-}
-
-fn survivor_from_verdict(
-    verdict: &SecurityVerifierVerdict,
-    candidate: &SecurityFinding,
-) -> SecuritySurvivor {
-    SecuritySurvivor {
-        finding_id: candidate.finding_id.clone(),
-        verdict: verdict.verdict,
-        reason: verdict.reason.clone(),
-        rationale: verdict.rationale.clone(),
-        confidence: verdict.confidence.clone(),
-        impact: verdict.impact.clone(),
-        fix_direction: verdict.fix_direction.clone(),
-        candidate: candidate.clone(),
     }
 }
 
@@ -1774,57 +1682,6 @@ fn render_survivors_json_with_style(
         .map_err(|err| format!("failed to serialize security survivors output: {err}"))
 }
 
-#[must_use]
-fn render_survivors_human(output: &SecuritySurvivorsOutput) -> String {
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "Security survivors: {} verifier-retained candidate{}.",
-        output.summary.survivors,
-        plural(output.summary.survivors)
-    );
-    let _ = writeln!(
-        out,
-        "Verdicts: {}/{} candidates covered, {} dismissed.",
-        output.summary.verdicts, output.summary.candidates, output.summary.dismissed
-    );
-    if output.summary.needs_human_review > 0 {
-        let _ = writeln!(
-            out,
-            "Needs human review: {} candidate{}.",
-            output.summary.needs_human_review,
-            plural(output.summary.needs_human_review)
-        );
-    }
-    if output.summary.unverdicted > 0 {
-        let _ = writeln!(
-            out,
-            "Unreviewed candidates: {} candidate{}.",
-            output.summary.unverdicted,
-            plural(output.summary.unverdicted)
-        );
-    }
-    out.push_str(
-        "Retained and human-review rows are verifier dispositions, not vulnerabilities proven by fallow.\n",
-    );
-    if output.summary.unverdicted > 0 {
-        out.push_str("Unreviewed candidates have no verifier disposition yet.\n");
-    }
-
-    if output.survivors.is_empty() && output.needs_human_review.is_empty() {
-        if output.summary.unverdicted > 0 {
-            out.push_str("\nNo retained or human-review details to show yet.\n");
-        } else {
-            out.push_str("\nNo retained candidate details to show.\n");
-        }
-        return out;
-    }
-
-    push_survivor_group(&mut out, "Survivors", &output.survivors);
-    push_survivor_group(&mut out, "Needs human review", &output.needs_human_review);
-    out
-}
-
 fn push_survivor_group(
     out: &mut String,
     title: &str,
@@ -2149,6 +2006,7 @@ mod tests {
             reachability: None,
             finding_id: String::new(),
             stable_finding_id: None,
+            stable_group_id: None,
             stable_id_input: None,
             candidate: SecurityCandidate {
                 source_kind: None,

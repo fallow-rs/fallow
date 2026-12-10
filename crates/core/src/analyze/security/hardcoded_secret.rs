@@ -183,6 +183,7 @@ fn create_hardcoded_secret_finding(
     SecurityFinding {
         finding_id: String::new(),
         stable_finding_id: None,
+        stable_group_id: None,
         stable_id_input: Some(SecurityStableIdInput::SecretSignal(
             signal.stable_id_label().to_owned(),
         )),

@@ -81,6 +81,7 @@ mod tests {
         SecurityFinding {
             finding_id: "id".to_string(),
             stable_finding_id: None,
+            stable_group_id: None,
             stable_id_input: None,
             kind: SecurityFindingKind::ClientServerLeak,
             category: Some(SERVER_ONLY_CATEGORY.to_string()),

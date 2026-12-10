@@ -1,0 +1,3 @@
+### Added
+
+- **Group transitive security leak candidates by shared cause with `stable_group_id`.** A candidate that reaches a leak through a shared module now includes an optional `stable_group_id` (`secg1:<16 hex digits>`) that hashes the shared cause without the client file path. `fallow security survivors` accepts a `stable_group_id` as a verdict `finding_id`, and a candidate verdict wins over its group verdict. A file-level `security-client-server-leak` suppression in the shared module hides every candidate that reaches it, and grouped candidates get a `suppress-file` action for that module. Existing `stable_finding_id` values and stored verdicts stay valid. Thanks @cr101 for the report. ([#6096](https://github.com/fallow-rs/fallow/issues/6096))

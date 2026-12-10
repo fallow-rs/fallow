@@ -101,6 +101,29 @@ style also changes the text of a string literal, so it gives a new id. A
 verdict for the old id then fails with exit code 2 and does not apply to
 another candidate.
 
+A transitive client-server leak also has a `stable_group_id` of the form
+`secg1:<16 hex digits>`. Several client files often reach one sink through
+one shared module, and each client file then gets its own candidate. The
+group id names the shared cause of these candidates. The shared module is the
+cause hop:
+
+- for a secret leak, the `secret-source` hop, which reads the secret;
+- for a `server-only-import` candidate, the last `intermediate` hop, which
+  imports the server-only module.
+
+The group id hashes the rule, the paths of the cause hop and the last hop,
+and the names of the env secrets. The client file is not part of it. A client
+file that starts to import the shared module later gets a candidate with the
+same group id. A candidate with no shared module has no `stable_group_id`:
+the client file reads the secret itself, or imports the server-only module
+directly.
+
+A file-level `// fallow-ignore-file security-client-server-leak` comment in
+the cause module covers every client file that reaches the leak through that
+module. The candidate offers this comment as a second `suppress-file` action.
+In a module that imports a server-only module, the comment also hides a
+secret that the client file reaches only through that import.
+
 `stable_finding_id` is absent when fallow does not know the exact sink text.
 This is the case for a sink in Vue, Svelte or Angular template markup, because
 its span covers the tag or the attribute and not the sink expression. It is
@@ -246,7 +269,7 @@ The survivor renderer accepts either an array of verdict objects or this wrapper
 }
 ```
 
-A verdict `finding_id` can name the candidate `finding_id` or its `stable_finding_id`. Store the stable id when a verdict file must stay valid across edits and rebases. The renderer rejects unknown verdict values, two verdicts for one candidate (also when one uses each id), unsupported schema versions, a wrapper `verdicts` field that is not an array, and verdicts that do not match any candidate in the `--candidates` file.
+A verdict `finding_id` can name the candidate `finding_id`, its `stable_finding_id`, or its `stable_group_id`. A verdict for a group applies to each candidate of the group that has no verdict of its own, so a verdict for one candidate wins over the verdict for its group. The renderer rejects two verdicts for one group. Store the stable id when a verdict file must stay valid across edits and rebases. The renderer rejects unknown verdict values, two verdicts for one candidate (also when one uses each id), unsupported schema versions, a wrapper `verdicts` field that is not an array, and verdicts that do not match any candidate in the `--candidates` file.
 
 Allowed `verdict` values:
 

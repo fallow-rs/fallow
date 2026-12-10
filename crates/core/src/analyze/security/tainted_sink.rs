@@ -589,6 +589,7 @@ fn build_tainted_sink_finding(input: &TaintedSinkFindingInput<'_>) -> SecurityFi
     SecurityFinding {
         finding_id: String::new(),
         stable_finding_id: None,
+        stable_group_id: None,
         stable_id_input: sink_stable_id_input(sink),
         kind: SecurityFindingKind::TaintedSink,
         category: Some(matcher.id.clone()),

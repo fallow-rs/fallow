@@ -525,6 +525,7 @@ fn security_finding(path: &Path) -> SecurityFinding {
     SecurityFinding {
         finding_id: "id".to_owned(),
         stable_finding_id: None,
+        stable_group_id: None,
         stable_id_input: None,
         kind: SecurityFindingKind::TaintedSink,
         category: Some("dangerous-html".to_owned()),

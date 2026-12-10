@@ -108,16 +108,38 @@ const SECRET_LEAK_CATEGORY: &str = "client-server-leak";
 /// consumers can tell "reaches server-only code" apart from "reads a secret".
 const SERVER_ONLY_CATEGORY: &str = "server-only-import";
 
-/// Build the machine-actionable suppress hint emitted on every finding. Single
-/// file-level suppress action (`auto_fixable: false`): there is no auto-fix
-/// because verifying the candidate is the agent's job, not fallow's.
+/// Build the machine-actionable suppress hint emitted on every finding: a
+/// file-level suppress action for the client file (`auto_fixable: false`).
+/// There is no auto-fix because verifying the candidate is the agent's job,
+/// not fallow's. A transitive leak also gets [`cause_suppress_action`].
 fn build_actions() -> Vec<IssueAction> {
-    vec![IssueAction::SuppressFile(SuppressFileAction {
+    vec![suppress_file_action(
+        "Suppress with a file-level comment at the top of the client file",
+    )]
+}
+
+fn suppress_file_action(description: &str) -> IssueAction {
+    IssueAction::SuppressFile(SuppressFileAction {
         kind: SuppressFileKind::SuppressFile,
         auto_fixable: false,
-        description: "Suppress with a file-level comment at the top of the client file".to_string(),
+        description: description.to_owned(),
         comment: format!("// fallow-ignore-file {SUPPRESS_KIND}"),
-    })]
+    })
+}
+
+/// The suppress action for the module that brings a transitive leak into the
+/// client cone. One comment there covers every client file that reaches the
+/// sink through that module.
+fn cause_suppress_action(finding: &SecurityFinding) -> Option<IssueAction> {
+    let cause = fallow_security::client_server_leak_cause_hop(finding)?;
+    let description = if cause.role == TraceHopRole::SecretSource {
+        "Suppress for every client file that reaches this secret: add the file-level \
+         comment at the top of the secret-source module in the trace"
+    } else {
+        "Suppress for every client file that reaches this sink through the shared module: \
+         add the file-level comment at the top of the last intermediate module in the trace"
+    };
+    Some(suppress_file_action(description))
 }
 
 fn build_client_server_leak_finding(
@@ -127,9 +149,10 @@ fn build_client_server_leak_finding(
 ) -> SecurityFinding {
     let category = candidate.sink.category.clone();
 
-    SecurityFinding {
+    let mut finding = SecurityFinding {
         finding_id: String::new(),
         stable_finding_id: None,
+        stable_group_id: None,
         stable_id_input: None,
         kind: SecurityFindingKind::ClientServerLeak,
         category,
@@ -152,7 +175,9 @@ fn build_client_server_leak_finding(
         taint_flow: None,
         runtime: None,
         attack_surface: None,
-    }
+    };
+    finding.actions.extend(cause_suppress_action(&finding));
+    finding
 }
 
 /// The React Server Components client-boundary directive.
@@ -507,12 +532,19 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
     let mut queue: VecDeque<FileId> = VecDeque::new();
     queue.push_back(client_id);
     let mut secret_order: Vec<FileId> = Vec::new();
+    let mut server_only_order: Vec<FileId> = Vec::new();
     let mut cone_imports: FxHashMap<FileId, ConeImports> = FxHashMap::default();
+    let mut suppressed_only: FxHashMap<FileId, FileId> = FxHashMap::default();
 
     while let Some(current) = queue.pop_front() {
-        record_client_cone_module(scan, client_id, current, &mut result);
-        if current != client_id && scan.secret_sources.contains_key(&current) {
-            secret_order.push(current);
+        record_client_cone_module(scan, current, &mut result);
+        if current != client_id {
+            if scan.secret_sources.contains_key(&current) {
+                secret_order.push(current);
+            }
+            if scan.server_only_sources.contains(&current) {
+                server_only_order.push(current);
+            }
         }
         let excluded = scan
             .excluded_spans
@@ -527,17 +559,70 @@ fn walk_client_cone(scan: &LeakScanInput<'_>, client_id: FileId) -> ClientConeRe
                 parent: &mut result.parent,
                 queue: &mut queue,
                 cone_imports: &mut cone_imports,
+                suppressed_only: &mut suppressed_only,
             },
         );
     }
 
     // The names that the cone imports from a module are known only after the
-    // whole cone is walked.
+    // whole cone is walked. A suppression is consumed only when it hides the
+    // leak that the cone would report: a runnable secret, or the first
+    // server-only module.
+    let parent = &result.parent;
+    let is_hidden = |file_id: FileId| {
+        suppressed_entry(parent, &suppressed_only, file_id)
+            .is_some_and(|importer| is_leak_cause_suppressed(scan, importer))
+    };
     result.reached_secret = secret_order.into_iter().find_map(|secret_id| {
         let reads = runnable_reads(scan, secret_id, cone_imports.get(&secret_id));
-        (!reads.is_empty()).then_some((secret_id, reads))
+        if reads.is_empty() || is_hidden(secret_id) || is_leak_cause_suppressed(scan, secret_id) {
+            return None;
+        }
+        Some((secret_id, reads))
     });
+    result.reached_server_only = server_only_order
+        .into_iter()
+        .find(|&server_id| !is_hidden(server_id));
     result
+}
+
+/// The suppressed importer through which the trace of `file_id` enters a
+/// server-only module, or `None` when the trace has no such import. The
+/// trace follows the parent chain of the cone walk.
+fn suppressed_entry(
+    parent: &FxHashMap<FileId, (FileId, Option<u32>)>,
+    suppressed_only: &FxHashMap<FileId, FileId>,
+    file_id: FileId,
+) -> Option<FileId> {
+    if suppressed_only.is_empty() {
+        return None;
+    }
+    let mut cursor = file_id;
+    loop {
+        if let Some(&importer) = suppressed_only.get(&cursor) {
+            return Some(importer);
+        }
+        cursor = parent.get(&cursor)?.0;
+    }
+}
+
+/// Whether a file-level `security-client-server-leak` suppression in `file_id`
+/// hides the leak that this module brings into a client cone: the secret that
+/// it reads, or the server-only modules that it imports. The comment then
+/// works for every client file that reaches the module, so a shared module
+/// needs one comment, not one in each client file.
+///
+/// This check marks the suppression as used, so call it only when the
+/// suppression changes the reported leak. [`has_leak_cause_suppression`]
+/// reads the same fact without that mark.
+fn is_leak_cause_suppressed(scan: &LeakScanInput<'_>, file_id: FileId) -> bool {
+    scan.suppressions
+        .is_file_suppressed(file_id, IssueKind::SecurityClientServerLeak)
+}
+
+fn has_leak_cause_suppression(scan: &LeakScanInput<'_>, file_id: FileId) -> bool {
+    scan.suppressions
+        .has_file_suppression(file_id, IssueKind::SecurityClientServerLeak)
 }
 
 /// The mutable state of one cone walk.
@@ -548,11 +633,13 @@ struct ConeWalk<'w> {
     /// For each secret source in the cone, the names that the
     /// cone imports from it.
     cone_imports: &'w mut FxHashMap<FileId, ConeImports>,
+    /// Each server-only module that the cone reaches only through imports
+    /// from suppressed modules, with the suppressed importer of its trace.
+    suppressed_only: &'w mut FxHashMap<FileId, FileId>,
 }
 
 fn record_client_cone_module(
     scan: &LeakScanInput<'_>,
-    client_id: FileId,
     current: FileId,
     result: &mut ClientConeResult,
 ) {
@@ -560,13 +647,6 @@ fn record_client_cone_module(
         && !current_module.dynamic_import_patterns.is_empty()
     {
         result.had_unresolved_edge = true;
-    }
-
-    if current == client_id {
-        return;
-    }
-    if result.reached_server_only.is_none() && scan.server_only_sources.contains(&current) {
-        result.reached_server_only = Some(current);
     }
 }
 
@@ -602,6 +682,8 @@ fn enqueue_client_cone_edges(
             // stay on the server.
             continue;
         }
+        let suppressed_edge =
+            scan.server_only_sources.contains(&target) && has_leak_cause_suppression(scan, current);
         if scan.secret_sources.contains_key(&target) {
             walk.cone_imports.entry(target).or_default().add(
                 scan.graph
@@ -611,8 +693,40 @@ fn enqueue_client_cone_edges(
         if walk.visited.insert(target) {
             walk.parent.insert(target, (current, span_start));
             walk.queue.push_back(target);
+            if suppressed_edge {
+                walk.suppressed_only.insert(target, current);
+            }
+        } else if !suppressed_edge
+            && walk.suppressed_only.contains_key(&target)
+            && !is_cone_ancestor(walk.parent, target, current)
+        {
+            // An import from an unsuppressed module also reaches the
+            // server-only module, so the trace goes through that import.
+            walk.parent.insert(target, (current, span_start));
+            walk.suppressed_only.remove(&target);
         }
     }
+}
+
+/// Whether `ancestor` is `file_id` or on the parent chain of `file_id` in the
+/// cone walk. A module that imports itself is its own ancestor, so the walk
+/// never makes a module its own parent.
+fn is_cone_ancestor(
+    parent: &FxHashMap<FileId, (FileId, Option<u32>)>,
+    ancestor: FileId,
+    file_id: FileId,
+) -> bool {
+    if file_id == ancestor {
+        return true;
+    }
+    let mut cursor = file_id;
+    while let Some(&(prev, _)) = parent.get(&cursor) {
+        if prev == ancestor {
+            return true;
+        }
+        cursor = prev;
+    }
+    false
 }
 
 fn find_client_server_leaks(

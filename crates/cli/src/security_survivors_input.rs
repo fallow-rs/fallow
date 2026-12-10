@@ -12,6 +12,9 @@ pub struct CandidateInput {
     pub candidates: BTreeMap<String, SecurityFinding>,
     /// Maps each `stable_finding_id` to the `finding_id` of its candidate.
     pub stable_ids: BTreeMap<String, String>,
+    /// Maps each `stable_group_id` to the `finding_id` of each candidate in
+    /// the group.
+    pub group_ids: BTreeMap<String, Vec<String>>,
     pub workspace_diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
 }
 
@@ -36,7 +39,13 @@ pub fn resolve_verdict_candidate<'a>(
 /// `stable_finding_id` has none.
 pub fn unknown_verdict_message(verdict_id: &str, stable_ids: &BTreeMap<String, String>) -> String {
     let stable_prefix = format!("{}:", fallow_security::STABLE_SECURITY_ID_SCHEME);
-    let advice = if verdict_id.starts_with(&stable_prefix) && stable_ids.is_empty() {
+    let group_prefix = format!("{}:", fallow_security::STABLE_SECURITY_GROUP_ID_SCHEME);
+    let advice = if verdict_id.starts_with(&group_prefix) {
+        "A stable_group_id changes when the path of the shared module, the path of the \
+         sink or the names of the env secrets change. A file-level suppression in the \
+         shared module also removes its candidates. Review the candidates again and store \
+         a new verdict, or remove the verdict."
+    } else if verdict_id.starts_with(&stable_prefix) && stable_ids.is_empty() {
         "The candidate file has no stable_finding_id values. Regenerate it with \
          `fallow security --format json` from this fallow version."
     } else if verdict_id.starts_with(&stable_prefix) {
@@ -76,6 +85,7 @@ pub fn load_candidate_map(path: &Path) -> Result<CandidateInput, String> {
     };
     let mut candidates = BTreeMap::new();
     let mut stable_ids = BTreeMap::new();
+    let mut group_ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for finding in findings {
         let finding: SecurityFinding = serde_json::from_value(finding).map_err(|err| {
             format!(
@@ -99,6 +109,12 @@ pub fn load_candidate_map(path: &Path) -> Result<CandidateInput, String> {
                 path.display()
             ));
         }
+        if let Some(group_id) = &finding.stable_group_id {
+            group_ids
+                .entry(group_id.clone())
+                .or_default()
+                .push(finding.finding_id.clone());
+        }
         match candidates.entry(finding.finding_id.clone()) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(finding);
@@ -115,6 +131,7 @@ pub fn load_candidate_map(path: &Path) -> Result<CandidateInput, String> {
     Ok(CandidateInput {
         candidates,
         stable_ids,
+        group_ids,
         workspace_diagnostics,
     })
 }

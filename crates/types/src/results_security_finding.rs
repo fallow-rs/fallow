@@ -15,6 +15,11 @@ pub struct SecurityFinding {
     /// Line-independent id (`sec1:<hash>`, `~k` for repeats); a verdict may use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stable_finding_id: Option<String>,
+    /// Line-independent id of the shared cause of a transitive client-server
+    /// leak (`secg1:<hash>`). Candidates from different client files that reach
+    /// the sink through the same module have the same value; a verdict may use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stable_group_id: Option<String>,
     /// The rule that produced this candidate.
     pub kind: SecurityFindingKind,
     /// The catalogue category id (e.g. `"dangerous-html"`). `Some` for

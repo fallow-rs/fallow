@@ -35,7 +35,10 @@ pub use rules::{
     security_rules_can_error,
 };
 pub use severity::{derive_security_severity, security_catalogue_title};
-pub use stable_id::{STABLE_SECURITY_ID_SCHEME, security_rule_id};
+pub use stable_id::{
+    STABLE_SECURITY_GROUP_ID_SCHEME, STABLE_SECURITY_ID_SCHEME, client_server_leak_cause_hop,
+    security_rule_id,
+};
 
 pub const HARDCODED_SECRET_CATEGORY_ID: &str = "hardcoded-secret";
 const HARDCODED_SECRET_CATEGORY_TITLE: &str = "Hardcoded secret candidate";

@@ -18257,6 +18257,12 @@ finding_id: string
  * Line-independent id (`sec1:<hash>`, `~k` for repeats); a verdict may use it.
  */
 stable_finding_id?: (string | null)
+/**
+ * Line-independent id of the shared cause of a transitive client-server
+ * leak (`secg1:<hash>`). Candidates from different client files that reach
+ * the sink through the same module have the same value; a verdict may use it.
+ */
+stable_group_id?: (string | null)
 kind: SecurityFindingKind
 /**
  * The catalogue category id (e.g. `"dangerous-html"`). `Some` for
