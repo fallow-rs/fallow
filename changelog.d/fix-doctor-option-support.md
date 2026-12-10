@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow schema` and `npm/fallow/capabilities.json` now include per-command `command_support` on `global_flags`, and `fallow doctor` accepts `--no-cache` and `--threads` as no-ops.** Before, `fallow schema` omitted `command_support` from `global_flags`, and `fallow doctor` exited with code 2 on `--no-cache` and `--threads`. Now each `global_flags` entry includes a nullable `command_support` object from `GLOBAL_OPTION_SUPPORT`, with `null` for positional `path` and bare-run-only options. `fallow doctor` now marks `--no-cache` and `--threads` as `ignored` with reasons, and keeps `--performance` and `--type-aware` rejected. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6174](https://github.com/fallow-rs/fallow/issues/6174))

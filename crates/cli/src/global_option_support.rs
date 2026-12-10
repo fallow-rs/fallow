@@ -12,8 +12,9 @@
 //! `impact statusline`. A subcommand without an entry of its own has the
 //! support of its parent command.
 //!
-//! The startup check ([`rejected_option`]), the CLI reference
-//! (`fallow schema --cli-reference`) and the drift tests read this table.
+//! The startup check ([`rejected_option`]), the capability manifest
+//! (`fallow schema`), the CLI reference (`fallow schema --cli-reference`), and
+//! the drift tests read this table.
 //! A command can still reject an option for a combination with one of its own
 //! options, with its own check. A supported
 //! option can also need an option of the command: `list` reads the regression
@@ -113,7 +114,8 @@ impl GlobalOptionSupport {
         }
     }
 
-    /// The `command_support` value of the CLI reference.
+    /// The `command_support` value of `fallow schema` and
+    /// `fallow schema --cli-reference`.
     #[must_use]
     pub fn to_json(self) -> Value {
         let commands: Vec<Value> = self
@@ -215,6 +217,10 @@ const AUDIT_CACHE_CONFIG_REASON: &str = "`fallow audit-cache` removes cache fold
 const FULL_TABLES_REASON: &str = "`--full-tables` changes only the health tables of `--lean`.";
 const SECURITY_TOLERANCE_REASON: &str =
     "`fallow security` has no regression gate, and `--tolerance` sets only the gate.";
+const DOCTOR_NO_CACHE_REASON: &str =
+    "`fallow doctor` does not write or reuse analysis caches. It accepts `--no-cache` as a no-op.";
+const DOCTOR_THREADS_REASON: &str =
+    "`--threads` controls analysis workers. `fallow doctor` does not run an analysis.";
 
 // Command groups.
 
@@ -720,8 +726,11 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         &[TYPE_AWARE_PROJECT_COMMANDS, DOCTOR, SIMILAR_CODE],
     ),
     row("--type-aware-require", &[DOCTOR, SIMILAR_CODE]),
-    row("--no-cache", &[DOCTOR]),
-    row("--threads", &[DOCTOR]),
+    row(
+        "--no-cache",
+        &[&[ignored("doctor", DOCTOR_NO_CACHE_REASON)]],
+    ),
+    row("--threads", &[&[ignored("doctor", DOCTOR_THREADS_REASON)]]),
     row("--performance", &[SECURITY, DOCTOR, SIMILAR_CODE]),
 ];
 

@@ -897,10 +897,12 @@ fn run_doctor_command_if_requested(cli: &Cli, format: &FormatConfig) -> Option<E
     ))
 }
 
-/// Doctor accepts only project selection and presentation options. Rejecting
-/// analysis flags avoids implying that a readiness check ran an analysis or
-/// applied a gate that it deliberately bypasses. This check covers the options
-/// of the bare run; [`global_option_support`] covers the global options.
+/// Doctor accepts project selection and presentation options, and ignores
+/// `--no-cache` and `--threads` as no-ops (see [`global_option_support`]).
+/// Rejecting analysis flags avoids implying that a readiness check ran an
+/// analysis or applied a gate that it deliberately bypasses. This check covers
+/// the options of the bare run; [`global_option_support`] covers the global
+/// options.
 fn unsupported_doctor_option(cli: &Cli) -> Option<&'static str> {
     similar_code_help::first_bare_run_option(cli)
 }

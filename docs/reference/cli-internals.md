@@ -1706,7 +1706,9 @@ line fails with exit 2.
 
 The help of `fallow security` hides each global option that the table does
 not mark as supported for `security`. `fallow schema --cli-reference` exports
-the table as the `command_support` field of each global option.
+the table as `command_support` on each `global_options` entry. `fallow schema`
+exports the same `command_support` field on `global_flags`, with `null` for
+positional and bare-run-only root arguments.
 
 A command keeps its own check for a rule that depends on more than the
 command and the option. Examples: `similar-code` checks the options of each

@@ -93,6 +93,26 @@ fn doctor_honors_cache_env_precedence_without_mutating_the_cache() {
             before,
             "doctor must only read the selected cache"
         );
+
+        let no_cache_output = run_fallow_raw_with_env(
+            &[
+                "doctor",
+                "--no-cache",
+                "--root",
+                &root_text,
+                "--format",
+                "json",
+                "--quiet",
+            ],
+            &env,
+        );
+        assert_eq!(no_cache_output.code, 0, "{}", no_cache_output.stderr);
+        assert_eq!(parse_json(&no_cache_output), json);
+        assert_eq!(
+            cache_snapshot(&cache_dir),
+            before,
+            "doctor --no-cache must not delete or mutate the existing cache"
+        );
         assert!(!root.path().join(".fallow/cache.bin").exists());
         if !cache_value.is_empty() {
             assert!(!root.path().join("configured-cache").exists());
@@ -245,16 +265,64 @@ fn invalid_root_uses_shared_failure_prefix_and_actionable_private_message() {
 
 #[test]
 fn analysis_flags_are_rejected_instead_of_ignored() {
-    let output = run_fallow_raw(&["doctor", "--changed-since", "main", "--format", "json"]);
+    for (args, expected_flag) in [
+        (
+            &["doctor", "--changed-since", "main", "--format", "json"][..],
+            "--changed-since",
+        ),
+        (
+            &["doctor", "--performance", "--format", "json"],
+            "--performance",
+        ),
+        (
+            &["doctor", "--type-aware", "--format", "json"],
+            "--type-aware",
+        ),
+    ] {
+        let output = run_fallow_raw(args);
 
-    assert_eq!(output.code, 2);
-    let json = parse_json(&output);
-    assert_eq!(json["error"], true);
-    assert!(
-        json["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("--changed-since"))
-    );
+        assert_eq!(output.code, 2, "{args:?}");
+        let json = parse_json(&output);
+        assert_eq!(json["error"], true, "{args:?}");
+        assert!(
+            json["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(expected_flag)),
+            "{args:?}: {json}"
+        );
+    }
+}
+
+#[test]
+fn no_cache_and_threads_are_accepted_as_noops() {
+    let root = tempfile::tempdir().expect("temp root");
+    let root_text = root.path().to_string_lossy();
+    let baseline = run_fallow_raw(&[
+        "doctor",
+        "--root",
+        root_text.as_ref(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(baseline.code, 0, "doctor failed: {}", baseline.stderr);
+    let baseline_json = parse_json(&baseline);
+
+    for extra in [&["--no-cache"][..], &["--threads", "1"]] {
+        let mut args = vec![
+            "doctor",
+            "--root",
+            root_text.as_ref(),
+            "--format",
+            "json",
+            "--quiet",
+        ];
+        args.extend_from_slice(extra);
+        let output = run_fallow_raw(&args);
+        assert_eq!(output.code, 0, "{extra:?}: {}", output.stderr);
+        assert!(output.stderr.is_empty(), "{extra:?}: {}", output.stderr);
+        assert_eq!(parse_json(&output), baseline_json, "{extra:?}");
+    }
 }
 
 #[test]

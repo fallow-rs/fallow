@@ -2,6 +2,8 @@ mod cli_reference;
 pub mod deprecations;
 mod environment;
 mod exit_code_table;
+#[cfg(test)]
+mod global_flags_tests;
 mod issue_labels;
 #[cfg(test)]
 mod issue_registry_tests;
@@ -53,7 +55,12 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         if arg.get_id() == "help" || arg.get_id() == "version" {
             continue;
         }
-        global_flags.push(build_arg_schema(arg));
+        let mut flag = build_arg_schema(arg);
+        flag["command_support"] = arg
+            .get_long()
+            .and_then(|long| crate::global_option_support::option_support(&format!("--{long}")))
+            .map_or(serde_json::Value::Null, |row| row.to_json());
+        global_flags.push(flag);
     }
 
     let mut commands = Vec::new();

@@ -16,6 +16,7 @@ import { cliReferenceFiles } from "./generate-agent-docs.mjs";
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_SOURCE = join(REPO_ROOT, "crates/cli/src/cli_args_root.rs");
 const CAPABILITIES = join(REPO_ROOT, "npm/fallow/capabilities.json");
+const CLI_REFERENCE = join(REPO_ROOT, "docs/cli-reference.json");
 const SKILL_DIR = join(REPO_ROOT, "npm/fallow/skills/fallow");
 
 /** `--help` and `--version` are clap builtins that `build_cli_schema` drops. */
@@ -114,6 +115,36 @@ test("every published global flag has a CLI reference row with a description", (
     );
     assert.ok(row, `cli-reference global flags table is missing a row for ${flag.name}`);
     assert.ok(row.at(-1), `cli-reference row for ${flag.name} has an empty description`);
+  }
+});
+
+test("every published global flag carries command_support matching cli-reference", () => {
+  const flags = capabilityGlobalFlags();
+  const referenceGlobals = new Map(
+    (JSON.parse(readFileSync(CLI_REFERENCE, "utf8")).global_options ?? []).map((option) => [
+      option.long,
+      option.command_support,
+    ]),
+  );
+
+  for (const flag of flags) {
+    assert.ok(
+      Object.hasOwn(flag, "command_support"),
+      `capabilities.json global_flags entry ${flag.name} is missing command_support`,
+    );
+    if (referenceGlobals.has(flag.name)) {
+      assert.deepEqual(
+        flag.command_support,
+        referenceGlobals.get(flag.name),
+        `command_support mismatch for ${flag.name} between capabilities.json and cli-reference.json`,
+      );
+    } else {
+      assert.equal(
+        flag.command_support,
+        null,
+        `non-global root argument ${flag.name} should have null command_support`,
+      );
+    }
   }
 });
 
