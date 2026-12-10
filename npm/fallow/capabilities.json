@@ -1352,7 +1352,7 @@
           "name": "--all",
           "type": "bool",
           "required": false,
-          "description": "Mutate every source file instead of the changed code",
+          "description": "Mutate every source file instead of the changed code, filtered by `mutation.include` and `mutation.ignore` when configured",
           "possible_values": [
             "true",
             "false"
@@ -1621,7 +1621,7 @@
           "name": "paths",
           "type": "string",
           "required": false,
-          "description": "Mutate only these files or directories instead of the changed code"
+          "description": "Mutate only these files or directories instead of the changed code. Overrides `mutation.include`; `mutation.ignore` and `ignorePatterns` still exclude matching files"
         }
       ]
     },

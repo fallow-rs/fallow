@@ -1116,6 +1116,41 @@ fn an_ignored_path_is_the_status_of_an_empty_run_not_missing_tests() {
 }
 
 #[test]
+fn a_mutation_ignored_path_names_mutation_ignore_in_plan_and_run_output() {
+    let unmatched = vec![fallow_output::MutationUnmatchedPath {
+        path: "scripts/tool.ts".to_owned(),
+        reason: "mutation-ignored".to_owned(),
+    }];
+    let plan = MutationPlanOutput {
+        scope: MutationScopeOutput {
+            kind: MutationScopeKind::Paths,
+            base_ref: None,
+        },
+        no_test_files: true,
+        unmatched_paths: vec!["scripts/tool.ts".to_owned()],
+        unmatched_path_reasons: unmatched.clone(),
+        ..empty_plan()
+    };
+    let plan_text = plain(&render_plan(&plan));
+    assert!(
+        plan_text.contains("Unmatched path: scripts/tool.ts (mutation.ignore excludes it)\n"),
+        "{plan_text}"
+    );
+    assert!(!plan_text.contains("No tests"), "{plan_text}");
+
+    let mut empty = report(Vec::new(), Vec::new());
+    empty.no_test_files = true;
+    empty.unmatched_paths = vec!["scripts/tool.ts".to_owned()];
+    empty.unmatched_path_reasons = unmatched;
+    let run = run_text(&empty, &OPTIONS);
+    assert!(
+        run.contains("Unmatched path: scripts/tool.ts (mutation.ignore excludes it)\n"),
+        "{run}"
+    );
+    assert!(!run.contains("No tests"), "{run}");
+}
+
+#[test]
 fn the_plan_line_names_the_sampled_out_mutants() {
     let plan = MutationPlanOutput {
         counts: MutationPlanCountsOutput {

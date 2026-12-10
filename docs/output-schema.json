@@ -40075,7 +40075,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "Why the path selects no file, kebab-case: `not-found` (the path does\nnot exist), `ignored` (the ignore globs of the config exclude the\npath or a file under it) or `no-source-file` (the path holds only\ntest code, declaration files or files outside the module graph)."
+          "description": "Why the path selects no file, kebab-case: `not-found` (the path does\nnot exist), `ignored` (the `ignorePatterns` of the config or a built-in\nignore exclude the path or a file under it), `mutation-ignored` (the\n`mutation.ignore` globs of the config exclude the path or a file under\nit) or `no-source-file` (the path holds only test code, declaration\nfiles or files outside the module graph)."
         }
       },
       "required": [

@@ -1724,19 +1724,30 @@ mod tests {
                 reason: UnmatchedReason::Ignored,
             },
             UnmatchedPath {
+                path: "scripts/tool.ts".to_owned(),
+                reason: UnmatchedReason::MutationIgnored,
+            },
+            UnmatchedPath {
                 path: "./src/missing.ts".to_owned(),
                 reason: UnmatchedReason::NotFound,
             },
         ];
         let paths = unmatched_paths(&plan);
         let reasons = unmatched_path_reasons(&plan, root);
-        assert_eq!(paths, vec!["/project/pkg", "./src/missing.ts"]);
+        assert_eq!(
+            paths,
+            vec!["/project/pkg", "scripts/tool.ts", "./src/missing.ts"]
+        );
         assert_eq!(
             reasons,
             vec![
                 MutationUnmatchedPath {
                     path: "pkg".to_owned(),
                     reason: "ignored".to_owned(),
+                },
+                MutationUnmatchedPath {
+                    path: "scripts/tool.ts".to_owned(),
+                    reason: "mutation-ignored".to_owned(),
                 },
                 MutationUnmatchedPath {
                     path: "src/missing.ts".to_owned(),

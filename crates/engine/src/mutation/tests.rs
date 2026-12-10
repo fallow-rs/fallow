@@ -41,6 +41,12 @@ fn plans(
     let artifacts = session
         .analyze_dead_code_with_artifacts(true, true)
         .expect("analysis succeeds");
+    let mutation_include =
+        build_mutation_glob_set(&session.config().mutation.include, "mutation.include")
+            .expect("valid mutation.include");
+    let mutation_ignore =
+        build_mutation_glob_set(&session.config().mutation.ignore, "mutation.ignore")
+            .expect("valid mutation.ignore");
     let inputs = MutationPlanInputs {
         root: session.root(),
         graph: artifacts.graph.as_ref().expect("graph"),
@@ -49,6 +55,8 @@ fn plans(
         framework_config_exports: exports,
         setup_files: &[],
         ignore_patterns: Some(&session.config().ignore_patterns),
+        mutation_include: mutation_include.as_ref(),
+        mutation_ignore: mutation_ignore.as_ref(),
         test_includes: None,
     };
     requests
@@ -1191,6 +1199,8 @@ fn a_graph_file_without_module_facts_is_skipped_with_a_reason() {
         framework_config_exports: None,
         setup_files: &[],
         ignore_patterns: None,
+        mutation_include: None,
+        mutation_ignore: None,
         test_includes: None,
     };
     let plan = plan_mutations(&inputs, &MutationPlanRequest::new(MutationScope::All));
@@ -1662,6 +1672,8 @@ fn a_runner_setup_file_and_its_imports_are_support_files() {
         framework_config_exports: None,
         setup_files: &setup_files,
         ignore_patterns: None,
+        mutation_include: None,
+        mutation_ignore: None,
         test_includes: None,
     };
     let plan = plan_mutations(&inputs, &MutationPlanRequest::new(MutationScope::All));
@@ -2085,5 +2097,7 @@ fn behavioral_mutant_in_simpler_function_outranks_string_in_complex_function_but
     assert_eq!(diff_first[1].planned.mutant.id, simple_rel.id);
 }
 
+#[path = "scope_filter_tests.rs"]
+mod scope_filter_tests;
 #[path = "vitest_config_tests.rs"]
 mod vitest_config_tests;

@@ -207,7 +207,8 @@ pub enum MutationSubcommand {
 /// The flags of `fallow mutation`.
 #[derive(Args, Debug, Clone, Default)]
 pub struct MutationArgs {
-    /// Mutate every source file instead of the changed code.
+    /// Mutate every source file instead of the changed code, filtered by
+    /// `mutation.include` and `mutation.ignore` when configured.
     #[arg(long, conflicts_with = "paths", help_heading = "Scope")]
     pub all: bool,
     /// Build the plan only: select, map and rank mutants. Runs no code.
@@ -443,6 +444,8 @@ pub struct MutationArgs {
     #[arg(long, value_name = "PATH", conflicts_with_all = ["plan", "recheck"], help_heading = "Reruns")]
     pub compare: Option<PathBuf>,
     /// Mutate only these files or directories instead of the changed code.
+    /// Overrides `mutation.include`; `mutation.ignore` and `ignorePatterns`
+    /// still exclude matching files.
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
 }

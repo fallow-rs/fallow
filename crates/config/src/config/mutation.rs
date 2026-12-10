@@ -208,6 +208,30 @@ pub struct MutationConfig {
     #[serde(default)]
     pub runner: MutationRunner,
 
+    /// Project-root-relative glob patterns selecting files for `--all` and
+    /// changed-code mutation runs. Omit or leave empty to select all
+    /// non-ignored source files. Explicit positional CLI paths override
+    /// `mutation.include`. Top-level `ignorePatterns` and `mutation.ignore`
+    /// still exclude matching files.
+    ///
+    /// A single `*` matches within one path segment; use `**` to match across
+    /// directories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("default" = []))]
+    pub include: Vec<String>,
+
+    /// Project-root-relative glob patterns for files to exclude from mutation
+    /// testing without affecting `check`, `health`, or `dupes`. Applies to
+    /// `--all`, changed-code, and explicit positional CLI path runs. Global
+    /// `ignorePatterns` still apply first, and `mutation.ignore` takes
+    /// precedence over `mutation.include` and explicit positional CLI paths.
+    ///
+    /// A single `*` matches within one path segment; use `**` to match across
+    /// directories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("default" = []))]
+    pub ignore: Vec<String>,
+
     /// Mutation operators to run. Omit to use the default operator set.
     /// Opt-in operators run only when listed here or passed via `--operators`.
     /// The `--operators` CLI flag takes precedence.
@@ -371,13 +395,16 @@ mod tests {
     #[test]
     fn every_key_parses_in_camel_case() {
         let config = parse(
-            r#"{"runner":"vitest","operators":["arithmetic-operator","removed-call"],
+            r#"{"runner":"vitest","include":["src/**"],"ignore":["scripts/**"],
+                "operators":["arithmetic-operator","removed-call"],
                 "minScore":80,"minCoverage":70,"concurrency":4,"mutantsPerLine":2,"functionScope":true,"typecheck":true,
                 "runnerConfig":"vitest.integration.config.mjs","runnerProjects":["unit"],
                 "reachSelection":"check"}"#,
         )
         .expect("valid config");
         assert_eq!(config.runner, MutationRunner::Vitest);
+        assert_eq!(config.include, vec!["src/**"]);
+        assert_eq!(config.ignore, vec!["scripts/**"]);
         assert_eq!(
             config.operators,
             Some(vec![
@@ -413,8 +440,20 @@ mod tests {
         let config = parse("{}").expect("empty section");
         assert!(config.is_default());
         assert_eq!(config.runner, MutationRunner::Auto);
+        assert!(config.include.is_empty());
+        assert!(config.ignore.is_empty());
         assert!(!parse(r#"{"minScore":10}"#).expect("set").is_default());
         assert!(!parse(r#"{"minCoverage":10}"#).expect("set").is_default());
+        assert!(
+            !parse(r#"{"include":["src/**"]}"#)
+                .expect("include set")
+                .is_default()
+        );
+        assert!(
+            !parse(r#"{"ignore":["scripts/**"]}"#)
+                .expect("ignore set")
+                .is_default()
+        );
     }
 
     #[test]
@@ -424,8 +463,16 @@ mod tests {
     }
 
     #[test]
+    fn include_and_ignore_parse_glob_lists() {
+        let config = parse(r#"{"include":["src/**"],"ignore":["scripts/**"]}"#)
+            .expect("include and ignore should parse");
+        assert_eq!(config.include, vec!["src/**"]);
+        assert_eq!(config.ignore, vec!["scripts/**"]);
+    }
+
+    #[test]
     fn keys_that_the_run_does_not_apply_are_rejected() {
-        for key in ["include", "exclude", "timeoutFactor", "timeoutMs"] {
+        for key in ["exclude", "timeoutFactor", "timeoutMs"] {
             let json = if key.starts_with("timeout") {
                 format!(r#"{{"{key}":2}}"#)
             } else {

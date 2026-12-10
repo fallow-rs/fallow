@@ -32,6 +32,8 @@ use crate::report::{HumanStatus, Level, build_section_header, format_path, human
 const UNMATCHED_NOT_FOUND: &str = "not-found";
 /// The `reason` of an unmatched path that the ignore globs exclude.
 const UNMATCHED_IGNORED: &str = "ignored";
+/// The `reason` of an unmatched path that `mutation.ignore` excludes.
+const UNMATCHED_MUTATION_IGNORED: &str = "mutation-ignored";
 /// The longest code fragment that a survivor line shows.
 const MAX_FRAGMENT_CHARS: usize = 60;
 /// The marker of a cut at the start or the end of a fragment.
@@ -666,6 +668,7 @@ fn write_unmatched_paths(out: &mut String, unmatched: &[MutationUnmatchedPath]) 
         let reason = match entry.reason.as_str() {
             UNMATCHED_NOT_FOUND => "the path does not exist",
             UNMATCHED_IGNORED => "ignorePatterns or a built-in ignore excludes it",
+            UNMATCHED_MUTATION_IGNORED => "mutation.ignore excludes it",
             _ => {
                 "it selects only test files, declaration files or files that fallow does not analyze"
             }

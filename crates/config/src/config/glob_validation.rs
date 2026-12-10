@@ -1,7 +1,8 @@
 //! Validation of user-supplied glob patterns from the config file.
 //!
 //! Fallow accepts filesystem glob patterns in several config fields (`entry`,
-//! `ignorePatterns`, `ignoreFindings`, `dynamicallyLoaded`, `duplicates.ignore`, `health.ignore`,
+//! `ignorePatterns`, `ignoreFindings`, `dynamicallyLoaded`, `duplicates.ignore`,
+//! `mutation.include`, `mutation.ignore`, `health.ignore`,
 //! `health.thresholdOverrides[].files`, `boundaries.zones[].patterns`,
 //! `overrides[].files`, `ignoreExports[].file`, `ignoreCatalogReferences[].consumer`).
 //! All of these are matched against
@@ -683,6 +684,31 @@ pub fn validate_user_globs(
         if let Err(e) = compile_user_glob(pattern, field) {
             errors.push(e);
         }
+    }
+}
+
+/// Validate a slice of path globs and prove that the full set compiles into
+/// one [`globset::GlobSet`].
+pub fn validate_user_glob_set(
+    patterns: &[String],
+    field: &'static str,
+    errors: &mut Vec<GlobValidationError>,
+) {
+    let mut set = globset::GlobSetBuilder::new();
+    let mut valid = true;
+    for pattern in patterns {
+        match compile_user_glob(pattern, field) {
+            Ok(glob) => {
+                set.add(glob);
+            }
+            Err(error) => {
+                errors.push(error);
+                valid = false;
+            }
+        }
+    }
+    if valid && let Err(source) = set.build() {
+        errors.push(GlobValidationError::PatternSetCompilation { field, source });
     }
 }
 

@@ -19,10 +19,13 @@ pub struct MutationPlanParams {
     /// detected as for `audit`.
     pub changed_since: Option<String>,
 
-    /// Plan every source file instead of the changed code.
+    /// Plan every source file instead of the changed code, filtered by
+    /// `mutation.include` and `mutation.ignore` when configured.
     pub all: Option<bool>,
 
-    /// Plan only these files or directories, relative to the root.
+    /// Plan only these files or directories, relative to the root. Overrides
+    /// `mutation.include`; `mutation.ignore` and `ignorePatterns` still
+    /// exclude matching files.
     pub paths: Option<Vec<String>>,
 
     /// Maximum number of mutants to plan; the rest are `pending`. A run fills
