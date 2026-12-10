@@ -1,5 +1,6 @@
 //! Typed client for the batched type-aware semantic protocol.
 
+mod api_surface;
 mod call_evidence;
 mod contract_decision;
 mod empty;
@@ -42,6 +43,11 @@ use super::manifest::{
 #[cfg(test)]
 use super::manifest::{BACKEND_FAMILY, BACKEND_VERSION};
 use super::transport::{TypeAwareError, TypeAwareOutcome};
+#[cfg(test)]
+use api_surface::apply_api_surface;
+use api_surface::{
+    apply_api_surface_mutation, decode_api_surface, decode_api_surface_data, plan_api_surface,
+};
 use contract_decision::{contract_relation_phrase, deciding_contract};
 use empty::empty_semantic_outcome;
 use gap_reason::gap_reason_phrase;
@@ -231,6 +237,7 @@ struct SemanticPhaseTimings {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ApiSurfaceData {
+    entry_points: Vec<ApiSurfaceEntryPointData>,
     exports: Vec<SemanticSymbol>,
     total_export_count: usize,
     entries: Vec<ApiSurfaceEntryData>,
@@ -250,6 +257,22 @@ struct ApiSurfaceEntryData {
     signature_fingerprint: String,
     referenced_types: Vec<PublicTypeReferenceData>,
     total_referenced_type_count: usize,
+    /// Indexes into `ApiSurfaceData::entry_points`: the entry points whose
+    /// owner projects expose this entry.
+    entry_point_indexes: Vec<usize>,
+}
+
+/// The status of one entry point of an API-surface query, in request order.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApiSurfaceEntryPointData {
+    path: String,
+    status: SemanticCompleteness,
+    reason_code: Option<SemanticGapReason>,
+    /// The config paths of the owner projects, sorted.
+    projects: Vec<String>,
+    /// The entries that name this entry point, before the evidence limit.
+    entry_count: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2111,214 +2134,6 @@ fn aggregate_completeness<'a>(
         .unwrap_or(SemanticCompleteness::Complete)
 }
 
-#[cfg(test)]
-fn apply_api_surface(
-    root: &Path,
-    results: &mut AnalysisResults,
-    query: &SemanticQuery,
-    result: &SemanticQueryResponse,
-) -> Result<ApiSurfaceResult, TypeAwareError> {
-    let (surface, mutation) = plan_api_surface(root, query, result)?;
-    apply_api_surface_mutation(results, mutation);
-    Ok(surface)
-}
-
-fn plan_api_surface(
-    root: &Path,
-    query: &SemanticQuery,
-    result: &SemanticQueryResponse,
-) -> Result<(ApiSurfaceResult, ApiSurfaceMutation), TypeAwareError> {
-    let Some(data) = decode_api_surface_data(query, result)? else {
-        return Ok((
-            empty_api_surface_result(result),
-            ApiSurfaceMutation::default(),
-        ));
-    };
-    let surface = api_surface_result(result, data.clone());
-    let retention = data
-        .private_leak_confirmation
-        .confirmation_complete
-        .then(|| PrivateLeakRetention {
-            requested_candidate_count: data.private_leak_confirmation.requested_candidate_count,
-            confirmed_candidate_ids: data
-                .private_leak_confirmation
-                .confirmed_candidate_ids
-                .iter()
-                .copied()
-                .collect(),
-        });
-    let upserts = data
-        .leaks
-        .iter()
-        .zip(&surface.private_type_leaks)
-        .map(|(wire, semantic)| PrivateLeakUpsert {
-            evidence_path: root.join(&wire.evidence.path),
-            export_name: wire.exposed_symbol.exported_name.clone(),
-            type_name: wire.private_declaration.local_name.clone(),
-            line: wire.evidence.line,
-            col: wire.evidence.col,
-            semantic: semantic.clone(),
-        })
-        .collect();
-    Ok((surface, ApiSurfaceMutation { retention, upserts }))
-}
-
-fn apply_api_surface_mutation(results: &mut AnalysisResults, mutation: ApiSurfaceMutation) {
-    if let Some(retention) = mutation.retention {
-        let mut candidate_id = 0_usize;
-        results.private_type_leaks.retain(|_| {
-            let keep = candidate_id >= retention.requested_candidate_count
-                || retention.confirmed_candidate_ids.contains(&candidate_id);
-            candidate_id += 1;
-            keep
-        });
-    }
-    for upsert in mutation.upserts {
-        attach_or_add_private_type_leak(results, upsert);
-    }
-}
-
-fn decode_api_surface(
-    query: &SemanticQuery,
-    result: &SemanticQueryResponse,
-) -> Result<ApiSurfaceResult, TypeAwareError> {
-    let Some(data) = decode_api_surface_data(query, result)? else {
-        return Ok(empty_api_surface_result(result));
-    };
-    Ok(api_surface_result(result, data))
-}
-
-fn decode_api_surface_data(
-    query: &SemanticQuery,
-    result: &SemanticQueryResponse,
-) -> Result<Option<ApiSurfaceData>, TypeAwareError> {
-    if result.status == SemanticCompleteness::Unavailable {
-        return Ok(None);
-    }
-    let data: ApiSurfaceData = serde_json::from_value(result.data.clone()).map_err(|error| {
-        TypeAwareError::from(format!("failed to decode type-aware API surface: {error}"))
-    })?;
-    validate_api_surface_data(query, result, &data)?;
-    Ok(Some(data))
-}
-
-fn empty_api_surface_result(result: &SemanticQueryResponse) -> ApiSurfaceResult {
-    ApiSurfaceResult {
-        assertion: result.assertion.clone(),
-        status: result.status,
-        entries: Vec::new(),
-        private_type_leaks: Vec::new(),
-        omissions: result.omissions.clone(),
-        actions: result.actions.clone(),
-    }
-}
-
-fn validate_api_surface_data(
-    query: &SemanticQuery,
-    result: &SemanticQueryResponse,
-    data: &ApiSurfaceData,
-) -> Result<(), TypeAwareError> {
-    let SemanticQuery::ApiSurface {
-        private_leak_candidates,
-        ..
-    } = query
-    else {
-        return Err(TypeAwareError::from(
-            "type-aware API surface data was paired with a different query operation".to_string(),
-        ));
-    };
-    let confirmed_ids = &data.private_leak_confirmation.confirmed_candidate_ids;
-    let ids_are_sorted_unique = confirmed_ids.windows(2).all(|ids| ids[0] < ids[1]);
-    let requested_ids = private_leak_candidates
-        .iter()
-        .map(|candidate| candidate.id)
-        .collect::<BTreeSet<_>>();
-    let unsafe_confirmation = data.private_leak_confirmation.confirmation_complete
-        && (result.status == SemanticCompleteness::Unavailable
-            || result
-                .omissions
-                .iter()
-                .any(|omission| omission.reason_code != SemanticGapReason::EvidenceLimit));
-    if data.total_export_count < data.exports.len()
-        || data.total_entry_count < data.entries.len()
-        || data.total_leak_count < data.leaks.len()
-        || data.total_public_signature_edge_count < data.public_signature_edges.len()
-        || data.private_leak_confirmation.requested_candidate_count != private_leak_candidates.len()
-        || !ids_are_sorted_unique
-        || confirmed_ids.iter().any(|id| !requested_ids.contains(id))
-        || unsafe_confirmation
-        || data
-            .entries
-            .iter()
-            .any(|entry| entry.total_referenced_type_count < entry.referenced_types.len())
-    {
-        return Err(TypeAwareError::from(
-            "type-aware API surface totals are smaller than their returned arrays".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn api_surface_result(result: &SemanticQueryResponse, data: ApiSurfaceData) -> ApiSurfaceResult {
-    let semantic_leaks = data
-        .leaks
-        .iter()
-        .map(|leak| SemanticPrivateTypeLeak {
-            exposed: leak.exposed_symbol.clone(),
-            private_declaration: leak.private_declaration.clone(),
-            relation: leak.relation.clone(),
-            diagnostic_code: None,
-        })
-        .collect::<Vec<_>>();
-    let entries = data
-        .entries
-        .into_iter()
-        .map(|entry| ApiSurfaceEntry {
-            exposed: entry.exposed,
-            origin: entry.origin,
-            signature_fingerprint: entry.signature_fingerprint,
-            referenced_types: entry
-                .referenced_types
-                .into_iter()
-                .map(|reference| PublicTypeReference {
-                    declaration: reference.declaration,
-                    relation: reference.relation,
-                })
-                .collect(),
-        })
-        .collect();
-    ApiSurfaceResult {
-        assertion: result.assertion.clone(),
-        status: result.status,
-        entries,
-        private_type_leaks: semantic_leaks,
-        omissions: result.omissions.clone(),
-        actions: result.actions.clone(),
-    }
-}
-
-fn attach_or_add_private_type_leak(results: &mut AnalysisResults, upsert: PrivateLeakUpsert) {
-    if let Some(existing) = results.private_type_leaks.iter_mut().find(|finding| {
-        finding.leak.path == upsert.evidence_path
-            && finding.leak.export_name == upsert.export_name
-            && finding.leak.type_name == upsert.type_name
-    }) {
-        existing.leak.semantic = Some(upsert.semantic);
-        return;
-    }
-    results
-        .private_type_leaks
-        .push(PrivateTypeLeakFinding::with_actions(PrivateTypeLeak {
-            path: upsert.evidence_path,
-            export_name: upsert.export_name,
-            type_name: upsert.type_name,
-            line: upsert.line,
-            col: upsert.col,
-            span_start: 0,
-            semantic: Some(upsert.semantic),
-        }));
-}
-
 fn response_project_config_hash(projects: &[SemanticProjectResponse]) -> String {
     let mut hasher = Sha256::new();
     let mut configs = projects
@@ -2434,7 +2249,10 @@ mod tests {
         }
     }
 
-    fn complete_result(id: usize, operation: SemanticOperation) -> SemanticQueryResponse {
+    pub(super) fn complete_result(
+        id: usize,
+        operation: SemanticOperation,
+    ) -> SemanticQueryResponse {
         SemanticQueryResponse {
             query_id: id,
             operation,
@@ -2474,7 +2292,11 @@ mod tests {
         }
     }
 
-    fn private_leak(path: PathBuf, export_name: &str, type_name: &str) -> PrivateTypeLeakFinding {
+    pub(super) fn private_leak(
+        path: PathBuf,
+        export_name: &str,
+        type_name: &str,
+    ) -> PrivateTypeLeakFinding {
         PrivateTypeLeakFinding::with_actions(PrivateTypeLeak {
             path,
             export_name: export_name.to_string(),
@@ -2708,6 +2530,7 @@ mod tests {
         }
         response.results[3].assertion = "no-leak-confirmed".to_string();
         response.results[3].data = json!({
+            "entry_points": [],
             "exports": [],
             "total_export_count": 0,
             "entries": [],
@@ -3056,6 +2879,7 @@ mod tests {
             truncated: false,
             omissions: Vec::new(),
             data: json!({
+                "entry_points": [],
                 "exports": [],
                 "total_export_count": 1,
                 "entries": [],
@@ -3100,7 +2924,7 @@ mod tests {
         };
         let query = SemanticQuery::ApiSurface {
             id: 0,
-            entry_points: vec!["src/index.ts".to_string()],
+            entry_points: Vec::new(),
             include_cycles: false,
             private_leak_candidates: vec![
                 PrivateLeakCandidate {
@@ -3156,6 +2980,7 @@ mod tests {
                 count: 1,
             }],
             data: json!({
+                "entry_points": [],
                 "exports": [],
                 "total_export_count": 1,
                 "entries": [],
@@ -3173,7 +2998,7 @@ mod tests {
         };
         let query = SemanticQuery::ApiSurface {
             id: 0,
-            entry_points: vec!["src/index.ts".to_string()],
+            entry_points: Vec::new(),
             include_cycles: false,
             private_leak_candidates: vec![PrivateLeakCandidate {
                 id: 0,
@@ -3216,6 +3041,7 @@ mod tests {
             truncated: false,
             omissions: Vec::new(),
             data: json!({
+                "entry_points": [],
                 "exports": [],
                 "total_export_count": 0,
                 "entries": [],
@@ -3233,7 +3059,7 @@ mod tests {
         };
         let query = SemanticQuery::ApiSurface {
             id: 0,
-            entry_points: vec!["src/index.ts".to_string()],
+            entry_points: Vec::new(),
             include_cycles: false,
             private_leak_candidates: vec![PrivateLeakCandidate {
                 id: 0,
@@ -3437,147 +3263,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_private_leak_confirmation_ids_and_counts() {
-        let query = SemanticQuery::ApiSurface {
-            id: 0,
-            entry_points: Vec::new(),
-            include_cycles: false,
-            private_leak_candidates: vec![
-                PrivateLeakCandidate {
-                    id: 2,
-                    path: "src/api.ts".to_string(),
-                    export_name: "first".to_string(),
-                    type_name: "First".to_string(),
-                },
-                PrivateLeakCandidate {
-                    id: 7,
-                    path: "src/api.ts".to_string(),
-                    export_name: "second".to_string(),
-                    type_name: "Second".to_string(),
-                },
-            ],
-            evidence_limit: None,
-        };
-        let decode = |confirmation| {
-            serde_json::from_value::<ApiSurfaceData>(json!({
-                "exports": [],
-                "total_export_count": 0,
-                "entries": [],
-                "total_entry_count": 0,
-                "leaks": [],
-                "private_leak_confirmation": confirmation,
-                "total_leak_count": 0,
-                "public_signature_edges": [],
-                "total_public_signature_edge_count": 0
-            }))
-            .expect("API surface data")
-        };
-        let result = complete_result(0, SemanticOperation::ApiSurface);
-
-        assert!(
-            validate_api_surface_data(
-                &query,
-                &result,
-                &decode(json!({
-                    "requested_candidate_count": 2,
-                    "confirmation_complete": true,
-                    "confirmed_candidate_ids": [2, 7]
-                })),
-            )
-            .is_ok()
-        );
-        for confirmation in [
-            json!({
-                "requested_candidate_count": 1,
-                "confirmation_complete": true,
-                "confirmed_candidate_ids": [2]
-            }),
-            json!({
-                "requested_candidate_count": 2,
-                "confirmation_complete": true,
-                "confirmed_candidate_ids": [7, 2]
-            }),
-            json!({
-                "requested_candidate_count": 2,
-                "confirmation_complete": true,
-                "confirmed_candidate_ids": [2, 2]
-            }),
-            json!({
-                "requested_candidate_count": 2,
-                "confirmation_complete": true,
-                "confirmed_candidate_ids": [99]
-            }),
-        ] {
-            assert!(validate_api_surface_data(&query, &result, &decode(confirmation)).is_err());
-        }
-    }
-
-    #[test]
-    fn diagnostically_partial_api_surface_retains_syntactic_private_leak_guesses() {
-        let directory = tempdir().expect("temporary directory");
-        let root = directory.path();
-        let mut results = AnalysisResults::default();
-        results.private_type_leaks.push(private_leak(
-            root.join("src/api.ts"),
-            "InternalConfig",
-            "ConfigOptions",
-        ));
-        let result = SemanticQueryResponse {
-            query_id: 0,
-            operation: SemanticOperation::ApiSurface,
-            assertion: "no-leak-confirmed".to_string(),
-            status: SemanticCompleteness::Partial,
-            reason_code: Some(SemanticGapReason::BlockingDiagnostics),
-            actions: vec!["Repair diagnostics.".to_string()],
-            evidence: Vec::new(),
-            total_evidence_count: 0,
-            truncated: false,
-            omissions: vec![SemanticOmission {
-                reason_code: SemanticGapReason::BlockingDiagnostics,
-                count: 1,
-            }],
-            data: json!({
-                "exports": [],
-                "total_export_count": 0,
-                "entries": [],
-                "total_entry_count": 0,
-                "leaks": [],
-                "private_leak_confirmation": {
-                    "requested_candidate_count": 1,
-                    "confirmation_complete": false,
-                    "confirmed_candidate_ids": []
-                },
-                "total_leak_count": 0,
-                "public_signature_edges": [],
-                "total_public_signature_edge_count": 0
-            }),
-        };
-        let query = SemanticQuery::ApiSurface {
-            id: 0,
-            entry_points: vec!["src/index.ts".to_string()],
-            include_cycles: false,
-            private_leak_candidates: vec![PrivateLeakCandidate {
-                id: 0,
-                path: "src/api.ts".to_string(),
-                export_name: "InternalConfig".to_string(),
-                type_name: "ConfigOptions".to_string(),
-            }],
-            evidence_limit: None,
-        };
-
-        let mut unsafe_result = result.clone();
-        unsafe_result.data["private_leak_confirmation"]["confirmation_complete"] =
-            serde_json::Value::Bool(true);
-        assert!(apply_api_surface(root, &mut results, &query, &unsafe_result).is_err());
-        assert_eq!(results.private_type_leaks.len(), 1);
-
-        apply_api_surface(root, &mut results, &query, &result).expect("valid API surface");
-
-        assert_eq!(results.private_type_leaks.len(), 1);
-        assert!(results.private_type_leaks[0].leak.semantic.is_none());
-    }
-
-    #[test]
     fn unavailable_api_surface_retains_syntactic_private_leaks_without_decoding_data() {
         let directory = tempdir().expect("temporary directory");
         let root = directory.path();
@@ -3606,7 +3291,7 @@ mod tests {
 
         let query = SemanticQuery::ApiSurface {
             id: 0,
-            entry_points: vec!["src/index.ts".to_string()],
+            entry_points: Vec::new(),
             include_cycles: false,
             private_leak_candidates: vec![PrivateLeakCandidate {
                 id: 0,

@@ -118,7 +118,8 @@ protocol changes, `type-aware status` names `fallow type-aware setup` again.
 A companion of an older protocol refuses the request with
 `unsupported protocol_version` before it answers, and Fallow then adds the
 same hint: run `fallow type-aware setup`, or install the companion of this
-version from npm. `fallow type-aware cleanup` removes every install except
+version from npm. Wire protocol 16 adds the entry point fields of the
+API-surface result. `fallow type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -386,6 +387,42 @@ when `count` has no annotation.
 Fallow hashes the checker text as the checker prints it. The checker prints
 a type on one line, so only a string or template literal type can hold
 whitespace. That whitespace is part of the signature.
+
+The API-surface result also reports each entry point. `data.entry_points`
+holds one item for each requested entry point, in request order. A query
+without entry points gets one item for each entry point that discovery
+finds, sorted by path. An `unavailable` result also holds these items, with
+no other `data` field. Each item has these fields:
+
+- `path`: the root-relative path of the file, with `/` separators. For a
+  requested entry point, it is the path of the request without `./` and
+  empty segments.
+- `projects`: the sorted config paths of the owner projects.
+- `status` and `reason_code`: `complete` when each owner project is ready and
+  loads the file as a source file, `partial` when only some owner projects
+  do, and `unavailable` when no owner project does. An entry point without an
+  owner project is `unavailable` with `unknown-entry-point`. Otherwise the
+  reason is the reason of the first owner project that does not give
+  entries. A ready owner project that does not load the file, for example a
+  declaration file or a missing file in `files`, gives `unknown-entry-point`.
+- `entry_count`: the number of entries that name the entry point, before the
+  evidence limit.
+
+The owner projects of an entry point are the selected projects that name the
+file in their root files (`files` and `include` of the tsconfig). A project
+loads each file that it imports, so this rule keeps a consumer project with
+diagnostics out of the status of a library entry point. When no selected
+project names the file, the owner projects are the selected projects that
+load the file as a source file. When no project does that either, the owner
+projects are the selected projects whose program loads the file, for example
+a declaration file that a source file imports. Such an owner gives
+`unknown-entry-point`. Only the ready owner projects of an entry point make its
+entries, also for an entry point that discovery found in another project.
+`entries[].entry_point_indexes` holds the sorted indexes of the entry points
+that expose the entry. The companion joins two entries that differ only in
+these indexes. The `status`, `reason_code`, `truncated` and `omissions`
+fields of the result keep their meaning for the whole query.
+`fallow inspect` does not show the new fields.
 
 Find exact consumers, affected files, and targeted tests:
 

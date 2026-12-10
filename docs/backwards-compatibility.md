@@ -533,6 +533,11 @@ The schema-derive ladder ([#384](https://github.com/fallow-rs/fallow/issues/384)
   Version 7 adds the closed `svelte-virtual-module-exports` semantic gap reason.
   Version 11 adds the `dependency-hook` contract relation: an optional
   member of a dependency contract that keeps the declaration.
+  Version 16 adds `data.entry_points` and `entries[].entry_point_indexes` to
+  the `api-surface` result. The Rust wire types reject unknown fields,
+  so a Fallow of version 15 cannot read a version 16 response. A companion of
+  version 15 refuses a version 16 request with `unsupported protocol_version`,
+  and Fallow then names `fallow type-aware setup`.
 - **Exact-version pairing**: the native binary and companion package must have
   the same Fallow version. The backend version and supported operations come
   from `crates/api/type-aware-protocol.json`.

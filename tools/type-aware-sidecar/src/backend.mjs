@@ -292,3 +292,11 @@ export const heritageTypeName = (heritageType) => heritageType.expression ?? her
  */
 export const projectCompilerOptions = (project) =>
   project.compilerOptions ?? project.parsedCommandLine?.options ?? {};
+
+/**
+ * Root files of a project: the files that `files` and `include` of its
+ * tsconfig name, also a missing file. TypeScript 7.0 gives `rootFiles`. tsrs
+ * gives them as `parsedCommandLine.fileNames`.
+ */
+export const projectRootFiles = (project) =>
+  project.rootFiles ?? project.parsedCommandLine?.fileNames ?? [];

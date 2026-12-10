@@ -23,6 +23,10 @@ omissions, reason codes, actions, and truncation reported explicitly.
 The request `evidence_limit` is at most 40. A `type-coupling` query and an
 `api-surface` query can set their own `evidence_limit` of at most 10,000,
 because each result is one report for all requested entry points.
+An `api-surface` result reports the status and the owner projects of each
+entry point in `data.entry_points`. Each entry names its entry points in
+`entry_point_indexes`. Only a ready owner project of an entry point makes the
+entries of that entry point.
 
 Structural diagnostics,
 unknown identities, missing projects, unsupported syntax, dynamic behavior,

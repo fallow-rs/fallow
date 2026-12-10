@@ -8,7 +8,6 @@ import { optionalContractDeclaration, optionalContractRelation } from "./heritag
 
 import { canonicalFileIdentity, resetFileIdentityCache } from "./file-identity.mjs";
 import { frameworkContractRelationsFor } from "./framework-contract-relations.mjs";
-import { packagePathTargets, projectPackage, wildcardPattern } from "./project-package.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
 import {
   declarationName,
@@ -54,6 +53,14 @@ import {
 } from "./symbol-targets.mjs";
 import { recordBoundedUse } from "./symbol-use-evidence.mjs";
 import { analyzeTypeCoupling } from "./type-coupling.mjs";
+import { discoverEntryPoints } from "./entry-point-discovery.mjs";
+import {
+  apiSurfaceEntryPoints,
+  entryPointItems,
+  joinEntries,
+  ownedEntryPointIndexes,
+  ownedEntrySources,
+} from "./api-surface-entry-points.mjs";
 import {
   MODULE_SOURCE_EXTENSIONS,
   isSupportedSemanticQuery,
@@ -1039,111 +1046,6 @@ const analyzeSymbolTrace = (
   });
 };
 
-const packageTargets = (value, targets) => {
-  if (typeof value === "string") {
-    targets.add(value);
-    return;
-  }
-  packageTargetChildren(value).forEach((entry) => packageTargets(entry, targets));
-};
-
-const packageTargetChildren = (value) => {
-  if (Array.isArray(value)) return value;
-  if (value === null || typeof value !== "object") return [];
-  return Object.values(value);
-};
-
-const sourceCandidatesForTarget = (root, target) => {
-  const normalized = target.replace(/^\.\//u, "");
-  const extensionless = normalized.replace(/(?:\.d)?\.[cm]?[jt]sx?$/u, "");
-  const withoutDist = extensionless.replace(/^dist\//u, "src/");
-  return [normalized, extensionless, withoutDist]
-    .flatMap((entry) => [entry, `${entry}.ts`, `${entry}.tsx`, `${entry}/index.ts`])
-    .map((entry) => path.resolve(root, entry));
-};
-
-const ancestorRoots = (root, start) => {
-  const normalizedRoot = path.resolve(root);
-  const roots = [];
-  let current = path.resolve(start);
-  while (current === normalizedRoot || current.startsWith(`${normalizedRoot}${path.sep}`)) {
-    roots.push(current);
-    if (current === normalizedRoot) break;
-    current = path.dirname(current);
-  }
-  return roots;
-};
-
-const sourceFileIndex = (project) =>
-  new Map(
-    projectSourceFiles(project).map((sourceFile) => [sourceFileIdentity(sourceFile), sourceFile]),
-  );
-
-const requestedEntryPoints = (requested, sourceFiles) =>
-  requested
-    .map((entry) => sourceFiles.get(canonicalFileIdentity(entry.absolutePath)))
-    .filter(Boolean);
-
-const packageEntryTargets = (packageJson) => {
-  const targets = new Set();
-  ["exports", "types", "typings", "module", "main"].forEach((field) =>
-    packageTargets(packageJson[field], targets),
-  );
-  if (targets.size === 0) targets.add("src/index.ts");
-  return targets;
-};
-
-const addEntry = (entries, sourceFile) => {
-  if (sourceFile && !entries.includes(sourceFile)) entries.push(sourceFile);
-};
-
-const addWildcardEntries = (entries, sourceFiles, packageRoot, target) => {
-  const pattern = wildcardPattern(target);
-  for (const sourceFile of sourceFiles.values()) {
-    if (pattern.test(relativePath(packageRoot, sourceFile.fileName))) {
-      addEntry(entries, sourceFile);
-    }
-  }
-};
-
-const addDirectEntry = (entries, sourceFiles, packageRoot, target) => {
-  const sourceFile = sourceCandidatesForTarget(packageRoot, target)
-    .map((candidate) => sourceFiles.get(canonicalFileIdentity(candidate)))
-    .find(Boolean);
-  addEntry(entries, sourceFile);
-};
-
-const addPackageEntry = (entries, sourceFiles, packageRoot, target) => {
-  if (target.includes("*")) {
-    addWildcardEntries(entries, sourceFiles, packageRoot, target);
-    return;
-  }
-  addDirectEntry(entries, sourceFiles, packageRoot, target);
-};
-
-const addPathEntry = (entries, sourceFiles, roots, target) => {
-  roots.forEach((candidateRoot) =>
-    sourceCandidatesForTarget(candidateRoot, target).forEach((candidate) =>
-      addEntry(entries, sourceFiles.get(canonicalFileIdentity(candidate))),
-    ),
-  );
-};
-
-const discoverEntryPoints = (root, project, requested) => {
-  const sourceFiles = sourceFileIndex(project);
-  if (requested.length > 0) return requestedEntryPoints(requested, sourceFiles);
-  const packageInfo = projectPackage(root, project);
-  const entries = [];
-  packageEntryTargets(packageInfo.json).forEach((target) =>
-    addPackageEntry(entries, sourceFiles, packageInfo.root, target),
-  );
-  const roots = ancestorRoots(root, packageInfo.root);
-  packagePathTargets(project, packageInfo.json).forEach((target) =>
-    addPathEntry(entries, sourceFiles, roots, target),
-  );
-  return entries;
-};
-
 const isPrivateMember = (node) =>
   Boolean(node.name && isPrivateIdentifier(node.name)) ||
   Boolean(node.modifiers?.some((modifier) => modifier.getText(node.getSourceFile()) === "private"));
@@ -1182,6 +1084,7 @@ const publicExportsFrom = (project, sourceFile) => {
           declaration,
           namespace,
           key: stableDeclarationKey(declaration, namespace),
+          entryPoint: sourceFile,
         };
       });
   });
@@ -1389,14 +1292,28 @@ const publicApiEntry = (root, project, edges, entry) => {
   };
 };
 
-const publicApiGraph = (root, project, entryPoints, includeEntries = false) => {
+const publicApiGraph = (root, project, entryPoints) => {
   const { exports, publicKeys } = collectPublicExports(project, entryPoints);
   const { edges, leaks } = collectPublicApiEdges(root, project, exports, publicKeys);
-  const entries = includeEntries
-    ? exports.map((entry) => publicApiEntry(root, project, edges, entry))
-    : [];
-  return { exports, entries, edges, leaks };
+  return { exports, edges, leaks };
 };
+
+// Only an owner project of an entry point makes the entries of that entry point.
+const ownedApiEntries = (root, project, graph, ownership) =>
+  graph.exports.flatMap((exported) => {
+    const indexes = ownedEntryPointIndexes(
+      ownership,
+      project,
+      sourceFileIdentity(exported.entryPoint),
+    );
+    if (indexes.length === 0) return [];
+    return [
+      {
+        ...publicApiEntry(root, project, graph.edges, exported),
+        entry_point_indexes: indexes,
+      },
+    ];
+  });
 
 const readyProjectStates = (query, states) => {
   const ready = states.filter((state) => state.status === "complete");
@@ -1415,20 +1332,24 @@ const graphCollection = () => ({
   resolvedEntryPoints: new Set(),
 });
 
-const collectApiSurfaceGraph = (root, query, ready) => {
+const collectApiSurfaceGraph = (root, query, ready, ownership) => {
   const collected = graphCollection();
   ready.forEach((state) => {
     const entryPoints = discoverEntryPoints(root, state.project, query.entryPoints);
     entryPoints.forEach((entryPoint) =>
       collected.resolvedEntryPoints.add(sourceFileIdentity(entryPoint)),
     );
-    const graph = publicApiGraph(root, state.project, entryPoints, true);
+    // Discovery of this project can miss an entry point that it owns.
+    const owned = ownedEntrySources(ownership, state.project).filter(
+      (sourceFile) => !entryPoints.includes(sourceFile),
+    );
+    const graph = publicApiGraph(root, state.project, [...entryPoints, ...owned]);
     collected.exports.push(
       ...graph.exports.map((entry) =>
         stableSymbolIdentity(root, entry.declaration, entry.namespace, entry.exportedName),
       ),
     );
-    collected.entries.push(...graph.entries);
+    collected.entries.push(...ownedApiEntries(root, state.project, graph, ownership));
     collected.leaks.push(...graph.leaks);
     collected.edges.push(...graph.edges);
   });
@@ -1492,10 +1413,11 @@ const apiConfirmationComplete = (unavailableCount, missingCount) =>
 
 const analyzeApiSurface = (root, query, states, evidenceLimit) => {
   const readiness = readyProjectStates(query, states);
-  if (readiness.error) return readiness.error;
-  const collected = collectApiSurfaceGraph(root, query, readiness.ready);
+  const ownership = apiSurfaceEntryPoints(root, query, states, discoverEntryPoints);
+  if (readiness.error) return withEntryPointRows(readiness.error, ownership);
+  const collected = collectApiSurfaceGraph(root, query, readiness.ready, ownership);
   const orderedExports = uniqueSorted(collected.exports);
-  const orderedEntries = uniqueSorted(collected.entries);
+  const orderedEntries = uniqueSorted(joinEntries(collected.entries));
   const orderedLeaks = uniqueSorted(collected.leaks);
   const orderedEdges = uniqueSorted(collected.edges);
   const missingEntryPointCount = missingEntryPoints(query, collected.resolvedEntryPoints);
@@ -1513,6 +1435,7 @@ const analyzeApiSurface = (root, query, states, evidenceLimit) => {
     evidence: apiEvidence(orderedLeaks, orderedEdges),
     evidenceLimit,
     data: {
+      entry_points: entryPointItems(ownership, orderedEntries),
       exports: orderedExports.slice(0, evidenceLimit),
       total_export_count: orderedExports.length,
       entries: boundedEntries.bounded,
@@ -1541,16 +1464,31 @@ const analyzeApiSurface = (root, query, states, evidenceLimit) => {
   });
 };
 
-const emptySemanticAnalysis = (queries) => ({
+// An unavailable api-surface result still reports each entry point.
+const withEntryPointRows = (result, ownership) => ({
+  ...result,
+  data: { entry_points: entryPointItems(ownership, []) },
+});
+
+const emptyQueryResult = (root, query, result) =>
+  query.operation === "api-surface"
+    ? withEntryPointRows(result, apiSurfaceEntryPoints(root, query, [], discoverEntryPoints))
+    : result;
+
+const emptySemanticAnalysis = (root, queries) => ({
   selectedTsconfigs: [],
   projectResults: [],
   results: queries.map((query) =>
-    unavailable(
+    emptyQueryResult(
+      root,
       query,
-      isSupportedSemanticQuery(query) ? "no-project" : "unsupported-syntax",
-      isSupportedSemanticQuery(query)
-        ? "Pass an explicit tsconfig with --type-aware-project and retry."
-        : "Use a supported TypeScript or JavaScript declaration or retain the syntactic finding.",
+      unavailable(
+        query,
+        isSupportedSemanticQuery(query) ? "no-project" : "unsupported-syntax",
+        isSupportedSemanticQuery(query)
+          ? "Pass an explicit tsconfig with --type-aware-project and retry."
+          : "Use a supported TypeScript or JavaScript declaration or retain the syntactic finding.",
+      ),
     ),
   ),
   phaseTimings: { project_setup: 0, diagnostics: 0, semantic_queries: 0 },
@@ -1854,7 +1792,7 @@ const executeSemanticAnalysis = ({
   setupStartedAt,
   setup,
 }) => {
-  if (setup.selectedProjects.length === 0) return emptySemanticAnalysis(queries);
+  if (setup.selectedProjects.length === 0) return emptySemanticAnalysis(root, queries);
   const projectSetupMs = performance.now() - setupStartedAt;
   const diagnosticsStartedAt = performance.now();
   const states = semanticStates(root, projects, setup.selectedProjects);
