@@ -2,6 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { basename } from "node:path";
 
+import { plugin } from "bun";
 import { afterAll, afterEach, beforeEach } from "bun:test";
 
 import { withChildSpawnArgs } from "./bun-config.mjs";
@@ -16,6 +17,7 @@ import { installChildHooks } from "./child-hooks.mjs";
 // and the test files (issue #6030).
 const overlayPath = takeChildEnv(CHILD_ENV.overlay);
 const active = takeChildEnv(CHILD_ENV.active);
+const loopBudget = takeChildEnv(CHILD_ENV.loopBudget);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
 const loaded = serveBunOverlay(readOverlay(overlayPath));
 const startEnv = { ...process.env };
@@ -86,7 +88,9 @@ const wrapBunSpawn = (prepare, trackSpawn, trackSpawnSync) => {
       const argv = Array.isArray(command) ? command : command?.cmd;
       const args = Array.isArray(command)
         ? withChildSpawnArgs(command, prepare(options), startEnv)
-        : withChildSpawnArgs(prepare(command), options, startEnv);
+        : command !== null && typeof command === "object"
+          ? withChildSpawnArgs(prepare(command), options, startEnv)
+          : [command, options];
       const result = original.apply(this, args);
       if (Array.isArray(argv) && isRuntime(argv[0])) track(result);
       return result;
@@ -96,18 +100,31 @@ const wrapBunSpawn = (prepare, trackSpawn, trackSpawnSync) => {
   Bun.spawnSync = wrap(spawnSync, trackSpawnSync);
 };
 
+// `Bun.spawn` and `Bun.spawnSync` pass the startup C environment when `env` is
+// omitted or null, which still holds private `FALLOW_MUTATION_*` keys that
+// `takeChildEnv` deleted from `process.env`. Supplying `{ ...process.env }`
+// removes those keys while preserving explicit `env` objects and later updates
+// to `process.env`.
+const withCleanEnv = (options) => {
+  const env = options?.env;
+  return env === undefined || env === null ? { ...options, env: { ...process.env } } : options;
+};
+
 // A mutant run or control run reads no hits, so it needs no child token.
 const children = active === null && hitsFile !== null && overlayPath !== null ? childHooks() : null;
 if (children === null && overlayPath !== null) {
   const ignore = () => {};
-  wrapBunSpawn((options) => options, ignore, ignore);
+  wrapBunSpawn(withCleanEnv, ignore, ignore);
 }
+
+const loopBudgetMs = loopBudget === null ? null : Number(loopBudget);
 
 // A Bun hook gets no test context. The adapter joins the lines to the test
 // results by their order.
-installChildHooks({
+const hooks = installChildHooks({
   overlayPath,
   active,
+  loopBudgetMs,
   beforeEach,
   afterEach,
   children,
@@ -116,3 +133,18 @@ installChildHooks({
     appendFileSync(hitsFile, `${JSON.stringify({ ...row, loaded: [...loaded] })}\n`);
   },
 });
+
+// A batched `bun test` process loads this preload once across all files in the
+// batch. Bun resolves each top-level test file with an empty `importer` before
+// running its tests, so reset the per-file loop budget accounting there.
+if (loopBudgetMs !== null) {
+  plugin({
+    name: "fallow-mutation-file-boundary",
+    setup(build) {
+      build.onResolve({ filter: /.*/u }, (args) => {
+        if (args.importer === "") hooks.startFile();
+        return undefined;
+      });
+    },
+  });
+}

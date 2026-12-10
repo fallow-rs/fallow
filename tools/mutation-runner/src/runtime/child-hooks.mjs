@@ -20,6 +20,7 @@ import { installFallowMutation } from "./global.mjs";
  */
 export const installChildHooks = ({
   active,
+  loopBudgetMs = null,
   overlayPath,
   beforeEach,
   afterEach,
@@ -29,6 +30,7 @@ export const installChildHooks = ({
   const mutation = installFallowMutation();
   mutation.startFile();
   mutation.setActive(active);
+  mutation.setLoopBudget(loopBudgetMs);
   const reported = new Set();
   const reportLateProbe = (id) => {
     if (reported.has(id)) return;
@@ -58,4 +60,10 @@ export const installChildHooks = ({
       args[0],
     );
   });
+
+  return {
+    startFile: () => {
+      if (running === 0) mutation.startFile();
+    },
+  };
 };

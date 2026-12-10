@@ -715,3 +715,117 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
     assert.equal(events.filter((event) => event === "root-preload").length, 1);
   });
 });
+
+describe("bun-test batch resets loop_budget_ms at each file boundary", { skip: !hasBun }, () => {
+  const bunHasThreadClock =
+    hasBun &&
+    spawnSync("bun", ["-e", "process.stdout.write(typeof process.threadCpuUsage)"], {
+      encoding: "utf8",
+    }).stdout.trim() === "function";
+  let workspace;
+  let companion;
+  let nextId = 1;
+  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+
+  before(async () => {
+    workspace = mkdtempSync(join(tmpdir(), "fallow-mutation-bun-batch-loop-"));
+    const root = join(workspace, "project");
+    const runDir = join(workspace, "run");
+    const preloadLog = join(workspace, "preload.log");
+    const files = {
+      "project/package.json": '{"name":"p","type":"module"}\n',
+      "project/bunfig.toml": '[test]\npreload = ["./preload.ts"]\n',
+      "project/preload.ts": `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(preloadLog)}, "init\\n");\n`,
+      "project/src/work.ts": "export function burn(_ms: number): number { return 1; }\n",
+      "project/test/first.test.ts": [
+        'import { expect, test } from "bun:test";',
+        'import { burn } from "../src/work";',
+        'test("first work", () => { expect(burn(80)).toBe(1); });',
+        "",
+      ].join("\n"),
+      "project/test/second.test.ts": [
+        'import { expect, test } from "bun:test";',
+        'import { burn } from "../src/work";',
+        'test("second work", () => { expect(burn(80)).toBe(1); });',
+        'test("second endless", () => { expect(burn(2_000)).toBe(1); });',
+        "",
+      ].join("\n"),
+      "run/files/src/work.ts": `// @ts-nocheck
+${PRELUDE}
+const threadMs = () => {
+  if (typeof process.threadCpuUsage === "function") {
+    const { user, system } = process.threadCpuUsage();
+    return (user + system) / 1000;
+  }
+  return performance.now();
+};
+export function burn(ms: number): number {
+  const start = threadMs();
+  let total = 0;
+  while (threadMs() - start < ms) {
+    total += (__fallow_m_a("mb1") ? 1 : (__fallow_m_c("mb1"), 1));
+  }
+  return total > 0 ? 1 : 0;
+}
+`,
+    };
+    for (const [path, text] of Object.entries(files)) {
+      const target = join(workspace, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, text);
+    }
+    workspace = { dir: workspace, root, runDir, preloadLog };
+    companion = startCompanion({ runtime: "bun" });
+    const ready = await request({
+      type: "init",
+      root,
+      runner: "bun-test",
+      config_path: null,
+      run_dir: runDir,
+      path_map: { "src/work.ts": "files/src/work.ts" },
+      options: { env: {} },
+    });
+    assert.equal(ready.type, "ready", JSON.stringify(ready));
+    const dry = await request({
+      type: "dry_run",
+      test_files: ["test/first.test.ts", "test/second.test.ts"],
+    });
+    assert.equal(dry.type, "dry_run_result", JSON.stringify(dry));
+  });
+
+  after(async () => {
+    await request({ type: "shutdown" }).catch(() => {});
+    companion?.stop();
+    if (workspace?.dir) rmSync(workspace.dir, { recursive: true, force: true });
+  });
+
+  test("two batched files each get the full loop_budget_ms while an overrun still times out", async () => {
+    writeFileSync(workspace.preloadLog, "");
+    const passed = await request({
+      type: "run",
+      mutant_id: "mb1",
+      test_ids: ["test/first.test.ts::first work", "test/second.test.ts::second work"],
+      timeout_ms: 10_000,
+      loop_budget_ms: 130,
+      bail: false,
+    });
+    assert.equal(passed.status, "survived", JSON.stringify(passed));
+    assert.equal(passed.tests_executed, 2, JSON.stringify(passed));
+    assert.equal(
+      readLog(workspace.preloadLog).length,
+      1,
+      "both files must run in one batched bun test process",
+    );
+
+    const timedOut = await request({
+      type: "run",
+      mutant_id: "mb1",
+      test_ids: ["test/first.test.ts::first work", "test/second.test.ts::second endless"],
+      timeout_ms: 60_000,
+      loop_budget_ms: 130,
+      bail: true,
+    });
+    assert.equal(timedOut.status, "timeout", JSON.stringify(timedOut));
+    assert.equal(timedOut.loop_timeout, bunHasThreadClock || undefined, JSON.stringify(timedOut));
+  });
+});
