@@ -336,3 +336,37 @@ fn shared_module_suppression_without_a_runnable_secret_is_stale() {
         "stale: {stale}"
     );
 }
+
+#[test]
+fn shared_module_suppression_with_a_self_import_terminates() {
+    let project = tempfile::tempdir().expect("project dir");
+    write_client_project(
+        project.path(),
+        &[
+            (
+                "src/client.js",
+                "'use client'\nimport { shared } from './shared.js'\nexport const c = shared\n",
+            ),
+            (
+                "src/shared.js",
+                &format!(
+                    "{MARKER}import {{ backend }} from './backend.js'\nexport const shared = backend\n"
+                ),
+            ),
+            // The server-only module imports itself, so the cone sees an
+            // unsuppressed edge into it from the module itself.
+            (
+                "src/backend.js",
+                "import fs from 'node:fs'\nimport * as self from './backend.js'\nexport const backend = [fs, self]\n",
+            ),
+        ],
+    );
+    let output = run_fallow_in_root(
+        "security",
+        project.path(),
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let findings = parse_json(&output)["security_findings"].clone();
+    assert_eq!(findings, serde_json::json!([]), "findings: {findings}");
+}

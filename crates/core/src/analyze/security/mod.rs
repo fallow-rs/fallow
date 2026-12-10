@@ -708,12 +708,17 @@ fn enqueue_client_cone_edges(
     }
 }
 
-/// Whether `ancestor` is on the parent chain of `file_id` in the cone walk.
+/// Whether `ancestor` is `file_id` or on the parent chain of `file_id` in the
+/// cone walk. A module that imports itself is its own ancestor, so the walk
+/// never makes a module its own parent.
 fn is_cone_ancestor(
     parent: &FxHashMap<FileId, (FileId, Option<u32>)>,
     ancestor: FileId,
     file_id: FileId,
 ) -> bool {
+    if file_id == ancestor {
+        return true;
+    }
     let mut cursor = file_id;
     while let Some(&(prev, _)) = parent.get(&cursor) {
         if prev == ancestor {
