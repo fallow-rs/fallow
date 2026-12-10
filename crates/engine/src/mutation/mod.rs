@@ -545,6 +545,11 @@ pub struct MutationPlan {
     /// removes such an import. Filled only when the request asked for probes.
     #[serde(skip)]
     pub config_support_files: Vec<String>,
+    /// The worker setup files and the files that they reach through static
+    /// imports, sorted. Does not include runner config modules or files that
+    /// a runner config reaches only through `import type`.
+    #[serde(skip)]
+    pub setup_support_files: Vec<String>,
     /// True when a test file, a file that it reaches, or a support file
     /// imports the root `package.json`. The result cache key then hashes
     /// the full manifest, not only the fields that a test run reads.

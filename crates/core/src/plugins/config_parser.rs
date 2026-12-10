@@ -34,6 +34,12 @@ pub(super) mod alias_entry;
 #[path = "config_parser_alias_resolve.rs"]
 mod alias_resolve;
 use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
+#[path = "config_parser_visitors.rs"]
+mod visitors;
+pub(crate) use visitors::{
+    extract_config_array_nested_string_or_array, object_nested_is_disabled, object_nested_string,
+    object_nested_string_or_array, visit_config_array_objects, visit_config_objects,
+};
 #[path = "config_parser_vite_plugin_call.rs"]
 pub(crate) mod vite_plugin_call;
 pub(crate) use vite_plugin_call::extract_vite_plugin_call_option_path;
@@ -379,42 +385,6 @@ pub(crate) fn extract_config_path(
             expression_to_path(expr)
         })
     })
-}
-
-/// Extract string values from a property path, also searching inside array elements.
-#[must_use]
-pub(crate) fn extract_config_array_nested_string_or_array(
-    source: &str,
-    path: &Path,
-    array_path: &[&str],
-    inner_path: &[&str],
-) -> Vec<String> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let array_expr = get_nested_expression(obj, array_path)?;
-            let Expression::ArrayExpression(arr) = array_expr else {
-                return None;
-            };
-            let mut results = Vec::new();
-            for element in &arr.elements {
-                if let Some(Expression::ObjectExpression(element_obj)) = element.as_expression()
-                    && let Some(values) = get_nested_string_or_array(
-                        element_obj,
-                        inner_path,
-                        PathScope::Program(program),
-                    )
-                {
-                    results.extend(values);
-                }
-            }
-            if results.is_empty() {
-                None
-            } else {
-                Some(results)
-            }
-        })
-    })
-    .unwrap_or_default()
 }
 
 /// Extract the string values of each key, one entry per object element of an

@@ -247,6 +247,8 @@ pub struct ReachFacts {
     mutant_ids: FxHashMap<(String, (u32, u32)), String>,
     /// The runner config modules and the files that they reach.
     config_files: Vec<String>,
+    /// The setup files (outside `config_files`) and the files that they reach.
+    setup_files: rustc_hash::FxHashSet<String>,
     facts: Mutex<FxHashMap<String, Fact>>,
     /// The outline on disk of each file without probes that a rule read.
     disk: Mutex<FxHashMap<String, Option<Arc<Outline>>>>,
@@ -274,7 +276,7 @@ impl ReachFacts {
             .map(String::as_str)
             .collect();
         let setup: Vec<String> = plan
-            .support_files
+            .setup_support_files
             .iter()
             .filter(|path| !config.contains(path.as_str()))
             .cloned()
@@ -320,6 +322,7 @@ impl ReachFacts {
             mutants,
             mutant_ids,
             config_files: plan.config_support_files.clone(),
+            setup_files: setup.into_iter().collect(),
             facts: Mutex::new(FxHashMap::default()),
             disk: Mutex::new(FxHashMap::default()),
         }
@@ -359,9 +362,17 @@ impl ReachFacts {
             mutants,
             mutant_ids,
             config_files: Vec::new(),
+            setup_files: rustc_hash::FxHashSet::default(),
             facts: Mutex::new(FxHashMap::default()),
             disk: Mutex::new(FxHashMap::default()),
         }
+    }
+
+    /// Marks `paths` as setup files (and their reach) in test facts.
+    #[cfg(test)]
+    pub(crate) fn with_setup_files(mut self, paths: &[&str]) -> Self {
+        self.setup_files = paths.iter().map(|path| (*path).to_owned()).collect();
+        self
     }
 
     fn fact(&self, path: &str) -> Fact {
@@ -417,7 +428,12 @@ impl ReachFacts {
         {
             return outline;
         }
-        let outline = self.outline_on_disk(path).map(Arc::new);
+        let outline = self
+            .probed
+            .get(path)
+            .cloned()
+            .or_else(|| self.outline_on_disk(path))
+            .map(Arc::new);
         if let Ok(mut disk) = self.disk.lock() {
             disk.insert(path.to_owned(), outline.clone());
         }
@@ -628,6 +644,23 @@ fn group_probes<'a>(
     Some(groups)
 }
 
+/// Checks a file whose execution is not tracked by worker probes: an edit or
+/// mutant keeps the test file, and an unchanged file stays an unprobed reader.
+fn check_unprobed<'s>(
+    old: &str,
+    current_key: &str,
+    path: &str,
+    mutants: &[(u32, u32)],
+) -> Result<Visit<'s>, KeepCause> {
+    if old != current_key {
+        return Err(KeepCause::at(KeepReason::ChangedFileWithoutProbes, path));
+    }
+    if !mutants.is_empty() {
+        return Err(KeepCause::at(KeepReason::MutantInFileWithoutProbes, path));
+    }
+    Ok(Visit::WithoutProbes)
+}
+
 impl ReachStore {
     /// Decides for `test_file` with the environment part `env` and the
     /// runner config digest `config`.
@@ -744,15 +777,15 @@ impl ReachStore {
             .map(Vec::as_slice)
             .unwrap_or_default();
         if !old.starts_with('o') {
-            if *old != current.key {
-                return Err(KeepCause::at(KeepReason::ChangedFileWithoutProbes, path));
-            }
-            if !mutants.is_empty() {
-                return Err(KeepCause::at(KeepReason::MutantInFileWithoutProbes, path));
-            }
-            return Ok(Visit::WithoutProbes);
+            return check_unprobed(old, &current.key, path, mutants);
         }
         let Some(probes) = probes.filter(|probes| probes.loaded) else {
+            // A setup file (or a file in its reach) whose module probe did not
+            // fire can still have run without worker probes, for example before
+            // the companion setup installed the runtime or in the main process.
+            if facts.setup_files.contains(path) {
+                return check_unprobed(old, &current.key, path, mutants);
+            }
             // The test file did not load the file. A change of the file
             // reaches it only through code that it runs and that changed.
             return Ok(Visit::NotLoaded);

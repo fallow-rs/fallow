@@ -643,14 +643,27 @@ const runnerNotes = (projects) =>
 
 /**
  * Sets the project options that each run of the companion needs: the setup
- * file of the runtime first, and no retry. A retry can turn a failed first
- * attempt into a pass. A mutant run then gives `survived` although a test
- * detected the mutant, and a dry run hides a flaky baseline test.
+ * file of the runtime first, no retry, and sequential setup files when a
+ * project declares user setup files. A retry can turn a failed first attempt
+ * into a pass. Sequential setup files guarantee that the companion installs
+ * the probe and coverage runtime before any user setup file executes.
  */
-const forceRunnerOptions = (vitest) => {
+const forceRunnerOptions = (vitest, majorVersion) => {
+  let hasUserSetup = false;
   for (const project of vitest.projects) {
-    project.config.setupFiles = [SETUP_FILE, ...project.config.setupFiles];
+    const userSetup = project.config.setupFiles.filter((file) => file !== SETUP_FILE);
+    project.config.setupFiles = [SETUP_FILE, ...userSetup];
     project.config.retry = 0;
+    if (userSetup.length > 0) {
+      hasUserSetup = true;
+      if (project.config.sequence?.setupFiles === "parallel") {
+        project.config.sequence.setupFiles = "list";
+      }
+    }
+  }
+  // Vitest 4.1 gives workers the root `sequence.setupFiles` option.
+  if (hasUserSetup && majorVersion < 5 && vitest.config.sequence?.setupFiles === "parallel") {
+    vitest.config.sequence.setupFiles = "list";
   }
 };
 
@@ -954,6 +967,22 @@ const ownsProbes = (testModule) => {
 };
 
 /**
+ * True when Vitest runs user setup files in parallel with the companion setup
+ * file. A user setup file can then execute before the companion installs the
+ * probe runtime, so its module and call probes can be lost.
+ */
+const hasParallelUserSetupFiles = (testModule, majorVersion) => {
+  const configs =
+    majorVersion >= 5
+      ? [testModule.project.config]
+      : [testModule.project.vitest?.config, testModule.project.config];
+  return (
+    configs.some((config) => config?.sequence?.setupFiles === "parallel") &&
+    testModule.project.config.setupFiles.some((file) => file !== SETUP_FILE)
+  );
+};
+
+/**
  * Moves the reach probes that fired outside each test of one dry-run module
  * (module loads, hooks, cleanups) to the hits of one test of the module, so
  * that the record of the file holds the probes of its own run, not the
@@ -1087,6 +1116,7 @@ export const createAdapter = async (init) => {
   validateInit(init);
   const root = resolve(init.root);
   const { createVitest, version, workers } = await loadProjectVitest(root);
+  const majorVersion = parseVersion(version)?.major ?? 5;
   const overlay = buildOverlay(root, init.run_dir, init.path_map);
   const directories = errorDirectories(root, init.run_dir);
   const loaded = new Set();
@@ -1107,7 +1137,7 @@ export const createAdapter = async (init) => {
     cacheOptions,
   });
   await assertOverlayInEachProject(vitest);
-  forceRunnerOptions(vitest);
+  forceRunnerOptions(vitest, majorVersion);
   const fileOrder = fileOrderSwitch(vitest);
   provideOverlay(vitest, overlay);
   const workDir = createWorkDir("fallow-mutation-vitest-", overlay);
@@ -1208,7 +1238,9 @@ export const createAdapter = async (init) => {
     for (const id of metaList(meta, "fallowChildStatics")) summary.staticHits.add(id);
     for (const id of metaList(meta, "fallowTailStatics")) summary.staticHits.add(id);
     for (const source of metaList(meta, "fallowChildLoaded")) loaded.add(source);
-    if (meta.fallowChildLost === true) summary.incomplete.add(file);
+    if (meta.fallowChildLost === true || hasParallelUserSetupFiles(testModule, majorVersion)) {
+      summary.incomplete.add(file);
+    }
     Object.assign(summary.hits, Object.fromEntries(attributeHits(entries)));
     summary.setup[file] = (summary.setup[file] ?? 0) + moduleSetupMs(testModule, entries);
   };

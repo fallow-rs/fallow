@@ -320,3 +320,24 @@ fn a_project_that_runs_its_setup_files_in_parallel_keeps_the_share_probes() {
     assert!(second.dropped_files.is_empty(), "{second:#?}");
     assert_eq!(second.kept.get("changed-skeleton"), Some(&3), "{second:#?}");
 }
+
+#[test]
+fn a_project_with_parallel_user_setup_files_keeps_after_setup_edit() {
+    let Some(vitest) = vitest_package() else {
+        return;
+    };
+    let (_dir, root) = project(&vitest);
+    fs::create_dir_all(root.join("test")).expect("mkdir");
+    fs::write(root.join("test/setup.ts"), "globalThis.useFast = false;\n").expect("write");
+    fs::write(
+        root.join("vitest.config.mjs"),
+        "export default { test: { setupFiles: [\"./test/setup.ts\"], sequence: { setupFiles: \"parallel\" } } };\n",
+    )
+    .expect("write");
+    let first = run(&root);
+    assert_eq!(first.recorded, 4, "{first:#?}");
+    fs::write(root.join("test/setup.ts"), "globalThis.useFast = true;\n").expect("write");
+    let second = run(&root);
+    assert!(second.dropped_files.is_empty(), "{second:#?}");
+    assert_eq!(second.kept.get("changed-skeleton"), Some(&3), "{second:#?}");
+}

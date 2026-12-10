@@ -2585,20 +2585,20 @@ The key hashes these parts:
   below `node_modules` is not in the reach. The run computes one digest for
   each test file and its reach, and each mutant key combines the digests of
   its covering test files;
-- the content of the runner setup files (Vitest `setupFiles`, the `preload`
-  files of the root `bunfig.toml`, also when no `@types/bun` or `bun-types`
-  package enables the Bun plugin. A Vitest run keys on them too, because a
-  project can start Vitest through `bun run`, and Bun then runs a top-level
-  preload first. A Vitest project with such a file gets more misses, never a
-  stale hit), of the runner config modules at the root
+- the content of the runner setup files (Vitest `setupFiles` and `globalSetup`,
+  the `preload` files of the root `bunfig.toml`, also when no `@types/bun` or
+  `bun-types` package enables the Bun plugin. A Vitest run keys on them too,
+  because a project can start Vitest through `bun run`, and Bun then runs a
+  top-level preload first. A Vitest project with such a file gets more misses,
+  never a stale hit), of the runner config modules at the root
   (`vitest.config.*`, `vite.config.*` and `vitest.workspace.*`), and of the
   files that they reach through static imports (`MutationPlan::support_files`),
   with the files without a graph node that these files import. A change to a
   config fragment or a JSON file that the runner config imports changes the
   key. A runner config that `--runner-config` or `mutation.runnerConfig`
-  selects is a support file too, so a change to it changes the key. The key
-  does not hash the files that a selected config imports. The selected
-  Vitest projects (`--runner-project`) are a key part too;
+  selects, its `setupFiles` and `globalSetup`, and their static imports are
+  support files too. The selected Vitest projects (`--runner-project`) are a
+  key part too;
 - the lockfiles of the first directory from the root upward that has one;
 - for each covering test file, the `bunfig.toml` in each folder between the
   root and the test file. An absent file is also a key fact, because a new
@@ -2607,9 +2607,11 @@ The key hashes these parts:
   `__snapshots__/<test file name>.snap` in the folder of the test file. An
   absent file is also a key fact, because a new snapshot file can change the
   result of the test;
-- the runner config files at the root: `vitest.config.*`, `vite.config.*`,
-  `vitest.workspace.*`, `bunfig.toml`, `package.json` and `tsconfig.json`. An
-  absent file is also a key fact, so a new config file changes the key;
+- the runner config and Vite test-mode env files at the root:
+  `vitest.config.*`, `vite.config.*`, `vitest.workspace.*`, `bunfig.toml`,
+  `package.json`, `tsconfig.json`, `.env`, `.env.local`, `.env.test`, and
+  `.env.test.local` (plus configured `envDir` and `mode` env files). An absent
+  file is also a key fact, so a new config or env file changes the key;
 - of the root `package.json`, only the fields that a test run can read. The
   key leaves out `keywords`, `author`, `contributors`, `maintainers`,
   `license`, `homepage`, `bugs`, `repository`, `funding`, `private`,

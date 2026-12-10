@@ -1714,6 +1714,13 @@ fn a_file_that_the_runner_config_reaches_only_through_type_imports_is_no_config_
             plan.support_files
         );
     }
+    for file in ["src/modes.ts", "src/shapes.ts"] {
+        assert!(
+            !plan.setup_support_files.contains(&file.to_owned()),
+            "config-only type imports must not enter setup_support_files: {:?}",
+            plan.setup_support_files
+        );
+    }
 }
 
 #[test]
@@ -1924,3 +1931,6 @@ fn the_caller_decides_the_probes_before_the_plan_computes_them() {
         }
     }
 }
+
+#[path = "vitest_config_tests.rs"]
+mod vitest_config_tests;

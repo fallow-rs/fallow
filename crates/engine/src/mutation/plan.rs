@@ -293,19 +293,20 @@ pub(super) fn build_staged(
         request.runner_config.as_deref(),
     );
     let imports_root_manifest =
-        imports_root_manifest(inputs, [&reach.files, &test_files, &support.files]);
+        imports_root_manifest(inputs, [&reach.files, &test_files, &support.all.files]);
     probe_inputs.retain(|path, _| runnable.contains(path.as_str()));
-    let (config_support_files, workers) = probe_files(request, inputs, &reach, &support);
+    let (config_support_files, workers) = probe_files(request, inputs, &reach, &support.all);
     let plan = MutationPlan {
         probes: None,
         config_support_files,
+        setup_support_files: support.setup,
         imports_root_manifest,
         files,
         counts: count(&mutants),
         mutants,
         reach_files: reach.files,
         test_file_reach: reach.reach,
-        support_files: support.files,
+        support_files: support.all.files,
         test_files,
         no_test_files: context.runner_entries.is_empty(),
         framework_config_checked: inputs.framework_config_exports.is_some(),
