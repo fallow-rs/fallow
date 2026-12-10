@@ -548,6 +548,8 @@ struct Attempt {
     /// True when `confirm_new_killer` converted a new-killer failure whose
     /// control check failed or timed out into a fallback `survived` attempt.
     synthetic_survivor: bool,
+    /// The cap facts when `--mutant-time-cap` left the mutant `pending`.
+    capped: Option<Box<CappedMutant>>,
 }
 
 /// A companion that has sent `ready`, with a dry run or a taken test index.
@@ -1597,6 +1599,9 @@ fn record(
     if let Some(issue) = attempt.issue {
         outcome.issues.push(issue);
     }
+    if let Some(facts) = attempt.capped {
+        outcome.capped.insert(job.id.clone(), *facts);
+    }
     // The key covers each covering test. A survivor of a run without a
     // dropped test is not proof against that test, so it is not stored.
     let partial_survivor =
@@ -1799,7 +1804,7 @@ fn run_first_pass(
 ) -> Result<Vec<(Job, Attempt)>, ScheduleError> {
     let config = runner.config;
     let finished = |job: &Job, attempt: &Attempt| {
-        journal_first_run(config, job, &job_start.journaled(job, attempt));
+        journal_first_run(config, job, attempt);
     };
     let start = CompanionStart::new(
         outcome.timings.setup,
@@ -1816,8 +1821,6 @@ fn run_first_pass(
         |done, total| MutationProgress::Mutants { done, total },
     )?;
     outcome.workers = workers;
-    let mut attempts = attempts;
-    job_start.settle(&mut attempts, outcome);
     Ok(attempts)
 }
 

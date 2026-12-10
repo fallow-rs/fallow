@@ -249,3 +249,72 @@ fn a_runner_without_a_test_filter_keeps_whole_test_files() {
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     assert!(outcome.capped.is_empty());
 }
+
+#[test]
+fn a_capped_static_mutant_stays_out_of_the_journal_and_resumes_as_pending() {
+    let static_dry = |_| DryRunResult {
+        static_hits: vec!["m1".to_owned(), "m3".to_owned()],
+        hits: BTreeMap::from([(tid("t1"), vec!["m2".to_owned()])]),
+        ..wide_dry()
+    };
+    let clock = FakeClock::new();
+    let clock_in_run = Arc::clone(&clock);
+    let spawner = FakeSpawner::new(script(static_dry, move |_, run| {
+        match run.mutant_id.as_deref() {
+            Some("m2") => Ok(run_result(run, RunStatus::Killed, Some(&tid("t1")))),
+            Some("m1") => {
+                // Stop the run after m1 hits the time cap so m3 stays pending.
+                clock_in_run.advance(Duration::from_secs(10));
+                Ok(timed_result(run, RunStatus::Survived, 100.0))
+            }
+            _ => Ok(timed_result(run, RunStatus::Survived, 100.0)),
+        }
+    }));
+    let first_journal = Arc::new(FakeJournal::default());
+    let mut first_config = budgeted_config(&clock, Duration::from_secs(5));
+    first_config.mutant_time_cap = Some(Duration::from_millis(100));
+    first_config.journal = Some(Arc::clone(&first_journal) as Arc<dyn OutcomeJournal>);
+    let first = run_schedule(&spawner, &plan(&["m1", "m2", "m3"]), &first_config).expect("first");
+
+    assert_eq!(status(&first, "m2"), MutantStatus::Killed);
+    assert_eq!(status(&first, "m1"), MutantStatus::Pending);
+    assert!(first.capped.contains_key("m1"));
+    assert_eq!(status(&first, "m3"), MutantStatus::Pending);
+    assert_eq!(
+        first_journal.ids(),
+        vec!["m2".to_owned()],
+        "only the killed mutant enters the journal; a capped static mutant did not run every covering test"
+    );
+
+    let resumed_entries = first_journal
+        .appended
+        .lock()
+        .expect("appended")
+        .iter()
+        .map(|(id, key, result)| (id.clone(), (key.clone(), result.clone())))
+        .collect();
+    let resume_journal = Arc::new(FakeJournal {
+        resume: resumed_entries,
+        appended: Mutex::new(Vec::new()),
+    });
+    let resume_spawner = FakeSpawner::new(script(static_dry, |_, run| {
+        Ok(timed_result(run, RunStatus::Survived, 100.0))
+    }));
+    let mut resume_config = capped_config();
+    resume_config.journal = Some(Arc::clone(&resume_journal) as Arc<dyn OutcomeJournal>);
+    let resumed =
+        run_schedule(&resume_spawner, &plan(&["m1", "m2", "m3"]), &resume_config).expect("resume");
+
+    assert_eq!(status(&resumed, "m2"), MutantStatus::Killed);
+    assert!(resumed.results["m2"].resumed);
+    assert!(runs_of(&resume_spawner, "m2").is_empty());
+    assert_eq!(status(&resumed, "m1"), MutantStatus::Pending);
+    assert!(!resumed.results["m1"].resumed);
+    assert!(resumed.capped.contains_key("m1"));
+    assert_eq!(runs_of(&resume_spawner, "m1"), [vec![tid("t1"), tid("t2")]]);
+    assert!(
+        resume_journal.ids().is_empty(),
+        "resuming still keeps capped static mutants out of the journal: {:?}",
+        resume_journal.ids()
+    );
+}
