@@ -929,3 +929,31 @@ fn proof_forging_follows_a_named_forward_of_a_namespace_re_export() {
         ]
     );
 }
+
+#[test]
+fn proof_forging_treats_variables_in_a_declared_namespace_as_ambient() {
+    assert_eq!(
+        brand_project(&[(
+            "src/vars.ts",
+            "import type { Brand } from './proofs/brand';\n\
+             export declare namespace API {\n\
+               const implicitConst: Brand;\n\
+               let implicitLet: Brand;\n\
+               var implicitVar: Brand;\n\
+               namespace Deep { let deep: Brand }\n\
+             }\n\
+             declare namespace Hidden { let hidden: Brand }\n\
+             export namespace Runtime { export let notAmbient: Brand; }\n\
+             let assignedLater: Brand;\n\
+             const initialized: Brand | null = null;\n\
+             export { assignedLater, initialized };\n",
+        )]),
+        [
+            pair("src/vars.ts", "forged proof Brand (declare const)"),
+            pair("src/vars.ts", "forged proof Brand (declare const)"),
+            pair("src/vars.ts", "forged proof Brand (declare const)"),
+            pair("src/vars.ts", "forged proof Brand (declare const)"),
+            pair("src/vars.ts", "forged proof Brand (declare const)"),
+        ]
+    );
+}

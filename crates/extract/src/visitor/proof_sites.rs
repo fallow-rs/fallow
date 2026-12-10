@@ -61,6 +61,9 @@ pub(super) struct ProofScan {
     /// Whether the program is a declaration file, where each declaration
     /// is ambient.
     ambient_file: bool,
+    /// The number of `declare namespace` bodies around the visited node.
+    /// Each declaration inside such a body is ambient.
+    declared_namespace_depth: u32,
 }
 
 impl ModuleInfoExtractor {
@@ -144,12 +147,16 @@ impl ModuleInfoExtractor {
     }
 
     /// Record the types of a definite assignment (`let x!: T`) and of an
-    /// ambient variable. A variable is ambient with `declare`, in a
-    /// declaration file without an initializer, and as a `const` without an
-    /// initializer, which TypeScript accepts only in an ambient context.
+    /// ambient variable. A variable is ambient with `declare`, and without
+    /// an initializer in an ambient context: a declaration file, a
+    /// `declare namespace` body or a module augmentation. A `const` without
+    /// an initializer is ambient too: TypeScript accepts it only in an
+    /// ambient context.
     pub(super) fn record_variable_proof_sites(&mut self, declaration: &VariableDeclaration<'_>) {
-        let uninitialized_is_ambient =
-            self.proof_scan.ambient_file || declaration.kind == VariableDeclarationKind::Const;
+        let uninitialized_is_ambient = self.proof_scan.ambient_file
+            || self.proof_scan.declared_namespace_depth > 0
+            || self.ambient_module_depth > 0
+            || declaration.kind == VariableDeclarationKind::Const;
         for declarator in &declaration.declarations {
             let form =
                 if declaration.declare || (declarator.init.is_none() && uninitialized_is_ambient) {
@@ -325,6 +332,24 @@ impl ModuleInfoExtractor {
         let scan = &mut self.proof_scan;
         scan.wrapped
             .extend(scan.wrappers.iter().map(|wrapper| (*wrapper, start)));
+    }
+
+    /// Enter (`true`) or leave (`false`) a namespace body. A `declare
+    /// namespace` body makes each declaration inside it ambient.
+    pub(super) fn track_declared_namespace(
+        &mut self,
+        namespace: &TSNamespaceDeclaration<'_>,
+        enter: bool,
+    ) {
+        if !namespace.declare {
+            return;
+        }
+        let depth = &mut self.proof_scan.declared_namespace_depth;
+        if enter {
+            *depth += 1;
+        } else {
+            *depth = depth.saturating_sub(1);
+        }
     }
 
     /// The identifier spans of the recorded type name roots and of the value

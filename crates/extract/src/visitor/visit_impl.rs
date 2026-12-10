@@ -980,9 +980,11 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             TSNamespaceDeclarationBody::TSModuleBlock(block) => Some(&block.body),
             TSNamespaceDeclarationBody::TSNamespaceDeclaration(_) => None,
         };
+        self.track_declared_namespace(decl, true);
         self.with_module_body_binding_scope(body_statements, Some(&decl.id.name), |visitor| {
             walk::walk_ts_namespace_declaration(visitor, decl);
         });
+        self.track_declared_namespace(decl, false);
         if is_member {
             self.namespace_member_path.pop();
         }
