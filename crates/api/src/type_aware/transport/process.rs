@@ -136,6 +136,12 @@ pub(super) fn sidecar_command_with_script(
 /// The companion accepts it only when it is the root or a directory above it.
 pub(super) const SCOPE_ROOT_ENV: &str = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
 
+/// The environment variable that names the read scope base of the checkout
+/// whose dependency directories an audit base snapshot links to. fallow sets
+/// it only for a root inside a base snapshot (see
+/// [`fallow_config::snapshot_checkout_scope`]).
+pub(super) const CHECKOUT_SCOPE_ROOT_ENV: &str = "FALLOW_TYPE_AWARE_CHECKOUT_SCOPE_ROOT";
+
 fn restrict_sidecar_environment(command: &mut Command, root: &Path) {
     const ALLOWED_ENV: &[&str] = &[
         "HOME",
@@ -156,9 +162,13 @@ fn restrict_sidecar_environment(command: &mut Command, root: &Path) {
         .search_path
         .and_then(|value| sanitize_search_path(root, &value));
     let scope_root = fallow_config::project_scope_base(root);
+    let checkout_scope_root = fallow_config::snapshot_checkout_scope(root);
     command.env_clear();
     command.envs(values);
     command.env(SCOPE_ROOT_ENV, scope_root);
+    if let Some(checkout_scope_root) = checkout_scope_root {
+        command.env(CHECKOUT_SCOPE_ROOT_ENV, checkout_scope_root);
+    }
     if let Ok(backend) = selected_backend() {
         command.env(BACKEND_ENV, backend.family);
     }
@@ -325,5 +335,11 @@ mod scope_root_tests {
             .map(PathBuf::from);
 
         assert_eq!(scope_root, Some(top));
+        assert!(
+            command
+                .get_envs()
+                .all(|(key, _)| key != std::ffi::OsStr::new(CHECKOUT_SCOPE_ROOT_ENV)),
+            "a root outside a base snapshot gets no checkout scope",
+        );
     }
 }

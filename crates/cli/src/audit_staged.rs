@@ -69,9 +69,7 @@ impl StagedTree {
         // construction and before the first read or write under the root.
         check_staged_root(&tree.path, &tree.root, &host_root_in_checkout)?;
         let patterns = workspace_patterns(&tree.root, config);
-        fallow_engine::repo_refs::materialize_base_dependency_context(
-            host_root, &tree.root, &patterns,
-        );
+        crate::base_worktree::materialize_base_dependency_context(host_root, &tree.root, &patterns);
         // The dependency links are untracked entries of the worktree. They
         // are not changes of the commit.
         fallow_engine::changed_files::exclude_untracked_files();

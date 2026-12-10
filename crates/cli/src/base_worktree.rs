@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use fallow_engine::changed_files::git_command_in;
-pub use fallow_engine::repo_refs::materialize_base_dependency_context;
 #[cfg(test)]
 use fallow_engine::repo_refs::parse_worktree_gitdir;
 #[cfg(test)]
@@ -58,6 +57,7 @@ pub use lock::ReusableWorktreeLock;
 #[cfg(all(test, unix))]
 use lock::lock_file_is_current;
 use lock::{reclaim_lock_only, remove_held_lock_file};
+pub use overlays::materialize_base_dependency_context;
 pub use overlays::reusable_worktree_overlays_path;
 use overlays::{REUSABLE_OVERLAYS_SUFFIX, sync_reusable_worktree_overlays};
 pub use sha_sidecar::reusable_worktree_sha_path;

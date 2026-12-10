@@ -166,7 +166,8 @@ const COMPILER_DIRS = (() => {
  *
  * Each scoped callback costs one round trip from the checker for each call.
  * So the callbacks that give no file content (`fileExists`,
- * `directoryExists`, `stat` and `realpath`) go to the checker host. A link
+ * `directoryExists`, `stat` and `realpath`) go to the checker host. The one
+ * exception is `realpath` in a base snapshot (see `createReadScope`). A link
  * that `realpath` resolves to a path outside the scope stays unreadable,
  * because `readFile` checks the resolved path of each file itself.
  */
@@ -186,6 +187,10 @@ export const withReadScope = (scope, fs = {}) => {
   for (const [name, refused] of Object.entries(REFUSED)) {
     const inner = fs[name] ?? (() => FS_CALLBACK_DEFAULTS[name]);
     scoped[name] = (fileName) => (scope.inScope(fileName) ? inner(fileName) : refused(fileName));
+  }
+  if (scope.realpath) {
+    const realpath = fs.realpath ?? (() => FS_CALLBACK_DEFAULTS.realpath);
+    scoped.realpath = (fileName) => scope.realpath(fileName) ?? realpath(fileName);
   }
   return scoped;
 };
@@ -243,13 +248,16 @@ const endBackendWithoutSignal = (api) => {
 /**
  * Create a backend API with the TypeScript 7.0 snapshot contract. With a
  * `cwd`, the checker touches only the paths in the read scope of that root.
- * `scopeRoot` overrides the scope root that fallow sets in the environment.
+ * `scopeRoot` and `checkoutScopeRoot` override the scope roots that fallow
+ * sets in the environment.
  *
- * @param {{ cwd?: string, scopeRoot?: string, fs?: Record<string, unknown> }} options
+ * @param {{ cwd?: string, scopeRoot?: string, checkoutScopeRoot?: string, fs?: Record<string, unknown> }} options
  */
 export const createApi = (options = {}) => {
-  const { scopeRoot, ...apiOptions } = options;
-  const scope = options.cwd ? createReadScope(options.cwd, COMPILER_DIRS, scopeRoot) : null;
+  const { scopeRoot, checkoutScopeRoot, ...apiOptions } = options;
+  const scope = options.cwd
+    ? createReadScope(options.cwd, COMPILER_DIRS, scopeRoot, checkoutScopeRoot)
+    : null;
   const scoped = scope ? withReadScope(scope, options.fs) : options.fs;
   const fs = scoped ? { ...FS_CALLBACK_DEFAULTS, ...scoped } : undefined;
   const api = new sync.API({ ...apiOptions, ...(fs ? { fs } : {}) });

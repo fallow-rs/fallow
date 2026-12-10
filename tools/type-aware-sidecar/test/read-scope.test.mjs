@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -269,5 +269,101 @@ test("a request whose named projects all leave the root opens no project", () =>
     assert.deepEqual(result.selectedTsconfigs, []);
     assert.equal(result.results[0].status, "unavailable");
     assert.equal(result.results[0].evidence.length, 0);
+  });
+});
+
+/**
+ * A base snapshot layout: `root` is the snapshot, and its `node_modules`
+ * links to the `node_modules` directory of `checkout`.
+ */
+const withSnapshotLayout = (callback) => {
+  withLayout(({ base, root, outside }) => {
+    const checkout = path.join(base, "checkout");
+    const dep = path.join(checkout, "node_modules", "dep");
+    mkdirSync(dep, { recursive: true });
+    writeFileSync(path.join(dep, "package.json"), '{"name":"dep","types":"index.d.ts"}');
+    writeFileSync(path.join(dep, "index.d.ts"), "export declare function make(): { a: string };\n");
+    symlinkSync(path.join(checkout, "node_modules"), path.join(root, "node_modules"));
+    callback({ base, root, outside, checkout });
+  });
+};
+
+test("a base snapshot reads the linked node_modules of the checkout that fallow names", () => {
+  withSnapshotLayout(({ root, checkout }) => {
+    const linked = path.join(root, "node_modules", "dep", "index.d.ts");
+    assert.equal(createReadScope(root, [], "", "").readable(linked), false);
+    const scope = createReadScope(root, [], "", checkout);
+    assert.equal(scope.readable(linked), true);
+    assert.equal(scope.readable(path.join(checkout, "node_modules", "dep", "index.d.ts")), true);
+    assert.equal(createReadScope(root, [], "", "relative/checkout").readable(linked), false);
+  });
+});
+
+test("a base snapshot does not read a path outside the snapshot and the checkout", () => {
+  withSnapshotLayout(({ base, root, outside, checkout }) => {
+    symlinkSync(outside, path.join(root, "elsewhere"));
+    writeFileSync(path.join(base, "beside.ts"), OUTSIDE_TEXT);
+    const scope = createReadScope(root, [], "", checkout);
+    assert.equal(scope.readable(path.join(root, "src", "linked.ts")), false);
+    assert.equal(scope.readable(path.join(root, "elsewhere", "other.ts")), false);
+    assert.equal(scope.readable(path.join(outside, "other.ts")), false);
+    assert.equal(scope.readable(path.join(base, "beside.ts")), false);
+    assert.equal(scope.readable(path.join(root, "..", "beside.ts")), false);
+  });
+});
+
+test("the checker of a base snapshot reads the dependency types of the checkout", () => {
+  withSnapshotLayout(({ root, checkout }) => {
+    writeFileSync(
+      path.join(root, "src", "own.ts"),
+      'import { make } from "dep";\nexport const h = make();\n',
+    );
+    writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
+        files: ["src/own.ts"],
+      }),
+    );
+    const config = path.join(root, "tsconfig.json");
+    const depTypes = (checkoutScopeRoot) => {
+      const api = createApi({ cwd: root, scopeRoot: "", checkoutScopeRoot });
+      const snapshot = api.updateSnapshot({ openProjects: [config] });
+      try {
+        const program = snapshot.getProject(config).program;
+        // The checker keys a dependency file of the checkout by its path in
+        // the snapshot (see `createSnapshotRealpath`).
+        const inSnapshot = path.join(realpathSync(root), "node_modules", "dep", "index.d.ts");
+        return program.getSourceFile(inSnapshot)?.text ?? null;
+      } finally {
+        snapshot.dispose();
+        api.close();
+      }
+    };
+    assert.ok(depTypes(checkout)?.includes("make"));
+    assert.ok(!depTypes("")?.includes("make"));
+  });
+});
+
+test("a base snapshot maps a resolved checkout path back only through its own links", () => {
+  withSnapshotLayout(({ root, outside, checkout }) => {
+    writeFileSync(path.join(checkout, "src.ts"), OUTSIDE_TEXT);
+    writeFileSync(path.join(root, "src.ts"), "export const own = 2;\n");
+    symlinkSync(path.join(checkout, "src.ts"), path.join(root, "src", "to-checkout.ts"));
+    const real = (file) => realpathSync(file);
+    const { realpath } = createReadScope(root, [], "", checkout);
+    const linked = path.join(root, "node_modules", "dep", "index.d.ts");
+    assert.equal(realpath(linked), path.join(real(root), "node_modules", "dep", "index.d.ts"));
+    assert.equal(
+      realpath(path.join(root, "src", "to-checkout.ts")),
+      real(path.join(checkout, "src.ts")),
+      "the snapshot file at the same relative path is another file",
+    );
+    assert.equal(
+      realpath(path.join(root, "src", "linked.ts")),
+      real(path.join(outside, "other.ts")),
+    );
+    assert.equal(realpath(path.join(root, "missing.ts")), undefined);
+    assert.equal(createReadScope(root, [], "", "").realpath, null);
   });
 });

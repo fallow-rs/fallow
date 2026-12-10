@@ -27,6 +27,25 @@ pub fn reusable_worktree_overlays_path(reusable_path: &Path) -> PathBuf {
     sidecar_path(reusable_path, REUSABLE_OVERLAYS_SUFFIX)
 }
 
+/// Share the dependency and generated context of the checkout `repo_root`
+/// with the base snapshot at `worktree_path`.
+///
+/// The snapshot then links its `node_modules` directories to the checkout.
+/// The type-aware companion follows these links with the read scope of the
+/// checkout (see [`fallow_config::register_snapshot_checkout`]).
+pub fn materialize_base_dependency_context(
+    repo_root: &Path,
+    worktree_path: &Path,
+    workspace_patterns: &[String],
+) {
+    fallow_engine::repo_refs::materialize_base_dependency_context(
+        repo_root,
+        worktree_path,
+        workspace_patterns,
+    );
+    fallow_config::register_snapshot_checkout(worktree_path, repo_root);
+}
+
 /// Synchronize host overlays on a shared reusable base worktree while
 /// maintaining the trusted `.overlays` sidecar.
 ///
@@ -65,6 +84,7 @@ pub(super) fn sync_reusable_worktree_overlays(
         &previous,
     );
     let _ = write_reusable_overlays(worktree_path, &surviving);
+    fallow_config::register_snapshot_checkout(worktree_path, repo_root);
 }
 
 pub(super) fn read_reusable_overlays(reusable_path: &Path) -> Vec<PathBuf> {

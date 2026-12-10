@@ -271,3 +271,38 @@ fn audit_brief_keeps_type_aware_dead_code_when_the_signature_query_fails() {
     let healthy = audit_brief(&root, &["--type-aware-require", "complete"]);
     assert_eq!(changed_keys(&healthy), vec!["src/index.ts::f".to_string()]);
 }
+
+/// The base snapshot links its `node_modules` to the checkout. The base pass
+/// must read the dependency types there, or the inferred type of `h` differs
+/// from the head (#6106).
+#[test]
+fn audit_brief_keeps_an_export_typed_by_a_linked_dependency() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    let dep = root.join("node_modules/dep");
+    fs::create_dir_all(&dep).unwrap();
+    fs::write(
+        dep.join("package.json"),
+        r#"{"name": "dep", "version": "1.0.0", "types": "index.d.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dep.join("index.d.ts"),
+        "export declare function make(): { a: string };\n",
+    )
+    .unwrap();
+    fs::write(root.join(".gitignore"), "node_modules\n.fallow\n").unwrap();
+    commit_base_and_change(
+        root,
+        "import { make } from \"dep\";\nexport const h = make();\nexport function g(): number { return 1; }\n",
+        "import { make } from \"dep\";\nexport const h = make();\nexport function g(): string { return \"1\"; }\n",
+    );
+
+    let json = audit_brief(root, &["--no-cache"]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/index.ts::g".to_string()],
+        "the type of h comes from an unchanged dependency: {json}"
+    );
+}

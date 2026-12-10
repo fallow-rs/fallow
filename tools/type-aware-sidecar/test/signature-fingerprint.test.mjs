@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -175,4 +175,96 @@ test("an assignment that moves into a property initializer keeps the fingerprint
     store("export class Store { count; constructor() { this.count = 1; } }\n"),
     "an unannotated property",
   );
+});
+
+const writeFiles = (dir, files) => {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), text);
+  }
+};
+
+// The fingerprints of `src/index.ts` at `root`, for a request with `env`.
+const fingerprintsAt = (root, env) => {
+  const response = JSON.parse(
+    execFileSync(executable, {
+      cwd: sidecarRoot,
+      encoding: "utf8",
+      env: { ...process.env, ...env },
+      input: JSON.stringify({
+        protocol_version: WIRE_PROTOCOL_VERSION,
+        operation: ANALYSIS_OPERATION,
+        root,
+        projects: ["tsconfig.json"],
+        evidence_limit: 40,
+        queries: [
+          {
+            id: 1,
+            operation: "api-surface",
+            entry_points: ["src/index.ts"],
+            include_cycles: false,
+            private_leak_candidates: [],
+          },
+        ],
+      }),
+    }),
+  );
+  const [result] = response.results;
+  assert.equal(result.status, "complete");
+  return Object.fromEntries(
+    result.data.entries.map((entry) => [entry.exposed.exported_name, entry.signature_fingerprint]),
+  );
+};
+
+test("a base snapshot that links the node_modules of the checkout keeps the fingerprints", () => {
+  // fallow gives the companion resolved roots.
+  const temp = realpathSync(mkdtempSync(path.join(tmpdir(), "fallow-type-aware-")));
+  try {
+    const checkout = path.join(temp, "checkout");
+    const snapshot = path.join(temp, "snapshot");
+    const sources = {
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
+        include: ["src/**/*.ts"],
+      }),
+      "src/index.ts": [
+        'import { parse as _parse } from "lib";',
+        "export const parse: typeof _parse = _parse;",
+        "",
+      ].join("\n"),
+    };
+    writeFiles(checkout, sources);
+    writeFiles(snapshot, sources);
+    // A pnpm layout: `lib` returns a type of `types`, which the source does
+    // not import, so the checker prints it with its module path.
+    const store = path.join(checkout, "node_modules", ".pnpm");
+    writeFiles(path.join(store, "types@1.0.0", "node_modules", "types"), {
+      "package.json": '{"name":"types","version":"1.0.0","types":"types.d.ts"}',
+      "types.d.ts": "export interface Program { body: string[] }\n",
+    });
+    writeFiles(path.join(store, "lib@1.0.0", "node_modules", "lib"), {
+      "package.json": '{"name":"lib","version":"1.0.0","types":"index.d.ts"}',
+      "index.d.ts":
+        'import type { Program } from "types";\nexport declare function parse(): Program;\n',
+    });
+    symlinkSync(
+      path.join(store, "types@1.0.0", "node_modules", "types"),
+      path.join(store, "lib@1.0.0", "node_modules", "types"),
+    );
+    symlinkSync(
+      path.join(store, "lib@1.0.0", "node_modules", "lib"),
+      path.join(checkout, "node_modules", "lib"),
+    );
+    symlinkSync(path.join(checkout, "node_modules"), path.join(snapshot, "node_modules"));
+
+    const head = fingerprintsAt(checkout, { FALLOW_TYPE_AWARE_SCOPE_ROOT: checkout });
+    const base = fingerprintsAt(snapshot, {
+      FALLOW_TYPE_AWARE_SCOPE_ROOT: snapshot,
+      FALLOW_TYPE_AWARE_CHECKOUT_SCOPE_ROOT: checkout,
+    });
+    assert.ok(head.parse);
+    assert.equal(base.parse, head.parse);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

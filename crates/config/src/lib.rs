@@ -58,6 +58,8 @@ pub use project_read::{
     scope_generation,
 };
 mod rule_pack;
+mod snapshot_checkout;
+pub use snapshot_checkout::{register_snapshot_checkout, snapshot_checkout_scope};
 mod run_inputs;
 mod source_walk;
 pub mod toml_input;
