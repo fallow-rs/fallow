@@ -148,6 +148,7 @@ pub fn try_drain_and_kill() {
     };
     kill_and_wait(&targets);
     crate::cleanup_paths::try_delete_registered();
+    DRAINED.store(true, Ordering::SeqCst);
 }
 
 /// The targets of the registry, or `None` when another drain already began.

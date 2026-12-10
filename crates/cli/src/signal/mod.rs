@@ -48,6 +48,9 @@ static GRACEFUL: AtomicBool = AtomicBool::new(false);
 /// [`after_pending_exit`] reads it.
 static EXIT_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// True once a signal thread began to end the process.
+static EXITING: AtomicBool = AtomicBool::new(false);
+
 /// The count of termination signals that the process got.
 static SIGNALS: AtomicUsize = AtomicUsize::new(0);
 
@@ -306,8 +309,11 @@ fn platform_install() -> std::io::Result<()> {
 /// thread after the drain. A second signal ends the process at once.
 fn handle_signal(exit_code: i32) {
     let first = SIGNALS.fetch_add(1, Ordering::SeqCst) == 0;
-    SHUTDOWN.store(true, Ordering::SeqCst);
+    // Read the mode before the shutdown flag: the watch loop ends on the
+    // flag and leaves graceful mode, and this signal must still count as a
+    // graceful one.
     let graceful = GRACEFUL.load(Ordering::SeqCst);
+    SHUTDOWN.store(true, Ordering::SeqCst);
     let mut pending = (!graceful).then(PendingExit::start);
     fallow_process::drain_and_kill();
     // The drain returned, so the exit below follows.
@@ -318,8 +324,13 @@ fn handle_signal(exit_code: i32) {
         return;
     }
     if first && fallow_process::reports_on_signal() && !wait_for_report(REPORT_WAIT) {
-        // A later signal ends the process. Two threads in `exit` at one
-        // time are undefined behavior, so this thread never returns.
+        // A later signal ends the process.
+        park_forever();
+    }
+    // Each signal runs on its own thread. Two threads in `exit` at one time
+    // are undefined behavior, so only the first thread here ends the
+    // process.
+    if EXITING.swap(true, Ordering::SeqCst) {
         park_forever();
     }
     BACKGROUND_EXITING.store(true, Ordering::Release);
