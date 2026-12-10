@@ -184,7 +184,10 @@ error by suppressing a downstream detector.
     So a namespace that another star of the same module forwards is not
     followed.
   - In a namespace body, a type name that a body of the same namespace or
-    of an outer namespace declares is not checked.
+    of an outer namespace declares is not checked. A value wrapper name
+    (`Promise`, `Array`, ...) that any body of a namespace with the same
+    name declares, also in `declare global`, counts as shadowed, so a
+    proof type inside that wrapper is not checked.
   - In a Vue or Svelte component, a type name that two script blocks
     bind, where one block declares it as a local type, is not checked.
   - The client `<script>` blocks of an Astro component are not checked.
