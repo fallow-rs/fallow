@@ -119,6 +119,7 @@ impl CliAuditBackend<'_> {
     ) -> BaseKeyRequest<'b> {
         BaseKeyRequest {
             opts: self.opts,
+            host_root: self.host_root,
             base_run: self.base_run(),
             base_ref,
             changed_files: focus,

@@ -17,9 +17,7 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{EngineError, EngineResult};
 
-use crate::base_worktree_context::{
-    AUDIT_CONTEXT_FILE_MAX_BYTES, AUDIT_MATERIALIZED_CONTEXT_DIRS, context_markers,
-};
+use crate::base_worktree_context::{AUDIT_CONTEXT_FILE_MAX_BYTES, context_markers};
 pub use crate::base_worktree_orphans::*;
 pub use crate::base_worktree_registration::*;
 use crate::base_worktree_registration::{
@@ -126,65 +124,20 @@ pub fn audit_materialized_context_fingerprint(
         .iter()
         .map(|name| fingerprint_context_file(root, &root.join(name)))
         .collect();
-    let directories = audit_materialized_context_slots(root, workspace_patterns)
-        .iter()
-        .map(fingerprint_context_directory)
-        .collect();
+    let slots = overlays::audit_materialized_context_slots(root, workspace_patterns);
+    let directories = slots.iter().map(fingerprint_context_directory).collect();
+    let (workspace_links, ignored_outputs) =
+        overlays::fingerprint_ignored_workspace_outputs(root, &slots);
     AuditMaterializedContextFingerprint {
         lockfiles,
         directories,
+        workspace_links,
+        ignored_outputs,
     }
-}
-
-#[derive(Debug)]
-struct AuditMaterializedContextSlot {
-    kind: &'static str,
-    relative: PathBuf,
-    source: PathBuf,
-}
-
-fn audit_materialized_context_slots(
-    root: &Path,
-    workspace_patterns: &[String],
-) -> Vec<AuditMaterializedContextSlot> {
-    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let mut slots = AUDIT_MATERIALIZED_CONTEXT_DIRS
-        .iter()
-        .map(|&kind| AuditMaterializedContextSlot {
-            kind,
-            relative: PathBuf::from(kind),
-            source: canonical_root.join(kind),
-        })
-        .collect::<Vec<_>>();
-
-    for workspace in
-        crate::discover::discover_workspace_packages_with_patterns(root, workspace_patterns)
-    {
-        let Ok(canonical_workspace) = dunce::canonicalize(&workspace.root) else {
-            continue;
-        };
-        let Ok(relative_workspace) = canonical_workspace.strip_prefix(&canonical_root) else {
-            continue;
-        };
-        if relative_workspace.as_os_str().is_empty() {
-            continue;
-        }
-        for &kind in AUDIT_MATERIALIZED_CONTEXT_DIRS {
-            slots.push(AuditMaterializedContextSlot {
-                kind,
-                relative: relative_workspace.join(kind),
-                source: canonical_workspace.join(kind),
-            });
-        }
-    }
-
-    slots.sort_by(|left, right| left.relative.cmp(&right.relative));
-    slots.dedup_by(|left, right| left.relative == right.relative);
-    slots
 }
 
 fn fingerprint_context_directory(
-    slot: &AuditMaterializedContextSlot,
+    slot: &overlays::AuditMaterializedContextSlot,
 ) -> AuditContextDirectoryFingerprint {
     let path = &slot.source;
     let (state, canonical_path, source) = match canonical_context_directory(path) {

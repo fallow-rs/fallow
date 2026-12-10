@@ -102,7 +102,11 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 33 stores the signature evidence of each published entry point
 /// (#6094). A version-32 snapshot holds only one flat map for all entry
 /// points, so the comparison cannot report coverage for each entry point.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 33;
+/// Version 34 includes fingerprints of Git-ignored outputs inside linked
+/// workspace packages in the materialized context key (#6122). A version-33
+/// snapshot was keyed without those files, so editing an ignored build output
+/// could reuse a stale base snapshot.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 34;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -856,12 +860,28 @@ fn config_identity(
     let rule_packs = rule_pack_fingerprints(opts.root, &config.rule_packs);
     Ok((
         AuditConfigFingerprint {
-            path: Some(path.to_string_lossy().to_string()),
+            path: Some(normalize_config_path(opts.root, &path)),
             resolved_hash: Some(format!("{:016x}", xxh3_64(&bytes))),
             rule_packs,
         },
         section,
     ))
+}
+
+/// Normalize a discovered or configured path relative to `root` when it lives
+/// inside `root`, so `--staged` runs in ephemeral temporary worktrees produce
+/// a stable cache key across runs.
+fn normalize_config_path(root: &Path, path: &Path) -> String {
+    if let Ok(relative) = path.strip_prefix(root) {
+        return relative.to_string_lossy().replace('\\', "/");
+    }
+    if let (Ok(canonical_root), Ok(canonical_path)) =
+        (dunce::canonicalize(root), dunce::canonicalize(path))
+        && let Ok(relative) = canonical_path.strip_prefix(&canonical_root)
+    {
+        return relative.to_string_lossy().replace('\\', "/");
+    }
+    path.to_string_lossy().replace('\\', "/")
 }
 
 fn rule_pack_fingerprints(root: &Path, rule_packs: &[String]) -> Vec<AuditRulePackFingerprint> {
@@ -964,6 +984,9 @@ fn coverage_file_fingerprint(file: &Path) -> AuditCoverageFileFingerprint {
 pub(super) struct BaseKeyRequest<'a> {
     /// The head options.
     pub(super) opts: &'a AuditOptions<'a>,
+    /// The checkout that supplies the base worktree overlays (`opts.root`
+    /// except for `--staged`).
+    pub(super) host_root: &'a Path,
     pub(super) base_run: &'a BaseRunInputs,
     pub(super) base_ref: &'a str,
     pub(super) changed_files: &'a FxHashSet<PathBuf>,
@@ -981,6 +1004,7 @@ pub(super) fn audit_base_snapshot_cache_key(
 ) -> Result<Option<AuditBaseSnapshotCacheKey>, ExitCode> {
     let BaseKeyRequest {
         opts,
+        host_root,
         base_run,
         base_ref,
         changed_files,
@@ -1003,9 +1027,16 @@ pub(super) fn audit_base_snapshot_cache_key(
     let base = base_run.options(opts, opts.root, &base_run.config_path, opts.cache_dir);
     let coverage = base.coverage.map(coverage_fingerprint);
     let materialized_context = fallow_engine::repo_refs::audit_materialized_context_fingerprint(
-        opts.root,
+        host_root,
         workspace_patterns,
     );
+    if materialized_context
+        .ignored_outputs
+        .iter()
+        .any(|package| package.incomplete)
+    {
+        return Ok(None);
+    }
     let bytes = AuditCacheKeyBuilder::new(
         AUDIT_BASE_SNAPSHOT_CACHE_VERSION,
         env!("CARGO_PKG_VERSION"),

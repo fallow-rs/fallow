@@ -4,16 +4,83 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{
-    audit_materialized_context_slots, canonical_context_directory, validate_materialized_path,
-};
+use super::{canonical_context_directory, validate_materialized_path};
 use crate::base_worktree_context::{
-    apply_overlay_slot, base_has_slot_parent, remove_overlay_entry,
+    AUDIT_MATERIALIZED_CONTEXT_DIRS, apply_overlay_slot, base_has_slot_parent, remove_overlay_entry,
 };
 use crate::base_worktree_links::{
-    IgnoredOutputLink, ManagedEntry, apply_ignored_output_link, ignored_output_links,
-    workspace_entries,
+    IgnoredOutputLink, ManagedEntry, apply_ignored_output_link, fingerprint_ignored_outputs,
+    ignored_output_links, workspace_entries,
 };
+
+#[derive(Debug)]
+pub(super) struct AuditMaterializedContextSlot {
+    pub(super) kind: &'static str,
+    pub(super) relative: PathBuf,
+    pub(super) source: PathBuf,
+}
+
+pub(super) fn audit_materialized_context_slots(
+    root: &Path,
+    workspace_patterns: &[String],
+) -> Vec<AuditMaterializedContextSlot> {
+    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut slots = AUDIT_MATERIALIZED_CONTEXT_DIRS
+        .iter()
+        .map(|&kind| AuditMaterializedContextSlot {
+            kind,
+            relative: PathBuf::from(kind),
+            source: canonical_root.join(kind),
+        })
+        .collect::<Vec<_>>();
+
+    for workspace in
+        crate::discover::discover_workspace_packages_with_patterns(root, workspace_patterns)
+    {
+        let Ok(canonical_workspace) = dunce::canonicalize(&workspace.root) else {
+            continue;
+        };
+        let Ok(relative_workspace) = canonical_workspace.strip_prefix(&canonical_root) else {
+            continue;
+        };
+        if relative_workspace.as_os_str().is_empty() {
+            continue;
+        }
+        for &kind in AUDIT_MATERIALIZED_CONTEXT_DIRS {
+            slots.push(AuditMaterializedContextSlot {
+                kind,
+                relative: relative_workspace.join(kind),
+                source: canonical_workspace.join(kind),
+            });
+        }
+    }
+
+    slots.sort_by(|left, right| left.relative.cmp(&right.relative));
+    slots.dedup_by(|left, right| left.relative == right.relative);
+    slots
+}
+
+/// Fingerprint workspace links and Git-ignored outputs inside workspace
+/// packages linked from the `node_modules` slots of `slots`.
+pub(super) fn fingerprint_ignored_workspace_outputs(
+    root: &Path,
+    slots: &[AuditMaterializedContextSlot],
+) -> (
+    Vec<fallow_types::audit_cache::AuditWorkspaceLinkFingerprint>,
+    Vec<fallow_types::audit_cache::AuditIgnoredPackageFingerprint>,
+) {
+    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let node_modules_slots: Vec<(PathBuf, PathBuf)> = slots
+        .iter()
+        .filter(|slot| slot.kind == "node_modules")
+        .filter_map(|slot| {
+            canonical_context_directory(&slot.source)
+                .ok()
+                .map(|source| (slot.relative.clone(), source))
+        })
+        .collect();
+    fingerprint_ignored_outputs(&canonical_root, &node_modules_slots)
+}
 
 /// Share dependency and generated context from the host checkout with a base view.
 ///

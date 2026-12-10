@@ -400,3 +400,183 @@ fn audit_brief_starts_the_companion_with_many_ignored_files() {
 
     assert_eq!(changed_keys(&json), keys(&["g"]), "{json}");
 }
+
+/// The number of base snapshot files in the cache of `root`.
+fn snapshot_count(root: &Path) -> usize {
+    let cache = root.join(".fallow/cache");
+    let snapshots = fs::read_dir(&cache)
+        .expect("the cache dir should exist")
+        .filter_map(Result::ok)
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("audit-base-v")
+        })
+        .expect("the base snapshot dir should exist")
+        .path();
+    fs::read_dir(snapshots)
+        .expect("the base snapshot dir should be readable")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "bin"))
+        .count()
+}
+
+/// Run `fallow audit --brief` through a counting wrapper around the type-aware
+/// sidecar and return `(json, sidecar_calls)`.
+fn counted_audit_brief(
+    root: &Path,
+    wrapper: &Path,
+    log: &Path,
+    extra: &[&str],
+) -> (serde_json::Value, usize) {
+    let _ = fs::remove_file(log);
+    let root_arg = root.to_str().expect("root should be utf-8");
+    let mut args = vec![
+        "audit", "--root", root_arg, "--base", "main", "--brief", "--format", "json", "--quiet",
+    ];
+    args.extend_from_slice(extra);
+    let output = crate::common::type_aware_sidecar_command(&args)
+        .env("FALLOW_TYPE_AWARE_BIN", wrapper)
+        .output()
+        .expect("fallow audit should run");
+    let output = crate::common::CommandOutput::from_process(output);
+    assert!(
+        output.code <= 1,
+        "brief audit failed: stdout: {}\nstderr: {}",
+        output.stdout,
+        output.stderr
+    );
+    let calls = fs::read_to_string(log).map_or(0, |text| text.lines().count());
+    (crate::common::parse_json(&output), calls)
+}
+
+fn setup_ignored_workspace_repo(root: &Path, link: SiblingLink) {
+    write_files(root, &[(".gitignore", "node_modules\n.fallow\ndist\n")]);
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name": "root", "private": true, "workspaces": ["packages/*"]}"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions": {"strict": true, "module": "esnext", "moduleResolution": "bundler"}, "include": ["packages/app/src/**/*.ts"]}"#,
+            ),
+            (
+                ".fallowrc.json",
+                r#"{"typeAware": {"enabled": true}, "publicPackages": ["app"]}"#,
+            ),
+            (
+                "packages/app/package.json",
+                r#"{"name": "app", "version": "1.0.0", "exports": {".": "./src/index.ts"}, "dependencies": {"sib": "1.0.0"}}"#,
+            ),
+            ("packages/app/src/index.ts", APP_BASE),
+            (
+                "packages/sib/package.json",
+                r#"{"name": "sib", "version": "1.0.0", "types": "dist/index.d.ts"}"#,
+            ),
+            (
+                "packages/sib/dist/index.d.ts",
+                "export declare function make(): number;\n",
+            ),
+        ],
+    );
+    match link {
+        SiblingLink::Root => {
+            fs::create_dir_all(root.join("node_modules")).unwrap();
+            std::os::unix::fs::symlink("../packages/sib", root.join("node_modules/sib")).unwrap();
+        }
+        SiblingLink::Package => {
+            fs::create_dir_all(root.join("packages/app/node_modules")).unwrap();
+            std::os::unix::fs::symlink("../../sib", root.join("packages/app/node_modules/sib"))
+                .unwrap();
+        }
+    }
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    write_files(root, &[("packages/app/src/index.ts", APP_HEAD)]);
+    commit_all(root, "change");
+}
+
+/// Changing an ignored build output of a linked workspace package must
+/// invalidate the cached base snapshot so `public_api_changed` matches
+/// `--no-cache`, while an unchanged run reuses the cached base snapshot
+/// (#6122).
+#[test]
+fn audit_brief_invalidates_base_cache_when_ignored_workspace_output_changes() {
+    for link in [SiblingLink::Root, SiblingLink::Package] {
+        let tmp = TempDir::new().expect("temp dir should be created");
+        let root = tmp.path().join("repo");
+        setup_ignored_workspace_repo(&root, link);
+
+        let sidecar = std::path::PathBuf::from(
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("../../tools/type-aware-sidecar/fallow-type-aware.mjs");
+        let calls_log = tmp.path().join("sidecar-calls.log");
+        let wrapper = tmp.path().join("count-sidecar.sh");
+        fallow_engine::stub_executable::write_stub_executable(
+            &wrapper,
+            &format!(
+                "#!/bin/sh\necho call >> '{}'\nexec '{}' \"$@\"\n",
+                calls_log.display(),
+                sidecar.display()
+            ),
+        );
+
+        let (cold, cold_calls) = counted_audit_brief(&root, &wrapper, &calls_log, &[]);
+        assert_eq!(changed_keys(&cold), keys(&["g"]), "cold run: {cold}");
+        assert_eq!(
+            snapshot_count(&root),
+            1,
+            "cold run stores one base snapshot"
+        );
+        assert!(
+            cold_calls >= 2,
+            "cold run invokes sidecar for head and base"
+        );
+
+        let (warm, warm_calls) = counted_audit_brief(&root, &wrapper, &calls_log, &[]);
+        assert_eq!(changed_keys(&warm), keys(&["g"]), "warm run: {warm}");
+        assert_eq!(
+            snapshot_count(&root),
+            1,
+            "unchanged ignored output must reuse the base snapshot"
+        );
+        assert!(
+            warm_calls < cold_calls,
+            "warm run must skip the base sidecar pass: warm={warm_calls}, cold={cold_calls}"
+        );
+
+        // Mutate only the ignored declaration file in the linked package.
+        write_files(
+            &root,
+            &[(
+                "packages/sib/dist/index.d.ts",
+                "export declare function make(): string;\n",
+            )],
+        );
+
+        let (invalidated, invalidated_calls) =
+            counted_audit_brief(&root, &wrapper, &calls_log, &[]);
+        let (uncached, _) = counted_audit_brief(&root, &wrapper, &calls_log, &["--no-cache"]);
+        assert_eq!(
+            changed_keys(&invalidated),
+            changed_keys(&uncached),
+            "cached run after ignored output change must match --no-cache: cached={invalidated}\nuncached={uncached}"
+        );
+        assert_eq!(changed_keys(&invalidated), keys(&["g"]));
+        assert_eq!(
+            snapshot_count(&root),
+            2,
+            "changed ignored output must write a new base snapshot"
+        );
+        assert_eq!(
+            invalidated_calls, cold_calls,
+            "invalidated run must recompute the base sidecar pass"
+        );
+    }
+}
