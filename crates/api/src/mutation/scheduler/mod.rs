@@ -22,10 +22,7 @@ use super::setup_timeout::{self_check_help, setup_timeout_hint};
 use super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
 use super::{MutationProgress, MutationProgressSink, RetryScope};
 use reserve::{CompanionStart, PhaseDeadline, Retry};
-use retry_set::{
-    WideTime, confirmation_tests, fastest_first, narrow_key, retry_extra_ms, retry_order,
-    retry_status, whole_files,
-};
+use retry_set::{confirmation_tests, fastest_first, narrow_key, retry_extra_ms, whole_files};
 
 mod adopt;
 mod attempt;
@@ -36,12 +33,14 @@ pub(super) mod control;
 mod dry_facts;
 mod dry_phase;
 mod dry_store;
+mod error_kill;
 mod issues;
 mod kill_order;
 mod loop_rest;
 mod primary;
 mod time_cap;
 mod timeout_check;
+mod timeout_confirm;
 pub use time_cap::CappedMutant;
 use time_cap::JobStart;
 mod reach_select;
@@ -64,14 +63,12 @@ use dry_store::joined_dry_phase;
 pub use dry_store::{DryRunEntry, DryRunLookup, StoredDryRun};
 use issues::{no_covering_test_message, static_map_miss_issue, undiscovered_issue};
 use primary::{Primary, start_primary};
-use targets::{
-    TargetFiles, check_targets, config_targets, confirmed_kill, job_targets, retries_unique_kill,
-};
+use targets::{TargetFiles, check_targets, config_targets, job_targets, retries_unique_kill};
 use window::{loop_budget_ms, round_ms, scaled_ms, timeout_ms};
 mod stored;
 
 pub use stored::{CachedResult, OutcomeJournal, ResultLookup};
-use stored::{FirstRun, FirstRuns, job_key, journal_first_run, journal_retry, record_stored};
+use stored::{job_key, journal_first_run, record_stored};
 
 use control::{
     CONFIRMATION_RUN_FAILURE, CONTROL_RUN_FAILURE, ControlCheck, ControlMemo, ControlOutcome,
@@ -458,6 +455,16 @@ struct Job {
     /// runner gave a result. A control run then measures the host before
     /// the retry, see [`Worker::widen_for_load`] (issue #5561).
     watchdog_retry: bool,
+    /// `(timeout_ms, setup_ms)` before [`Worker::widen_for_load`] expanded the
+    /// window, so a follow-up confirmation pass can re-clamp to the remaining
+    /// time budget at dispatch.
+    load_widened_from: Option<(u64, u64)>,
+    /// The job is the confirmation retry of a load-era non-assertion error
+    /// kill (issue #6127).
+    error_kill_retry: bool,
+    /// True when `--mutant-time-cap` stopped this job before all covering
+    /// tests ran, so its `tests` are a strict subset of its covering tests.
+    partial_stages: bool,
 }
 
 impl Job {
@@ -534,6 +541,12 @@ struct Attempt {
     no_result: bool,
     /// What stopped a `timeout` run. `None` for each other status.
     timeout_cause: Option<MutantTimeoutCause>,
+    /// True when a load-era non-assertion error kill passed its control check
+    /// and must repeat under the mutant before being accepted (issue #6127).
+    error_kill_unconfirmed: bool,
+    /// True when `confirm_new_killer` converted a new-killer failure whose
+    /// control check failed or timed out into a fallback `survived` attempt.
+    synthetic_survivor: bool,
 }
 
 /// A companion that has sent `ready`, with a dry run or a taken test index.
@@ -631,57 +644,104 @@ impl<'a> Worker<'a> {
         caps: Capabilities,
         bail: bool,
     ) -> Result<Attempt, ScheduleError> {
-        let needs_reload = !caps.hot_switch || (job.static_mutant && !caps.fresh_modules_per_run);
-        if needs_reload && self.link.is_some() {
-            self.reload();
-        }
-        match self.ensure_for(job, caps) {
-            Ok(_) => {}
-            Err(EnsureError::Fatal(error)) => return Err(error),
-            Err(EnsureError::Fault(message, tail)) => {
-                self.reset();
-                return Ok(Attempt::runtime_error(job, message, tail));
+        loop {
+            let needs_reload =
+                !caps.hot_switch || (job.static_mutant && !caps.fresh_modules_per_run);
+            if needs_reload && self.link.is_some() {
+                self.reload();
+            }
+            match self.ensure_for(job, caps) {
+                Ok(_) => {}
+                Err(EnsureError::Fatal(error)) => return Err(error),
+                Err(EnsureError::Fault(message, tail)) => {
+                    self.reset();
+                    return Ok(Attempt::runtime_error(job, message, tail));
+                }
+            }
+            let (tests, dropped_tests): (Vec<String>, Vec<String>) =
+                job.tests.iter().cloned().partition(|test| {
+                    self.known_tests.contains(test) && !self.memo.is_failed(test)
+                });
+            if tests.is_empty() {
+                return Ok(self.no_tests_left(job, dropped_tests));
+            }
+            let worker_mode = match self.worker_mode_for(job, &tests, caps) {
+                worker_checks::ModeStep::Mode(mode) => mode,
+                worker_checks::ModeStep::Restart => continue,
+            };
+            let taken = self.taken_of(&tests);
+            let (mut attempt, load_kill, mut has_error_killer, loop_rest) =
+                self.dispatch_run(job, &tests, bail, worker_mode);
+            attempt.kill_matrix_complete &= dropped_tests.is_empty();
+            attempt.dropped_tests = dropped_tests;
+            let attempt =
+                self.check_unrun_after_loop((job, caps), &loop_rest, worker_mode, attempt);
+            has_error_killer |= attempt.failure_kind == Some(MutantFailureKind::Error);
+            if job.static_mutant && !caps.fresh_modules_per_run && self.link.is_some() {
+                self.reload();
+            }
+            let attempt = match self.prove_taken(job, &tests, caps, attempt, &taken)? {
+                Proven::Kept(attempt) => attempt,
+                Proven::Rerun => continue,
+                Proven::Fault(fault) => return Ok(fault),
+            };
+            match self.confirm_kill(
+                (job, caps),
+                &tests,
+                attempt,
+                (bail, load_kill, has_error_killer),
+                &taken,
+            )? {
+                error_kill::ErrorKillCheck::Kept(attempt) => return Ok(attempt),
+                error_kill::ErrorKillCheck::Rerun => {
+                    if reserve::expired(self.config) {
+                        return Ok(Attempt::decided(MutantStatus::Pending, None, None));
+                    }
+                }
             }
         }
-        let (tests, dropped_tests): (Vec<String>, Vec<String>) = job
-            .tests
-            .iter()
-            .cloned()
-            .partition(|test| self.known_tests.contains(test) && !self.memo.is_failed(test));
-        if tests.is_empty() {
-            return Ok(self.no_tests_left(job, dropped_tests));
-        }
-        let worker_mode = match self.worker_mode_for(job, &tests, caps) {
-            worker_checks::ModeStep::Mode(mode) => mode,
-            worker_checks::ModeStep::Restart => return self.attempt_tests(job, caps, bail),
-        };
+    }
+
+    /// Sends one `run` request for `job` on the current companion and
+    /// classifies its response.
+    fn dispatch_run(
+        &mut self,
+        job: &Job,
+        tests: &[String],
+        bail: bool,
+        worker_mode: Option<super::protocol::RunWorkerMode>,
+    ) -> (Attempt, bool, bool, Vec<String>) {
         let request = Request::Run(RunRequest {
             mutant_id: Some(job.id.clone()),
-            test_ids: tests.clone(),
+            test_ids: tests.to_vec(),
             timeout_ms: job.timeout_ms,
             loop_budget_ms: Some(job.loop_budget_ms),
             bail,
             worker_mode,
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
-        let taken = self.taken_of(&tests);
         let Some(link) = self.link.as_mut() else {
-            return Ok(Attempt::runtime_error(
-                job,
-                "the companion is gone".to_owned(),
-                None,
-            ));
+            return (
+                Attempt::runtime_error(job, "the companion is gone".to_owned(), None),
+                false,
+                false,
+                Vec::new(),
+            );
         };
         let mut load_kill = false;
+        let mut has_error_killer = false;
         let mut loop_rest = Vec::new();
-        let mut attempt = match link.request(&request, watchdog) {
-            Ok(Response::Run(result)) => match self.memo.modes.classified(job, &tests, &result) {
+        let attempt = match link.request(&request, watchdog) {
+            Ok(Response::Run(result)) => match self.memo.modes.classified(job, tests, &result) {
                 Ok((status, killed_by)) => {
                     load_kill = is_load_kill(&result, status, killed_by.as_ref());
                     if bail && status == MutantStatus::Timeout {
-                        loop_rest = loop_rest::unrun_after_loop(&tests, &result);
+                        loop_rest = loop_rest::unrun_after_loop(tests, &result);
                     }
-                    Attempt::of_run(job, &tests, &result, (status, killed_by), bail)
+                    let attempt = Attempt::of_run(job, tests, &result, (status, killed_by), bail);
+                    has_error_killer = error_kill::has_error_killer(&result, &attempt, bail);
+                    self.note_slow_run(job, &attempt);
+                    attempt
                 }
                 Err(reason) => {
                     self.reset();
@@ -693,6 +753,7 @@ impl<'a> Worker<'a> {
                 Attempt::runtime_error(job, "run gave no run_result".to_owned(), None)
             }
             Err(LinkFault::Timeout) => {
+                self.memo.load.note(self.config.clock.now());
                 self.reset();
                 Attempt {
                     no_result: true,
@@ -705,24 +766,7 @@ impl<'a> Worker<'a> {
                 Attempt::runtime_error(job, fault.to_string(), tail)
             }
         };
-        attempt.kill_matrix_complete &= dropped_tests.is_empty();
-        attempt.dropped_tests = dropped_tests;
-        let attempt = self.check_unrun_after_loop((job, caps), &loop_rest, worker_mode, attempt);
-        if job.static_mutant && !caps.fresh_modules_per_run && self.link.is_some() {
-            self.reload();
-        }
-        let attempt = match self.prove_taken(job, &tests, caps, attempt, &taken)? {
-            Proven::Kept(attempt) => attempt,
-            Proven::Rerun => return self.attempt_tests(job, caps, bail),
-            Proven::Fault(fault) => return Ok(fault),
-        };
-        if load_kill {
-            return self.confirm_load_kill(job, &tests, caps, attempt);
-        }
-        if attempt.status == MutantStatus::Killed && job.is_new_killer(attempt.killed_by.as_ref()) {
-            return self.confirm_new_killer(job, &tests, caps, attempt);
-        }
-        Ok(attempt)
+        (attempt, load_kill, has_error_killer, loop_rest)
     }
 
     /// The attempt of a job with no covering test left in the companion:
@@ -822,6 +866,7 @@ impl<'a> Worker<'a> {
             survived.dropped_tests.sort();
             survived.dropped_tests.dedup();
             survived.settled = true;
+            survived.synthetic_survivor = true;
             survived
         };
         // Another worker can mark the killer as failed after this mutant
@@ -1209,7 +1254,6 @@ fn build_jobs(
             .map_or(0, |(_, retry_total)| retry_extra_ms(*retry_total, total));
         let confirmation = confirmation.map(|(set, _)| set);
         let setup = facts.setup_of(&tests);
-        let setup_ms = scaled_ms(setup);
         let test_files = split::files_of(facts, &tests);
         let targets = job_targets(context, &tests);
         let cache_key = job_key(context, mutant, (&tests, &targets), &test_files)
@@ -1224,24 +1268,19 @@ fn build_jobs(
         ) {
             continue;
         }
-        let job = Job {
-            id: mutant.id.clone(),
-            loop_settles: facts.measured(&tests),
+        let job = build_job(
+            mutant.id.clone(),
+            facts,
             tests,
             targets,
-            timeout_ms: timeout_ms(total),
-            loop_budget_ms: loop_budget_ms(timeout_ms(total)),
-            setup_ms,
+            total,
+            setup,
             static_mutant,
             test_files,
             cache_key,
             confirmation,
-            first_tests: Vec::new(),
             retry_extra_ms,
-            estimate_ms: scaled_ms(total + setup),
-            part: None,
-            watchdog_retry: false,
-        };
+        );
         if static_mutant {
             statics.push(job);
         } else {
@@ -1252,6 +1291,47 @@ fn build_jobs(
     let mut jobs: Vec<Job> = regular.into_iter().map(|(_, job)| job).collect();
     jobs.extend(statics);
     jobs
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal job builder factored out of build_jobs"
+)]
+fn build_job(
+    id: String,
+    facts: &DryRunFacts,
+    tests: Vec<String>,
+    targets: Vec<String>,
+    total: f64,
+    setup: f64,
+    static_mutant: bool,
+    test_files: Vec<String>,
+    cache_key: Option<String>,
+    confirmation: Option<(Vec<String>, u64)>,
+    retry_extra_ms: u64,
+) -> Job {
+    let timeout = timeout_ms(total);
+    Job {
+        id,
+        loop_settles: facts.measured(&tests),
+        tests,
+        targets,
+        timeout_ms: timeout,
+        loop_budget_ms: loop_budget_ms(timeout),
+        setup_ms: scaled_ms(setup),
+        static_mutant,
+        test_files,
+        cache_key,
+        confirmation,
+        first_tests: Vec::new(),
+        retry_extra_ms,
+        estimate_ms: scaled_ms(total + setup),
+        part: None,
+        watchdog_retry: false,
+        load_widened_from: None,
+        error_kill_retry: false,
+        partial_stages: false,
+    }
 }
 
 /// Shared state of the worker threads of one phase.
@@ -1674,7 +1754,10 @@ fn record_first_runs(
                 watchdog_retry: attempt.no_result,
                 ..job.clone().with_doubled_timeout()
             }),
-            Retry::Same => Some(job.clone()),
+            Retry::Same => Some(Job {
+                error_kill_retry: attempt.error_kill_unconfirmed,
+                ..job.clone()
+            }),
             Retry::None => None,
         };
         if let Some(suspect) = suspect {
@@ -1702,7 +1785,11 @@ fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
         }
         MutantStatus::Survived => Retry::Confirmation,
         MutantStatus::Timeout if !attempt.settled => Retry::DoubledTimeout,
-        MutantStatus::Killed if retries_unique_kill(target_full, job, attempt) => Retry::Same,
+        MutantStatus::Killed
+            if retries_unique_kill(target_full, job, attempt) || attempt.error_kill_unconfirmed =>
+        {
+            Retry::Same
+        }
         _ => Retry::None,
     }
 }
@@ -1737,107 +1824,6 @@ fn run_first_pass(
     let mut attempts = attempts;
     job_start.settle(&mut attempts, outcome);
     Ok(attempts)
-}
-
-/// Runs each suspect of `retry_of` again in a new companion (section 10),
-/// see `retry_set::retried_status`. Host load alone can make a test time out,
-/// so a single timeout is not proof of detection. The retry stays inside the time budget: a
-/// mutant that gets no retry before the deadline keeps its first status and
-/// is listed in [`ScheduleOutcome::unretried`].
-fn retry_suspects(
-    runner: PhaseRunner<'_>,
-    facts: &DryRunFacts,
-    mut suspects: Vec<Job>,
-    mut first_runs: FxHashMap<String, MutantAttempt>,
-    outcome: &mut ScheduleOutcome,
-) -> Result<(), ScheduleError> {
-    retry_order(&mut suspects, runner.config.deadline.is_some(), |job| {
-        outcome
-            .results
-            .get(&job.id)
-            .is_some_and(|first| first.status == MutantStatus::Timeout)
-    });
-    let mut retry_files: Vec<String> = suspects
-        .iter()
-        .flat_map(|job| &job.tests)
-        .filter_map(|test| facts.passing.get(test).map(|(file, _)| file.clone()))
-        .collect();
-    retry_files.sort();
-    retry_files.dedup();
-    let firsts: FirstRuns = suspects
-        .iter()
-        .filter_map(|job| {
-            let first = outcome.results.get(&job.id)?;
-            Some((
-                job.id.clone(),
-                FirstRun {
-                    status: first.status,
-                    duration_ms: first.duration_ms,
-                    killing_tests: first.killing_tests.clone(),
-                },
-            ))
-        })
-        .collect();
-    let wide = WideTime::default();
-    let finished = |job: &Job, attempt: &Attempt| {
-        wide.add(job, attempt);
-        journal_retry(runner.config, &firsts, job, attempt);
-    };
-    let (retries, workers) = run_phase(
-        runner,
-        &retry_files,
-        suspects,
-        PhaseDeadline::retries(runner.config),
-        (Vec::new(), &finished, facts, None),
-        |done, total| MutationProgress::Retries { done, total },
-    )?;
-    outcome.timings.retry_wide_worker = wide.total();
-    note_control_failures(outcome, facts, runner.memo);
-    for (job, attempt) in retries {
-        if attempt.status == MutantStatus::Pending {
-            outcome.unretried.push(job.id);
-            continue;
-        }
-        let first = outcome.results.get(&job.id);
-        let first_status = first.map_or(MutantStatus::Survived, |first| first.status);
-        let status = retry_status(first_status, &job, &attempt);
-        let (status, attempt) = match first {
-            Some(first) if first_status == MutantStatus::Killed => {
-                confirmed_kill(first, status, attempt)
-            }
-            _ => (status, attempt),
-        };
-        // A kill reports the run that killed the mutant. Each other status
-        // keeps the first run, so a retry never shortens a timeout.
-        let duration_ms = if status == MutantStatus::Killed {
-            attempt.duration_ms
-        } else {
-            first.and_then(|first| first.duration_ms)
-        };
-        let id = job.id.clone();
-        let attempts: Vec<MutantAttempt> = first_runs
-            .remove(&id)
-            .into_iter()
-            .chain([attempt_record(&attempt)])
-            .collect();
-        record(
-            workers,
-            outcome,
-            facts,
-            runner.memo,
-            job,
-            Attempt {
-                status,
-                duration_ms,
-                ..attempt
-            },
-        );
-        if let Some(result) = outcome.results.get_mut(&id) {
-            result.retried = true;
-            result.attempts = attempts;
-        }
-    }
-    Ok(())
 }
 
 /// The dry-run test ids that the `--kill-matrix-for` targets select. `None`
@@ -1962,7 +1948,7 @@ pub fn run_schedule_with_progress(
     let (suspects, first_runs) = record_first_runs(config, &mut outcome, &facts, &memo, attempts);
     if !suspects.is_empty() {
         let retry_started = config.clock.now();
-        retry_suspects(runner, &facts, suspects, first_runs, &mut outcome)?;
+        timeout_confirm::retry_suspects(runner, &facts, suspects, first_runs, &mut outcome)?;
         outcome.timings.retry = config.clock.now().saturating_duration_since(retry_started);
     }
     start.restore_covering(&mut outcome);

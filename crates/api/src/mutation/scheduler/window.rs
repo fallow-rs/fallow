@@ -2,7 +2,7 @@
 //! budget that the companion checks inside a test (section 8).
 
 /// The fixed part of `timeout_ms` (section 8, the Stryker default).
-const TIMEOUT_BASE_MS: u64 = 5000;
+pub(super) const TIMEOUT_BASE_MS: u64 = 5000;
 /// The factor on the covering-test duration (section 8, the Stryker default).
 const TIMEOUT_FACTOR: f64 = 1.5;
 /// The fixed part of `loop_budget_ms`. The companion stops a test of a mutant

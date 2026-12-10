@@ -26,6 +26,8 @@ impl Attempt {
             settled: false,
             no_result: false,
             timeout_cause: None,
+            error_kill_unconfirmed: false,
+            synthetic_survivor: false,
         }
     }
 
@@ -44,6 +46,8 @@ impl Attempt {
             settled: true,
             no_result: false,
             timeout_cause: None,
+            error_kill_unconfirmed: false,
+            synthetic_survivor: false,
         }
     }
 
@@ -71,6 +75,8 @@ impl Attempt {
             settled: false,
             no_result: false,
             timeout_cause,
+            error_kill_unconfirmed: false,
+            synthetic_survivor: false,
         }
     }
 

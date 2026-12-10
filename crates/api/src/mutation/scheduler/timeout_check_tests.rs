@@ -80,11 +80,11 @@ fn a_timeout_with_a_slow_control_run_gets_the_doubled_retry() {
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(
         status(&outcome, "m1"),
-        MutantStatus::Flaky,
+        MutantStatus::Survived,
         "a control run of more than half the timeout shows a loaded host"
     );
     let runs = spawner.runs();
-    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.len(), 3);
     assert_eq!(runs[1].1.timeout_ms, 2 * runs[0].1.timeout_ms);
 }
 
@@ -107,8 +107,12 @@ fn a_timeout_whose_control_run_does_not_pass_gets_the_doubled_retry() {
             Ok(run_result(run, control, Some(&tid("t1"))))
         });
         let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-        assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky, "{control:?}");
-        assert_eq!(spawner.runs().len(), 2, "{control:?}");
+        assert_eq!(
+            status(&outcome, "m1"),
+            MutantStatus::Survived,
+            "{control:?}"
+        );
+        assert_eq!(spawner.runs().len(), 3, "{control:?}");
     }
 }
 
@@ -116,9 +120,9 @@ fn a_timeout_whose_control_run_does_not_pass_gets_the_doubled_retry() {
 fn a_control_run_with_no_result_gets_the_doubled_retry_in_a_new_companion() {
     let spawner = with_load_check(timeout_then_survived(), |_| Err(LinkFault::Timeout));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     let runs = spawner.runs();
-    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.len(), 3);
     assert_eq!(runs[1].0, 1);
 }
 
@@ -255,7 +259,11 @@ fn a_fast_control_run_that_did_not_run_each_test_gets_the_doubled_retry() {
             Ok(Response::Run(change(result)))
         });
         let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-        assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky, "case {case}");
-        assert_eq!(spawner.runs().len(), 2, "case {case}");
+        assert_eq!(
+            status(&outcome, "m1"),
+            MutantStatus::Survived,
+            "case {case}"
+        );
+        assert_eq!(spawner.runs().len(), 3, "case {case}");
     }
 }

@@ -1280,8 +1280,10 @@ exception (see [Timeouts](#timeouts)).
 | `survived` | `survived` | `survived` |
 | `survived` | `timeout` | `survived` |
 | `timeout` | `timeout` | `timeout` |
-| `timeout` | `killed` | `killed` |
+| `timeout` | `killed` | `killed` (after confirmation when an error kill occurs under load) |
+| `timeout` | `survived` | confirmation pass: `survived` on clean survival, `killed` on a new confirmation killer, else `flaky` |
 | `survived` | `killed` by a test that the first run did not execute | `killed` |
+| `killed` (non-assertion error under load) | `killed` | `killed` |
 | any | `runtime_error` | `runtime_error` |
 | any | other result | `flaky` |
 
@@ -1290,6 +1292,18 @@ exception (see [Timeouts](#timeouts)).
   the retry time out, so the timeout is no proof that the tests detect the
   mutant. A `killed` retry of a survivor gives `flaky` when a test of the
   first run kills it.
+- An unsettled first-pass `timeout` whose doubled-timeout retry returns
+  `survived` runs a confirmation pass instead of becoming `flaky`
+  (issue #6127). When the mutant has whole-file confirmation tests, the
+  confirmation pass widens to those tests and keeps the timeout and loop
+  budget at least doubled. A second clean survival confirms `survived` and
+  lets the cache and journal store it. A kill by a new confirmation test is
+  `killed` after its control check. A timeout or a kill by a covering test
+  that passed in the retry gives `flaky`. If the `--time-budget` deadline
+  ends before the confirmation pass runs, the mutant keeps `survived` as an
+  unretried result so the cache does not store it. A staged mutant that
+  timed out before all covering tests ran stays `flaky` on a surviving
+  retry.
 - The retry of a survivor runs each passing test of the files of its
   covering tests, not only the covering tests (issue #3670). The per-test
   hits of the dry run name only the tests that execute the mutated code. A
@@ -1350,8 +1364,16 @@ exception (see [Timeouts](#timeouts)).
   - A real hang on a quiet host costs one more control run. On a loaded
     host, the retry window of a hang grows with the load, at most to 8 times
     the doubled window.
-- A `killed` result gets no retry. In repeated runs under host load, no
-  kill became a survivor, and a retry of each kill doubles the run time.
+- An assertion `killed` result gets no retry. In repeated runs under host
+  load, assertion kills stayed stable, and a retry of every kill doubles the
+  run time. Under recent host load or timeouts (or after a slow run), a
+  non-assertion `error` kill runs a fresh control check on the failing test
+  (issue #6127). If the control run reproduces the failure, the scheduler
+  marks that test as a baseline failure and reruns the remaining covering
+  tests (or reports `no_coverage` when none remain). If the control run
+  passes, the mutant runs again in a new companion so a transient error that
+  does not repeat under the mutant becomes `flaky` instead of a cached
+  `killed` verdict.
 - A retry starts only before the `--time-budget` deadline. A mutant that
   gets no retry keeps its first status, and the completion is `partial`
   (`time-budget`).

@@ -6,9 +6,12 @@ use fallow_output::MutantStatus;
 use rustc_hash::FxHashMap;
 
 use super::super::protocol::Ready;
+use super::retry_set::{retry_status, timeout_confirmation_status};
+use super::targets::same_kill_evidence;
+use super::timeout_confirm::{ConfirmKind, PendingConfirms};
 use super::{
     Attempt, DryRunFacts, Job, JobContext, MutantOutcome, Retry, ScheduleConfig, ScheduleOutcome,
-    ScheduledMutant, retry_of, retry_status,
+    ScheduledMutant, retry_of,
 };
 
 /// A result of an earlier run.
@@ -232,12 +235,14 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
     );
 }
 
-/// The first run of a retried mutant: its status, duration and killing
-/// tests.
+/// The first run of a retried mutant: its status, duration, killer, killing
+/// tests and matrix completeness.
 pub(super) struct FirstRun {
     pub(super) status: MutantStatus,
     pub(super) duration_ms: Option<u64>,
+    pub(super) killed_by: Option<String>,
     pub(super) killing_tests: Vec<String>,
+    pub(super) kill_matrix_complete: bool,
 }
 
 /// The first run of each retried mutant.
@@ -261,9 +266,14 @@ pub(super) fn journal_retry(
     // the same tests (see `confirmed_kill`). The first run was complete, so
     // the retry alone gives the evidence.
     if first == MutantStatus::Killed {
-        let same_killers = firsts
-            .get(&job.id)
-            .is_some_and(|first| sorted(&first.killing_tests) == sorted(&retry.killing_tests));
+        let Some(first_run) = firsts.get(&job.id) else {
+            return;
+        };
+        let same_killers = same_kill_evidence(
+            first_run.killed_by.as_deref(),
+            &first_run.killing_tests,
+            retry,
+        );
         if retry.status == MutantStatus::Killed && same_killers {
             journal_result(
                 config,
@@ -271,12 +281,16 @@ pub(super) fn journal_retry(
                 &CachedResult {
                     status: MutantStatus::Killed,
                     killing_tests: retry.killing_tests.clone(),
-                    kill_matrix_complete: retry.kill_matrix_complete,
+                    kill_matrix_complete: first_run.kill_matrix_complete
+                        && retry.kill_matrix_complete,
                     killed_by: retry.killed_by.clone(),
                     duration_ms: retry.duration_ms,
                 },
             );
         }
+        return;
+    }
+    if first == MutantStatus::Timeout && retry.error_kill_unconfirmed {
         return;
     }
     let result = match retry_status(first, job, retry) {
@@ -299,9 +313,53 @@ pub(super) fn journal_retry(
     journal_result(config, job, &result);
 }
 
-fn sorted(tests: &[String]) -> Vec<&String> {
-    let mut tests: Vec<&String> = tests.iter().collect();
-    tests.sort_unstable();
-    tests.dedup();
-    tests
+/// Journals a confirmed timeout retry when the confirmation pass makes it
+/// final: a confirmed `survived` without dropped tests, or a confirmed `killed`.
+pub(super) fn journal_timeout_confirmation(
+    config: &ScheduleConfig,
+    pending: &PendingConfirms,
+    job: &Job,
+    confirm: &Attempt,
+) {
+    let Some(entry) = pending.get(&job.id) else {
+        return;
+    };
+    let result = match &entry.kind {
+        ConfirmKind::TimeoutSurvivor => match timeout_confirmation_status(job, confirm) {
+            MutantStatus::Killed => CachedResult {
+                status: MutantStatus::Killed,
+                killing_tests: confirm.killing_tests.clone(),
+                kill_matrix_complete: confirm.kill_matrix_complete,
+                killed_by: confirm.killed_by.clone(),
+                duration_ms: confirm.duration_ms,
+            },
+            MutantStatus::Survived if confirm.dropped_tests.is_empty() => CachedResult {
+                status: MutantStatus::Survived,
+                killing_tests: Vec::new(),
+                kill_matrix_complete: confirm.kill_matrix_complete,
+                killed_by: None,
+                duration_ms: entry.retry_duration.or(confirm.duration_ms),
+            },
+            _ => return,
+        },
+        ConfirmKind::TimeoutErrorKill {
+            killed_by,
+            killing_tests,
+            kill_matrix_complete,
+        } => {
+            if confirm.status != MutantStatus::Killed
+                || !same_kill_evidence(killed_by.as_deref(), killing_tests, confirm)
+            {
+                return;
+            }
+            CachedResult {
+                status: MutantStatus::Killed,
+                killing_tests: confirm.killing_tests.clone(),
+                kill_matrix_complete: *kill_matrix_complete && confirm.kill_matrix_complete,
+                killed_by: confirm.killed_by.clone(),
+                duration_ms: confirm.duration_ms,
+            }
+        }
+    };
+    journal_result(config, job, &result);
 }

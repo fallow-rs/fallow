@@ -68,14 +68,29 @@ impl Phase<'_> {
         if job.watchdog_retry && self.start.is_none() {
             let widened = worker.widen_for_load(job, self.caps)?;
             let attempt = worker.run_with_retry(&widened, self.caps)?;
+            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+                worker.memo.load.note(worker.config.clock.now());
+            }
             return Ok((Some(widened), attempt));
+        }
+        if self.start.is_none() && job.load_widened_from.is_some() {
+            let Some(clamped) = job.clamp_load_window(worker.budget_left_ms()) else {
+                return Ok((None, Attempt::decided(MutantStatus::Pending, None, None)));
+            };
+            let attempt = worker.run_with_retry(&clamped, self.caps)?;
+            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+                worker.memo.load.note(worker.config.clock.now());
+            }
+            return Ok((Some(clamped), attempt));
         }
         let attempt = worker.run_with_retry(job, self.caps)?;
         if !job.loop_settles {
-            let attempt = worker.recheck_foreign_window(job, self.caps, attempt)?;
-            return Ok((None, attempt));
+            return worker.recheck_foreign_window(job, self.caps, attempt);
         }
         if self.start.is_none() {
+            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+                worker.memo.load.note(worker.config.clock.now());
+            }
             return Ok((None, attempt));
         }
         Ok((None, worker.check_timeout_load(job, self.caps, attempt)))
@@ -121,35 +136,49 @@ impl Worker<'_> {
         job: &Job,
         caps: Capabilities,
         attempt: Attempt,
-    ) -> Result<Attempt, ScheduleError> {
+    ) -> Result<(Option<Job>, Attempt), ScheduleError> {
         if !attempt.can_load_check() || self.link.is_none() || reserve::expired(self.config) {
-            return Ok(attempt);
+            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+                self.memo.load.note(self.config.clock.now());
+            }
+            return Ok((None, attempt));
         }
         let Some(measured_ms) = self.control_ms(job, caps) else {
-            return Ok(attempt);
+            self.memo.load.note(self.config.clock.now());
+            return Ok((None, attempt));
         };
         let measured = job.with_measured_window(measured_ms);
         if measured.timeout_ms <= job.timeout_ms {
             let settled = measured_ms <= job.timeout_ms / FAST_CONTROL_DIVISOR;
-            return Ok(Attempt { settled, ..attempt });
+            if !settled {
+                self.memo.load.note(self.config.clock.now());
+            }
+            return Ok((None, Attempt { settled, ..attempt }));
         }
+        self.memo.load.note(self.config.clock.now());
         let second = self.run_with_retry(&measured, caps)?;
         if !second.can_load_check() {
-            return Ok(second);
+            return Ok((Some(measured), second));
         }
         let settled = measured_ms <= measured.timeout_ms / FAST_CONTROL_DIVISOR;
-        Ok(Attempt { settled, ..second })
+        Ok((Some(measured), Attempt { settled, ..second }))
     }
 
     /// Marks a timeout as settled when a control run of the same tests is
     /// fast. Each other attempt stays as it is.
     fn check_timeout_load(&mut self, job: &Job, caps: Capabilities, attempt: Attempt) -> Attempt {
         if !attempt.can_load_check() || self.link.is_none() || reserve::expired(self.config) {
+            if attempt.status == MutantStatus::Timeout && !attempt.settled {
+                self.memo.load.note(self.config.clock.now());
+            }
             return attempt;
         }
         let settled = self
             .control_ms(job, caps)
             .is_some_and(|ms| ms <= job.timeout_ms / FAST_CONTROL_DIVISOR);
+        if !settled {
+            self.memo.load.note(self.config.clock.now());
+        }
         Attempt { settled, ..attempt }
     }
 

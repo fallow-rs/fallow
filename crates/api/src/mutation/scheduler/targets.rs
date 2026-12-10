@@ -266,6 +266,7 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
         duration_ms,
         dropped_tests,
         issue: targets.issue.or(others.issue),
+        error_kill_unconfirmed: targets.error_kill_unconfirmed || others.error_kill_unconfirmed,
         ..targets
     }
 }
@@ -401,8 +402,44 @@ pub(super) fn confirmed_kill(
     status: MutantStatus,
     retry: Attempt,
 ) -> (MutantStatus, Attempt) {
-    let killers = |tests: &[String]| -> BTreeSet<String> { tests.iter().cloned().collect() };
-    let same_killers = killers(&first.killing_tests) == killers(&retry.killing_tests);
+    confirm_kill_evidence(
+        first.killed_by.as_deref(),
+        &first.killing_tests,
+        first.kill_matrix_complete,
+        status,
+        retry,
+    )
+}
+
+/// True when `retry` reproduces the same killing evidence as the earlier
+/// killing attempt. In matrix and target modes both sides carry full
+/// `killing_tests` sets; in ordinary bail mode `killing_tests` is empty and
+/// `killed_by` must match so an unrelated error in another test cannot confirm
+/// a transient error.
+pub(super) fn same_kill_evidence(
+    first_killed_by: Option<&str>,
+    first_killing_tests: &[String],
+    retry: &Attempt,
+) -> bool {
+    if !first_killing_tests.is_empty() || !retry.killing_tests.is_empty() {
+        let first_set: BTreeSet<&str> = first_killing_tests.iter().map(String::as_str).collect();
+        let retry_set: BTreeSet<&str> = retry.killing_tests.iter().map(String::as_str).collect();
+        first_set == retry_set
+    } else {
+        first_killed_by == retry.killed_by.as_deref()
+    }
+}
+
+/// Checks that a retried kill preserves the same killing evidence as the
+/// earlier killing attempt.
+pub(super) fn confirm_kill_evidence(
+    first_killed_by: Option<&str>,
+    first_killing_tests: &[String],
+    first_kill_matrix_complete: bool,
+    status: MutantStatus,
+    retry: Attempt,
+) -> (MutantStatus, Attempt) {
+    let same_killers = same_kill_evidence(first_killed_by, first_killing_tests, &retry);
     if status != MutantStatus::Killed || !same_killers {
         let status = if status == MutantStatus::Killed {
             MutantStatus::Flaky
@@ -420,7 +457,7 @@ pub(super) fn confirmed_kill(
     (
         status,
         Attempt {
-            kill_matrix_complete: first.kill_matrix_complete && retry.kill_matrix_complete,
+            kill_matrix_complete: first_kill_matrix_complete && retry.kill_matrix_complete,
             ..retry
         },
     )

@@ -303,7 +303,9 @@ impl Phase<'_> {
         if let Ok(mut covering) = cap.covering.lock() {
             covering.insert(job.id.clone(), job.tests.clone());
         }
-        Ok((narrowed(self.facts, job, ran), merged))
+        let mut partial = narrowed(self.facts, job, ran);
+        partial.partial_stages = true;
+        Ok((partial, merged))
     }
 }
 

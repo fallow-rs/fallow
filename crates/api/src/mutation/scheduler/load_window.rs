@@ -42,12 +42,49 @@ impl Job {
             ..self.clone()
         }
     }
+
+    /// Recomputes a load-expanded confirmation window against the remaining
+    /// time budget `budget_left_ms` right before dispatch. When the window no
+    /// longer fits: clamps down to `budget_left_ms` if the base doubled window
+    /// still fits, or returns `None` so the confirmation stays unretried
+    /// instead of overrunning the deadline with a stale expanded window.
+    pub(super) fn clamp_load_window(&self, budget_left_ms: Option<u64>) -> Option<Self> {
+        let Some((base_timeout, base_setup)) = self.load_widened_from else {
+            return Some(self.clone());
+        };
+        let Some(left) = budget_left_ms else {
+            return Some(self.clone());
+        };
+        if self.watchdog_ms() <= left {
+            return Some(self.clone());
+        }
+        let base_watchdog = base_timeout
+            .saturating_add(base_setup)
+            .saturating_add(WATCHDOG_GRACE_MS);
+        if left < base_watchdog {
+            return None;
+        }
+        let setup_ms = if self.setup_ms.saturating_add(WATCHDOG_GRACE_MS) <= left {
+            let max_setup = left.saturating_sub(base_timeout.saturating_add(WATCHDOG_GRACE_MS));
+            self.setup_ms.min(max_setup).max(base_setup)
+        } else {
+            base_setup
+        };
+        let timeout_ms = left
+            .saturating_sub(setup_ms.saturating_add(WATCHDOG_GRACE_MS))
+            .max(base_timeout);
+        Some(Self {
+            timeout_ms,
+            setup_ms,
+            ..self.clone()
+        })
+    }
 }
 
 impl Worker<'_> {
     /// The time left before the deadline of the run, in ms. `None` without
     /// a time budget.
-    fn budget_left_ms(&self) -> Option<u64> {
+    pub(super) fn budget_left_ms(&self) -> Option<u64> {
         let at = self.config.deadline?;
         let left = at.saturating_duration_since(self.config.clock.now());
         Some(u64::try_from(left.as_millis()).unwrap_or(u64::MAX))
@@ -106,7 +143,12 @@ impl Worker<'_> {
         // The control run used part of the time budget. The retry gets only
         // the time that is left, and never less than the doubled window.
         let limit = self.limit_ms(limit).max(job.watchdog_ms());
-        Ok(widened(job, measured_ms.min(limit), wall, limit))
+        let mut wide = widened(job, measured_ms.min(limit), wall, limit);
+        if wide.watchdog_ms() > job.watchdog_ms() {
+            wide.load_widened_from = Some((job.timeout_ms, job.setup_ms));
+            self.memo.load.note(self.config.clock.now());
+        }
+        Ok(wide)
     }
 }
 
@@ -157,6 +199,9 @@ mod tests {
             part: None,
             loop_settles: true,
             watchdog_retry: true,
+            load_widened_from: None,
+            error_kill_retry: false,
+            partial_stages: false,
         }
     }
 

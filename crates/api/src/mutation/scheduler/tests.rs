@@ -937,36 +937,6 @@ fn a_loop_timeout_of_slow_covering_tests_gets_the_doubled_retry() {
     assert_eq!(runs[1].1.loop_budget_ms, Some(2 * (603 + 500)));
 }
 
-#[test]
-fn a_timeout_reruns_in_a_new_companion_and_a_survived_retry_is_flaky() {
-    let spawner = FakeSpawner::new(script(
-        |_| standard_dry(),
-        |index, run| {
-            if index == 0 {
-                Ok(run_result(run, RunStatus::Timeout, None))
-            } else {
-                Ok(run_result(run, RunStatus::Survived, None))
-            }
-        },
-    ));
-    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky);
-    assert!(outcome.results["m1"].retried);
-    let runs = spawner.runs();
-    assert_eq!(runs.len(), 2);
-    assert_eq!(runs[1].0, 1, "the retry uses a new companion");
-    assert_eq!(
-        runs[1].1.timeout_ms,
-        2 * runs[0].1.timeout_ms,
-        "host load that slowed the first run can last, so the retry waits twice as long"
-    );
-    assert_eq!(
-        runs[1].1.loop_budget_ms.map(|ms| ms / 2),
-        runs[0].1.loop_budget_ms,
-        "the loop budget of the retry is twice as long too"
-    );
-}
-
 /// Runs m1 with `first` in the first companion and `retry` in the next one.
 fn retried_m1(
     first: impl Fn(&RunRequest) -> Result<Response, LinkFault> + Send + Sync + 'static,
@@ -982,27 +952,44 @@ fn retried_m1(
 
 #[test]
 fn a_flaky_result_keeps_the_history_of_each_attempt() {
-    let timeout_then_survived = retried_m1(
-        |_| Err(LinkFault::Timeout),
-        |run| Ok(run_result(run, RunStatus::Survived, None)),
-    );
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |index, run| {
+            if index == 1 {
+                Ok(run_result(run, RunStatus::Survived, None))
+            } else {
+                Err(LinkFault::Timeout)
+            }
+        },
+    ));
+    let timeout_survived_timeout = run_schedule(&spawner, &plan(&["m1"]), &config(1))
+        .expect("run")
+        .results["m1"]
+        .clone();
     let survived_then_killed = retried_m1(
         |run| Ok(run_result(run, RunStatus::Survived, None)),
         |run| Ok(run_result(run, RunStatus::Killed, Some(&tid("t1")))),
     );
-    assert_eq!(timeout_then_survived.status, MutantStatus::Flaky);
+    assert_eq!(timeout_survived_timeout.status, MutantStatus::Flaky);
     assert_eq!(survived_then_killed.status, MutantStatus::Flaky);
-    let watchdog_ms = timeout_then_survived
+    let first_watchdog_ms = timeout_survived_timeout
         .attempts
         .first()
         .and_then(|attempt| attempt.duration_ms);
-    assert!(watchdog_ms.is_some_and(|ms| ms > 12), "{watchdog_ms:?}");
+    let last_watchdog_ms = timeout_survived_timeout
+        .attempts
+        .get(2)
+        .and_then(|attempt| attempt.duration_ms);
+    assert!(
+        first_watchdog_ms.is_some_and(|ms| ms > 12),
+        "{first_watchdog_ms:?}"
+    );
     assert_eq!(
-        timeout_then_survived.attempts,
+        timeout_survived_timeout.attempts,
         [
             MutantAttempt {
                 status: MutantStatus::Timeout,
-                duration_ms: watchdog_ms,
+                duration_ms: first_watchdog_ms,
                 killing_tests: Vec::new(),
                 kill_matrix_complete: false,
                 killed_by: None,
@@ -1019,6 +1006,16 @@ fn a_flaky_result_keeps_the_history_of_each_attempt() {
                 failure_kind: None,
                 detail: None,
                 watchdog: false,
+            },
+            MutantAttempt {
+                status: MutantStatus::Timeout,
+                duration_ms: last_watchdog_ms,
+                killing_tests: Vec::new(),
+                kill_matrix_complete: false,
+                killed_by: None,
+                failure_kind: Some(MutantFailureKind::Timeout),
+                detail: None,
+                watchdog: true,
             },
         ]
     );
@@ -3007,6 +3004,9 @@ fn load_kill_job() -> Job {
         part: None,
         loop_settles: true,
         watchdog_retry: false,
+        load_widened_from: None,
+        error_kill_retry: false,
+        partial_stages: false,
     }
 }
 
@@ -3623,16 +3623,18 @@ fn each_final_result_reaches_the_journal_before_the_schedule_returns() {
 #[test]
 fn a_flaky_or_timed_out_result_never_reaches_the_journal() {
     // m1 times out in the first run and in the retry. In the second
-    // schedule, m1 times out first and survives the retry: flaky.
-    for (first_only, expected) in [(false, MutantStatus::Timeout), (true, MutantStatus::Flaky)] {
+    // schedule, m1 survives the first run and is killed on retry: flaky.
+    for (flaky, expected) in [(false, MutantStatus::Timeout), (true, MutantStatus::Flaky)] {
         let journal = Arc::new(FakeJournal::default());
         let spawner = FakeSpawner::new(script(
             |_| standard_dry(),
             move |index, run| {
-                if index == 0 || !first_only {
+                if !flaky {
                     Err(LinkFault::Timeout)
-                } else {
+                } else if index == 0 {
                     Ok(run_result(run, RunStatus::Survived, None))
+                } else {
+                    Ok(run_result(run, RunStatus::Killed, Some(&tid("t1"))))
                 }
             },
         ));
@@ -3701,44 +3703,39 @@ fn a_resumed_result_skips_the_run_and_a_changed_key_runs_again() {
     );
 }
 
-#[path = "matrix_tests.rs"]
-mod matrix_tests;
-
-#[path = "target_tests.rs"]
-mod target_tests;
-
-#[path = "target_first_tests.rs"]
-mod target_first_tests;
-
-#[path = "concurrency_tests.rs"]
-mod concurrency_tests;
-
-#[path = "shard_tests.rs"]
-mod shard_tests;
-
 #[path = "adopt_tests.rs"]
 mod adopt_tests;
-#[path = "split_tests.rs"]
-mod split_tests;
-
+#[path = "concurrency_tests.rs"]
+mod concurrency_tests;
 #[path = "dry_store_tests.rs"]
 mod dry_store_tests;
-#[path = "worker_checks_tests.rs"]
-mod worker_checks_tests;
-
 #[path = "kill_order_tests.rs"]
 mod kill_order_tests;
+#[path = "load_resilience_tests.rs"]
+mod load_resilience_tests;
 #[path = "load_window_tests.rs"]
 mod load_window_tests;
+#[path = "matrix_tests.rs"]
+mod matrix_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
 #[path = "repeat_dry_tests.rs"]
 mod repeat_dry_tests;
 #[path = "retry_order_tests.rs"]
 mod retry_order_tests;
+#[path = "shard_tests.rs"]
+mod shard_tests;
+#[path = "split_tests.rs"]
+mod split_tests;
+#[path = "target_first_tests.rs"]
+mod target_first_tests;
+#[path = "target_tests.rs"]
+mod target_tests;
 #[path = "time_cap_tests.rs"]
 mod time_cap_tests;
 #[path = "timeout_cause_tests.rs"]
 mod timeout_cause_tests;
 #[path = "timeout_check_tests.rs"]
 mod timeout_check_tests;
+#[path = "worker_checks_tests.rs"]
+mod worker_checks_tests;

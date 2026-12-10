@@ -1,0 +1,816 @@
+//! Load-resilience rules for the mutation scheduler (issue #6127):
+//! 1. An unsettled first-pass timeout whose doubled-timeout retry passes all
+//!    covering tests runs a confirmation pass instead of becoming `flaky`.
+//! 2. Under recent load or timeouts (or on a slow run), a non-assertion error
+//!    kill runs a control check on the failing test and repeats under the
+//!    mutant before being accepted and cached.
+
+use std::sync::atomic::AtomicUsize;
+
+use super::*;
+
+/// A `RunResult` where `killer` fails with `failure_kind: "error"`.
+fn error_kill(run: &RunRequest, killer: &str, duration_ms: f64) -> Response {
+    let tests = run
+        .test_ids
+        .iter()
+        .map(|id| RunTest {
+            test_id: id.clone(),
+            status: if id == killer {
+                TestStatus::Fail
+            } else {
+                TestStatus::Pass
+            },
+            failure_kind: (id == killer).then(|| "error".to_owned()),
+            message: (id == killer).then(|| "SQLITE_BUSY: database is locked".to_owned()),
+        })
+        .collect();
+    Response::Run(RunResult {
+        mutant_id: run.mutant_id.clone(),
+        status: RunStatus::Killed,
+        killed_by: Some(killer.to_owned()),
+        duration_ms: Some(duration_ms),
+        tests_executed: run.test_ids.len(),
+        tests,
+        unhandled_errors: Vec::new(),
+        loop_timeout: false,
+        worker_mode: None,
+    })
+}
+
+/// Dry run where m1 is covered only by t1 (in a.test.ts) and m2 is covered only
+/// by t2 (in b.test.ts), so neither has extra confirmation tests.
+fn isolated_dry() -> DryRunResult {
+    DryRunResult {
+        tests: vec![
+            DryTest {
+                index: None,
+                test_id: "test/a.test.ts::t1".to_owned(),
+                file: "test/a.test.ts".to_owned(),
+                duration_ms: Some(2.0),
+                status: TestStatus::Pass,
+                failure_kind: None,
+                message: None,
+            },
+            DryTest {
+                index: None,
+                test_id: "test/b.test.ts::t2".to_owned(),
+                file: "test/b.test.ts".to_owned(),
+                duration_ms: Some(4.0),
+                status: TestStatus::Pass,
+                failure_kind: None,
+                message: None,
+            },
+        ],
+        hits: BTreeMap::from([
+            ("test/a.test.ts::t1".to_owned(), vec!["m1".to_owned()]),
+            ("test/b.test.ts::t2".to_owned(), vec!["m2".to_owned()]),
+        ]),
+        static_hits: Vec::new(),
+        file_hits: None,
+        unhandled_errors: Vec::new(),
+        unloaded_paths: Vec::new(),
+        file_setup_ms: BTreeMap::new(),
+        duplicate_test_ids: Vec::new(),
+        incomplete_files: Vec::new(),
+    }
+}
+
+/// Control runs with `bail == false`.
+fn non_bail_controls(spawner: &FakeSpawner) -> Vec<(usize, RunRequest)> {
+    spawner
+        .controls()
+        .into_iter()
+        .filter(|(_, run)| !run.bail)
+        .collect()
+}
+
+#[test]
+fn an_unsettled_timeout_whose_doubled_retry_survives_confirms_as_survived() {
+    let journal = Arc::new(FakeJournal::default());
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |index, run| {
+            Ok(if index == 0 {
+                run_result(run, RunStatus::Timeout, None)
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            })
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+    let result = &outcome.results["m1"];
+    assert_eq!(result.status, MutantStatus::Survived);
+    assert!(result.retried);
+    let statuses: Vec<MutantStatus> = result.attempts.iter().map(|a| a.status).collect();
+    assert_eq!(
+        statuses,
+        [
+            MutantStatus::Timeout,
+            MutantStatus::Survived,
+            MutantStatus::Survived,
+        ]
+    );
+    assert!(outcome.cache_keys.contains_key("m1"));
+    assert_eq!(journal.ids(), vec!["m1".to_owned()]);
+    let runs = spawner.runs();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1].0, 1, "the retry uses a new companion");
+    assert_eq!(runs[1].1.timeout_ms, 2 * runs[0].1.timeout_ms);
+    assert_eq!(
+        runs[1].1.loop_budget_ms.map(|ms| ms / 2),
+        runs[0].1.loop_budget_ms
+    );
+    // m1 is covered by t1, and test/a.test.ts also has t2: confirmation widens
+    // to [t1, t2] with doubled timeout.
+    assert_eq!(runs[2].1.test_ids, vec![tid("t1"), tid("t2")]);
+    assert!(runs[2].1.timeout_ms >= runs[1].1.timeout_ms);
+}
+
+#[test]
+fn a_watchdog_timeout_whose_retry_survives_widens_confirmation_and_can_kill_with_new_test() {
+    let spawner = FakeSpawner::new(script(
+        |_| {
+            let mut dry = standard_dry();
+            dry.tests.push(DryTest {
+                test_id: tid("t2_extra"),
+                file: "test/a.test.ts".to_owned(),
+                status: TestStatus::Pass,
+                duration_ms: Some(4.0),
+                failure_kind: None,
+                message: None,
+                index: None,
+            });
+            dry
+        },
+        |index, run| {
+            if index == 0 {
+                Err(LinkFault::Timeout)
+            } else if index == 1 {
+                Ok(run_result(run, RunStatus::Survived, None))
+            } else {
+                Ok(run_result(run, RunStatus::Killed, Some(&tid("t2_extra"))))
+            }
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+
+    let result = &outcome.results["m1"];
+    assert_eq!(result.status, MutantStatus::Killed);
+    assert_eq!(result.killed_by.as_deref(), Some(tid("t2_extra").as_str()));
+    assert!(result.retried);
+    let runs = spawner.runs();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1].1.test_ids, vec![tid("t1")]);
+    assert!(runs[2].1.test_ids.contains(&tid("t2_extra")));
+    assert!(
+        runs[2].1.timeout_ms >= runs[1].1.timeout_ms,
+        "confirmation timeout stays at least as wide as the doubled retry"
+    );
+}
+
+#[test]
+fn an_unsettled_timeout_whose_confirmation_fails_to_survive_becomes_flaky() {
+    for third in [RunStatus::Timeout, RunStatus::Killed] {
+        let journal = Arc::new(FakeJournal::default());
+        let spawner = FakeSpawner::new(script(
+            |_| standard_dry(),
+            move |index, run| {
+                Ok(match index {
+                    0 => run_result(run, RunStatus::Timeout, None),
+                    1 => run_result(run, RunStatus::Survived, None),
+                    _ => run_result(
+                        run,
+                        third,
+                        (third == RunStatus::Killed).then(|| tid("t1")).as_deref(),
+                    ),
+                })
+            },
+        ));
+        let mut cfg = config(1);
+        cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+        let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+        assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky, "{third:?}");
+        assert!(journal.ids().is_empty(), "{third:?}");
+    }
+}
+
+#[test]
+fn a_timeout_then_survived_whose_confirmation_hits_time_budget_stays_survived_and_uncached() {
+    let clock = FakeClock::new();
+    let run_clock = Arc::clone(&clock);
+    let journal = Arc::new(FakeJournal::default());
+    let spawner = FakeSpawner::new(script(
+        |_| isolated_dry(),
+        move |index, run| {
+            if index == 0 {
+                Ok(run_result(run, RunStatus::Timeout, None))
+            } else {
+                // Advance past the time budget right after the doubled-timeout
+                // retry returns Survived, so the confirmation pass sees Pending.
+                run_clock.advance(Duration::from_secs(120));
+                Ok(run_result(run, RunStatus::Survived, None))
+            }
+        },
+    ));
+    let mut cfg = budgeted_config(&clock, Duration::from_secs(60));
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
+    assert!(outcome.unretried.contains(&"m1".to_owned()));
+    assert!(
+        journal.ids().is_empty(),
+        "unconfirmed survivor must not be journaled"
+    );
+}
+
+#[test]
+fn a_partial_staged_timeout_whose_retry_survives_stays_flaky() {
+    // m2 is covered by t1 (2ms) and t2 (100ms). With a 10ms cap, stage 1 runs
+    // only t1 and times out before t2 ever runs; the retry of t1 survives,
+    // which must not claim m2 survived t2.
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |index, run| {
+            Ok(if index == 0 {
+                run_result(run, RunStatus::Timeout, None)
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            })
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.mutant_time_cap = Some(Duration::from_millis(10));
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert_eq!(spawner.runs().len(), 2);
+}
+
+#[test]
+fn an_error_kill_under_load_whose_control_reproduces_failure_is_not_killed() {
+    let journal = Arc::new(FakeJournal::default());
+    let t2 = "test/b.test.ts::t2".to_owned();
+    let t2_run = t2.clone();
+    let t2_ctrl = t2.clone();
+    let spawner = FakeSpawner::new(script(
+        |_| isolated_dry(),
+        move |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            Ok(error_kill(run, &t2_run, 12.0))
+        },
+    ))
+    .with_control(move |_, run| {
+        if !run.bail && run.test_ids == vec![t2_ctrl.clone()] {
+            return Ok(error_kill(run, &t2_ctrl, 12.0));
+        }
+        Ok(default_control(run))
+    });
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::NoCoverage);
+    assert!(
+        outcome
+            .baseline_failures
+            .iter()
+            .any(|f| f.test_id.as_deref() == Some(t2.as_str())),
+        "failing test is recorded as a baseline failure: {:?}",
+        outcome.baseline_failures
+    );
+    assert!(
+        !journal.ids().contains(&"m2".to_owned()),
+        "reproduced control failure must not be journaled"
+    );
+}
+
+#[test]
+fn an_error_kill_under_load_with_other_covering_tests_drops_failing_test_and_reruns() {
+    let journal = Arc::new(FakeJournal::default());
+    // In standard_dry, m2 is covered by [t1, t2]. t2 throws a load error that
+    // also fails in control; m2 drops t2, reruns [t1], and survives (partial,
+    // uncached).
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            if run.test_ids.contains(&tid("t2")) {
+                Ok(error_kill(run, &tid("t2"), 12.0))
+            } else {
+                Ok(run_result(run, RunStatus::Survived, None))
+            }
+        },
+    ))
+    .with_control(|_, run| {
+        if !run.bail && run.test_ids == vec![tid("t1"), tid("t2")] {
+            return Ok(error_kill(run, &tid("t2"), 12.0));
+        }
+        Ok(default_control(run))
+    });
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Survived);
+    assert!(
+        !outcome.cache_keys.contains_key("m2"),
+        "partial survivor with dropped test must not be cached"
+    );
+    assert!(
+        !journal.ids().contains(&"m2".to_owned()),
+        "partial survivor with dropped test must not be journaled"
+    );
+    assert!(
+        outcome
+            .baseline_failures
+            .iter()
+            .any(|f| f.test_id.as_deref() == Some(tid("t2").as_str()))
+    );
+}
+
+#[test]
+fn an_error_kill_under_load_that_does_not_repeat_under_mutant_is_flaky_and_uncached() {
+    let journal = Arc::new(FakeJournal::default());
+    let m2_runs = Arc::new(AtomicUsize::new(0));
+    let m2_runs_script = Arc::clone(&m2_runs);
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            let n = m2_runs_script.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                Ok(error_kill(run, &tid("t2"), 12.0))
+            } else {
+                Ok(run_result(run, RunStatus::Survived, None))
+            }
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert!(outcome.results["m2"].retried);
+    assert_eq!(m2_runs.load(Ordering::SeqCst), 2);
+    assert!(
+        !journal.ids().contains(&"m2".to_owned()),
+        "non-repeating error kill must not be journaled"
+    );
+    assert!(
+        non_bail_controls(&spawner)
+            .iter()
+            .any(|(_, run)| run.test_ids == vec![tid("t1"), tid("t2")]),
+        "control check replayed the run context up to the failing test"
+    );
+}
+
+#[test]
+fn an_error_kill_under_load_that_repeats_under_mutant_after_passing_control_is_killed() {
+    let journal = Arc::new(FakeJournal::default());
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            Ok(error_kill(run, &tid("t2"), 12.0))
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert!(outcome.results["m2"].retried);
+    assert!(journal.ids().contains(&"m2".to_owned()));
+}
+
+#[test]
+fn a_timeout_retry_with_unconfirmed_error_kill_confirms_before_accepting() {
+    let journal = Arc::new(FakeJournal::default());
+    let spawner = FakeSpawner::new(script(
+        |_| isolated_dry(),
+        |index, run| match index {
+            0 => Err(LinkFault::Timeout),
+            1 => Ok(error_kill(run, "test/a.test.ts::t1", 12.0)),
+            _ => Ok(run_result(run, RunStatus::Survived, None)),
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky);
+    assert!(journal.ids().is_empty());
+    assert_eq!(spawner.runs().len(), 3);
+}
+
+#[test]
+fn an_assertion_kill_under_load_pays_no_extra_cost() {
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            Ok(run_result(run, RunStatus::Killed, Some(&tid("t2"))))
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert!(!outcome.results["m2"].retried);
+    let m2_runs = spawner
+        .runs()
+        .into_iter()
+        .filter(|(_, run)| run.mutant_id.as_deref() == Some("m2"))
+        .count();
+    assert_eq!(m2_runs, 1);
+    assert!(
+        !non_bail_controls(&spawner)
+            .iter()
+            .any(|(_, run)| run.test_ids == vec![tid("t2")]),
+        "assertion kill must not trigger an extra control run"
+    );
+}
+
+#[test]
+fn a_fast_error_kill_on_a_quiet_host_pays_no_extra_cost() {
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |_, run| Ok(error_kill(run, &tid("t1"), 12.0)),
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    assert!(!outcome.results["m1"].retried);
+    assert_eq!(spawner.runs().len(), 1);
+}
+
+#[test]
+fn load_pressure_expires_after_the_recent_load_window() {
+    let clock = FakeClock::new();
+    let run_clock = Arc::clone(&clock);
+    let spawner = FakeSpawner::new(script(
+        |_| isolated_dry(),
+        move |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            // Advance past the 60s load recency window before m2 runs.
+            run_clock.advance(Duration::from_secs(61));
+            Ok(error_kill(run, "test/b.test.ts::t2", 12.0))
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.clock = Arc::clone(&clock) as Arc<dyn Clock>;
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert!(
+        !outcome.results["m2"].retried,
+        "expired load pressure must not add extra retries"
+    );
+}
+
+#[test]
+fn a_slow_first_pass_error_kill_confirms_even_without_a_prior_timeout() {
+    let m1_runs = Arc::new(AtomicUsize::new(0));
+    let m1_runs_script = Arc::clone(&m1_runs);
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |_, run| {
+            let n = m1_runs_script.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                Ok(error_kill(run, &tid("t1"), 3000.0))
+            } else {
+                Ok(run_result(run, RunStatus::Survived, None))
+            }
+        },
+    ));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky);
+    assert!(outcome.results["m1"].retried);
+    assert_eq!(m1_runs.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn different_error_killers_in_bail_mode_do_not_confirm_each_other() {
+    let journal = Arc::new(FakeJournal::default());
+    let m2_runs = Arc::new(AtomicUsize::new(0));
+    let m2_runs_script = Arc::clone(&m2_runs);
+    // m2 is covered by [t1, t2]. First pass throws an error in t1; retry throws
+    // an unrelated error in t2. Neither repeated -> Flaky, never cached/journaled.
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            let n = m2_runs_script.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                Ok(error_kill(run, &tid("t1"), 12.0))
+            } else {
+                Ok(error_kill(run, &tid("t2"), 12.0))
+            }
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert!(outcome.results["m2"].retried);
+    assert!(!journal.ids().contains(&"m2".to_owned()));
+}
+
+#[test]
+fn incomplete_first_matrix_error_kill_is_not_journaled_as_complete_on_retry() {
+    let journal = Arc::new(FakeJournal::default());
+    let m2_runs = Arc::new(AtomicUsize::new(0));
+    let m2_runs_script = Arc::clone(&m2_runs);
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        move |index, run| {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            let n = m2_runs_script.fetch_add(1, Ordering::SeqCst);
+            let Response::Run(mut result) = error_kill(run, &tid("t1"), 12.0) else {
+                unreachable!()
+            };
+            if n == 0 {
+                // First run omits t2 -> incomplete matrix evidence.
+                result.tests.retain(|t| t.test_id == tid("t1"));
+                result.tests_executed = 1;
+            }
+            Ok(Response::Run(result))
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.kill_matrix = true;
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert!(!outcome.results["m2"].kill_matrix_complete);
+    assert!(
+        !journal.ids().contains(&"m2".to_owned()),
+        "incomplete first matrix run must not be journaled as complete"
+    );
+}
+
+#[test]
+fn whole_file_runner_sends_full_file_in_error_kill_control_run() {
+    let caps = Capabilities {
+        test_filter: false,
+        ..VITEST_CAPS
+    };
+    let spawner = FakeSpawner::new(move |index, request| match request {
+        Request::Init(_) => Ok(ready(caps, "5.0.4")),
+        Request::DryRun { .. } => Ok(Response::DryRun(standard_dry())),
+        Request::Run(run) => {
+            if run.mutant_id.as_deref() == Some("m1") {
+                return if index == 0 {
+                    Err(LinkFault::Timeout)
+                } else {
+                    Ok(run_result(run, RunStatus::Timeout, None))
+                };
+            }
+            Ok(error_kill(run, &tid("t1"), 12.0))
+        }
+        Request::Reload => Ok(Response::Reloaded(Reloaded {
+            method: ReloadMethod::Invalidate,
+        })),
+        Request::Shutdown
+        | Request::Replay(_)
+        | Request::Record { .. }
+        | Request::Adopt(_)
+        | Request::CheckWorkers(_)
+        | Request::ListUnselected { .. } => Err(LinkFault::Protocol("no response".to_owned())),
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert!(
+        non_bail_controls(&spawner)
+            .iter()
+            .any(|(_, run)| run.test_ids == vec![tid("t1"), tid("t2")]),
+        "whole-file runner must receive the whole file in control runs"
+    );
+}
+
+#[test]
+fn a_partial_timeout_retry_with_dropped_tests_does_not_confirm_as_survived() {
+    let journal = Arc::new(FakeJournal::default());
+    // Companion 1 (retry) drops t2 in its dry run and passes only t1. Even if
+    // companion 2 would pass both, retry did not pass all covering tests -> Flaky.
+    let spawner = FakeSpawner::new(script(
+        |index| {
+            let mut dry = standard_dry();
+            if index == 1 {
+                dry.tests[1].status = TestStatus::Fail;
+            }
+            dry
+        },
+        |index, run| {
+            Ok(if index == 0 {
+                run_result(run, RunStatus::Timeout, None)
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            })
+        },
+    ));
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert!(journal.ids().is_empty());
+    assert_eq!(spawner.runs().len(), 2);
+}
+
+#[test]
+fn a_widened_timeout_confirmation_with_timed_out_new_killer_control_becomes_flaky() {
+    let journal = Arc::new(FakeJournal::default());
+    let spawner = FakeSpawner::new(script(
+        |_| standard_dry(),
+        |index, run| match index {
+            0 => Ok(run_result(run, RunStatus::Timeout, None)),
+            1 => Ok(run_result(run, RunStatus::Survived, None)),
+            // Confirmation widens m1 to [t1, t2]; new test t2 kills m1.
+            _ => Ok(run_result(run, RunStatus::Killed, Some(&tid("t2")))),
+        },
+    ))
+    .with_control(|index, run| {
+        if index >= 2 && !run.bail {
+            return Ok(run_result(run, RunStatus::Timeout, None));
+        }
+        Ok(default_control(run))
+    });
+    let mut cfg = config(1);
+    cfg.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Flaky);
+    assert!(journal.ids().is_empty());
+}
+
+#[test]
+fn a_load_widened_confirmation_respects_remaining_budget_and_emits_mutually_exclusive_flags() {
+    let clock = FakeClock::new();
+    let run_clock = Arc::clone(&clock);
+    let spawner = FakeSpawner::new(script(
+        |_| isolated_dry(),
+        move |index, run| {
+            if index == 0 {
+                Err(LinkFault::Timeout)
+            } else {
+                // Retry consumes almost the entire 40s budget, leaving 50ms.
+                run_clock.advance(Duration::from_millis(39_950));
+                Ok(run_result(run, RunStatus::Survived, None))
+            }
+        },
+    ))
+    .with_control(|index, run| {
+        if index > 0 && run.bail {
+            let Response::Run(result) = passing_control(run) else {
+                unreachable!()
+            };
+            return Ok(Response::Run(RunResult {
+                duration_ms: Some(15_000.0),
+                ..result
+            }));
+        }
+        Ok(default_control(run))
+    });
+    let cfg = budgeted_config(&clock, Duration::from_secs(40));
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+    // Confirmation skipped because remaining 50ms cannot fit the base doubled window.
+    assert_eq!(spawner.runs().len(), 2);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
+    assert!(outcome.unretried.contains(&"m1".to_owned()));
+    assert!(
+        !outcome.results["m1"].retried,
+        "unretried and retried must stay mutually exclusive"
+    );
+    assert!(outcome.results["m1"].attempts.is_empty());
+}
+
+#[test]
+fn result_cache_stores_confirmed_timeout_survivor_and_skips_budget_interrupted_one() {
+    use crate::mutation::result_cache::{KeyFiles, ResultCache};
+    use tempfile::TempDir;
+
+    let open_cache = |dir: &std::path::Path| {
+        ResultCache::open(
+            &dir.join(".fallow/mutation"),
+            dir,
+            "vitest",
+            KeyFiles::default(),
+        )
+    };
+
+    // 1. Interrupted confirmation: ResultCache must NOT store the unconfirmed survivor.
+    let tmp_cut = TempDir::new().expect("tempdir");
+    let clock = FakeClock::new();
+    let run_clock = Arc::clone(&clock);
+    let spawner_cut = FakeSpawner::new(script(
+        |_| isolated_dry(),
+        move |index, run| {
+            if index == 0 {
+                Ok(run_result(run, RunStatus::Timeout, None))
+            } else {
+                run_clock.advance(Duration::from_secs(120));
+                Ok(run_result(run, RunStatus::Survived, None))
+            }
+        },
+    ));
+    let mut cfg_cut = budgeted_config(&clock, Duration::from_secs(60));
+    let cache_cut = Arc::new(open_cache(tmp_cut.path()));
+    cfg_cut.cache = Some(Arc::clone(&cache_cut) as Arc<dyn ResultLookup>);
+    let outcome_cut = run_schedule(&spawner_cut, &plan(&["m1"]), &cfg_cut).expect("run");
+    assert!(!outcome_cut.results["m1"].retried);
+    assert!(outcome_cut.unretried.contains(&"m1".to_owned()));
+    let counts_cut = cache_cut.record(&outcome_cut);
+    assert_eq!(counts_cut.stored, 0);
+    cache_cut.save().expect("save");
+    let reloaded_cut = open_cache(tmp_cut.path());
+    assert!(
+        reloaded_cut
+            .get("m1", &outcome_cut.cache_keys["m1"])
+            .is_none()
+    );
+
+    // 2. Completed confirmation: ResultCache stores the confirmed survivor and reads it back.
+    let tmp_ok = TempDir::new().expect("tempdir");
+    let spawner_ok = FakeSpawner::new(script(
+        |_| isolated_dry(),
+        |index, run| {
+            Ok(if index == 0 {
+                run_result(run, RunStatus::Timeout, None)
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            })
+        },
+    ));
+    let mut cfg_ok = config(1);
+    let cache_ok = Arc::new(open_cache(tmp_ok.path()));
+    cfg_ok.cache = Some(Arc::clone(&cache_ok) as Arc<dyn ResultLookup>);
+    let outcome_ok = run_schedule(&spawner_ok, &plan(&["m1"]), &cfg_ok).expect("run");
+    assert!(outcome_ok.results["m1"].retried);
+    assert!(outcome_ok.unretried.is_empty());
+    let counts_ok = cache_ok.record(&outcome_ok);
+    assert_eq!(counts_ok.stored, 1);
+    cache_ok.save().expect("save");
+    let reloaded_ok = open_cache(tmp_ok.path());
+    let key = &outcome_ok.cache_keys["m1"];
+    let cached = reloaded_ok.get("m1", key).expect("cached survivor");
+    assert_eq!(cached.status, MutantStatus::Survived);
+}
