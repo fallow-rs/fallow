@@ -1348,7 +1348,8 @@ fn split_type_aware_outcome(
     meta.required_completeness = required;
     let coupling_meta =
         type_coupling.map(|report| extract_health_type_coupling_meta(&meta, report));
-    let dead_code_meta = meta.identity.is_some().then_some(meta);
+    let coupling_only = coupling_meta.is_some() && meta.identity.is_none();
+    let dead_code_meta = (!coupling_only).then_some(meta);
     (dead_code_meta, coupling_meta, outcome.warnings)
 }
 
