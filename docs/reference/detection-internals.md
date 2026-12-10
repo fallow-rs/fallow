@@ -1806,7 +1806,14 @@ comes first when it contains the file. A solution-style nearest config
 (`files: []`) does not, so the referenced configs that contain the file count,
 and the `paths` that the solution config inherits do not hide theirs. When no
 config contains the file, the nearest config is the fallback. Each config of
-the chain reads its own `extends` chain. A `paths` target resolves against
+the chain reads its own `extends` chain. The `oxc_resolver` discovery walks up past a project tsconfig that does not
+contain the file, also above the analysed root. When the root has a tsconfig
+on the walk from the file and no tsconfig of that walk contains the file
+(directly or through a direct reference), `resolve_file_in_root` in
+`file_attempt.rs` resolves without tsconfig discovery. The Sass partial
+retries use the same function. The fallbacks above then decide the `paths`,
+and the `imports` of the nearest `package.json` apply (issue #6116). A root
+without its own tsconfig keeps the tsconfig above it. A `paths` target resolves against
 `baseUrl` (TypeScript 5), then against the config that sets `paths`
 (TypeScript 7, which has no `baseUrl`), in each reader that checks that the
 target exists. Every target of a pattern is tried against `baseUrl` before

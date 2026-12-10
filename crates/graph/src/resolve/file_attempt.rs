@@ -8,6 +8,7 @@ use oxc_resolver::{Resolution, ResolveError};
 
 use super::react_native::{may_be_platform_self_resolution, without_platform_extensions};
 use super::specifier::{is_style_file, same_path};
+use super::tsconfig_scope::root_tsconfigs_leave_file_unowned;
 use super::types::ResolveContext;
 use crate::read_trace::Resolver;
 
@@ -105,7 +106,7 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
     specifier: &str,
 ) -> ResolveFileAttempt {
     super::work::note_oxc_resolve();
-    match resolver.resolve_file(from_file, specifier) {
+    match resolve_file_in_root(ctx, resolver, from_file, specifier) {
         Ok(resolution) => ResolveFileAttempt::Resolved {
             resolution,
             used_tsconfig_fallback: false,
@@ -127,6 +128,35 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
         Err(_) => ResolveFileAttempt::Failed {
             used_tsconfig_fallback: false,
         },
+    }
+}
+
+/// Resolve `specifier` from `from_file` with the tsconfig discovery of
+/// `oxc_resolver`, unless that discovery would go above the analysed root.
+///
+/// `TsconfigDiscovery::Auto` walks up until a tsconfig contains the file. A
+/// project tsconfig that excludes the file does not stop the walk. A tsconfig
+/// above the root, for example in an outer checkout that holds this project
+/// as a nested worktree, then decides `paths` and `baseUrl`. Its aliases can
+/// resolve to files outside the root, and the graph drops those edges (issue
+/// #6116). When the root has a tsconfig on the walk from the file and none of
+/// them contains the file, this function resolves without tsconfig
+/// discovery. The result is the same as when no tsconfig exists above the
+/// root, so the `imports` of the nearest `package.json` apply.
+///
+/// A root with no tsconfig on that walk keeps the tsconfig above it. A
+/// workspace package without its own tsconfig, analysed with `--root`, then
+/// keeps the `paths` of the monorepo tsconfig.
+pub(super) fn resolve_file_in_root(
+    ctx: &ResolveContext<'_>,
+    resolver: &Resolver,
+    from_file: &Path,
+    specifier: &str,
+) -> Result<Resolution, ResolveError> {
+    if root_tsconfigs_leave_file_unowned(ctx, from_file) {
+        resolver.resolve(from_file.parent().unwrap_or(from_file), specifier)
+    } else {
+        resolver.resolve_file(from_file, specifier)
     }
 }
 
@@ -185,7 +215,7 @@ pub(super) fn skip_platform_self_resolution(
     let retry = if used_tsconfig_fallback {
         resolver.resolve(from_file.parent().unwrap_or(from_file), specifier)
     } else {
-        resolver.resolve_file(from_file, specifier)
+        resolve_file_in_root(ctx, &resolver, from_file, specifier)
     };
     retry.unwrap_or(resolution)
 }
