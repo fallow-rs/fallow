@@ -40,7 +40,7 @@ fn write_package(root: &Path, index: &str) {
     fs::write(root.join("src/index.ts"), index).unwrap();
 }
 
-fn audit_brief(root: &Path, extra: &[&str]) -> serde_json::Value {
+pub fn audit_brief(root: &Path, extra: &[&str]) -> serde_json::Value {
     let root_arg = root.to_str().expect("root should be utf-8");
     let mut args = vec![
         "audit", "--root", root_arg, "--base", "main", "--brief", "--format", "json", "--quiet",
@@ -56,7 +56,7 @@ fn audit_brief(root: &Path, extra: &[&str]) -> serde_json::Value {
     parse_json(&output)
 }
 
-fn changed_keys(json: &serde_json::Value) -> Vec<String> {
+pub fn changed_keys(json: &serde_json::Value) -> Vec<String> {
     json["deltas"]["public_api_changed"]
         .as_array()
         .unwrap_or_else(|| panic!("brief must carry public_api_changed: {json}"))
@@ -308,7 +308,7 @@ fn audit_brief_keeps_an_export_typed_by_a_linked_dependency() {
 }
 
 #[cfg(unix)]
-fn write_files(root: &Path, files: &[(&str, &str)]) {
+pub fn write_files(root: &Path, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -476,5 +476,72 @@ fn audit_brief_keeps_a_transitive_dependency_type_below_the_git_root() {
         changed_keys(&json),
         vec!["src/index.ts::g".to_string()],
         "the type of parse comes from unchanged dependencies: {json}"
+    );
+}
+
+/// A workspace package whose `types` name a build output that Git ignores.
+/// The base snapshot has no version of that file, so the base checker reads
+/// it from the checkout through the `node_modules` link of the package.
+#[cfg(unix)]
+#[test]
+fn audit_brief_reads_the_ignored_build_types_of_a_workspace_package() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    let app = |g: &str| format!("import {{ make }} from \"sib\";\nexport const h = make();\n{g}\n");
+    write_files(
+        root,
+        &[
+            (".gitignore", "node_modules\n.fallow\ndist\n"),
+            (
+                "package.json",
+                r#"{"name": "root", "private": true, "workspaces": ["packages/*"]}"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions": {"strict": true, "module": "esnext", "moduleResolution": "bundler"}, "include": ["packages/app/src/**/*.ts"]}"#,
+            ),
+            (
+                ".fallowrc.json",
+                r#"{"typeAware": {"enabled": true}, "publicPackages": ["app"]}"#,
+            ),
+            (
+                "packages/app/package.json",
+                r#"{"name": "app", "version": "1.0.0", "exports": {".": "./src/index.ts"}, "dependencies": {"sib": "1.0.0"}}"#,
+            ),
+            (
+                "packages/app/src/index.ts",
+                &app("export function g(): number { return 1; }"),
+            ),
+            (
+                "packages/sib/package.json",
+                r#"{"name": "sib", "version": "1.0.0", "types": "dist/index.d.ts"}"#,
+            ),
+            (
+                "packages/sib/dist/index.d.ts",
+                "export declare function make(): { n: number };\n",
+            ),
+        ],
+    );
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("../packages/sib", root.join("node_modules/sib")).unwrap();
+    std::os::unix::fs::symlink("../packages/app", root.join("node_modules/app")).unwrap();
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    write_files(
+        root,
+        &[(
+            "packages/app/src/index.ts",
+            &app("export function g(): string { return \"1\"; }"),
+        )],
+    );
+    commit_all(root, "change");
+
+    let json = audit_brief(root, &["--no-cache"]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["packages/app/src/index.ts::g".to_string()],
+        "the type of h comes from the unchanged build output: {json}"
     );
 }

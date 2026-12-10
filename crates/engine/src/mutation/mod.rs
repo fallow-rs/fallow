@@ -151,6 +151,10 @@ pub struct MutationPlanRequest {
     /// `mutants_per_line` limit and the `max_mutants` limit do not filter
     /// them. [`MutationPlan::authored`] holds the outcome of each edit.
     pub authored: Vec<AuthoredRequest>,
+    /// Root-relative path of an explicit runner config file (`--runner-config`
+    /// or `mutation.runnerConfig`), when set. Included in support and config
+    /// support files alongside the default root runner config filenames.
+    pub runner_config: Option<String>,
 }
 
 impl MutationPlanRequest {
@@ -171,6 +175,7 @@ impl MutationPlanRequest {
             probes: false,
             base_sources: std::sync::Arc::new(BTreeMap::new()),
             authored: Vec::new(),
+            runner_config: None,
         }
     }
 }

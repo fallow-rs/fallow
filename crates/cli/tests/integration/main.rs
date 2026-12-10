@@ -46,6 +46,7 @@ mod audit_orphaned_code_tests;
 mod audit_public_api_changed_tests;
 mod audit_public_api_entry_point_tests;
 mod audit_public_api_removed_tests;
+mod audit_public_api_workspace_tests;
 mod audit_quiet_tests;
 mod audit_review_attribution_tests;
 mod audit_scope_line_tests;

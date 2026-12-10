@@ -128,6 +128,14 @@ pub fn renamed_files(root: &Path, base_ref: &str) -> Vec<RenamedFile> {
     fallow_engine::changed_files::try_get_renamed_files(root, base_ref).unwrap_or_default()
 }
 
+/// Detect renames from an inherited base commit to the working tree, including
+/// direct moves from `MERGE_HEAD` during a pending `--no-commit` merge.
+#[must_use]
+pub(super) fn inherited_renamed_files(root: &Path, inherited_ref: &str) -> Vec<RenamedFile> {
+    fallow_engine::changed_files::try_get_renamed_files_from_commit(root, inherited_ref)
+        .unwrap_or_default()
+}
+
 /// The files the base pass covers: the changed files plus the pre-rename path
 /// of each rename, so base findings on moved files are in the base snapshot and
 /// the rename remap can move them onto their head paths.

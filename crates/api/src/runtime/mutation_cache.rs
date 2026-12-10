@@ -33,6 +33,7 @@ pub(super) fn key_files(
 ) -> KeyFiles {
     let mut files = KeyFiles {
         runner_projects: runner_projects.to_vec(),
+        runner_config: runner_config.map(str::to_owned),
         ..KeyFiles::from_plan(plan)
     };
     if let Some(config) = runner_config

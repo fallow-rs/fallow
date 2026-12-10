@@ -297,6 +297,11 @@ pub struct KeyFiles {
     /// same test ids, for example one project each, while each project has
     /// its own setup, so the key holds the selection.
     pub runner_projects: Vec<String>,
+    /// The selected runner config path (`--runner-config` or
+    /// `mutation.runnerConfig`), when set. Two custom configs that import
+    /// each other share the same support file closure, so the key holds the
+    /// selected entry path separately.
+    pub runner_config: Option<String>,
     /// True when a keyed module imports the root `package.json`. The key
     /// then hashes the full manifest.
     pub imports_root_manifest: bool,
@@ -311,6 +316,7 @@ impl KeyFiles {
             test_file_reach: plan.test_file_reach.clone(),
             support_files: plan.support_files.clone(),
             runner_projects: Vec::new(),
+            runner_config: None,
             imports_root_manifest: plan.imports_root_manifest,
         }
     }
@@ -385,6 +391,9 @@ impl ResultCache {
         );
         let env_shared = {
             let mut env = hasher.clone();
+            if let Some(config) = &files.runner_config {
+                feed(&mut env, config);
+            }
             if !files.runner_projects.is_empty() {
                 env.update((files.runner_projects.len() as u64).to_le_bytes());
                 for project in &files.runner_projects {
@@ -393,6 +402,9 @@ impl ResultCache {
             }
             hex(&env.finalize())
         };
+        if let Some(config) = &files.runner_config {
+            feed(&mut hasher, config);
+        }
         hasher.update((files.support_files.len() as u64).to_le_bytes());
         for support in &files.support_files {
             feed(&mut hasher, support);

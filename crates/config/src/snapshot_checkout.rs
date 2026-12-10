@@ -17,9 +17,9 @@ use rustc_hash::FxHashMap;
 /// stands for. Both paths are resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotLink {
-    /// The directory in the snapshot.
+    /// The path in the snapshot.
     pub snapshot: PathBuf,
-    /// The directory in the checkout.
+    /// The path in the checkout.
     pub checkout: PathBuf,
 }
 
@@ -27,12 +27,14 @@ pub struct SnapshotLink {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotCheckout {
     /// Each dependency or generated-context directory of the snapshot that
-    /// links to (or copies) a directory of the checkout. A reader may read
-    /// the checkout directory.
+    /// links to (or copies) a directory of the checkout, and each workspace
+    /// package directory of the snapshot that links an ignored path of the
+    /// checkout. A reader may read the checkout path.
     pub links: Vec<SnapshotLink>,
-    /// The top of the snapshot and the Git top level of the checkout. A
-    /// tracked file of the checkout has its base version at the same
-    /// relative path in the snapshot. This pair gives no read access.
+    /// The directory of the snapshot that stands for the read scope base of
+    /// the checkout, and that base. A tracked file of the checkout has its
+    /// base version at the same relative path in the snapshot. This pair
+    /// gives no read access.
     pub tree: Option<SnapshotLink>,
 }
 

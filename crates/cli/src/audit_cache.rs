@@ -94,10 +94,15 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 31 keeps the boundary-edge and cycle keys of the whole base before
 /// focus filtering (#6105). A version-30 snapshot drops keys whose files fall
 /// outside the focus set, so a moved or inherited boundary edge looks new.
-/// Version 32 stores the signature evidence of each published entry point
-/// (#6094). A version-31 snapshot holds only one flat map for all entry
+/// Version 32 keeps the unscoped dead-code identity keys whose identities do
+/// not contain the use-site file (`unlisted_dependencies`, `unlisted_binaries`,
+/// `package_cycles`, `prop_drilling_chains`) before focus filtering (#6113). A
+/// version-31 snapshot drops those keys when their use sites fall outside the
+/// focus set, so a moved inherited finding looks new.
+/// Version 33 stores the signature evidence of each published entry point
+/// (#6094). A version-32 snapshot holds only one flat map for all entry
 /// points, so the comparison cannot report coverage for each entry point.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 32;
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 33;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -135,6 +140,8 @@ pub(super) struct CachedAuditKeySnapshot {
     /// syntactic sets on both sides even on a warm cache.
     pub(super) syntactic_dead_code: Option<Vec<String>>,
     pub(super) dead_code: Vec<String>,
+    /// Unscoped dead-code keys whose identity omits the use-site file, sorted.
+    pub(super) unscoped_dead_code: Vec<String>,
     /// Dead-code collections that the base could not prove, sorted.
     pub(super) unprovable_dead_code: Vec<String>,
     /// Base complexity findings, sorted by key and line.
@@ -297,6 +304,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
             .syntactic_dead_code
             .map(|keys| keys.into_iter().collect()),
         dead_code: cached.dead_code.into_iter().collect(),
+        unscoped_dead_code: cached.unscoped_dead_code.into_iter().collect(),
         unprovable_dead_code: cached.unprovable_dead_code.into_iter().collect(),
         health: complexity_from_cached(cached.health)?,
         styling: cached.styling.into_iter().collect(),
@@ -373,6 +381,7 @@ pub(super) fn cached_from_snapshot(
         type_aware_gap_signature: snapshot.type_aware_gap_signature.clone(),
         syntactic_dead_code: snapshot.syntactic_dead_code.as_ref().map(sorted_keys),
         dead_code: sorted_keys(&snapshot.dead_code),
+        unscoped_dead_code: sorted_keys(&snapshot.unscoped_dead_code),
         unprovable_dead_code: sorted_keys(&snapshot.unprovable_dead_code),
         health: sorted_complexity(&snapshot.health),
         styling: sorted_keys(&snapshot.styling),

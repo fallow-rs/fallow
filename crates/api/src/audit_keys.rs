@@ -467,6 +467,29 @@ pub(crate) fn remap_public_export_key(key: &str, renames: &FxHashMap<String, Str
         .unwrap_or_else(|| key.to_string())
 }
 
+/// Move only the origin file path of `prop-drilling:<origin>:<component>:<prop>`
+/// keys. Package names, binary names, and package-cycle roots do not represent
+/// file paths, so an unrelated root file rename never rewrites them.
+pub(crate) fn remap_unscoped_dead_code_keys(
+    keys: &FxHashSet<String>,
+    renames: &FxHashMap<String, String>,
+) -> FxHashSet<String> {
+    keys.iter()
+        .map(|key| {
+            let Some(rest) = key.strip_prefix("prop-drilling:") else {
+                return key.clone();
+            };
+            let Some((origin, tail)) = rest.split_once(':') else {
+                return key.clone();
+            };
+            match renamed_part(origin, renames) {
+                Some(renamed) => format!("prop-drilling:{renamed}:{tail}"),
+                None => key.clone(),
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn remap_key_for_renames(key: &str, renames: &FxHashMap<String, String>) -> String {
     let renamed = |segment: &str| {
         if segment.contains('|') {

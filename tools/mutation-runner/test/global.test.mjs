@@ -506,3 +506,20 @@ test("o() orders pairs by operand, as the report sorts them: 1 before 10", () =>
   const kept = control.finishTest().hits.filter((id) => id.includes(":p:"));
   assert.deepEqual(kept.toSorted(), ["om15:p:10|99", "om15:p:11|99", "om15:p:1|99"].toSorted());
 });
+
+test("a moved function body records its reach probe through global __fallow_m_r", () => {
+  Object.defineProperty(globalThis, "__fallow_m_r", {
+    get() {
+      throw new Error("unrelated getter");
+    },
+    configurable: true,
+  });
+  const control = installFallowMutation();
+  control.setActive(null);
+  control.startTest();
+  const cloned = new Function(
+    'return function route() { typeof __fallow_m_r=="function"&&__fallow_m_r(0,"0123456789abcdef"); return 4; }',
+  )();
+  assert.equal(cloned(), 4);
+  assert.deepEqual(control.finishTest().hits, ["r0123456789abcdef.0"]);
+});

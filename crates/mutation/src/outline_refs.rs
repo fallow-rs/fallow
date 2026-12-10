@@ -62,10 +62,12 @@ pub struct References {
     pub wrapper_locals: rustc_hash::FxHashSet<oxc_syntax::reference::ReferenceId>,
 }
 
-/// The names in [`LOAD_NAMES`] of the values that a CommonJS wrapper or the
-/// global scope gives. A local binding of such a name holds another value,
-/// and the code that gives it a module object is a load where it gets it.
-pub const WRAPPER_NAMES: [&str; 4] = ["require", "exports", "module", "eval"];
+/// The names in [`LOAD_NAMES`] of the values that a CommonJS wrapper gives.
+/// A local binding of such a name holds another value, and the code that
+/// gives it a module object is a load where it gets it. `eval` is excluded
+/// because in non-strict code a parameter or local named `eval` still
+/// performs a direct eval when called with `globalThis.eval`.
+pub const WRAPPER_NAMES: [&str; 3] = ["require", "exports", "module"];
 
 /// The offset of the object name and the member name of the callee
 /// `callee` when the callee is a static member of a name.

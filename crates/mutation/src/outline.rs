@@ -790,6 +790,40 @@ impl Builder<'_, '_> {
             .collect()
     }
 
+    /// The value names that `from..to` references, outside the `outside` spans.
+    fn value_refs_in(&self, from: u32, to: u32, outside: &[(u32, u32)]) -> BTreeSet<String> {
+        let start = self.refs.partition_point(|(offset, ..)| *offset < from);
+        self.refs[start..]
+            .iter()
+            .take_while(|(offset, ..)| *offset < to)
+            .filter(|(offset, ..)| {
+                !outside
+                    .iter()
+                    .any(|body| body.0 <= *offset && *offset < body.1)
+            })
+            .filter(|(_, _, value)| *value || self.decorated)
+            .map(|(_, name, _)| name.clone())
+            .collect()
+    }
+
+    /// Records value references, loads, dynamic import reads and `this` uses
+    /// from parameter headers (`body.start..body.span.0`) into the skeleton.
+    /// Generators and throwing parameter lists execute parameter defaults
+    /// before the function body probe runs.
+    fn record_parameter_headers(&mut self, functions: std::ops::Range<usize>) {
+        let headers: Vec<(u32, u32)> = self.bodies[functions]
+            .iter()
+            .filter(|body| body.start < body.span.0)
+            .map(|body| (body.start, body.span.0))
+            .collect();
+        for (from, to) in headers {
+            self.skeleton_refs.extend(self.value_refs_in(from, to, &[]));
+            self.skeleton_loads |= self.loads_in(from, to, &[])
+                || !Self::in_range(&self.this_reads, from, to).is_empty();
+            self.skeleton_reads.extend(self.reads_in(from, to, &[]));
+        }
+    }
+
     /// The range of the outer functions that start in `span`.
     fn functions_in(&self, span: (u32, u32)) -> std::ops::Range<usize> {
         let first = self.bodies.partition_point(|body| body.start < span.0);
@@ -819,6 +853,7 @@ impl Builder<'_, '_> {
                         format!("fn:{name}#{index}")
                     }
                 });
+                self.record_parameter_headers(functions.clone());
                 // The binding is the name and the parameters. The body counts
                 // only for a test file that entered it.
                 let header = self
@@ -840,6 +875,7 @@ impl Builder<'_, '_> {
                 for (name, declarator) in declarators {
                     let inner = self.functions_in(declarator);
                     self.name_functions(inner.clone(), |index| format!("var:{name}#{index}"));
+                    self.record_parameter_headers(inner.clone());
                     let mut hasher = Xxh3::new();
                     hasher.update(kind.as_bytes());
                     hasher.update(if exported {
@@ -929,6 +965,7 @@ impl Builder<'_, '_> {
         self.skeleton_loads |= namespace || self.loads_in(span.0, span.1, inside);
         let reads = self.reads_in(span.0, span.1, inside);
         self.skeleton_reads.extend(reads);
+        self.record_parameter_headers(functions.clone());
         let prefix = name.unwrap_or_else(|| format!("s{digest:016x}"));
         self.name_functions(functions, |index| format!("{prefix}#{index}"));
     }

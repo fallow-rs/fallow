@@ -1373,4 +1373,87 @@ fn an_outline_without_a_star_export_keeps_its_stored_form() {
     );
 }
 
+#[test]
+fn direct_eval_in_entered_function_keeps_changed_private_binding_and_declarator_mutant() {
+    for source_before in [
+        "const enabled = false;\nexport function read() { return eval(\"enabled\"); }\nexport function add(x: number) { return x + 1; }\n",
+        "const enabled = false;\nexport function read(eval: (s: string) => boolean) { return eval(\"enabled\"); }\nexport function add(x: number) { return x + 1; }\n",
+    ] {
+        let source_after = source_before.replace("const enabled = false;", "const enabled = true;");
+        let mut first = Run::new();
+        first.edit(A, source_before);
+        first.write(
+            TEST,
+            "import { read } from './a';\nread(globalThis.eval);\n",
+        );
+        let probes = share(
+            &[module_probe(&probe_key(A))],
+            &[function_probe(&probe_key(A), 0)],
+        );
+        let store = recorded(&first, &probes, &[]);
+
+        let mut edited = Run::new();
+        edited.edit(A, &source_after);
+        edited.write(
+            TEST,
+            "import { read } from './a';\nread(globalThis.eval);\n",
+        );
+        edited.mutant(A, "x + 1");
+        assert_eq!(
+            decide(&store, &edited, &[]),
+            Err(KeepReason::ChangedBinding),
+            "direct eval can read a changed private binding"
+        );
+
+        let mut mutated = Run::new();
+        mutated.edit(A, source_before);
+        mutated.write(
+            TEST,
+            "import { read } from './a';\nread(globalThis.eval);\n",
+        );
+        mutated.mutant(A, "false");
+        assert_eq!(
+            decide(&store, &mutated, &[]),
+            Err(KeepReason::MutantInLoadedCode),
+            "direct eval can observe a mutant in a private declarator"
+        );
+    }
+}
+
+#[test]
+fn generator_default_parameter_keeps_changed_private_binding() {
+    for source_before in [
+        "const enabled = false;\nlet seen = false;\nexport function* configure(x = (seen = enabled)) { yield x; }\nexport function read() { return seen; }\nexport function add(x: number) { return x + 1; }\n",
+        "const enabled = false;\nlet seen = false;\nexport const configure = function*(x = (seen = enabled)) { yield x; };\nexport function read() { return seen; }\nexport function add(x: number) { return x + 1; }\n",
+    ] {
+        let source_after = source_before.replace("const enabled = false;", "const enabled = true;");
+        let mut first = Run::new();
+        first.edit(A, source_before);
+        first.write(
+            TEST,
+            "import { configure, read } from './a';\nconfigure();\nread();\n",
+        );
+        // `configure()` evaluates its default parameter without entering body 0,
+        // so the record only contains module load and `read` (body 1).
+        let probes = share(
+            &[module_probe(&probe_key(A))],
+            &[function_probe(&probe_key(A), 1)],
+        );
+        let store = recorded(&first, &probes, &[]);
+
+        let mut second = Run::new();
+        second.edit(A, &source_after);
+        second.write(
+            TEST,
+            "import { configure, read } from './a';\nconfigure();\nread();\n",
+        );
+        second.mutant(A, "x + 1");
+        assert_eq!(
+            decide(&store, &second, &[]),
+            Err(KeepReason::ChangedBinding),
+            "a default parameter can run without body entry"
+        );
+    }
+}
+
 mod kept_by;

@@ -120,12 +120,26 @@ const loadChildCoverage = async (hooksReady) => {
   return createChildCoverage(overlayPath);
 };
 
+/**
+ * Tracks `node:worker_threads` `Worker` creation in a dry run even when the
+ * synchronous hook API is absent (so `loadChildCoverage` returns null).
+ */
+const loadWorkerTracker = async () => {
+  if (typeof globalThis.process?.versions?.node !== "string") return null;
+  try {
+    const { trackWorkerThreads } = await import("./child-coverage.mjs");
+    return trackWorkerThreads();
+  } catch {
+    return null;
+  }
+};
+
 // The setup file runs before the test file imports any source module. The
 // active mutant is set here at the top level, so a mutant in module scope
 // (a static mutant) is active when the module evaluates.
 const WORKER_BASELINE = Symbol.for("fallow.mutation.workerBaseline");
 // Global keys that the runtime of the adapter changes itself.
-const OWN_GLOBALS = new Set([WORKER_BASELINE, REQUIRE_HOOK, "__fallowMutation"]);
+const OWN_GLOBALS = new Set([WORKER_BASELINE, REQUIRE_HOOK, "__fallowMutation", "__fallow_m_r"]);
 
 /**
  * True when a test of an earlier run of this worker process left state
@@ -181,6 +195,8 @@ const requireHook = await installRequireHook();
 // Only a dry run reads hits, so a mutant run gives the children no token.
 const childCoverage =
   activeMutant() === null ? await loadChildCoverage(requireHook.hooksReady) : null;
+const workerTracker =
+  activeMutant() === null && childCoverage === null ? await loadWorkerTracker() : null;
 // Outside each test, a Node child gets the file token (see `child-coverage.mjs`).
 // A mutant run gives no token.
 const shareChildToken = (active) =>
@@ -258,6 +274,8 @@ if (typeof vitest.aroundAll === "function" && activeMutant() === null) {
       suite.meta.fallowChildStatics = children.hits.filter((id) => !id.startsWith("r"));
       suite.meta.fallowChildLoaded = children.loaded;
       suite.meta.fallowChildLost = children.lost;
+    } else if (workerTracker?.finish() === true) {
+      suite.meta.fallowChildLost = true;
     }
     // A runtime that saw another test file before this one can keep modules
     // across files, so the module loads of this file can be missing.
