@@ -1578,7 +1578,8 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
   only on a full scan.
 - Each entry records the byte size of its materialized tree in a `.size`
   sidecar after a build. The tree does not change after the build, because
-  the host overlays are links and the size walk does not follow links. The
+  the host overlays are links or directories of links, and the size walk
+  does not follow links. The
   sweep reads the sidecar in O(1) and measures only the `.cache` sibling,
   which grows with the parse caches of the base run. The sweep measures an
   entry without a trusted, readable `.size` sidecar one time and seeds the

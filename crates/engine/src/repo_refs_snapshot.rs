@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::Path;
 
+use super::overlays::materialize_executable_base_dependency_context;
 use super::{
     BlobMaterializationMode, TemporaryBaseWorktree, base_worktree_path, deregister_base_worktree,
     git_toplevel, make_worktree_root_private, materialize_base_dependency_context,
@@ -64,7 +65,17 @@ impl TemporaryBaseWorktree {
             )));
         }
         let worktree = Self { path };
-        materialize_base_dependency_context(repo_root, &worktree.path, workspace_patterns);
+        // An exact snapshot runs the tests of mutation testing, so it must
+        // not write through a link into the checkout.
+        if mode == BlobMaterializationMode::Full {
+            materialize_executable_base_dependency_context(
+                repo_root,
+                &worktree.path,
+                workspace_patterns,
+            );
+        } else {
+            materialize_base_dependency_context(repo_root, &worktree.path, workspace_patterns);
+        }
         Ok(worktree)
     }
 }

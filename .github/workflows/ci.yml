@@ -192,6 +192,7 @@ jobs:
               - 'crates/cli/src/setup_hooks_render.rs'
               - 'crates/cli/src/setup_hooks_script.rs'
               - 'crates/cli/src/user_launcher.rs'
+              - 'crates/engine/src/base_worktree_links.rs'
               - 'crates/engine/src/changed_files.rs'
               - 'crates/engine/src/churn.rs'
               - 'crates/engine/src/churn_cache_path.rs'
