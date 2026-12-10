@@ -355,13 +355,20 @@ fn validate_snapshot_boundaries_and_rule_packs(
         .map_err(|errors| joined_config_errors("invalid boundary configuration", &errors))?;
     let packs = fallow_config::load_rule_packs(rule_pack_root, &config.rule_packs)
         .map_err(|errors| joined_config_errors("invalid rule pack", &errors))?;
-    let zone_errors = fallow_config::validate_rule_pack_zones_from(
-        root,
-        rule_pack_root,
-        &config.boundaries,
-        &config.rule_packs,
-        &packs,
-    );
+    // The base revision of `audit --base` evaluates the rule packs of the
+    // head. A pack zone that only the head defines matches no base file, and
+    // the head run already validated the zone names.
+    let zone_errors = if snapshot.is_base() {
+        Vec::new()
+    } else {
+        fallow_config::validate_rule_pack_zones_from(
+            root,
+            rule_pack_root,
+            &config.boundaries,
+            &config.rule_packs,
+            &packs,
+        )
+    };
     if !zone_errors.is_empty() {
         return Err(joined_config_errors("invalid rule pack", &zone_errors));
     }
