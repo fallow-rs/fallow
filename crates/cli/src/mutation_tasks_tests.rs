@@ -630,3 +630,141 @@ fn a_detected_authored_mutant_is_no_task() {
     .unwrap();
     assert!(batch.tasks.is_empty());
 }
+
+#[test]
+fn behavioral_tasks_appear_before_string_literal_and_logger_tasks() {
+    let source = "\
+export function check(x: number, limit: number, logger: { debug: (m: string) => void }): string {
+  logger.debug(\"checking limit\");
+  const label = \"threshold\";
+  return x <= limit ? label : \"over\";
+}
+";
+    let all = mutants(source);
+    let pick = |op: fallow_mutation::Operator, orig: &str| {
+        all.iter()
+            .find(|m| m.operator == op && m.original == orig)
+            .unwrap()
+    };
+    let logger_string = pick(
+        fallow_mutation::Operator::StringLiteral,
+        "\"checking limit\"",
+    );
+    let regular_string = pick(fallow_mutation::Operator::StringLiteral, "\"threshold\"");
+    let relational = pick(fallow_mutation::Operator::RelationalOperator, "<=");
+    let build_report = |entries: [(&fallow_mutation::Mutant, Option<u32>); 3]| -> SavedReport {
+        let items: Vec<serde_json::Value> = entries
+            .into_iter()
+            .map(|(m, rank)| {
+                let mut item = serde_json::json!({
+                    "mutant_id": m.id.as_str(),
+                    "file": "src/math.ts",
+                    "line": m.line,
+                    "column": m.column,
+                    "span": [m.span.0, m.span.1],
+                    "operator": m.operator.as_str(),
+                    "function": "check",
+                    "status": "survived",
+                    "covering_tests": ["test/math.test.ts::checks"],
+                });
+                if let Some(rank) = rank {
+                    item["rank"] = serde_json::json!(rank);
+                }
+                item
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "kind": "mutation",
+            "schema_version": "2",
+            "completion": { "status": "complete", "reasons": [] },
+            "mutants": items,
+            "files": [{
+                "path": "src/math.ts",
+                "source_sha256": sha256_hex(source.as_bytes()),
+                "static_test_files": ["test/math.test.ts"],
+            }],
+        }))
+        .unwrap()
+    };
+    let dir = project(source);
+    let expected = [
+        relational.id.as_str(),
+        regular_string.id.as_str(),
+        logger_string.id.as_str(),
+    ];
+
+    for entries in [
+        [
+            (logger_string, Some(3)),
+            (regular_string, Some(2)),
+            (relational, Some(1)),
+        ],
+        [
+            (logger_string, None),
+            (regular_string, None),
+            (relational, None),
+        ],
+    ] {
+        let batch = tasks(
+            &build_report(entries),
+            dir.path(),
+            &AuthoredDocument::new(),
+            &|_, _| None,
+        )
+        .unwrap();
+        let ids: Vec<&str> = batch.tasks.iter().map(|t| t.mutant_id.as_str()).collect();
+        assert_eq!(ids, expected);
+    }
+}
+
+#[test]
+fn stale_tasks_preserve_saved_logger_classification_behind_regular_strings() {
+    let report: SavedReport = serde_json::from_value(serde_json::json!({
+        "kind": "mutation",
+        "schema_version": "2",
+        "completion": { "status": "complete", "reasons": [] },
+        "mutants": [
+            {
+                "mutant_id": "logger-removed",
+                "file": "src/missing.ts",
+                "line": 2,
+                "column": 3,
+                "span": [10, 35],
+                "operator": "removed-call",
+                "rank": 9,
+                "in_logger_call": true,
+                "status": "survived",
+                "covering_tests": ["test/a.test.ts::t"]
+            },
+            {
+                "mutant_id": "regular-string",
+                "file": "src/missing.ts",
+                "line": 3,
+                "column": 15,
+                "span": [40, 44],
+                "operator": "string-literal",
+                "rank": 7,
+                "status": "survived",
+                "covering_tests": ["test/a.test.ts::t"]
+            },
+            {
+                "mutant_id": "relational",
+                "file": "src/missing.ts",
+                "line": 4,
+                "column": 9,
+                "span": [50, 52],
+                "operator": "relational-operator",
+                "rank": 4,
+                "status": "survived",
+                "covering_tests": ["test/a.test.ts::t"]
+            }
+        ],
+        "files": [{ "path": "src/missing.ts", "source_sha256": "00" }]
+    }))
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
+    let ids: Vec<&str> = batch.tasks.iter().map(|t| t.mutant_id.as_str()).collect();
+    assert_eq!(ids, ["relational", "regular-string", "logger-removed"]);
+    assert_eq!(batch.summary.stale, 3);
+}

@@ -516,6 +516,8 @@ fn a_split_mutant_runs_the_killer_of_its_function_first_and_alone() {
             id: id.to_owned(),
             file: "src/a.ts".to_owned(),
             function: Some(1),
+            in_diff: false,
+            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
         })
         .to_vec();
     let mut config = config(4);
@@ -572,6 +574,8 @@ fn a_probe_part_with_no_kill_runs_the_other_parts() {
             id: id.to_owned(),
             file: "src/a.ts".to_owned(),
             function: Some(1),
+            in_diff: false,
+            priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
         })
         .to_vec();
     let mut config = config(4);

@@ -418,9 +418,13 @@ conditional can read `obj` before its declaration runs. The rule accepts these
 risks.
 
 A `console.*` or `debug(...)` call gives no mutant, also for each expression
-in its arguments. An `if` statement whose only effect is such a call gives no
-mutant either: a changed test can only change which message is logged. The
-rule needs all of these conditions:
+in its arguments. Structured logger calls (`*.debug`, `*.trace`, `logger.*`,
+`log.*`, including receiver properties such as `this.logger.info` and
+`req.log.warn`) keep their mutants so tests that assert log messages can still
+detect them, but their string literals and pure call removals rank behind
+behavioral and regular literal mutants. An `if` statement whose only effect is
+a `console.*` or `debug(...)` call gives no mutant either: a changed test can
+only change which message is logged. The rule needs all of these conditions:
 
 - the test is pure: names, `this`, literals, templates, member reads, and
   unary, binary, logical and `? :` operators. A call, an optional call, `new`,
@@ -839,7 +843,9 @@ from project code, so keep the report local when the inputs are private.
 
 - The plan makes the choice, before the dry run and before `--max-mutants`.
   The result cache does not change it.
-- A line keeps its mutants in this operator order: `relational-operator`,
+- A line keeps non-logger mutants ahead of structured logger noise
+  (`in_logger_call: true`), then keeps mutants in this operator order:
+  `relational-operator`,
   `negate-condition`, `arithmetic-operator`, `logical-operator`,
   `unary-operator`, `update-operator`, `return-value`, `removed-call`,
   `optional-chaining`, `boolean-literal`, `string-literal`, `regex-literal`
@@ -4590,7 +4596,9 @@ person or a coding agent writes. `tasks` runs no code.
 - The source lines come from the current file, with the freshness rule of
   `inspect`. A task whose file changed after the run has a `stale_reason` and
   no lines.
-- The tasks are sorted by file, line, column and mutant id. `summary` counts
+- The tasks are sorted by operator priority tier (behavioral operators ahead of
+  non-string literals, regular string literals, and structured logger noise),
+  then execution rank, file, line, column and mutant id. `summary` counts
   the tasks, the `survived` and `no_coverage` tasks, and the stale tasks.
   `report_completion` is the completion status of the report: a `partial`
   report can miss tasks, because a `pending` mutant is not a task.

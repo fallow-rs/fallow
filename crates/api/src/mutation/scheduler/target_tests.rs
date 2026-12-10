@@ -226,6 +226,8 @@ fn a_pruned_mutant_leaves_its_place_inside_the_limit() {
         id: "m2".to_owned(),
         file: "src/a.ts".to_owned(),
         function: None,
+        in_diff: false,
+        priority_tier: fallow_engine::mutation::OperatorTier::Behavioral,
     }];
     let outcome = run_schedule(&spawner, &plan, &target_config(&[tid("t2")])).expect("schedule");
     assert_eq!(outcome.results["m1"].status, MutantStatus::Pruned);

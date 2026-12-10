@@ -423,6 +423,7 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
             function_span: None,
             rank: Some(rank),
             change: None,
+            in_logger_call: false,
         },
         status,
         prune_reason: (status == MutantStatus::Pruned).then(|| "side-effect-sink".to_owned()),
@@ -2828,4 +2829,33 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
     assert_eq!(recheck.killed, 1);
     assert_eq!(recheck.mutants[0].authored_id.as_deref(), Some("rerun"));
     assert_eq!(recheck.mutants[0].mutant_id, "rerun-mutant");
+}
+
+#[test]
+fn unranked_human_survivors_order_behavioral_before_string_and_logger_noise() {
+    let mut logger_removed = mutant("m-logger", "src/a.ts", 1, MutantStatus::Survived);
+    logger_removed.location.rank = None;
+    logger_removed.location.line = 2;
+    logger_removed.location.operator = "removed-call".to_owned();
+    logger_removed.location.in_logger_call = true;
+
+    let mut regular_string = mutant("m-string", "src/a.ts", 2, MutantStatus::Survived);
+    regular_string.location.rank = None;
+    regular_string.location.line = 3;
+    regular_string.location.operator = "string-literal".to_owned();
+
+    let mut relational = mutant("m-rel", "src/a.ts", 3, MutantStatus::Survived);
+    relational.location.rank = None;
+    relational.location.line = 4;
+    relational.location.operator = "relational-operator".to_owned();
+
+    let run = report(vec![logger_removed, regular_string, relational], Vec::new());
+    let text = run_text(&run, &OPTIONS);
+    let rel_pos = text.find("id m-rel").expect("relational shown");
+    let str_pos = text.find("id m-string").expect("string shown");
+    let log_pos = text.find("id m-logger").expect("logger shown");
+    assert!(
+        rel_pos < str_pos && str_pos < log_pos,
+        "expected relational < string < logger in human output:\n{text}"
+    );
 }

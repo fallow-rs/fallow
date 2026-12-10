@@ -70,6 +70,9 @@ pub struct Candidate {
     pub region: (u32, u32),
     pub replacement: String,
     pub change: MutantChange,
+    /// True for a string literal inside a structured logger call or a pure
+    /// structured logger call removal.
+    pub in_logger_call: bool,
 }
 
 /// One expression or statement range that the instrumentation wraps.
@@ -178,6 +181,7 @@ pub fn collect(program: &Program<'_>, source: &str) -> Collected {
         compile_time_calls: CompileTimeCalls::scan(program),
         const_declaration: false,
         const_initializer: false,
+        logger_call_depth: 0,
     };
     collector.visit_program(program);
     let mut sites: Vec<Site> = collector.sites.into_values().collect();
@@ -244,6 +248,8 @@ struct Collector<'s> {
     /// With no function frame open, a fluent chain link there gives a
     /// `removed-chain-link` mutant. See `chain_link`.
     const_initializer: bool,
+    /// Nesting depth of active structured logger call argument lists.
+    logger_call_depth: usize,
 }
 
 const fn pair(span: Span) -> (u32, u32) {
@@ -684,6 +690,48 @@ fn has_optional_link(expression: &Expression<'_>) -> bool {
     }
 }
 
+/// The member expression behind a callee, unwrapping parentheses, TypeScript
+/// wrappers and optional chains.
+fn member_of_callee<'e, 'a>(callee: &'e Expression<'a>) -> Option<&'e MemberExpression<'a>> {
+    match callee_without_wrappers(callee) {
+        Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
+        other => other.as_member_expression(),
+    }
+}
+
+/// True when `object` names a structured logger receiver (`logger`, `log`,
+/// `*.logger`, `*.log`, `*.#logger`, `*.#log`).
+fn is_logger_receiver(object: &Expression<'_>) -> bool {
+    let object = callee_without_wrappers(object);
+    if object.is_specific_id("logger") || object.is_specific_id("log") {
+        return true;
+    }
+    member_of_callee(object).is_some_and(|member| match member {
+        MemberExpression::PrivateFieldExpression(private) => {
+            matches!(private.field.name.as_str(), "logger" | "log")
+        }
+        _ => member
+            .static_property_name()
+            .and_then(|name| name.as_str())
+            .is_some_and(|name| matches!(name, "logger" | "log")),
+    })
+}
+
+/// True for a structured logger call (`*.debug`, `*.trace`, `logger.*`,
+/// `log.*`, including receiver properties such as `this.logger.info` and
+/// `req.log.warn`). The collector keeps mutants in these calls and marks
+/// message-only mutants as lower priority instead of skipping them.
+fn is_structured_logger_callee(callee: &Expression<'_>) -> bool {
+    let Some(member) = member_of_callee(callee) else {
+        return false;
+    };
+    let debug_or_trace = member
+        .static_property_name()
+        .and_then(|name| name.as_str())
+        .is_some_and(|name| matches!(name, "debug" | "trace"));
+    debug_or_trace || is_logger_receiver(member.object())
+}
+
 fn is_skipped_call(call: &CallExpression<'_>) -> bool {
     matches!(call.callee, Expression::Super(_))
         || is_logging_callee(&call.callee)
@@ -786,6 +834,7 @@ impl Collector<'_> {
                 region,
                 replacement,
                 change,
+                in_logger_call: false,
             },
         );
     }
@@ -796,6 +845,7 @@ impl Collector<'_> {
             region,
             replacement,
             change,
+            in_logger_call,
         } = candidate;
         let replacement = self.separate(region, replacement);
         let anchor = self
@@ -818,6 +868,7 @@ impl Collector<'_> {
                 region,
                 replacement,
                 change,
+                in_logger_call,
             });
     }
 
@@ -960,18 +1011,43 @@ impl Collector<'_> {
         );
     }
 
-    fn removable_call(expression: &Expression<'_>) -> bool {
+    fn call_of_statement<'e, 'a>(expression: &'e Expression<'a>) -> Option<&'e CallExpression<'a>> {
         match expression.without_parentheses() {
-            Expression::CallExpression(call) => !is_skipped_call(call),
+            Expression::CallExpression(call) => Some(call),
             Expression::AwaitExpression(await_expression) => {
-                Self::removable_call(&await_expression.argument)
+                Self::call_of_statement(&await_expression.argument)
             }
             Expression::ChainExpression(chain) => match &chain.expression {
-                ChainElement::CallExpression(call) => !is_skipped_call(call),
-                _ => false,
+                ChainElement::CallExpression(call) => Some(call),
+                _ => None,
             },
-            _ => false,
+            _ => None,
         }
+    }
+
+    fn removable_call(expression: &Expression<'_>) -> bool {
+        Self::call_of_statement(expression).is_some_and(|call| !is_skipped_call(call))
+    }
+
+    /// True when `expression` is a non-awaited statement call to a structured
+    /// logger whose callee expression and arguments are pure. Removing such a
+    /// call drops no receiver call, computed-key call, or `await`
+    /// synchronization.
+    fn is_pure_structured_logger_statement(expression: &Expression<'_>) -> bool {
+        let call = match expression.without_parentheses() {
+            Expression::CallExpression(call) => call,
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::CallExpression(call) => call,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        is_structured_logger_callee(&call.callee)
+            && crate::logging_only::is_pure(&call.callee)
+            && call
+                .arguments
+                .iter()
+                .all(crate::logging_only::is_pure_argument)
     }
 
     fn returns_value(&self, argument: &Expression<'_>) -> bool {
@@ -1192,6 +1268,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.pending = None;
             return;
         }
+        let saved_logger_depth = std::mem::replace(&mut self.logger_call_depth, 0);
         let name = it.id.as_ref().map(|id| id.name.as_str().to_owned());
         self.push_frame(it.span, name, it.generator, false);
         if let Some(body) = &it.body {
@@ -1199,9 +1276,11 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         walk::walk_function(self, it, flags);
         self.frames.pop();
+        self.logger_call_depth = saved_logger_depth;
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        let saved_logger_depth = std::mem::replace(&mut self.logger_call_depth, 0);
         let body = it.get_expression();
         if let Some(body) = body {
             self.expression_starts.insert(body.span().start);
@@ -1227,6 +1306,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         walk::walk_arrow_function_expression(self, it);
         self.frames.pop();
+        self.logger_call_depth = saved_logger_depth;
     }
 
     fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
@@ -1299,12 +1379,16 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.cover_call(expression);
         if Self::removable_call(expression) {
             let span = expression.span();
-            self.add(
+            self.add_site(
                 span,
-                Operator::RemovedCall,
-                pair(span),
-                "void 0".to_owned(),
-                MutantChange::new(MutantChange::CALL, "void 0"),
+                false,
+                Candidate {
+                    operator: Operator::RemovedCall,
+                    region: pair(span),
+                    replacement: "void 0".to_owned(),
+                    change: MutantChange::new(MutantChange::CALL, "void 0"),
+                    in_logger_call: Self::is_pure_structured_logger_statement(expression),
+                },
             );
         }
         self.visit_expression(expression);
@@ -1654,12 +1738,24 @@ impl<'a> Visit<'a> for Collector<'_> {
             return;
         }
         self.regex_constructor(&it.callee, &it.arguments);
-        walk::walk_call_expression(self, it);
+        let saved_logger_depth = std::mem::replace(&mut self.logger_call_depth, 0);
+        if is_structured_logger_callee(&it.callee) {
+            self.visit_expression(&it.callee);
+            self.logger_call_depth = saved_logger_depth + 1;
+            for argument in &it.arguments {
+                self.visit_argument(argument);
+            }
+        } else {
+            walk::walk_call_expression(self, it);
+        }
+        self.logger_call_depth = saved_logger_depth;
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
         self.regex_constructor(&it.callee, &it.arguments);
+        let saved_logger_depth = std::mem::replace(&mut self.logger_call_depth, 0);
         walk::walk_new_expression(self, it);
+        self.logger_call_depth = saved_logger_depth;
     }
 
     fn visit_array_expression(&mut self, it: &ArrayExpression<'a>) {
@@ -1725,12 +1821,16 @@ impl<'a> Visit<'a> for Collector<'_> {
         } else {
             (empty, MutantChange::new(MutantChange::STRING, empty))
         };
-        self.add(
+        self.add_site(
             it.span,
-            Operator::StringLiteral,
-            pair(it.span),
-            replacement.to_owned(),
-            change,
+            false,
+            Candidate {
+                operator: Operator::StringLiteral,
+                region: pair(it.span),
+                replacement: replacement.to_owned(),
+                change,
+                in_logger_call: self.logger_call_depth > 0,
+            },
         );
     }
 
@@ -1752,12 +1852,16 @@ impl<'a> Visit<'a> for Collector<'_> {
         } else {
             ("``", MutantChange::new(MutantChange::TEMPLATE, "``"))
         };
-        self.add(
+        self.add_site(
             it.span,
-            Operator::StringLiteral,
-            pair(it.span),
-            replacement.to_owned(),
-            change,
+            false,
+            Candidate {
+                operator: Operator::StringLiteral,
+                region: pair(it.span),
+                replacement: replacement.to_owned(),
+                change,
+                in_logger_call: self.logger_call_depth > 0,
+            },
         );
         walk::walk_template_literal(self, it);
     }

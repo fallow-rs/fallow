@@ -139,7 +139,8 @@ pub struct MutationTasksOutput {
     pub retry_scope: Option<crate::mutation::MutationRetryScopeOutput>,
     /// The counts of the tasks.
     pub summary: MutationTasksSummary,
-    /// The tasks, sorted by file, line, column and mutant id.
+    /// The tasks, sorted by operator priority tier, execution rank, file, line,
+    /// column and mutant id.
     pub tasks: Vec<MutationTask>,
 }
 

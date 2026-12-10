@@ -20,6 +20,8 @@ fn scheduled(plan: &MutationPlan, disposition: MutantDisposition) -> Vec<Schedul
             id: mutant.mutant.id.as_str().to_owned(),
             file: mutant.file.clone(),
             function: mutant.function.as_ref().map(|function| function.line),
+            in_diff: mutant.in_diff,
+            priority_tier: mutant.mutant.priority_tier(),
         })
         .collect()
 }

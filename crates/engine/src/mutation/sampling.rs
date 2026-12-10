@@ -91,6 +91,7 @@ pub(super) fn sample_per_line(mutants: &mut [RankEntry], per_line: usize) {
         indices.sort_by_cached_key(|&index| {
             let mutant = &mutants[index].planned.mutant;
             (
+                mutant.in_logger_call,
                 productivity(mutant.operator),
                 id_hash(mutant.id.as_str()),
                 mutant.id.clone(),
@@ -137,6 +138,7 @@ mod tests {
                     function: None,
                     test_reach: None,
                     constant_parameter: false,
+                    in_diff: true,
                 },
             })
             .collect()
@@ -248,5 +250,22 @@ mod tests {
             .collect();
         lines.sort_unstable();
         assert_eq!(lines, [1, 2]);
+    }
+
+    #[test]
+    fn sampling_keeps_non_logger_string_ahead_of_logger_string_on_one_line() {
+        let mut planned = entries(
+            "export const f = (logger: any) => { logger.debug(\"noise\"); return \"real\"; };\n",
+        );
+        // Restrict to the two StringLiteral mutants on line 1 to test the tie-break.
+        planned.retain(|entry| entry.planned.mutant.operator == Operator::StringLiteral);
+        assert_eq!(planned.len(), 2);
+        sample_per_line(&mut planned, 1);
+        let kept: Vec<&str> = planned
+            .iter()
+            .filter(|entry| entry.planned.disposition == MutantDisposition::Planned)
+            .map(|entry| entry.planned.mutant.original.as_str())
+            .collect();
+        assert_eq!(kept, ["\"real\""]);
     }
 }

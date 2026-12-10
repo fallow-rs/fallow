@@ -351,6 +351,16 @@ fn mutant_head(mutant: &MutantResult) -> String {
     head
 }
 
+fn operator_tier(mutant: &MutantResult) -> fallow_mutation::OperatorTier {
+    if mutant.location.in_logger_call {
+        return fallow_mutation::OperatorTier::LoggerNoise;
+    }
+    fallow_mutation::Operator::from_name(&mutant.location.operator).map_or(
+        fallow_mutation::OperatorTier::Behavioral,
+        fallow_mutation::Operator::priority_tier,
+    )
+}
+
 /// The `limit` best-ranked mutants with `status`, grouped by file. Files
 /// are in the order of the best rank of their mutants; mutants are in rank
 /// order.
@@ -366,8 +376,9 @@ fn grouped(
         .filter(|mutant| mutant.status == status && !fallow_output::is_reverted_change(mutant))
         .collect();
     selected.sort_by(|a, b| {
-        (rank(a), &a.location.file, a.location.line).cmp(&(
+        (rank(a), operator_tier(a), &a.location.file, a.location.line).cmp(&(
             rank(b),
+            operator_tier(b),
             &b.location.file,
             b.location.line,
         ))
@@ -383,11 +394,20 @@ fn grouped(
     let mut groups: Vec<(&str, Vec<&MutantResult>)> = files
         .into_iter()
         .map(|(file, mut mutants)| {
-            mutants.sort_by_key(|mutant| (rank(mutant), mutant.location.line));
+            mutants
+                .sort_by_key(|mutant| (rank(mutant), operator_tier(mutant), mutant.location.line));
             (file, mutants)
         })
         .collect();
-    groups.sort_by_key(|(file, mutants)| (mutants.first().map_or(u32::MAX, |m| rank(m)), *file));
+    groups.sort_by_key(|(file, mutants)| {
+        (
+            mutants.first().map_or(
+                (u32::MAX, fallow_mutation::OperatorTier::LoggerNoise),
+                |m| (rank(m), operator_tier(m)),
+            ),
+            *file,
+        )
+    });
     groups
 }
 

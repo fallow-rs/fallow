@@ -182,6 +182,7 @@ mod tests {
                     function: None,
                     test_reach: None,
                     constant_parameter: false,
+                    in_diff: true,
                 },
             })
             .collect();

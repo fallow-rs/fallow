@@ -106,9 +106,11 @@ pub struct SavedMutant {
     #[serde(default)]
     function_span: Option<(u32, u32)>,
     #[serde(default)]
-    rank: Option<u32>,
+    pub rank: Option<u32>,
     #[serde(default)]
     pub change: Option<MutantChange>,
+    #[serde(default)]
+    pub in_logger_call: bool,
     #[serde(default)]
     pub status: Option<MutantStatus>,
     #[serde(default)]
@@ -260,6 +262,9 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 pub struct Reproduced {
     pub original: String,
     pub replacement: String,
+    /// True when the mutant is a string literal inside a structured logger
+    /// call or a pure structured logger call removal.
+    pub in_logger_call: bool,
 }
 
 /// Instruments `source` and finds the mutant `mutant_id` of `operator` at
@@ -309,6 +314,7 @@ pub fn reproduce(
             .map(|mutant| Reproduced {
                 original: mutant.original,
                 replacement: mutant.replacement,
+                in_logger_call: mutant.in_logger_call,
             })
     })
 }
@@ -391,14 +397,15 @@ pub fn without_byte_order_mark(source: &str) -> &str {
     source.strip_prefix('\u{feff}').unwrap_or(source)
 }
 
-/// The code of `mutant` from the current file bytes. The file must have the
-/// digest of the report, and its instrumentation must give the mutant.
-pub fn mutant_code(
+/// The code of `mutant` from the current file bytes, and whether the mutant
+/// is logger noise. The file must have the digest of the report, and its
+/// instrumentation must give the mutant.
+pub fn mutant_code_and_logger(
     current: Option<&[u8]>,
     current_sha256: Option<&str>,
     report_sha256: Option<&str>,
     mutant: &SavedMutant,
-) -> Result<MutationInspectCode, MutationStaleReason> {
+) -> Result<(MutationInspectCode, bool), MutationStaleReason> {
     let bytes = current.ok_or(MutationStaleReason::FileMissing)?;
     let expected = report_sha256.ok_or(MutationStaleReason::NoDigest)?;
     if current_sha256 != Some(expected) {
@@ -417,12 +424,26 @@ pub fn mutant_code(
     .ok_or(MutationStaleReason::MutantNotReproduced)?;
     let (original_lines, mutated_lines) =
         mutated_lines(source, mutant.span, &reproduced.replacement);
-    Ok(MutationInspectCode {
-        original: reproduced.original,
-        replacement: reproduced.replacement,
-        original_lines,
-        mutated_lines,
-    })
+    Ok((
+        MutationInspectCode {
+            original: reproduced.original,
+            replacement: reproduced.replacement,
+            original_lines,
+            mutated_lines,
+        },
+        reproduced.in_logger_call,
+    ))
+}
+
+/// The code of `mutant` from the current file bytes. The file must have the
+/// digest of the report, and its instrumentation must give the mutant.
+pub fn mutant_code(
+    current: Option<&[u8]>,
+    current_sha256: Option<&str>,
+    report_sha256: Option<&str>,
+    mutant: &SavedMutant,
+) -> Result<MutationInspectCode, MutationStaleReason> {
+    mutant_code_and_logger(current, current_sha256, report_sha256, mutant).map(|(code, _)| code)
 }
 
 fn location(mutant: &SavedMutant) -> MutantLocation {
@@ -438,6 +459,7 @@ fn location(mutant: &SavedMutant) -> MutantLocation {
         function_span: mutant.function_span,
         rank: mutant.rank,
         change: mutant.change.clone(),
+        in_logger_call: mutant.in_logger_call,
     }
 }
 
@@ -594,6 +616,7 @@ fn inspect_authored(
             function_span: None,
             rank: None,
             change: None,
+            in_logger_call: false,
         },
         report_status: crate::mutation_authored_saved::mutant_status(entry.status),
         report_sha256: entry.source_sha256.clone(),

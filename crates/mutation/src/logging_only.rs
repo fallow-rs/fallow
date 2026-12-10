@@ -138,7 +138,7 @@ fn is_logging_branch(statement: &Statement<'_>, globals: LoggingGlobals) -> bool
     }
 }
 
-fn is_pure_argument(argument: &Argument<'_>) -> bool {
+pub fn is_pure_argument(argument: &Argument<'_>) -> bool {
     argument
         .as_expression()
         .is_some_and(|expression| is_pure(expression))
@@ -162,6 +162,7 @@ pub fn is_pure(expression: &Expression<'_>) -> bool {
         Expression::TSSatisfiesExpression(inner) => is_pure(&inner.expression),
         Expression::TSNonNullExpression(inner) => is_pure(&inner.expression),
         Expression::TSTypeAssertion(inner) => is_pure(&inner.expression),
+        Expression::TSInstantiationExpression(inner) => is_pure(&inner.expression),
         Expression::UnaryExpression(unary) => {
             unary.operator != UnaryOperator::Delete && is_pure(&unary.argument)
         }

@@ -267,6 +267,7 @@ mod tests {
                         replacement: "\"\"".to_owned(),
                         enclosing_function: None,
                         change: fallow_mutation::MutantChange::new("<string>", "\"\""),
+                        in_logger_call: false,
                     },
                     file: (*path).to_owned(),
                     rank: None,
@@ -274,6 +275,7 @@ mod tests {
                     function: None,
                     test_reach: None,
                     constant_parameter: false,
+                    in_diff: false,
                 })
                 .collect(),
             test_files: Vec::new(),
@@ -310,6 +312,7 @@ mod tests {
                 function_span: None,
                 rank: None,
                 change: None,
+                in_logger_call: false,
             },
             status,
             prune_reason: None,
