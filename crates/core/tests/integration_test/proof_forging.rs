@@ -1020,3 +1020,69 @@ fn proof_forging_treats_variables_in_a_declared_namespace_as_ambient() {
         ]
     );
 }
+
+#[test]
+fn proof_forging_ignores_a_namespace_forward_that_the_barrel_shadows() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "src/catalog.ts",
+                "export interface Options { label: string }\n",
+            ),
+            ("src/middle.ts", "export * as Internal from './catalog';\n"),
+            (
+                "src/bridge.ts",
+                "export { Internal as Catalog } from './middle';\n",
+            ),
+            (
+                "src/proofs/index.ts",
+                "export * from '../bridge';\n\
+                 export interface Catalog { icon: string }\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { Options } from './catalog';\n\
+                 import type { Catalog } from './proofs';\n\
+                 export const options = {} as Options;\n\
+                 export const proof = {} as Catalog;\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [pair("src/index.ts", "forged proof Catalog (as)")]
+    );
+}
+
+#[test]
+fn proof_forging_ignores_a_default_namespace_behind_a_plain_star() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "src/catalog.ts",
+                "export interface Options { label: string }\n",
+            ),
+            (
+                "src/middle.ts",
+                "export * as default from './catalog';\n\
+                 export interface Brand { id: number }\n",
+            ),
+            ("src/proofs/index.ts", "export * from '../middle';\n"),
+            (
+                "src/index.ts",
+                "import type { Options } from './catalog';\n\
+                 import type { Brand } from './proofs';\n\
+                 export const options = {} as Options;\n\
+                 export const proof = {} as Brand;\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [pair("src/index.ts", "forged proof Brand (as)")]
+    );
+}

@@ -23,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::discover::FileId;
 use crate::resolve::ResolvedImport;
 
-use super::gdp::{Origin, ProofOrigins};
+use super::gdp::{NamespaceExport, Origin, ProofOrigins};
 use super::{
     CompiledRule, PolicyCollectionInput, PolicyViolation, byte_offset_to_line_col, wire_severity,
 };
@@ -202,15 +202,18 @@ struct ProofExports {
 
 /// The names that a module exports, also through named re-exports, through
 /// the modules that its star re-exports (`export *` and `export type *`)
-/// reach, and through the modules of its namespace re-exports
-/// (`export * as N`), also when a named export forwards such a namespace
-/// from another module. A star re-export never forwards `default`. The
-/// names of a namespace re-export resolve from its target module, so
-/// `N.Part` has the origin of `Part` in that module. A namespace re-export of a
-/// package forwards each export of the package. A star re-export of a
-/// package forwards the names that the analysis checks one by one, because
-/// fallow does not read the export names of a package.
-fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
+/// reach, and through the modules of the namespaces that it exports
+/// (`export * as N`, also through a named export or a star re-export of
+/// such a namespace from another module). Each name resolves from the
+/// allowed module, with the export rules of TypeScript: an own export
+/// shadows a star, a star never forwards `default`, and two stars that
+/// forward different bindings of a name forward none. The names of a
+/// namespace resolve from its target module, so `N.Part` has the origin of
+/// `Part` in that module. A namespace of a package forwards each export of
+/// the package. A star re-export of a package forwards the names that the
+/// analysis checks one by one, because fallow does not read the export
+/// names of a package.
+fn proof_exports(origins: &mut ProofOrigins<'_>, file_id: FileId) -> ProofExports {
     let mut exports = ProofExports {
         names: Vec::new(),
         namespace_packages: Vec::new(),
@@ -225,23 +228,26 @@ fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
         let Some(module) = origins.module(current) else {
             continue;
         };
-        exports.names.extend(
-            module
-                .exports
-                .iter()
-                .map(|export| export.name.to_string())
-                .chain(
-                    module
-                        .re_exports
-                        .iter()
-                        .filter(|re_export| re_export.info.exported_name != "*")
-                        .map(|re_export| re_export.info.exported_name.clone()),
-                )
-                .filter(|name| with_default || name != "default")
-                .map(|name| (base, name)),
-        );
-        forward_named_namespaces(origins, current, with_default, &mut work, &mut exports);
-        forward_whole_modules(origins, current, base, &mut work, &mut exports);
+        let named: Vec<String> = module
+            .exports
+            .iter()
+            .map(|export| export.name.to_string())
+            .chain(
+                module
+                    .re_exports
+                    .iter()
+                    .filter(|re_export| re_export.info.exported_name != "*")
+                    .map(|re_export| re_export.info.exported_name.clone()),
+            )
+            .filter(|name| with_default || name != "default")
+            .collect();
+        for name in &named {
+            forward_namespace(origins, base, name, &mut work, &mut exports);
+        }
+        exports
+            .names
+            .extend(named.into_iter().map(|name| (base, name)));
+        forward_stars(origins, current, base, &mut work, &mut exports);
     }
     exports
         .names
@@ -254,48 +260,28 @@ fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
 /// from, and whether the module forwards `default`.
 type ExportScan = (FileId, FileId, bool);
 
-/// Queue the target of each namespace that a named export of `current`
-/// forwards: an exported namespace import, or a named re-export of a
-/// namespace re-export.
-fn forward_named_namespaces(
-    origins: &ProofOrigins<'_>,
-    current: FileId,
-    with_default: bool,
+/// Queue the target of the namespace that the export `name` of `base`
+/// forwards, or record its package.
+fn forward_namespace(
+    origins: &mut ProofOrigins<'_>,
+    base: FileId,
+    name: &str,
     work: &mut Vec<ExportScan>,
     exports: &mut ProofExports,
 ) {
-    let Some(module) = origins.module(current) else {
+    let NamespaceExport::Namespace(source, target) = origins.namespace_export(base, name) else {
         return;
     };
-    let named = module
-        .exports
-        .iter()
-        .map(|export| export.name.to_string())
-        .chain(
-            module
-                .re_exports
-                .iter()
-                .filter(|re_export| {
-                    re_export.info.exported_name != "*"
-                        && !super::gdp::is_whole_module_reexport(&re_export.info)
-                })
-                .map(|re_export| re_export.info.exported_name.clone()),
-        );
-    for name in named.filter(|name| with_default || name != "default") {
-        let Some((source, target)) = origins.namespace_target(current, &name) else {
-            continue;
-        };
-        if let Some(target) = target.internal_file_id() {
-            work.push((target, target, true));
-        } else if super::gdp::names_npm_package(source, target) {
-            exports.namespace_packages.push(source.to_owned());
-        }
+    if let Some(target) = target.internal_file_id() {
+        work.push((target, target, true));
+    } else if super::gdp::names_npm_package(source, target) {
+        exports.namespace_packages.push(source.to_owned());
     }
 }
 
-/// Queue the target of each star and namespace re-export of `current`, and
-/// record the packages that they forward.
-fn forward_whole_modules(
+/// Queue the target of each star re-export of `current`, and record the
+/// modules with a star re-export of a package.
+fn forward_stars(
     origins: &ProofOrigins<'_>,
     current: FileId,
     base: FileId,
@@ -305,26 +291,13 @@ fn forward_whole_modules(
     let Some(module) = origins.module(current) else {
         return;
     };
-    for re_export in module
-        .re_exports
-        .iter()
-        .filter(|re_export| super::gdp::is_whole_module_reexport(&re_export.info))
-    {
-        let is_star = re_export.info.exported_name == "*";
+    for re_export in module.re_exports.iter().filter(|re_export| {
+        re_export.info.exported_name == "*" && super::gdp::is_whole_module_reexport(&re_export.info)
+    }) {
         if let Some(target) = re_export.target.internal_file_id() {
-            work.push(if is_star {
-                (target, base, false)
-            } else {
-                (target, target, true)
-            });
+            work.push((target, base, false));
         } else if super::gdp::names_npm_package(&re_export.info.source, &re_export.target) {
-            if is_star {
-                exports.package_star_hosts.push(base);
-            } else {
-                exports
-                    .namespace_packages
-                    .push(re_export.info.source.clone());
-            }
+            exports.package_star_hosts.push(base);
         }
     }
 }
