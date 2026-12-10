@@ -11,7 +11,10 @@
 //! reports the references whose origin is a proof type of the rule or a
 //! member of one, such as a type in a proof namespace.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::Path;
+use std::rc::Rc;
 
 use fallow_config::RulePackSymbol;
 use fallow_types::extract::{ModuleInfo, ProofTypeForm, ProofTypeSite, ProofTypeTarget};
@@ -38,7 +41,9 @@ pub(super) struct ProofTypes {
     by_rule: FxHashMap<usize, RuleProofTypes>,
     /// The targets of each module-scope type alias that names a type in a
     /// value position, by module and alias name.
-    aliases: FxHashMap<(FileId, Box<str>), Vec<ProofTypeTarget>>,
+    aliases: FxHashMap<AliasKey, Vec<ProofTypeTarget>>,
+    /// The origins that each expanded alias reaches, by alias.
+    alias_memo: RefCell<FxHashMap<AliasKey, Rc<[Origin]>>>,
 }
 
 struct RuleProofTypes {
@@ -162,10 +167,14 @@ pub(super) fn collect_proof_types(
     } else {
         type_aliases(modules)
     };
-    ProofTypes { by_rule, aliases }
+    ProofTypes {
+        by_rule,
+        aliases,
+        alias_memo: RefCell::default(),
+    }
 }
 
-fn type_aliases(modules: &[ModuleInfo]) -> FxHashMap<(FileId, Box<str>), Vec<ProofTypeTarget>> {
+fn type_aliases(modules: &[ModuleInfo]) -> FxHashMap<AliasKey, Vec<ProofTypeTarget>> {
     let mut aliases = FxHashMap::default();
     for module in modules {
         let Some(facts) = module.proof_facts.as_deref() else {
@@ -341,22 +350,8 @@ pub(super) fn collect_forging_violations(
         .type_sites
         .iter()
         .map(|site| {
-            (site.form != ProofTypeForm::ModuleAugmentation).then(|| {
-                let mut found = Vec::new();
-                let mut visited = FxHashMap::default();
-                target_origins(
-                    origins,
-                    &proof_types.aliases,
-                    TargetAt {
-                        file_id,
-                        target: &site.target,
-                        depth: 0,
-                    },
-                    &mut visited,
-                    &mut found,
-                );
-                found
-            })
+            (site.form != ProofTypeForm::ModuleAugmentation)
+                .then(|| proof_types.site_origins(origins, file_id, &site.target))
         })
         .collect();
     for (index, rule) in input.in_scope {
@@ -411,85 +406,102 @@ pub(super) fn collect_forging_violations(
     }
 }
 
-/// A type target and the module that names it.
-#[derive(Clone, Copy)]
-struct TargetAt<'t> {
-    file_id: FileId,
-    target: &'t ProofTypeTarget,
-    depth: usize,
+/// A module-scope type alias: the declaring module and the alias name.
+type AliasKey = (FileId, Box<str>);
+
+impl ProofTypes {
+    /// The origin of the type that a site names, and the origins of the
+    /// types that a type alias with that origin names, followed through each
+    /// alias in turn.
+    fn site_origins(
+        &self,
+        origins: &mut ProofOrigins<'_>,
+        file_id: FileId,
+        target: &ProofTypeTarget,
+    ) -> Vec<Origin> {
+        let origin = target_origin(origins, file_id, target);
+        let Some(alias) = self.alias_key(&origin) else {
+            return vec![origin];
+        };
+        let reached = self.alias_origins(origins, alias);
+        let mut found = Vec::with_capacity(reached.len() + 1);
+        found.push(origin);
+        found.extend(reached.iter().cloned());
+        found
+    }
+
+    /// The alias that `origin` names, when it is a module-scope type alias
+    /// with targets in value positions.
+    fn alias_key(&self, origin: &Origin) -> Option<AliasKey> {
+        let Origin::Local(file_id, path) = origin else {
+            return None;
+        };
+        let [name] = path.as_slice() else {
+            return None;
+        };
+        let key = (*file_id, Box::<str>::from(name.as_str()));
+        self.aliases.contains_key(&key).then_some(key)
+    }
+
+    /// The origins of the types that the alias `root` names, followed
+    /// through each alias in turn up to [`MAX_ALIAS_DEPTH`] aliases from the
+    /// site. The walk is breadth first, so it reaches each alias at its
+    /// smallest depth, and the order of the members of a union does not
+    /// change the result. The result does not depend on the site, so each
+    /// alias expands once per run.
+    fn alias_origins(&self, origins: &mut ProofOrigins<'_>, root: AliasKey) -> Rc<[Origin]> {
+        if let Some(reached) = self.alias_memo.borrow().get(&root) {
+            return Rc::clone(reached);
+        }
+        let mut seen: FxHashSet<AliasKey> = FxHashSet::default();
+        seen.insert(root.clone());
+        let mut queue = VecDeque::from([(root.clone(), 1)]);
+        let mut reached: FxHashSet<Origin> = FxHashSet::default();
+        while let Some((alias, depth)) = queue.pop_front() {
+            for target in self.aliases.get(&alias).into_iter().flatten() {
+                let origin = target_origin(origins, alias.0, target);
+                if depth < MAX_ALIAS_DEPTH
+                    && let Some(next) = self.alias_key(&origin)
+                    && seen.insert(next.clone())
+                {
+                    queue.push_back((next, depth + 1));
+                }
+                reached.insert(origin);
+            }
+        }
+        let reached: Rc<[Origin]> = reached.into_iter().collect();
+        self.alias_memo
+            .borrow_mut()
+            .insert(root, Rc::clone(&reached));
+        reached
+    }
 }
 
-/// Push the origin of `at.target`, and the origins of the types that a type
-/// alias with that origin names, followed through each alias in turn.
-/// `visited` holds the smallest depth at which each alias was expanded. An
-/// alias expands again only at a smaller depth, so the order of the members
-/// of a union does not change the result.
-fn target_origins(
+/// The origin of the type that `target` names in `file_id`.
+fn target_origin(
     origins: &mut ProofOrigins<'_>,
-    aliases: &FxHashMap<(FileId, Box<str>), Vec<ProofTypeTarget>>,
-    at: TargetAt<'_>,
-    visited: &mut FxHashMap<(FileId, Box<str>), usize>,
-    found: &mut Vec<Origin>,
-) {
-    let origin = match at.target {
+    file_id: FileId,
+    target: &ProofTypeTarget,
+) -> Origin {
+    match target {
         ProofTypeTarget::Name {
             root, member_path, ..
-        } => origins.reference_origin(at.file_id, root, member_path),
+        } => origins.reference_origin(file_id, root, member_path),
         ProofTypeTarget::Import {
             specifier,
             member_path,
         } => {
             if member_path.is_empty() {
-                return;
+                return Origin::Unknown;
             }
             let symbol: Vec<String> = member_path.split('.').map(str::to_owned).collect();
-            let Some(import) = origins.import_by_source(at.file_id, specifier) else {
-                return;
-            };
-            origins.resolved_import_symbol_origin(import, &symbol)
+            origins
+                .import_by_source(file_id, specifier)
+                .map_or(Origin::Unknown, |import| {
+                    origins.resolved_import_symbol_origin(import, &symbol)
+                })
         }
-        ProofTypeTarget::Augmentation { .. } => return,
-    };
-    if let Origin::Local(alias_file, path) = &origin
-        && let [name] = path.as_slice()
-        && at.depth < MAX_ALIAS_DEPTH
-        && let Some(targets) = aliases.get(&(*alias_file, name.as_str().into()))
-        && expands_at(visited, (*alias_file, name.as_str().into()), at.depth)
-    {
-        for target in targets {
-            target_origins(
-                origins,
-                aliases,
-                TargetAt {
-                    file_id: *alias_file,
-                    target,
-                    depth: at.depth + 1,
-                },
-                visited,
-                found,
-            );
-        }
-    }
-    found.push(origin);
-}
-
-/// Record that the alias `key` expands at `depth`. False when the alias
-/// already expanded at the same or a smaller depth.
-fn expands_at(
-    visited: &mut FxHashMap<(FileId, Box<str>), usize>,
-    key: (FileId, Box<str>),
-    depth: usize,
-) -> bool {
-    match visited.get_mut(&key) {
-        Some(expanded) if *expanded <= depth => false,
-        Some(expanded) => {
-            *expanded = depth;
-            true
-        }
-        None => {
-            visited.insert(key, depth);
-            true
-        }
+        ProofTypeTarget::Augmentation { .. } => Origin::Unknown,
     }
 }
 
