@@ -1124,3 +1124,78 @@ fn proof_forging_resolves_a_name_in_a_merged_namespace_first() {
         [("forged proof Brand (declare const)".to_owned(), 11)]
     );
 }
+
+#[test]
+fn proof_forging_keeps_same_named_component_aliases_apart() {
+    let ordinary = (
+        "src/ordinary.ts",
+        "export interface Entry { title: string }\n",
+    );
+    assert_eq!(
+        brand_project(&[
+            ordinary,
+            (
+                "src/Alias.vue",
+                "<script lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 type Row = Brand;\n\
+                 export const read = (input: unknown) => input as Row;\n\
+                 </script>\n\
+                 <script setup lang=\"ts\">\n\
+                 import type { Entry } from './ordinary';\n\
+                 type Row = Entry;\n\
+                 const caption = {} as Row;\n\
+                 const title: string = caption.title;\n\
+                 </script>\n\
+                 <template>{{ title }}</template>\n",
+            ),
+            (
+                "src/Alias.svelte",
+                "<script module lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 type Row = Brand;\n\
+                 export const read = (input: unknown) => input as Row;\n\
+                 </script>\n\
+                 <script lang=\"ts\">\n\
+                 import type { Entry } from './ordinary';\n\
+                 type Row = Entry;\n\
+                 const caption = {} as Row;\n\
+                 const title: string = caption.title;\n\
+                 </script>\n\
+                 <p>{title}</p>\n",
+            ),
+            (
+                "src/Shadow.vue",
+                "<script lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 export const real = {} as Brand;\n\
+                 </script>\n\
+                 <script setup lang=\"ts\">\n\
+                 interface Brand { title: string }\n\
+                 const local = {} as Brand;\n\
+                 </script>\n\
+                 <template>{{ local.title }}</template>\n",
+            ),
+            (
+                "src/Visible.vue",
+                "<script lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 type Copy = Brand;\n\
+                 </script>\n\
+                 <script setup lang=\"ts\">\n\
+                 const seen = {} as Copy;\n\
+                 </script>\n\
+                 <template>{{ seen }}</template>\n",
+            ),
+            (
+                "src/main.ts",
+                "import Alias from './Alias.vue';\n\
+                 import AliasSvelte from './Alias.svelte';\n\
+                 import Shadow from './Shadow.vue';\n\
+                 import Visible from './Visible.vue';\n\
+                 export { Alias, AliasSvelte, Shadow, Visible };\n",
+            ),
+        ]),
+        [pair("src/Visible.vue", "forged proof Copy (as)")]
+    );
+}

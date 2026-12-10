@@ -14,11 +14,11 @@
 //! types of each rule.
 
 use oxc_ast::ast::{
-    CallExpression, Declaration, ExportDefaultDeclaration, Expression, Function, FunctionType,
-    Program, Statement, TSExternalModuleDeclaration, TSImportType, TSImportTypeQualifier,
-    TSNamespaceDeclaration, TSNamespaceDeclarationBody, TSTupleElement, TSType,
-    TSTypeAliasDeclaration, TSTypeName, TSTypeOperatorOperator, TSTypeReference,
-    VariableDeclaration, VariableDeclarationKind,
+    CallExpression, Declaration, ExportDefaultDeclaration, ExportDefaultDeclarationKind,
+    Expression, Function, FunctionType, Program, Statement, TSExternalModuleDeclaration,
+    TSImportType, TSImportTypeQualifier, TSNamespaceDeclaration, TSNamespaceDeclarationBody,
+    TSTupleElement, TSType, TSTypeAliasDeclaration, TSTypeName, TSTypeOperatorOperator,
+    TSTypeReference, VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_span::Span;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -149,6 +149,105 @@ impl BlockWrappers {
             .retain(|alias| !alias.targets.is_empty());
         if merged.is_empty() {
             *facts = None;
+        }
+    }
+}
+
+/// The top-level type bindings of the script blocks of one SFC. The
+/// compiler of the component puts each seeing block in an inner scope, so
+/// a block that declares a type shadows a binding of the same name in the
+/// block that it sees. The merged facts do not keep the block of a type
+/// name, so a name that two blocks bind, where one block declares it as a
+/// local type, does not name one certain type.
+#[derive(Default)]
+pub struct BlockTypeBindings {
+    /// The number of blocks that bind each name, and whether one of them
+    /// declares it as a local type and not as an import.
+    names: FxHashMap<Box<str>, (u32, bool)>,
+}
+
+impl BlockTypeBindings {
+    /// Add the top-level type bindings of the next script block.
+    pub(crate) fn add_block(&mut self, program: &Program<'_>) {
+        let mut block: FxHashMap<&str, bool> = FxHashMap::default();
+        for statement in &program.body {
+            root_type_bindings(statement, &mut |name, local| {
+                *block.entry(name).or_default() |= local;
+            });
+        }
+        for (name, local) in block {
+            let entry = self.names.entry(name.into()).or_default();
+            entry.0 += 1;
+            entry.1 |= local;
+        }
+    }
+
+    /// Drop each type site, alias target and type alias whose name does not
+    /// name one certain type in the joined blocks.
+    pub(crate) fn drop_ambiguous(&self, facts: &mut Option<Box<ProofFacts>>) {
+        let ambiguous = |name: &str| {
+            self.names
+                .get(name)
+                .is_some_and(|(blocks, local)| *blocks > 1 && *local)
+        };
+        let names_ambiguous = |target: &ProofTypeTarget| matches!(target, ProofTypeTarget::Name { root, .. } if ambiguous(root));
+        let Some(merged) = facts.as_deref_mut() else {
+            return;
+        };
+        merged
+            .type_sites
+            .retain(|site| !names_ambiguous(&site.target));
+        for alias in &mut merged.type_aliases {
+            alias.targets.retain(|target| !names_ambiguous(target));
+        }
+        merged
+            .type_aliases
+            .retain(|alias| !alias.targets.is_empty() && !ambiguous(&alias.name));
+        if merged.is_empty() {
+            *facts = None;
+        }
+    }
+}
+
+/// Call `found` with each top-level binding of `statement` that a type can
+/// reference, and whether the binding is a local type (`true`) or an
+/// import (`false`). An import alias (`import X = ...`) counts as a local
+/// type, because its target does not resolve as an import.
+fn root_type_bindings<'s>(statement: &'s Statement<'_>, found: &mut impl FnMut(&'s str, bool)) {
+    match statement {
+        Statement::ImportDeclaration(import) => {
+            for specifier in import.specifiers.iter().flatten() {
+                found(specifier.local().name.as_str(), false);
+            }
+        }
+        Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+            ExportDefaultDeclarationKind::ClassDeclaration(class) => {
+                if let Some(id) = &class.id {
+                    found(id.name.as_str(), true);
+                }
+            }
+            ExportDefaultDeclarationKind::TSInterfaceDeclaration(interface) => {
+                found(interface.id.name.as_str(), true);
+            }
+            _ => {}
+        },
+        _ => {
+            let declaration = match statement {
+                Statement::ExportDeclaration(export) => Some(&export.declaration),
+                _ => statement.as_declaration(),
+            };
+            let name = match declaration {
+                Some(Declaration::TSInterfaceDeclaration(interface)) => Some(&interface.id.name),
+                Some(Declaration::TSTypeAliasDeclaration(alias)) => Some(&alias.id.name),
+                Some(Declaration::ClassDeclaration(class)) => class.id.as_ref().map(|id| &id.name),
+                Some(Declaration::TSEnumDeclaration(declaration)) => Some(&declaration.id.name),
+                Some(Declaration::TSNamespaceDeclaration(namespace)) => Some(&namespace.id.name),
+                Some(Declaration::TSImportEqualsDeclaration(import)) => Some(&import.id.name),
+                _ => None,
+            };
+            if let Some(name) = name {
+                found(name.as_str(), true);
+            }
         }
     }
 }

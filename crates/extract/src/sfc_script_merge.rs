@@ -32,14 +32,8 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
         return;
     }
     let allocator = Allocator::default();
-    let parser_return = Parser::new(
-        &allocator,
-        &input.script.body,
-        source_type_for_script(input.script),
-    )
-    .parse();
-    crate::parse_degradation::ParseDegradation::from_parser(&parser_return)
-        .apply_to(input.combined);
+    let script = input.script;
+    let parser_return = parse_script(&allocator, script, input);
     let mut extractor = ModuleInfoExtractor::new();
     extractor.sfc_script = true;
     extractor.skip_security = !input.gates.security;
@@ -139,6 +133,24 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     }
 }
 
+/// Parse the script block, record its parse degradation on the merged
+/// module, and add its top-level type bindings to the shared scope.
+fn parse_script<'a>(
+    allocator: &'a Allocator,
+    script: &'a SfcScript,
+    input: &mut SfcScriptMergeInput<'_>,
+) -> oxc_parser::ParserReturn<'a> {
+    let parser_return =
+        Parser::new(allocator, &script.body, source_type_for_script(script)).parse();
+    crate::parse_degradation::ParseDegradation::from_parser(&parser_return)
+        .apply_to(input.combined);
+    input
+        .shared_scope_references
+        .proof_type_bindings
+        .add_block(&parser_return.program);
+    parser_return
+}
+
 /// The SFC compilers put the top level of every script block into one module
 /// scope: Vue joins `<script>` and `<script setup>`, Svelte joins the module
 /// script and the instance script. The scope is visible in one direction only:
@@ -155,6 +167,8 @@ pub(super) struct SharedScopeReferences {
     /// The value wrapper names that each block declares, and the proof
     /// types inside a wrapper that no binding of their block declares.
     proof_wrappers: crate::visitor::BlockWrappers,
+    /// The top-level type bindings of each block, for the proof types.
+    proof_type_bindings: crate::visitor::BlockTypeBindings,
 }
 
 impl SharedScopeReferences {
@@ -205,7 +219,9 @@ impl SharedScopeReferences {
 /// Such a binding is not unused, and it gets the value or type classification
 /// of the references. Then drop each proof type inside a value wrapper whose
 /// name a block of the component declares: in the joined scope, that name is
-/// not the global wrapper.
+/// not the global wrapper. Also drop each proof type name that two blocks
+/// bind, where one block declares it as a local type: the merged facts do
+/// not keep the block of the name, so the name has no certain binding.
 pub(super) fn credit_shared_scope_references(
     references: &SharedScopeReferences,
     combined: &mut ModuleInfo,
@@ -213,6 +229,9 @@ pub(super) fn credit_shared_scope_references(
     references
         .proof_wrappers
         .drop_shadowed(&mut combined.proof_facts);
+    references
+        .proof_type_bindings
+        .drop_ambiguous(&mut combined.proof_facts);
     let mut names: Vec<&String> = references
         .visible_imports
         .iter()
