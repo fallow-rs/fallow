@@ -56,14 +56,14 @@
           }
         },
         "specifiers": {
-          "description": "Import specifiers to ban (`banned-import` only). Matched segment-aware\nagainst the RAW specifier: `moment` covers `moment` and\n`moment/locale/nl` but not `moment-timezone`. A trailing `/*` form,\nsuch as `@org/ui/*`, matches subpaths only (`@org/ui/internal`) and\nnot the package root (`@org/ui`). Aliased or rewritten specifiers\n(e.g. `npm:moment`) are not matched.",
+          "description": "Import specifiers to ban (`banned-import` only). Matched segment-aware\nagainst the RAW specifier across static imports, re-exports, literal\n`require()` / `import x = require()`, and literal dynamic `import()`:\n`moment` covers `moment` and `moment/locale/nl` but not `moment-timezone`.\nA trailing `/*` form, such as `@org/ui/*`, matches subpaths only\n(`@org/ui/internal`) and not the package root (`@org/ui`). Aliased or\nrewritten specifiers (e.g. `npm:moment`) are not matched.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "allowNames": {
-          "description": "Imported names that a matched specifier may still bind (`banned-import`\nonly). Each entry is an exact imported name, with no globs. `\"default\"`\nallows a default import. The rule compares the source-side name, so\n`import { Mesh as Vector3 }` binds `Mesh`. The list applies to every\n`specifiers` entry and to its subpaths.\n\nA namespace import, a star re-export and a side-effect import always\nreport, because they cannot be proven to stay in the list. `allowNames`\ndoes not cover `require()`, `import()` or `import x = require()`, because\n`banned-import` does not read them.\n\nA nonempty list changes `matched` to `<specifier>: <binding>`, so it\nchanges the baseline keys of the rule. Empty or absent keeps the raw\nspecifier. For a deny list, use `banned-call` with `three.Mesh`.\n`banned-call` reports calls and `new` expressions. It does not report the\nimport, a re-export, `extends Mesh` or a value reference.",
+          "description": "Imported names that a matched specifier may still bind (`banned-import`\nonly). Each entry is an exact imported name, with no globs. `\"default\"`\nallows a default import. The rule compares the source-side name, so\n`import { Mesh as Vector3 }` binds `Mesh`. The list applies to every\n`specifiers` entry and to its subpaths.\n\nDestructured `require()` and `import()` bindings and direct\n`(await import(...)).name` reads allow listed names. Namespace, star,\nside-effect, and other `require()` or `import()` forms always report,\nbecause fallow cannot prove that they stay in the list.\n\nA nonempty list changes `matched` to `<specifier>: <binding>`, so it\nchanges the baseline keys of the rule. Empty or absent keeps the raw\nspecifier. For a deny list, use `banned-call` with `three.Mesh`.\n`banned-call` reports calls and `new` expressions. It does not report the\nimport, a re-export, `extends Mesh` or a value reference.",
           "type": "array",
           "items": {
             "type": "string"
@@ -137,7 +137,7 @@
           }
         },
         "ignoreTypeOnly": {
-          "description": "When `true`, type-only imports (`import type ...` and type-only\nre-exports) are ignored by `banned-import`; type-only exports are\nignored by `banned-export`. Defaults to `false`: type-only sites are\nflagged too.",
+          "description": "When `true`, type-only imports (`import type ...`, `import type X = require(...)`,\nand type-only re-exports) are ignored by `banned-import`; type-only exports are\nignored by `banned-export`. Defaults to `false`: type-only sites are flagged too.",
           "type": "boolean"
         },
         "files": {

@@ -6,8 +6,8 @@ use fallow_config::{
     RulePackDef, RulePackRule, RulePackRuleKind, RulesConfig, Severity,
 };
 use fallow_types::extract::{
-    CalleeUse, ExportInfo, ExportName, ImportInfo, ImportedName, ModuleInfo, ReExportInfo,
-    RequireCallInfo, VisibilityTag,
+    CalleeUse, DynamicImportInfo, ExportInfo, ExportName, ImportInfo, ImportedName, ModuleInfo,
+    ReExportInfo, RequireCallInfo, VisibilityTag,
 };
 use fallow_types::results::{PolicyRuleKind, PolicyViolationSeverity, SuppressionOrigin};
 
@@ -886,6 +886,94 @@ fn banned_import_covers_re_exports() {
 
     let violations = find_policy_violations(&graph, &[m], &config, &suppressions, &line_offsets);
     assert_eq!(violations.len(), 1);
+}
+
+fn dynamic_import(
+    source: &str,
+    destructured: &[&str],
+    is_speculative: bool,
+    span_start: u32,
+) -> DynamicImportInfo {
+    DynamicImportInfo {
+        source: source.to_string(),
+        span: oxc_span::Span::new(span_start, span_start + 10),
+        destructured_names: destructured.iter().map(ToString::to_string).collect(),
+        destructured_locals: destructured
+            .iter()
+            .map(|name| (name.to_string(), name.to_string()))
+            .collect(),
+        local_name: None,
+        is_speculative,
+        value_escapes: false,
+    }
+}
+
+#[test]
+fn banned_import_covers_dynamic_imports_and_requires_and_skips_speculative() {
+    let mut m = module(0, Vec::new(), Vec::new());
+    m.dynamic_imports
+        .push(dynamic_import("three/addons/GLTFLoader.js", &[], false, 0));
+    m.dynamic_imports.push(dynamic_import(
+        "three/addons/Destructured.js",
+        &["A", "B"],
+        false,
+        20,
+    ));
+    m.dynamic_imports
+        .push(dynamic_import("three/addons/Speculative.js", &[], true, 40));
+    m.require_calls.push(require_call(
+        "three/addons/Controls.js",
+        None,
+        &["OrbitControls", "TrackballControls"],
+    ));
+
+    assert_eq!(
+        matched_values(banned_import("no-addons", &["three/addons/*"]), m),
+        vec![
+            "three/addons/Controls.js",
+            "three/addons/GLTFLoader.js",
+            "three/addons/Destructured.js",
+        ]
+    );
+}
+
+#[test]
+fn banned_import_allow_names_maps_runtime_destructured_names_else_star() {
+    let mut m = module(0, Vec::new(), Vec::new());
+    m.dynamic_imports
+        .push(dynamic_import("three", &["Vector3"], false, 0));
+    m.dynamic_imports
+        .push(dynamic_import("three", &["Vector3", "Mesh"], false, 20));
+    m.dynamic_imports
+        .push(dynamic_import("three", &[], false, 40));
+    m.dynamic_imports
+        .push(dynamic_import("three", &["Mesh"], true, 60));
+    m.require_calls
+        .push(require_call("three", None, &["Vector3"]));
+    m.require_calls
+        .push(require_call("three", None, &["Vector3", "Group"]));
+    m.require_calls
+        .push(require_call("three", Some("three"), &[]));
+
+    assert_eq!(
+        matched_values(banned_import_with_list(&["Vector3"]), m),
+        vec!["three: Group", "three: *", "three: Mesh", "three: *",]
+    );
+}
+
+#[test]
+fn banned_import_ignore_type_only_skips_type_only_import_equals_require() {
+    let mut rule = banned_import("no-three", &["three"]);
+    rule.ignore_type_only = true;
+    let mut type_only_req = require_call("three", Some("ThreeType"), &[]);
+    type_only_req.is_type_only = true;
+    let mut value_req = require_call("three", Some("three"), &[]);
+    value_req.span = oxc_span::Span::new(20, 30);
+    let mut m = module(0, Vec::new(), Vec::new());
+    m.require_calls.push(type_only_req);
+    m.require_calls.push(value_req);
+
+    assert_eq!(matched_values(rule, m), vec!["three"]);
 }
 
 fn banned_import_with_list(names: &[&str]) -> RulePackRule {
