@@ -151,7 +151,7 @@ test("symbol-use evidence for more files than the limit stays a complete use", (
 
 test("symbol-use keeps an unrelated dynamic member access as a partial use", () => {
   const dynamicAccess = [
-    "const unrelated: Record<string, number> = {};",
+    "const unrelated: any = {};",
     "const dynamicKey: string = String(Date.now());",
     "console.log(unrelated[dynamicKey]);",
   ];
