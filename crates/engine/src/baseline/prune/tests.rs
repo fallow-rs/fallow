@@ -378,11 +378,11 @@ fn health_prune_keeps_the_slots_that_cover_current_findings() {
     };
     assert_eq!(names(&original), names(&rewritten));
     let overlap = rewritten.overlap_entries(&current, root, HealthBaselineMode::Count);
-    assert_eq!(overlap.matched_entries, rewritten.finding_entry_count());
+    assert_eq!(overlap.matched, rewritten.finding_entry_count());
 }
 
 #[test]
-fn health_prune_keeps_a_higher_slot_that_covers_a_lower_finding() {
+fn health_prune_tightens_a_higher_slot_that_covers_a_lower_finding() {
     let root = Path::new(ROOT);
     let saved = [finding("a", FindingSeverity::Critical)];
     let content = health_content(&HealthBaselineData::from_findings(&saved, &[], &[], root));
@@ -390,6 +390,135 @@ fn health_prune_keeps_a_higher_slot_that_covers_a_lower_finding() {
 
     let pruned = prune_health_baseline(&content, &current, root, false).unwrap();
     assert!(pruned.removed.is_empty(), "{:?}", pruned.removed);
+    assert_eq!((pruned.entries_before, pruned.entries_after), (1, 1));
+    assert_eq!(
+        pruned.tightened,
+        vec![TightenedEntry {
+            key: "src/utils.ts".to_owned(),
+            from: "complexity_critical".to_owned(),
+            to: "complexity_moderate".to_owned(),
+            count: 1,
+        }]
+    );
+    let rewritten_text = pruned.content.expect("tightening rewrites the baseline");
+    let rewritten: HealthBaselineData = serde_json::from_str(&rewritten_text).unwrap();
+    assert_eq!(
+        rewritten.finding_counts["src/utils.ts"]
+            .get("complexity_moderate")
+            .map(|entry| entry.count),
+        Some(1)
+    );
+    assert!(
+        !rewritten.finding_counts["src/utils.ts"].contains_key("complexity_critical"),
+        "{:?}",
+        rewritten.finding_counts
+    );
+    let again = prune_health_baseline(&rewritten_text, &current, root, false).unwrap();
+    assert!(again.removed.is_empty() && again.tightened.is_empty() && again.content.is_none());
+    let overlap = rewritten.overlap_entries(&current, root, HealthBaselineMode::Count);
+    assert_eq!(overlap.matched, 1);
+    assert_eq!(overlap.tightenable, 0);
+
+    let base_val: serde_json::Value = serde_json::from_str(&content).unwrap();
+    let head_val: serde_json::Value = serde_json::from_str(&rewritten_text).unwrap();
+    assert!(
+        crate::baseline_growth::baseline_growth(BaselineKind::Health, &base_val, &head_val)
+            .is_empty()
+    );
+}
+
+#[test]
+fn health_prune_separates_removals_from_tightenings_in_one_bucket() {
+    let root = Path::new(ROOT);
+    let saved = [
+        finding("a", FindingSeverity::Critical),
+        finding("b", FindingSeverity::Critical),
+        finding("c", FindingSeverity::High),
+    ];
+    let content = health_content(&HealthBaselineData::from_findings(&saved, &[], &[], root));
+    let current = vec![finding("c", FindingSeverity::Moderate)];
+
+    let pruned = prune_health_baseline(&content, &current, root, false).unwrap();
+    assert_eq!((pruned.entries_before, pruned.entries_after), (3, 1));
+    assert_eq!(
+        pruned.removed,
+        vec![PrunedEntry {
+            category: "finding_counts.complexity_critical".to_owned(),
+            key: "src/utils.ts".to_owned(),
+            count: 2,
+        }]
+    );
+    assert_eq!(
+        pruned.tightened,
+        vec![TightenedEntry {
+            key: "src/utils.ts".to_owned(),
+            from: "complexity_high".to_owned(),
+            to: "complexity_moderate".to_owned(),
+            count: 1,
+        }]
+    );
+    let rewritten_text = pruned.content.expect("bucket updated");
+    let again = prune_health_baseline(&rewritten_text, &current, root, false).unwrap();
+    assert!(again.content.is_none());
+}
+
+#[test]
+fn health_prune_tightens_in_count_mode_when_higher_severity_overflows() {
+    let root = Path::new(ROOT);
+    let saved = [finding("a", FindingSeverity::High)];
+    let content = health_content(&HealthBaselineData::from_findings(&saved, &[], &[], root));
+    let current = vec![
+        finding("a", FindingSeverity::Moderate),
+        finding("b", FindingSeverity::Critical),
+    ];
+
+    let pruned = prune_health_baseline(&content, &current, root, false).unwrap();
+    assert!(pruned.removed.is_empty(), "{:?}", pruned.removed);
+    assert_eq!(
+        pruned.tightened,
+        vec![TightenedEntry {
+            key: "src/utils.ts".to_owned(),
+            from: "complexity_high".to_owned(),
+            to: "complexity_moderate".to_owned(),
+            count: 1,
+        }]
+    );
+    let original: HealthBaselineData = serde_json::from_str(&content).unwrap();
+    let rewritten: HealthBaselineData =
+        serde_json::from_str(&pruned.content.expect("slot tightened")).unwrap();
+    let overflow_names = |baseline: &HealthBaselineData| -> Vec<String> {
+        filter_new_health_findings(current.clone(), baseline, root, HealthBaselineMode::Count)
+            .into_iter()
+            .map(|f| f.name)
+            .collect()
+    };
+    assert_eq!(overflow_names(&original), vec!["b"]);
+    assert_eq!(overflow_names(&rewritten), vec!["b"]);
+    let overlap = rewritten.overlap_entries(&current, root, HealthBaselineMode::Count);
+    assert_eq!(overlap.matched, 1);
+    assert_eq!(overlap.tightenable, 0);
+}
+
+#[test]
+fn health_prune_identity_counts_both_maps_consistently_for_removals_and_tightenings() {
+    let root = Path::new(ROOT);
+    let saved = [
+        finding("fixed", FindingSeverity::High),
+        finding("downgraded", FindingSeverity::High),
+    ];
+    let baseline =
+        HealthBaselineData::from_findings(&saved, &[], &[], root).with_identity(&saved, root);
+    let content = health_content(&baseline);
+    let current = vec![finding("downgraded", FindingSeverity::Moderate)];
+
+    let pruned = prune_health_baseline(&content, &current, root, false).unwrap();
+    let removed_total: usize = pruned.removed.iter().map(|entry| entry.count).sum();
+    let tightened_total: usize = pruned.tightened.iter().map(|entry| entry.count).sum();
+    assert_eq!(pruned.entries_before, 4);
+    assert_eq!(pruned.entries_after, 2);
+    assert_eq!(pruned.entries_before - pruned.entries_after, removed_total);
+    assert_eq!(tightened_total, 2);
+    assert!(tightened_total <= pruned.entries_after);
 }
 
 #[test]
@@ -441,6 +570,7 @@ fn health_prune_keeps_the_saved_key_of_a_moved_identity_bucket() {
     let content = health_content(&baseline);
     let mut moved = saved;
     moved.path = root.join("src/new.ts");
+    moved.severity = FindingSeverity::Moderate;
 
     let pruned = prune_health_baseline(&content, &[moved], root, false).unwrap();
     let identity_removed: Vec<_> = pruned
@@ -449,6 +579,16 @@ fn health_prune_keeps_the_saved_key_of_a_moved_identity_bucket() {
         .filter(|entry| entry.category.starts_with("identity_finding_counts"))
         .collect();
     assert!(identity_removed.is_empty(), "{identity_removed:?}");
+    assert!(
+        pruned.tightened.iter().any(|entry| {
+            entry.key == "src/old.ts\0parseConfig"
+                && entry.from == "complexity_high"
+                && entry.to == "complexity_moderate"
+                && entry.count == 1
+        }),
+        "{:?}",
+        pruned.tightened
+    );
 }
 
 #[test]

@@ -20,7 +20,10 @@ use serde_json::{Map, Value};
 
 use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
 
-use crate::baseline::{BaselineData, BaselineKind};
+use crate::baseline::{
+    BaselineData, BaselineKind, GROWTH_HEALTH_DIMENSIONS, GROWTH_HEALTH_SEVERITIES,
+    GrowthHealthCategory, GrowthHealthDimension, match_severity_slots,
+};
 
 #[path = "baseline_growth_legacy_health.rs"]
 mod legacy_health;
@@ -159,7 +162,6 @@ const HEALTH_FILE_COUNTS: &str = "finding_counts";
 const HEALTH_IDENTITY_COUNTS: &str = "identity_finding_counts";
 const HEALTH_FILE_LINES_MARKER: &str = "file_lines_categories";
 const HEALTH_FILE_LINES_PREFIX: &str = "file_lines_";
-const HEALTH_COMPLEXITY_PREFIX: &str = "complexity_";
 
 /// The string members of the array `category`, as a set.
 fn key_set<'a>(object: &'a Map<String, Value>, category: &str) -> BTreeSet<&'a str> {
@@ -396,9 +398,12 @@ fn add_grown_entry_count(
     }
 }
 
-/// Health count buckets: `path -> finding category -> { count }`. A bucket
-/// whose count is higher than at the base is growth, also when the base has no
-/// such bucket.
+/// Health count buckets: `path -> finding category -> { count }`.
+///
+/// Known dimension keys (`complexity_*`, `crap_*`, `file_lines_*`) are compared
+/// with severity dominance through [`match_severity_slots`]: a higher-severity
+/// base slot covers a lower-severity head slot, so tightening a bucket down is
+/// not growth. Unknown or legacy category keys are compared directly by count.
 fn add_grown_counts(
     grown: &mut BTreeMap<String, Vec<String>>,
     category: &str,
@@ -418,29 +423,155 @@ fn add_grown_counts(
         let Some(finding_counts) = finding_counts.as_object() else {
             continue;
         };
-        let base_counts = base_buckets.and_then(|buckets| buckets.get(path));
+        let base_counts = base_buckets
+            .and_then(|buckets| buckets.get(path))
+            .and_then(Value::as_object);
+        add_grown_known_dimensions(
+            &mut added,
+            path,
+            base_counts,
+            finding_counts,
+            !base_counts_file_lines_apart && is_file_lines_identity_bucket(path),
+        );
         for (finding, count) in finding_counts {
-            let now = bucket_count(Some(count));
-            let mut before = bucket_count(base_counts.and_then(|counts| counts.get(finding)));
-            if !base_counts_file_lines_apart
-                && is_file_lines_identity_bucket(path)
-                && let Some(severity) = finding.strip_prefix(HEALTH_FILE_LINES_PREFIX)
-            {
-                before += freed_complexity_slots(base_counts, finding_counts, severity);
+            if is_known_health_category(finding) {
+                continue;
             }
+            let now = bucket_count(Some(count));
+            let before = bucket_count(base_counts.and_then(|counts| counts.get(finding)));
             if now > before {
-                let key = display_key(path);
-                added.push(if before == 0 {
-                    format!("{key} {finding} (count {now})")
-                } else {
-                    format!("{key} {finding} (count {before} -> {now})")
-                });
+                push_grown_bucket(&mut added, path, finding, before, now);
             }
         }
     }
     if !added.is_empty() {
         grown.entry(category.to_owned()).or_default().extend(added);
     }
+}
+
+fn add_grown_known_dimensions(
+    added: &mut Vec<String>,
+    path: &str,
+    base_counts: Option<&Map<String, Value>>,
+    head_counts: &Map<String, Value>,
+    allow_freed_complexity_for_file_lines: bool,
+) {
+    let base_complexity = json_severity_slots(base_counts, GrowthHealthDimension::Complexity);
+    let head_complexity = json_severity_slots(Some(head_counts), GrowthHealthDimension::Complexity);
+    let complexity_match = match_severity_slots(head_complexity, base_complexity);
+    let freed_complexity = [
+        base_complexity[0] - complexity_match.used[0],
+        base_complexity[1] - complexity_match.used[1],
+        base_complexity[2] - complexity_match.used[2],
+    ];
+
+    for dimension in GROWTH_HEALTH_DIMENSIONS {
+        let head_slots = if dimension == GrowthHealthDimension::Complexity {
+            head_complexity
+        } else {
+            json_severity_slots(Some(head_counts), dimension)
+        };
+        let mut base_slots = if dimension == GrowthHealthDimension::Complexity {
+            base_complexity
+        } else {
+            json_severity_slots(base_counts, dimension)
+        };
+        if allow_freed_complexity_for_file_lines && dimension == GrowthHealthDimension::FileLength {
+            for idx in 0..3 {
+                base_slots[idx] = base_slots[idx].saturating_add(freed_complexity[idx]);
+            }
+        }
+        let matched = if dimension == GrowthHealthDimension::Complexity {
+            complexity_match
+        } else {
+            match_severity_slots(head_slots, base_slots)
+        };
+        if matched.overflow.into_iter().any(std::convert::identity) {
+            push_dimension_overflow(added, path, dimension, head_slots, base_slots);
+        }
+    }
+}
+
+/// Attribute uncovered head slots highest-severity first so each reported key
+/// names the severity that actually grew, with its exact available allowance
+/// below `now`.
+fn push_dimension_overflow(
+    added: &mut Vec<String>,
+    path: &str,
+    dimension: GrowthHealthDimension,
+    head_slots: [usize; 3],
+    mut available: [usize; 3],
+) {
+    for severity_idx in (0..3).rev() {
+        let now = head_slots[severity_idx];
+        if now == 0 {
+            continue;
+        }
+        let compatible = available[severity_idx..]
+            .iter()
+            .copied()
+            .fold(0usize, usize::saturating_add);
+        let covered = now.min(compatible);
+        consume_slots(&mut available[severity_idx..], covered);
+        if now > covered {
+            let finding = GrowthHealthCategory {
+                dimension,
+                severity: GROWTH_HEALTH_SEVERITIES[severity_idx],
+            }
+            .key();
+            push_grown_bucket(added, path, finding, covered as u64, now as u64);
+        }
+    }
+}
+
+fn consume_slots(slots: &mut [usize], mut take: usize) {
+    for slot in slots {
+        if take == 0 {
+            break;
+        }
+        let used = take.min(*slot);
+        *slot -= used;
+        take -= used;
+    }
+}
+
+fn push_grown_bucket(added: &mut Vec<String>, path: &str, finding: &str, before: u64, now: u64) {
+    let key = display_key(path);
+    added.push(if before == 0 {
+        format!("{key} {finding} (count {now})")
+    } else {
+        format!("{key} {finding} (count {before} -> {now})")
+    });
+}
+
+fn json_severity_slots(
+    counts: Option<&Map<String, Value>>,
+    dimension: GrowthHealthDimension,
+) -> [usize; 3] {
+    let mut slots = [0; 3];
+    for (idx, severity) in GROWTH_HEALTH_SEVERITIES.into_iter().enumerate() {
+        let key = GrowthHealthCategory {
+            dimension,
+            severity,
+        }
+        .key();
+        let count = bucket_count(counts.and_then(|map| map.get(key)));
+        slots[idx] = usize::try_from(count).unwrap_or(usize::MAX);
+    }
+    slots
+}
+
+fn is_known_health_category(key: &str) -> bool {
+    GROWTH_HEALTH_DIMENSIONS.into_iter().any(|dimension| {
+        GROWTH_HEALTH_SEVERITIES.into_iter().any(|severity| {
+            GrowthHealthCategory {
+                dimension,
+                severity,
+            }
+            .key()
+                == key
+        })
+    })
 }
 
 /// `true` for an identity bucket `path\0<file>`, which holds only file-length
@@ -453,22 +584,6 @@ fn add_grown_counts(
 fn is_file_lines_identity_bucket(key: &str) -> bool {
     key.split_once('\0')
         .is_some_and(|(_, name)| name == fallow_output::FILE_LINES_FINDING_NAME)
-}
-
-/// The `complexity_<severity>` slots of a base bucket that the head bucket no
-/// longer uses.
-///
-/// A base file without the `file_lines_categories` marker counts a long file
-/// as complexity. The first save of a newer version moves that slot to
-/// `file_lines_<severity>`, and the move is not growth.
-fn freed_complexity_slots(
-    base_counts: Option<&Value>,
-    head_counts: &Map<String, Value>,
-    severity: &str,
-) -> u64 {
-    let complexity = format!("{HEALTH_COMPLEXITY_PREFIX}{severity}");
-    let base = bucket_count(base_counts.and_then(|counts| counts.get(&complexity)));
-    base.saturating_sub(bucket_count(head_counts.get(&complexity)))
 }
 
 fn bucket_count(bucket: Option<&Value>) -> u64 {
@@ -905,6 +1020,116 @@ mod tests {
             vec![(
                 HEALTH_IDENTITY_COUNTS.to_owned(),
                 vec!["src/a.ts:new cyclomatic (count 1)".to_owned()]
+            )]
+        );
+    }
+
+    #[test]
+    fn health_severity_downgrades_are_not_growth() {
+        for (base_bucket, head_bucket) in [
+            (
+                json!({"complexity_high": {"count": 1}}),
+                json!({"complexity_moderate": {"count": 1}}),
+            ),
+            (
+                json!({"complexity_critical": {"count": 1}}),
+                json!({"complexity_high": {"count": 1}}),
+            ),
+            (
+                json!({"complexity_critical": {"count": 1}}),
+                json!({"complexity_moderate": {"count": 1}}),
+            ),
+            (
+                json!({"complexity_high": {"count": 1}, "complexity_critical": {"count": 1}}),
+                json!({"complexity_moderate": {"count": 1}, "complexity_high": {"count": 1}}),
+            ),
+            (
+                json!({"crap_critical": {"count": 1}}),
+                json!({"crap_moderate": {"count": 1}}),
+            ),
+            (
+                json!({"file_lines_high": {"count": 1}}),
+                json!({"file_lines_moderate": {"count": 1}}),
+            ),
+        ] {
+            let base = json!({"file_lines_categories": true, "finding_counts": {"src/work.ts": base_bucket}});
+            let head = json!({"file_lines_categories": true, "finding_counts": {"src/work.ts": head_bucket}});
+            assert!(
+                baseline_growth(BaselineKind::Health, &base, &head).is_empty(),
+                "base={base_bucket} head={head_bucket}"
+            );
+        }
+    }
+
+    #[test]
+    fn health_severity_upgrades_splits_and_cross_dimension_swaps_are_growth() {
+        for (base_bucket, head_bucket, expected) in [
+            (
+                json!({"complexity_moderate": {"count": 1}}),
+                json!({"complexity_high": {"count": 1}}),
+                vec!["src/work.ts complexity_high (count 1)"],
+            ),
+            (
+                json!({"complexity_high": {"count": 1}}),
+                json!({"complexity_moderate": {"count": 2}}),
+                vec!["src/work.ts complexity_moderate (count 1 -> 2)"],
+            ),
+            (
+                json!({"complexity_high": {"count": 1}}),
+                json!({"complexity_moderate": {"count": 1}, "complexity_high": {"count": 1}}),
+                vec!["src/work.ts complexity_moderate (count 1)"],
+            ),
+            (
+                json!({"complexity_moderate": {"count": 1}, "complexity_critical": {"count": 1}}),
+                json!({"complexity_high": {"count": 2}}),
+                vec!["src/work.ts complexity_high (count 1 -> 2)"],
+            ),
+            (
+                json!({"complexity_high": {"count": 1}}),
+                json!({"crap_moderate": {"count": 1}}),
+                vec!["src/work.ts crap_moderate (count 1)"],
+            ),
+        ] {
+            let base = json!({"file_lines_categories": true, "finding_counts": {"src/work.ts": base_bucket}});
+            let head = json!({"file_lines_categories": true, "finding_counts": {"src/work.ts": head_bucket}});
+            let growth = baseline_growth(BaselineKind::Health, &base, &head);
+            assert_eq!(
+                keys(&growth),
+                vec![(
+                    HEALTH_FILE_COUNTS.to_owned(),
+                    expected.into_iter().map(str::to_owned).collect()
+                )],
+                "base={base_bucket} head={head_bucket}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_file_lines_migration_allows_downgrade_and_does_not_double_count() {
+        let file = "src/a.ts\u{0}<file>";
+        let base = json!({
+            "identity_finding_counts": { file: { "complexity_high": { "count": 1 } } },
+        });
+        let downgraded = json!({
+            "file_lines_categories": true,
+            "identity_finding_counts": { file: { "file_lines_moderate": { "count": 1 } } },
+        });
+        assert!(baseline_growth(BaselineKind::Health, &base, &downgraded).is_empty());
+
+        let double_spent = json!({
+            "file_lines_categories": true,
+            "identity_finding_counts": {
+                file: {
+                    "complexity_moderate": { "count": 1 },
+                    "file_lines_moderate": { "count": 1 }
+                }
+            },
+        });
+        assert_eq!(
+            keys(&baseline_growth(BaselineKind::Health, &base, &double_spent)),
+            vec![(
+                HEALTH_IDENTITY_COUNTS.to_owned(),
+                vec!["src/a.ts:<file> file_lines_moderate (count 1)".to_owned()]
             )]
         );
     }

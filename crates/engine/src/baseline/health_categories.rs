@@ -10,21 +10,21 @@ use super::{
     health_bucket_key,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum HealthFindingDimension {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HealthFindingDimension {
     Complexity,
     Crap,
     FileLength,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct HealthFindingCategory {
-    pub(super) dimension: HealthFindingDimension,
-    pub(super) severity: fallow_output::FindingSeverity,
+pub struct HealthFindingCategory {
+    pub dimension: HealthFindingDimension,
+    pub severity: fallow_output::FindingSeverity,
 }
 
 impl HealthFindingCategory {
-    pub(super) const fn key(self) -> &'static str {
+    pub const fn key(self) -> &'static str {
         match (self.dimension, self.severity) {
             (HealthFindingDimension::Complexity, fallow_output::FindingSeverity::Moderate) => {
                 "complexity_moderate"
@@ -55,10 +55,16 @@ impl HealthFindingCategory {
     }
 }
 
-pub(super) const HEALTH_FINDING_DIMENSIONS: [HealthFindingDimension; 3] = [
+pub const HEALTH_FINDING_DIMENSIONS: [HealthFindingDimension; 3] = [
     HealthFindingDimension::Complexity,
     HealthFindingDimension::Crap,
     HealthFindingDimension::FileLength,
+];
+
+pub const HEALTH_FINDING_SEVERITIES: [fallow_output::FindingSeverity; 3] = [
+    fallow_output::FindingSeverity::Moderate,
+    fallow_output::FindingSeverity::High,
+    fallow_output::FindingSeverity::Critical,
 ];
 
 /// The category that a health baseline gives a file-length finding.

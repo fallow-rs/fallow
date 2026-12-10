@@ -395,6 +395,14 @@ pub struct BaselineStaleness {
     /// Entries that matched no current finding on this run:
     /// `baseline_entries - matched_entries`.
     pub stale_entries: usize,
+    /// Health only: matched entries whose saved severity bucket is higher than
+    /// the current finding it covered, so `fallow baselines prune` can tighten
+    /// the slot down to a lower severity.
+    ///
+    /// `dead-code` and `dupes` do not emit it. An envelope from a fallow
+    /// version before this member does not carry it either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tightenable_entries: Option<usize>,
     /// Findings this run produced before the baseline filtered them. Zero means
     /// there was nothing to compare, either because the project is clean or
     /// because the scope was empty, which is why `stale` stays false there even
@@ -431,10 +439,11 @@ pub struct BaselineStaleness {
     /// counts. `none` whenever `stale` is false.
     pub warning: BaselineStalenessAdvisory,
     /// True exactly when `unrecognised_format` is true, or
-    /// `!change_scoped && baseline_entries > 0 && matched_entries < baseline_entries`.
+    /// `!change_scoped && baseline_entries > 0 && (matched_entries < baseline_entries || tightenable_entries.unwrap_or(0) > 0)`.
     /// That is the rule `--fail-on-stale-baseline` applies. Deliberately
-    /// stricter than `stale`: any unmatched entry counts, and so does a file
-    /// this command could not read as its own, which protects nothing at all.
+    /// stricter than `stale`: any unmatched or tightenable entry counts, and so
+    /// does a file this command could not read as its own, which protects
+    /// nothing at all.
     /// The second half is suppressed by `change_scoped` and the first is not:
     /// which command wrote a file does not depend on how much of the project
     /// the run looked at.
@@ -535,6 +544,7 @@ mod tests {
             baseline_entries: 8,
             matched_entries: 0,
             stale_entries: 8,
+            tightenable_entries: None,
             current_findings: 0,
             remaining_findings: None,
             change_scoped: !scope_reasons.is_empty(),

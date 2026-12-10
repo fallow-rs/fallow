@@ -14,10 +14,11 @@ use fallow_types::identity::IdentityPaths;
 
 use super::{
     BASELINE_KEY_SCHEME, BaselineData, BaselineFileKind, BaselineKind, DuplicationBaselineData,
-    HEALTH_FINDING_DIMENSIONS, HealthBaselineCount, HealthBaselineData, HealthBaselineMode,
-    HealthFindingCategory, HealthFindingCountMap, HealthMatch, canonical_keys,
+    HEALTH_FINDING_DIMENSIONS, HEALTH_FINDING_SEVERITIES, HealthBaselineCount, HealthBaselineData,
+    HealthBaselineMode, HealthFindingCategory, HealthFindingCountMap, HealthMatch, canonical_keys,
     classify_baseline_value, clone_group_fingerprint_key, consume_baseline_key,
     health_finding_counts, match_health_baseline, severity_counts_for_dimension, severity_index,
+    severity_tightenings,
 };
 use crate::duplicates::{CloneFingerprintSet, DuplicationReport};
 use crate::saved_file::json_error_position;
@@ -35,6 +36,20 @@ pub struct PrunedEntry {
     pub count: usize,
 }
 
+/// One health baseline slot whose severity bucket tightened to match a lower
+/// current finding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TightenedEntry {
+    /// The entry key as the file stores it.
+    pub key: String,
+    /// The saved severity category before tightening, for example `complexity_high`.
+    pub from: String,
+    /// The tightened severity category, for example `complexity_moderate`.
+    pub to: String,
+    /// The number of slots tightened from `from` to `to` under this key.
+    pub count: usize,
+}
+
 /// The result of pruning one baseline file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BaselinePrune {
@@ -45,8 +60,10 @@ pub struct BaselinePrune {
     pub entries_after: usize,
     /// The removed entries, in file order.
     pub removed: Vec<PrunedEntry>,
-    /// The new file content. `None` when nothing was removed, so the caller
-    /// leaves the file as it is.
+    /// Health only: the slots tightened to a lower severity bucket, in file order.
+    pub tightened: Vec<TightenedEntry>,
+    /// The new file content. `None` when nothing was removed or tightened, so
+    /// the caller leaves the file as it is.
     pub content: Option<String>,
 }
 
@@ -327,6 +344,7 @@ pub fn prune_dead_code_baseline(
         entries_before,
         entries_after: baseline.total_entries(),
         removed,
+        tightened: Vec::new(),
         content,
     })
 }
@@ -359,6 +377,7 @@ pub fn prune_dupes_baseline(
                 entries_before,
                 entries_after: 0,
                 removed: Vec::new(),
+                tightened: Vec::new(),
                 content: None,
             });
         }
@@ -404,6 +423,7 @@ pub fn prune_dupes_baseline(
             entries_before,
             entries_after: entries_before,
             removed,
+            tightened: Vec::new(),
             content: None,
         });
     }
@@ -423,6 +443,7 @@ pub fn prune_dupes_baseline(
         entries_before,
         entries_after: baseline.entry_count(),
         removed,
+        tightened: Vec::new(),
         content: Some(serialize(&baseline, false)?),
     })
 }
@@ -461,7 +482,7 @@ pub fn prune_health_baseline(
     if baseline.finding_counts.is_empty() && !baseline.findings.is_empty() {
         return Err(BaselinePruneRefusal::LegacyKeys);
     }
-    let entries_before = baseline.finding_entry_count();
+    let entries_before = baseline.prunable_slot_count();
     check_saved_mode(
         content,
         entries_before,
@@ -472,6 +493,7 @@ pub fn prune_health_baseline(
     )?;
 
     let mut removed = Vec::new();
+    let mut tightened = Vec::new();
     let counting = baseline.file_length_counting();
     let current_counts = health_finding_counts(findings, root, HealthBaselineMode::Count, counting);
     let matched = match_health_baseline(
@@ -485,6 +507,7 @@ pub fn prune_health_baseline(
         &matched,
         "finding_counts",
         &mut removed,
+        &mut tightened,
     );
     baseline
         .finding_counts
@@ -503,6 +526,7 @@ pub fn prune_health_baseline(
             &matched,
             "identity_finding_counts",
             &mut removed,
+            &mut tightened,
         );
         // A saved identity key that the run also reports is never a move
         // candidate. Dropping its emptied bucket would make it one, and a
@@ -513,7 +537,7 @@ pub fn prune_health_baseline(
             .retain(|key, counts| !counts.is_empty() || current_identity.contains_key(key));
     }
 
-    let content = if removed.is_empty() {
+    let content = if removed.is_empty() && tightened.is_empty() {
         None
     } else {
         baseline.kind = Some(BaselineKind::Health);
@@ -521,48 +545,114 @@ pub fn prune_health_baseline(
     };
     Ok(BaselinePrune {
         entries_before,
-        entries_after: baseline.finding_entry_count(),
+        entries_after: baseline.prunable_slot_count(),
         removed,
+        tightened,
         content,
     })
 }
 
-/// Reduce each saved bucket to the slots that the `--baseline` match uses.
+struct PruneLedger<'a> {
+    field: &'a str,
+    removed: &'a mut Vec<PrunedEntry>,
+    tightened: &'a mut Vec<TightenedEntry>,
+}
+
+/// Reduce each saved bucket to the tightened slots that the `--baseline` match
+/// uses, recording unmatched slots in `removed` and downgraded severities in
+/// `tightened`.
 fn prune_count_buckets(
     saved: &mut HealthFindingCountMap,
     matched: &HealthMatch,
     field: &str,
     removed: &mut Vec<PrunedEntry>,
+    tightened: &mut Vec<TightenedEntry>,
 ) {
+    let mut ledger = PruneLedger {
+        field,
+        removed,
+        tightened,
+    };
     for (bucket, saved_counts) in saved.iter_mut() {
         for dimension in HEALTH_FINDING_DIMENSIONS {
-            let baseline = severity_counts_for_dimension(Some(saved_counts), dimension);
-            for severity in [
-                fallow_output::FindingSeverity::Moderate,
-                fallow_output::FindingSeverity::High,
-                fallow_output::FindingSeverity::Critical,
-            ] {
-                let index = severity_index(severity);
-                let category = HealthFindingCategory {
-                    dimension,
-                    severity,
-                }
-                .key();
-                let used = matched.used_slots(bucket, category);
-                if used == baseline[index] {
-                    continue;
-                }
-                removed.push(PrunedEntry {
-                    category: format!("{field}.{category}"),
-                    key: bucket.clone(),
-                    count: baseline[index] - used,
-                });
-                if used == 0 {
-                    saved_counts.remove(category);
-                } else {
-                    saved_counts.insert(category.to_owned(), HealthBaselineCount { count: used });
-                }
-            }
+            prune_bucket_dimension(bucket, saved_counts, dimension, matched, &mut ledger);
+        }
+    }
+}
+
+fn prune_bucket_dimension(
+    bucket: &str,
+    saved_counts: &mut std::collections::BTreeMap<String, HealthBaselineCount>,
+    dimension: super::HealthFindingDimension,
+    matched: &HealthMatch,
+    ledger: &mut PruneLedger<'_>,
+) {
+    let baseline = severity_counts_for_dimension(Some(saved_counts), dimension);
+    let used = matched.used_for_dimension(bucket, dimension);
+    let covered = matched.covered_for_dimension(bucket, dimension);
+    for severity in HEALTH_FINDING_SEVERITIES {
+        let index = severity_index(severity);
+        if used[index] == baseline[index] {
+            continue;
+        }
+        let category = HealthFindingCategory {
+            dimension,
+            severity,
+        }
+        .key();
+        ledger.removed.push(PrunedEntry {
+            category: format!("{}.{category}", ledger.field),
+            key: bucket.to_owned(),
+            count: baseline[index] - used[index],
+        });
+    }
+    for (from_idx, to_idx, count) in severity_tightenings(used, covered) {
+        if count == 0 {
+            continue;
+        }
+        let from = HealthFindingCategory {
+            dimension,
+            severity: HEALTH_FINDING_SEVERITIES[from_idx],
+        }
+        .key();
+        let to = HealthFindingCategory {
+            dimension,
+            severity: HEALTH_FINDING_SEVERITIES[to_idx],
+        }
+        .key();
+        ledger.tightened.push(TightenedEntry {
+            key: bucket.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            count,
+        });
+    }
+    if covered != baseline {
+        rewrite_dimension_counts(saved_counts, dimension, covered);
+    }
+}
+
+fn rewrite_dimension_counts(
+    saved_counts: &mut std::collections::BTreeMap<String, HealthBaselineCount>,
+    dimension: super::HealthFindingDimension,
+    covered: [usize; 3],
+) {
+    for severity in HEALTH_FINDING_SEVERITIES {
+        let index = severity_index(severity);
+        let category = HealthFindingCategory {
+            dimension,
+            severity,
+        }
+        .key();
+        if covered[index] == 0 {
+            saved_counts.remove(category);
+        } else {
+            saved_counts.insert(
+                category.to_owned(),
+                HealthBaselineCount {
+                    count: covered[index],
+                },
+            );
         }
     }
 }

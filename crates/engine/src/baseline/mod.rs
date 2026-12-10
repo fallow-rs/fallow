@@ -131,14 +131,22 @@ use finding_counts::{baseline_finding_count, cascade_hidden_matches};
 mod caller_review_keys;
 mod health_categories;
 use health_categories::{
-    FileLengthCounting, HEALTH_FINDING_DIMENSIONS, HealthFindingCategory, health_finding_counts,
+    FileLengthCounting, HEALTH_FINDING_DIMENSIONS, HEALTH_FINDING_SEVERITIES,
+    HealthFindingCategory, HealthFindingDimension, health_finding_counts,
     severity_counts_for_dimension, severity_index,
+};
+pub(crate) use health_categories::{
+    HEALTH_FINDING_DIMENSIONS as GROWTH_HEALTH_DIMENSIONS,
+    HEALTH_FINDING_SEVERITIES as GROWTH_HEALTH_SEVERITIES,
+    HealthFindingCategory as GrowthHealthCategory, HealthFindingDimension as GrowthHealthDimension,
 };
 mod health_match;
 #[cfg(test)]
 pub(crate) use health_match::filter_new_health_findings;
 use health_match::{HealthMatch, match_health_baseline};
 mod identity_counts;
+pub(crate) use identity_counts::match_severity_slots;
+use identity_counts::severity_tightenings;
 #[cfg(test)]
 mod legacy_key_builders;
 use caller_review_keys::{absent_component_prop_baseline_keys, constant_parameter_baseline_keys};
@@ -166,10 +174,11 @@ pub use install_state::install_state_diagnostic;
 #[cfg(test)]
 pub(crate) use install_state::saved_node_modules_state;
 pub use prune::{
-    BaselinePrune, BaselinePruneRefusal, PrunedEntry, prune_dead_code_baseline,
+    BaselinePrune, BaselinePruneRefusal, PrunedEntry, TightenedEntry, prune_dead_code_baseline,
     prune_dupes_baseline, prune_health_baseline,
 };
 pub use saved_scope::{SavedBaselineComparison, compare_with_saved_baseline, saved_scope_reasons};
+pub use staleness::health_stale_baseline_gate_trips;
 
 #[path = "legacy_key_filter.rs"]
 mod legacy_key_filter;
@@ -2077,18 +2086,6 @@ impl HealthBaselineData {
         }
     }
 
-    pub(crate) fn finding_entry_count(&self) -> usize {
-        if self.finding_counts.is_empty() {
-            self.findings.len()
-        } else {
-            self.finding_counts
-                .values()
-                .flat_map(BTreeMap::values)
-                .map(|entry| entry.count)
-                .sum()
-        }
-    }
-
     /// Add per-function identity buckets to a saved baseline.
     ///
     /// Only [`HealthBaselineMode::Identity`] saves record these, so a default
@@ -2121,16 +2118,6 @@ impl HealthBaselineData {
             HealthBaselineMode::Identity => &self.identity_finding_counts,
         }
     }
-}
-
-/// Baseline entry overlap for one run, split so followed file moves stay
-/// observable in output rather than silently absorbed into the match count.
-pub(crate) struct HealthBaselineOverlap {
-    /// Entries that matched a current finding, including via followed moves.
-    pub(crate) matched_entries: usize,
-    /// Entries that matched only because a retired identity bucket was
-    /// re-keyed to a moved file.
-    pub(crate) moved_entries: usize,
 }
 
 /// Generate a stable key for a refactoring target: `relative_path:category`.

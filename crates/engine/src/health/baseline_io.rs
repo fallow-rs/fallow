@@ -186,7 +186,7 @@ pub(super) fn load_health_baseline(
             2,
         ));
     }
-    let baseline_entries = baseline.finding_entry_count();
+    let baseline_entries = baseline.finding_entry_count_for_mode(mode);
     let before = findings.len();
     let compared = baseline.compare(std::mem::take(findings), root, mode);
     let overlap = compared.overlap;
@@ -199,8 +199,9 @@ pub(super) fn load_health_baseline(
     }
     let counts = StalenessCounts {
         baseline_entries,
-        matched_entries: overlap.matched_entries,
-        moved_entries: overlap.moved_entries,
+        matched_entries: overlap.matched,
+        moved_entries: overlap.moved,
+        tightenable_entries: overlap.tightenable,
         current_findings: before,
         unrecognised_format,
         scope_reasons,
@@ -251,6 +252,7 @@ struct StalenessCounts {
     baseline_entries: usize,
     matched_entries: usize,
     moved_entries: usize,
+    tightenable_entries: usize,
     /// Current findings present before baseline filtering. Zero means the run
     /// found nothing to compare, either because the project is clean or the
     /// scope was empty, so staleness cannot be judged and `stale` stays false.
@@ -267,11 +269,19 @@ struct StalenessCounts {
 /// Staleness data for a loaded baseline that matched `matched_entries` of its
 /// `baseline_entries` saved entries on this run.
 fn staleness_from_counts(counts: &StalenessCounts) -> fallow_output::BaselineStaleness {
-    staleness_decision(counts).to_envelope(
+    let mut envelope = staleness_decision(counts).to_envelope(
         counts.moved_entries,
         counts.scope_reasons,
         counts.unrecognised_format,
-    )
+    );
+    envelope.tightenable_entries = Some(counts.tightenable_entries);
+    envelope.gate_trips = crate::baseline::health_stale_baseline_gate_trips(
+        counts.baseline_entries,
+        counts.matched_entries,
+        counts.tightenable_entries,
+        !counts.scope_reasons.is_empty(),
+    ) || counts.unrecognised_format;
+    envelope
 }
 
 #[cfg(test)]
@@ -283,6 +293,7 @@ mod tests {
             baseline_entries,
             matched_entries,
             moved_entries: 0,
+            tightenable_entries: 0,
             current_findings: baseline_entries.max(1),
             unrecognised_format: false,
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
@@ -365,5 +376,75 @@ mod tests {
         });
         assert_eq!(staleness.moved_entries, 2);
         assert!(!staleness.stale);
+    }
+
+    #[test]
+    fn tightenable_entries_trip_the_gate_unless_change_scoped() {
+        let unscoped = staleness_from_counts(&StalenessCounts {
+            tightenable_entries: 1,
+            ..counts(1, 1)
+        });
+        assert_eq!(unscoped.stale_entries, 0);
+        assert_eq!(unscoped.tightenable_entries, Some(1));
+        assert!(!unscoped.stale);
+        assert!(unscoped.gate_trips);
+
+        let scoped = staleness_from_counts(&StalenessCounts {
+            tightenable_entries: 1,
+            scope_reasons: fallow_output::BaselineScopeReasons::empty()
+                .with(fallow_output::ScopeReason::ChangedFiles),
+            ..counts(1, 1)
+        });
+        assert_eq!(scoped.tightenable_entries, Some(1));
+        assert!(!scoped.gate_trips);
+    }
+
+    #[test]
+    fn moved_identity_downgrade_after_prune_trips_stale_gate_in_identity_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let old_path = root.join("src/old.ts");
+        let new_path = root.join("src/new.ts");
+        let make = |path: std::path::PathBuf, severity| fallow_output::ComplexityViolation {
+            path,
+            name: "parseConfig".to_owned(),
+            line: 1,
+            col: 0,
+            cyclomatic: 25,
+            cognitive: 25,
+            line_count: 40,
+            exceeded: fallow_output::ExceededThreshold::Cyclomatic,
+            severity,
+            ..Default::default()
+        };
+        let saved = [make(old_path, fallow_output::FindingSeverity::High)];
+        let baseline = crate::baseline::HealthBaselineData::from_findings(&saved, &[], &[], root)
+            .with_identity(&saved, root);
+        let initial_json = serde_json::to_string_pretty(&baseline).unwrap();
+
+        // Move file without changing severity, then prune: count bucket is removed while identity stays.
+        let moved_high = [make(new_path.clone(), fallow_output::FindingSeverity::High)];
+        let pruned =
+            crate::baseline::prune_health_baseline(&initial_json, &moved_high, root, false)
+                .unwrap();
+        let baseline_path = root.join("health-baseline.json");
+        std::fs::write(&baseline_path, pruned.content.unwrap()).unwrap();
+
+        // Lower moved finding to moderate and load in identity mode.
+        let mut moved_moderate = vec![make(new_path, fallow_output::FindingSeverity::Moderate)];
+        let loaded = super::load_health_baseline(
+            &baseline_path,
+            &mut moved_moderate,
+            root,
+            true,
+            crate::baseline::HealthBaselineMode::Identity,
+            fallow_output::BaselineScopeReasons::empty(),
+        )
+        .unwrap();
+        assert_eq!(loaded.staleness.baseline_entries, 1);
+        assert_eq!(loaded.staleness.matched_entries, 1);
+        assert_eq!(loaded.staleness.stale_entries, 0);
+        assert_eq!(loaded.staleness.tightenable_entries, Some(1));
+        assert!(loaded.staleness.gate_trips);
     }
 }

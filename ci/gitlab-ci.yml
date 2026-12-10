@@ -1208,6 +1208,7 @@ variables:
         local file=$1
         BASELINE_ENTRIES=$(read_staleness_field "$file" baseline_entries)
         BASELINE_STALE_ENTRIES=$(read_staleness_field "$file" stale_entries)
+        BASELINE_TIGHTENABLE_ENTRIES=$(read_staleness_field "$file" tightenable_entries)
         BASELINE_ADVISORY=$(read_staleness_field "$file" warning)
         BASELINE_GATE_TRIPS=$(read_staleness_field "$file" gate_trips)
         BASELINE_CHANGE_SCOPED=$(read_staleness_field "$file" change_scoped)
@@ -1493,6 +1494,8 @@ variables:
             continue
           fi
           stale=$(read_staleness_field "$file" stale_entries "$section")
+          tightenable=$(read_staleness_field "$file" tightenable_entries "$section")
+          tightenable=${tightenable:-0}
           advisory=$(read_staleness_field "$file" warning "$section")
           case "$advisory" in
             partial)
@@ -1503,12 +1506,24 @@ variables:
               ;;
             *)
               if [ "$trips" = "true" ]; then
-                echo "WARNING: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run. The project may be clean, or the baseline may no longer describe it. ${resave}"
+                if [ "${stale:-0}" = "0" ] && [ "$tightenable" -gt 0 ] 2> /dev/null; then
+                  echo "WARNING: ${tightenable} of ${entries} entries in the ${label} baseline ${where} can be tightened to a lower severity. Run \`fallow baselines prune\`. ${resave}"
+                elif [ "$tightenable" -gt 0 ] 2> /dev/null; then
+                  echo "WARNING: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run, and ${tightenable} can be tightened to a lower severity. Run \`fallow baselines prune\`. ${resave}"
+                else
+                  echo "WARNING: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run. The project may be clean, or the baseline may no longer describe it. ${resave}"
+                fi
               fi
               ;;
           esac
           if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ] && [ "$trips" = "true" ]; then
-            BARE_SECTION_GATE_FAILURES+=("Fallow baseline gate failed: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run. Re-save it with \`fallow ${command} --save-baseline\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
+            if [ "${stale:-0}" = "0" ] && [ "$tightenable" -gt 0 ] 2> /dev/null; then
+              BARE_SECTION_GATE_FAILURES+=("Fallow baseline gate failed: ${tightenable} of ${entries} entries in the ${label} baseline ${where} can be tightened to a lower severity. Run \`fallow baselines prune\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
+            elif [ "$tightenable" -gt 0 ] 2> /dev/null; then
+              BARE_SECTION_GATE_FAILURES+=("Fallow baseline gate failed: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run, and ${tightenable} can be tightened to a lower severity. Run \`fallow baselines prune\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
+            else
+              BARE_SECTION_GATE_FAILURES+=("Fallow baseline gate failed: ${stale} of ${entries} entries in the ${label} baseline ${where} matched nothing this run. Re-save it with \`fallow ${command} --save-baseline\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
+            fi
           fi
         done
       }
@@ -1670,7 +1685,13 @@ variables:
             ;;
           *)
             if [ "$BASELINE_GATE_TRIPS" = "true" ]; then
-              echo "WARNING: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} baseline entries matched nothing this run. The project may be clean, or the baseline may no longer describe it. Re-save it with FALLOW_SAVE_BASELINE."
+              if [ "${BASELINE_STALE_ENTRIES:-0}" = "0" ] && [ "${BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
+                echo "WARNING: ${BASELINE_TIGHTENABLE_ENTRIES} of ${BASELINE_ENTRIES} baseline entries can be tightened to a lower severity. Run \`fallow baselines prune\`, or re-save it with FALLOW_SAVE_BASELINE."
+              elif [ "${BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
+                echo "WARNING: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} baseline entries matched nothing this run, and ${BASELINE_TIGHTENABLE_ENTRIES} can be tightened to a lower severity. Run \`fallow baselines prune\`, or re-save it with FALLOW_SAVE_BASELINE."
+              else
+                echo "WARNING: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} baseline entries matched nothing this run. The project may be clean, or the baseline may no longer describe it. Re-save it with FALLOW_SAVE_BASELINE."
+              fi
             fi
             ;;
         esac
@@ -2039,7 +2060,13 @@ variables:
             GATE_FAILURES+=("Fallow baseline gate failed: the baseline ${RESOLVED_BASELINE:-passed to this pipeline} has no entries this command recognises, so it suppresses nothing. Point FALLOW_BASELINE at this command's own baseline, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
             return
           fi
-          GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${RESOLVED_BASELINE:-the loaded baseline} matched nothing this run. Re-save the baseline, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
+          if [ "${BASELINE_STALE_ENTRIES:-0}" = "0" ] && [ "${BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
+            GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_TIGHTENABLE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${RESOLVED_BASELINE:-the loaded baseline} can be tightened to a lower severity. Run \`fallow baselines prune\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
+          elif [ "${BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
+            GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${RESOLVED_BASELINE:-the loaded baseline} matched nothing this run, and ${BASELINE_TIGHTENABLE_ENTRIES} can be tightened to a lower severity. Run \`fallow baselines prune\`, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
+          else
+            GATE_FAILURES+=("Fallow baseline gate failed: ${BASELINE_STALE_ENTRIES} of ${BASELINE_ENTRIES} entries in ${RESOLVED_BASELINE:-the loaded baseline} matched nothing this run. Re-save the baseline, or set FALLOW_FAIL_ON_STALE_BASELINE to false.")
+          fi
           return
         fi
         if [ "$gate" = "type-aware-require" ]; then

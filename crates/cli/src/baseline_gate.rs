@@ -17,7 +17,8 @@
 //! The verdict is the exit code plus one stderr line, in every output format.
 //! A machine consumer reads it from the envelope instead: `dead-code`, `dupes`
 //! and `health` publish `baseline_staleness`, whose `gate_trips` is this gate's
-//! rule computed by [`stale_baseline_gate_trips`], so a CI integration that
+//! rule computed by [`fallow_engine::baseline::stale_baseline_gate_trips`] and
+//! [`health_stale_baseline_gate_trips`], so a CI integration that
 //! cannot see stderr does not have to restate the condition. That object is
 //! emitted whenever a baseline was loaded, with or without this flag, so the
 //! flag still changes nothing but the exit code and the stderr line.
@@ -27,7 +28,7 @@
     reason = "the gate explains a non-zero exit on stderr, like the other CLI gates"
 )]
 
-use fallow_engine::baseline::{BaselineKind, BaselineStaleness, stale_baseline_gate_trips};
+use fallow_engine::baseline::{BaselineKind, BaselineStaleness, health_stale_baseline_gate_trips};
 use fallow_output::{BaselineMode, BaselineScopeReasons, ScopeReason};
 use std::path::{Path, PathBuf};
 
@@ -105,6 +106,7 @@ pub fn gate_failed(
     report_gate(&GateReport {
         entries: loaded.staleness.entries,
         matched: loaded.staleness.matched,
+        tightenable: 0,
         change_scoped: loaded.staleness.change_scoped,
         unrecognised_format: loaded.unrecognised_format,
         saved_by: loaded.saved_by.map(BaselineKind::as_str),
@@ -133,6 +135,7 @@ pub fn health_gate_failed(
     report_gate(&GateReport {
         entries: staleness.baseline_entries,
         matched: staleness.matched_entries,
+        tightenable: staleness.tightenable_entries.unwrap_or(0),
         change_scoped: staleness.change_scoped,
         unrecognised_format: staleness.unrecognised_format,
         saved_by: staleness.saved_by,
@@ -281,6 +284,7 @@ pub fn note_unrecognised_bare_run_baseline(
 struct GateReport<'a> {
     entries: usize,
     matched: usize,
+    tightenable: usize,
     change_scoped: bool,
     unrecognised_format: bool,
     saved_by: Option<&'a str>,
@@ -362,6 +366,7 @@ fn report_gate(report: &GateReport<'_>) -> bool {
     let GateReport {
         entries,
         matched,
+        tightenable,
         change_scoped,
         unrecognised_format,
         saved_by,
@@ -397,7 +402,7 @@ fn report_gate(report: &GateReport<'_>) -> bool {
         }
         return true;
     }
-    if !stale_baseline_gate_trips(entries, matched, change_scoped) {
+    if !health_stale_baseline_gate_trips(entries, matched, tightenable, change_scoped) {
         // A run whose scope differs from the file is the one case where the flag
         // was asked for and still cannot answer. Saying so is the difference
         // between a gate that passed and a gate that never ran: `--production`
@@ -412,12 +417,27 @@ fn report_gate(report: &GateReport<'_>) -> bool {
         return false;
     }
     let stale = entries.saturating_sub(matched);
-    eprintln!(
-        "Baseline gate failed: {stale} of {entries} entries in {} matched no current {noun}. \
-         Remove only the stale entries with: {}, or re-save with: --save-baseline {}",
-        path.display(),
-        expected.prune_command_for_root(path, saved_mode, report.root),
-        path.display(),
-    );
+    let prune_cmd = expected.prune_command_for_root(path, saved_mode, report.root);
+    match (stale > 0, tightenable > 0) {
+        (true, false) => eprintln!(
+            "Baseline gate failed: {stale} of {entries} entries in {} matched no current {noun}. \
+             Remove only the stale entries with: {prune_cmd}, or re-save with: --save-baseline {}",
+            path.display(),
+            path.display(),
+        ),
+        (false, true) => eprintln!(
+            "Baseline gate failed: {tightenable} of {entries} entries in {} can be tightened to a \
+             lower severity. Tighten them with: {prune_cmd}, or re-save with: --save-baseline {}",
+            path.display(),
+            path.display(),
+        ),
+        _ => eprintln!(
+            "Baseline gate failed: {stale} of {entries} entries in {} matched no current {noun}, \
+             and {tightenable} can be tightened to a lower severity. Update the baseline with: \
+             {prune_cmd}, or re-save with: --save-baseline {}",
+            path.display(),
+            path.display(),
+        ),
+    }
     true
 }

@@ -71,8 +71,8 @@ fn a_slot_below_the_current_severity_is_not_a_matched_entry() {
     );
     let current = vec![finding("parse", FindingSeverity::Critical)];
     let overlap = baseline.overlap_entries(&current, root, HealthBaselineMode::Count);
-    assert_eq!(overlap.matched_entries, 0, "the filter reports the finding");
-    assert_eq!(overlap.moved_entries, 0);
+    assert_eq!(overlap.matched, 0, "the filter reports the finding");
+    assert_eq!(overlap.moved, 0);
     let filtered = filter_new_health_findings(current, &baseline, root, HealthBaselineMode::Count);
     assert_eq!(filtered.len(), 1);
 }
@@ -93,13 +93,13 @@ fn compare_gives_the_filter_and_the_overlap_of_one_match() {
         2,
         "count mode reports every finding of a category that overflows"
     );
-    assert_eq!(compared.overlap.matched_entries, 1);
+    assert_eq!(compared.overlap.matched, 1);
 
     let identity = identity_baseline(&saved);
     let compared = identity.compare(current.clone(), root, HealthBaselineMode::Identity);
     assert_eq!(compared.new_findings.len(), 1);
     assert_eq!(compared.new_findings[0].name, "render");
-    assert_eq!(compared.overlap.matched_entries, 1);
+    assert_eq!(compared.overlap.matched, 1);
 
     let legacy: HealthBaselineData = serde_json::from_value(serde_json::json!({
         "findings": ["src/utils.ts:parse:1"],
@@ -108,7 +108,7 @@ fn compare_gives_the_filter_and_the_overlap_of_one_match() {
     let compared = legacy.compare(current, root, HealthBaselineMode::Count);
     assert_eq!(compared.new_findings.len(), 1);
     assert_eq!(compared.new_findings[0].name, "render");
-    assert_eq!(compared.overlap.matched_entries, 1);
+    assert_eq!(compared.overlap.matched, 1);
 }
 
 mod invariants {
@@ -179,12 +179,22 @@ mod invariants {
             for (category, entry) in counts {
                 let used = matched.used_slots(bucket, category);
                 prop_assert!(used <= entry.count, "a slot is used at most one time");
-                if used > 0 {
-                    add_slots(&mut kept, bucket, category, used);
+            }
+            for dimension in HEALTH_FINDING_DIMENSIONS {
+                let covered = matched.covered_for_dimension(bucket, dimension);
+                for (idx, severity) in SEVERITIES.into_iter().enumerate() {
+                    if covered[idx] > 0 {
+                        let category = HealthFindingCategory {
+                            dimension,
+                            severity,
+                        }
+                        .key();
+                        add_slots(&mut kept, bucket, category, covered[idx]);
+                    }
                 }
             }
         }
-        let matched_entries = matched.overlap().matched_entries;
+        let matched_entries = matched.overlap().matched;
         prop_assert!(
             matched_entries <= total(current),
             "no more matches than findings"
@@ -192,7 +202,13 @@ mod invariants {
         prop_assert_eq!(matched_entries, total(&kept));
 
         let pruned = match_health_baseline(&kept, current, mode, root);
-        prop_assert_eq!(pruned.overlap().matched_entries, total(&kept));
+        let pruned_overlap = pruned.overlap();
+        prop_assert_eq!(pruned_overlap.matched, total(&kept));
+        prop_assert_eq!(
+            pruned_overlap.tightenable,
+            0,
+            "a tightened baseline has no remaining tightenable slots"
+        );
         for bucket in current.keys() {
             for category in CATEGORY_KEYS {
                 prop_assert_eq!(
@@ -202,6 +218,21 @@ mod invariants {
                 );
             }
         }
+        let field = match mode {
+            HealthBaselineMode::Count => "finding_counts",
+            HealthBaselineMode::Identity => "identity_finding_counts",
+        };
+        let base_json = serde_json::json!({ "file_lines_categories": true, field: saved });
+        let head_json = serde_json::json!({ "file_lines_categories": true, field: kept });
+        prop_assert!(
+            crate::baseline_growth::baseline_growth(
+                crate::baseline::BaselineKind::Health,
+                &base_json,
+                &head_json,
+            )
+            .is_empty(),
+            "pruning and tightening must never trigger baseline growth"
+        );
         Ok(())
     }
 

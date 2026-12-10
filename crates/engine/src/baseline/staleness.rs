@@ -22,6 +22,19 @@ pub struct LoadedBaselineFacts {
     pub source: Option<fallow_output::BaselineSource>,
 }
 
+/// Whether the `--fail-on-stale-baseline` gate fires for a health baseline,
+/// where either an unmatched entry or a tightenable higher-severity slot trips
+/// the gate.
+#[must_use]
+pub const fn health_stale_baseline_gate_trips(
+    entries: usize,
+    matched: usize,
+    tightenable: usize,
+    change_scoped: bool,
+) -> bool {
+    !change_scoped && entries > 0 && (matched < entries || tightenable > 0)
+}
+
 impl BaselineStaleness {
     /// Entries that matched no current finding on this run.
     #[must_use]
@@ -100,6 +113,7 @@ impl BaselineStaleness {
             baseline_entries: self.entries,
             matched_entries: self.matched,
             stale_entries: self.stale_entries(),
+            tightenable_entries: None,
             current_findings: self.current_findings,
             remaining_findings: None,
             change_scoped: self.change_scoped,
