@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import path from "node:path";
 
 import { isWithin } from "./path-within.mjs";
@@ -23,6 +23,9 @@ const AMBIENT_GIT_ENV = [
   "GIT_PREFIX",
 ];
 
+/** The most links that one path can pass, as the `ELOOP` limit of Linux. */
+const MAX_LINK_HOPS = 40;
+
 /**
  * The paths that Git ignores below the work tree directory `checkout`, from
  * one `git ls-files` call. Each path is relative to `checkout` with `/`
@@ -33,7 +36,7 @@ const AMBIENT_GIT_ENV = [
  * failure of Git gives no ignored path.
  *
  * @param {string} checkout
- * @returns {Set<string>}
+ * @returns {string[]}
  */
 export const gitIgnoredPaths = (checkout) => {
   const env = { ...process.env, LC_ALL: "C" };
@@ -42,18 +45,17 @@ export const gitIgnoredPaths = (checkout) => {
   const limits = ["-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"];
   limits.push("-c", `core.hooksPath=${hooks}`, "-C", checkout);
   const listing = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"];
-  const args = [...limits, ...listing];
   try {
-    const output = execFileSync("git", args, {
+    const output = execFileSync("git", [...limits, ...listing], {
       env,
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
     });
-    return new Set(output.split("\0").filter(Boolean));
+    return output.split("\0").filter(Boolean);
   } catch {
-    return new Set();
+    return [];
   }
 };
 
@@ -65,129 +67,166 @@ const lstatOrNull = (file) => {
   }
 };
 
-const posix = (relative) => relative.split(path.sep).join("/");
+const posixRelative = (dir, file) => path.relative(dir, file).split(path.sep).join("/");
 
-const hasOverlaySegment = (relative) =>
-  relative.split(path.sep).some((segment) => OVERLAY_DIRS.has(segment));
+/**
+ * The ignore state of the paths of a checkout: `ignored` for a path that
+ * Git ignores or that is below an ignored directory, `holder` for a
+ * directory that holds an ignored path, and `null` otherwise. The file
+ * systems of macOS and Windows ignore case, so the keys ignore case there.
+ */
+const createIgnoreIndex = (entries, platform) => {
+  const fold = platform === "darwin" || platform === "win32" ? (v) => v.toLowerCase() : (v) => v;
+  const ignored = new Set();
+  const holders = new Set();
+  for (const entry of entries) {
+    const key = fold(entry.endsWith("/") ? entry.slice(0, -1) : entry);
+    ignored.add(key);
+    for (let dir = path.posix.dirname(key); dir !== "." && !holders.has(dir);) {
+      holders.add(dir);
+      dir = path.posix.dirname(dir);
+    }
+  }
+  return (relative) => {
+    const parts = fold(relative).split("/");
+    for (let end = 1; end <= parts.length; end += 1) {
+      if (ignored.has(parts.slice(0, end).join("/"))) return "ignored";
+    }
+    return holders.has(parts.join("/")) ? "holder" : null;
+  };
+};
 
 /**
  * The view of the checkout that the checker of a base snapshot gets.
  *
  * The snapshot holds the tracked files of the base. Its `node_modules`
  * links point to the checkout, so a linked workspace package resolves to a
- * checkout path. The base checker must see the base version of such a path,
- * as it would in a checkout of the base commit. `view(fileName, stats)`
- * gives one of these answers for a path of the checkout below the tree pair,
- * and for a missing path of the snapshot below the tree pair:
+ * checkout directory. In a checkout of the base commit, the same link
+ * resolves to the base version of the package. So `resolve(fileName)`
+ * resolves a path one name at a time, and maps the target of each link
+ * that lands below the checkout of the tree pair to the same place in the
+ * snapshot. A target in a `passThrough` directory, such as the `node_modules`
+ * directory of the checkout, stays as it is. The answer is one of:
  *
- * - `base`: the file or directory at the same relative path in the
- *   snapshot. The checker reads it in place of the checkout path.
- * - `shared`: no base version exists, and Git ignores the checkout path and
- *   its resolved target, such as the build output of a workspace package.
- *   The base commit cannot hold such a file, so the checker reads the
- *   checkout file at its path in the snapshot. A path below a dependency or
- *   generated-context directory is never shared.
- * - `hidden`: no base version exists, and the path is not shared. A tracked
- *   file that only the head has is hidden, also from `fileExists`.
+ * - `plain`: the resolved `path`, which the read scope checks.
+ * - `shared`: no snapshot path exists, Git ignores the checkout path at the
+ *   same place, and no link is on that checkout path. The base commit
+ *   cannot hold such a file, such as the build output of a workspace
+ *   package. The checker sees it at its snapshot `path` and reads it from
+ *   `source`. A path below a dependency or generated-context directory is
+ *   never shared. A directory that holds an ignored path is shared too.
+ * - `missing`: the path does not exist for the base checker.
  *
- * The answer is `null` for each other path. Each answer names the snapshot
- * `path` that the checker sees. `base` and `shared` also name the `source`
- * that holds the content, and its stats. `extraEntries(dir)` gives the
- * shared children of a directory of the snapshot that the directory itself
- * does not list.
+ * `mapped` is true when the answer differs from the answer of the file
+ * system: a link target was mapped into the snapshot, or the path is
+ * shared. `sharedEntries(answer)` gives the shared children of a directory
+ * that the directory does not list.
  *
  * @param {{ snapshot: string, checkout: string }} tree
- * @param {(file: string) => { located?: string, real: string, stats: import("node:fs").Stats | null }} resolve
- * @param {string[]} passThrough directories that the read scope gives as they are
- * @param {(checkout: string) => Set<string>} listIgnored
+ * @param {string[]} passThrough
+ * @param {(checkout: string) => string[]} listIgnored
+ * @param {string} [platform]
  */
-export const createBaseView = (tree, resolve, passThrough, listIgnored) => {
-  let ignoredPaths = null;
-  const isIgnored = (relative) => {
-    ignoredPaths ??= listIgnored(tree.checkout);
-    const parts = posix(relative).split("/");
-    for (let end = 1; end <= parts.length; end += 1) {
-      if (ignoredPaths.has(`${parts.slice(0, end).join("/")}/`)) return true;
-    }
-    return ignoredPaths.has(parts.join("/"));
+export const createBaseView = (tree, passThrough, listIgnored, platform = process.platform) => {
+  let ignoreState = null;
+  const stateOf = (relative) => {
+    ignoreState ??= createIgnoreIndex(listIgnored(tree.checkout), platform);
+    return ignoreState(relative);
   };
-  const shareable = (relative) => {
-    if (hasOverlaySegment(relative) || !isIgnored(relative)) return null;
-    const checkout = resolve(path.join(tree.checkout, relative));
-    if (!checkout.stats || !isWithin(tree.checkout, checkout.real)) return null;
-    // A link gives the content of its target, so the target must be an
-    // ignored path too. Else an ignored link to a tracked file gives the
-    // head version of that file.
-    const target = path.relative(tree.checkout, checkout.real);
-    if (target !== relative && (hasOverlaySegment(target) || !isIgnored(target))) return null;
-    return checkout;
-  };
-  const results = new Map();
-  const forRelative = (relative) => {
-    const cached = results.get(relative);
-    if (cached !== undefined) return cached;
-    const inSnapshot = path.join(tree.snapshot, relative);
-    const base = resolve(inSnapshot);
-    let answer = { kind: "hidden", path: inSnapshot };
-    if (base.stats) {
-      if (isWithin(tree.snapshot, base.real)) {
-        answer = { kind: "base", path: base.real, source: base.real, stats: base.stats };
-      }
-    } else if (lstatOrNull(inSnapshot) === null) {
-      const checkout = shareable(relative);
-      if (checkout) {
-        answer = { kind: "shared", path: inSnapshot, source: checkout.real, stats: checkout.stats };
-      }
-    }
-    results.set(relative, answer);
+  // The checkout path at `relative` when no name on it is a link.
+  const plainCheckout = new Map();
+  const checkoutPath = (relative) => {
+    if (plainCheckout.has(relative)) return plainCheckout.get(relative);
+    const parent = path.posix.dirname(relative);
+    const parentOk = parent === "." || checkoutPath(parent) !== null;
+    const file = path.join(tree.checkout, ...relative.split("/"));
+    const stats = parentOk ? lstatOrNull(file) : null;
+    const answer = stats && !stats.isSymbolicLink() ? { file, stats } : null;
+    plainCheckout.set(relative, answer);
     return answer;
   };
-  const relativeIn = (dir, file) => {
-    if (!isWithin(dir, file)) return null;
-    const relative = path.relative(dir, file);
-    return relative === "" ? null : relative;
+  const share = (snapshotPath) => {
+    if (!isWithin(tree.snapshot, snapshotPath) || snapshotPath === tree.snapshot) return null;
+    const relative = posixRelative(tree.snapshot, snapshotPath);
+    if (relative.split("/").some((name) => OVERLAY_DIRS.has(name))) return null;
+    const state = stateOf(relative);
+    if (state === null) return null;
+    const checkout = checkoutPath(relative);
+    if (checkout === null || (state === "holder" && !checkout.stats.isDirectory())) return null;
+    return {
+      kind: "shared",
+      path: snapshotPath,
+      source: checkout.file,
+      stats: checkout.stats,
+      mapped: true,
+    };
   };
-  const view = (fileName) => {
-    const { located, real, stats } = resolve(fileName);
-    const target = stats ? real : (located ?? real);
-    if (passThrough.some((dir) => isWithin(dir, target))) return null;
-    const inCheckout = relativeIn(tree.checkout, target);
-    if (inCheckout !== null) return forRelative(inCheckout);
-    const inSnapshot = stats ? null : relativeIn(tree.snapshot, target);
-    if (inSnapshot === null) return null;
-    const answer = forRelative(inSnapshot);
-    return answer.kind === "shared" ? answer : null;
-  };
-  // The path of a snapshot directory below the tree pair, `""` for the
-  // directory of the pair itself, or `null` outside it.
-  const snapshotPrefix = (directory) => {
-    const { located, real, stats } = resolve(directory);
-    const target = stats ? real : (located ?? real);
-    if (target === tree.snapshot) return "";
-    return relativeIn(tree.snapshot, target);
-  };
-  const checkoutNames = (prefix) => {
-    try {
-      return readdirSync(path.join(tree.checkout, prefix));
-    } catch {
-      return [];
+  const mapTarget = (target) =>
+    isWithin(tree.checkout, target) && !passThrough.some((dir) => isWithin(dir, target))
+      ? path.join(tree.snapshot, path.relative(tree.checkout, target))
+      : target;
+
+  const results = new Map();
+  const missing = (file, mapped) => ({ kind: "missing", path: file, mapped });
+  const step = (parent, name, hops) => {
+    const next = path.join(parent.path, name);
+    if (parent.kind === "missing") return missing(next, parent.mapped);
+    if (parent.kind === "shared") return share(next) ?? missing(next, true);
+    const stats = lstatOrNull(next);
+    if (stats === null) {
+      return share(next) ?? missing(next, parent.mapped);
     }
+    if (!stats.isSymbolicLink()) return { kind: "plain", path: next, stats, mapped: parent.mapped };
+    if (hops >= MAX_LINK_HOPS) return missing(next, parent.mapped);
+    const target = path.resolve(parent.path, readlinkSync(next));
+    const mappedTarget = mapTarget(target);
+    const answer = resolveWith(mappedTarget, hops + 1);
+    return mappedTarget === target ? answer : { ...answer, mapped: true };
   };
-  view.extraEntries = (directory) => {
+  const resolveWith = (fileName, hops) => {
+    const absolute = path.resolve(fileName);
+    const cached = results.get(absolute);
+    if (cached !== undefined) return cached;
+    const parentPath = path.dirname(absolute);
+    const answer =
+      parentPath === absolute
+        ? { kind: "plain", path: absolute, stats: lstatOrNull(absolute), mapped: false }
+        : step(resolveWith(parentPath, hops), path.basename(absolute), hops);
+    results.set(absolute, answer);
+    return answer;
+  };
+  const resolve = (fileName) => resolveWith(fileName, 0);
+
+  const sharedEntries = (answer) => {
     const entries = { files: [], directories: [] };
-    const prefix = snapshotPrefix(directory);
-    if (prefix === null) return entries;
-    for (const name of checkoutNames(prefix)) {
-      const answer = forRelative(path.join(prefix, name));
-      if (answer.kind !== "shared") continue;
-      if (answer.stats.isFile()) entries.files.push(name);
-      else if (answer.stats.isDirectory()) entries.directories.push(name);
+    if (answer.kind === "missing" || !isWithin(tree.snapshot, answer.path)) return entries;
+    const relative = answer.path === tree.snapshot ? "" : posixRelative(tree.snapshot, answer.path);
+    if (relative !== "" && stateOf(relative) === null) return entries;
+    const checkout = relative === "" ? { file: tree.checkout } : checkoutPath(relative);
+    if (checkout === null) return entries;
+    let names = [];
+    try {
+      names = readdirSync(checkout.file);
+    } catch {
+      // A directory that disappears lists no entries.
+    }
+    for (const name of names) {
+      const child = path.join(answer.path, name);
+      if (answer.kind === "plain" && lstatOrNull(child) !== null) continue;
+      const shared = share(child);
+      if (shared?.stats.isFile()) entries.files.push(name);
+      else if (shared?.stats.isDirectory()) entries.directories.push(name);
     }
     return entries;
   };
-  view.reset = () => {
-    ignoredPaths = null;
-    results.clear();
+
+  return {
+    resolve,
+    sharedEntries,
+    reset: () => {
+      ignoreState = null;
+      plainCheckout.clear();
+      results.clear();
+    },
   };
-  return view;
 };

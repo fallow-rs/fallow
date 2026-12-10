@@ -145,9 +145,9 @@ export const parseBaseSnapshot = (text) => {
  *
  * - A path below the checkout directory of a link maps to the same path
  *   below the snapshot directory of the link.
- * - Another path of the checkout maps to the snapshot path of its base
- *   view (see `createBaseView`). A hidden path keeps its checkout path,
- *   which the read scope refuses.
+ * - A link target below the checkout of the tree pair maps to the same
+ *   place in the snapshot, and an ignored checkout file keeps its snapshot
+ *   path (see `createBaseView`).
  *
  * The result is `undefined` for a path that does not resolve, so the
  * checker host resolves it.
@@ -175,10 +175,16 @@ const createSnapshotRealpath = (snapshot, { links }, resolve, baseView) => {
   const realpath = (fileName) => {
     const cached = results.get(fileName);
     if (cached !== undefined) return cached;
-    const view = baseView?.(fileName);
-    if (view && view.kind !== "hidden") return view.path;
-    const real = resolved(fileName);
-    if (real === null) return undefined;
+    let real;
+    if (baseView && path.isAbsolute(fileName)) {
+      const answer = baseView.resolve(fileName);
+      if (answer.kind === "missing") return undefined;
+      if (answer.kind === "shared") return answer.path;
+      real = answer.path;
+    } else {
+      real = resolved(fileName);
+      if (real === null) return undefined;
+    }
     const answer = inSnapshot(real);
     results.set(fileName, answer);
     return answer;
@@ -205,15 +211,15 @@ const createSnapshotRealpath = (snapshot, { links }, resolve, baseView) => {
  * read, whether it is a regular file of at most
  * {@link MAX_CHECKER_READ_BYTES} bytes. For a base snapshot, `realpath` is
  * the `realpath` of the checker (see {@link createSnapshotRealpath}), and
- * `null` otherwise. For a base snapshot with a tree pair, `baseView` gives
- * the base view of a checkout path (see `createBaseView`), and is `null`
- * otherwise.
+ * `null` otherwise. For a base snapshot with a tree pair, `baseView`
+ * resolves a path as a checkout of the base commit would (see
+ * `createBaseView`), and is `null` otherwise.
  *
  * @param {string} root
  * @param {string[]} [compilerDirs] directories of the compiler and its library files
  * @param {string} [scopeRoot]
  * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
- * @param {(checkout: string) => Set<string>} [listIgnored] the paths that Git ignores in the checkout
+ * @param {(checkout: string) => string[]} [listIgnored] the paths that Git ignores in the checkout
  * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, baseView: ReturnType<typeof createBaseView> | null, reset: () => void }}
  */
 export const createReadScope = (
@@ -228,14 +234,8 @@ export const createReadScope = (
   const allowed = [base, ...linked, ...compilerDirs.map(realOrResolved)];
   const resolve = createResolver();
   const passThrough = [...linked, ...compilerDirs.map(realOrResolved)];
-  const view = baseSnapshot?.tree
-    ? createBaseView(baseSnapshot.tree, resolve, passThrough, listIgnored)
-    : null;
-  const baseView = view
-    ? Object.assign((fileName) => (path.isAbsolute(fileName) ? view(fileName) : null), {
-        extraEntries: view.extraEntries,
-        reset: view.reset,
-      })
+  const baseView = baseSnapshot?.tree
+    ? createBaseView(baseSnapshot.tree, passThrough, listIgnored)
     : null;
   const realpath = baseSnapshot
     ? createSnapshotRealpath(base, baseSnapshot, resolve, baseView)

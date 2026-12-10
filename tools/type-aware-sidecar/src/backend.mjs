@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -192,7 +192,7 @@ export const withReadScope = (scope, fs = {}) => {
     const realpath = fs.realpath ?? (() => FS_CALLBACK_DEFAULTS.realpath);
     scoped.realpath = (fileName) => scope.realpath(fileName) ?? realpath(fileName);
   }
-  return scope.baseView ? withBaseView(scope.baseView, scoped) : scoped;
+  return scope.baseView ? withBaseView(scope, scoped) : scoped;
 };
 
 /** The size limit for one base view file, the same as for each checker read. */
@@ -200,15 +200,28 @@ const MAX_BASE_VIEW_BYTES = 64 * 1024 * 1024;
 
 const NO_ENTRIES = Object.freeze({ files: [], directories: [] });
 
+const statOrNull = (file) => {
+  try {
+    return statSync(file);
+  } catch {
+    return null;
+  }
+};
+
+// A link in the listing counts as the kind of its target, as in the
+// listing of the checker host.
 const listedEntries = (directory) => {
   const entries = { files: [], directories: [] };
+  let dirents = [];
   try {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (entry.isFile()) entries.files.push(entry.name);
-      else if (entry.isDirectory()) entries.directories.push(entry.name);
-    }
+    dirents = readdirSync(directory, { withFileTypes: true });
   } catch {
     // A directory that disappears lists no entries.
+  }
+  for (const entry of dirents) {
+    const stats = entry.isSymbolicLink() ? statOrNull(path.join(directory, entry.name)) : entry;
+    if (stats?.isFile()) entries.files.push(entry.name);
+    else if (stats?.isDirectory()) entries.directories.push(entry.name);
   }
   return entries;
 };
@@ -220,51 +233,69 @@ const joinEntries = (left, right) => ({
 
 const isEmpty = (entries) => entries.files.length === 0 && entries.directories.length === 0;
 
-const viewText = ({ kind, source, stats }) => {
-  if (kind === "hidden" || !stats.isFile() || stats.size > MAX_BASE_VIEW_BYTES) {
-    return MISSING_FILE;
-  }
+const fileText = (file) => {
+  const stats = statOrNull(file);
+  if (!stats?.isFile() || stats.size > MAX_BASE_VIEW_BYTES) return MISSING_FILE;
   try {
-    return readFileSync(source, "utf8");
+    return readFileSync(file, "utf8");
   } catch {
     return MISSING_FILE;
   }
 };
 
 /**
- * Give the checker of a base snapshot the base view of each checkout path
- * (see `createBaseView`). A `base` or `shared` path answers from its source
- * file, and a `hidden` path does not exist. A directory of the snapshot also
- * lists its shared children. Each other path goes to the callbacks of
- * `scoped`.
+ * Give the checker of a base snapshot the paths that `scope.baseView`
+ * resolves (see `createBaseView`). A path whose answer is not `mapped` goes
+ * to the callbacks of `scoped`, because the file system gives the same
+ * answer. A mapped path answers from the resolved file, or from the source
+ * of a shared file, and a missing path does not exist. A directory also
+ * lists its shared children.
  */
-const withBaseView = (baseView, scoped) => {
+const withBaseView = (scope, scoped) => {
+  const view = scope.baseView;
   const fallback = (name) => scoped[name] ?? (() => FS_CALLBACK_DEFAULTS[name]);
   const readFile = fallback("readFile");
   const fileExists = fallback("fileExists");
   const directoryExists = fallback("directoryExists");
   const getAccessibleEntries = fallback("getAccessibleEntries");
-  const answer = (otherwise, onView) => (fileName) => {
-    const view = baseView(fileName);
-    return view ? onView(view) : otherwise(fileName);
+  const mappedAnswer = (fileName) => {
+    if (!path.isAbsolute(fileName)) return null;
+    const answer = view.resolve(fileName);
+    return answer.mapped ? answer : null;
   };
-  const isKind = (kind) => (view) => view.kind !== "hidden" && view.stats[kind]();
-  const viewEntries = (view) =>
-    isKind("isDirectory")(view)
-      ? joinEntries(listedEntries(view.source), baseView.extraEntries(view.path))
-      : NO_ENTRIES;
-  const snapshotEntries = (directory) => {
-    const extra = baseView.extraEntries(directory);
-    return isEmpty(extra)
-      ? getAccessibleEntries(directory)
-      : joinEntries(listedEntries(directory), extra);
+  const existsAs = (kind, otherwise) => (fileName) => {
+    const answer = mappedAnswer(fileName);
+    if (answer === null) return otherwise(fileName);
+    if (answer.kind === "missing") return false;
+    return answer.kind === "shared" || scope.inScope(answer.path)
+      ? Boolean(answer.stats?.[kind]())
+      : false;
+  };
+  const text = (fileName) => {
+    const answer = mappedAnswer(fileName);
+    if (answer === null) return readFile(fileName);
+    if (answer.kind === "shared") return fileText(answer.source);
+    if (answer.kind === "missing" || !scope.readable(answer.path)) return MISSING_FILE;
+    return fileText(answer.path);
+  };
+  const entries = (directory) => {
+    if (!path.isAbsolute(directory)) return getAccessibleEntries(directory);
+    const answer = view.resolve(directory);
+    const shared = view.sharedEntries(answer);
+    if (!answer.mapped && isEmpty(shared)) return getAccessibleEntries(directory);
+    if (answer.kind === "missing") return NO_ENTRIES;
+    const own =
+      answer.kind === "plain" && scope.inScope(answer.path)
+        ? listedEntries(answer.path)
+        : NO_ENTRIES;
+    return joinEntries(own, shared);
   };
   return {
     ...scoped,
-    readFile: answer(readFile, viewText),
-    fileExists: answer(fileExists, isKind("isFile")),
-    directoryExists: answer(directoryExists, isKind("isDirectory")),
-    getAccessibleEntries: answer(snapshotEntries, viewEntries),
+    readFile: text,
+    fileExists: existsAs("isFile", fileExists),
+    directoryExists: existsAs("isDirectory", directoryExists),
+    getAccessibleEntries: entries,
   };
 };
 
