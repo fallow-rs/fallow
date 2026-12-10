@@ -277,25 +277,26 @@ fn plan_response_results(
                 &mut source_cache,
             )
         };
+        let bounds = EvidenceBounds {
+            raw_count: result.evidence.len(),
+            limit: request.evidence_limit,
+        };
+        let retain = |decision, summary: &mut SemanticQuerySummary| {
+            retain_non_crediting_evidence(decision, bounds, &reachable_files, summary)
+        };
         match target {
             QueryTarget::ClassMember(index) => {
                 let fix_supported = query_supports_guarded_fix(query)
                     && supports_guarded_fix(&response.backend, &response.backend_version);
-                let decision = retain_non_crediting_evidence(
-                    decode(fix_supported)?,
-                    &reachable_files,
-                    &mut summary,
-                );
+                let decision = retain(decode(fix_supported)?, &mut summary);
                 candidates.record_class(results, *index, decision)?;
             }
             QueryTarget::UnusedExport(index) => {
-                let decision =
-                    retain_non_crediting_evidence(decode(false)?, &reachable_files, &mut summary);
+                let decision = retain(decode(false)?, &mut summary);
                 candidates.record_export(results, *index, decision)?;
             }
             QueryTarget::UnusedType(index) => {
-                let decision =
-                    retain_non_crediting_evidence(decode(false)?, &reachable_files, &mut summary);
+                let decision = retain(decode(false)?, &mut summary);
                 candidates.record_type(results, *index, decision)?;
             }
             QueryTarget::TestOnlyExport(index) => {
@@ -518,8 +519,14 @@ fn evidence_is_reachable(
             .all(|hop| reachable_files.contains(&hop.path))
 }
 
+#[derive(Clone, Copy)]
+struct EvidenceBounds {
+    raw_count: usize,
+    limit: usize,
+}
 fn retain_non_crediting_evidence(
     mut decision: SemanticCandidateDecision,
+    bounds: EvidenceBounds,
     reachable_files: &BTreeSet<PathBuf>,
     summary: &mut SemanticQuerySummary,
 ) -> SemanticCandidateDecision {
@@ -586,9 +593,14 @@ fn retain_non_crediting_evidence(
     summary.status = SemanticCompleteness::Partial;
     summary.reason_code = None;
     summary.actions = vec![action.to_string()];
-    if decision.truncated {
-        // A reference that the evidence limit dropped can be a reachable read.
-        record_evidence_limit_gap(&mut decision, summary);
+    let omitted = decision
+        .total_evidence_count
+        .saturating_sub(bounds.raw_count);
+    if decision.truncated && bounds.raw_count >= bounds.limit && omitted > 0 {
+        // The sidecar keeps one item per referencing file up to evidence_limit.
+        // An omitted file can exist only when raw wire evidence reaches the
+        // limit before scope filtering.
+        record_evidence_limit_gap(&mut decision, summary, omitted);
     }
     decision
 }
@@ -625,12 +637,11 @@ fn preserve_by_contract(
 fn record_evidence_limit_gap(
     decision: &mut SemanticCandidateDecision,
     summary: &mut SemanticQuerySummary,
+    omitted: usize,
 ) {
     let omission = SemanticOmission {
         reason_code: SemanticGapReason::EvidenceLimit,
-        count: decision
-            .total_evidence_count
-            .saturating_sub(decision.evidence.len()),
+        count: omitted,
     };
     decision.reason_code = Some(SemanticGapReason::EvidenceLimit);
     summary.reason_code = Some(SemanticGapReason::EvidenceLimit);
@@ -808,6 +819,18 @@ mod tests {
         }
     }
 
+    fn retain_with_evidence_len(
+        decision: SemanticCandidateDecision,
+        reachable_files: &BTreeSet<PathBuf>,
+        summary: &mut SemanticQuerySummary,
+    ) -> SemanticCandidateDecision {
+        let bounds = EvidenceBounds {
+            raw_count: decision.evidence.len(),
+            limit: EVIDENCE_LIMIT,
+        };
+        retain_non_crediting_evidence(decision, bounds, reachable_files, summary)
+    }
+
     #[test]
     fn checker_evidence_only_from_unreachable_files_cannot_refute_dead_code() {
         let reachable = BTreeSet::from([
@@ -815,7 +838,7 @@ mod tests {
             PathBuf::from("src/barrel.ts"),
         ]);
         let mut query_summary = summary();
-        let decision = retain_non_crediting_evidence(
+        let decision = retain_with_evidence_len(
             confirmed_used("src/orphan.ts"),
             &reachable,
             &mut query_summary,
@@ -830,16 +853,62 @@ mod tests {
     }
 
     #[test]
-    fn capped_unreachable_evidence_reports_the_evidence_limit() {
+    fn single_file_multi_reference_unreachable_evidence_does_not_report_evidence_limit() {
         let reachable = BTreeSet::from([PathBuf::from("src/index.ts")]);
-        let mut candidate = confirmed_used("src/orphan.ts");
-        candidate.total_evidence_count = 3;
+        let mut candidate = confirmed_used("src/lib.test.ts");
+        candidate.total_evidence_count = 2;
         candidate.truncated = true;
         let mut query_summary = summary();
-        query_summary.total_evidence_count = 3;
+        query_summary.total_evidence_count = 2;
         query_summary.truncated = true;
 
-        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+        let decision = retain_non_crediting_evidence(
+            candidate,
+            EvidenceBounds {
+                raw_count: 1,
+                limit: EVIDENCE_LIMIT,
+            },
+            &reachable,
+            &mut query_summary,
+        );
+
+        assert_eq!(
+            decision.decision,
+            SemanticCandidateDecisionKind::RetainedAbstained
+        );
+        assert_eq!(decision.reason_code, None);
+        assert!(decision.omissions.is_empty());
+        assert!(decision.truncated);
+        assert_eq!(query_summary.reason_code, None);
+        assert!(query_summary.omissions.is_empty());
+        assert!(query_summary.truncated);
+        assert_eq!(query_summary.status, SemanticCompleteness::Partial);
+    }
+
+    #[test]
+    fn capped_unreachable_evidence_reports_the_evidence_limit() {
+        let reachable = BTreeSet::from([PathBuf::from("src/index.ts")]);
+        let mut candidate = confirmed_used("src/orphan-0.ts");
+        for index in 1..EVIDENCE_LIMIT {
+            let mut extra = candidate.evidence[0].clone();
+            extra.path = PathBuf::from(format!("src/orphan-{index}.ts"));
+            candidate.evidence.push(extra);
+        }
+        candidate.total_evidence_count = EVIDENCE_LIMIT + 2;
+        candidate.truncated = true;
+        let mut query_summary = summary();
+        query_summary.total_evidence_count = EVIDENCE_LIMIT + 2;
+        query_summary.truncated = true;
+
+        let decision = retain_non_crediting_evidence(
+            candidate,
+            EvidenceBounds {
+                raw_count: EVIDENCE_LIMIT,
+                limit: EVIDENCE_LIMIT,
+            },
+            &reachable,
+            &mut query_summary,
+        );
 
         let omission = SemanticOmission {
             reason_code: SemanticGapReason::EvidenceLimit,
@@ -857,6 +926,198 @@ mod tests {
         );
         assert_eq!(query_summary.omissions, vec![omission]);
         assert_eq!(query_summary.status, SemanticCompleteness::Partial);
+    }
+
+    #[test]
+    fn evidence_limit_boundary_requires_both_truncation_and_full_limit() {
+        let reachable = BTreeSet::from([PathBuf::from("src/index.ts")]);
+
+        // Below limit with truncated: true (multi-reference per-file deduplication).
+        let mut below_limit = confirmed_used("src/orphan.ts");
+        below_limit.total_evidence_count = EVIDENCE_LIMIT + 5;
+        below_limit.truncated = true;
+        let mut below_summary = summary();
+        below_summary.total_evidence_count = EVIDENCE_LIMIT + 5;
+        below_summary.truncated = true;
+        let decision = retain_non_crediting_evidence(
+            below_limit,
+            EvidenceBounds {
+                raw_count: EVIDENCE_LIMIT - 1,
+                limit: EVIDENCE_LIMIT,
+            },
+            &reachable,
+            &mut below_summary,
+        );
+        assert_eq!(decision.reason_code, None);
+        assert!(decision.omissions.is_empty());
+        assert_eq!(below_summary.reason_code, None);
+        assert!(below_summary.omissions.is_empty());
+
+        // Exact limit with truncated: false (40 files, 1 reference each, none omitted).
+        let mut exact_untruncated = confirmed_used("src/orphan.ts");
+        exact_untruncated.total_evidence_count = EVIDENCE_LIMIT;
+        exact_untruncated.truncated = false;
+        let mut exact_summary = summary();
+        exact_summary.total_evidence_count = EVIDENCE_LIMIT;
+        exact_summary.truncated = false;
+        let decision = retain_non_crediting_evidence(
+            exact_untruncated,
+            EvidenceBounds {
+                raw_count: EVIDENCE_LIMIT,
+                limit: EVIDENCE_LIMIT,
+            },
+            &reachable,
+            &mut exact_summary,
+        );
+        assert_eq!(decision.reason_code, None);
+        assert!(decision.omissions.is_empty());
+        assert_eq!(exact_summary.reason_code, None);
+        assert!(exact_summary.omissions.is_empty());
+    }
+
+    fn symbol_use_wire_response(
+        symbol: &SemanticSymbol,
+        evidence: Vec<serde_json::Value>,
+        total_evidence_count: usize,
+        truncated: bool,
+    ) -> SemanticResponse {
+        SemanticResponse {
+            protocol_version: PROTOCOL_VERSION,
+            operation: OPERATION.to_string(),
+            sidecar_version: env!("CARGO_PKG_VERSION").to_string(),
+            backend: BACKEND_FAMILY.to_string(),
+            backend_version: BACKEND_VERSION.to_string(),
+            selected_tsconfigs: vec!["tsconfig.json".to_string()],
+            projects: Vec::new(),
+            results: vec![SemanticQueryResponse {
+                query_id: 0,
+                operation: SemanticOperation::SymbolUse,
+                assertion: "confirmed-used".to_string(),
+                status: SemanticCompleteness::Complete,
+                reason_code: None,
+                actions: Vec::new(),
+                evidence,
+                total_evidence_count,
+                truncated,
+                omissions: Vec::new(),
+                data: serde_json::json!({
+                    "symbol": symbol,
+                    "selected_project": "tsconfig.json",
+                    "owning_projects": ["tsconfig.json"],
+                    "total_reference_count": total_evidence_count,
+                    "contract_relations": [],
+                    "framework_contract_relations": [],
+                    "closed_world_eligible": false,
+                    "edit_blockers": [],
+                    "edit_guard": { "start": 0, "end": 1, "declaration_sha256": "unused" }
+                }),
+            }],
+            phase_timings_ms: SemanticPhaseTimings {
+                project_setup: 1,
+                diagnostics: 1,
+                semantic_queries: 1,
+            },
+            warnings: Vec::new(),
+            elapsed_ms: 3,
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn plan_response_checks_raw_evidence_len_before_scope_filtering() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        let symbol = SemanticSymbol {
+            path: PathBuf::from("src/lib.ts"),
+            namespace: SemanticNamespace::Value,
+            declaration_kind: "export".to_string(),
+            exported_name: "helper".to_string(),
+            local_name: "helper".to_string(),
+            owner: None,
+            line: 1,
+            col: 16,
+        };
+        let mut results = AnalysisResults {
+            unused_exports: vec![
+                fallow_types::output_dead_code::UnusedExportFinding::with_actions(
+                    fallow_types::results::UnusedExport {
+                        path: root.join("src/lib.ts"),
+                        export_name: "helper".to_string(),
+                        is_type_only: false,
+                        line: 1,
+                        col: 16,
+                        span_start: 0,
+                        is_re_export: false,
+                        deprecated: false,
+                        deprecated_reason: None,
+                    },
+                ),
+            ],
+            semantic_reachable_files: std::iter::once(root.join("src/entry.ts")).collect(),
+            ..AnalysisResults::default()
+        };
+        let reference = |path: &str| {
+            serde_json::json!({
+                "path": path,
+                "line": 2,
+                "col": 12,
+                "role": "call",
+                "source": "checker",
+                "namespace": "value",
+                "via": []
+            })
+        };
+        let mut raw_evidence: Vec<_> = (0..(EVIDENCE_LIMIT - 1))
+            .map(|index| reference(&format!("src/orphan-{index}.ts")))
+            .collect();
+        // Outside ResponseScope so decode_symbol_use_evidence drops it, leaving
+        // EVIDENCE_LIMIT - 1 decoded items while raw wire evidence reached the limit.
+        raw_evidence.push(reference("../../../outside.ts"));
+        let request = SemanticRequest {
+            protocol_version: PROTOCOL_VERSION,
+            operation: OPERATION,
+            root: root.to_string_lossy().into_owned(),
+            projects: vec!["tsconfig.json".to_string()],
+            evidence_limit: EVIDENCE_LIMIT,
+            queries: vec![SemanticQuery::SymbolUse {
+                id: 0,
+                symbol: symbol.clone(),
+                framework_contracts: Vec::new(),
+            }],
+        };
+        let response = symbol_use_wire_response(&symbol, raw_evidence, EVIDENCE_LIMIT + 3, true);
+        let targets = BTreeMap::from([(0, QueryTarget::UnusedExport(0))]);
+        let outcome = apply_dead_code_response(
+            &root,
+            &mut results,
+            DeadCodeReconciliation {
+                request: &request,
+                targets: &targets,
+                capacity: LocalCapacity::default(),
+            },
+            response,
+            vec![SemanticCapability::SymbolUse],
+        )
+        .expect("reconciliation succeeds");
+
+        let decision = &outcome.type_aware.meta.candidate_decisions[0];
+        let query_summary = &outcome.type_aware.meta.queries[0];
+        let expected_omission = SemanticOmission {
+            reason_code: SemanticGapReason::EvidenceLimit,
+            count: 3,
+        };
+        assert_eq!(decision.evidence.len(), EVIDENCE_LIMIT - 1);
+        assert_eq!(
+            decision.decision,
+            SemanticCandidateDecisionKind::RetainedAbstained
+        );
+        assert_eq!(decision.reason_code, Some(SemanticGapReason::EvidenceLimit));
+        assert_eq!(decision.omissions, vec![expected_omission.clone()]);
+        assert_eq!(
+            query_summary.reason_code,
+            Some(SemanticGapReason::EvidenceLimit)
+        );
+        assert_eq!(query_summary.omissions, vec![expected_omission]);
     }
 
     #[test]
@@ -889,7 +1150,7 @@ mod tests {
                 ),
             ] {
                 let mut query_summary = summary();
-                let decision = retain_non_crediting_evidence(
+                let decision = retain_with_evidence_len(
                     candidate.clone(),
                     &scope.iter().cloned().collect(),
                     &mut query_summary,
@@ -899,8 +1160,7 @@ mod tests {
             candidate.evidence.clear();
             let mut query_summary = summary();
             assert_eq!(
-                retain_non_crediting_evidence(candidate, &BTreeSet::new(), &mut query_summary)
-                    .decision,
+                retain_with_evidence_len(candidate, &BTreeSet::new(), &mut query_summary).decision,
                 SemanticCandidateDecisionKind::RetainedAbstained
             );
         }
@@ -911,7 +1171,7 @@ mod tests {
         let mut candidate = confirmed_used("src/barrel.ts");
         candidate.evidence[0].role = "re-export".to_string();
         let mut query_summary = summary();
-        let decision = retain_non_crediting_evidence(
+        let decision = retain_with_evidence_len(
             candidate,
             &BTreeSet::from([PathBuf::from("src/barrel.ts")]),
             &mut query_summary,
@@ -937,7 +1197,7 @@ mod tests {
         candidate.evidence.push(re_export);
         let mut query_summary = summary();
 
-        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+        let decision = retain_with_evidence_len(candidate, &reachable, &mut query_summary);
 
         assert_eq!(
             decision.decision,
@@ -975,7 +1235,15 @@ mod tests {
             candidate.truncated = true;
             let mut query_summary = summary();
 
-            let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+            let decision = retain_non_crediting_evidence(
+                candidate,
+                EvidenceBounds {
+                    raw_count: EVIDENCE_LIMIT,
+                    limit: EVIDENCE_LIMIT,
+                },
+                &reachable,
+                &mut query_summary,
+            );
 
             assert_eq!(
                 decision.decision,
@@ -1011,7 +1279,7 @@ mod tests {
         });
         for candidate in [hook, framework] {
             let mut query_summary = summary();
-            let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+            let decision = retain_with_evidence_len(candidate, &reachable, &mut query_summary);
             assert_eq!(
                 decision.decision,
                 SemanticCandidateDecisionKind::ContractPreserved
@@ -1040,7 +1308,7 @@ mod tests {
         query_summary.reason_code = Some(SemanticGapReason::DynamicMemberAccess);
         query_summary.omissions = vec![gap.clone()];
 
-        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+        let decision = retain_with_evidence_len(candidate, &reachable, &mut query_summary);
 
         assert_eq!(
             decision.decision,
@@ -1074,7 +1342,7 @@ mod tests {
         ));
         let mut query_summary = summary();
 
-        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+        let decision = retain_with_evidence_len(candidate, &reachable, &mut query_summary);
 
         assert_eq!(
             decision.decision,
@@ -1093,7 +1361,7 @@ mod tests {
         ));
         let mut query_summary = summary();
 
-        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+        let decision = retain_with_evidence_len(candidate, &reachable, &mut query_summary);
 
         assert_eq!(
             decision.decision,
@@ -1114,7 +1382,7 @@ mod tests {
         }];
         let mut query_summary = summary();
 
-        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+        let decision = retain_with_evidence_len(candidate, &reachable, &mut query_summary);
 
         assert_eq!(
             decision.decision,
@@ -1153,7 +1421,7 @@ mod tests {
         });
         let mut query_summary = summary();
 
-        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+        let decision = retain_with_evidence_len(candidate, &reachable, &mut query_summary);
 
         assert_eq!(
             decision.decision,
