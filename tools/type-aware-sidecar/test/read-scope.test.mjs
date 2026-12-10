@@ -1,20 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { createApi, withReadScope } from "../src/backend.mjs";
-import { gitIgnoredPaths } from "../src/base-view.mjs";
 import {
   createReadScope,
   isWithin,
@@ -415,191 +405,13 @@ test("a base snapshot maps a resolved checkout path back into the snapshot", () 
     assert.equal(sibling, path.join(real(root), "packages", "sib", "index.ts"));
     assert.equal(scope.readable(sibling), true);
     const headOnly = realpath(path.join(root, "node_modules", "new", "index.ts"));
-    assert.equal(headOnly, undefined, "the base has no version of this file");
+    assert.equal(headOnly, real(path.join(checkout, "packages", "new", "index.ts")));
+    assert.equal(scope.readable(headOnly), false, "the base has no version of this file");
     assert.equal(
       realpath(path.join(root, "src", "linked.ts")),
       real(path.join(outside, "other.ts")),
     );
     assert.equal(realpath(path.join(root, "missing.ts")), undefined);
     assert.equal(createReadScope(root, [], "", null).realpath, null);
-  });
-});
-
-/**
- * A workspace package `sib` of the checkout, linked from `node_modules`. Git
- * tracks its `package.json`, and the snapshot holds its base version. Its
- * `types` name the build output `dist/index.d.ts`, which Git ignores, so the
- * snapshot has no version of it. `new.d.ts` is tracked only in the checkout.
- */
-const withIgnoredBuildOutput = (callback) => {
-  withSnapshotLayout(({ root, checkout, relation }) => {
-    const manifest = '{"name":"sib","types":"dist/index.d.ts"}';
-    for (const dir of [checkout, root]) {
-      mkdirSync(path.join(dir, "packages", "sib"), { recursive: true });
-      writeFileSync(path.join(dir, "packages", "sib", "package.json"), manifest);
-    }
-    mkdirSync(path.join(checkout, "packages", "sib", "dist"));
-    writeFileSync(
-      path.join(checkout, "packages", "sib", "dist", "index.d.ts"),
-      "export declare function built(): { b: number };\n",
-    );
-    writeFileSync(
-      path.join(checkout, "packages", "sib", "new.d.ts"),
-      "export declare const fresh: 1;\n",
-    );
-    writeFileSync(path.join(checkout, ".gitignore"), "node_modules\ndist\n");
-    symlinkSync("../packages/sib", path.join(checkout, "node_modules", "sib"));
-    execFileSync("git", ["init", "-q"], { cwd: checkout });
-    execFileSync("git", ["add", "-A"], { cwd: checkout });
-    callback({ root, checkout, relation });
-  });
-};
-
-const sibOf = (dir, ...parts) => path.join(dir, "packages", "sib", ...parts);
-const gitAddAll = (checkout) => execFileSync("git", ["add", "-A"], { cwd: checkout });
-
-test("a base snapshot resolves a linked workspace package to its base version", () => {
-  withIgnoredBuildOutput(({ root, checkout, relation }) => {
-    const scope = createReadScope(root, [], "", relation);
-    const real = realpathSync(root);
-    const viaLink = (...parts) =>
-      scope.baseView.resolve(path.join(root, "node_modules", "sib", ...parts));
-    const manifest = viaLink("package.json");
-    assert.equal(manifest.kind, "plain");
-    assert.equal(manifest.path, sibOf(real, "package.json"));
-    assert.equal(manifest.mapped, true);
-    const built = viaLink("dist", "index.d.ts");
-    assert.equal(built.kind, "shared");
-    assert.equal(built.path, sibOf(real, "dist", "index.d.ts"));
-    assert.equal(
-      built.source,
-      sibOf(realpathSync(checkout), "dist", "index.d.ts"),
-      "Git ignores the build output, so the base reads it from the checkout",
-    );
-    assert.equal(
-      scope.realpath(path.join(root, "node_modules", "sib", "dist", "index.d.ts")),
-      built.path,
-    );
-    assert.equal(viaLink("new.d.ts").kind, "missing", "a tracked file of the head only");
-    const own = scope.baseView.resolve(sibOf(root, "package.json"));
-    assert.equal(own.mapped, false, "a snapshot path resolves as the file system does");
-  });
-});
-
-test("the base view resolves each name in the snapshot, not in the checkout", () => {
-  withIgnoredBuildOutput(({ root, checkout, relation }) => {
-    // The base has `index.d.ts` and `old.d.ts`. The head renamed `old.d.ts`
-    // and made `index.d.ts` a link to `new.d.ts`.
-    writeFileSync(sibOf(root, "index.d.ts"), "export declare const base: 1;\n");
-    writeFileSync(sibOf(root, "old.d.ts"), "export declare const old: 1;\n");
-    symlinkSync("new.d.ts", sibOf(checkout, "index.d.ts"));
-    // A base directory that the head made a link to a directory outside.
-    mkdirSync(sibOf(root, "lib"));
-    writeFileSync(sibOf(root, "lib", "keep.d.ts"), "");
-    const outsideLib = path.join(checkout, "..", "outside-lib");
-    mkdirSync(outsideLib);
-    writeFileSync(path.join(outsideLib, "secret.d.ts"), "");
-    symlinkSync(outsideLib, sibOf(checkout, "lib"));
-    gitAddAll(checkout);
-    let listings = 0;
-    const listIgnored = (dir) => {
-      listings += 1;
-      return gitIgnoredPaths(dir);
-    };
-    const scope = createReadScope(root, [], "", relation, listIgnored);
-    const viaLink = (...parts) =>
-      scope.baseView.resolve(path.join(root, "node_modules", "sib", ...parts));
-
-    assert.equal(viaLink("index.d.ts").path, sibOf(realpathSync(root), "index.d.ts"));
-    assert.equal(viaLink("old.d.ts").kind, "plain", "the renamed base file stays");
-    assert.equal(viaLink("lib", "secret.d.ts").kind, "missing");
-    assert.deepEqual(scope.baseView.sharedEntries(viaLink("lib")), { files: [], directories: [] });
-    assert.equal(viaLink("dist", "index.d.ts").kind, "shared");
-    assert.equal(listings, 1, "one Git process lists the ignored paths");
-  });
-});
-
-test("the base view shares only ignored paths without a link", () => {
-  withIgnoredBuildOutput(({ root, checkout, relation }) => {
-    // A directory with an untracked file and an ignored file.
-    mkdirSync(sibOf(checkout, "gen"));
-    writeFileSync(sibOf(checkout, "gen", "notes.txt"), "");
-    writeFileSync(sibOf(checkout, "gen", "types.gen.d.ts"), "export declare const g: 1;\n");
-    // An ignored link to a tracked file, and an ignored dependency directory.
-    writeFileSync(sibOf(checkout, "tracked.d.ts"), "");
-    symlinkSync("../tracked.d.ts", sibOf(checkout, "dist", "alias.d.ts"));
-    mkdirSync(sibOf(checkout, "node_modules", "dep"), { recursive: true });
-    writeFileSync(sibOf(checkout, "node_modules", "dep", "index.d.ts"), "");
-    appendFileSync(path.join(checkout, ".gitignore"), "*.gen.d.ts\nnotes.txt\n");
-    gitAddAll(checkout);
-    const scope = createReadScope(root, [], "", relation);
-    const viaLink = (...parts) =>
-      scope.baseView.resolve(path.join(root, "node_modules", "sib", ...parts));
-
-    assert.equal(viaLink("gen").kind, "shared", "a directory that holds an ignored file");
-    assert.equal(viaLink("gen", "types.gen.d.ts").kind, "shared");
-    assert.equal(viaLink("dist", "alias.d.ts").kind, "missing", "an ignored link");
-    assert.equal(viaLink("node_modules", "dep", "index.d.ts").kind, "missing");
-    if (process.platform === "darwin") {
-      assert.equal(viaLink("gen", "TYPES.gen.d.ts").kind, "shared", "the file system ignores case");
-    }
-  });
-});
-
-test("the base checker callbacks follow the base view", () => {
-  withIgnoredBuildOutput(({ root, checkout, relation }) => {
-    // A tracked directory with a tracked link and an ignored file.
-    for (const dir of [checkout, root]) {
-      mkdirSync(sibOf(dir, "types"));
-      writeFileSync(sibOf(dir, "types", "real.d.ts"), "");
-      symlinkSync("real.d.ts", sibOf(dir, "types", "alias.d.ts"));
-    }
-    writeFileSync(sibOf(checkout, "types", "built.gen.d.ts"), "");
-    appendFileSync(path.join(checkout, ".gitignore"), "*.gen.d.ts\n");
-    gitAddAll(checkout);
-    const scoped = withReadScope(createReadScope(root, [], "", relation));
-    const viaLink = (...parts) => path.join(root, "node_modules", "sib", ...parts);
-    assert.equal(scoped.fileExists(viaLink("new.d.ts")), false);
-    assert.equal(scoped.readFile(viaLink("new.d.ts")), scoped.readFile(viaLink("absent.d.ts")));
-    assert.equal(scoped.fileExists(viaLink("package.json")), true);
-    assert.match(scoped.readFile(viaLink("dist", "index.d.ts")), /built/u);
-    assert.ok(scoped.directoryExists(viaLink("dist")));
-    assert.deepEqual(scoped.getAccessibleEntries(viaLink("dist")).files, ["index.d.ts"]);
-    assert.deepEqual(scoped.getAccessibleEntries(sibOf(root, "types")).files.toSorted(), [
-      "alias.d.ts",
-      "built.gen.d.ts",
-      "real.d.ts",
-    ]);
-  });
-});
-
-test("the checker of a base snapshot reads the ignored build output of a workspace package", () => {
-  withIgnoredBuildOutput(({ root, relation }) => {
-    writeFileSync(
-      path.join(root, "src", "own.ts"),
-      'import { built } from "sib";\nexport const h = built();\n',
-    );
-    writeFileSync(
-      path.join(root, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
-        files: ["src/own.ts"],
-      }),
-    );
-    const config = path.join(root, "tsconfig.json");
-    const builtTypes = (baseSnapshot) => {
-      const api = createApi({ cwd: root, scopeRoot: "", baseSnapshot });
-      const snapshot = api.updateSnapshot({ openProjects: [config] });
-      try {
-        const program = snapshot.getProject(config).program;
-        const inSnapshot = path.join(realpathSync(root), "packages", "sib", "dist", "index.d.ts");
-        return program.getSourceFile(inSnapshot)?.text ?? null;
-      } finally {
-        snapshot.dispose();
-        api.close();
-      }
-    };
-    assert.ok(builtTypes(relation)?.includes("built"));
-    assert.equal(builtTypes(null), null);
   });
 });

@@ -1,9 +1,6 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { createBaseView, gitIgnoredPaths } from "./base-view.mjs";
-import { isWithin } from "./path-within.mjs";
-
 /**
  * The size limit for one file that the checker reads. Generated declaration
  * files of large packages stay well below it.
@@ -23,13 +20,25 @@ const SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
  * [snapshot, checkout] | null}`. fallow sets it only when the root is inside
  * a base snapshot (see `crates/config/src/snapshot_checkout.rs`). Each link
  * is a `node_modules` or generated-context directory of the snapshot and the
- * checkout directory that it links to. The tree pair is the directory of the
- * snapshot that stands for the read scope base of the checkout, and that
- * base.
+ * checkout directory that it links to. The tree pair is the top of the
+ * snapshot and the Git top level of the checkout.
  */
 const BASE_SNAPSHOT_ENV = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
 
-export { isWithin };
+const withSeparator = (dir) => (dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`);
+
+const lowerCase = (value) => value.toLowerCase();
+const sameCase = (value) => value;
+
+/**
+ * True when `file` is `dir` or below it. Windows paths compare without case,
+ * because the file system of Windows ignores case.
+ */
+export const isWithin = (dir, file, platform = process.platform) => {
+  const fold = platform === "win32" ? lowerCase : sameCase;
+  const folded = fold(file);
+  return folded === fold(dir) || folded.startsWith(fold(withSeparator(dir)));
+};
 
 const lstatOrNull = (file) => {
   try {
@@ -145,9 +154,10 @@ export const parseBaseSnapshot = (text) => {
  *
  * - A path below the checkout directory of a link maps to the same path
  *   below the snapshot directory of the link.
- * - A link target below the checkout of the tree pair maps to the same
- *   place in the snapshot, and an ignored checkout file keeps its snapshot
- *   path (see `createBaseView`).
+ * - Another path of the checkout, such as a workspace package that a
+ *   `node_modules` link points to, maps to its base version: the file at the
+ *   same relative path below the top of the snapshot. A path without a base
+ *   version keeps its checkout path, which the read scope refuses.
  *
  * The result is `undefined` for a path that does not resolve, so the
  * checker host resolves it.
@@ -155,9 +165,8 @@ export const parseBaseSnapshot = (text) => {
  * @param {string} snapshot
  * @param {NonNullable<ReturnType<typeof parseBaseSnapshot>>} relation
  * @param {ReturnType<typeof createResolver>} resolve the path resolver of the read scope
- * @param {ReturnType<typeof createBaseView> | null} baseView
  */
-const createSnapshotRealpath = (snapshot, { links }, resolve, baseView) => {
+const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
   const results = new Map();
   const resolved = (file) => {
     const { real, stats } = resolve(file);
@@ -170,21 +179,17 @@ const createSnapshotRealpath = (snapshot, { links }, resolve, baseView) => {
       const mapped = path.join(link.snapshot, path.relative(link.checkout, real));
       if (resolved(mapped) === real) return mapped;
     }
+    if (tree && isWithin(tree.checkout, real)) {
+      const base = resolved(path.join(tree.snapshot, path.relative(tree.checkout, real)));
+      if (base !== null && isWithin(tree.snapshot, base)) return base;
+    }
     return real;
   };
   const realpath = (fileName) => {
     const cached = results.get(fileName);
     if (cached !== undefined) return cached;
-    let real;
-    if (baseView && path.isAbsolute(fileName)) {
-      const answer = baseView.resolve(fileName);
-      if (answer.kind === "missing") return undefined;
-      if (answer.kind === "shared") return answer.path;
-      real = answer.path;
-    } else {
-      real = resolved(fileName);
-      if (real === null) return undefined;
-    }
+    const real = resolved(fileName);
+    if (real === null) return undefined;
     const answer = inSnapshot(real);
     results.set(fileName, answer);
     return answer;
@@ -211,35 +216,25 @@ const createSnapshotRealpath = (snapshot, { links }, resolve, baseView) => {
  * read, whether it is a regular file of at most
  * {@link MAX_CHECKER_READ_BYTES} bytes. For a base snapshot, `realpath` is
  * the `realpath` of the checker (see {@link createSnapshotRealpath}), and
- * `null` otherwise. For a base snapshot with a tree pair, `baseView`
- * resolves a path as a checkout of the base commit would (see
- * `createBaseView`), and is `null` otherwise.
+ * `null` otherwise.
  *
  * @param {string} root
  * @param {string[]} [compilerDirs] directories of the compiler and its library files
  * @param {string} [scopeRoot]
  * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
- * @param {(checkout: string) => string[]} [listIgnored] the paths that Git ignores in the checkout
- * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, baseView: ReturnType<typeof createBaseView> | null, reset: () => void }}
+ * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, reset: () => void }}
  */
 export const createReadScope = (
   root,
   compilerDirs = [],
   scopeRoot = undefined,
   baseSnapshot = parseBaseSnapshot(process.env[BASE_SNAPSHOT_ENV]),
-  listIgnored = gitIgnoredPaths,
 ) => {
   const base = readScopeBase(root, scopeRoot);
   const linked = baseSnapshot?.links.map((link) => link.checkout) ?? [];
   const allowed = [base, ...linked, ...compilerDirs.map(realOrResolved)];
   const resolve = createResolver();
-  const passThrough = [...linked, ...compilerDirs.map(realOrResolved)];
-  const baseView = baseSnapshot?.tree
-    ? createBaseView(baseSnapshot.tree, passThrough, listIgnored)
-    : null;
-  const realpath = baseSnapshot
-    ? createSnapshotRealpath(base, baseSnapshot, resolve, baseView)
-    : null;
+  const realpath = baseSnapshot ? createSnapshotRealpath(base, baseSnapshot, resolve) : null;
   // The checker asks for one file several times (`realpath`, then
   // `readFile`). A result for an existing path is kept until the next reset.
   // A missing path is checked again, because it can appear later as a link.
@@ -258,10 +253,8 @@ export const createReadScope = (
       results.clear();
       resolve.reset();
       realpath?.reset();
-      baseView?.reset();
     },
     realpath,
-    baseView,
     inScope: (fileName) => check(fileName).inScope,
     readable: (fileName) => {
       const { inScope, stats } = check(fileName);
