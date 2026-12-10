@@ -2946,18 +2946,6 @@ test("protocol v7 abstains for optional contracts, decorators, and dynamic membe
       ].join("\n"),
       markerOccurrence: 1,
     },
-    {
-      reason: "attached-comment",
-      source: [
-        "class Worker {",
-        "  /** Registered by the host application. */",
-        "  execute(): void {}",
-        "}",
-        "export const worker = new Worker();",
-        "",
-      ].join("\n"),
-      markerOccurrence: 1,
-    },
   ];
 
   for (const expected of cases) {
@@ -2997,6 +2985,220 @@ test("protocol v7 abstains for optional contracts, decorators, and dynamic membe
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  }
+});
+
+test("leading comments emit edit_blockers without downgrading semantic completeness", () => {
+  const cases = [
+    {
+      file: "src/lib.ts",
+      source: [
+        "export const live = 1;",
+        "/** Documented helper. */",
+        "export function docUnused(): number { return 2; }",
+        "",
+      ].join("\n"),
+      marker: "docUnused",
+      declarationKind: "export",
+      exportedName: "docUnused",
+      expectedBlockers: ["attached-comment"],
+      expectedFixEligibleCount: 0,
+    },
+    {
+      file: "src/const-lib.ts",
+      source: ["/** Documented constant. */", "export const docConst = 1;", ""].join("\n"),
+      marker: "docConst",
+      declarationKind: "export",
+      exportedName: "docConst",
+      expectedBlockers: ["attached-comment"],
+      expectedFixEligibleCount: 0,
+    },
+    {
+      file: "src/worker.ts",
+      source: [
+        "class Worker {",
+        "  /** Registered by the host application. */",
+        "  execute(): void {}",
+        "}",
+        "export const worker = new Worker();",
+        "",
+      ].join("\n"),
+      marker: "execute",
+      declarationKind: "class_method",
+      exportedName: "execute",
+      owner: "Worker",
+      expectedBlockers: ["attached-comment"],
+      expectedFixEligibleCount: 0,
+    },
+    {
+      file: "src/clean-worker.ts",
+      source: [
+        "class Worker {",
+        "  execute(): void {}",
+        "}",
+        "export const worker = new Worker();",
+        "",
+      ].join("\n"),
+      marker: "execute",
+      declarationKind: "class_method",
+      exportedName: "execute",
+      owner: "Worker",
+      expectedBlockers: [],
+      expectedFixEligibleCount: 1,
+    },
+  ];
+
+  for (const item of cases) {
+    const root = makeProject();
+    try {
+      write(
+        root,
+        "tsconfig.json",
+        JSON.stringify({ compilerOptions: { strict: true }, include: ["src/**/*.ts"] }),
+      );
+      write(root, item.file, item.source);
+      const symbol = symbolIdentity({
+        source: item.source,
+        marker: item.marker,
+        file: item.file,
+        namespace: "value",
+        declarationKind: item.declarationKind,
+        exportedName: item.exportedName,
+        owner: item.owner,
+      });
+
+      const response = runSidecar(
+        semanticRequest(root, [{ id: 45, operation: "symbol-use", symbol }]),
+      );
+      const result = response.results[0];
+      assert.equal(result.status, "complete");
+      assert.equal(result.assertion, "confirmed-no-static-references");
+      assert.equal(result.reason_code, null);
+      assert.deepEqual(result.omissions, []);
+      assert.equal(result.data.closed_world_eligible, true);
+      assert.deepEqual(result.data.edit_blockers, item.expectedBlockers);
+      assert.equal(response.projects[0].status, "complete");
+      assert.equal(response.projects[0].fix_eligible_count, item.expectedFixEligibleCount);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("leading comment edit_blockers cover namespace exports, overloads, and skip previous-line trailing comments", () => {
+  const root = makeProject();
+  try {
+    write(
+      root,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          module: "ESNext",
+          moduleResolution: "bundler",
+          allowImportingTsExtensions: true,
+          noEmit: true,
+        },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    const libSource = [
+      "// File header comment on target module.",
+      "export const item = 1;",
+      "",
+    ].join("\n");
+    const barrelSource = [
+      "/** Public namespace. */",
+      'export * as docNs from "./library.ts";',
+      'export * as cleanNs from "./library.ts";',
+      "",
+    ].join("\n");
+    const overloadSource = [
+      "export function format(value: string): string;",
+      "/** Documented middle overload. */",
+      "export function format(value: number): string;",
+      "export function format(value: string | number): string { return String(value); }",
+      "",
+    ].join("\n");
+    const trailingSource = [
+      "export const value = 1; // value annotation",
+      "export const clean = 2;",
+      "",
+    ].join("\n");
+    write(root, "src/library.ts", libSource);
+    write(root, "src/barrel.ts", barrelSource);
+    write(root, "src/overloads.ts", overloadSource);
+    write(root, "src/trailing.ts", trailingSource);
+
+    const docNs = symbolIdentity({
+      source: barrelSource,
+      marker: "docNs",
+      file: "src/barrel.ts",
+      namespace: "value",
+      declarationKind: "export",
+      exportedName: "docNs",
+      localName: "docNs",
+    });
+    const cleanNs = symbolIdentity({
+      source: barrelSource,
+      marker: "cleanNs",
+      file: "src/barrel.ts",
+      namespace: "value",
+      declarationKind: "export",
+      exportedName: "cleanNs",
+      localName: "cleanNs",
+    });
+    const firstOverload = symbolIdentity({
+      source: overloadSource,
+      marker: "format",
+      file: "src/overloads.ts",
+      namespace: "value",
+      declarationKind: "export",
+      exportedName: "format",
+      localName: "format",
+    });
+    Object.assign(firstOverload, utf8Position(overloadSource, "format", 1));
+    const middleOverload = {
+      ...firstOverload,
+      ...utf8Position(overloadSource, "format", 2),
+    };
+    const implOverload = {
+      ...firstOverload,
+      ...utf8Position(overloadSource, "format", 3),
+    };
+    const cleanConst = symbolIdentity({
+      source: trailingSource,
+      marker: "clean",
+      file: "src/trailing.ts",
+      namespace: "value",
+      declarationKind: "export",
+      exportedName: "clean",
+      localName: "clean",
+    });
+
+    const response = runSidecar(
+      semanticRequest(root, [
+        { id: 1, operation: "symbol-use", symbol: docNs },
+        { id: 2, operation: "symbol-use", symbol: cleanNs },
+        { id: 3, operation: "symbol-use", symbol: firstOverload },
+        { id: 4, operation: "symbol-use", symbol: middleOverload },
+        { id: 5, operation: "symbol-use", symbol: implOverload },
+        { id: 6, operation: "symbol-use", symbol: cleanConst },
+      ]),
+    );
+    const byId = new Map(response.results.map((r) => [r.query_id, r]));
+    for (const r of response.results) {
+      assert.equal(r.status, "complete");
+      assert.equal(r.assertion, "confirmed-no-static-references");
+    }
+    assert.deepEqual(byId.get(1).data.edit_blockers, ["attached-comment"]);
+    assert.deepEqual(byId.get(2).data.edit_blockers, []);
+    assert.deepEqual(byId.get(3).data.edit_blockers, ["attached-comment"]);
+    assert.deepEqual(byId.get(4).data.edit_blockers, ["attached-comment"]);
+    assert.deepEqual(byId.get(5).data.edit_blockers, ["attached-comment"]);
+    assert.deepEqual(byId.get(6).data.edit_blockers, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

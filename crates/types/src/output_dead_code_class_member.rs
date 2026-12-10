@@ -63,7 +63,9 @@ impl UnusedClassMemberFinding {
     pub fn set_semantic_decision(&mut self, decision: SemanticCandidateDecision) {
         let evidence_complete = self.reachability_caveats.is_empty();
         if let Some(IssueAction::Fix(action)) = self.actions.first_mut() {
-            action.auto_fixable = decision.closed_world_eligible && evidence_complete;
+            action.auto_fixable = decision.closed_world_eligible
+                && decision.edit_blockers.is_empty()
+                && evidence_complete;
             action.note = Some(if evidence_complete {
                 decision.explanation.clone()
             } else {
@@ -71,5 +73,35 @@ impl UnusedClassMemberFinding {
             });
         }
         self.semantic = Some(decision);
+    }
+}
+
+/// The semantic pass runs in the API layer, AFTER the analysis layer stamped
+/// this run's caveats, and it is the one code path that RAISES `auto_fixable`.
+/// It therefore has to ask the gate too, or a `Complete` semantic verdict would
+/// silently re-open a mutation the incomplete run had already withheld.
+pub(super) fn set_export_semantic_action(
+    actions: &mut [IssueAction],
+    decision: &SemanticCandidateDecision,
+    caveats: &[ReachabilityCaveat],
+) {
+    let complete_negative = decision.decision
+        == SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
+        && decision.status == SemanticCompleteness::Complete;
+    let no_edit_blockers = decision.edit_blockers.is_empty();
+    let Some(IssueAction::Fix(action)) = actions.first_mut() else {
+        return;
+    };
+    action.auto_fixable = complete_negative && no_edit_blockers && caveats.is_empty();
+    if !complete_negative {
+        action.note = Some(
+            "Type-aware analysis retained this candidate because complete negative evidence was not available"
+                .to_string(),
+        );
+    } else if !no_edit_blockers {
+        action.note = Some(decision.explanation.clone());
+    }
+    if !caveats.is_empty() {
+        action.note = Some(INCOMPLETE_EVIDENCE_NOTE.to_string());
     }
 }

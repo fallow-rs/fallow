@@ -344,6 +344,27 @@ pub struct SemanticFrameworkContractEvidence {
     pub declaration: SemanticSymbol,
 }
 
+/// Stable reason why a semantically confirmed finding is withheld from
+/// automatic source edits while remaining semantically complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum SemanticEditBlocker {
+    /// Source comments are attached to the declaration and must be reviewed
+    /// before editing or removing it.
+    AttachedComment,
+}
+
+impl SemanticEditBlocker {
+    /// Canonical kebab-case wire name of this edit blocker.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AttachedComment => "attached-comment",
+        }
+    }
+}
+
 /// Exact source span and content hash used to guard semantic source edits.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -384,6 +405,10 @@ pub struct SemanticCandidateDecision {
     /// Exact declaration guard required before a source edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_guard: Option<SemanticEditGuard>,
+    /// Reasons why automatic source edits are withheld for this candidate even
+    /// when semantic evidence is complete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edit_blockers: Vec<SemanticEditBlocker>,
     /// Primary reason when the candidate remains unresolved or abstained.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason_code: Option<SemanticGapReason>,

@@ -1100,7 +1100,11 @@ impl UnusedExportFinding {
     /// Attach type-aware evidence and disable the syntactic fix when semantic
     /// analysis could not establish complete negative evidence.
     pub fn set_semantic_decision(&mut self, decision: SemanticCandidateDecision) {
-        set_export_semantic_action(&mut self.actions, &decision, &self.reachability_caveats);
+        output_dead_code_class_member::set_export_semantic_action(
+            &mut self.actions,
+            &decision,
+            &self.reachability_caveats,
+        );
         self.semantic = Some(decision);
     }
 }
@@ -1203,35 +1207,12 @@ impl UnusedTypeFinding {
     /// Attach type-aware evidence and disable the syntactic fix when semantic
     /// analysis could not establish complete negative evidence.
     pub fn set_semantic_decision(&mut self, decision: SemanticCandidateDecision) {
-        set_export_semantic_action(&mut self.actions, &decision, &self.reachability_caveats);
-        self.semantic = Some(decision);
-    }
-}
-
-/// The semantic pass runs in the API layer, AFTER the analysis layer stamped
-/// this run's caveats, and it is the one code path that RAISES `auto_fixable`.
-/// It therefore has to ask the gate too, or a `Complete` semantic verdict would
-/// silently re-open a mutation the incomplete run had already withheld.
-fn set_export_semantic_action(
-    actions: &mut [IssueAction],
-    decision: &SemanticCandidateDecision,
-    caveats: &[ReachabilityCaveat],
-) {
-    let complete_negative = decision.decision
-        == SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
-        && decision.status == SemanticCompleteness::Complete;
-    let Some(IssueAction::Fix(action)) = actions.first_mut() else {
-        return;
-    };
-    action.auto_fixable = complete_negative && caveats.is_empty();
-    if !complete_negative {
-        action.note = Some(
-            "Type-aware analysis retained this candidate because complete negative evidence was not available"
-                .to_string(),
+        output_dead_code_class_member::set_export_semantic_action(
+            &mut self.actions,
+            &decision,
+            &self.reachability_caveats,
         );
-    }
-    if !caveats.is_empty() {
-        action.note = Some(INCOMPLETE_EVIDENCE_NOTE.to_string());
+        self.semantic = Some(decision);
     }
 }
 

@@ -27,7 +27,6 @@ const REASON_ACTIONS = new Map([
     "overload-set",
     "Retain overloaded members unless every declaration in the overload set is changed together.",
   ],
-  ["attached-comment", "Review the attached declaration comment before removing this member."],
   ["abstract-declaration", "Retain abstract declarations because they define a class contract."],
   [
     "incomplete-project-coverage",
@@ -73,12 +72,11 @@ export const REASON_PRIORITY = new Map([
   ["optional-contract", 8],
   ["accessor-pair", 9],
   ["overload-set", 10],
-  ["attached-comment", 11],
-  ["abstract-declaration", 12],
-  ["dynamic-member-access", 13],
-  ["virtual-dispatch", 14],
-  ["dynamic-behavior", 15],
-  ["evidence-limit", 16],
+  ["abstract-declaration", 11],
+  ["dynamic-member-access", 12],
+  ["virtual-dispatch", 13],
+  ["dynamic-behavior", 14],
+  ["evidence-limit", 15],
 ]);
 
 export const actionForReason = (reasonCode) =>

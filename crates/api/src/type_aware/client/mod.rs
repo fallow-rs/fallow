@@ -25,11 +25,11 @@ use fallow_types::semantic::{
     ApiSurfaceEntry, ApiSurfaceResult, PublicTypeReference, SemanticAliasHop,
     SemanticAnalysisIdentity, SemanticAnalysisMode, SemanticCandidateDecision,
     SemanticCandidateDecisionKind, SemanticCapability, SemanticCompleteness,
-    SemanticContractEvidence, SemanticEditGuard, SemanticFrameworkContract,
-    SemanticFrameworkContractEvidence, SemanticFrameworkRelation, SemanticGapReason,
-    SemanticImpactConfidence, SemanticImpactPath, SemanticNamespace, SemanticOmission,
-    SemanticPrivateTypeLeak, SemanticQuerySummary, SemanticReference, SemanticSourceLocation,
-    SemanticSymbol, SemanticSymbolImpact, SemanticSymbolTrace, TypeCouplingCycle, TypeCouplingEdge,
+    SemanticContractEvidence, SemanticEditBlocker, SemanticEditGuard, SemanticFrameworkContract,
+    SemanticFrameworkContractEvidence, SemanticGapReason, SemanticImpactConfidence,
+    SemanticImpactPath, SemanticNamespace, SemanticOmission, SemanticPrivateTypeLeak,
+    SemanticQuerySummary, SemanticReference, SemanticSourceLocation, SemanticSymbol,
+    SemanticSymbolImpact, SemanticSymbolTrace, TypeCouplingCycle, TypeCouplingEdge,
     TypeCouplingFile, TypeCouplingReport, TypeCouplingSummary,
 };
 use rustc_hash::FxHashMap;
@@ -48,9 +48,11 @@ use api_surface::apply_api_surface;
 use api_surface::{
     apply_api_surface_mutation, decode_api_surface, decode_api_surface_data, plan_api_surface,
 };
-use contract_decision::{contract_relation_phrase, deciding_contract};
+use contract_decision::deciding_contract;
 use empty::empty_semantic_outcome;
-use gap_reason::gap_reason_phrase;
+#[cfg(test)]
+use fallow_types::semantic::SemanticFrameworkRelation;
+use gap_reason::{CandidateExplanationInput, candidate_explanation};
 pub use meta_merge::merge_type_aware_meta;
 use meta_merge::semantic_completeness_rank;
 use queries::{DeadCodeRequestScope, build_dead_code_queries, query_supports_guarded_fix};
@@ -360,6 +362,7 @@ struct SymbolUseData {
     framework_contract_relations: Vec<SemanticFrameworkContractEvidence>,
     closed_world_eligible: bool,
     edit_guard: SemanticEditGuard,
+    edit_blockers: Vec<SemanticEditBlocker>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1521,7 +1524,8 @@ fn decode_candidate_decision(
     }
     let closed_world_eligible = fix_supported
         && decision == SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
-        && data.closed_world_eligible;
+        && data.closed_world_eligible
+        && data.edit_blockers.is_empty();
     let subject = if fix_supported {
         data.symbol
     } else {
@@ -1532,6 +1536,7 @@ fn decode_candidate_decision(
         subject: &subject,
         decision,
         fix_eligible: closed_world_eligible,
+        edit_blockers: &data.edit_blockers,
         owning_projects: &data.owning_projects,
         evidence: &evidence,
         contract: contract.as_ref(),
@@ -1551,6 +1556,7 @@ fn decode_candidate_decision(
         framework_contract,
         closed_world_eligible,
         edit_guard: closed_world_eligible.then_some(data.edit_guard),
+        edit_blockers: data.edit_blockers,
         reason_code: result.reason_code,
         explanation,
         actions: result.actions.clone(),
@@ -1568,6 +1574,7 @@ fn unavailable_candidate_decision(
         subject: &subject,
         decision: SemanticCandidateDecisionKind::RetainedUnresolved,
         fix_eligible: false,
+        edit_blockers: &[],
         owning_projects: &[],
         evidence: &[],
         contract: None,
@@ -1587,6 +1594,7 @@ fn unavailable_candidate_decision(
         framework_contract: None,
         closed_world_eligible: false,
         edit_guard: None,
+        edit_blockers: Vec::new(),
         reason_code: result.reason_code,
         explanation,
         actions: result.actions.clone(),
@@ -1647,6 +1655,16 @@ fn validate_symbol_use_data(
     {
         return Err(TypeAwareError::from(format!(
             "type-aware query {} moved the exact class-member declaration identity",
+            result.query_id
+        )));
+    }
+    if !data
+        .edit_blockers
+        .windows(2)
+        .all(|items| items[0].as_str() < items[1].as_str())
+    {
+        return Err(TypeAwareError::from(format!(
+            "type-aware query {} returned unsorted or duplicate edit blockers",
             result.query_id
         )));
     }
@@ -1867,146 +1885,6 @@ fn expected_candidate_decision(
         "no-confirmed-use",
         SemanticCandidateDecisionKind::RetainedAbstained,
     )
-}
-
-#[derive(Clone, Copy)]
-struct CandidateExplanationInput<'a> {
-    subject: &'a SemanticSymbol,
-    decision: SemanticCandidateDecisionKind,
-    fix_eligible: bool,
-    owning_projects: &'a [String],
-    evidence: &'a [SemanticReference],
-    contract: Option<&'a SemanticContractEvidence>,
-    framework_contract: Option<&'a SemanticFrameworkContractEvidence>,
-    reason_code: Option<SemanticGapReason>,
-    total_evidence_count: usize,
-    truncated: bool,
-}
-
-fn candidate_explanation(input: CandidateExplanationInput<'_>) -> String {
-    let CandidateExplanationInput {
-        subject,
-        decision,
-        fix_eligible,
-        owning_projects,
-        evidence,
-        contract,
-        framework_contract,
-        reason_code,
-        total_evidence_count,
-        truncated,
-    } = input;
-    let subject_name = symbol_display_name(subject);
-    match decision {
-        SemanticCandidateDecisionKind::ConfirmedUsed => evidence.first().map_or_else(
-            || {
-                format!(
-                    "{subject_name} is retained because TypeScript resolved {total_evidence_count} exact static reference(s)."
-                )
-            },
-            |reference| {
-                let suffix = evidence_count_suffix(total_evidence_count, truncated);
-                format!(
-                    "{subject_name} is retained because it is used by a {} reference at {}:{}:{}{suffix}.",
-                    reference.role,
-                    reference.path.display(),
-                    reference.line,
-                    reference.col
-                )
-            },
-        ),
-        SemanticCandidateDecisionKind::ContractPreserved => {
-            framework_contract.map_or_else(
-                || contract.map_or_else(
-                || {
-                    format!(
-                        "{subject_name} is retained because validated contract evidence makes deletion unsafe."
-                    )
-                },
-                |contract| {
-                    let declaration = symbol_display_name(&contract.declaration);
-                    let relation = contract_relation_phrase(contract.relation);
-                    format!(
-                        "{subject_name} is retained because it {relation} {declaration}, declared at {}:{}:{}.",
-                        contract.declaration.path.display(),
-                        contract.declaration.line,
-                        contract.declaration.col
-                    )
-                },
-            ),
-                |contract| {
-                    let declaration = symbol_display_name(&contract.declaration);
-                    let relation = framework_relation_phrase(contract.relation);
-                    format!(
-                        "{subject_name} is retained because the {} contract requires it through {relation} {declaration} from {}, declared at {}:{}:{}.",
-                        contract.framework,
-                        contract.package,
-                        contract.declaration.path.display(),
-                        contract.declaration.line,
-                        contract.declaration.col
-                    )
-                },
-            )
-        }
-        SemanticCandidateDecisionKind::ConfirmedNoStaticReferences if fix_eligible => {
-            format!(
-                "{subject_name} has no exact static references or required contracts in {}. A declaration-hash guarded fix is available.",
-                project_scope(owning_projects)
-            )
-        }
-        SemanticCandidateDecisionKind::ConfirmedNoStaticReferences => {
-            format!(
-                "{subject_name} has no exact static references in {}. This declaration kind remains advisory.",
-                project_scope(owning_projects)
-            )
-        }
-        SemanticCandidateDecisionKind::RetainedAbstained => {
-            format!(
-                "{subject_name} is retained because {} makes deletion unsafe in {}.",
-                gap_reason_phrase(reason_code),
-                project_scope(owning_projects)
-            )
-        }
-        SemanticCandidateDecisionKind::RetainedUnresolved => {
-            format!(
-                "{subject_name} is retained because {} prevented complete resolution in {}.",
-                gap_reason_phrase(reason_code),
-                project_scope(owning_projects)
-            )
-        }
-    }
-}
-
-fn symbol_display_name(symbol: &SemanticSymbol) -> String {
-    symbol.owner.as_ref().map_or_else(
-        || symbol.exported_name.clone(),
-        |owner| format!("{owner}.{}", symbol.local_name),
-    )
-}
-
-fn project_scope(projects: &[String]) -> String {
-    match projects {
-        [] => "the selected TypeScript project scope".to_string(),
-        [project] => project.clone(),
-        projects => format!("{} owning TypeScript projects", projects.len()),
-    }
-}
-
-fn evidence_count_suffix(total: usize, truncated: bool) -> String {
-    if total <= 1 {
-        String::new()
-    } else if truncated {
-        format!(" (first of {total}, evidence truncated)")
-    } else {
-        format!(" (first of {total})")
-    }
-}
-
-const fn framework_relation_phrase(relation: SemanticFrameworkRelation) -> &'static str {
-    match relation {
-        SemanticFrameworkRelation::Extends => "base class",
-        SemanticFrameworkRelation::Implements => "interface",
-    }
 }
 
 fn record_candidate_decision(
@@ -2437,7 +2315,8 @@ mod tests {
                 "start": 0,
                 "end": 1,
                 "declaration_sha256": "unused"
-            }
+            },
+            "edit_blockers": []
         });
         response.results[1].data = json!({"malformed": true});
         let before = serde_json::to_value(&results).expect("serialize original results");
@@ -3324,6 +3203,7 @@ mod tests {
             framework_contract: None,
             closed_world_eligible: fixable,
             edit_guard: None,
+            edit_blockers: Vec::new(),
             reason_code: None,
             explanation: "test decision".to_string(),
             actions: Vec::new(),
@@ -3370,6 +3250,7 @@ mod tests {
             framework_contract: None,
             closed_world_eligible: false,
             edit_guard: None,
+            edit_blockers: Vec::new(),
             reason_code: Some(SemanticGapReason::SvelteVirtualModuleExports),
             explanation: "test decision".to_string(),
             actions: Vec::new(),
@@ -3483,6 +3364,7 @@ mod tests {
             subject: &method,
             decision: SemanticCandidateDecisionKind::ConfirmedUsed,
             fix_eligible: false,
+            edit_blockers: &[],
             owning_projects: &owning_projects,
             evidence: &evidence,
             contract: None,
@@ -3507,6 +3389,7 @@ mod tests {
             subject: &method,
             decision: SemanticCandidateDecisionKind::ContractPreserved,
             fix_eligible: false,
+            edit_blockers: &[],
             owning_projects: &owning_projects,
             evidence: &[],
             contract: Some(&contract),
@@ -3524,6 +3407,7 @@ mod tests {
             subject: &method,
             decision: SemanticCandidateDecisionKind::ConfirmedNoStaticReferences,
             fix_eligible: true,
+            edit_blockers: &[],
             owning_projects: &owning_projects,
             evidence: &[],
             contract: None,
@@ -3545,7 +3429,7 @@ mod tests {
             package: "lit".to_string(),
             heritage_symbol: "LitElement".to_string(),
             heritage_names: vec!["LitElement".to_string()],
-            relation: SemanticFrameworkRelation::Extends,
+            relation: fallow_types::semantic::SemanticFrameworkRelation::Extends,
             members: vec!["render".to_string()],
         };
         let mut declaration = symbol();
@@ -3561,7 +3445,7 @@ mod tests {
             framework_contract_relations: vec![SemanticFrameworkContractEvidence {
                 framework: "lit".to_string(),
                 package: "lit".to_string(),
-                relation: SemanticFrameworkRelation::Extends,
+                relation: fallow_types::semantic::SemanticFrameworkRelation::Extends,
                 declaration,
             }],
             closed_world_eligible: false,
@@ -3570,6 +3454,7 @@ mod tests {
                 end: 1,
                 declaration_sha256: "unused".to_string(),
             },
+            edit_blockers: Vec::new(),
         };
         let result = SemanticQueryResponse {
             query_id: 0,

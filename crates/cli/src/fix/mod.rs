@@ -568,9 +568,45 @@ struct FixApplicationInput<'a> {
     fixes: &'a mut Vec<serde_json::Value>,
 }
 
+fn semantic_allows_export_fix(
+    decision: &fallow_types::semantic::SemanticCandidateDecision,
+) -> bool {
+    decision.edit_blockers.is_empty()
+        && decision.decision
+            == fallow_types::semantic::SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
+        && decision.status == fallow_types::semantic::SemanticCompleteness::Complete
+}
+
+/// Names `(path, export_name)` whose export removal is withheld by test
+/// importers or a semantic guard. Every declaration sharing a blocked name in
+/// the same file is withheld together so merged/overloaded expansion or enum
+/// folding cannot edit a documented or unverified declaration.
+fn blocked_export_names(
+    results: &fallow_types::results::AnalysisResults,
+) -> FxHashSet<(&Path, &str)> {
+    results
+        .unused_exports
+        .iter()
+        .filter(|finding| {
+            finding.test_importers.is_some()
+                || finding
+                    .semantic
+                    .as_ref()
+                    .is_some_and(|decision| !semantic_allows_export_fix(decision))
+        })
+        .map(|finding| {
+            (
+                finding.export.path.as_path(),
+                finding.export.export_name.as_str(),
+            )
+        })
+        .collect()
+}
+
 fn apply_unused_export_fixes(input: &mut FixApplicationInput<'_>, graph_facts: &GraphFacts) {
     let mut exports_by_file: FxHashMap<PathBuf, Vec<&fallow_types::results::UnusedExport>> =
         FxHashMap::default();
+    let blocked = blocked_export_names(input.results);
     let (test_imported, fixable): (Vec<_>, Vec<_>) = input
         .results
         .unused_exports
@@ -587,6 +623,12 @@ fn apply_unused_export_fixes(input: &mut FixApplicationInput<'_>, graph_facts: &
         &test_imported,
     );
     for finding in fixable {
+        if blocked.contains(&(
+            finding.export.path.as_path(),
+            finding.export.export_name.as_str(),
+        )) {
+            continue;
+        }
         exports_by_file
             .entry(finding.export.path.clone())
             .or_default()
@@ -653,10 +695,12 @@ fn apply_unused_enum_member_fixes(input: &mut FixApplicationInput<'_>) {
         return;
     }
     let unused_exports = source_edits::unused_export_names(input.results);
+    let blocked = blocked_export_names(input.results);
     let foldable = |path: &Path, name: &str| {
-        unused_exports
-            .get(path)
-            .is_some_and(|names| names.contains(name))
+        !blocked.contains(&(path, name))
+            && unused_exports
+                .get(path)
+                .is_some_and(|names| names.contains(name))
     };
     enum_members::apply_enum_member_fixes(enum_members::EnumMemberFixInput {
         root: input.root,

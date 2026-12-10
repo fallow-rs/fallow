@@ -118,8 +118,9 @@ protocol changes, `type-aware status` names `fallow type-aware setup` again.
 A companion of an older protocol refuses the request with
 `unsupported protocol_version` before it answers, and Fallow then adds the
 same hint: run `fallow type-aware setup`, or install the companion of this
-version from npm. Wire protocol 16 adds the entry point fields of the
-API-surface result. `fallow type-aware cleanup` removes every install except
+version from npm. Wire protocol 17 adds the `edit_blockers` field on
+`symbol-use` data so leading comments withhold auto-fixes without downgrading
+semantic completeness. `fallow type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -677,8 +678,11 @@ The current safety policy abstains for every candidate in a TypeScript project
 when configuration, program, syntax, or bind diagnostics make its structure
 unsafe. It also abstains per candidate for decorators, dynamic computed member
 access, optional contracts of the project, accessor pairs, overload sets,
-abstract declarations, attached comments, or a dynamic import that can consume
-an export without an exact static property reference.
+abstract declarations, or a dynamic import that can consume an export without
+an exact static property reference. Attached leading comments do not cause
+semantic abstention: the query stays `complete` and records `attached-comment`
+in `edit_blockers`, so `auto_fixable` and `fallow fix --type-aware` withhold
+automatic edits while `--type-aware-require complete` still passes.
 
 An optional member of an interface or base class that a dependency or the
 platform declares is a hook: code of the dependency can call it, and that

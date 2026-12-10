@@ -695,6 +695,341 @@ fn type_aware_framework_contract_requires_package_provenance() {
     assert_eq!(local["closed_world_eligible"], true);
 }
 
+fn write_leading_comment_project(root: &std::path::Path, files: &[(&str, &str)], rules: &str) {
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"repro","private":true,"type":"module"}"#,
+    )
+    .expect("write package");
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true,"allowImportingTsExtensions":true,"noEmit":true},"include":["src/**/*.ts"]}"#,
+    )
+    .expect("write tsconfig");
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        format!(r#"{{"entry":["src/entry.ts"],"typeAware":{{"enabled":true}},"rules":{rules}}}"#),
+    )
+    .expect("write fallowrc");
+    for (rel, content) in files {
+        std::fs::write(root.join(rel), content).expect("write source file");
+    }
+}
+
+#[test]
+fn type_aware_leading_comment_repro_passes_complete_gate_and_schedules_zero_fixes() {
+    let dir = tempfile::tempdir().expect("standalone project");
+    let root = dir.path();
+    write_leading_comment_project(
+        root,
+        &[
+            (
+                "src/lib.ts",
+                "export const live = 1;\n/** Documented helper. */\nexport function docUnused(): number { return 2; }\n",
+            ),
+            (
+                "src/entry.ts",
+                "import { live } from './lib.ts';\nconsole.log(live);\n",
+            ),
+        ],
+        r#"{"unused-exports":"warn"}"#,
+    );
+
+    let root_arg = root.to_string_lossy();
+    let check = run_fallow_raw_with_type_aware_sidecar(&[
+        "dead-code",
+        "--root",
+        &root_arg,
+        "--type-aware",
+        "--type-aware-require",
+        "complete",
+        "--format",
+        "json",
+        "--no-cache",
+        "--quiet",
+    ]);
+    assert_eq!(
+        check.code, 0,
+        "documented export must pass --type-aware-require complete\nstdout: {}\nstderr: {}",
+        check.stdout, check.stderr
+    );
+    let json = parse_json(&check);
+    assert_eq!(
+        json["_meta"]["type_aware"]["identity"]["completeness"],
+        "complete"
+    );
+    let doc_export = &json["unused_exports"][0];
+    assert_eq!(doc_export["export_name"], "docUnused");
+    assert_eq!(
+        doc_export["semantic"]["decision"],
+        "confirmed-no-static-references"
+    );
+    assert_eq!(doc_export["semantic"]["status"], "complete");
+    assert_eq!(
+        doc_export["semantic"]["edit_blockers"],
+        serde_json::json!(["attached-comment"])
+    );
+    assert_eq!(doc_export["actions"][0]["auto_fixable"], false);
+
+    let fix = run_fallow_raw_with_type_aware_sidecar(&[
+        "fix",
+        "--root",
+        &root_arg,
+        "--type-aware",
+        "--dry-run",
+        "--format",
+        "json",
+        "--no-cache",
+        "--quiet",
+    ]);
+    assert_eq!(
+        fix.code, 0,
+        "stdout: {}\nstderr: {}",
+        fix.stdout, fix.stderr
+    );
+    let fix_json = parse_json(&fix);
+    let fixes = fix_json["fixes"].as_array().expect("fix preview");
+    assert!(
+        fixes.is_empty(),
+        "documented export must schedule zero edits: {fixes:?}"
+    );
+}
+
+fn run_type_aware_complete_check(root: &std::path::Path) -> serde_json::Value {
+    let root_arg = root.to_string_lossy();
+    let check = run_fallow_raw_with_type_aware_sidecar(&[
+        "dead-code",
+        "--root",
+        &root_arg,
+        "--type-aware",
+        "--type-aware-require",
+        "complete",
+        "--format",
+        "json",
+        "--no-cache",
+        "--quiet",
+    ]);
+    assert_eq!(
+        check.code, 0,
+        "stdout: {}\nstderr: {}",
+        check.stdout, check.stderr
+    );
+    parse_json(&check)
+}
+
+fn run_type_aware_fix_preview(root: &std::path::Path) -> Vec<serde_json::Value> {
+    let root_arg = root.to_string_lossy();
+    let preview = run_fallow_raw_with_type_aware_sidecar(&[
+        "fix",
+        "--root",
+        &root_arg,
+        "--type-aware",
+        "--dry-run",
+        "--format",
+        "json",
+        "--no-cache",
+        "--quiet",
+    ]);
+    assert_eq!(
+        preview.code, 0,
+        "stdout: {}\nstderr: {}",
+        preview.stdout, preview.stderr
+    );
+    parse_json(&preview)["fixes"]
+        .as_array()
+        .expect("fix preview")
+        .clone()
+}
+
+#[test]
+fn type_aware_leading_comment_blocks_documented_exports_and_methods() {
+    let dir = tempfile::tempdir().expect("mixed project");
+    let root = dir.path();
+    write_leading_comment_project(
+        root,
+        &[
+            (
+                "src/lib.ts",
+                concat!(
+                    "export const live = 1;\n",
+                    "/** Documented helper. */\n",
+                    "export function docUnused(): number { return 2; }\n",
+                    "/** Documented constant. */\n",
+                    "export const docConst = 3;\n",
+                    "export function plainUnused(): number { return 4; }\n",
+                ),
+            ),
+            (
+                "src/worker.ts",
+                "export class Worker {\n  /** Registered by host. */\n  documented(): void {}\n  undocumented(): void {}\n}\n",
+            ),
+            (
+                "src/entry.ts",
+                "import { live } from './lib.ts';\nimport { Worker } from './worker.ts';\nconsole.log(live, new Worker());\n",
+            ),
+        ],
+        r#"{"unused-exports":"warn","unused-class-members":"warn"}"#,
+    );
+
+    let json = run_type_aware_complete_check(root);
+    assert_eq!(
+        json["_meta"]["type_aware"]["identity"]["completeness"],
+        "complete"
+    );
+    assert_eq!(json["_meta"]["type_aware"]["fix_eligible_count"], 1);
+    assert_eq!(
+        json["_meta"]["type_aware"]["projects"][0]["fix_eligible_count"],
+        1
+    );
+
+    let exports = json["unused_exports"].as_array().expect("unused exports");
+    for blocked in ["docUnused", "docConst"] {
+        let item = exports
+            .iter()
+            .find(|e| e["export_name"] == blocked)
+            .expect("blocked export");
+        assert_eq!(
+            item["semantic"]["edit_blockers"],
+            serde_json::json!(["attached-comment"])
+        );
+        assert_eq!(item["actions"][0]["auto_fixable"], false);
+    }
+    let plain = exports
+        .iter()
+        .find(|e| e["export_name"] == "plainUnused")
+        .expect("plain export");
+    assert_eq!(plain["actions"][0]["auto_fixable"], true);
+
+    let members = json["unused_class_members"]
+        .as_array()
+        .expect("unused class members");
+    let documented = members
+        .iter()
+        .find(|m| m["member_name"] == "documented")
+        .expect("documented");
+    assert_eq!(documented["semantic"]["closed_world_eligible"], false);
+    assert_eq!(documented["actions"][0]["auto_fixable"], false);
+    let undocumented = members
+        .iter()
+        .find(|m| m["member_name"] == "undocumented")
+        .expect("undocumented");
+    assert_eq!(undocumented["semantic"]["closed_world_eligible"], true);
+    assert_eq!(undocumented["actions"][0]["auto_fixable"], true);
+
+    let fixes = run_type_aware_fix_preview(root);
+    assert!(fixes.iter().any(|f| f["type"] == "remove_class_member"
+        && f["name"] == "undocumented"
+        && f["closed_world_eligible"] == true));
+    assert!(
+        fixes
+            .iter()
+            .any(|f| f["type"] == "remove_export" && f["name"] == "plainUnused")
+    );
+    assert!(fixes.iter().all(|f| !(f["type"] == "remove_export"
+        && (f["name"] == "docUnused" || f["name"] == "docConst"))));
+    assert!(
+        fixes
+            .iter()
+            .all(|f| !(f["parent"] == "Worker" && f["name"] == "documented"))
+    );
+}
+
+#[test]
+fn type_aware_leading_comment_blocks_namespace_overload_and_enum_fold() {
+    let dir = tempfile::tempdir().expect("edge cases project");
+    let root = dir.path();
+    write_leading_comment_project(
+        root,
+        &[
+            (
+                "src/target.ts",
+                "// Header comment.\nexport const item = 1;\n",
+            ),
+            (
+                "src/lib.ts",
+                concat!(
+                    "export const live = 1;\n",
+                    "/** Public namespace. */\n",
+                    "export * as docNs from './target.ts';\n",
+                    "export function overloaded(v: string): string;\n",
+                    "/** Middle overload doc. */\n",
+                    "export function overloaded(v: number): string;\n",
+                    "export function overloaded(v: string | number): string { return String(v); }\n",
+                    "/** Documented flags enum. */\n",
+                    "export enum Flags {\n  A = 1,\n  B = 2,\n}\n",
+                ),
+            ),
+            (
+                "src/entry.ts",
+                "import * as lib from './lib.ts';\nconsole.log(lib.live);\n",
+            ),
+        ],
+        r#"{"unused-exports":"warn","unused-enum-members":"warn"}"#,
+    );
+
+    let root_arg = root.to_string_lossy();
+    let check = run_fallow_raw_with_type_aware_sidecar(&[
+        "dead-code",
+        "--root",
+        &root_arg,
+        "--type-aware",
+        "--type-aware-require",
+        "complete",
+        "--format",
+        "json",
+        "--no-cache",
+        "--quiet",
+    ]);
+    assert_eq!(
+        check.code, 0,
+        "stdout: {}\nstderr: {}",
+        check.stdout, check.stderr
+    );
+    let json = parse_json(&check);
+    let exports = json["unused_exports"].as_array().expect("unused exports");
+    for blocked in ["docNs", "overloaded", "Flags"] {
+        let item = exports
+            .iter()
+            .find(|e| e["export_name"] == blocked)
+            .unwrap_or_else(|| panic!("expected unused export {blocked}: {exports:?}"));
+        assert_eq!(
+            item["semantic"]["edit_blockers"],
+            serde_json::json!(["attached-comment"])
+        );
+        assert_eq!(item["actions"][0]["auto_fixable"], false);
+    }
+
+    let preview = run_fallow_raw_with_type_aware_sidecar(&[
+        "fix",
+        "--root",
+        &root_arg,
+        "--type-aware",
+        "--dry-run",
+        "--format",
+        "json",
+        "--no-cache",
+        "--quiet",
+    ]);
+    assert_eq!(
+        preview.code, 0,
+        "stdout: {}\nstderr: {}",
+        preview.stdout, preview.stderr
+    );
+    let fixes = parse_json(&preview)["fixes"]
+        .as_array()
+        .expect("fix preview")
+        .clone();
+    for blocked in ["docNs", "overloaded", "Flags"] {
+        assert!(
+            fixes
+                .iter()
+                .all(|f| !(f["type"] == "remove_export" && f["name"] == blocked)),
+            "blocked export {blocked} must not be auto-fixed or folded: {fixes:?}"
+        );
+    }
+}
+
 #[test]
 fn duplicate_export_add_to_config_is_auto_fixable_with_explicit_config() {
     let dir = tempfile::tempdir().unwrap();

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
+import { hasAttachedComment } from "./attached-comment.mjs";
 import { ast, createApi as createBackendApi, sync } from "./backend.mjs";
 import {
   collectOptionalContractDeclarations,
@@ -105,7 +106,6 @@ const {
   isTypeQueryNode,
 } = ast;
 
-const ATTACHED_COMMENT_PATTERN = /\/\/|\/\*/u;
 const DECLARATION_KINDS = new Set([
   "export",
   "class",
@@ -854,15 +854,6 @@ const sameNamedMemberCount = (declaration) => {
   return owner?.members?.filter((member) => declarationName(member) === name).length ?? 0;
 };
 
-const hasAttachedComment = (declaration) => {
-  const sourceFile = declaration.getSourceFile();
-  const trivia = sourceFile.text.slice(
-    declaration.getFullStart(),
-    declaration.getStart(sourceFile),
-  );
-  return ATTACHED_COMMENT_PATTERN.test(trivia);
-};
-
 const heritageRelation = (clause, declaration) => {
   const text = clause.getText(clause.getSourceFile());
   if (text.startsWith("implements")) return "interface-implementation";
@@ -1034,8 +1025,9 @@ const resolveSymbolQuery = (
   if (sameNamedMemberCount(primary.declaration) > 1 && !accessorPairExists(primary.declaration)) {
     declarationUncertainties.add("overload-set");
   }
-  if (hasAttachedComment(primary.declaration)) {
-    declarationUncertainties.add("attached-comment");
+  const editBlockers = new Set();
+  if (hasAttachedComment(primary.project, primary.declaration, primary.anchor)) {
+    editBlockers.add("attached-comment");
   }
   if (modifierNamed(primary.declaration, "abstract")) {
     declarationUncertainties.add("abstract-declaration");
@@ -1053,6 +1045,7 @@ const resolveSymbolQuery = (
     optionalContractDeclarations,
     frameworkContractRelations,
     declarationUncertainties,
+    editBlockers: [...editBlockers].toSorted(compareText),
     editGuard: declarationEditGuard(primary.declaration),
     omissions: resolutionOmissions(
       context.incompleteLoaderCount,
@@ -1115,6 +1108,7 @@ const analyzeSymbolUse = (
       framework_contract_relations: frameworkContracts,
       closed_world_eligible: closedWorldEligible,
       edit_guard: resolved.editGuard,
+      edit_blockers: resolved.editBlockers,
     },
   });
 };

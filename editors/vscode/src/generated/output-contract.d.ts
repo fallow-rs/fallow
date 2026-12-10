@@ -211,6 +211,11 @@ export type SemanticContractRelation = ("interface-implementation" | "abstract-i
  */
 export type SemanticFrameworkRelation = ("extends" | "implements")
 /**
+ * Stable reason why a semantically confirmed finding is withheld from
+ * automatic source edits while remaining semantically complete.
+ */
+export type SemanticEditBlocker = "attached-comment"
+/**
  * Confidence of exact-symbol impact analysis after known dynamic gaps.
  */
 export type SemanticImpactConfidence = ("high" | "bounded" | "unavailable")
@@ -2842,6 +2847,11 @@ closed_world_eligible: boolean
  * Exact declaration guard required before a source edit.
  */
 edit_guard?: (SemanticEditGuard | null)
+/**
+ * Reasons why automatic source edits are withheld for this candidate even
+ * when semantic evidence is complete.
+ */
+edit_blockers?: SemanticEditBlocker[]
 /**
  * Primary reason when the candidate remains unresolved or abstained.
  */
