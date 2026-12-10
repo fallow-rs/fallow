@@ -8,6 +8,8 @@ import { optionalContractDeclaration, optionalContractRelation } from "./heritag
 
 import { canonicalFileIdentity, resetFileIdentityCache } from "./file-identity.mjs";
 import { frameworkContractRelationsFor } from "./framework-contract-relations.mjs";
+import { recordProgramReuse, recordProjectOutcomes } from "./project-outcomes.mjs";
+import { loadedSources, loadingStates, ownerStates } from "./project-ownership.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
 import {
   declarationName,
@@ -385,7 +387,7 @@ const registerSymbolTargets = (root, state, entry) => {
     const entries = state.exportEntriesByModule.get(moduleIdentity) ?? new Set();
     entries.add(entry);
     state.exportEntriesByModule.set(moduleIdentity, entries);
-    entry.resolved.ownerContexts.forEach(({ project }) => {
+    entry.resolved.completeLoadingProjects.forEach((project) => {
       const projectEntries = state.exportEntriesByProject.get(project) ?? new Set();
       projectEntries.add(entry);
       state.exportEntriesByProject.set(project, projectEntries);
@@ -539,14 +541,13 @@ const recordSymbolUse = (root, state, project, entry, node, namespace) => {
   recordBoundedUse(evidence, use, entry.query.operation, state.evidenceLimit);
 };
 
-const projectOwnsEntry = (project, entry) =>
-  entry.resolved.ownerContexts.some((context) => context.project === project);
+const projectLoadsEntry = (project, entry) => entry.resolved.completeLoadingProjects.has(project);
 
 const classMemberEntrySetForProject = (state, project) => {
   const cached = state.classMemberEntrySetsByProject.get(project);
   if (cached) return cached;
   const entries = new Set(
-    state.classMemberEntries.filter((entry) => projectOwnsEntry(project, entry)),
+    state.classMemberEntries.filter((entry) => projectLoadsEntry(project, entry)),
   );
   state.classMemberEntrySetsByProject.set(project, entries);
   return entries;
@@ -676,10 +677,18 @@ const symbolResolutionError = (query, reasonCode, action) => ({
 });
 
 const isCompleteProjectState = (state) => state?.status === "complete";
-const owningProjectContexts = (statesByProject, absolutePath) =>
-  [...statesByProject.entries()]
-    .filter(([project]) => project.program.getSourceFile(absolutePath))
-    .map(([project, state]) => ({ project, state }));
+const owningProjectContexts = (statesByProject, absolutePath) => {
+  const identity = canonicalFileIdentity(absolutePath);
+  return ownerStates({ identity, fileName: absolutePath }, [...statesByProject.values()]).map(
+    (state) => ({ project: state.project, state }),
+  );
+};
+const loadingProjectContexts = (statesByProject, absolutePath) => {
+  const identity = canonicalFileIdentity(absolutePath);
+  return loadingStates({ identity, fileName: absolutePath }, [...statesByProject.values()]).map(
+    (state) => ({ project: state.project, state }),
+  );
+};
 
 const selectSymbolContext = (
   snapshot,
@@ -696,6 +705,7 @@ const selectSymbolContext = (
     );
   }
   let owners = owningProjectContexts(statesByProject, query.symbol.absolutePath);
+  let loaders = loadingProjectContexts(statesByProject, query.symbol.absolutePath);
   if (owners.length === 0) {
     const fallback = selectProjectForSymbol(
       snapshot,
@@ -704,7 +714,12 @@ const selectSymbolContext = (
       allowDefaultFallback,
     );
     const fallbackState = statesByProject.get(fallback);
-    if (fallback && fallbackState) owners = [{ project: fallback, state: fallbackState }];
+    if (fallback && fallbackState) {
+      owners = [{ project: fallback, state: fallbackState }];
+      if (!loaders.some(({ project }) => project === fallback)) {
+        loaders = [...loaders, { project: fallback, state: fallbackState }];
+      }
+    }
   }
   if (owners.length === 0) {
     return symbolResolutionError(
@@ -714,6 +729,13 @@ const selectSymbolContext = (
     );
   }
   const completeOwners = owners.filter(({ state }) => isCompleteProjectState(state));
+  const incompleteOwners = owners.filter(({ state }) => !isCompleteProjectState(state));
+  const completeLoadingProjects = new Set(
+    loaders.filter(({ state }) => isCompleteProjectState(state)).map(({ project }) => project),
+  );
+  const incompleteLoaderCount = loaders.filter(
+    ({ state }) => !isCompleteProjectState(state),
+  ).length;
   if (completeOwners.length === 0) {
     const selectedOwner = [...owners].toSorted((left, right) =>
       compareOmissions(
@@ -724,10 +746,17 @@ const selectSymbolContext = (
     const reasonCode = projectStateReason(selectedOwner.state);
     return {
       ...selectedOwner,
+      incompleteOwners,
       ...symbolResolutionError(query, reasonCode, actionForReason(reasonCode)),
     };
   }
-  return { owners, completeOwners };
+  return {
+    owners,
+    completeOwners,
+    incompleteOwners,
+    completeLoadingProjects,
+    incompleteLoaderCount,
+  };
 };
 
 const resolvedAnchorTarget = (project, anchor, requestedSymbol) => {
@@ -768,7 +797,9 @@ const exportAliasMatches = (project, symbol, target) => {
 };
 
 const symbolQueryAnchor = (project, query) => {
-  const sourceFile = project.program.getSourceFile(query.symbol.absolutePath);
+  const sourceFile =
+    loadedSources(project).get(canonicalFileIdentity(query.symbol.absolutePath)) ??
+    project.program.getSourceFile(query.symbol.absolutePath);
   return sourceFile ? findDeclaration(sourceFile, query.symbol) : undefined;
 };
 
@@ -853,10 +884,15 @@ const resolvedOwnerContext = (query, owner) => {
 const resolvedIdentityKey = (context) =>
   stableDeclarationKey(context.declaration, context.namespace);
 
-const resolutionOmissions = (owners, completeOwners, resolvedOwners, identityCount) => [
+const resolutionOmissions = (
+  incompleteLoaderCount,
+  completeOwners,
+  resolvedOwners,
+  identityCount,
+) => [
   {
     reason_code: "incomplete-project-coverage",
-    count: owners.length - completeOwners.length,
+    count: incompleteLoaderCount,
   },
   {
     reason_code: "unknown-symbol",
@@ -884,12 +920,18 @@ const resolveSymbolQuery = (
     allowDefaultFallback,
   );
   if (context.error) return context;
-  const ownerContexts = context.completeOwners
-    .map((owner) => resolvedOwnerContext(query, owner))
-    .filter(Boolean);
+  const ownerContexts = [];
+  const failedOwners = [];
+  for (const owner of context.completeOwners) {
+    const resolvedOwner = resolvedOwnerContext(query, owner);
+    if (resolvedOwner) ownerContexts.push(resolvedOwner);
+    else failedOwners.push(owner);
+  }
   if (ownerContexts.length === 0) {
     return {
       ...context.completeOwners[0],
+      failedOwners,
+      incompleteOwners: context.incompleteOwners,
       ...symbolResolutionError(
         query,
         "unknown-symbol",
@@ -945,13 +987,18 @@ const resolveSymbolQuery = (
   return {
     ...primary,
     ownerContexts,
-    owningProjects: context.owners.map(({ state }) => state.config).toSorted(compareText),
+    failedOwners,
+    incompleteOwners: context.incompleteOwners,
+    completeLoadingProjects: context.completeLoadingProjects,
+    owningProjects: [...new Set(context.owners.map(({ state }) => state.config))].toSorted(
+      compareText,
+    ),
     contractRelations,
     frameworkContractRelations,
     declarationUncertainties,
     editGuard: declarationEditGuard(primary.declaration),
     omissions: resolutionOmissions(
-      context.owners,
+      context.incompleteLoaderCount,
       context.completeOwners,
       ownerContexts,
       identityCount,
@@ -1626,88 +1673,6 @@ const analyzeSemanticQuery = (context, query) => {
     query,
     resolved: context.resolvedByQuery.get(query.id),
   });
-};
-
-const recordAbstainedProjectOutcome = (state, result) => {
-  state.abstained_count += 1;
-  const projectFailure = new Set([
-    "no-project",
-    "ambiguous-project",
-    "blocking-diagnostics",
-    "svelte-virtual-module-exports",
-    "unknown-symbol",
-    "incomplete-project-coverage",
-  ]);
-  if (!projectFailure.has(result?.reasonCode)) return;
-  if (state.reason_code !== null) return;
-  state.reason_code =
-    result === undefined || result.reasonCode === null ? "unsupported-syntax" : result.reasonCode;
-};
-
-const recordProjectOutcome = (state, query, result) => {
-  state.candidate_count += 1;
-  if (result.assertion === "confirmed-used") {
-    state.confirmed_used_count += 1;
-    return;
-  }
-  if (result.assertion === "contract-preserved") {
-    state.contract_preserved_count += 1;
-    return;
-  }
-  if (result.assertion === "confirmed-no-static-references") {
-    state.no_static_references_count += 1;
-    if (result.data.closed_world_eligible && query.symbol.declarationKind === "class_method") {
-      state.fix_eligible_count += 1;
-    }
-    return;
-  }
-  if (result.status === "complete") {
-    state.unresolved_count += 1;
-    return;
-  }
-  recordAbstainedProjectOutcome(state, result);
-};
-
-const markUnavailableProject = (state) => {
-  state.status = "unavailable";
-};
-
-const hasAbstainedSemanticQuery = (state) =>
-  state.status === "complete" && state.abstained_count > 0;
-
-const recordQueryProjectOutcome = (query, resolvedByQuery, resultsByQuery) => {
-  if (query.operation !== "symbol-use") return;
-  const resolved = resolvedByQuery.get(query.id);
-  if (resolved === undefined) return;
-  const states =
-    resolved.ownerContexts?.map(({ state }) => state) ?? [resolved.state].filter(Boolean);
-  [...new Set(states)].forEach((state) =>
-    recordProjectOutcome(state, query, resultsByQuery.get(query.id)),
-  );
-};
-
-const recordProjectOutcomes = (states, queries, resolvedByQuery, results) => {
-  const resultsByQuery = new Map(results.map((result) => [result.queryId, result]));
-  queries.forEach((query) => recordQueryProjectOutcome(query, resolvedByQuery, resultsByQuery));
-  states.filter(hasAbstainedSemanticQuery).forEach(markUnavailableProject);
-};
-
-const recordProgramReuse = (states, graphStates, queries, resolvedByQuery) => {
-  const graphQueryCount = queries.filter(
-    ({ operation }) => operation === "api-surface" || operation === "type-coupling",
-  ).length;
-  const graphProjectSet = new Set(graphStates.map(({ project }) => project));
-  for (const state of states) {
-    let queryCount = graphProjectSet.has(state.project) ? graphQueryCount : 0;
-    for (const query of queries) {
-      if (!query.symbol) continue;
-      const resolved = resolvedByQuery.get(query.id);
-      if (resolved?.ownerContexts?.some(({ project }) => project === state.project)) {
-        queryCount += 1;
-      }
-    }
-    state.program_reused = queryCount > 1;
-  }
 };
 
 const emptyRequestedAnalysis = () => ({

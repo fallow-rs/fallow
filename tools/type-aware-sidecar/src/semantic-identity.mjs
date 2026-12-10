@@ -362,19 +362,25 @@ const queryOwner = (declaration, requestedOwner) => {
 };
 
 export const semanticQueryIdentity = (root, query, resolved) => {
+  const requestedPath = slash(path.relative(path.resolve(root), query.symbol.absolutePath));
   if (query.symbol.declarationKind !== "export") {
+    const identity = stableSymbolIdentity(
+      root,
+      resolved.declaration,
+      query.symbol.namespace,
+      query.symbol.exportedName,
+    );
+    const sameFile =
+      sourceFileIdentity(resolved.declaration.getSourceFile()) ===
+      canonicalFileIdentity(query.symbol.absolutePath);
     return {
-      ...stableSymbolIdentity(
-        root,
-        resolved.declaration,
-        query.symbol.namespace,
-        query.symbol.exportedName,
-      ),
+      ...identity,
+      ...(sameFile ? { path: requestedPath } : {}),
       owner: queryOwner(resolved.declaration, query.symbol.owner),
     };
   }
   return {
-    path: relativePath(root, query.symbol.absolutePath),
+    path: requestedPath,
     namespace: query.symbol.namespace,
     declaration_kind: query.symbol.declarationKind,
     exported_name: query.symbol.exportedName,

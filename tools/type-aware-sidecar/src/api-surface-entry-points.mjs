@@ -10,73 +10,11 @@
 
 import path from "node:path";
 
-import { projectRootFiles } from "./backend.mjs";
 import { canonicalFileIdentity } from "./file-identity.mjs";
-import { projectSourceFiles, relativePath, sourceFileIdentity } from "./semantic-identity.mjs";
+import { loadedSources, ownerStates } from "./project-ownership.mjs";
+import { relativePath, sourceFileIdentity } from "./semantic-identity.mjs";
 
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
-
-// A session snapshot can give a project a new Program, so the caches use
-// the Program as key.
-const sourcesByProgram = new WeakMap();
-const rootFilesByProgram = new WeakMap();
-
-const cached = (cache, project, compute) => {
-  const value = cache.get(project.program) ?? compute();
-  cache.set(project.program, value);
-  return value;
-};
-
-/** The project source files of `project` by file identity. */
-const loadedSources = (project) =>
-  cached(
-    sourcesByProgram,
-    project,
-    () =>
-      new Map(
-        projectSourceFiles(project).map((sourceFile) => [
-          sourceFileIdentity(sourceFile),
-          sourceFile,
-        ]),
-      ),
-  );
-
-// A root file can be missing or a declaration file, so the check does not
-// depend on the loaded source files.
-const rootFiles = (project) =>
-  cached(
-    rootFilesByProgram,
-    project,
-    () => new Set(projectRootFiles(project).map(canonicalFileIdentity)),
-  );
-
-// A program also loads a declaration file that a source file imports. The
-// project source files leave it out, so the program answers for it.
-const programLoads = (project, fileName) => {
-  try {
-    return Boolean(project.program.getSourceFile(fileName));
-  } catch {
-    return false;
-  }
-};
-
-// The owners are the projects that name the file in their root files, else
-// the projects that load it as a source file, else the projects whose
-// program loads it in another way.
-const ownerStates = ({ identity, fileName }, states) => {
-  const tiers = [
-    (state) => rootFiles(state.project).has(identity),
-    (state) => loadedSources(state.project).has(identity),
-    (state) => programLoads(state.project, fileName),
-  ];
-  for (const inTier of tiers) {
-    const owners = states.filter(inTier);
-    if (owners.length > 0) {
-      return owners.toSorted((left, right) => compareText(left.config, right.config));
-    }
-  }
-  return [];
-};
 
 /** An owner that can make the entries of the entry point: ready, and it loads the file. */
 const usableOwner = (identity, state) =>
