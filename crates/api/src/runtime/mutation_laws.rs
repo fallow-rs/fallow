@@ -20,7 +20,8 @@ use rustc_hash::FxHashMap;
 use super::mutation::{
     Planned, ProgrammaticResult, guard_cache_dir, millis, plan_for, take_worktree_snapshot,
 };
-use super::mutation_replay::{REPLAY_CLOCK_MS, REPLAY_SEED, start_replay_companion};
+use super::mutation_replay::{REPLAY_CLOCK_MS, REPLAY_SEED, start_authored_replay_companion};
+use crate::mutation::authored_run_dir::AuthoredRunDir;
 use crate::mutation::laws::{
     Caller, Clocks, Fixed, Law, Observed, calibrate, challenge_result, check_case_verdict,
     laws_error, not_checked, parse_laws,
@@ -269,6 +270,9 @@ struct LinkCaller<'a> {
     options: &'a MutationLawsOptions,
     files: &'a [(String, String)],
     link: Option<Box<dyn CompanionLink>>,
+    /// The run directory of `link`. It holds the authored text of the
+    /// challenge, so it goes when the companion ends.
+    run_dir: Option<AuthoredRunDir>,
     /// Why a new companion did not start. The command then stops, because
     /// no later call can run.
     start_error: Option<crate::ProgrammaticError>,
@@ -284,13 +288,16 @@ impl LinkCaller<'_> {
                 .iter()
                 .map(|(path, code)| RunFile { path, code })
                 .collect();
-            let link = start_replay_companion(
+            // The directory of an ended companion goes before a new one.
+            self.run_dir = None;
+            let (link, run_dir) = start_authored_replay_companion(
                 self.planned,
                 self.options.runtime.as_deref(),
                 self.options.runner_timeout,
                 &files,
             )?;
             self.link = Some(link);
+            self.run_dir = Some(run_dir);
         }
         self.link
             .as_mut()
@@ -301,6 +308,7 @@ impl LinkCaller<'_> {
         if let Some(mut link) = self.link.take() {
             link.shutdown();
         }
+        self.run_dir = None;
     }
 }
 
@@ -460,6 +468,7 @@ pub fn validate_mutation_laws(
         options,
         files: &run.files,
         link: None,
+        run_dir: None,
         start_error: None,
         file: String::new(),
     };

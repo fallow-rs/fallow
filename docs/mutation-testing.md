@@ -3668,6 +3668,8 @@ directory.
   the directory of a concurrent run. The run never removes its own
   directory. A `.staging-*` directory older than one hour, which a crash can
   leave, is also removed.
+- A run with authored mutants uses an `authored-*` directory instead. These
+  rules do not apply to it (see "Authored mutants").
 - The Vitest companions keep the persistent transform cache of Vitest in a
   `vitest-transforms-<digest>` folder of the run directory. Each companion of
   a run, and each later run on the same run directory, then reads the
@@ -3911,9 +3913,19 @@ A verdict document replaces an inline suppression comment:
   site, gives `not-switchable`. The plan also parses the instrumented copy,
   and an edit that breaks it gives `not-switchable`.
 - The instrumented copy in the run directory holds the authored text while
-  the tests run. A run with authored mutants removes its run directory at
-  the end, also after an error. Fallow writes no patched project file and no
-  patch file.
+  the tests run. No authored text stays after the run ends or after a
+  signal stops the run. After a `SIGKILL` or a power loss, the text stays
+  until the next `fallow mutation` run with the same cache directory
+  starts. Fallow writes no patched project file and no patch file.
+  - A run with authored mutants writes its own run directory
+    `runs/authored-<unique name>/`, which no other run reuses.
+  - The run removes the directory at the end, also after an error. A
+    signal removes it after the companions end.
+  - The run holds a lock on the owner file `runs/authored-<unique
+    name>.owner`. Each later run removes each authored run directory whose
+    lock is free, of any age.
+  - `fallow mutation laws` handles the run directory of its challenge
+    entries in the same way.
 - The mutant id hashes the path, the entry `id`, the region and both texts.
   An edit with other text never reuses a cached result.
 - The operators, the changed-line ranges, `--mutants-per-line` and

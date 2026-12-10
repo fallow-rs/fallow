@@ -23,6 +23,9 @@ pub struct RunFile<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunDir {
     pub dir: PathBuf,
+    /// The content hash of the instrumented files: each planned path and
+    /// its instrumented text. The outcome journal compares it on `--resume`.
+    pub content_hash: String,
     /// Root-relative source path to run-dir-relative instrumented path.
     pub path_map: BTreeMap<String, String>,
 }
@@ -35,7 +38,7 @@ fn is_contained(path: &str) -> bool {
             .all(|component| matches!(component, Component::Normal(_)))
 }
 
-fn content_hash(files: &[RunFile<'_>]) -> String {
+pub(super) fn content_hash(files: &[RunFile<'_>]) -> String {
     let mut hasher = Sha256::new();
     for file in files {
         hasher.update((file.path.len() as u64).to_le_bytes());
@@ -69,8 +72,9 @@ const STAGING_PREFIX: &str = ".staging-";
 const LOCK_SUFFIX: &str = ".lock";
 
 /// The source of one expected file of a run directory.
-enum Content<'a> {
+pub(super) enum Content<'a> {
     Text(&'a str),
+    Owned(String),
     Copy(&'a Path),
 }
 
@@ -91,6 +95,53 @@ pub fn write_run_dir(
     files: &[RunFile<'_>],
     companion: Option<&InstalledCompanion>,
 ) -> Result<RunDir, String> {
+    let Layout {
+        runs,
+        files,
+        expected,
+        path_map,
+    } = layout(mutation_cache, files, companion)?;
+    let hash = content_hash(&files);
+    let dir = runs.join(&hash);
+    if !matches(&dir, &expected) {
+        install(&runs, &dir, &expected).map_err(|error| {
+            format!(
+                "cannot write the mutation run directory {}: {error}",
+                dir.display()
+            )
+        })?;
+    }
+    mark_used(&dir);
+    prune_run_dirs(&runs, &dir, SystemTime::now());
+    Ok(RunDir {
+        dir,
+        content_hash: hash,
+        path_map,
+    })
+}
+
+/// The files of a run directory before the write.
+pub(super) struct Layout<'a> {
+    /// The parent of each run directory: `<mutation cache>/runs`.
+    pub(super) runs: PathBuf,
+    /// The instrumented files, sorted by path.
+    pub(super) files: Vec<RunFile<'a>>,
+    /// Each file of the run directory, as a run-dir-relative path.
+    pub(super) expected: Vec<(String, Content<'a>)>,
+    pub(super) path_map: BTreeMap<String, String>,
+}
+
+/// Checks the paths of `files` and lists each file of the run directory.
+///
+/// # Errors
+///
+/// Returns an error for a path that leaves the run directory, or for a
+/// cache directory or `runs` directory that is a symlink.
+pub(super) fn layout<'a>(
+    mutation_cache: &Path,
+    files: &[RunFile<'a>],
+    companion: Option<&'a InstalledCompanion>,
+) -> Result<Layout<'a>, String> {
     let mut files = files.to_vec();
     files.sort_by(|left, right| left.path.cmp(right.path));
     if let Some(bad) = files.iter().find(|file| !is_contained(file.path)) {
@@ -102,8 +153,7 @@ pub fn write_run_dir(
     let runs = mutation_cache.join("runs");
     refuse_link(mutation_cache)?;
     refuse_link(&runs)?;
-    let dir = runs.join(content_hash(&files));
-    let mut expected: Vec<(String, Content<'_>)> = files
+    let mut expected: Vec<(String, Content<'a>)> = files
         .iter()
         .map(|file| (format!("files/{}", file.path), Content::Text(file.code)))
         .collect();
@@ -114,7 +164,7 @@ pub fn write_run_dir(
         .collect();
     let paths = serde_json::to_string_pretty(&path_map)
         .map_err(|error| format!("cannot serialize paths.json: {error}"))?;
-    expected.push(("paths.json".to_owned(), Content::Text(&paths)));
+    expected.push(("paths.json".to_owned(), Content::Owned(paths)));
     if let Some(companion) = companion {
         expected.extend(
             companion
@@ -122,17 +172,12 @@ pub fn write_run_dir(
                 .map(|(relative, source)| (relative.to_owned(), Content::Copy(source))),
         );
     }
-    if !matches(&dir, &expected) {
-        install(&runs, &dir, &expected).map_err(|error| {
-            format!(
-                "cannot write the mutation run directory {}: {error}",
-                dir.display()
-            )
-        })?;
-    }
-    mark_used(&dir);
-    prune_run_dirs(&runs, &dir, SystemTime::now());
-    Ok(RunDir { dir, path_map })
+    Ok(Layout {
+        runs,
+        files,
+        expected,
+        path_map,
+    })
 }
 
 /// Refuses `path` when it is a symlink, so a run never writes or removes
@@ -184,6 +229,7 @@ fn matches(dir: &Path, expected: &[(String, Content<'_>)]) -> bool {
             };
             match content {
                 Content::Text(text) => actual == text.as_bytes(),
+                Content::Owned(text) => actual == text.as_bytes(),
                 Content::Copy(source) => fs::read(source).is_ok_and(|bytes| bytes == actual),
             }
         })
@@ -297,7 +343,11 @@ const PUBLISH_ATTEMPTS: u32 = 50;
 /// The wait between two attempts of [`publish`].
 const PUBLISH_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
 
-fn write_staging(staging: &Path, expected: &[(String, Content<'_>)]) -> std::io::Result<()> {
+/// Writes each file of `expected` below `staging`.
+pub(super) fn write_staging(
+    staging: &Path,
+    expected: &[(String, Content<'_>)],
+) -> std::io::Result<()> {
     for (relative, content) in expected {
         let target = staging.join(relative);
         if let Some(parent) = target.parent() {
@@ -305,6 +355,7 @@ fn write_staging(staging: &Path, expected: &[(String, Content<'_>)]) -> std::io:
         }
         match content {
             Content::Text(text) => fs::write(&target, text)?,
+            Content::Owned(text) => fs::write(&target, text)?,
             Content::Copy(source) => {
                 fs::copy(source, &target)?;
             }
@@ -325,7 +376,9 @@ fn last_used(dir: &Path) -> Option<SystemTime> {
 /// Removes the run directories below `runs` that are not among the
 /// [`RUN_DIRS_KEPT`] most recently used ones and that no run used within
 /// [`RUN_DIR_GRACE`]. It also removes staging directories older than
-/// [`RUN_DIR_GRACE`], which a crash can leave. It never removes `in_use`.
+/// [`RUN_DIR_GRACE`], which a crash can leave, and each authored run
+/// directory that no live run owns (see `authored_run_dir`). It never
+/// removes `in_use`.
 /// A failed removal leaves the directory for a later run. It removes nothing
 /// when `runs` is a symlink, and it skips an entry that is a symlink, so it
 /// never removes a directory through a link.
@@ -341,9 +394,20 @@ fn prune_run_dirs(runs: &Path, in_use: &Path, now: SystemTime) {
             .is_ok_and(|age| age > RUN_DIR_GRACE)
     };
     let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
+    let own = super::authored_run_dir::owner_reference(runs);
     for entry in entries.flatten() {
         let path = entry.path();
         if path == in_use || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let authored = file_name
+            .to_str()
+            .filter(|name| super::authored_run_dir::is_authored_name(name));
+        if let Some(name) = authored {
+            if let Some(own) = &own {
+                super::authored_run_dir::remove_unowned(runs, name, own);
+            }
             continue;
         }
         let used = last_used(&path).unwrap_or(UNIX_EPOCH);

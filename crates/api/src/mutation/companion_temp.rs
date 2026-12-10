@@ -140,7 +140,7 @@ impl CompanionTemp {
 /// Creates the lock file at `lock_path`, locks it, and creates `dir`. An
 /// error leaves neither path. A lock file that exists gives an error of kind
 /// [`io::ErrorKind::AlreadyExists`].
-fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
+pub(super) fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
     let lock = private_options().create_new(true).open(lock_path)?;
     if let Err(error) = lock.lock().and_then(|()| create_private_dir(dir)) {
         drop(lock);
@@ -151,7 +151,7 @@ fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
 }
 
 /// Deletes `dir`. True when it is gone.
-fn remove_dir(dir: &Path) -> bool {
+pub(super) fn remove_dir(dir: &Path) -> bool {
     match fs::remove_dir_all(dir) {
         Ok(()) => true,
         Err(error) => error.kind() == io::ErrorKind::NotFound,
@@ -240,7 +240,9 @@ fn sweep_stale(parent: &Path, now: SystemTime, own: &Metadata) {
     }
 }
 
-fn remove_if_unowned(lock_path: &Path, dir: &Path, own: &Metadata) {
+/// Removes `dir` and then `lock_path` when the lock file has the owner of
+/// `own` and no live process holds its lock.
+pub(super) fn remove_if_unowned(lock_path: &Path, dir: &Path, own: &Metadata) {
     let Ok(lock) = private_options().open(lock_path) else {
         return;
     };

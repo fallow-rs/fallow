@@ -1957,6 +1957,103 @@ mod interrupt {
         );
     }
 
+    /// The text of the authored edits. No file may hold it after the run.
+    const AUTHORED_MARKER: &str = "ZZ-authored-text-6109";
+
+    /// True when a file below `root` holds [`AUTHORED_MARKER`].
+    fn holds_authored_text(root: &Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    stack.push(path);
+                } else if fs::read(&path)
+                    .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(AUTHORED_MARKER))
+                {
+                    found.push(path);
+                }
+            }
+        }
+        found
+    }
+
+    /// Issue #6109: a SIGINT during the mutant runs of a run with authored
+    /// mutants leaves no file with the authored text. A signal skips each
+    /// `Drop`, so the signal cleanup must delete the run directory.
+    #[test]
+    fn an_interrupted_run_with_authored_mutants_leaves_no_authored_text() {
+        if !has_node() {
+            return;
+        }
+        let project = slow_project();
+        let root = project.path();
+        let journal = root.join(".fallow/mutation/journal.jsonl");
+        let temp = tempfile::tempdir().expect("temp dir");
+        let document = temp.path().join("authored.json");
+        let entries = [("a1", "x + 1"), ("a2", "x * 2")].map(|(id, find)| {
+            serde_json::json!({
+                "id": id,
+                "source": "src/math.js",
+                "find": find,
+                "replace": format!("{find} + \"{AUTHORED_MARKER}\".length * 0"),
+                "intent": "adds a dead term",
+                "author": "test",
+            })
+        });
+        fs::write(&document, serde_json::to_string(&entries).expect("json")).expect("document");
+        let run_temp = temp.path().join("tmp");
+        fs::create_dir(&run_temp).expect("tmp");
+
+        let mut command = Command::new(fallow_bin());
+        scrub_analysis_env(&mut command);
+        command
+            .env("TMPDIR", &run_temp)
+            .args(["mutation", "--root"])
+            .arg(root)
+            .arg("--mutants")
+            .arg(&document)
+            .args([
+                "--all",
+                "--no-cache",
+                "--concurrency",
+                "1",
+                "--format",
+                "json",
+                "--quiet",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().expect("spawn fallow mutation");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while journal_results(&journal) < 1 {
+            assert!(
+                child.try_wait().expect("poll").is_none(),
+                "the run ended before it journaled a result"
+            );
+            assert!(Instant::now() < deadline, "no journal results in time");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            !holds_authored_text(root).is_empty(),
+            "the run directory holds the authored text while the run runs"
+        );
+        let interrupted = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .expect("kill");
+        assert!(interrupted.success());
+        let status = child.wait().expect("wait");
+        assert_eq!(status.code(), Some(130), "{status:?}");
+        let mut left = holds_authored_text(root);
+        left.extend(holds_authored_text(&run_temp));
+        assert_eq!(left, Vec::<std::path::PathBuf>::new());
+    }
+
     /// The one test writes the marker file of `DRY_RUN_MARKER`, then waits
     /// long enough for an interrupt during the dry run.
     const SLOW_DRY_RUN_TESTS: &str = "import assert from \"node:assert/strict\";\nimport { writeFileSync } from \"node:fs\";\nimport { test } from \"node:test\";\nimport { inc } from \"../src/math.js\";\ntest(\"inc\", async () => { writeFileSync(process.env.DRY_RUN_MARKER, \"\"); await new Promise((resolve) => setTimeout(resolve, 20000)); assert.equal(inc(1), 2); });\n";

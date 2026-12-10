@@ -1,13 +1,14 @@
 //! The authored-mutant steps of a run (`--mutants`) and the schedule plan,
 //! which keeps the authored mutants outside the `--max-mutants` limit.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use fallow_engine::mutation::{MutantDisposition, MutationPlan, Operator};
 use rustc_hash::FxHashSet;
 
 use super::mutation::{ProgrammaticResult, run_files};
 use crate::mutation::MutationRunOptions;
+use crate::mutation::authored_run_dir::{AuthoredRunDir, write_authored_run_dir};
 use crate::mutation::run_dir::{RunDir, write_run_dir};
 use crate::mutation::scheduler::{ScheduleOutcome, SchedulePlan, ScheduledMutant};
 
@@ -77,28 +78,20 @@ pub fn has_unretried(plan: &MutationPlan, outcome: &ScheduleOutcome) -> bool {
     })
 }
 
-/// Removes the run directory of a run with authored mutants on each exit
-/// path. Its instrumented copy holds the text of the authored edits, and the
-/// report promises that no authored text stays on disk.
-pub struct AuthoredRunDir(Option<PathBuf>);
-
-/// Writes the run directory of `plan`, with the guard that removes it after
-/// a run with authored mutants.
+/// Writes the run directory of `plan`. A run with authored mutants gets an
+/// authored run directory, whose guard removes it: its instrumented copy
+/// holds the text of the authored edits, and the report promises that no
+/// authored text stays on disk.
 pub fn write_run(
     options: &MutationRunOptions,
     plan: &MutationPlan,
     mutation_cache: &Path,
     companion: &crate::mutation::companion::InstalledCompanion,
-) -> Result<(RunDir, AuthoredRunDir), String> {
-    let run_dir = write_run_dir(mutation_cache, &run_files(plan), Some(companion))?;
-    let guard = AuthoredRunDir((!options.authored.is_empty()).then(|| run_dir.dir.clone()));
-    Ok((run_dir, guard))
-}
-
-impl Drop for AuthoredRunDir {
-    fn drop(&mut self) {
-        if let Some(dir) = &self.0 {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+) -> Result<(RunDir, Option<AuthoredRunDir>), String> {
+    let files = run_files(plan);
+    if options.authored.is_empty() {
+        return write_run_dir(mutation_cache, &files, Some(companion)).map(|dir| (dir, None));
     }
+    write_authored_run_dir(mutation_cache, &files, Some(companion))
+        .map(|(dir, guard)| (dir, Some(guard)))
 }

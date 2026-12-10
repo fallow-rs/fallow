@@ -33,6 +33,7 @@ use super::mutation_test_run_facts::TestRunFacts;
 use super::mutation_witness::WitnessSearch;
 use crate::ProgrammaticError;
 use crate::analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
+use crate::mutation::authored_run_dir::sweep_authored;
 use crate::mutation::companion::{COMPANION_FILES, install};
 use crate::mutation::discovery::{JsRuntime, discover_runtime};
 use crate::mutation::ignore_cache_dir;
@@ -945,7 +946,7 @@ fn open_stores(
     planned: &Planned,
     mutation_cache: &Path,
     runtime: &str,
-    run_dir: &Path,
+    run_dir: &RunDir,
 ) -> ProgrammaticResult<(Option<Arc<ResultCache>>, RunJournal)> {
     let root = planned.resolved.root();
     let name = planned.runner.name();
@@ -969,10 +970,7 @@ fn open_stores(
         fallow_version: env!("CARGO_PKG_VERSION").to_owned(),
         runner: name.to_owned(),
         runtime: runtime.to_owned(),
-        run_dir: run_dir
-            .file_name()
-            .map(|hash| hash.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        run_dir: run_dir.content_hash.clone(),
         runner_config: planned.runner_config.clone(),
         runner_projects: planned.runner_projects.clone(),
         scope: scope_label(options, planned.base_ref.as_deref(), root),
@@ -1147,6 +1145,10 @@ fn execute(
     if schedule.mutants.is_empty()
         && (schedule.unreached.is_empty() || schedule.test_files.is_empty())
     {
+        // A run that starts no companion writes no run directory, so the
+        // prune step does not run. An authored run directory of an earlier
+        // run that ended with `SIGKILL` must still go.
+        sweep_authored(&planned.cache_dir.join("mutation").join("runs"));
         return Ok(Execution::without_runs(options, planned));
     }
     progress(MutationProgress::Setup {
@@ -1175,13 +1177,8 @@ fn execute(
         write_run(options, plan, &mutation_cache, &companion).map_err(cache_error)?;
     let root = planned.resolved.root().to_path_buf();
     let runtime_label = format!("{} {}", runtime.kind.name(), runtime.version);
-    let (result_cache, run_journal) = open_stores(
-        options,
-        planned,
-        &mutation_cache,
-        &runtime_label,
-        &run_dir.dir,
-    )?;
+    let (result_cache, run_journal) =
+        open_stores(options, planned, &mutation_cache, &runtime_label, &run_dir)?;
     let init = init_request(planned, &root, &run_dir);
     let dry_cache = result_cache.as_ref().map(|keys| {
         let operators = planned.operators.as_deref();

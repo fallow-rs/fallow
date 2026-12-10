@@ -17,6 +17,7 @@ use super::mutation::{
     DEFAULT_RUNNER_TIMEOUT, Planned, ProgrammaticResult, guard_cache_dir, init_options, millis,
     mutation_error, plan_for, runtime_error,
 };
+use crate::mutation::authored_run_dir::{AuthoredRunDir, write_authored_run_dir};
 use crate::mutation::companion::{COMPANION_FILES, install};
 use crate::mutation::discovery::discover_runtime;
 use crate::mutation::ignore_cache_dir;
@@ -310,6 +311,32 @@ pub(super) fn start_replay_companion(
     runner_timeout: Option<Duration>,
     files: &[RunFile<'_>],
 ) -> ProgrammaticResult<Box<dyn CompanionLink>> {
+    start_replay_in(planned, runtime, runner_timeout, files, None)
+}
+
+/// Like [`start_replay_companion`] for `files` that hold authored text. The
+/// run directory is an authored run directory, and the guard removes it.
+pub(super) fn start_authored_replay_companion(
+    planned: &Planned,
+    runtime: Option<&Path>,
+    runner_timeout: Option<Duration>,
+    files: &[RunFile<'_>],
+) -> ProgrammaticResult<(Box<dyn CompanionLink>, AuthoredRunDir)> {
+    let mut guard = None;
+    let link = start_replay_in(planned, runtime, runner_timeout, files, Some(&mut guard))?;
+    let guard = guard.ok_or_else(|| replay_error("the authored run directory is missing"))?;
+    Ok((link, guard))
+}
+
+/// Starts the replay companion. With `authored`, the run directory is an
+/// authored run directory, and its guard goes to `authored`.
+fn start_replay_in(
+    planned: &Planned,
+    runtime: Option<&Path>,
+    runner_timeout: Option<Duration>,
+    files: &[RunFile<'_>],
+    authored: Option<&mut Option<AuthoredRunDir>>,
+) -> ProgrammaticResult<Box<dyn CompanionLink>> {
     let manifest = manifest()
         .map_err(|message| mutation_error("FALLOW_MUTATION_PROTOCOL_INVALID", message))?;
     let runner = planned.runner;
@@ -321,7 +348,16 @@ pub(super) fn start_replay_companion(
     let mutation_cache = planned.cache_dir.join("mutation");
     let companion = install(&mutation_cache, COMPANION_FILES)
         .map_err(|message| mutation_error("FALLOW_MUTATION_COMPANION_INTEGRITY", message))?;
-    let run_dir = write_run_dir(&mutation_cache, files, Some(&companion)).map_err(cache_error)?;
+    let run_dir = match authored {
+        None => write_run_dir(&mutation_cache, files, Some(&companion)),
+        Some(slot) => {
+            write_authored_run_dir(&mutation_cache, files, Some(&companion)).map(|(dir, guard)| {
+                *slot = Some(guard);
+                dir
+            })
+        }
+    }
+    .map_err(cache_error)?;
     let root = planned.resolved.root().to_path_buf();
     let init = InitRequest {
         root: root.to_string_lossy().into_owned(),
