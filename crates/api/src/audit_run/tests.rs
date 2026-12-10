@@ -1581,6 +1581,8 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
     let results = AnalysisResults::default();
     let boundary_edges: FxHashSet<String> = std::iter::once("domain->-app".to_string()).collect();
     let cycles: FxHashSet<String> = std::iter::once("src/a.ts|src/b.ts".to_string()).collect();
+    let dead_code: FxHashSet<String> =
+        std::iter::once("unlisted-dependency:left-pad".to_string()).collect();
 
     let snapshot = AuditKeySnapshot::from_view(&AuditAnalysesView {
         dead_code: Some(DeadCodeView {
@@ -1597,6 +1599,7 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
             unscoped_keys: Some(&UnscopedKeys {
                 boundary_edges: boundary_edges.clone(),
                 cycles: cycles.clone(),
+                dead_code: dead_code.clone(),
             }),
         }),
         ..AuditAnalysesView::default()
@@ -1604,4 +1607,5 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
 
     assert_eq!(snapshot.boundary_edges, boundary_edges);
     assert_eq!(snapshot.cycles, cycles);
+    assert_eq!(snapshot.dead_code, dead_code);
 }

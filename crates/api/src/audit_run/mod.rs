@@ -98,32 +98,56 @@ pub struct DeadCodeView<'a> {
     /// under the config of the base commit, when the change touched the config
     /// (see [`AuditKeySnapshot::own_config_unused_code`]).
     pub own_config_unused_code: Option<&'a FxHashSet<String>>,
-    /// Boundary-edge and cycle keys of the whole side before change scoping,
-    /// when the surface captured them. `None` makes the snapshot read these
-    /// keys from `results`.
+    /// Keys of the whole side captured before change scoping, when the surface
+    /// captured them. `None` makes the snapshot read these keys from `results`.
     pub unscoped_keys: Option<&'a UnscopedKeys>,
 }
 
-/// The boundary-edge and cycle keys of a whole base side.
+/// Keys of a whole base side whose identities do not contain the use-site file
+/// that the focus filter tests.
 ///
-/// A boundary-edge key is a zone pair and a cycle key is a set of files. So
-/// the base side must keep the keys of files outside the focus set. Else a
-/// boundary crossing that the change moves to another file looks new (#6105).
+/// A boundary-edge key is a zone pair, a cycle key is a set of files, and
+/// unlisted dependencies, unlisted binaries, package cycles and prop-drilling
+/// chains are keyed by package/binary name, package roots or origin component.
+/// So the base side must keep them before focus filtering; otherwise a finding
+/// moved from an unchanged file into the focus set looks new (#6105, #6113).
 #[derive(Debug, Clone, Default)]
 pub struct UnscopedKeys {
     /// Cross-zone boundary-edge keys (`<from_zone>->-<to_zone>`).
     pub boundary_edges: FxHashSet<String>,
     /// Canonical circular-dependency keys.
     pub cycles: FxHashSet<String>,
+    /// Dead-code identity keys whose identity omits the scoped use-site file
+    /// (`unlisted_dependencies`, `unlisted_binaries`, `package_cycles`,
+    /// `prop_drilling_chains`).
+    pub dead_code: FxHashSet<String>,
 }
 
 impl UnscopedKeys {
     /// Read the keys from findings that the audit did not scope yet.
     #[must_use]
     pub fn from_results(results: &AnalysisResults, root: &Path) -> Self {
+        let mut dead_code = FxHashSet::default();
+        dead_code.extend(crate::audit_keys::collection_keys(
+            &results.unlisted_dependencies,
+            root,
+        ));
+        dead_code.extend(crate::audit_keys::collection_keys(
+            &results.unlisted_binaries,
+            root,
+        ));
+        dead_code.extend(crate::audit_keys::collection_keys(
+            &results.package_cycles,
+            root,
+        ));
+        dead_code.extend(crate::audit_keys::collection_keys(
+            &results.prop_drilling_chains,
+            root,
+        ));
         Self {
             boundary_edges: crate::review_deltas::boundary_edge_keys(&results.boundary_violations),
             cycles: crate::review_deltas::cycle_keys(&results.circular_dependencies, root),
+            dead_code,
         }
     }
 }
@@ -1118,26 +1142,25 @@ fn inherited_snapshot<B: AuditBackend>(
     inherited_ref: &str,
     focus: &FxHashSet<PathBuf>,
 ) -> Result<AuditKeySnapshot, B::Error> {
-    let cache_key = backend.base_cache_key(inherited_ref, focus)?;
-    if let Some(cached) = cache_key
+    let renames = renamed_files(root, inherited_ref);
+    let inherited_focus = base_focus_files(focus, &renames);
+    let cache_key = backend.base_cache_key(inherited_ref, &inherited_focus)?;
+    if let Some(mut cached) = cache_key
         .as_ref()
         .and_then(|key| backend.load_cached_base(key))
     {
-        return Ok(remapped(cached, root, inherited_ref));
+        cached.remap_for_renames(&renames, root);
+        return Ok(cached);
     }
     let base_sha = cache_key
         .as_ref()
         .and_then(|key| backend.cached_base_sha(key));
-    let snapshot = base_snapshot(backend, root, inherited_ref, focus, base_sha)?;
+    let mut snapshot = base_snapshot(backend, root, inherited_ref, &inherited_focus, base_sha)?;
     if let Some(key) = cache_key.as_ref() {
         backend.save_cached_base(key, &snapshot);
     }
-    Ok(remapped(snapshot, root, inherited_ref))
-}
-
-fn remapped(mut snapshot: AuditKeySnapshot, root: &Path, base_ref: &str) -> AuditKeySnapshot {
-    snapshot.remap_for_renames(&renamed_files(root, base_ref), root);
-    snapshot
+    snapshot.remap_for_renames(&renames, root);
+    Ok(snapshot)
 }
 
 /// Analyze the base checkout and take its attribution keys.

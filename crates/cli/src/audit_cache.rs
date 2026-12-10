@@ -91,7 +91,12 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 31 keeps the boundary-edge and cycle keys of the whole base before
 /// focus filtering (#6105). A version-30 snapshot drops keys whose files fall
 /// outside the focus set, so a moved or inherited boundary edge looks new.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 31;
+/// Version 32 keeps the unscoped dead-code identity keys whose identities do
+/// not contain the use-site file (`unlisted_dependencies`, `unlisted_binaries`,
+/// `package_cycles`, `prop_drilling_chains`) before focus filtering (#6113). A
+/// version-31 snapshot drops those keys when their use sites fall outside the
+/// focus set, so a moved inherited finding looks new.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 32;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
