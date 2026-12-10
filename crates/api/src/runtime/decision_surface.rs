@@ -12,6 +12,7 @@ use crate::{
         ProgrammaticAnalysisContext, changed_files_for_run, resolve_programmatic_analysis_context,
         workspace_roots_for_session,
     },
+    audit_run::{AuditKeySnapshot, renamed_files},
     decision_surface::{
         BoundaryAnchor, CoordinationAnchor, DEFAULT_DECISION_CAP, DecisionInputs,
         extract_decision_surface,
@@ -51,8 +52,9 @@ pub fn run_decision_surface(
     let head = resolved
         .install(|| run_decision_analysis(&resolved, &analysis, Some(&changed_files), None))?;
     let manifests = changed_manifests(&resolved.root, &changed_files);
-    let old_paths = renamed_old_paths(&resolved.root, &resolved_base.git_ref);
-    let base = compute_base_decision_snapshot(
+    let renames = renamed_files(&resolved.root, &resolved_base.git_ref);
+    let old_paths = renamed_old_paths(&resolved.root, &renames);
+    let mut base = compute_base_decision_snapshot(
         options,
         &resolved.root,
         &resolved_base.git_ref,
@@ -62,6 +64,14 @@ pub fn run_decision_surface(
         },
         &head.config,
     )?;
+    base.keys.remap_for_renames(&renames, &resolved.root);
+    absorb_inherited_bases(
+        options,
+        &resolved.root,
+        &resolved_base.inherited_refs,
+        &head.config,
+        &mut base.keys,
+    );
     let manifest_pairs = manifest_pairs(&resolved.root, &manifests, &base);
     let workspaces =
         crate::dependency_deltas::WorkspaceLookup::new(&head.workspaces, &resolved.root);
@@ -75,13 +85,7 @@ pub fn run_decision_surface(
         &manifest_pairs,
         Some(&workspaces),
     );
-    let deltas = build_decision_deltas(
-        &head,
-        &base,
-        &old_paths,
-        &dependency_anchors,
-        workspace_packages,
-    );
+    let deltas = build_decision_deltas(&head, &base, &dependency_anchors, workspace_packages);
     let surface = build_surface(
         options,
         &head,
@@ -146,11 +150,11 @@ fn changed_manifests(root: &Path, changed_files: &FxHashSet<PathBuf>) -> Vec<Str
 
 /// The base-relative path of each file that the change renamed, keyed by its
 /// root-relative head path.
-///
-/// Best effort: when git fails, a renamed file reads as new.
-fn renamed_old_paths(root: &Path, base_ref: &str) -> FxHashMap<String, String> {
-    fallow_engine::changed_files::try_get_renamed_files(root, base_ref)
-        .unwrap_or_default()
+fn renamed_old_paths(
+    root: &Path,
+    renames: &[fallow_engine::changed_files::RenamedFile],
+) -> FxHashMap<String, String> {
+    renames
         .iter()
         .map(|rename| {
             (
@@ -321,6 +325,39 @@ fn filter_decision_results(
     }
 }
 
+/// Merge the decision keys of each inherited base into `base`, by the rules
+/// of the audit: a key that an inherited base has is not new, and a public
+/// export that an inherited base dropped is not a removal of the change.
+///
+/// An inherited base that cannot be analyzed is skipped, so the comparison
+/// stays the stricter one against the primary base, as in the audit.
+fn absorb_inherited_bases(
+    options: &DecisionSurfaceOptions,
+    current_root: &Path,
+    inherited_refs: &[String],
+    head_config: &fallow_config::ResolvedConfig,
+    base: &mut AuditKeySnapshot,
+) {
+    let no_manifests = BaseManifests {
+        manifests: &[],
+        old_paths: &FxHashMap::default(),
+    };
+    for inherited_ref in inherited_refs {
+        let Ok(inherited) = compute_base_decision_snapshot(
+            options,
+            current_root,
+            inherited_ref,
+            &no_manifests,
+            head_config,
+        ) else {
+            continue;
+        };
+        let mut keys = inherited.keys;
+        keys.remap_for_renames(&renamed_files(current_root, inherited_ref), current_root);
+        base.absorb_inherited(keys);
+    }
+}
+
 fn compute_base_decision_snapshot(
     options: &DecisionSurfaceOptions,
     current_root: &Path,
@@ -373,68 +410,41 @@ fn compute_base_decision_snapshot(
 
 #[derive(Default)]
 struct DecisionSnapshot {
-    boundary_edges: FxHashSet<String>,
-    cycles: FxHashSet<String>,
-    public_api: FxHashSet<String>,
-    public_api_consumers: FxHashMap<String, Vec<String>>,
-    /// Base text of each changed manifest, keyed by root-relative path.
+    /// The boundary-edge, cycle and public-export keys, with the public-export
+    /// consumers. These use the audit snapshot type, so an inherited base
+    /// merges by the same rules as in the audit. The other key sets stay empty.
+    keys: AuditKeySnapshot,
+    /// Base text of each changed manifest, keyed by root-relative path. Only
+    /// the primary base supplies these, as in the audit.
     manifests: FxHashMap<String, String>,
 }
 
 fn snapshot_from_decision_analysis(analysis: &DecisionAnalysis) -> DecisionSnapshot {
     DecisionSnapshot {
-        boundary_edges: crate::review_deltas::boundary_edge_keys(
-            &analysis.results.boundary_violations,
-        ),
-        cycles: crate::review_deltas::cycle_keys(
-            &analysis.results.circular_dependencies,
-            &analysis.root,
-        ),
-        public_api: analysis.public_api.clone(),
-        public_api_consumers: analysis.public_api_consumers.clone(),
+        keys: AuditKeySnapshot {
+            boundary_edges: crate::review_deltas::boundary_edge_keys(
+                &analysis.results.boundary_violations,
+            ),
+            cycles: crate::review_deltas::cycle_keys(
+                &analysis.results.circular_dependencies,
+                &analysis.root,
+            ),
+            public_api: analysis.public_api.clone(),
+            public_api_consumers: analysis.public_api_consumers.clone(),
+            ..AuditKeySnapshot::default()
+        },
         manifests: FxHashMap::default(),
     }
-}
-
-/// Move the base public-export keys onto the head path of each renamed file,
-/// so a `git mv` of an entry is neither an addition nor a removal.
-/// `old_paths` maps a head path to its base path. The consumer paths stay base
-/// paths: they name the files that imported the export at the base.
-pub(super) fn base_public_api_on_head_paths(
-    public_api: &FxHashSet<String>,
-    consumers: &FxHashMap<String, Vec<String>>,
-    old_paths: &FxHashMap<String, String>,
-) -> (FxHashSet<String>, FxHashMap<String, Vec<String>>) {
-    let head_path_of: FxHashMap<String, String> = old_paths
-        .iter()
-        .map(|(head_path, base_path)| (base_path.clone(), head_path.clone()))
-        .collect();
-    let public_api = public_api
-        .iter()
-        .map(|key| crate::audit_keys::remap_public_export_key(key, &head_path_of))
-        .collect();
-    let consumers = consumers
-        .iter()
-        .map(|(key, files)| {
-            (
-                crate::audit_keys::remap_public_export_key(key, &head_path_of),
-                files.clone(),
-            )
-        })
-        .collect();
-    (public_api, consumers)
 }
 
 fn build_decision_deltas(
     head: &DecisionAnalysis,
     base: &DecisionSnapshot,
-    old_paths: &FxHashMap<String, String>,
     dependency_anchors: &[crate::decision_surface::DependencyAnchor],
     workspace_packages: Vec<String>,
 ) -> ReviewDeltas {
-    let head_snapshot = snapshot_from_decision_analysis(head);
-    let (base_public_api, base_public_api_consumers) =
-        base_public_api_on_head_paths(&base.public_api, &base.public_api_consumers, old_paths);
+    let head_snapshot = snapshot_from_decision_analysis(head).keys;
+    let base = &base.keys;
     let mut deltas = fallow_output::ReviewDeltas {
         boundary_introduced: crate::review_deltas::introduced_keys(
             &head_snapshot.boundary_edges,
@@ -446,12 +456,12 @@ fn build_decision_deltas(
         ),
         public_api_added: crate::review_deltas::introduced_keys(
             &head_snapshot.public_api,
-            &base_public_api,
+            &base.public_api,
         ),
         public_api_removed: crate::review_deltas::public_api_removals(
             &head_snapshot.public_api,
-            &base_public_api,
-            &base_public_api_consumers,
+            base.public_api_removal_base(),
+            &base.public_api_consumers,
         ),
         public_api_changed: Vec::new(),
         dependency_added: Vec::new(),
@@ -661,6 +671,100 @@ mod tests {
             max_decisions: None,
         };
         super::super::run_decision_surface(&options).expect("decision surface should run");
+    }
+
+    /// A feature branch that tracks its own upstream and merged the default
+    /// branch. The default branch added the public export `fresh` and removed
+    /// the public export `old`. The change did neither.
+    fn branch_that_merged_the_default_branch(root: &Path) -> String {
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name": "lib", "version": "1.0.0", "exports": {".": "./index.ts"}}"#,
+        )
+        .expect("write manifest");
+        std::fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"publicPackages": ["lib"]}"#,
+        )
+        .expect("write config");
+        std::fs::write(
+            root.join("index.ts"),
+            "export const kept = 1;\nexport const old = 2;\n",
+        )
+        .expect("write entry");
+        git(root, &["init", "-b", "main"]);
+        git(root, &["add", "."]);
+        commit(root, "initial");
+        let origin = root.to_string_lossy().into_owned();
+        git(root, &["remote", "add", "origin", &origin]);
+
+        git(root, &["checkout", "-b", "feature"]);
+        std::fs::write(root.join("feature.ts"), "export const feature = 1;\n")
+            .expect("write feature");
+        git(root, &["add", "."]);
+        commit(root, "feature");
+        git(
+            root,
+            &["update-ref", "refs/remotes/origin/feature", "feature"],
+        );
+        git(root, &["branch", "--set-upstream-to", "origin/feature"]);
+        let pushed = fallow_engine::git_fixture::fixture_git_capture(root, &["rev-parse", "HEAD"]);
+
+        git(root, &["checkout", "main"]);
+        std::fs::write(
+            root.join("index.ts"),
+            "export const kept = 1;\nexport const fresh = 3;\n",
+        )
+        .expect("write default entry");
+        git(root, &["add", "."]);
+        commit(root, "default branch change");
+        git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+        git(root, &["checkout", "feature"]);
+        git(root, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+        pushed.trim().to_owned()
+    }
+
+    /// The signal key of each decision, then each emitted signal id.
+    fn decision_signals(root: &Path, base: Option<String>) -> (Vec<String>, Vec<String>) {
+        let options = DecisionSurfaceOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                ..AnalysisOptions::default()
+            },
+            base,
+            max_decisions: None,
+        };
+        let surface = super::super::run_decision_surface(&options)
+            .expect("decision surface should run")
+            .surface;
+        let keys = surface
+            .decisions
+            .iter()
+            .map(|decision| decision.signal_key.clone())
+            .collect();
+        (keys, surface.emitted_signal_ids)
+    }
+
+    #[test]
+    fn decision_surface_treats_the_changes_of_an_inherited_base_as_inherited() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        let pushed = branch_that_merged_the_default_branch(root);
+
+        // Against the pushed branch alone, the merged default-branch work
+        // reads as a change of this branch.
+        let (single_base, _) = decision_signals(root, Some(pushed));
+        assert_eq!(single_base, ["index.ts::fresh", "removed:index.ts::old"]);
+
+        // The detected base names the merged default branch as inherited, so
+        // none of that work is a decision of the change.
+        let (inherited, emitted) = decision_signals(root, None);
+        assert!(
+            inherited.is_empty() && emitted.is_empty(),
+            "the inherited base must absorb the default-branch work: {inherited:?}"
+        );
     }
 
     fn commit(root: &Path, message: &str) {
