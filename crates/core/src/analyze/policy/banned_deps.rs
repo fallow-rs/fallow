@@ -484,14 +484,12 @@ fn visit_fallback_source_sites(module: &ModuleInfo, check_site: &mut impl FnMut(
         let anchor = anchor_span_start(re_export.statement_span, re_export.span);
         check_site(&re_export.source, re_export.is_type_only, anchor);
     }
-    for req in &module.require_calls {
-        check_site(&req.source, req.is_type_only, req.span.start);
-    }
-    for dynamic in &module.dynamic_imports {
-        if !dynamic.is_speculative {
-            check_site(&dynamic.source, false, dynamic.span.start);
-        }
-    }
+    super::visit_runtime_import_sites(
+        module,
+        |_kind, source, _destructured, is_type_only, span_start| {
+            check_site(source, is_type_only, span_start);
+        },
+    );
 }
 
 /// Anchor a multi-binding statement on its statement start so one statement

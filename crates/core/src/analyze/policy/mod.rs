@@ -9,7 +9,9 @@ use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 
 use fallow_config::{EffectKind, ResolvedConfig, RulePackRule, RulePackRuleKind, Severity};
-use fallow_types::extract::{CalleeUse, ImportedName, ModuleInfo, SinkShape};
+use fallow_types::extract::{
+    CalleeUse, ImportLoadKind, ImportedName, ModuleInfo, SemanticFact, SinkShape,
+};
 use fallow_types::output::IssueAction;
 use fallow_types::output_dead_code::PolicyViolationFinding;
 use fallow_types::results::{PolicyRuleKind, PolicyViolation, PolicyViolationSeverity};
@@ -111,11 +113,12 @@ pub(super) struct PolicyAnalysisInput<'a> {
 /// is reported per call or
 /// `new` site, so a suppression comment covers only the site on its next line.
 /// Banned-effect matching also reports one finding per site, and reads calls
-/// only. Banned-import matching is segment-aware on the RAW
-/// specifier over imports and re-exports; `require()` calls and dynamic
-/// `import()` are documented false negatives in v1. A rule with `allowNames`
-/// reports each site that does not bind a listed name, with the binding in
-/// `matched`.
+/// only. Banned-import matching is segment-aware on the RAW specifier over
+/// static imports, re-exports, literal `require()` / `import x = require()`
+/// calls, and non-speculative literal dynamic `import()` expressions. A rule
+/// with `allowNames` reports each site that does not bind a listed name, with
+/// the binding in `matched`; non-destructured `require()` and dynamic `import()`
+/// forms map to `*`.
 ///
 /// Multi-rule matching is intentionally asymmetric: for `banned-call` the
 /// first applicable rule in config order wins per callee (mirroring the
@@ -489,8 +492,9 @@ fn compile_rules(config: &ResolvedConfig) -> Vec<CompiledRule<'_>> {
     rules
 }
 
-/// Emit one finding per `banned-import` rule match over the module's imports
-/// and re-exports.
+/// Emit one finding per `banned-import` rule match over the module's static
+/// imports, re-exports, literal `require()` calls, and non-speculative
+/// dynamic `import()` expressions.
 struct PolicyCollectionInput<'a> {
     in_scope: &'a [(usize, &'a CompiledRule<'a>)],
     module: &'a ModuleInfo,
@@ -502,12 +506,73 @@ struct PolicyCollectionInput<'a> {
     violations: &'a mut Vec<PolicyViolation>,
 }
 
+/// Source form of a runtime import site yielded by [`visit_runtime_import_sites`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RuntimeImportKind {
+    Require,
+    DynamicImport,
+}
+
+/// Visit literal `require()`, `import x = require()`, and non-speculative
+/// dynamic `import()` sites in `module`, yielding `(kind, source,
+/// destructured_names, is_type_only, span_start)`.
+fn visit_runtime_import_sites<'a>(
+    module: &'a ModuleInfo,
+    mut visit: impl FnMut(RuntimeImportKind, &'a str, &'a [String], bool, u32),
+) {
+    for req in &module.require_calls {
+        visit(
+            RuntimeImportKind::Require,
+            &req.source,
+            &req.destructured_names,
+            req.is_type_only,
+            req.span.start,
+        );
+    }
+    for dynamic in &module.dynamic_imports {
+        if !dynamic.is_speculative {
+            visit(
+                RuntimeImportKind::DynamicImport,
+                &dynamic.source,
+                &dynamic.destructured_names,
+                false,
+                dynamic.span.start,
+            );
+        }
+    }
+}
+
+/// Byte offsets of `dynamic_imports` entries that represent non-`import()`
+/// runtime references (`new URL(..., import.meta.url)`, `child_process.fork()`,
+/// `pino` transport targets, `node:module register()`, or path references).
+fn non_import_dynamic_spans(module: &ModuleInfo) -> FxHashSet<u32> {
+    if module.dynamic_imports.is_empty() || module.semantic_facts.is_empty() {
+        return FxHashSet::default();
+    }
+    module
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            SemanticFact::ImportLoadKindOverride(override_fact)
+                if matches!(
+                    override_fact.kind,
+                    ImportLoadKind::OutOfThread | ImportLoadKind::PathReference
+                ) =>
+            {
+                Some(override_fact.span_start)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn collect_banned_imports(input: &mut PolicyCollectionInput<'_>) {
     let ctx = BannedImportCtx {
         node: input.node,
         suppressions: input.suppressions,
         line_offsets_by_file: input.line_offsets_by_file,
     };
+    let mut non_import_spans: Option<FxHashSet<u32>> = None;
     for (_, rule) in input.in_scope {
         if rule.rule.kind != RulePackRuleKind::BannedImport {
             continue;
@@ -549,6 +614,87 @@ fn collect_banned_imports(input: &mut PolicyCollectionInput<'_>) {
                 input.violations,
             );
         }
+        let non_import_spans =
+            non_import_spans.get_or_insert_with(|| non_import_dynamic_spans(input.module));
+        let mut seen_runtime_sites: FxHashSet<(&str, Option<&str>, u32)> = FxHashSet::default();
+        visit_runtime_import_sites(
+            input.module,
+            |kind, source, destructured_names, is_type_only, span_start| {
+                if kind == RuntimeImportKind::DynamicImport
+                    && non_import_spans.contains(&span_start)
+                {
+                    return;
+                }
+                push_runtime_banned_import_sites(
+                    &ctx,
+                    rule,
+                    severity,
+                    source,
+                    destructured_names,
+                    is_type_only,
+                    span_start,
+                    &mut seen_runtime_sites,
+                    input.violations,
+                );
+            },
+        );
+    }
+}
+
+/// Evaluate one literal `require()` or dynamic `import()` site for a
+/// `banned-import` rule. When `allowNames` is set and the site records static
+/// destructured or member names, each name is checked individually; otherwise
+/// the site is evaluated once as `*`. Deduplicates by `(source, binding,
+/// span_start)` so shared local loader functions report one finding per site.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "borrows emission context, rule, site fields, and dedup set without allocating a carrier"
+)]
+fn push_runtime_banned_import_sites<'a>(
+    ctx: &BannedImportCtx<'_>,
+    rule: &CompiledRule<'_>,
+    severity: PolicyViolationSeverity,
+    source: &'a str,
+    destructured_names: &'a [String],
+    is_type_only: bool,
+    span_start: u32,
+    seen_runtime_sites: &mut FxHashSet<(&'a str, Option<&'a str>, u32)>,
+    violations: &mut Vec<PolicyViolation>,
+) {
+    if rule.rule.ignore_type_only && is_type_only {
+        return;
+    }
+    if !rule.rule.allow_names.is_empty() && !destructured_names.is_empty() {
+        for name in destructured_names {
+            if !seen_runtime_sites.insert((source, Some(name.as_str()), span_start)) {
+                continue;
+            }
+            push_banned_import_if_matched(
+                ctx,
+                rule,
+                severity,
+                &BannedImportSite {
+                    source,
+                    binding: ImportBinding::Name(name.as_str()),
+                    is_type_only,
+                    span_start,
+                },
+                violations,
+            );
+        }
+    } else if seen_runtime_sites.insert((source, None, span_start)) {
+        push_banned_import_if_matched(
+            ctx,
+            rule,
+            severity,
+            &BannedImportSite {
+                source,
+                binding: ImportBinding::Star,
+                is_type_only,
+                span_start,
+            },
+            violations,
+        );
     }
 }
 

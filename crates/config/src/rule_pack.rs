@@ -208,11 +208,12 @@ pub struct RulePackRule {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub callees: Vec<String>,
     /// Import specifiers to ban (`banned-import` only). Matched segment-aware
-    /// against the RAW specifier: `moment` covers `moment` and
-    /// `moment/locale/nl` but not `moment-timezone`. A trailing `/*` form,
-    /// such as `@org/ui/*`, matches subpaths only (`@org/ui/internal`) and
-    /// not the package root (`@org/ui`). Aliased or rewritten specifiers
-    /// (e.g. `npm:moment`) are not matched.
+    /// against the RAW specifier across static imports, re-exports, literal
+    /// `require()` / `import x = require()`, and literal dynamic `import()`:
+    /// `moment` covers `moment` and `moment/locale/nl` but not `moment-timezone`.
+    /// A trailing `/*` form, such as `@org/ui/*`, matches subpaths only
+    /// (`@org/ui/internal`) and not the package root (`@org/ui`). Aliased or
+    /// rewritten specifiers (e.g. `npm:moment`) are not matched.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub specifiers: Vec<String>,
     /// Imported names that a matched specifier may still bind (`banned-import`
@@ -221,10 +222,10 @@ pub struct RulePackRule {
     /// `import { Mesh as Vector3 }` binds `Mesh`. The list applies to every
     /// `specifiers` entry and to its subpaths.
     ///
-    /// A namespace import, a star re-export and a side-effect import always
-    /// report, because they cannot be proven to stay in the list. `allowNames`
-    /// does not cover `require()`, `import()` or `import x = require()`, because
-    /// `banned-import` does not read them.
+    /// Destructured `require()` and `import()` bindings and direct
+    /// `(await import(...)).name` reads allow listed names. Namespace, star,
+    /// side-effect, and other `require()` or `import()` forms always report,
+    /// because fallow cannot prove that they stay in the list.
     ///
     /// A nonempty list changes `matched` to `<specifier>: <binding>`, so it
     /// changes the baseline keys of the rule. Empty or absent keeps the raw
@@ -300,10 +301,9 @@ pub struct RulePackRule {
     /// `@gdp-ts/core.Proof` and `@gdp-ts/core.Named`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proof_types: Vec<RulePackSymbol>,
-    /// When `true`, type-only imports (`import type ...` and type-only
-    /// re-exports) are ignored by `banned-import`; type-only exports are
-    /// ignored by `banned-export`. Defaults to `false`: type-only sites are
-    /// flagged too.
+    /// When `true`, type-only imports (`import type ...`, `import type X = require(...)`,
+    /// and type-only re-exports) are ignored by `banned-import`; type-only exports are
+    /// ignored by `banned-export`. Defaults to `false`: type-only sites are flagged too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_type_only: bool,
     /// Optional include globs (project-root-relative). Empty or absent means

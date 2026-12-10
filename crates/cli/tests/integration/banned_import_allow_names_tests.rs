@@ -212,9 +212,101 @@ fn absent_or_empty_list_keeps_the_raw_specifier_and_the_note() {
 }
 
 #[test]
-fn runtime_loads_stay_out_of_scope_with_a_positive_control() {
-    let source = "import fs = require('three');\nconst a = require('three');\nconst b = await import('three');\nimport { Mesh } from 'three';\n";
-    assert_eq!(check(source, MATHS_ONLY), expected(&[(4, "three: Mesh")]));
+fn runtime_loads_report_star_unless_destructured_into_allowed_names() {
+    let source = concat!(
+        "import fs = require('three');\n",
+        "const a = require('three');\n",
+        "const b = await import('three');\n",
+        "const { Vector3 } = await import('three');\n",
+        "const { Mesh, Vector3: V2 } = await import('three');\n",
+        "const { Quaternion } = require('three');\n",
+        "const { Group } = require('three');\n",
+        "const { Vector3: V3, ...rest } = await import('three');\n",
+        "import { Mesh as M2 } from 'three';\n",
+    );
+    assert_eq!(
+        check(source, MATHS_ONLY),
+        expected(&[
+            (1, "three: *"),
+            (2, "three: *"),
+            (3, "three: *"),
+            (5, "three: Mesh"),
+            (7, "three: Group"),
+            (8, "three: *"),
+            (9, "three: Mesh"),
+        ])
+    );
+}
+
+#[test]
+fn banned_import_catches_literal_dynamic_import_and_require_without_allow_names() {
+    let source = concat!(
+        "import { OrbitControls } from 'three/addons/OrbitControls.js';\n",
+        "export async function load() {\n",
+        "  const m = await import('three/addons/GLTFLoader.js');\n",
+        "  const r = require('three/addons/DRACOLoader.js');\n",
+        "  return [OrbitControls, m, r];\n",
+        "}\n",
+    );
+    let dir = project(source, "");
+    std::fs::write(
+        dir.path().join("pack.json"),
+        r#"{ "version": 1, "name": "repro", "rules": [
+            { "id": "no-addons", "kind": "banned-import", "specifiers": ["three/addons/*"] }
+        ] }"#,
+    )
+    .expect("write pack");
+    let output = run_policy(dir.path(), &[]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(
+        findings(&parse_json(&output)),
+        expected(&[
+            (1, "three/addons/OrbitControls.js"),
+            (3, "three/addons/GLTFLoader.js"),
+            (4, "three/addons/DRACOLoader.js"),
+        ])
+    );
+}
+
+#[test]
+fn banned_import_skips_new_url_and_deduplicates_local_loader_calls() {
+    let source = concat!(
+        "const entryUrl = new URL('./entry.ts', import.meta.url);\n",
+        "const load = () => import('three');\n",
+        "export async function run() {\n",
+        "  const a = await load();\n",
+        "  const b = await load();\n",
+        "  const direct = await import('./entry.ts');\n",
+        "  return [entryUrl, a, b, direct];\n",
+        "}\n",
+    );
+    let dir = project(source, "");
+    std::fs::write(
+        dir.path().join("pack.json"),
+        r#"{ "version": 1, "name": "repro", "rules": [
+            { "id": "no-entry", "kind": "banned-import", "specifiers": ["./entry.ts"] },
+            { "id": "no-three", "kind": "banned-import", "specifiers": ["three"] }
+        ] }"#,
+    )
+    .expect("write pack");
+    let output = run_policy(dir.path(), &[]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(
+        findings(&parse_json(&output)),
+        expected(&[(2, "three"), (6, "./entry.ts")])
+    );
+}
+
+#[test]
+fn allow_names_checks_direct_awaited_import_member_reads() {
+    let source = concat!(
+        "export async function run() {\n",
+        "  const V = (await import('three')).Vector3;\n",
+        "  const M = (await import('three')).Mesh;\n",
+        "  return [V, M];\n",
+        "}\n",
+    );
+    assert_eq!(check(source, MATHS_ONLY), expected(&[(3, "three: Mesh")]));
 }
 
 #[test]
