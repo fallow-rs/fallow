@@ -33,7 +33,11 @@ const recordProjectOutcome = (state, query, result) => {
   }
   if (result.assertion === "confirmed-no-static-references") {
     state.no_static_references_count += 1;
-    if (result.data.closed_world_eligible && query.symbol.declarationKind === "class_method") {
+    if (
+      result.data.closed_world_eligible &&
+      result.data.edit_blockers.length === 0 &&
+      query.symbol.declarationKind === "class_method"
+    ) {
       state.fix_eligible_count += 1;
     }
     return;

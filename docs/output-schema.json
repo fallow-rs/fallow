@@ -27065,6 +27065,13 @@
           ],
           "description": "Exact declaration guard required before a source edit."
         },
+        "edit_blockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SemanticEditBlocker"
+          },
+          "description": "Reasons why automatic source edits are withheld for this candidate even\nwhen semantic evidence is complete."
+        },
         "reason_code": {
           "anyOf": [
             {
@@ -44869,6 +44876,16 @@
         "entry_point"
       ],
       "description": "One published entry point that a signature comparison skipped.\n\nA reason is a gap reason code of the type-aware protocol, such as\n`unknown-entry-point` or `blocking-diagnostics`. It can also be\n`declaration-file`, `wildcard-subpath`, `evidence-limit`, or\n`signatures-unavailable`. The set is open: a reader must accept a reason\nthat it does not know."
+    },
+    "SemanticEditBlocker": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "attached-comment",
+          "description": "Source comments are attached to the declaration and must be reviewed\nbefore editing or removing it."
+        }
+      ],
+      "description": "Stable reason why a semantically confirmed finding is withheld from\nautomatic source edits while remaining semantically complete."
     }
   }
 }

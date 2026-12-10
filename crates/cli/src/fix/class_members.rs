@@ -56,10 +56,9 @@ pub(super) fn apply_class_member_fixes(input: ClassMemberFixInput<'_>) {
     let mut by_file: FxHashMap<PathBuf, Vec<&UnusedClassMemberFinding>> = FxHashMap::default();
     for finding in findings {
         if finding.member.kind != fallow_types::extract::MemberKind::ClassMethod
-            || !finding
-                .semantic
-                .as_ref()
-                .is_some_and(|decision| decision.closed_world_eligible)
+            || !finding.semantic.as_ref().is_some_and(|decision| {
+                decision.closed_world_eligible && decision.edit_blockers.is_empty()
+            })
         {
             continue;
         }
@@ -191,6 +190,7 @@ fn plan_members<'a>(
         let decision = finding.semantic.as_ref()?;
         if decision.decision != SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
             || !decision.closed_world_eligible
+            || !decision.edit_blockers.is_empty()
             || decision.subject.line != finding.member.line
             || decision.subject.col != finding.member.col
             || decision.subject.local_name != finding.member.member_name
@@ -368,6 +368,7 @@ mod tests {
                 end,
                 declaration_sha256: sha256_hex(&source.as_bytes()[start..end]),
             }),
+            edit_blockers: Vec::new(),
             reason_code: None,
             explanation: "Guarded fix is available.".to_string(),
             actions: Vec::new(),
@@ -623,5 +624,38 @@ mod tests {
         assert_eq!(plan.skipped()[0].reason, SkipReason::ContentChanged);
         assert!(fixes.is_empty());
         assert_eq!(std::fs::read_to_string(path).unwrap(), changed);
+    }
+
+    #[test]
+    fn refuses_a_class_member_with_an_edit_blocker() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("src/worker.ts");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let source = "class Worker {\n  /** Registered by host. */\n  execute(): void {}\n}\n";
+        std::fs::write(&path, source).unwrap();
+        let mut finding = eligible_finding(path.clone(), source);
+        finding.member.line = 3;
+        let decision = finding.semantic.as_mut().unwrap();
+        decision.subject.line = 3;
+        decision.edit_blockers = vec![fallow_types::semantic::SemanticEditBlocker::AttachedComment];
+        let mut hashes = CapturedHashes::default();
+        hashes.insert(path.clone(), xxhash_rust::xxh3::xxh3_64(source.as_bytes()));
+        let mut plan = FixPlan::for_root(directory.path()).unwrap();
+        let mut fixes = Vec::new();
+
+        apply_class_member_fixes(ClassMemberFixInput {
+            root: directory.path(),
+            findings: &[finding],
+            hashes: &hashes,
+            plan: &mut plan,
+            output: OutputFormat::Json,
+            dry_run: false,
+            fixes: &mut fixes,
+        });
+        let outcome = plan.commit();
+
+        assert!(outcome.failed.is_empty());
+        assert!(fixes.is_empty());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     }
 }

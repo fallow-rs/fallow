@@ -303,6 +303,7 @@ fn a_complete_semantic_verdict_cannot_reopen_a_caveated_mutation() {
         framework_contract: None,
         closed_world_eligible: false,
         edit_guard: None,
+        edit_blockers: Vec::new(),
         reason_code: None,
         explanation: String::new(),
         actions: Vec::new(),
@@ -360,6 +361,7 @@ fn a_complete_semantic_verdict_cannot_reopen_a_caveated_class_member() {
         framework_contract: None,
         closed_world_eligible: true,
         edit_guard: None,
+        edit_blockers: Vec::new(),
         reason_code: None,
         explanation: "closed world proved".to_string(),
         actions: Vec::new(),
@@ -390,5 +392,71 @@ fn a_complete_semantic_verdict_cannot_reopen_a_caveated_class_member() {
         Some(INCOMPLETE_EVIDENCE_NOTE),
         "the withheld action says why, rather than repeating a closed-world explanation \
              computed over a program the run did not fully read"
+    );
+}
+
+#[test]
+fn edit_blockers_withhold_auto_fixable_on_exports_types_and_class_members() {
+    use crate::semantic::{
+        SemanticCandidateDecision, SemanticCandidateDecisionKind, SemanticCompleteness,
+        SemanticEditBlocker, SemanticNamespace, SemanticSymbol,
+    };
+
+    let blocked = |closed_world_eligible| SemanticCandidateDecision {
+        query_id: 0,
+        subject: SemanticSymbol {
+            path: PathBuf::from("/p/src/mod.ts"),
+            namespace: SemanticNamespace::Value,
+            declaration_kind: "function".to_string(),
+            exported_name: "docUnused".to_string(),
+            local_name: "docUnused".to_string(),
+            owner: None,
+            line: 2,
+            col: 0,
+        },
+        decision: SemanticCandidateDecisionKind::ConfirmedNoStaticReferences,
+        status: SemanticCompleteness::Complete,
+        owning_projects: vec!["tsconfig.json".to_string()],
+        evidence: Vec::new(),
+        contract: None,
+        framework_contract: None,
+        closed_world_eligible,
+        edit_guard: None,
+        edit_blockers: vec![SemanticEditBlocker::AttachedComment],
+        reason_code: None,
+        explanation:
+            "Review the attached source comment before editing or removing this declaration."
+                .to_string(),
+        actions: Vec::new(),
+        total_evidence_count: 0,
+        truncated: false,
+        omissions: Vec::new(),
+    };
+
+    let mut export_finding = UnusedExportFinding::with_actions(export("docUnused"));
+    export_finding.set_semantic_decision(blocked(false));
+    assert!(
+        !export_finding
+            .actions
+            .iter()
+            .any(IssueAction::is_auto_fixable)
+    );
+
+    let mut type_finding = UnusedTypeFinding::with_actions(export("DocType"));
+    type_finding.set_semantic_decision(blocked(false));
+    assert!(
+        !type_finding
+            .actions
+            .iter()
+            .any(IssueAction::is_auto_fixable)
+    );
+
+    let mut member_finding = UnusedClassMemberFinding::with_actions(class_member("documented"));
+    member_finding.set_semantic_decision(blocked(true));
+    assert!(
+        !member_finding
+            .actions
+            .iter()
+            .any(IssueAction::is_auto_fixable)
     );
 }

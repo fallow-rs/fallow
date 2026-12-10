@@ -89,12 +89,18 @@ const {
   isNamespaceImport,
   isPropertyAccessExpression,
   isPrivateIdentifier,
+  isSourceFile,
   isStringLiteralLikeNode,
   isTypeNode,
   isTypeQueryNode,
+  isVariableDeclaration,
+  isVariableStatement,
 } = ast;
 
 const ATTACHED_COMMENT_PATTERN = /\/\/|\/\*/u;
+const LINE_TERMINATOR = /[\r\n\u2028\u2029]/u;
+const TRAILING_SAME_LINE_TRIVIA =
+  /^[ \t]*(?:\/\*[^\r\n\u2028\u2029]*?\*\/[ \t]*)*(?:\/\/[^\r\n\u2028\u2029]*)?(?:\r\n|[\r\n\u2028\u2029])/u;
 const DECLARATION_KINDS = new Set([
   "export",
   "class",
@@ -819,13 +825,55 @@ const sameNamedMemberCount = (declaration) => {
   return owner?.members?.filter((member) => declarationName(member) === name).length ?? 0;
 };
 
-const hasAttachedComment = (declaration) => {
-  const sourceFile = declaration.getSourceFile();
-  const trivia = sourceFile.text.slice(
-    declaration.getFullStart(),
-    declaration.getStart(sourceFile),
-  );
+const nodeHasAttachedComment = (node) => {
+  const sourceFile = node.getSourceFile();
+  const fullStart = node.getFullStart();
+  let trivia = sourceFile.text.slice(fullStart, node.getStart(sourceFile));
+  if (fullStart > 0 && !LINE_TERMINATOR.test(sourceFile.text[fullStart - 1])) {
+    trivia = trivia.replace(TRAILING_SAME_LINE_TRIVIA, "");
+  }
   return ATTACHED_COMMENT_PATTERN.test(trivia);
+};
+
+const commentCandidatesForDeclaration = (declaration) => {
+  if (isSourceFile(declaration)) return [];
+  const candidates = [declaration];
+  const statement = declaration.parent?.parent;
+  if (isVariableDeclaration(declaration) && statement && isVariableStatement(statement)) {
+    candidates.push(statement);
+  }
+  return candidates;
+};
+
+const hasAttachedComment = (project, declaration, anchor) => {
+  const candidates = [];
+  const sameFileAsAnchor = !anchor || anchor.getSourceFile() === declaration.getSourceFile();
+  if (sameFileAsAnchor) {
+    candidates.push(...commentCandidatesForDeclaration(declaration));
+    if (!isSourceFile(declaration) && !ownerDeclaration(declaration)) {
+      const namespaces = declarationNamespaces(declaration);
+      const symbol = symbolForDeclaration(project, declaration);
+      const sourceFile = declaration.getSourceFile();
+      for (const merged of declarationsForSymbol(project, symbol)) {
+        if (
+          merged !== declaration &&
+          merged.getSourceFile() === sourceFile &&
+          [...declarationNamespaces(merged)].some((ns) => namespaces.has(ns))
+        ) {
+          candidates.push(...commentCandidatesForDeclaration(merged));
+        }
+      }
+    }
+  }
+  if (anchor) {
+    candidates.push(anchor);
+    if (anchor.parent && isExportDeclaration(anchor.parent)) {
+      candidates.push(anchor.parent);
+    } else if (anchor.parent?.parent && isExportDeclaration(anchor.parent.parent)) {
+      candidates.push(anchor.parent.parent);
+    }
+  }
+  return candidates.some(nodeHasAttachedComment);
 };
 
 const heritageRelation = (clause, declaration) => {
@@ -978,8 +1026,9 @@ const resolveSymbolQuery = (
   if (sameNamedMemberCount(primary.declaration) > 1 && !accessorPairExists(primary.declaration)) {
     declarationUncertainties.add("overload-set");
   }
-  if (hasAttachedComment(primary.declaration)) {
-    declarationUncertainties.add("attached-comment");
+  const editBlockers = new Set();
+  if (hasAttachedComment(primary.project, primary.declaration, primary.anchor)) {
+    editBlockers.add("attached-comment");
   }
   if (modifierNamed(primary.declaration, "abstract")) {
     declarationUncertainties.add("abstract-declaration");
@@ -996,6 +1045,7 @@ const resolveSymbolQuery = (
     contractRelations,
     frameworkContractRelations,
     declarationUncertainties,
+    editBlockers: [...editBlockers].toSorted(compareText),
     editGuard: declarationEditGuard(primary.declaration),
     omissions: resolutionOmissions(
       context.incompleteLoaderCount,
@@ -1055,6 +1105,7 @@ const analyzeSymbolUse = (
       framework_contract_relations: frameworkContracts,
       closed_world_eligible: closedWorldEligible,
       edit_guard: resolved.editGuard,
+      edit_blockers: resolved.editBlockers,
     },
   });
 };

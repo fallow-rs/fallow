@@ -245,7 +245,8 @@ mod tests {
                     "declaration": declaration
                 }],
                 "closed_world_eligible": false,
-                "edit_guard": { "start": 0, "end": 1, "declaration_sha256": "unused" }
+                "edit_guard": { "start": 0, "end": 1, "declaration_sha256": "unused" },
+                "edit_blockers": []
             }),
         };
         let scope = ResponseScope::new(&root);
