@@ -15,13 +15,15 @@ const MAX_CHECKER_READ_BYTES = 64 * 1024 * 1024;
 const SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
 
 /**
- * The environment variable that names the checkout scope of an audit base
- * snapshot. fallow sets it only when the root is inside a base snapshot. The
- * snapshot links its `node_modules` directories to the checkout, so the
- * checker must read the link targets there. fallow sets the value to the read
- * scope base of the checkout, which is the scope of the head pass.
+ * The environment variable that gives the checkout relation of an audit base
+ * snapshot as JSON: `{"links": [[snapshot, checkout], ...], "tree":
+ * [snapshot, checkout] | null}`. fallow sets it only when the root is inside
+ * a base snapshot (see `crates/config/src/snapshot_checkout.rs`). Each link
+ * is a `node_modules` or generated-context directory of the snapshot and the
+ * checkout directory that it links to. The tree pair is the top of the
+ * snapshot and the Git top level of the checkout.
  */
-const CHECKOUT_SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_CHECKOUT_SCOPE_ROOT";
+const BASE_SNAPSHOT_ENV = "FALLOW_TYPE_AWARE_BASE_SNAPSHOT";
 
 const withSeparator = (dir) => (dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`);
 
@@ -108,52 +110,87 @@ const readScopeBase = (root, scopeRoot = process.env[SCOPE_ROOT_ENV]) => {
   return isWithin(base, realRoot) ? base : realRoot;
 };
 
-/**
- * The resolved checkout scope of a base snapshot, or `null` when `value` is
- * not an absolute path.
- *
- * @param {string | undefined} value
- */
-const checkoutScope = (value) => (value && path.isAbsolute(value) ? realOrResolved(value) : null);
+const absolutePair = (value) =>
+  Array.isArray(value) &&
+  value.length === 2 &&
+  value.every((dir) => typeof dir === "string" && path.isAbsolute(dir))
+    ? { snapshot: path.resolve(value[0]), checkout: path.resolve(value[1]) }
+    : null;
 
 /**
- * The `realpath` of the checker for a base snapshot at `snapshot` whose
- * dependency directories link to `checkout`.
+ * The checkout relation of a base snapshot from the JSON `text` (see
+ * {@link BASE_SNAPSHOT_ENV}), or `null` for no text, text that does not
+ * parse, or a relation without pairs. A pair with a path that is not absolute
+ * is left out. fallow gives resolved paths, so the relation resolves no link.
  *
- * A resolved path in the checkout maps back to the same relative path in
- * the snapshot, when that path resolves to the same file. So the checker
- * sees a dependency file below the `node_modules` directory of the snapshot,
- * the same as it sees the file below the `node_modules` directory of the
- * checkout in the head pass. Without the map, the checker writes the module
- * path of a dependency type, such as `import("...").Program`, relative to
- * the checkout, and the signature text of the base differs from the head.
+ * @param {string | undefined} text
+ * @returns {{ links: { snapshot: string, checkout: string }[], tree: { snapshot: string, checkout: string } | null } | null}
+ */
+export const parseBaseSnapshot = (text) => {
+  if (!text) return null;
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== "object") return null;
+  const links = Array.isArray(value.links) ? value.links.map(absolutePair).filter(Boolean) : [];
+  const tree = absolutePair(value.tree);
+  return links.length > 0 || tree ? { links, tree } : null;
+};
+
+/**
+ * The `realpath` of the checker for a base snapshot whose read scope base is
+ * `snapshot` and whose checkout relation is `relation`.
+ *
+ * The checker of the head pass sees each dependency file below a
+ * `node_modules` directory of the checkout. In the snapshot, that directory
+ * links to the checkout, so the resolved path of a dependency file is in the
+ * checkout. The checker then writes the module path of a dependency type,
+ * such as `import("...").Program`, relative to the checkout, and the
+ * signature text of the base differs from the head. So a resolved path maps
+ * back into the snapshot:
+ *
+ * - A path below the checkout directory of a link maps to the same path
+ *   below the snapshot directory of the link.
+ * - Another path of the checkout, such as a workspace package that a
+ *   `node_modules` link points to, maps to its base version: the file at the
+ *   same relative path below the top of the snapshot. A path without a base
+ *   version keeps its checkout path, which the read scope refuses.
  *
  * The result is `undefined` for a path that does not resolve, so the
  * checker host resolves it.
  *
- * @param {string} snapshot the resolved read scope base of the snapshot
- * @param {string} checkout the resolved checkout scope
+ * @param {string} snapshot
+ * @param {NonNullable<ReturnType<typeof parseBaseSnapshot>>} relation
+ * @param {ReturnType<typeof createResolver>} resolve the path resolver of the read scope
  */
-const createSnapshotRealpath = (snapshot, checkout) => {
+const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
   const results = new Map();
+  const resolved = (file) => {
+    const { real, stats } = resolve(file);
+    return stats ? real : null;
+  };
+  const inSnapshot = (real) => {
+    if (isWithin(snapshot, real)) return real;
+    for (const link of links) {
+      if (!isWithin(link.checkout, real)) continue;
+      const mapped = path.join(link.snapshot, path.relative(link.checkout, real));
+      if (resolved(mapped) === real) return mapped;
+    }
+    if (tree && isWithin(tree.checkout, real)) {
+      const base = resolved(path.join(tree.snapshot, path.relative(tree.checkout, real)));
+      if (base !== null && isWithin(tree.snapshot, base)) return base;
+    }
+    return real;
+  };
   const realpath = (fileName) => {
     const cached = results.get(fileName);
     if (cached !== undefined) return cached;
-    let real;
-    try {
-      real = realpathSync(fileName);
-    } catch {
-      return undefined;
-    }
-    let answer = real;
-    if (isWithin(checkout, real) && !isWithin(snapshot, real)) {
-      const mapped = path.join(snapshot, path.relative(checkout, real));
-      try {
-        if (realpathSync(mapped) === real) answer = mapped;
-      } catch {
-        // The snapshot has no entry at the mapped path.
-      }
-    }
+    const real = resolved(fileName);
+    if (real === null) return undefined;
+    const answer = inSnapshot(real);
     results.set(fileName, answer);
     return answer;
   };
@@ -165,8 +202,9 @@ const createSnapshotRealpath = (snapshot, checkout) => {
  * A test of whether the checker may touch a path for the project at `root`.
  *
  * A path is in scope when its resolved path is inside the read scope base
- * (see {@link readScopeBase}), inside the checkout scope of a base snapshot,
- * or inside one of `compilerDirs`. So a
+ * (see {@link readScopeBase}), inside the checkout directory of a link of a
+ * base snapshot (see {@link parseBaseSnapshot}), or inside one of
+ * `compilerDirs`. So a
  * `node_modules` directory of the work tree, also a hoisted one above the
  * root, is in scope, and a `node_modules` directory above the base is not. A
  * workspace link or a pnpm virtual store link is in scope when its target is
@@ -183,20 +221,20 @@ const createSnapshotRealpath = (snapshot, checkout) => {
  * @param {string} root
  * @param {string[]} [compilerDirs] directories of the compiler and its library files
  * @param {string} [scopeRoot]
- * @param {string} [checkoutScopeRoot] the checkout scope of a base snapshot
+ * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
  * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, reset: () => void }}
  */
 export const createReadScope = (
   root,
   compilerDirs = [],
   scopeRoot = undefined,
-  checkoutScopeRoot = process.env[CHECKOUT_SCOPE_ROOT_ENV],
+  baseSnapshot = parseBaseSnapshot(process.env[BASE_SNAPSHOT_ENV]),
 ) => {
   const base = readScopeBase(root, scopeRoot);
-  const checkout = checkoutScope(checkoutScopeRoot);
-  const allowed = [base, ...(checkout ? [checkout] : []), ...compilerDirs.map(realOrResolved)];
+  const linked = baseSnapshot?.links.map((link) => link.checkout) ?? [];
+  const allowed = [base, ...linked, ...compilerDirs.map(realOrResolved)];
   const resolve = createResolver();
-  const realpath = checkout ? createSnapshotRealpath(base, checkout) : null;
+  const realpath = baseSnapshot ? createSnapshotRealpath(base, baseSnapshot, resolve) : null;
   // The checker asks for one file several times (`realpath`, then
   // `readFile`). A result for an existing path is kept until the next reset.
   // A missing path is checked again, because it can appear later as a link.

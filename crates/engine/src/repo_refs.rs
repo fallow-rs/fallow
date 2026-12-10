@@ -822,14 +822,6 @@ fn create_materialized_symlink(path: &Path, target: &[u8]) -> std::io::Result<()
     fs::write(path, target)
 }
 
-impl Drop for TemporaryBaseWorktree {
-    fn drop(&mut self) {
-        // The snapshot was deregistered in `create`, so cleanup removes only
-        // the directory and runs no `git` subprocess.
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
 /// Resolve the analysis root inside a detached base worktree.
 ///
 /// This is the one implementation for `fallow audit`, `fallow security --base`

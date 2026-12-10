@@ -54,12 +54,15 @@ pub mod pnpm_catalog_edit;
 mod production_env;
 mod project_read;
 pub use project_read::{
-    clear_project_scope_bases, dir_inside_scope_base, may_probe_project_path, project_scope_base,
-    scope_generation,
+    clear_project_scope_bases, dir_inside_scope_base, may_probe_project_path, project_checkout_top,
+    project_scope_base, scope_generation,
 };
 mod rule_pack;
 mod snapshot_checkout;
-pub use snapshot_checkout::{register_snapshot_checkout, snapshot_checkout_scope};
+pub use snapshot_checkout::{
+    SnapshotCheckout, SnapshotLink, forget_snapshot_checkout, register_snapshot_checkout,
+    snapshot_checkout,
+};
 mod run_inputs;
 mod source_walk;
 pub mod toml_input;

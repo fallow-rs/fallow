@@ -69,6 +69,9 @@ pub fn sync_base_dependency_context(
         }
     }
 
+    let snapshot =
+        dunce::canonicalize(worktree_path).unwrap_or_else(|_| worktree_path.to_path_buf());
+    let mut links = Vec::new();
     for (slot, source) in active_slots {
         let was_previous = previous_set.contains(slot.relative.as_path());
         if apply_overlay_slot(
@@ -78,13 +81,41 @@ pub fn sync_base_dependency_context(
             &source,
             was_previous,
         ) {
+            links.push(fallow_config::SnapshotLink {
+                snapshot: snapshot.join(&slot.relative),
+                checkout: source,
+            });
             surviving.push(slot.relative);
         }
     }
+    register_snapshot_checkout(repo_root, &snapshot, links);
 
     surviving.sort();
     surviving.dedup();
     surviving
+}
+
+/// Record the checkout relation of the base view at `snapshot` (see
+/// [`fallow_config::register_snapshot_checkout`]). The type-aware checker of
+/// the base pass then reads the overlay targets in the checkout, at their
+/// paths in the base view.
+fn register_snapshot_checkout(
+    repo_root: &Path,
+    snapshot: &Path,
+    links: Vec<fallow_config::SnapshotLink>,
+) {
+    let tree = fallow_types::audit_snapshot::snapshot_root(snapshot).and_then(|top| {
+        let root = dunce::canonicalize(repo_root).ok()?;
+        let checkout = fallow_config::project_checkout_top(&root)?.to_path_buf();
+        Some(fallow_config::SnapshotLink {
+            snapshot: top.to_path_buf(),
+            checkout,
+        })
+    });
+    fallow_config::register_snapshot_checkout(
+        snapshot,
+        fallow_config::SnapshotCheckout { links, tree },
+    );
 }
 
 fn active_materialized_context_slots(
@@ -104,4 +135,74 @@ fn active_materialized_context_slots(
             Some((slot, source))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use super::super::TemporaryBaseWorktree;
+
+    fn git(root: &Path, args: &[&str]) {
+        let output = crate::git_fixture::fixture_git_command_with_identity(
+            root,
+            crate::git_fixture::FixtureIdentity::RepositoryConfig,
+        )
+        .args(args)
+        .output()
+        .expect("git command starts");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// The programmatic base snapshot records its checkout relation while it
+    /// exists, so the type-aware companion of its base pass reads the linked
+    /// `node_modules` of the checkout.
+    #[test]
+    fn a_temporary_base_worktree_records_its_checkout_until_drop() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(repo.join("node_modules/dep")).expect("create repo");
+        fs::write(repo.join(".gitignore"), "node_modules\n").expect("write gitignore");
+        fs::write(repo.join("index.ts"), "export const a = 1;\n").expect("write source");
+        git(&repo, &["init", "-b", "main"]);
+        git(&repo, &["config", "user.name", "Test User"]);
+        git(&repo, &["config", "user.email", "test@example.com"]);
+        git(&repo, &["config", "commit.gpgsign", "false"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "initial"]);
+        let checkout = dunce::canonicalize(&repo).expect("resolve repo");
+
+        let worktree =
+            TemporaryBaseWorktree::create(&repo, "HEAD", &[]).expect("temporary worktree");
+        let snapshot = dunce::canonicalize(worktree.path()).expect("resolve snapshot");
+
+        let relation = fallow_config::snapshot_checkout(worktree.path())
+            .expect("the snapshot records its checkout relation");
+        assert_eq!(
+            relation.links,
+            vec![fallow_config::SnapshotLink {
+                snapshot: snapshot.join("node_modules"),
+                checkout: checkout.join("node_modules"),
+            }]
+        );
+        assert_eq!(
+            relation.tree,
+            Some(fallow_config::SnapshotLink { snapshot, checkout })
+        );
+
+        let path = worktree.path().to_path_buf();
+        drop(worktree);
+        fs::create_dir_all(&path).expect("recreate the snapshot path");
+        assert_eq!(
+            fallow_config::snapshot_checkout(&path),
+            None,
+            "the relation ends with the snapshot"
+        );
+        fs::remove_dir_all(&path).expect("remove the snapshot path");
+    }
 }

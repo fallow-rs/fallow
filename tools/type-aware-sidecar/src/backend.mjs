@@ -248,15 +248,15 @@ const endBackendWithoutSignal = (api) => {
 /**
  * Create a backend API with the TypeScript 7.0 snapshot contract. With a
  * `cwd`, the checker touches only the paths in the read scope of that root.
- * `scopeRoot` and `checkoutScopeRoot` override the scope roots that fallow
- * sets in the environment.
+ * `scopeRoot` and `baseSnapshot` override the scope root and the base
+ * snapshot relation that fallow sets in the environment.
  *
- * @param {{ cwd?: string, scopeRoot?: string, checkoutScopeRoot?: string, fs?: Record<string, unknown> }} options
+ * @param {{ cwd?: string, scopeRoot?: string, baseSnapshot?: ReturnType<typeof import("./read-scope.mjs").parseBaseSnapshot>, fs?: Record<string, unknown> }} options
  */
 export const createApi = (options = {}) => {
-  const { scopeRoot, checkoutScopeRoot, ...apiOptions } = options;
+  const { scopeRoot, baseSnapshot, ...apiOptions } = options;
   const scope = options.cwd
-    ? createReadScope(options.cwd, COMPILER_DIRS, scopeRoot, checkoutScopeRoot)
+    ? createReadScope(options.cwd, COMPILER_DIRS, scopeRoot, baseSnapshot)
     : null;
   const scoped = scope ? withReadScope(scope, options.fs) : options.fs;
   const fs = scoped ? { ...FS_CALLBACK_DEFAULTS, ...scoped } : undefined;

@@ -306,3 +306,174 @@ fn audit_brief_keeps_an_export_typed_by_a_linked_dependency() {
         "the type of h comes from an unchanged dependency: {json}"
     );
 }
+
+fn write_files(root: &Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+/// The base pass reads the base version of a linked workspace package: an
+/// unchanged sibling keeps the type of `h`, and a changed sibling moves it.
+#[cfg(unix)]
+#[test]
+fn audit_brief_reads_the_base_version_of_a_linked_workspace_package() {
+    assert_eq!(
+        workspace_sibling_changed_keys(false),
+        vec!["packages/app/src/index.ts::g".to_string()],
+        "the sibling did not change"
+    );
+    assert_eq!(
+        workspace_sibling_changed_keys(true),
+        vec![
+            "packages/app/src/index.ts::g".to_string(),
+            "packages/app/src/index.ts::h".to_string()
+        ],
+        "the sibling changed the return type of make"
+    );
+}
+
+/// The keys of `public_api_changed` for a workspace whose package `app`
+/// links its sibling `sib` through `node_modules`. The head changes `g`, and
+/// with `sibling_changes` also the return type of `make` in `sib`.
+#[cfg(unix)]
+fn workspace_sibling_changed_keys(sibling_changes: bool) -> Vec<String> {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name": "root", "private": true, "workspaces": ["packages/*"]}"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions": {"strict": true, "module": "esnext", "moduleResolution": "bundler"}, "include": ["packages/app/src/**/*.ts"]}"#,
+            ),
+            (
+                ".fallowrc.json",
+                r#"{"typeAware": {"enabled": true}, "publicPackages": ["app"]}"#,
+            ),
+            (".gitignore", "node_modules\n.fallow\n"),
+            (
+                "packages/app/package.json",
+                r#"{"name": "app", "version": "1.0.0", "exports": {".": "./src/index.ts"}, "dependencies": {"sib": "1.0.0"}}"#,
+            ),
+            (
+                "packages/app/src/index.ts",
+                "import { make } from \"sib\";\nexport const h = make();\nexport function g(): number { return 1; }\n",
+            ),
+            (
+                "packages/sib/package.json",
+                r#"{"name": "sib", "version": "1.0.0", "types": "index.d.ts"}"#,
+            ),
+            (
+                "packages/sib/index.d.ts",
+                "export declare function make(): number;\n",
+            ),
+        ],
+    );
+    fs::create_dir(root.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("../packages/sib", root.join("node_modules/sib")).unwrap();
+    std::os::unix::fs::symlink("../packages/app", root.join("node_modules/app")).unwrap();
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    write_files(
+        root,
+        &[(
+            "packages/app/src/index.ts",
+            "import { make } from \"sib\";\nexport const h = make();\nexport function g(): string { return \"1\"; }\n",
+        )],
+    );
+    if sibling_changes {
+        write_files(
+            root,
+            &[(
+                "packages/sib/index.d.ts",
+                "export declare function make(): string;\n",
+            )],
+        );
+    }
+    commit_all(root, "change");
+
+    changed_keys(&audit_brief(root, &["--no-cache"]))
+}
+
+/// The analysis root is a package below the Git root, and its dependency
+/// returns a type of a transitive pnpm dependency. The checker prints that
+/// type with its module path, which must be the same in both passes.
+#[cfg(unix)]
+#[test]
+fn audit_brief_keeps_a_transitive_dependency_type_below_the_git_root() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let top = tmp.path();
+    let store = "lib/node_modules/.pnpm";
+    write_files(
+        top,
+        &[
+            (".gitignore", "node_modules\n.fallow\n"),
+            (
+                "lib/package.json",
+                r#"{"name": "sig-lib", "version": "1.0.0", "exports": {".": "./src/index.ts"}, "dependencies": {"dlib": "1.0.0"}}"#,
+            ),
+            (
+                "lib/tsconfig.json",
+                r#"{"compilerOptions": {"strict": true, "module": "esnext", "moduleResolution": "bundler"}, "include": ["src/**/*.ts"]}"#,
+            ),
+            ("lib/.fallowrc.json", r#"{"typeAware": {"enabled": true}}"#),
+            (
+                "lib/src/index.ts",
+                "import { parse as _parse } from \"dlib\";\nexport const parse: typeof _parse = _parse;\nexport function g(): number { return 1; }\n",
+            ),
+            (
+                &format!("{store}/types@1.0.0/node_modules/types/package.json"),
+                r#"{"name": "types", "version": "1.0.0", "types": "types.d.ts"}"#,
+            ),
+            (
+                &format!("{store}/types@1.0.0/node_modules/types/types.d.ts"),
+                "export interface Program { body: string[] }\n",
+            ),
+            (
+                &format!("{store}/dlib@1.0.0/node_modules/dlib/package.json"),
+                r#"{"name": "dlib", "version": "1.0.0", "types": "index.d.ts"}"#,
+            ),
+            (
+                &format!("{store}/dlib@1.0.0/node_modules/dlib/index.d.ts"),
+                "import type { Program } from \"types\";\nexport declare function parse(): Program;\n",
+            ),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        "../../types@1.0.0/node_modules/types",
+        top.join(store).join("dlib@1.0.0/node_modules/types"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        ".pnpm/dlib@1.0.0/node_modules/dlib",
+        top.join("lib/node_modules/dlib"),
+    )
+    .unwrap();
+    git(top, &["init", "-b", "main"]);
+    commit_all(top, "base");
+    git(top, &["checkout", "-b", "feature"]);
+    write_files(
+        top,
+        &[(
+            "lib/src/index.ts",
+            "import { parse as _parse } from \"dlib\";\nexport const parse: typeof _parse = _parse;\nexport function g(): string { return \"1\"; }\n",
+        )],
+    );
+    commit_all(top, "change");
+
+    let json = audit_brief(&top.join("lib"), &["--no-cache"]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/index.ts::g".to_string()],
+        "the type of parse comes from unchanged dependencies: {json}"
+    );
+}

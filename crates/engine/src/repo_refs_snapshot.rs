@@ -69,6 +69,15 @@ impl TemporaryBaseWorktree {
     }
 }
 
+impl Drop for TemporaryBaseWorktree {
+    fn drop(&mut self) {
+        // The snapshot was deregistered in `create`, so cleanup removes only
+        // the directory and runs no `git` subprocess.
+        fallow_config::forget_snapshot_checkout(&self.path);
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
 pub(super) fn create_detached_worktree_with(
     repo_root: &Path,
     destination: &Path,

@@ -260,7 +260,10 @@ test("a base snapshot that links the node_modules of the checkout keeps the fing
     const head = fingerprintsAt(checkout, { FALLOW_TYPE_AWARE_SCOPE_ROOT: checkout });
     const base = fingerprintsAt(snapshot, {
       FALLOW_TYPE_AWARE_SCOPE_ROOT: snapshot,
-      FALLOW_TYPE_AWARE_CHECKOUT_SCOPE_ROOT: checkout,
+      FALLOW_TYPE_AWARE_BASE_SNAPSHOT: JSON.stringify({
+        links: [[path.join(snapshot, "node_modules"), path.join(checkout, "node_modules")]],
+        tree: [snapshot, checkout],
+      }),
     });
     assert.ok(head.parse);
     assert.equal(base.parse, head.parse);
