@@ -378,6 +378,240 @@ fn configured_type_aware_accepts_gitlab_review_renderer() {
     assert!(rendered.contains("actuallyUnused"), "review: {rendered}");
 }
 
+fn run_type_aware_cli_with_env(
+    args: &[&str],
+    cwd: Option<&std::path::Path>,
+    env: &[(&str, &str)],
+) -> crate::common::CommandOutput {
+    let mut cmd = crate::common::type_aware_sidecar_command(args);
+    cmd.env_remove("FALLOW_TYPE_AWARE")
+        .env_remove("FALLOW_TYPE_AWARE_PROJECTS")
+        .env_remove("FALLOW_TYPE_AWARE_REQUIRE");
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    crate::common::CommandOutput::from_process(crate::common::output_bounded(&mut cmd))
+}
+
+/// `--type-aware-require`, `--type-aware-project`, and `--symbol-impact` must
+/// validate against the effective type-aware setting (CLI, env, and config)
+/// rather than requiring `--type-aware` on the command line (#6166).
+#[test]
+fn configured_type_aware_accepts_type_aware_flags_without_cli_flag() {
+    let root = fixture_path("type-aware-class-method-impact");
+    let root_arg = root.to_string_lossy();
+    let config_dir = tempfile::tempdir().expect("type-aware config directory");
+    let enabled = config_dir.path().join("enabled.json");
+    std::fs::write(&enabled, r#"{"typeAware":{"enabled":true}}"#).expect("write enabled config");
+    let disabled = config_dir.path().join("disabled.json");
+    std::fs::write(&disabled, "{}").expect("write disabled config");
+
+    let run = |config: &std::path::Path, extra: &[&str], env: &[(&str, &str)]| {
+        let mut args = vec![
+            "dead-code",
+            "--root",
+            root_arg.as_ref(),
+            "--config",
+            config.to_str().expect("utf8 config path"),
+        ];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--format", "json", "--no-cache", "--quiet"]);
+        run_type_aware_cli_with_env(&args, None, env)
+    };
+
+    // Config `typeAware.enabled: true` accepts `--type-aware-require` and `--type-aware-project`.
+    let out = run(
+        &enabled,
+        &[
+            "--type-aware-require",
+            "complete",
+            "--type-aware-project",
+            "tsconfig.json",
+        ],
+        &[],
+    );
+    assert!(matches!(out.code, 0 | 1), "stderr: {}", out.stderr);
+    let json = parse_json(&out);
+    assert_eq!(json["_meta"]["type_aware"]["executed"], true, "{json}");
+    assert_eq!(
+        json["_meta"]["type_aware"]["required_completeness"],
+        "complete"
+    );
+
+    // Config `typeAware.enabled: true` accepts `--symbol-impact`.
+    let impact = run(
+        &enabled,
+        &["--symbol-impact", "src/repository.ts:UserRepository.save"],
+        &[],
+    );
+    assert_eq!(impact.code, 0, "stderr: {}", impact.stderr);
+    let impact_json = parse_json(&impact);
+    assert_eq!(impact_json["target"]["owner"], "UserRepository");
+    assert_eq!(impact_json["target"]["local_name"], "save");
+
+    // `FALLOW_TYPE_AWARE=1` enables the same flags without `--type-aware`.
+    let env_out = run(
+        &disabled,
+        &[
+            "--type-aware-require",
+            "complete",
+            "--type-aware-project",
+            "tsconfig.json",
+        ],
+        &[("FALLOW_TYPE_AWARE", "1")],
+    );
+    assert!(matches!(env_out.code, 0 | 1), "stderr: {}", env_out.stderr);
+    assert_eq!(
+        parse_json(&env_out)["_meta"]["type_aware"]["executed"],
+        true
+    );
+}
+
+#[test]
+fn type_aware_flags_fail_when_effective_config_is_disabled() {
+    let root = fixture_path("type-aware-class-method-impact");
+    let root_arg = root.to_string_lossy();
+    let config_dir = tempfile::tempdir().expect("type-aware config directory");
+    let enabled = config_dir.path().join("enabled.json");
+    std::fs::write(&enabled, r#"{"typeAware":{"enabled":true}}"#).expect("write enabled config");
+    let disabled = config_dir.path().join("disabled.json");
+    std::fs::write(&disabled, "{}").expect("write disabled config");
+
+    let flag_cases: &[(&[&str], &str)] = &[
+        (
+            &["--type-aware-require", "complete"],
+            "--type-aware-require",
+        ),
+        (
+            &["--type-aware-project", "tsconfig.json"],
+            "--type-aware-project",
+        ),
+        (
+            &["--symbol-impact", "src/repository.ts:UserRepository.save"],
+            "--symbol-impact",
+        ),
+    ];
+    for (config, opt_out) in [(&disabled, None), (&enabled, Some("--no-type-aware"))] {
+        let cfg_arg = config.to_str().expect("utf8 config path");
+        for (extra, flag) in flag_cases {
+            let mut args = vec!["dead-code", "--root", &root_arg, "--config", cfg_arg];
+            if let Some(off) = opt_out {
+                args.push(off);
+            }
+            args.extend_from_slice(extra);
+            args.extend_from_slice(&["--format", "json", "--quiet"]);
+            let output = run_type_aware_cli_with_env(&args, None, &[]);
+            assert_eq!(output.code, 2, "{args:?}\nstdout: {}", output.stdout);
+            let msg = parse_json(&output)["message"]
+                .as_str()
+                .expect("error message")
+                .to_owned();
+            assert!(msg.contains(flag), "expected {flag} in message: {msg}");
+        }
+    }
+}
+
+/// Relative `--type-aware-project` paths resolve against `--root`, not the
+/// caller's current working directory. A file present only in cwd must exit 2
+/// instead of silently dropping the project list inside the sidecar.
+#[test]
+fn relative_type_aware_project_resolves_against_root_not_cwd() {
+    let parent = tempfile::tempdir().expect("parent dir");
+    let fixture = crate::common::copy_fixture("type-aware-class-method-impact");
+    std::fs::write(parent.path().join("other.json"), "{}").expect("write cwd-only file");
+    let root_arg = fixture.path().to_string_lossy();
+
+    for (extra, env) in [
+        (&[][..], &[("FALLOW_TYPE_AWARE", "1")][..]),
+        (&["--type-aware"][..], &[][..]),
+    ] {
+        let mut args = vec!["dead-code", "--root", &root_arg];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&[
+            "--type-aware-project",
+            "other.json",
+            "--format",
+            "json",
+            "--no-cache",
+            "--quiet",
+        ]);
+        let output = run_type_aware_cli_with_env(&args, Some(parent.path()), env);
+        assert_eq!(
+            output.code, 2,
+            "expected exit 2 for cwd-only project ({args:?})\nstdout: {}\nstderr: {}",
+            output.stdout, output.stderr
+        );
+        let msg = parse_json(&output)["message"]
+            .as_str()
+            .expect("error message")
+            .to_owned();
+        assert!(msg.contains("other.json"), "message: {msg}");
+    }
+}
+
+/// Audit validates `--type-aware-require` once before forking head and base
+/// passes, so `--format json` emits one valid JSON error object when
+/// `audit.typeAware: false` disables type-aware analysis.
+#[test]
+fn audit_emits_single_json_error_when_type_aware_require_is_disabled() {
+    let project = crate::common::copy_fixture("type-aware-class-method-impact");
+    let root = project.path();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"typeAware":{"enabled":true},"audit":{"typeAware":false}}"#,
+    )
+    .expect("write config");
+    crate::common::git(root, &["init", "-q"]);
+    crate::common::git(root, &["add", "-A"]);
+    crate::common::git(
+        root,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=test",
+            "commit",
+            "-qm",
+            "init",
+        ],
+    );
+    // Add a new file so audit cannot stay on the in-memory delta path and must
+    // schedule head and base work unless validation fails before the fork.
+    std::fs::write(root.join("src/added.ts"), "export const added = 1;\n").expect("write added");
+    crate::common::git(root, &["add", "src/added.ts"]);
+    let root_arg = root.to_string_lossy();
+    let output = run_type_aware_cli_with_env(
+        &[
+            "audit",
+            "--root",
+            &root_arg,
+            "--base",
+            "HEAD",
+            "--type-aware-require",
+            "complete",
+            "--no-cache",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        None,
+        &[],
+    );
+    assert_eq!(
+        output.code, 2,
+        "stdout: {}\nstderr: {}",
+        output.stdout, output.stderr
+    );
+    let err = parse_json(&output);
+    let msg = err["message"].as_str().expect("error message");
+    assert!(msg.contains("--type-aware-require"), "message: {msg}");
+}
+
 /// Type-aware reconciliation appends a private-type leak the syntactic pass
 /// never produced, so the CLI resolves rule severities again over the refined
 /// set. Without that second pass a path whose override turns the rule off is

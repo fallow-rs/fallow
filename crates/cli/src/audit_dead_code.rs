@@ -32,6 +32,43 @@ pub(super) struct CheckPass<'a> {
     pub(super) delta_dupes: Option<&'a fallow_engine::duplicates::AuditDupeDeltaSlot>,
 }
 
+/// Validate type-aware CLI options once against the head run before audit
+/// forks head and base passes.
+///
+/// Running validation only inside each forked pass prints two error payloads
+/// when both sides reject the same invocation.
+pub(super) fn validate_audit_type_aware_options(
+    opts: &AuditOptions<'_>,
+    type_aware: AuditTypeAwareOptions<'_>,
+    head: &ResolvedRun,
+) -> Result<(), ExitCode> {
+    let Some(dead_code) =
+        runs::sub_analysis(head, PlannedAnalysis::DeadCode, opts.analyses.dead_code)
+    else {
+        return Ok(());
+    };
+    let values = crate::check::type_aware_values(
+        Some(dead_code.run()),
+        &crate::check::TypeAwareRequest {
+            enabled: type_aware.enabled,
+            config_override: type_aware.config_default,
+            projects: type_aware.projects,
+            require: type_aware.require,
+            issue_filters_active: false,
+        },
+        &dead_code.config().type_aware,
+        opts.root,
+    )
+    .map_err(|message| crate::error::emit_input_error(&message, opts.output))?;
+    if !values.enabled && type_aware.require.is_some() {
+        return Err(crate::error::emit_input_error(
+            crate::check::TYPE_AWARE_REQUIRE_DISABLED_MESSAGE,
+            opts.output,
+        ));
+    }
+    Ok(())
+}
+
 /// Run the dead-code and duplication passes for one audit side.
 ///
 /// When both passes share production modes and dead-code retains parsed modules,

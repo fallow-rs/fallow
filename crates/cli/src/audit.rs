@@ -342,9 +342,10 @@ mod base_run;
 use base_run::BaseRunInputs;
 #[path = "audit_dead_code.rs"]
 mod dead_code;
-use dead_code::{CheckPass, run_audit_check_and_dupes};
+use dead_code::{CheckPass, run_audit_check_and_dupes, validate_audit_type_aware_options};
 #[path = "audit_in_memory_base.rs"]
 mod in_memory_base;
+use in_memory_base::run_audit_head_analyses;
 #[path = "audit_runs.rs"]
 mod runs;
 
@@ -783,27 +784,6 @@ pub struct AuditReviewBenchmarkResult {
     pub rendered_bytes: usize,
 }
 
-/// Run the three HEAD-side analyses with intra-pipeline sharing intact:
-/// dead-code parses first and hands Oxc parse tokens to duplication beside the
-/// module graph, and hands parsed modules to health when production modes match.
-/// The audit runs this inside `rayon::join` alongside [`run_audit_base_analyses`].
-fn run_audit_head_analyses(
-    opts: &AuditOptions<'_>,
-    run: &ResolvedRun,
-    type_aware: AuditTypeAwareOptions<'_>,
-    changed_since: Option<&str>,
-    changed_files: &FxHashSet<PathBuf>,
-) -> Result<HeadAnalyses, ExitCode> {
-    in_memory_base::run_audit_head_analyses_with_delta(
-        opts,
-        run,
-        type_aware,
-        changed_since,
-        changed_files,
-        None,
-    )
-}
-
 /// Compute the impact closure for the review brief from the check result's
 /// retained graph against the changed-file set.
 ///
@@ -1178,10 +1158,12 @@ fn execute_audit_for_host(
     let staged = (host_root != opts.root)
         .then(|| runs::staged_run(head, opts.root, opts))
         .transpose()?;
-    let rule_packs = weakening::rule_pack_config(staged.as_ref().unwrap_or(head));
+    let active_head = staged.as_ref().unwrap_or(head);
+    validate_audit_type_aware_options(opts, type_aware, active_head)?;
+    let rule_packs = weakening::rule_pack_config(active_head);
     let backend = CliAuditBackend {
         opts,
-        head: staged.as_ref().unwrap_or(head),
+        head: active_head,
         host_root,
         type_aware,
         base_ref: &base_ref,

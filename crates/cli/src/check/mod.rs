@@ -44,7 +44,10 @@ mod public_signatures;
 mod type_aware_summary;
 pub use benchmark::benchmark_dead_code_json;
 use configuration::prepare_check_config;
-pub use configuration::{TypeAwareRequest, apply_type_aware_overrides_from, type_aware_values};
+pub use configuration::{
+    TYPE_AWARE_REQUIRE_DISABLED_MESSAGE, TypeAwareRequest, apply_type_aware_overrides_from,
+    type_aware_values,
+};
 pub use public_signatures::PublicApiSignatures;
 #[cfg(test)]
 use type_aware_summary::format_type_aware_summary;
@@ -1069,6 +1072,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     let start = Instant::now();
 
     let mut config = process_clock::time(ProcessSpan::Config, || prepare_check_config(opts))?;
+    validate_effective_type_aware_options(opts, config.type_aware.enabled)?;
     validate_effective_type_aware_output(opts.output, config.type_aware.enabled)?;
     if config.production && !opts.quiet {
         warn_test_side_filters_in_production(opts.filters);
@@ -1368,6 +1372,28 @@ fn finding_id_run_reasons(
         reasons.push(fallow_output::FindingIdQueryReason::Baseline);
     }
     reasons
+}
+
+fn validate_effective_type_aware_options(
+    opts: &CheckOptions<'_>,
+    enabled: bool,
+) -> Result<(), ExitCode> {
+    if enabled {
+        return Ok(());
+    }
+    if opts.type_aware_require.is_some() {
+        return Err(emit_input_error(
+            TYPE_AWARE_REQUIRE_DISABLED_MESSAGE,
+            opts.output,
+        ));
+    }
+    if opts.trace_opts.symbol_impact.is_some() {
+        return Err(emit_input_error(
+            "--symbol-impact requires --type-aware, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config",
+            opts.output,
+        ));
+    }
+    Ok(())
 }
 
 fn validate_effective_type_aware_output(
