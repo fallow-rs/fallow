@@ -1789,13 +1789,17 @@ mutant. Their results decide no mutant status.
   companion dry-runs each test file with a failed test or an error again,
   and its result counts. An error outside each test file runs each file
   again. Only a failure that stays is a baseline failure.
-- A static mutant needs a new companion before and after its run when the
-  runner keeps modules loaded between runs (Vitest with `isolate: false`).
-  After a reload of the worker gave `restart_required`, the companion that
-  starts for such a mutant dry-runs only the test files of its covering
-  tests. Each other new companion of the mutant phase dry-runs the test
-  files of the covering tests of all jobs. A kept companion with a narrow dry
-  run restarts when a later job needs a test file outside it.
+- When a runner does not guarantee fresh modules for each test file
+  (`fresh_modules_per_run: false`), the scheduler sends `reload` before and
+  after each static mutant. Vitest with `isolate: false` returns `invalidate`
+  for built-in Node pools (`forks`, `threads`, `vmForks`, `vmThreads`) and
+  keeps the companion alive. Browser mode, custom pools, and custom sequencers
+  with `isolate: false` still return `restart_required`. When a runner returns
+  `restart_required`, the scheduler replaces the companion. Without a reusable
+  test index, a replacement for such a mutant dry-runs only its covering test
+  files, whereas other replacements dry-run all covering test files of the
+  phase. A kept companion with a narrow dry run restarts when a later job
+  needs a test file outside it.
 - The dry run of a restarted companion shares the host with the other
   workers. Its timeout is the first dry-run time times 2 times the worker
   count, and at least `--setup-timeout` (2 minutes by default). When the

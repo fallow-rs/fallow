@@ -671,34 +671,98 @@ const forceRunnerOptions = (vitest, majorVersion) => {
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * Gives the test files of a shared run a fixed order, and returns the switch
- * of that order. The default sequencer of Vitest runs the files that failed
- * in the last run first, then the slowest. In a shared worker, an earlier
- * file can change the global state that a later file reads. A check round
- * that failed would then make the next round run in another order, and a
- * check could prove an order that a later shared run does not use. The fixed
- * order keeps the rules of the default sequencer for `sequence.groupOrder`,
- * projects and isolation, then sorts by module id. A run with a new worker
- * for each file keeps the default order: there the order changes no result,
- * and a kill in the file that failed last ends the run early. A config with
- * its own sequencer or `sequence.shuffle` keeps it for each run.
+ * Deterministic specification order matching the static priority rules of
+ * Vitest's `BaseSequencer`: `sequence.groupOrder`, project name, isolation,
+ * then module id.
  */
-const fileOrderSwitch = (vitest) => {
+const compareSpecifications = (a, b) =>
+  a.project.config.sequence.groupOrder - b.project.config.sequence.groupOrder ||
+  compareText(a.project.name, b.project.name) ||
+  Number(b.project.config.isolate === true) - Number(a.project.config.isolate === true) ||
+  compareText(a.moduleId, b.moduleId);
+
+/**
+ * Effective module isolation of a Vitest project. Vitest 4 keeps a separate
+ * `browser.isolate` flag when browser mode is enabled, so `isolate` can stay
+ * `true` while `browser.isolate` is `false`.
+ */
+const isProjectIsolated = (project) =>
+  project.config.browser?.enabled === true
+    ? project.config.isolate !== false && project.config.browser.isolate !== false
+    : project.config.isolate !== false;
+
+/**
+ * Built-in Vitest pools whose scheduler stops every worker at the end of
+ * `runTestSpecifications`, even when `isolate: false`. Browser mode, custom
+ * pools, and custom sequencers can keep worker state or failure-driven file
+ * ordering across runs, so `reload` still asks for a companion restart when
+ * any non-isolated project uses one of them.
+ */
+const FRESH_WORKER_ON_RUN_END_POOLS = new Set(["forks", "threads", "vmForks", "vmThreads"]);
+const RELOAD_SAFE_SEQUENCERS = new Set(["BaseSequencer", "RandomSequencer"]);
+
+const canInvalidateOnReload = (vitest) => {
+  const sequencerName = vitest.config.sequence?.sequencer?.name;
+  return (
+    RELOAD_SAFE_SEQUENCERS.has(sequencerName) &&
+    vitest.projects.every(
+      (project) =>
+        isProjectIsolated(project) ||
+        (project.config.browser?.enabled !== true &&
+          FRESH_WORKER_ON_RUN_END_POOLS.has(project.config.pool) &&
+          project.config.poolRunner == null),
+    )
+  );
+};
+
+/**
+ * Gives the test files of a shared run a fixed order, preserves the baseline
+ * order for non-isolated projects across reloads, and returns the switch of
+ * the shared order. The default sequencer of Vitest runs the files that failed
+ * in the last run first, then the slowest. In a shared worker, an earlier
+ * file can change the global state that a later file reads. A check round or
+ * a killed mutant that failed would then make the next run execute in another
+ * order, breaking later mutants or control runs in the same companion. A run
+ * with a new worker for each file keeps the default order: there the order
+ * changes no result, and a kill in the file that failed last ends the run
+ * early. When file shuffling is enabled (`shuffle: true` or
+ * `shuffle: { files: true }`), Vitest selects `RandomSequencer`, so checking
+ * `BaseSequencer` keeps random file order untouched while still preserving
+ * baseline file order for `shuffle: { files: false, tests: true }`.
+ */
+const fileOrderSwitch = async (vitest, allSpecifications, preserveBaseline) => {
   const order = { fixed: false };
   const sequence = vitest.config.sequence;
   const Sequencer = sequence?.sequencer;
-  if (!Sequencer || Sequencer.name !== "BaseSequencer" || sequence.shuffle) return order;
+  if (!Sequencer || Sequencer.name !== "BaseSequencer") return order;
   const defaultSort = Sequencer.prototype.sort;
+  let baselineRank = null;
+  if (preserveBaseline) {
+    // Capture the baseline order once before any mutant run updates Vitest's
+    // in-memory failure cache. Pre-sorting keeps ties deterministic when
+    // Vitest 4 has no stats cache populated yet.
+    const sorted = await defaultSort.call(
+      new Sequencer(vitest),
+      allSpecifications.toSorted(compareSpecifications),
+    );
+    baselineRank = new Map(
+      sorted.map((spec, index) => [moduleKey(spec.project, spec.moduleId), index]),
+    );
+  }
   sequence.sequencer = class FixedOrderSequencer extends Sequencer {
     async sort(files) {
-      if (!order.fixed) return defaultSort.call(this, files);
-      return files.toSorted(
-        (a, b) =>
-          a.project.config.sequence.groupOrder - b.project.config.sequence.groupOrder ||
-          compareText(a.project.name, b.project.name) ||
-          Number(b.project.config.isolate === true) - Number(a.project.config.isolate === true) ||
-          compareText(a.moduleId, b.moduleId),
-      );
+      if (order.fixed) return files.toSorted(compareSpecifications);
+      if (baselineRank !== null) {
+        return files.toSorted((a, b) => {
+          const rankA = baselineRank.get(moduleKey(a.project, a.moduleId));
+          const rankB = baselineRank.get(moduleKey(b.project, b.moduleId));
+          if (rankA !== undefined && rankB !== undefined && rankA !== rankB) return rankA - rankB;
+          if (rankA !== undefined && rankB === undefined) return -1;
+          if (rankA === undefined && rankB !== undefined) return 1;
+          return compareSpecifications(a, b);
+        });
+      }
+      return defaultSort.call(this, files);
     }
   };
   return order;
@@ -1116,7 +1180,7 @@ export const createAdapter = async (init) => {
   validateInit(init);
   const root = resolve(init.root);
   const { createVitest, version, workers } = await loadProjectVitest(root);
-  const majorVersion = parseVersion(version)?.major ?? 5;
+  const majorVersion = parseVersion(version)?.[0] ?? 5;
   const overlay = buildOverlay(root, init.run_dir, init.path_map);
   const directories = errorDirectories(root, init.run_dir);
   const loaded = new Set();
@@ -1138,14 +1202,15 @@ export const createAdapter = async (init) => {
   });
   await assertOverlayInEachProject(vitest);
   forceRunnerOptions(vitest, majorVersion);
-  const fileOrder = fileOrderSwitch(vitest);
   provideOverlay(vitest, overlay);
   const workDir = createWorkDir("fallow-mutation-vitest-", overlay);
   provideSubprocessPreload(vitest, workDir.overlayPath);
-  const freshModulesPerRun = vitest.projects.every((project) => project.config.isolate !== false);
+  const freshModulesPerRun = vitest.projects.every(isProjectIsolated);
+  const reloadInvalidates = !freshModulesPerRun && canInvalidateOnReload(vitest);
   const setTimeouts = createTimeoutControl(vitest.projects);
 
   const allSpecifications = await vitest.globTestSpecifications();
+  const fileOrder = await fileOrderSwitch(vitest, allSpecifications, !freshModulesPerRun);
   const initFiles = selectSpecifications(allSpecifications, root, init.options?.test_files);
   const testIndex = new Map();
   // With more than one project, a test id names its project, so that a file
@@ -1164,6 +1229,12 @@ export const createAdapter = async (init) => {
   const recycle = async () => {
     processSet = null;
     await reuse.recycle();
+  };
+  const reload = async () => {
+    if (freshModulesPerRun) return { method: "noop" };
+    if (!reloadInvalidates) return { method: "restart_required" };
+    await recycle();
+    return { method: "invalidate" };
   };
   const runSpecifications = async (
     specifications,
@@ -1642,7 +1713,7 @@ export const createAdapter = async (init) => {
     replay,
     record,
     listUnselected,
-    reload: async () => ({ method: freshModulesPerRun ? "noop" : "restart_required" }),
+    reload,
     close: async () => {
       try {
         await reuse.close();
@@ -1668,6 +1739,7 @@ export const testRunParts = {
   moduleErrors,
   relativeTestFile,
   wasRetried,
+  isProjectIsolated,
   vitestCapabilities,
   SETUP_FILE,
   SUBPROCESS_PRELOAD,
