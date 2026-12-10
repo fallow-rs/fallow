@@ -437,14 +437,13 @@ fn scan_vitest_config_file(
             env_files: Vec::new(),
         };
     };
-    let global_setup =
-        fallow_core::plugins::extract_vitest_global_setup_files(&source, &config_path, root);
+    let global_setup = crate::core_backend::vitest_global_setup_files(&source, &config_path, root);
     let setup_files = if include_setup_files {
-        fallow_core::plugins::extract_vitest_setup_files(&source, &config_path, root)
+        crate::core_backend::vitest_setup_files(&source, &config_path, root)
     } else {
         Vec::new()
     };
-    let env_files = fallow_core::plugins::extract_vitest_env_files(&source, &config_path, root)
+    let env_files = crate::core_backend::vitest_env_files(&source, &config_path, root)
         .into_iter()
         .filter_map(|path| relative_under_root(&path, root))
         .collect();
