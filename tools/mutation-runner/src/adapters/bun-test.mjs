@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, posix, resolve } from "node:path";
+import { join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
@@ -21,6 +21,7 @@ import {
   childProcessAdapter,
   createWorkDir,
   initTestFiles,
+  namePatternText,
   spawnWithStderrTail,
   withTestIds,
 } from "./child-process.mjs";
@@ -29,6 +30,7 @@ import {
   dryRunTimeout,
   hasRun,
   isSupportedVersion,
+  realPath,
   unsupportedVersion,
   validateInit,
 } from "./common.mjs";
@@ -107,8 +109,15 @@ const numberOrNull = (text) => (text === undefined ? null : Number(text));
 
 const secondsToMs = (text) => (text === undefined ? null : Number(text) * 1000);
 
+/**
+ * Cap on combined CLI arguments (`-t` pattern and file paths) of one batched
+ * `bun test` process. Leaves headroom below the Windows CreateProcess limit.
+ */
+const MAX_BATCH_ARG_CHARS = 24_000;
+
 /** Builds a test case. `suites` starts with the testsuite of the test file. */
-const junitCase = (suites, attributes) => ({
+const junitCase = (suites, file, attributes) => ({
+  file: attributes.file ?? file,
   parts: [...suites.slice(1), attributes.name ?? ""],
   line: numberOrNull(attributes.line),
   durationMs: secondsToMs(attributes.time),
@@ -137,15 +146,25 @@ const markCase = (mark) => (state, tag) => {
 
 const JUNIT_HANDLERS = {
   testsuite: (state, tag) => {
-    if (tag.close) state.suites.pop();
-    else if (!tag.selfClose) state.suites.push(tag.attributes.name ?? "");
+    if (tag.close) {
+      state.suites.pop();
+      if (state.suites.length === 0) state.file = null;
+      return;
+    }
+    const isFileSuite = state.suites.length === 0;
+    const file = tag.attributes.file ?? tag.attributes.name ?? null;
+    if (isFileSuite && file !== null) state.files.add(file);
+    if (!tag.selfClose) {
+      state.suites.push(tag.attributes.name ?? "");
+      if (isFileSuite) state.file = file;
+    }
   },
   testcase: (state, tag) => {
     if (tag.close) {
       state.current = null;
       return;
     }
-    const testCase = junitCase(state.suites, tag.attributes);
+    const testCase = junitCase(state.suites, state.file, tag.attributes);
     state.cases.push(testCase);
     state.current = tag.selfClose ? null : testCase;
   },
@@ -155,12 +174,12 @@ const JUNIT_HANDLERS = {
 };
 
 /**
- * Reads the test cases of a `bun test` JUnit report in document order. Each
- * case has the names of its suites and its own name, its line, its time,
- * and its status. The first `testsuite` is the test file.
+ * Reads the test cases and file testsuites of a `bun test` JUnit report in
+ * document order. Each case carries its file, suite and test names, line,
+ * duration, and status. Each top-level `testsuite` is one test file.
  */
 const parseJunit = (xml) => {
-  const state = { suites: [], cases: [], current: null };
+  const state = { suites: [], file: null, files: new Set(), cases: [], current: null };
   for (const [, close, tag, attributeText, selfClose] of xml.matchAll(JUNIT_TAG)) {
     JUNIT_HANDLERS[tag](state, {
       close: close === "/",
@@ -168,10 +187,11 @@ const parseJunit = (xml) => {
       attributes: xmlAttributes(attributeText),
     });
   }
-  return state.cases;
+  return { cases: state.cases, files: state.files };
 };
 
-const readJunit = (path) => (existsSync(path) ? parseJunit(readFileSync(path, "utf8")) : []);
+const readJunit = (path) =>
+  existsSync(path) ? parseJunit(readFileSync(path, "utf8")) : { cases: [], files: new Set() };
 
 const readLines = (path) =>
   existsSync(path)
@@ -260,10 +280,10 @@ const optionalArgs = (condition, args) => (condition ? args : []);
 const preloadArgs = (config) => (config === null ? ["--preload", PRELOAD] : [`--config=${config}`]);
 
 /**
- * The arguments of one `bun test` process. `file` is relative to its folder,
- * and `config` is the path of the generated config file or null.
+ * The arguments of one `bun test` process. Each path in `files` is relative
+ * to its folder, and `config` is the path of the generated config file or null.
  */
-const bunArgs = (file, junit, config, { timeoutMs = DRY_RUN_TIMEOUT_MS, pattern, bail }) => [
+const bunArgs = (files, junit, config, { timeoutMs = DRY_RUN_TIMEOUT_MS, pattern, bail }) => [
   "test",
   ...preloadArgs(config),
   "--reporter=junit",
@@ -273,7 +293,7 @@ const bunArgs = (file, junit, config, { timeoutMs = DRY_RUN_TIMEOUT_MS, pattern,
   ...optionalArgs(bail === true, ["--bail"]),
   ...optionalArgs(pattern !== undefined, ["-t", pattern]),
   // A path that starts with `./` names one file. A bare name is a filter.
-  `./${file}`,
+  ...files.map((file) => `./${file}`),
 ];
 
 /**
@@ -336,11 +356,13 @@ const childEnv = (workDir, hits, mutantId) => {
   const env = {
     ...process.env,
     [CHILD_ENV.overlay]: workDir.overlayPath,
-    [CHILD_ENV.hits]: hits,
     BUN_OPTIONS: bunOptions(workDir.overlayPath, mutantId),
     NODE_OPTIONS: nodeOptions(workDir.overlayPath, mutantId),
   };
-  if (mutantId !== null) env[CHILD_ENV.active] = mutantId;
+  if (hits === null) delete env[CHILD_ENV.hits];
+  else env[CHILD_ENV.hits] = hits;
+  if (mutantId === null) delete env[CHILD_ENV.active];
+  else env[CHILD_ENV.active] = mutantId;
   return env;
 };
 
@@ -402,18 +424,42 @@ const runFolders = (root, workDir) => {
   const folder = (dir) => {
     const cwd = join(root, dir);
     const config = writeBunConfig(cwd, join(workDir, `bunfig-${folders.size + 1}.toml`));
-    return { cwd, config, randomized: isRandomized(cwd) };
+    return { cwd, realCwd: realPath(cwd), config, randomized: isRandomized(cwd) };
   };
   return (file) => {
     const dir = bunfigFolder(root, file);
     if (!folders.has(dir)) folders.set(dir, folder(dir));
-    return { ...folders.get(dir), file: posix.relative(dir, file) };
+    const entry = folders.get(dir);
+    const folderFile = posix.relative(dir, file);
+    return {
+      ...entry,
+      dir,
+      file: folderFile,
+      realFile: realPath(join(entry.cwd, folderFile)),
+    };
   };
 };
 
-/** Reads the result of one finished `bun test` process. */
+const normalizeJunitFile = (value) =>
+  value === null || value === undefined
+    ? null
+    : value.replaceAll("\\", "/").replace(/^(?:\.\/)+/u, "");
+
+/** Maps a JUnit `file` attribute back to its root-relative test file path. */
+const resolveJunitFile = (rawFile, fileByPath, cwd, fallbackFile) => {
+  const normalized = normalizeJunitFile(rawFile);
+  if (normalized === null) return fallbackFile;
+  const direct = fileByPath.get(normalized);
+  if (direct !== undefined) return direct;
+  const rel = normalizeJunitFile(relative(cwd, rawFile));
+  if (fileByPath.has(rel)) return fileByPath.get(rel);
+  const resolvedReal = normalizeJunitFile(realPath(resolve(cwd, rawFile)));
+  return fileByPath.get(resolvedReal) ?? fallbackFile;
+};
+
+/** Reads the result of one finished dry-run `bun test` process. */
 const fileResult = ({ file, exit, junit, hits, randomized, durationMs }) => {
-  const cases = readJunit(junit);
+  const { cases } = junit;
   const tests = withTestIds(file, cases).map((test) => ({ ...test, hits: [] }));
   const rows = readLines(hits);
   return {
@@ -428,11 +474,156 @@ const fileResult = ({ file, exit, junit, hits, randomized, durationMs }) => {
   };
 };
 
+/** Reads the result of one finished batched `bun test` process. */
+const batchResult = ({ batch, fileByPath, cwd, exit, junit, bail, durationMs }) => {
+  const { cases, files } = junit;
+  const fallbackFile = batch.length === 1 ? batch[0].file : null;
+  const casesByFile = new Map();
+  for (const testCase of cases) {
+    const file = resolveJunitFile(testCase.file, fileByPath, cwd, fallbackFile);
+    if (file === null) continue;
+    const list = casesByFile.get(file);
+    if (list === undefined) casesByFile.set(file, [testCase]);
+    else list.push(testCase);
+  }
+  const tests = [...casesByFile].flatMap(([file, fileCases]) =>
+    withTestIds(file, fileCases).map((test) => ({ ...test, hits: [] })),
+  );
+  const reportedFiles = new Set(casesByFile.keys());
+  for (const rawFile of files) {
+    const resolved = resolveJunitFile(rawFile, fileByPath, cwd, null);
+    if (resolved !== null) reportedFiles.add(resolved);
+  }
+  const errorFile = batch.find((group) => !reportedFiles.has(group.file))?.file ?? batch[0].file;
+  const outsideTestError = failedOutsideTests(exit, cases);
+  const missingFileOnError =
+    !bail &&
+    exit.signal === null &&
+    exit.code !== 0 &&
+    batch.some((group) => !reportedFiles.has(group.file));
+  return {
+    tests,
+    timedOut: false,
+    signalled: exit.signal !== null,
+    needsIsolation:
+      batch.length > 1 && (exit.signal !== null || outsideTestError || missingFileOnError),
+    errors: processErrors(exit, cases, errorFile),
+    durationMs,
+  };
+};
+
+const patternRegex = (texts) => new RegExp(`^(?:${[...texts].join("|")})$`, "u");
+
+const patternLength = (texts) => {
+  let length = 5; // "^(?:" + ")$"
+  for (const text of texts) length += text.length + 1;
+  return length;
+};
+
+const groupBatchMeta = (group, folder, wanted, fileTests) => {
+  const ownPatterns = new Set(group.entries.map((entry) => namePatternText(entry.parts)));
+  const ownRegex = patternRegex(ownPatterns);
+  // Keep every unrequested test in the collision set, including tests that
+  // Bun may match with a leading space from an empty `describe("")` and
+  // conditional `skipIf` tests that a mutant could enable.
+  const unrequestedNames = (fileTests.get(group.file) ?? [])
+    .filter((test) => !wanted.has(test.testId))
+    .map((test) => test.parts.join(" "));
+  return {
+    group,
+    dir: folder.dir,
+    randomized: folder.randomized,
+    realFile: folder.realFile,
+    argLength: folder.file.length + 5, // `"./path" ` including quoting margin
+    ownPatterns,
+    ownRegex,
+    unrequestedNames,
+  };
+};
+
+const hasPatternCollision = (batch, candidate) => {
+  if (candidate.unrequestedNames.length > 0) {
+    batch.regex ??= patternRegex(batch.patternTexts);
+    if (candidate.unrequestedNames.some((name) => batch.regex.test(name))) return true;
+  }
+  for (const name of batch.unrequestedNames) {
+    if (candidate.ownRegex.test(name)) return true;
+  }
+  return false;
+};
+
+const mergedArgChars = (batch, candidate) => {
+  let extraPattern = 0;
+  for (const text of candidate.ownPatterns) {
+    if (!batch.patternTexts.has(text)) extraPattern += text.length + 1;
+  }
+  return batch.fileArgChars + candidate.argLength + batch.patternChars + extraPattern;
+};
+
+const startBatch = (candidate) => ({
+  dir: candidate.dir,
+  randomized: candidate.randomized,
+  groups: [candidate.group],
+  realPaths: new Set([candidate.realFile]),
+  patternTexts: new Set(candidate.ownPatterns),
+  patternChars: patternLength(candidate.ownPatterns),
+  fileArgChars: candidate.argLength,
+  unrequestedNames: new Set(candidate.unrequestedNames),
+  regex: candidate.ownRegex,
+});
+
+const appendToBatch = (batch, candidate) => {
+  batch.groups.push(candidate.group);
+  batch.realPaths.add(candidate.realFile);
+  batch.fileArgChars += candidate.argLength;
+  let patternChanged = false;
+  for (const text of candidate.ownPatterns) {
+    if (!batch.patternTexts.has(text)) {
+      batch.patternTexts.add(text);
+      batch.patternChars += text.length + 1;
+      patternChanged = true;
+    }
+  }
+  if (patternChanged) batch.regex = null;
+  for (const name of candidate.unrequestedNames) batch.unrequestedNames.add(name);
+};
+
+/**
+ * Partitions the requested file groups of a mutant into `bun test` batches
+ * while preserving request order. Contiguous files in the same `bunfig.toml`
+ * folder share a process unless `randomize = true` is set, two symlinks
+ * resolve to the same file, `-t` would match an unrequested test in another
+ * file of the batch, or adding the file would exceed the CLI argument cap.
+ */
+const planBunBatches = (groups, { folderOf, wanted, fileTests }) => {
+  const batches = [];
+  let current = null;
+  for (const group of groups) {
+    const candidate = groupBatchMeta(group, folderOf(group.file), wanted, fileTests);
+    const canMerge =
+      current !== null &&
+      !current.randomized &&
+      !candidate.randomized &&
+      candidate.dir === current.dir &&
+      !current.realPaths.has(candidate.realFile) &&
+      !hasPatternCollision(current, candidate) &&
+      mergedArgChars(current, candidate) <= MAX_BATCH_ARG_CHARS;
+    if (canMerge) {
+      appendToBatch(current, candidate);
+    } else {
+      if (current !== null) batches.push(current.groups);
+      current = startBatch(candidate);
+    }
+  }
+  if (current !== null) batches.push(current.groups);
+  return batches;
+};
+
 /**
  * Creates the bun test adapter for an `init` request. The companion runs on
- * Bun. Each dry run and each run starts one `bun test` process for each test
- * file, with a preload that serves the instrumented files and records the
- * hits of each test.
+ * Bun. Each dry run starts one `bun test` process for each test file, with a
+ * preload that serves the instrumented files and records the hits of each
+ * test. Each mutant run batches covering files by `bunfig.toml` folder.
  *
  * The companion reads this export from the `import()` namespace that
  * `loadAdapter` returns. The `ignoreExports` entry of the Fallow config
@@ -449,24 +640,38 @@ export const createAdapter = async (init) => {
   Object.assign(process.env, init.options?.env ?? {});
   let processCount = 0;
 
-  const runFile = async (file, options) => {
+  const runBunProcess = async ({ files, folder, hits, options }) => {
     processCount += 1;
-    const junit = join(workDir.dir, `junit-${processCount}.xml`);
-    const hits = join(workDir.dir, `hits-${processCount}.jsonl`);
-    const folder = folderOf(file);
+    const junitPath = join(workDir.dir, `junit-${processCount}.xml`);
     // A Node child of a test writes a file that its overlay hook cannot serve
     // for certain (see `overlay-hook.mjs`).
     const errorsPath = overlayErrorsPath(workDir.overlayPath);
     writeFileSync(errorsPath, "");
     const started = performance.now();
     try {
-      const exit = await spawnBun(bunArgs(folder.file, junit, folder.config, options), {
+      const exit = await spawnBun(bunArgs(files, junitPath, folder.config, options), {
         cwd: folder.cwd,
         env: childEnv(workDir, hits, options.mutantId),
       });
       const durationMs = performance.now() - started;
       const incomplete = readFileSync(errorsPath, "utf8").trim();
       if (incomplete.length > 0) throw new CompanionError("overlay-incomplete", incomplete);
+      return { exit, junit: readJunit(junitPath), durationMs };
+    } finally {
+      rmSync(junitPath, { force: true });
+    }
+  };
+
+  const runFile = async (file, options) => {
+    const hits = join(workDir.dir, `hits-${processCount + 1}.jsonl`);
+    const folder = folderOf(file);
+    try {
+      const { exit, junit, durationMs } = await runBunProcess({
+        files: [folder.file],
+        folder,
+        hits,
+        options,
+      });
       return fileResult({
         file,
         exit,
@@ -476,9 +681,35 @@ export const createAdapter = async (init) => {
         durationMs,
       });
     } finally {
-      rmSync(junit, { force: true });
       rmSync(hits, { force: true });
     }
+  };
+
+  const runBatch = async (batch, options) => {
+    const folders = batch.map((group) => folderOf(group.file));
+    const folder = folders[0];
+    const fileByPath = new Map();
+    for (const [index, group] of batch.entries()) {
+      const entry = folders[index];
+      fileByPath.set(entry.file, group.file);
+      fileByPath.set(normalizeJunitFile(relative(entry.realCwd, entry.realFile)), group.file);
+      fileByPath.set(normalizeJunitFile(entry.realFile), group.file);
+    }
+    const { exit, junit, durationMs } = await runBunProcess({
+      files: folders.map((entry) => entry.file),
+      folder,
+      hits: null,
+      options,
+    });
+    return batchResult({
+      batch,
+      fileByPath,
+      cwd: folder.cwd,
+      exit,
+      junit,
+      bail: options.bail,
+      durationMs,
+    });
   };
 
   return childProcessAdapter({
@@ -488,5 +719,7 @@ export const createAdapter = async (init) => {
     testFiles,
     workDir,
     runFile,
+    planBatches: (groups, context) => planBunBatches(groups, { ...context, folderOf }),
+    runBatch,
   });
 };

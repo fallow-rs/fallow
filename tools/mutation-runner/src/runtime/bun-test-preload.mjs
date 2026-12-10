@@ -9,9 +9,10 @@ import { CHILD_ENV, CHILD_TOKEN_ENV, readOverlay, takeChildEnv } from "./child.m
 import { createChildHooks } from "./child-coverage.mjs";
 import { installChildHooks } from "./child-hooks.mjs";
 
-// The bun-test adapter starts one `bun test` process for each test file. A
-// generated config file lists this file as the first `[test] preload`, so it
-// runs before the project preloads and the test file (issue #6030).
+// Dry runs start one `bun test` process for each test file; mutant runs batch
+// covering files per `bunfig.toml` folder. A generated config file lists this
+// file as the first `[test] preload`, so it runs before the project preloads
+// and the test files (issue #6030).
 const overlayPath = takeChildEnv(CHILD_ENV.overlay);
 const active = takeChildEnv(CHILD_ENV.active);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
@@ -94,8 +95,8 @@ const wrapBunSpawn = (prepare, trackSpawn, trackSpawnSync) => {
   Bun.spawnSync = wrap(spawnSync, trackSpawnSync);
 };
 
-// A mutant run reads no hits, so it needs no token.
-const children = active === null && overlayPath !== null ? childHooks() : null;
+// A mutant run or control run reads no hits, so it needs no child token.
+const children = active === null && hitsFile !== null && overlayPath !== null ? childHooks() : null;
 if (children === null && overlayPath !== null) {
   const ignore = () => {};
   wrapBunSpawn((options) => options, ignore, ignore);
