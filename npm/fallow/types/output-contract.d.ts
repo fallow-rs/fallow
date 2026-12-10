@@ -21028,12 +21028,24 @@ public_api_removed?: PublicApiRemoval[]
  * the head, as `<declaration path>::<exported name>` keys, sorted. The
  * key of an export in the type namespace ends in `:type`, for example
  * `src/a.ts::Handler:type`.
- * Only a type-aware run with a complete signature set on both sides
- * reports it. Advisory: a change can widen or narrow the contract, so
- * each one needs review. Added and removed exports are not listed here.
- * Omitted when empty.
+ * A type-aware run compares the signatures of each published entry point
+ * that has a complete signature set on the head and on each base. The
+ * list holds the changed exports of these entry points.
+ * `public_api_signature_coverage` names the entry points that the run
+ * compared and the entry points that it skipped. Advisory: a change can
+ * widen or narrow the contract, so each one needs review. Added and
+ * removed exports are not listed here. Omitted when empty.
  */
 public_api_changed?: string[]
+/**
+ * The published entry points whose public signatures the run compared,
+ * skipped, or left out of scope. Present when a type-aware brief asked
+ * for signatures and at least one published entry point exists on the
+ * base and on the head. With this object and no skipped entry point, an
+ * absent `public_api_changed` means that no compared signature changed.
+ * Without this object, the run compared no signature.
+ */
+public_api_signature_coverage?: (PublicApiSignatureCoverage | null)
 /**
  * Third-party dependencies a changed `package.json` declares that the base
  * manifest did not, as `<manifest>::<name>` keys. Every dependency section
@@ -21074,6 +21086,59 @@ export: string
  * consumers outside the repository are not visible.
  */
 consumers: string[]
+}
+/**
+ * The published entry points of a signature comparison, as root-relative
+ * paths with `/` separators.
+ */
+export interface PublicApiSignatureCoverage {
+/**
+ * The entry points with a complete signature set on the head and on each
+ * base, sorted. Always present, also when empty. One query holds at most
+ * 256 entry points.
+ */
+entry_points_compared: string[]
+/**
+ * The entry points on both sides that the run did not compare, sorted by
+ * `entry_point`. Omitted when empty.
+ */
+entry_points_skipped?: SkippedSignatureEntryPoint[]
+/**
+ * The `bin` scripts with a JavaScript extension that no TypeScript
+ * project owns, sorted. A command has no signature contract. Omitted
+ * when empty.
+ */
+entry_points_out_of_scope?: string[]
+}
+/**
+ * One published entry point that a signature comparison skipped.
+ *
+ * A reason is a gap reason code of the type-aware protocol, such as
+ * `unknown-entry-point` or `blocking-diagnostics`. It can also be
+ * `declaration-file`, `wildcard-subpath`, `evidence-limit`, or
+ * `signatures-unavailable`. The set is open: a reader must accept a reason
+ * that it does not know.
+ */
+export interface SkippedSignatureEntryPoint {
+/**
+ * The root-relative path of the entry point. For a wildcard subpath, the
+ * target with its `*`.
+ */
+entry_point: string
+/**
+ * The reason of the base side. A reason of an inherited base also goes
+ * here. Omitted when the base side is complete.
+ */
+base?: (string | null)
+/**
+ * The reason of the head side. Omitted when the head side is complete.
+ */
+head?: (string | null)
+/**
+ * The config path of the first owner project that is not ready, head
+ * before base. Omitted when no such project exists.
+ */
+project?: (string | null)
 }
 /**
  * One weakening signal: a category, the file it was detected in, and a short

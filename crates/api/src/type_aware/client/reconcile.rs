@@ -189,7 +189,7 @@ struct PlannedResponse {
     api_surface: Option<ApiSurfaceResult>,
     api_surface_mutation: Option<ApiSurfaceMutation>,
     type_coupling: Option<TypeCouplingReport>,
-    public_signatures: Option<FxHashMap<String, String>>,
+    public_signatures: Option<Vec<crate::public_signature_coverage::EntryPointSignatures>>,
     query_summaries: Vec<SemanticQuerySummary>,
 }
 
@@ -316,7 +316,8 @@ fn plan_response_results(
                 type_coupling = Some(decode_type_coupling(response, request, result)?);
             }
             QueryTarget::PublicSignatures => {
-                public_signatures = super::public_signatures::decode(query, result);
+                public_signatures =
+                    super::public_signatures::decode(query, result, &response.projects);
                 continue;
             }
         }

@@ -6,8 +6,8 @@ use rustc_hash::FxHashSet;
 
 pub use crate::api_entry_points::configured_api_entry_paths;
 pub use crate::public_api::{
-    public_api_entry_paths_for_graph, public_export_consumers_for_graph,
-    public_export_keys_for_graph,
+    PublicApiEntryPoints, public_api_entry_paths_for_graph, public_api_entry_points_for_graph,
+    public_export_consumers_for_graph, public_export_keys_for_graph,
 };
 pub use crate::results::{ProjectAnalysisArtifacts, ProjectAnalysisOutput};
 

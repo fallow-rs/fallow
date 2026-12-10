@@ -426,12 +426,23 @@ pub struct ReviewDeltas {
     /// the head, as `<declaration path>::<exported name>` keys, sorted. The
     /// key of an export in the type namespace ends in `:type`, for example
     /// `src/a.ts::Handler:type`.
-    /// Only a type-aware run with a complete signature set on both sides
-    /// reports it. Advisory: a change can widen or narrow the contract, so
-    /// each one needs review. Added and removed exports are not listed here.
-    /// Omitted when empty.
+    /// A type-aware run compares the signatures of each published entry point
+    /// that has a complete signature set on the head and on each base. The
+    /// list holds the changed exports of these entry points.
+    /// `public_api_signature_coverage` names the entry points that the run
+    /// compared and the entry points that it skipped. Advisory: a change can
+    /// widen or narrow the contract, so each one needs review. Added and
+    /// removed exports are not listed here. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub public_api_changed: Vec<String>,
+    /// The published entry points whose public signatures the run compared,
+    /// skipped, or left out of scope. Present when a type-aware brief asked
+    /// for signatures and at least one published entry point exists on the
+    /// base and on the head. With this object and no skipped entry point, an
+    /// absent `public_api_changed` means that no compared signature changed.
+    /// Without this object, the run compared no signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_api_signature_coverage: Option<PublicApiSignatureCoverage>,
     /// Third-party dependencies a changed `package.json` declares that the base
     /// manifest did not, as `<manifest>::<name>` keys. Every dependency section
     /// participates. Always present, empty when no manifest changed.
@@ -473,6 +484,58 @@ impl ReviewDeltas {
                 .chain(self.public_api_changed.iter())
                 .any(|key| key.split_once("::").is_some_and(|(path, _)| path == file))
     }
+}
+
+/// The published entry points of a signature comparison, as root-relative
+/// paths with `/` separators.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PublicApiSignatureCoverage {
+    /// The entry points with a complete signature set on the head and on each
+    /// base, sorted. Always present, also when empty. One query holds at most
+    /// 256 entry points.
+    pub entry_points_compared: Vec<String>,
+    /// The entry points on both sides that the run did not compare, sorted by
+    /// `entry_point`. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_points_skipped: Vec<SkippedSignatureEntryPoint>,
+    /// The `bin` scripts with a JavaScript extension that no TypeScript
+    /// project owns, sorted. A command has no signature contract. Omitted
+    /// when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_points_out_of_scope: Vec<String>,
+}
+
+/// One published entry point that a signature comparison skipped.
+///
+/// A reason is a gap reason code of the type-aware protocol, such as
+/// `unknown-entry-point` or `blocking-diagnostics`. It can also be
+/// `declaration-file`, `wildcard-subpath`, `evidence-limit`, or
+/// `signatures-unavailable`. The set is open: a reader must accept a reason
+/// that it does not know.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SkippedSignatureEntryPoint {
+    /// The root-relative path of the entry point. For a wildcard subpath, the
+    /// target with its `*`.
+    pub entry_point: String,
+    /// The reason of the base side. A reason of an inherited base also goes
+    /// here. Omitted when the base side is complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// The reason of the head side. Omitted when the head side is complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// The config path of the first owner project that is not ready, head
+    /// before base. Omitted when no such project exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Whether the change touches the entry point: the entry point file, or a
+    /// file that it reaches in the module graph, is a changed file. The human
+    /// brief names only a touched entry point. Not serialized.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub touched: bool,
 }
 
 /// One public export that a change removed from a published package.

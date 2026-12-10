@@ -67,6 +67,7 @@ pub(in crate::report) fn build_walkthrough_human_lines(
                 .dimmed()
                 .to_string(),
         );
+        push_signature_coverage(&mut lines, guide);
         return lines;
     }
 
@@ -81,9 +82,23 @@ pub(in crate::report) fn build_walkthrough_human_lines(
     );
     push_stage(&mut lines, "Stage 2: Self-contained", &stage2, input, false);
     push_unstaged_decisions(&mut lines, &unstaged);
+    push_signature_coverage(&mut lines, guide);
     push_cleared_panel(&mut lines, input);
 
     lines
+}
+
+/// Render the entry points that the public signature comparison skipped, with
+/// the same lines as the human review brief.
+fn push_signature_coverage(lines: &mut Vec<String>, guide: &StandardWalkthroughGuide) {
+    let Some(coverage) = &guide.digest.deltas.public_api_signature_coverage else {
+        return;
+    };
+    let block = crate::audit_brief::deltas_human::signature_coverage_lines(coverage);
+    if !block.is_empty() {
+        lines.push(String::new());
+        lines.extend(block);
+    }
 }
 
 /// Render the decisions whose anchor is not a staged source unit (a

@@ -156,13 +156,13 @@ pub use audit_branching::{
 pub use audit_brief::{
     AFFECTED_DIR_CAP, AFFECTED_SAMPLE_CAP, AffectedDirectory, CO_CHANGE_GAP_CAP, CoChangeGapFact,
     CoordinationGapFact, DiffTriage, ExportSearchGapFact, GraphFacts, ImpactClosureFacts,
-    PartitionFacts, PublicApiRemoval, REVIEW_BRIEF_SCHEMA_VERSION, ReviewBriefHeader,
-    ReviewBriefOutput, ReviewBriefSchemaVersion, ReviewBriefSubtractSections,
+    PartitionFacts, PublicApiRemoval, PublicApiSignatureCoverage, REVIEW_BRIEF_SCHEMA_VERSION,
+    ReviewBriefHeader, ReviewBriefOutput, ReviewBriefSchemaVersion, ReviewBriefSubtractSections,
     ReviewBriefWireOutput, ReviewDeltas, ReviewEffort, ReviewUnitFact, RiskClass,
-    SEARCH_GAP_CONSUMER_CAP, SearchGapConsumerFact, SearchGapFacts, StandardReviewBriefOutput,
-    WorkspaceChangesReport, build_review_brief_json_output, serialize_decision_surface_json_output,
-    serialize_review_brief_json_output, serialize_walkthrough_guide_json_output,
-    serialize_walkthrough_validation_json_output,
+    SEARCH_GAP_CONSUMER_CAP, SearchGapConsumerFact, SearchGapFacts, SkippedSignatureEntryPoint,
+    StandardReviewBriefOutput, WorkspaceChangesReport, build_review_brief_json_output,
+    serialize_decision_surface_json_output, serialize_review_brief_json_output,
+    serialize_walkthrough_guide_json_output, serialize_walkthrough_validation_json_output,
 };
 pub use audit_cleared_complexity::{
     ClearedComplexity, ClearedComplexityMetric, ClearedComplexityReport,

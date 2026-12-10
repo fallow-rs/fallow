@@ -21963,7 +21963,18 @@
           "items": {
             "type": "string"
           },
-          "description": "Public exports whose TypeScript signature differs between the base and\nthe head, as `<declaration path>::<exported name>` keys, sorted. The\nkey of an export in the type namespace ends in `:type`, for example\n`src/a.ts::Handler:type`.\nOnly a type-aware run with a complete signature set on both sides\nreports it. Advisory: a change can widen or narrow the contract, so\neach one needs review. Added and removed exports are not listed here.\nOmitted when empty."
+          "description": "Public exports whose TypeScript signature differs between the base and\nthe head, as `<declaration path>::<exported name>` keys, sorted. The\nkey of an export in the type namespace ends in `:type`, for example\n`src/a.ts::Handler:type`.\nA type-aware run compares the signatures of each published entry point\nthat has a complete signature set on the head and on each base. The\nlist holds the changed exports of these entry points.\n`public_api_signature_coverage` names the entry points that the run\ncompared and the entry points that it skipped. Advisory: a change can\nwiden or narrow the contract, so each one needs review. Added and\nremoved exports are not listed here. Omitted when empty."
+        },
+        "public_api_signature_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PublicApiSignatureCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The published entry points whose public signatures the run compared,\nskipped, or left out of scope. Present when a type-aware brief asked\nfor signatures and at least one published entry point exists on the\nbase and on the head. With this object and no skipped entry point, an\nabsent `public_api_changed` means that no compared signature changed.\nWithout this object, the run compared no signature."
         },
         "dependency_added": {
           "type": "array",
@@ -44777,6 +44788,70 @@
         }
       ],
       "description": "Category of a low-signal test finding."
+    },
+    "PublicApiSignatureCoverage": {
+      "type": "object",
+      "properties": {
+        "entry_points_compared": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The entry points with a complete signature set on the head and on each\nbase, sorted. Always present, also when empty. One query holds at most\n256 entry points."
+        },
+        "entry_points_skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkippedSignatureEntryPoint"
+          },
+          "description": "The entry points on both sides that the run did not compare, sorted by\n`entry_point`. Omitted when empty."
+        },
+        "entry_points_out_of_scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The `bin` scripts with a JavaScript extension that no TypeScript\nproject owns, sorted. A command has no signature contract. Omitted\nwhen empty."
+        }
+      },
+      "required": [
+        "entry_points_compared"
+      ],
+      "description": "The published entry points of a signature comparison, as root-relative\npaths with `/` separators."
+    },
+    "SkippedSignatureEntryPoint": {
+      "type": "object",
+      "properties": {
+        "entry_point": {
+          "type": "string",
+          "description": "The root-relative path of the entry point. For a wildcard subpath, the\ntarget with its `*`."
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The reason of the base side. A reason of an inherited base also goes\nhere. Omitted when the base side is complete."
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The reason of the head side. Omitted when the head side is complete."
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The config path of the first owner project that is not ready, head\nbefore base. Omitted when no such project exists."
+        }
+      },
+      "required": [
+        "entry_point"
+      ],
+      "description": "One published entry point that a signature comparison skipped.\n\nA reason is a gap reason code of the type-aware protocol, such as\n`unknown-entry-point` or `blocking-diagnostics`. It can also be\n`declaration-file`, `wildcard-subpath`, `evidence-limit`, or\n`signatures-unavailable`. The set is open: a reader must accept a reason\nthat it does not know."
     }
   }
 }

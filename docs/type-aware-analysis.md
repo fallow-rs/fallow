@@ -359,12 +359,22 @@ fallow dead-code --type-aware --private-type-leaks --format json --quiet
 ```
 
 Each API-surface entry carries a `signature_fingerprint`, the SHA-256 hash of
-the export signature. `fallow audit --brief` compares these hashes between the
-base and the head. The brief keys each export as
-`<declaration path>::<exported name>`. The key of an export in the type
-namespace ends in `:type`, for example `src/a.ts::Handler:type`, so a new
-value beside an unchanged type is no change. The companion makes the
-signature text as follows:
+the export signature. `fallow audit --brief` compares these hashes for each
+published entry point. An entry point is compared when the head, the primary
+base, and each inherited base have its complete set. One signature set of all
+compared entry points on each side gives `deltas.public_api_changed`. A
+re-export that moves between two compared entry points then keeps its change
+visible. `deltas.public_api_signature_coverage` lists the compared, skipped,
+and out-of-scope entry points. Each skipped entry names `base` and `head`
+reasons and an optional `project`. JS-only `bin` scripts outside every
+tsconfig go into `entry_points_out_of_scope`. Declaration files skip with
+`declaration-file`, and wildcard `exports` subpaths skip with
+`wildcard-subpath`. Entry points that lose entries to the evidence limit skip
+with `evidence-limit`. Sides without a signature result skip with
+`signatures-unavailable`. The brief keys each export as
+`<declaration path>::<exported name>`. A type-namespace key ends in `:type`,
+for example `src/a.ts::Handler:type`. A new value beside an unchanged type
+then counts as no change. The companion makes the signature text as follows:
 
 - A value export uses the checker text of its type. The checker prints the
   type in full, so a change past the default print length still shows.

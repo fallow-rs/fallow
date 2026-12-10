@@ -492,9 +492,9 @@ pub struct SemanticDeadCodeOutcome {
     pub type_aware: TypeAwareOutcome,
     /// Advisory coupling result when the caller requested the combined batch.
     pub type_coupling: Option<TypeCouplingReport>,
-    /// Signature fingerprint of each public export, when the caller requested
-    /// them and the companion returned the complete set.
-    pub public_signatures: Option<FxHashMap<String, String>>,
+    /// Signature evidence of each requested entry point, in request order,
+    /// when the caller requested it and the result decoded.
+    pub public_signatures: Option<Vec<crate::public_signature_coverage::EntryPointSignatures>>,
     /// Whether the companion failed the batch with the signature query, so
     /// the run has no signature set for a reason that a later run can lack.
     pub public_signatures_fell_back: bool,
@@ -522,7 +522,7 @@ pub fn refine_dead_code_results(
     include_symbol_use: bool,
     include_private_type_leaks: bool,
     type_coupling: Option<&[PathBuf]>,
-    include_public_signatures: bool,
+    public_signature_entry_points: Option<&[PathBuf]>,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     let candidates = std::mem::take(&mut results.constant_parameter_candidates);
     let outcome = refine_dead_code_results_with_transport(
@@ -534,7 +534,7 @@ pub fn refine_dead_code_results(
             include_symbol_use,
             include_private_type_leaks,
             type_coupling,
-            include_public_signatures,
+            public_signature_entry_points,
         },
         SemanticRequestTransport::OneShot,
     );
@@ -568,7 +568,7 @@ pub fn refine_dead_code_results_in_session(
             include_symbol_use,
             include_private_type_leaks,
             type_coupling,
-            include_public_signatures: false,
+            public_signature_entry_points: None,
         },
         SemanticRequestTransport::Session(session, changes),
     );
@@ -633,7 +633,7 @@ fn refine_dead_code_results_with_transport(
         include_symbol_use,
         include_private_type_leaks,
         type_coupling,
-        include_public_signatures,
+        public_signature_entry_points,
     } = scope;
     if !include_symbol_use {
         discard_unverified_semantic_candidates(results);
@@ -668,13 +668,12 @@ fn refine_dead_code_results_with_transport(
         discard_unverified_semantic_candidates(results);
         return Ok(None);
     }
-    let has_signature_query = include_public_signatures
-        && public_signatures::append_query(
-            &canonical_root,
-            entry_points,
-            &mut queries,
-            &mut targets,
-        )?;
+    let has_signature_query = public_signatures::append_query(
+        &canonical_root,
+        public_signature_entry_points,
+        &mut queries,
+        &mut targets,
+    )?;
     if queries.is_empty() {
         return empty_dead_code_outcome(results, requested_capabilities).map(Some);
     }
