@@ -1193,6 +1193,7 @@ fn stale_suppression(path: &str, missing_reason: bool) -> StaleSuppression {
         missing_reason,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         actions: StaleSuppression::actions_for(missing_reason),
         effective_severity: None,
     }

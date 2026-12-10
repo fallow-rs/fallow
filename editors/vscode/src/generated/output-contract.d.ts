@@ -500,6 +500,10 @@ export_name: string
 reason?: (string | null)
 })
 /**
+ * Evidence beyond syntactic analysis that proved a suppression stale.
+ */
+export type StaleSuppressionEvidence = "type-aware"
+/**
  * Where an override entry was declared. Serialized as the filename label
  * (`"pnpm-workspace.yaml"` or `"package.json"`) so the value in JSON output
  * matches the value users write in `ignoreDependencyOverrides[].source`.
@@ -6748,6 +6752,12 @@ next_line_kinds?: string[]
  * blank. The marker applies only to the line directly after it.
  */
 next_line_blank?: boolean
+/**
+ * Evidence beyond syntactic analysis that proved this suppression stale.
+ * Absent for syntactic stale suppressions so their wire bytes stay
+ * unchanged.
+ */
+evidence?: (StaleSuppressionEvidence | null)
 /**
  * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
  * `~<k>` suffix when several findings of one type share an identity.
@@ -22344,6 +22354,13 @@ without_reason: number
  * out. `fallow dupes` reports a stale `code-duplication` marker.
  */
 stale: number
+/**
+ * Suppression kinds whose staleness could not be fully checked in this
+ * run (for example when type-aware refinement degraded or hit query
+ * capacity for suppressed candidates). Omitted when empty so healthy runs
+ * stay byte-identical.
+ */
+stale_unchecked_kinds?: string[]
 /**
  * Marker counts per suppressed kind, sorted by count (descending) then
  * kind. `kind` is `null` for blanket markers, mirroring the per-entry

@@ -6119,6 +6119,17 @@
           "type": "boolean",
           "description": "True when the line after a stale `fallow-ignore-next-line` marker is\nblank. The marker applies only to the line directly after it."
         },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StaleSuppressionEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Evidence beyond syntactic analysis that proved this suppression stale.\nAbsent for syntactic stale suppressions so their wire bytes stay\nunchanged."
+        },
         "finding_id": {
           "type": [
             "string",
@@ -24273,6 +24284,13 @@
         "stale": {
           "type": "integer",
           "description": "Markers that also appear as stale-suppression findings this run. This\nis a join against the existing stale-suppression detector's output\n(matched by file and kind), not a new detection. The dead-code run\ndoes not check `code-duplication` markers, so this count leaves them\nout. `fallow dupes` reports a stale `code-duplication` marker."
+        },
+        "stale_unchecked_kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Suppression kinds whose staleness could not be fully checked in this\nrun (for example when type-aware refinement degraded or hit query\ncapacity for suppressed candidates). Omitted when empty so healthy runs\nstay byte-identical."
         },
         "by_kind": {
           "type": "array",
@@ -44893,6 +44911,16 @@
         }
       ],
       "description": "Stable reason why a semantically confirmed finding is withheld from\nautomatic source edits while remaining semantically complete."
+    },
+    "StaleSuppressionEvidence": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "type-aware",
+          "description": "Type-aware analysis confirmed the suppressed symbol is live or\ncontract-preserved."
+        }
+      ],
+      "description": "Evidence beyond syntactic analysis that proved a suppression stale."
     }
   }
 }

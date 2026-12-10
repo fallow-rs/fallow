@@ -414,6 +414,7 @@ fn stale_expected_unused_suppression(
         missing_reason: false,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         actions: StaleSuppression::actions_for(false),
         effective_severity: None,
     }
@@ -445,6 +446,7 @@ fn record_expected_unused_stale(
             missing_reason: true,
             next_line_kinds: Vec::new(),
             next_line_blank: false,
+            evidence: None,
             actions: StaleSuppression::actions_for(true),
             effective_severity: None,
         });
@@ -750,27 +752,56 @@ fn unused_export_for_module(
 
     let (line, col) =
         byte_offset_to_line_col(ctx.line_offsets_by_file, module.file_id, export.span.start);
-    let issue_kind = if export.is_type_only || is_schema {
+    let is_type = export.is_type_only || is_schema;
+    let issue_kind = if is_type {
         IssueKind::UnusedType
     } else {
         IssueKind::UnusedExport
     };
+    let is_re_export = match_ctx.re_export_names.contains(export_str);
+    let rule_active = if is_type {
+        ctx.config.rules.unused_types != Severity::Off
+    } else {
+        ctx.config.rules.unused_exports != Severity::Off
+    };
     // A schema export keeps the `unused-export` comments written before the
     // option was on, so they do not turn stale.
-    let suppressed = ctx
-        .suppressions
-        .is_suppressed(module.file_id, line, issue_kind)
-        || (is_schema
-            && ctx.suppressions.is_suppressed_by_compat_kind(
-                module.file_id,
-                line,
-                IssueKind::UnusedExport,
-            ));
+    let suppressed = if rule_active {
+        ctx.suppressions.suppress_refinable_candidate(
+            module.file_id,
+            line,
+            issue_kind,
+            is_schema.then_some(IssueKind::UnusedExport),
+            || {
+                let unused = build_unused_export(
+                    module,
+                    export,
+                    export_str.to_owned(),
+                    line,
+                    col,
+                    is_re_export,
+                );
+                if is_type {
+                    crate::results::SuppressedSemanticCandidate::UnusedType(unused)
+                } else {
+                    crate::results::SuppressedSemanticCandidate::UnusedExport(unused)
+                }
+            },
+        )
+    } else {
+        ctx.suppressions
+            .is_suppressed(module.file_id, line, issue_kind)
+            || (is_schema
+                && ctx.suppressions.is_suppressed_by_compat_kind(
+                    module.file_id,
+                    line,
+                    IssueKind::UnusedExport,
+                ))
+    };
     if suppressed {
         return None;
     }
 
-    let is_re_export = match_ctx.re_export_names.contains(export_str);
     Some(build_unused_export(
         module,
         export,

@@ -318,6 +318,7 @@ const TYPE_AWARE_PROJECT_COMMANDS: &[CommandSupport] = &[
     supported("audit"),
     supported("fix"),
     supported("inspect"),
+    supported("suppressions"),
     supported("watch"),
 ];
 

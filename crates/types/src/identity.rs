@@ -528,6 +528,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         semantic_test_side_files: _,
         semantic_framework_contracts: _,
         constant_parameter_candidates: _,
+        suppressed_semantic_groups: _,
     } = results;
 
     visitor.visit(unused_files);
@@ -1681,6 +1682,7 @@ mod tests {
             missing_reason: false,
             next_line_kinds: Vec::new(),
             next_line_blank: false,
+            evidence: None,
             finding_id: None,
             actions: Vec::new(),
             effective_severity: None,

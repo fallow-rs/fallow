@@ -254,6 +254,7 @@ mod tests {
             missing_reason,
             next_line_kinds: Vec::new(),
             next_line_blank: false,
+            evidence: None,
             finding_id: None,
             actions: Vec::new(),
             effective_severity: None,

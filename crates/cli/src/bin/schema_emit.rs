@@ -117,10 +117,11 @@ use fallow_types::results::{
     SecurityCandidateSink, SecurityDeadCodeContext, SecurityDeadCodeKind,
     SecurityDefensiveBoundary, SecurityDefensiveControl, SecurityFinding, SecurityFindingKind,
     SecurityNetworkContext, SecurityReachability, SecurityRuntimeContext, SecurityRuntimeState,
-    SecuritySeverity, SecurityTaintFlow, SecurityZoneCrossing, StaleSuppression, SuppressionOrigin,
-    TaintEndpoint, TaintPath, TestOnlyDependency, TraceHop, TraceHopRole, TypeOnlyDependency,
-    UnlistedDependency, UnresolvedCatalogReference, UnresolvedImport, UnusedCatalogEntry,
-    UnusedDependency, UnusedDependencyOverride, UnusedExport, UnusedFile, UnusedMember,
+    SecuritySeverity, SecurityTaintFlow, SecurityZoneCrossing, StaleSuppression,
+    StaleSuppressionEvidence, SuppressionOrigin, TaintEndpoint, TaintPath, TestOnlyDependency,
+    TraceHop, TraceHopRole, TypeOnlyDependency, UnlistedDependency, UnresolvedCatalogReference,
+    UnresolvedImport, UnusedCatalogEntry, UnusedDependency, UnusedDependencyOverride, UnusedExport,
+    UnusedFile, UnusedMember,
 };
 use fallow_types::semantic::{SemanticSymbolImpact, SemanticSymbolTrace};
 
@@ -778,6 +779,7 @@ fn register_analysis_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<CircularDependency>();
     let _ = generator.subschema_for::<BoundaryViolation>();
     let _ = generator.subschema_for::<SuppressionOrigin>();
+    let _ = generator.subschema_for::<StaleSuppressionEvidence>();
     let _ = generator.subschema_for::<StaleSuppression>();
     let _ = generator.subschema_for::<FlagKind>();
     let _ = generator.subschema_for::<FlagConfidence>();

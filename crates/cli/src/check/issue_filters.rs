@@ -259,6 +259,7 @@ impl IssueFilters {
         }
         if !self.stale_suppressions {
             results.stale_suppressions.clear();
+            results.suppressed_semantic_groups.clear();
         }
     }
 

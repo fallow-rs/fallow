@@ -14,6 +14,12 @@ use rustc_hash::FxHashSet;
 /// returns. The companion accepts the same bound as for a type-coupling query.
 const PUBLIC_SIGNATURE_EVIDENCE_LIMIT: usize = TYPE_COUPLING_EVIDENCE_LIMIT;
 
+/// Whether `append_query` will request a query slot for `entry_points`.
+pub(super) fn wants_query(entry_points: Option<&[PathBuf]>) -> bool {
+    entry_points
+        .is_some_and(|points| !points.is_empty() && points.len() <= MAX_REQUESTED_ENTRY_POINTS)
+}
+
 /// Append the signature query for `entry_points` to a dead-code batch, and
 /// return whether the batch now holds it.
 ///

@@ -20,7 +20,9 @@ pub(super) fn build_dead_code_run_context<'a>(
     workspaces: &[fallow_config::WorkspaceInfo],
     modules: &'a [ModuleInfo],
 ) -> DeadCodeRunContext<'a> {
-    let suppressions = SuppressionContext::new(modules);
+    let suppressions = SuppressionContext::new(modules).with_refinable_capture(
+        config.type_aware.enabled && config.rules.stale_suppressions != Severity::Off,
+    );
     let line_offsets_by_file: LineOffsetsMap<'a> = modules
         .iter()
         .filter(|m| !m.line_offsets.is_empty())

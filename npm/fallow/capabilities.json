@@ -2954,6 +2954,10 @@
           },
           {
             "status": "supported",
+            "command": "suppressions"
+          },
+          {
+            "status": "supported",
             "command": "watch"
           },
           {

@@ -37,6 +37,8 @@ impl AnalysisResults {
             .extend(parts.react_component_intel);
         self.constant_parameter_candidates
             .extend(parts.constant_parameter_candidates);
+        self.suppressed_semantic_groups
+            .extend(parts.suppressed_semantic_groups);
         for contract in parts.semantic_framework_contracts {
             if !self.semantic_framework_contracts.contains(&contract) {
                 self.semantic_framework_contracts.push(contract);

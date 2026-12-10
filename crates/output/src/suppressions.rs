@@ -71,6 +71,12 @@ pub struct SuppressionInventorySummary {
     /// does not check `code-duplication` markers, so this count leaves them
     /// out. `fallow dupes` reports a stale `code-duplication` marker.
     pub stale: usize,
+    /// Suppression kinds whose staleness could not be fully checked in this
+    /// run (for example when type-aware refinement degraded or hit query
+    /// capacity for suppressed candidates). Omitted when empty so healthy runs
+    /// stay byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale_unchecked_kinds: Vec<String>,
     /// Marker counts per suppressed kind, sorted by count (descending) then
     /// kind. `kind` is `null` for blanket markers, mirroring the per-entry
     /// contract.
@@ -170,6 +176,8 @@ pub struct SuppressionInventoryOutputInput<'a> {
     /// What became of the narrowing requests the run received, or `None` when
     /// it received none.
     pub request_outcomes: Option<crate::RequestOutcomes>,
+    /// Suppression kinds whose staleness could not be fully checked this run.
+    pub stale_unchecked_kinds: Vec<String>,
 }
 
 /// Build the typed suppression inventory envelope: sort by `(path, line)`,
@@ -187,7 +195,7 @@ pub fn build_suppression_inventory_output(
     });
 
     let files = group_by_file(&sorted, input.root);
-    let summary = build_summary(&sorted, &files, input.stale);
+    let summary = build_summary(&sorted, &files, input.stale, input.stale_unchecked_kinds);
 
     SuppressionInventoryOutput {
         schema_version: SuppressionInventorySchemaVersion::V1,
@@ -243,6 +251,7 @@ fn build_summary(
     sorted: &[&ActiveSuppression],
     files: &[SuppressionInventoryFile],
     stale: &[StaleSuppression],
+    mut stale_unchecked_kinds: Vec<String>,
 ) -> SuppressionInventorySummary {
     let without_reason = sorted.iter().filter(|s| s.reason.is_none()).count();
 
@@ -258,12 +267,15 @@ fn build_summary(
         })
         .collect();
     by_kind.sort_by(|a, b| b.count.cmp(&a.count).then(a.kind.cmp(&b.kind)));
+    stale_unchecked_kinds.sort_unstable();
+    stale_unchecked_kinds.dedup();
 
     SuppressionInventorySummary {
         total: sorted.len(),
         files: files.len(),
         without_reason,
         stale: stale_join_count(sorted, stale),
+        stale_unchecked_kinds,
         by_kind,
     }
 }
@@ -345,6 +357,7 @@ mod tests {
             missing_reason,
             next_line_kinds: Vec::new(),
             next_line_blank: false,
+            evidence: None,
             actions: Vec::<IssueAction>::new(),
             effective_severity: None,
         }
@@ -368,6 +381,7 @@ mod tests {
             stale: &[],
             root: Path::new("/repo"),
             request_outcomes: None,
+            stale_unchecked_kinds: Vec::new(),
         });
 
         assert_eq!(output.summary.total, 3);
@@ -396,6 +410,7 @@ mod tests {
             stale: &[],
             root: Path::new("/repo"),
             request_outcomes: None,
+            stale_unchecked_kinds: Vec::new(),
         });
 
         let by_kind = &output.summary.by_kind;
@@ -426,6 +441,7 @@ mod tests {
             stale: &stales,
             root: Path::new("/repo"),
             request_outcomes: None,
+            stale_unchecked_kinds: Vec::new(),
         });
 
         assert_eq!(output.summary.stale, 1);
@@ -445,6 +461,7 @@ mod tests {
             stale: &[],
             root: Path::new("/repo"),
             request_outcomes: None,
+            stale_unchecked_kinds: Vec::new(),
         });
 
         let value = serialize_suppression_inventory_json_output(output, Some("run-suppressions"))
@@ -474,6 +491,7 @@ mod tests {
             stale: &[],
             root: Path::new("/repo"),
             request_outcomes: None,
+            stale_unchecked_kinds: Vec::new(),
         });
 
         let value = serialize_suppression_inventory_json_output(output, None)
@@ -485,5 +503,37 @@ mod tests {
         assert_eq!(entry["reason_present"], false);
         assert!(entry["reason"].is_null());
         assert!(value["summary"]["by_kind"][0]["kind"].is_null());
+        assert!(
+            value["summary"].get("stale_unchecked_kinds").is_none(),
+            "empty stale_unchecked_kinds must be omitted"
+        );
+    }
+
+    #[test]
+    fn stale_unchecked_kinds_sorts_dedups_and_serializes_when_non_empty() {
+        let actives = vec![active(
+            "/repo/a.ts",
+            2,
+            Some("unused-class-member"),
+            None,
+            false,
+        )];
+        let output = build_suppression_inventory_output(SuppressionInventoryOutputInput {
+            active: &actives,
+            stale: &[],
+            root: Path::new("/repo"),
+            request_outcomes: None,
+            stale_unchecked_kinds: vec![
+                "unused-export".to_owned(),
+                "unused-class-member".to_owned(),
+                "unused-export".to_owned(),
+            ],
+        });
+        let value = serialize_suppression_inventory_json_output(output, None)
+            .expect("suppression inventory output should serialize");
+        assert_eq!(
+            value["summary"]["stale_unchecked_kinds"],
+            serde_json::json!(["unused-class-member", "unused-export"])
+        );
     }
 }

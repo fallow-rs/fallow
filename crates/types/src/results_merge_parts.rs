@@ -103,6 +103,7 @@ pub(super) fn split_merge_parts(
         semantic_test_side_files,
         semantic_framework_contracts,
         constant_parameter_candidates,
+        suppressed_semantic_groups,
     } = other;
 
     (
@@ -196,6 +197,7 @@ pub(super) fn split_merge_parts(
             semantic_test_side_files,
             semantic_framework_contracts,
             constant_parameter_candidates,
+            suppressed_semantic_groups,
         },
     )
 }

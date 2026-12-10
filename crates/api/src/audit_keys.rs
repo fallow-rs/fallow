@@ -775,6 +775,7 @@ impl DeadCodeKeyCollector<'_> {
             semantic_test_side_files: _,
             semantic_framework_contracts: _semantic_framework_contracts,
             constant_parameter_candidates: _constant_parameter_candidates,
+            suppressed_semantic_groups: _,
         } = results;
 
         self.add_items(AuditCollection::PropDrillingChains, prop_drilling_chains);

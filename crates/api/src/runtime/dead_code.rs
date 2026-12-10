@@ -1375,6 +1375,7 @@ fn apply_dead_code_policy_filters(filters: &DeadCodeFilters, results: &mut Analy
     }
     if !filters.stale_suppressions {
         results.stale_suppressions.clear();
+        results.suppressed_semantic_groups.clear();
     }
 }
 

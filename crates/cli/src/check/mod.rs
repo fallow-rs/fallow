@@ -1160,6 +1160,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
                 || opts.filters.unused_types
                 || opts.filters.unused_class_members
                 || opts.filters.test_only_exports
+                || opts.filters.stale_suppressions
         } else {
             fallow_config::any_symbol_use_rule_active(&config.rules)
         };

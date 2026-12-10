@@ -15,7 +15,10 @@ pub use fallow_extract::suppress::parse_suppressions_from_source;
 use crate::discover::FileId;
 use crate::extract::ModuleInfo;
 use crate::graph::ModuleGraph;
-use crate::results::{ActiveSuppression, StaleSuppression, SuppressionOrigin};
+use crate::results::{
+    ActiveSuppression, StaleSuppression, SuppressedSemanticCandidate, SuppressedSemanticGroup,
+    SuppressionOrigin,
+};
 
 /// Issue kinds whose suppression is not checked via `SuppressionContext`
 /// in `find_dead_code_full`. Excludes CLI-side kinds (checked in health/flags
@@ -66,6 +69,17 @@ const NON_CORE_KINDS: &[IssueKind] = &[
 pub struct SuppressionContext<'a> {
     by_file: FxHashMap<FileId, &'a [Suppression]>,
     used: FxHashMap<FileId, Vec<AtomicBool>>,
+    /// Suppression entries consumed by at least one non-refinable detector (or
+    /// by a refinable detector whose rule is disabled). Such entries are
+    /// permanently needed and never re-evaluated by type-aware refinement.
+    non_refinable_used: FxHashMap<FileId, Vec<AtomicBool>>,
+    /// Refinable syntactic candidates suppressed by each `(file_id, index)`
+    /// entry, grouped so type-aware refinement only marks a marker stale when
+    /// every suppressed candidate under it is refuted.
+    refinable_suppressed: Mutex<FxHashMap<(FileId, usize), Vec<SuppressedSemanticCandidate>>>,
+    /// Whether `suppress_refinable_candidate` should capture suppressed
+    /// candidates for a subsequent type-aware stale-suppression pass.
+    collect_refinable: bool,
     /// Suppression tokens that did not parse to any known `IssueKind`.
     /// Emitted as `StaleSuppression` with `kind_known: false` in `find_stale`.
     /// See issue #449.
@@ -79,6 +93,20 @@ pub struct SuppressionContext<'a> {
     other_kinds_on_line: Mutex<FxHashMap<(FileId, usize), Vec<IssueKind>>>,
 }
 
+fn empty_flags(by_file: &FxHashMap<FileId, &[Suppression]>) -> FxHashMap<FileId, Vec<AtomicBool>> {
+    by_file
+        .iter()
+        .map(|(&fid, supps)| {
+            (
+                fid,
+                std::iter::repeat_with(|| AtomicBool::new(false))
+                    .take(supps.len())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
 impl<'a> SuppressionContext<'a> {
     /// Build a suppression context from parsed modules.
     pub(crate) fn new(modules: &'a [ModuleInfo]) -> Self {
@@ -88,17 +116,8 @@ impl<'a> SuppressionContext<'a> {
             .map(|m| (m.file_id, m.suppressions.as_slice()))
             .collect();
 
-        let used = by_file
-            .iter()
-            .map(|(&fid, supps)| {
-                (
-                    fid,
-                    std::iter::repeat_with(|| AtomicBool::new(false))
-                        .take(supps.len())
-                        .collect(),
-                )
-            })
-            .collect();
+        let used = empty_flags(&by_file);
+        let non_refinable_used = empty_flags(&by_file);
 
         let unknown_kinds: FxHashMap<FileId, &[UnknownSuppressionKind]> = modules
             .iter()
@@ -115,29 +134,33 @@ impl<'a> SuppressionContext<'a> {
         Self {
             by_file,
             used,
+            non_refinable_used,
+            refinable_suppressed: Mutex::default(),
+            collect_refinable: false,
             unknown_kinds,
             range_problems,
             other_kinds_on_line: Mutex::default(),
         }
     }
 
+    /// Enable or disable capture of suppressed refinable candidates.
+    #[must_use]
+    pub(crate) const fn with_refinable_capture(mut self, enabled: bool) -> Self {
+        self.collect_refinable = enabled;
+        self
+    }
+
     /// Build a suppression context from a pre-built map (for testing).
     #[cfg(test)]
     pub(crate) fn from_map(by_file: FxHashMap<FileId, &'a [Suppression]>) -> Self {
-        let used = by_file
-            .iter()
-            .map(|(&fid, supps)| {
-                (
-                    fid,
-                    std::iter::repeat_with(|| AtomicBool::new(false))
-                        .take(supps.len())
-                        .collect(),
-                )
-            })
-            .collect();
+        let used = empty_flags(&by_file);
+        let non_refinable_used = empty_flags(&by_file);
         Self {
             by_file,
             used,
+            non_refinable_used,
+            refinable_suppressed: Mutex::default(),
+            collect_refinable: true,
             unknown_kinds: FxHashMap::default(),
             range_problems: FxHashMap::default(),
             other_kinds_on_line: Mutex::default(),
@@ -149,6 +172,9 @@ impl<'a> SuppressionContext<'a> {
         Self {
             by_file: FxHashMap::default(),
             used: FxHashMap::default(),
+            non_refinable_used: FxHashMap::default(),
+            refinable_suppressed: Mutex::default(),
+            collect_refinable: false,
             unknown_kinds: FxHashMap::default(),
             range_problems: FxHashMap::default(),
             other_kinds_on_line: Mutex::default(),
@@ -175,7 +201,18 @@ impl<'a> SuppressionContext<'a> {
         self.check_line(file_id, line, kind, false)
     }
 
-    fn check_line(&self, file_id: FileId, line: u32, kind: IssueKind, record: bool) -> bool {
+    /// Check whether a type-aware refinable finding at `line` is suppressed by
+    /// `kind` (or optional `compat_kind`), marking the matching entry consumed
+    /// and recording `make_candidate()` for post-refinement stale detection.
+    #[must_use]
+    pub(crate) fn suppress_refinable_candidate(
+        &self,
+        file_id: FileId,
+        line: u32,
+        kind: IssueKind,
+        compat_kind: Option<IssueKind>,
+        make_candidate: impl FnOnce() -> SuppressedSemanticCandidate,
+    ) -> bool {
         let Some(supps) = self.by_file.get(&file_id) else {
             return false;
         };
@@ -186,6 +223,68 @@ impl<'a> SuppressionContext<'a> {
         for (i, s) in supps.iter().enumerate() {
             if s.matches_issue_kind(line, kind) {
                 used[i].store(true, Ordering::Relaxed);
+                // Blanket markers (without an explicit issue kind) may also
+                // suppress health, duplication, or other non-core findings that
+                // check `&module.suppressions` outside this context, so only
+                // kind-scoped markers enter type-aware stale refinement.
+                if self.collect_refinable && s.issue_kind_target().is_some() {
+                    self.record_refinable_candidate(file_id, i, make_candidate());
+                }
+                return true;
+            }
+            if s.scope == SuppressionScope::Line
+                && s.issue_kind_target().is_some()
+                && s.applies_to_line(line)
+            {
+                other_kind_markers.push(i);
+            }
+        }
+        if let Some(compat) = compat_kind {
+            for (i, s) in supps.iter().enumerate() {
+                if s.matches_issue_kind(line, compat) {
+                    used[i].store(true, Ordering::Relaxed);
+                    if self.collect_refinable && s.issue_kind_target().is_some() {
+                        self.record_refinable_candidate(file_id, i, make_candidate());
+                    }
+                    return true;
+                }
+            }
+        }
+        if !other_kind_markers.is_empty() {
+            self.record_other_kind(file_id, &other_kind_markers, kind);
+        }
+        false
+    }
+
+    fn record_refinable_candidate(
+        &self,
+        file_id: FileId,
+        marker_index: usize,
+        candidate: SuppressedSemanticCandidate,
+    ) {
+        let mut map = self
+            .refinable_suppressed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.entry((file_id, marker_index))
+            .or_default()
+            .push(candidate);
+        drop(map);
+    }
+
+    fn check_line(&self, file_id: FileId, line: u32, kind: IssueKind, record: bool) -> bool {
+        let Some(supps) = self.by_file.get(&file_id) else {
+            return false;
+        };
+        let Some(used) = self.used.get(&file_id) else {
+            return false;
+        };
+        let non_refinable = &self.non_refinable_used[&file_id];
+        let mut other_kind_markers: Vec<usize> = Vec::new();
+        for (i, s) in supps.iter().enumerate() {
+            if s.matches_issue_kind(line, kind) {
+                used[i].store(true, Ordering::Relaxed);
+                non_refinable[i].store(true, Ordering::Relaxed);
                 return true;
             }
             if record
@@ -228,9 +327,11 @@ impl<'a> SuppressionContext<'a> {
         let Some(used) = self.used.get(&file_id) else {
             return false;
         };
+        let non_refinable = &self.non_refinable_used[&file_id];
         for (i, s) in supps.iter().enumerate() {
             if s.scope == SuppressionScope::File && s.matches_issue_kind(0, kind) {
                 used[i].store(true, Ordering::Relaxed);
+                non_refinable[i].store(true, Ordering::Relaxed);
                 return true;
             }
         }
@@ -264,9 +365,11 @@ impl<'a> SuppressionContext<'a> {
         let Some(used) = self.used.get(&file_id) else {
             return false;
         };
+        let non_refinable = &self.non_refinable_used[&file_id];
         for (i, s) in supps.iter().enumerate() {
             if s.matches_policy_rule(line, pack, rule_id) {
                 used[i].store(true, Ordering::Relaxed);
+                non_refinable[i].store(true, Ordering::Relaxed);
                 return true;
             }
         }
@@ -400,15 +503,111 @@ impl<'a> SuppressionContext<'a> {
             };
             let supps = self.by_file[&file_id];
             let used = &self.used[&file_id];
+            let non_refinable = &self.non_refinable_used[&file_id];
             let mut hidden = false;
             for (i, s) in supps.iter().enumerate() {
                 if s.hides_stale_finding_on(entry.line) {
                     used[i].store(true, Ordering::Relaxed);
+                    non_refinable[i].store(true, Ordering::Relaxed);
                     hidden = true;
                 }
             }
             !hidden
         });
+    }
+
+    /// [`Self::collect_refinable_stale_candidates_except`] with no external
+    /// exemption predicate (for testing).
+    #[cfg(test)]
+    #[must_use]
+    fn collect_refinable_stale_candidates(
+        &self,
+        graph: &ModuleGraph,
+        config: &ResolvedConfig,
+    ) -> Vec<SuppressedSemanticGroup> {
+        self.collect_refinable_stale_candidates_except(graph, config, |_, _, _| false)
+    }
+
+    /// Collect suppression markers consumed only by type-aware refinable
+    /// syntactic findings, paired with the candidates that consumed each one.
+    ///
+    /// Skips blanket markers (which may also suppress health, duplication, or
+    /// other non-core findings outside dead-code detection), markers consumed
+    /// by any non-refinable detector, markers exempt under the file's resolved
+    /// rules (for either the marker's target kind or each candidate's actual
+    /// kind), markers kept out by `is_needed` (such as production-only sibling
+    /// usage), and markers hidden by a `stale-suppression` comment (issue #5580).
+    #[must_use]
+    pub(crate) fn collect_refinable_stale_candidates_except(
+        &self,
+        graph: &ModuleGraph,
+        config: &ResolvedConfig,
+        is_needed: impl Fn(FileId, &Suppression, &[SuppressedSemanticCandidate]) -> bool,
+    ) -> Vec<SuppressedSemanticGroup> {
+        let refinable = self
+            .refinable_suppressed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if refinable.is_empty() {
+            return Vec::new();
+        }
+        let mut warned: FxHashSet<(String, String)> = FxHashSet::default();
+        let mut groups = Vec::new();
+        for ((file_id, marker_index), mut candidates) in refinable {
+            if candidates.is_empty()
+                || self.non_refinable_used[&file_id][marker_index].load(Ordering::Relaxed)
+            {
+                continue;
+            }
+            let supps = self.by_file[&file_id];
+            let s = &supps[marker_index];
+            // Blanket markers may protect findings from other surfaces (health
+            // complexity, duplication, feature flags) that do not record usage
+            // on dead-code's `SuppressionContext`.
+            if s.issue_kind_target().is_none() {
+                continue;
+            }
+            let path = &graph.modules()[file_id.0 as usize].path;
+            let file_rules = config.resolve_rules_for_path(path);
+            let Some(stale_entry) =
+                stale_entry_for_suppression(config, &file_rules, path, s, &mut warned)
+            else {
+                continue;
+            };
+            // Drop candidates whose actual rule kind is disabled for this file
+            // (for example, per-file overrides or compatibility aliases).
+            candidates.retain(|candidate| {
+                file_rules.severity_for_kind(candidate_issue_kind(candidate)) != Severity::Off
+            });
+            if candidates.is_empty() || is_needed(file_id, s, &candidates) {
+                continue;
+            }
+            if supps
+                .iter()
+                .any(|hider| hider.hides_stale_finding_on(stale_entry.line))
+            {
+                continue;
+            }
+            candidates.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+            groups.push(SuppressedSemanticGroup {
+                stale_entry,
+                candidates,
+            });
+        }
+        groups.sort_by(|a, b| {
+            a.stale_entry
+                .path
+                .cmp(&b.stale_entry.path)
+                .then(a.stale_entry.line.cmp(&b.stale_entry.line))
+                .then(a.stale_entry.col.cmp(&b.stale_entry.col))
+                .then_with(|| {
+                    a.stale_entry
+                        .description()
+                        .cmp(&b.stale_entry.description())
+                })
+        });
+        groups
     }
 
     /// Collect suppression comments that are missing `-- <reason>`.
@@ -439,6 +638,7 @@ impl<'a> SuppressionContext<'a> {
                     missing_reason: true,
                     next_line_kinds: Vec::new(),
                     next_line_blank: false,
+                    evidence: None,
                     actions: StaleSuppression::actions_for(true),
                     effective_severity: None,
                 });
@@ -467,6 +667,7 @@ impl<'a> SuppressionContext<'a> {
                     missing_reason: true,
                     next_line_kinds: Vec::new(),
                     next_line_blank: false,
+                    evidence: None,
                     actions: StaleSuppression::actions_for(true),
                     effective_severity: None,
                 });
@@ -581,6 +782,16 @@ fn range_problem_kind_token(problem: &RangeMarkerProblem) -> Option<String> {
     }
 }
 
+/// Map a suppressed semantic candidate to the rule kind that produced it.
+const fn candidate_issue_kind(candidate: &SuppressedSemanticCandidate) -> IssueKind {
+    match candidate {
+        SuppressedSemanticCandidate::ClassMember(_) => IssueKind::UnusedClassMember,
+        SuppressedSemanticCandidate::UnusedExport(_) => IssueKind::UnusedExport,
+        SuppressedSemanticCandidate::UnusedType(_) => IssueKind::UnusedType,
+        SuppressedSemanticCandidate::TestOnlyExport { .. } => IssueKind::TestOnlyExport,
+    }
+}
+
 /// Build the [`StaleSuppression`] entry for an unconsumed suppression, or `None`
 /// if the suppression is exempt (non-core kind, disabled rule, disabled policy).
 ///
@@ -649,6 +860,7 @@ fn stale_entry_for_suppression(
         missing_reason: false,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         actions: StaleSuppression::actions_for(false),
         effective_severity: None,
     })
@@ -680,6 +892,7 @@ fn unknown_kind_stale_entry(
         missing_reason,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         actions: StaleSuppression::actions_for(missing_reason),
         effective_severity: None,
     }
@@ -915,5 +1128,190 @@ mod tests {
                  detector consumes its suppressions through SuppressionContext."
             );
         }
+    }
+
+    #[test]
+    fn refinable_suppression_grouping_excludes_non_refinable_and_hidden_markers() {
+        use fallow_types::discover::DiscoveredFile;
+        use fallow_types::extract::MemberKind;
+        use fallow_types::results::UnusedMember;
+        use std::path::PathBuf;
+
+        let root = PathBuf::from("/project");
+        let path = root.join("src/box.ts");
+        let files = vec![DiscoveredFile {
+            id: FileId(0),
+            path: path.clone(),
+            size_bytes: 0,
+        }];
+        let graph = ModuleGraph::build(&[], &[], &files);
+        let config = fallow_config::FallowConfig::default().resolve(
+            root,
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let supps = [
+            // 0: single refinable class-member marker (kept)
+            Suppression::issue(4, 3, IssueKind::UnusedClassMember),
+            // 1: blanket marker consumed by both refinable and non-refinable (excluded)
+            Suppression::all(8, 7),
+            // 2: marker hidden by stale-suppression comment on line 11 (excluded)
+            Suppression::issue(13, 12, IssueKind::UnusedClassMember),
+            // 3: hider for marker 2
+            Suppression::issue(12, 11, IssueKind::StaleSuppression),
+        ];
+        let mut by_file = FxHashMap::default();
+        by_file.insert(FileId(0), supps.as_slice());
+        let ctx = SuppressionContext::from_map(by_file);
+
+        let member = |name: &str, line: u32| {
+            SuppressedSemanticCandidate::ClassMember(UnusedMember {
+                path: path.clone(),
+                parent_name: "Box".to_string(),
+                member_name: name.to_string(),
+                kind: MemberKind::ClassMethod,
+                line,
+                col: 0,
+            })
+        };
+
+        assert!(ctx.suppress_refinable_candidate(
+            FileId(0),
+            4,
+            IssueKind::UnusedClassMember,
+            None,
+            || member("live", 4),
+        ));
+        assert!(ctx.suppress_refinable_candidate(
+            FileId(0),
+            8,
+            IssueKind::UnusedClassMember,
+            None,
+            || member("mixed", 8),
+        ));
+        assert!(ctx.is_suppressed(FileId(0), 8, IssueKind::UnusedEnumMember));
+        assert!(ctx.suppress_refinable_candidate(
+            FileId(0),
+            13,
+            IssueKind::UnusedClassMember,
+            None,
+            || member("hidden", 13),
+        ));
+
+        let groups = ctx.collect_refinable_stale_candidates(&graph, &config);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].stale_entry.line, 3);
+        assert_eq!(groups[0].candidates.len(), 1);
+    }
+
+    #[test]
+    fn refinable_suppression_excludes_blanket_override_disabled_and_disabled_capture() {
+        use fallow_config::{ConfigOverride, PartialRulesConfig};
+        use fallow_types::discover::DiscoveredFile;
+        use fallow_types::extract::MemberKind;
+        use fallow_types::results::{UnusedExport, UnusedMember};
+        use std::path::PathBuf;
+
+        let root = PathBuf::from("/project");
+        let path = root.join("src/box.ts");
+        let files = vec![DiscoveredFile {
+            id: FileId(0),
+            path: path.clone(),
+            size_bytes: 0,
+        }];
+        let graph = ModuleGraph::build(&[], &[], &files);
+        let mut raw_config = fallow_config::FallowConfig::default();
+        raw_config.overrides.push(ConfigOverride {
+            files: vec!["src/box.ts".to_string()],
+            rules: PartialRulesConfig {
+                unused_types: Some(Severity::Off),
+                ..PartialRulesConfig::default()
+            },
+        });
+        let config =
+            raw_config.resolve(root, fallow_config::OutputFormat::Json, 1, true, true, None);
+        let supps = [
+            // 0: blanket marker consumed only by a refinable class member (must stay excluded)
+            Suppression::all(4, 3),
+            // 1: compat-alias unused-export marker covering an UnusedType disabled by per-file override
+            Suppression::issue(9, 8, IssueKind::UnusedExport),
+            // 2: explicit unused-class-member marker on an active rule (kept)
+            Suppression::issue(14, 13, IssueKind::UnusedClassMember),
+        ];
+        let mut by_file = FxHashMap::default();
+        by_file.insert(FileId(0), supps.as_slice());
+        let ctx = SuppressionContext::from_map(by_file);
+
+        let member = |name: &str, line: u32| {
+            SuppressedSemanticCandidate::ClassMember(UnusedMember {
+                path: path.clone(),
+                parent_name: "Box".to_string(),
+                member_name: name.to_string(),
+                kind: MemberKind::ClassMethod,
+                line,
+                col: 0,
+            })
+        };
+
+        assert!(ctx.suppress_refinable_candidate(
+            FileId(0),
+            4,
+            IssueKind::UnusedClassMember,
+            None,
+            || member("blanketComplex", 4),
+        ));
+        assert!(ctx.suppress_refinable_candidate(
+            FileId(0),
+            9,
+            IssueKind::UnusedType,
+            Some(IssueKind::UnusedExport),
+            || SuppressedSemanticCandidate::UnusedType(UnusedExport {
+                path: path.clone(),
+                export_name: "Schema".to_string(),
+                is_type_only: true,
+                line: 9,
+                col: 0,
+                span_start: 0,
+                is_re_export: false,
+                deprecated: false,
+                deprecated_reason: None,
+            }),
+        ));
+        assert!(ctx.suppress_refinable_candidate(
+            FileId(0),
+            14,
+            IssueKind::UnusedClassMember,
+            None,
+            || member("active", 14),
+        ));
+
+        let groups = ctx.collect_refinable_stale_candidates(&graph, &config);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].stale_entry.line, 13);
+
+        // When refinable capture is disabled, closure is not invoked and nothing is captured.
+        let mut by_file_off = FxHashMap::default();
+        by_file_off.insert(FileId(0), supps.as_slice());
+        let ctx_off = SuppressionContext::from_map(by_file_off).with_refinable_capture(false);
+        let mut called = false;
+        assert!(ctx_off.suppress_refinable_candidate(
+            FileId(0),
+            14,
+            IssueKind::UnusedClassMember,
+            None,
+            || {
+                called = true;
+                member("active", 14)
+            },
+        ));
+        assert!(!called);
+        assert!(
+            ctx_off
+                .collect_refinable_stale_candidates(&graph, &config)
+                .is_empty()
+        );
     }
 }

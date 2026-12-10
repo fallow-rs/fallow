@@ -4445,6 +4445,10 @@
           },
           {
             "status": "supported",
+            "command": "suppressions"
+          },
+          {
+            "status": "supported",
             "command": "watch"
           },
           {
@@ -13244,7 +13248,7 @@
       "aliases": [],
       "help_group": "Project inspection",
       "about": "List active `fallow-ignore` suppression markers (read-only)",
-      "long_about": "List active `fallow-ignore` suppression markers (read-only).\n\nLists every `fallow-ignore-next-line` and `fallow-ignore-file` marker in analyzed files with line, kind, level, and reason, plus project totals and stale-suppression cross-references. Always exits 0. Supports `--root`, `--format` (`human` or `json`), `--workspace`, `--changed-workspaces`, `--changed-since`, and `--quiet`.",
+      "long_about": "List active `fallow-ignore` suppression markers (read-only).\n\nLists every `fallow-ignore-next-line` and `fallow-ignore-file` marker in analyzed files with line, kind, level, and reason, plus project totals and stale-suppression cross-references. Exits 0 on normal inventory output; exits 2 on invalid input or when `--type-aware-require complete` fails. Supports `--root`, `--format` (`human` or `json`), `--workspace`, `--changed-workspaces`, `--changed-since`, `--type-aware`, `--no-type-aware`, `--type-aware-project`, `--type-aware-require`, and `--quiet`.",
       "hidden": false,
       "usage": "fallow suppressions [OPTIONS]",
       "always_json": false,
