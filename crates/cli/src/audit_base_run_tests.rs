@@ -330,3 +330,26 @@ fn an_unusable_type_aware_variable_turns_off_the_base_cache() {
         "a run with an unusable FALLOW_TYPE_AWARE value must not read a base snapshot"
     );
 }
+
+#[test]
+fn an_edited_head_rule_pack_changes_the_base_key() {
+    let initial_pack = r#"{"version":1,"name":"policy","rules":[{"id":"no-console","kind":"banned-call","callees":["console.log"]}]}"#;
+    let edited_pack = r#"{"version":1,"name":"policy","rules":[{"id":"no-console","kind":"banned-call","callees":["console.*"]}]}"#;
+    let tmp = repo(&[
+        (".fallowrc.json", r#"{"rulePacks":["policy.json"]}"#),
+        ("policy.json", initial_pack),
+    ]);
+    let root = tmp.path();
+    let config_path = None;
+    let cache_dir = root.join(".fallow/cache");
+    let opts = options(root, &config_path, &cache_dir);
+
+    let first = key_hash(&opts);
+    write(root, "policy.json", edited_pack);
+    let edited = key_hash(&opts);
+
+    assert_ne!(
+        first, edited,
+        "editing a head rule pack must change the base snapshot cache key"
+    );
+}

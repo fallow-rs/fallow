@@ -549,6 +549,19 @@ pub fn validate_rule_pack_zones(
     pack_paths: &[String],
     packs: &[RulePackDef],
 ) -> Vec<RulePackError> {
+    validate_rule_pack_zones_from(root, root, boundaries, pack_paths, packs)
+}
+
+/// Validate rule-pack `zones` references against boundary zones expanded on
+/// `root`, reporting pack paths under `rule_pack_root`.
+#[must_use]
+pub fn validate_rule_pack_zones_from(
+    root: &Path,
+    rule_pack_root: &Path,
+    boundaries: &BoundaryConfig,
+    pack_paths: &[String],
+    packs: &[RulePackDef],
+) -> Vec<RulePackError> {
     if packs
         .iter()
         .all(|pack| pack.rules.iter().all(|rule| rule.zones.is_empty()))
@@ -556,7 +569,7 @@ pub fn validate_rule_pack_zones(
         return Vec::new();
     }
     let zone_names = expanded_zone_names(boundaries.clone(), root);
-    zone_reference_errors(root, pack_paths, packs, &zone_names)
+    zone_reference_errors(rule_pack_root, pack_paths, packs, &zone_names)
 }
 
 #[expect(

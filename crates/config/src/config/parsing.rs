@@ -1890,7 +1890,10 @@ impl FallowConfig {
 
     /// [`Self::validate_resolved_boundaries`] for the given revision. The base
     /// revision of `audit --base` does not need the module folder of the
-    /// `deep-modules` preset, because the change under audit can add it.
+    /// `deep-modules` preset, because the change under audit can add it. A
+    /// rule of the base revision can also name a zone that only the change
+    /// adds, for example a new folder below an `autoDiscover` path. The head
+    /// run validates those names.
     ///
     /// # Errors
     ///
@@ -1911,12 +1914,14 @@ impl FallowConfig {
         super::boundaries::expand_boundary_preset(&mut boundaries, root);
         let _logical_groups = boundaries.expand_auto_discover(root);
 
-        errors.extend(
-            boundaries
-                .validate_zone_references()
-                .into_iter()
-                .map(ZoneValidationError::UnknownZoneReference),
-        );
+        if !snapshot.is_base() {
+            errors.extend(
+                boundaries
+                    .validate_zone_references()
+                    .into_iter()
+                    .map(ZoneValidationError::UnknownZoneReference),
+            );
+        }
         errors.extend(
             boundaries
                 .validate_root_prefixes()

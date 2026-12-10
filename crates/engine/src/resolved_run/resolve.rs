@@ -165,7 +165,7 @@ fn given_value<T: Clone>(given: &Given<T>, scope: Scope) -> Sourced<T> {
 /// Returns a [`ResolveError`] for an invalid input, a config error, a
 /// workspace error, or a run that selects no analysis.
 pub fn resolve_run(inputs: &RunInputs) -> Result<ResolvedRun, ResolveError> {
-    resolve_with(inputs, |ctx, config_path| {
+    resolve_with(inputs, None, |ctx, config_path| {
         ctx.load(config_path.map(|given| (given.value.as_path(), given_source(given))))
     })
 }
@@ -257,6 +257,12 @@ fn resolve_base_side(
         snapshot,
     } = base;
     let file = base_config_file(head, &root.value, config);
+    // A base side that loads the head config file reads its rule packs from
+    // the head root, so both sides evaluate the same policy rules even when
+    // the change renames or adds a rule pack file.
+    let rule_pack_root = matches!(config, BaseConfig::Head)
+        .then(|| file.as_ref().map(|_| head.root.value().as_path()))
+        .flatten();
     let mut inputs = (*head.inputs).clone();
     if head_decisions {
         keep_head_decisions(&mut inputs, head, root.origin);
@@ -268,7 +274,7 @@ fn resolve_base_side(
         inputs.cache_dir = cache_dir;
     }
     inputs.quiet = true;
-    resolve_with(&inputs, |ctx, _| {
+    resolve_with(&inputs, rule_pack_root, |ctx, _| {
         ctx.load_snapshot(
             file.as_ref()
                 .map(|(path, source)| (path.as_path(), source.clone())),
@@ -343,12 +349,13 @@ pub fn resolve_run_inline(
     inputs: &RunInputs,
     config: FallowConfig,
 ) -> Result<ResolvedRun, ResolveError> {
-    resolve_with(inputs, |ctx, _| ctx.inline(config))
+    resolve_with(inputs, None, |ctx, _| ctx.inline(config))
 }
 
 /// The steps of [`resolve_run`], with `load` in place of the load step.
 fn resolve_with(
     inputs: &RunInputs,
+    rule_pack_root: Option<&Path>,
     load: impl FnOnce(&Context<'_>, Option<&Given<PathBuf>>) -> Result<Loaded, ResolveError>,
 ) -> Result<ResolvedRun, ResolveError> {
     let surface = inputs.surface();
@@ -370,6 +377,7 @@ fn resolve_with(
         inputs,
         env: &env,
         root: root.value(),
+        rule_pack_root: rule_pack_root.unwrap_or_else(|| root.value()),
     };
     let given = ctx.given_settings();
     let (loaded, fallback) = match load(&ctx, config_path.as_ref()) {
@@ -512,6 +520,9 @@ struct Context<'a> {
     /// The snapshot without the variables that the run does not read.
     env: &'a EnvSnapshot,
     root: &'a Path,
+    /// The root from which `rulePacks` files are read. Equal to `root` except
+    /// for a base pass that evaluates the head config file.
+    rule_pack_root: &'a Path,
 }
 
 /// The result of the steps after the root and the config path.
@@ -569,12 +580,17 @@ impl Context<'_> {
             chain,
         } = load_config_file(self.root, explicit.as_ref().map(|(path, _)| *path), options)
             .map_err(ResolveError::ConfigLoad)?;
-        steps::validate_command_config(self.inputs.command, self.root, &config, snapshot).map_err(
-            |err| ResolveError::ConfigInvalid {
-                file: path.clone(),
-                message: err.to_string(),
-            },
-        )?;
+        steps::validate_command_config(
+            self.inputs.command,
+            self.root,
+            self.rule_pack_root,
+            &config,
+            snapshot,
+        )
+        .map_err(|err| ResolveError::ConfigInvalid {
+            file: path.clone(),
+            message: err.to_string(),
+        })?;
         let config_file = match (explicit, path) {
             (Some((_, source)), Some(path)) => Sourced::new(Some(path), source, Scope::Global),
             (None, Some(path)) => Sourced::new(
@@ -758,12 +774,23 @@ impl Context<'_> {
             let given = self.given_settings();
             let env = given.env_for_steps(self.env);
             let mut entry = if lossy {
-                steps::mode_entry_lossy(self.root, config, options, &env)
+                steps::mode_entry_lossy_with_rule_pack_root(
+                    self.root,
+                    self.rule_pack_root,
+                    config,
+                    options,
+                    &env,
+                )
             } else {
-                steps::mode_entry(self.root, config, options, &env).map_err(|err| {
-                    ResolveError::Workspace {
-                        message: err.to_string(),
-                    }
+                steps::mode_entry_with_rule_pack_root(
+                    self.root,
+                    self.rule_pack_root,
+                    config,
+                    options,
+                    &env,
+                )
+                .map_err(|err| ResolveError::Workspace {
+                    message: err.to_string(),
                 })?
             };
             given.apply(&mut entry.config);

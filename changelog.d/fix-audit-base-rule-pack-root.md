@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow audit --base` no longer exits with code 2 when the change renames or adds a rule pack.** The base pass loads the head config file, and it now also reads the `rulePacks` files from the head. The base pass also accepts a zone that only the change adds, for example a new folder below an `autoDiscover` path, in a rule pack or a boundary rule. The head run still validates every zone name. The cache key of the base snapshot now includes the content of each head rule pack, so an edit of a rule pack gives a new base snapshot. ([#6092](https://github.com/fallow-rs/fallow/issues/6092))

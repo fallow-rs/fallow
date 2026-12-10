@@ -943,6 +943,7 @@ fn detection_config_digest(config_json: &str, plugins: &ResolvedPluginSettings) 
 
 fn resolve_plugin_settings(
     root: &Path,
+    rule_pack_root: &Path,
     configured_plugins: &[String],
     framework: Vec<ExternalPluginDef>,
     rule_packs: &[String],
@@ -950,8 +951,8 @@ fn resolve_plugin_settings(
     let external_plugins = resolve_external_plugins(root, configured_plugins, framework);
 
     let configured_rule_packs = rule_packs;
-    let rule_packs =
-        crate::rule_pack::load_rule_packs(root, configured_rule_packs).unwrap_or_else(|errors| {
+    let rule_packs = crate::rule_pack::load_rule_packs(rule_pack_root, configured_rule_packs)
+        .unwrap_or_else(|errors| {
             for error in &errors {
                 tracing::error!("invalid rule pack: {error}");
             }
@@ -1100,24 +1101,77 @@ impl FallowConfig {
         quiet: bool,
         cache_max_size_mb: Option<u32>,
     ) -> ResolvedConfig {
-        let mut legacy_glob_groups = super::legacy_glob::collect_config_legacy_glob_groups(&self);
+        self.resolve_inner(
+            root,
+            None,
+            output,
+            threads,
+            no_cache,
+            quiet,
+            cache_max_size_mb,
+        )
+    }
+
+    /// Resolve into a fully resolved config, reading `rulePacks` from
+    /// `rule_pack_root` instead of `root`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors FallowConfig::resolve with one extra root for rule packs"
+    )]
+    pub fn resolve_with_rule_pack_root(
+        self,
+        root: PathBuf,
+        rule_pack_root: &Path,
+        output: OutputFormat,
+        threads: usize,
+        no_cache: bool,
+        quiet: bool,
+        cache_max_size_mb: Option<u32>,
+    ) -> ResolvedConfig {
+        self.resolve_inner(
+            root,
+            Some(rule_pack_root),
+            output,
+            threads,
+            no_cache,
+            quiet,
+            cache_max_size_mb,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared implementation of FallowConfig::resolve and resolve_with_rule_pack_root"
+    )]
+    fn resolve_inner(
+        self,
+        root: PathBuf,
+        rule_pack_root: Option<&Path>,
+        output: OutputFormat,
+        threads: usize,
+        no_cache: bool,
+        quiet: bool,
+        cache_max_size_mb: Option<u32>,
+    ) -> ResolvedConfig {
+        let legacy_glob_groups = super::legacy_glob::collect_config_legacy_glob_groups(&self);
         let compiled_ignores = compile_ignore_settings(&self);
         let config_json = detection_config_json(&self);
 
         let production_ignore = self.production.ignore().to_vec();
         let production_rules = resolve_production_rules(&self.production, self.rules);
 
-        let plugins =
-            resolve_plugin_settings(&root, &self.plugins, self.framework, &self.rule_packs);
+        let plugins = resolve_plugin_settings(
+            &root,
+            rule_pack_root.unwrap_or(&root),
+            &self.plugins,
+            self.framework,
+            &self.rule_packs,
+        );
         let cache = resolve_cache_settings(&root, self.cache, cache_max_size_mb, no_cache, || {
             cache_config_hash(&plugins.external_plugins, &self.flags)
         });
         let detection_config_digest = detection_config_digest(&config_json, &plugins);
-        super::legacy_glob::extend_legacy_glob_groups(
-            &mut legacy_glob_groups,
-            &plugins.external_plugins,
-            &plugins.rule_packs,
-        );
+        let legacy_glob_groups = with_plugin_legacy_glob_groups(legacy_glob_groups, &plugins);
         let path_policy = resolve_path_policy_settings(self.boundaries, self.overrides, &root);
         let (workspace_patterns, workspace_changed_since, workspace_settings) =
             resolve_workspace_settings(self.workspaces);
@@ -1201,6 +1255,18 @@ impl FallowConfig {
             legacy_glob_groups,
         }
     }
+}
+
+fn with_plugin_legacy_glob_groups(
+    mut groups: Vec<super::legacy_glob::LegacyGlobGroup>,
+    plugins: &ResolvedPluginSettings,
+) -> Vec<super::legacy_glob::LegacyGlobGroup> {
+    super::legacy_glob::extend_legacy_glob_groups(
+        &mut groups,
+        &plugins.external_plugins,
+        &plugins.rule_packs,
+    );
+    groups
 }
 
 /// The external plugins in name order, for a digest that does not depend on
