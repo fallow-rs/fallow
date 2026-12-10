@@ -816,6 +816,86 @@ fn proof_forging_protects_only_the_package_names_that_an_allowed_star_forwards()
 }
 
 #[test]
+fn proof_forging_reports_a_module_augmentation_only_of_a_proof_type() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "package.json",
+                r#"{"name":"gdp-policy-fixture","type":"module","dependencies":{"@gdp-ts/core":"*","plain-js":"*"}}"#,
+            ),
+            (
+                "node_modules/plain-js/package.json",
+                r#"{"name":"plain-js","main":"index.js","version":"1.0.0"}"#,
+            ),
+            (
+                "node_modules/plain-js/index.js",
+                "exports.defaultColor = 'red';\n",
+            ),
+            (
+                "src/ui.ts",
+                "export function formatCaption(s: string) { return s.trim(); }\n\
+                 export interface Palette { color?: string }\n",
+            ),
+            (
+                "src/mixed.ts",
+                "export interface Brand { id: string }\nexport interface Preferences { size?: number }\n",
+            ),
+            (
+                "src/proofs/index.ts",
+                "export { formatCaption } from '../ui';\n\
+                 export type { Brand } from '../mixed';\n\
+                 export type * from 'plain-js';\n",
+            ),
+            (
+                "src/plain.d.ts",
+                "declare module 'plain-js' {\n  export interface Swatch { color: string }\n}\n",
+            ),
+            (
+                "src/aug-ui.ts",
+                "export {};\ndeclare module './ui' { interface Palette { theme?: string } }\n",
+            ),
+            (
+                "src/aug-prefs.ts",
+                "export {};\ndeclare module './mixed' { interface Preferences { theme?: string } }\n",
+            ),
+            (
+                "src/aug-brand.ts",
+                "export {};\ndeclare module './mixed' { interface Brand { extra?: number } }\n",
+            ),
+            (
+                "src/aug-core.ts",
+                "export {};\ndeclare module '@gdp-ts/core' { interface Proof<N, A> { extra?: N } }\n",
+            ),
+            (
+                "src/aug-other.ts",
+                "export {};\ndeclare module '@gdp-ts/core' { interface Unrelated { extra?: 1 } }\n",
+            ),
+            (
+                "src/index.ts",
+                "import './aug-ui';\nimport './aug-prefs';\nimport './aug-brand';\n\
+                 import './aug-core';\nimport './aug-other';\n\
+                 import type { Swatch } from './proofs';\n\
+                 export { formatCaption } from './proofs';\n\
+                 export const swatch = {} as Swatch;\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    assert_eq!(
+        matched_by_file(&results),
+        [
+            pair("src/aug-brand.ts", "forged proof ./mixed (declare module)"),
+            pair(
+                "src/aug-core.ts",
+                "forged proof @gdp-ts/core (declare module)"
+            ),
+            pair("src/index.ts", "forged proof Swatch (as)"),
+        ]
+    );
+}
+
+#[test]
 fn proof_forging_follows_a_named_forward_of_a_namespace_re_export() {
     let results = analyze_gdp_project(
         &[

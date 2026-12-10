@@ -903,8 +903,11 @@ fn resolve_augmentations(
         .iter()
         .filter(|site| site.form == fallow_types::extract::ProofTypeForm::ModuleAugmentation)
         .filter_map(|site| match &site.target {
-            fallow_types::extract::ProofTypeTarget::Import { specifier, .. } => Some(specifier),
-            fallow_types::extract::ProofTypeTarget::Name { .. } => None,
+            fallow_types::extract::ProofTypeTarget::Augmentation { specifier, .. } => {
+                Some(specifier)
+            }
+            fallow_types::extract::ProofTypeTarget::Name { .. }
+            | fallow_types::extract::ProofTypeTarget::Import { .. } => None,
         })
         .map(|specifier| types::ResolvedImport {
             target: specifier::resolve_import_specifier(ctx, file_path, specifier, false),

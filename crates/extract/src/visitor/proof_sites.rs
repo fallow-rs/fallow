@@ -16,8 +16,9 @@
 use oxc_ast::ast::{
     CallExpression, Declaration, ExportDefaultDeclaration, Expression, Function, FunctionType,
     Program, Statement, TSExternalModuleDeclaration, TSImportType, TSImportTypeQualifier,
-    TSTupleElement, TSType, TSTypeAliasDeclaration, TSTypeName, TSTypeOperatorOperator,
-    TSTypeReference, VariableDeclaration, VariableDeclarationKind,
+    TSNamespaceDeclaration, TSNamespaceDeclarationBody, TSTupleElement, TSType,
+    TSTypeAliasDeclaration, TSTypeName, TSTypeOperatorOperator, TSTypeReference,
+    VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_span::Span;
 use rustc_hash::FxHashSet;
@@ -179,20 +180,31 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// Record a module augmentation with a body:
-    /// `declare module "specifier" { ... }`.
+    /// Record a module augmentation with a body,
+    /// `declare module "specifier" { ... }`, and the types that its body
+    /// declares. TypeScript treats the syntax as an augmentation only in a
+    /// module file. In a script file it declares an ambient module, which
+    /// changes no existing type, so it is not recorded.
     pub(super) fn record_module_augmentation_site(
         &mut self,
         declaration: &TSExternalModuleDeclaration<'_>,
     ) {
-        if declaration.body.is_none() {
+        let Some(body) = &declaration.body else {
+            return;
+        };
+        if !self.is_module_file || self.ambient_module_depth > 0 {
+            return;
+        }
+        let mut declared = Vec::new();
+        augmented_names(&body.body, "", 0, &mut declared);
+        if declared.is_empty() {
             return;
         }
         self.proof_facts.type_sites.push(ProofTypeSite {
             form: ProofTypeForm::ModuleAugmentation,
-            target: ProofTypeTarget::Import {
+            target: ProofTypeTarget::Augmentation {
                 specifier: (&*declaration.id.value.text()).into(),
-                member_path: Box::default(),
+                declared,
             },
             span_start: declaration.span.start,
         });
@@ -354,7 +366,7 @@ impl ModuleInfoExtractor {
             !dropped.contains(&start)
                 && match target {
                     ProofTypeTarget::Name { root_start, .. } => kept.contains(root_start),
-                    ProofTypeTarget::Import { .. } => true,
+                    ProofTypeTarget::Import { .. } | ProofTypeTarget::Augmentation { .. } => true,
                 }
         };
         self.proof_facts
@@ -410,6 +422,70 @@ fn starts_with_call(expression: &Expression<'_>) -> bool {
         Expression::TSInstantiationExpression(inner) => starts_with_call(&inner.expression),
         Expression::TaggedTemplateExpression(tagged) => starts_with_call(&tagged.tag),
         _ => false,
+    }
+}
+
+/// The most namespace levels that the name scan of a module augmentation
+/// enters.
+const MAX_AUGMENTATION_DEPTH: usize = 16;
+
+/// Push the qualified name of each interface, type alias and namespace that
+/// `statements` declare, also inside the namespaces, with `prefix` before
+/// each name.
+fn augmented_names(
+    statements: &[Statement<'_>],
+    prefix: &str,
+    depth: usize,
+    names: &mut Vec<Box<str>>,
+) {
+    if depth > MAX_AUGMENTATION_DEPTH {
+        return;
+    }
+    for statement in statements {
+        let declaration = match statement {
+            Statement::ExportDeclaration(export) => Some(&export.declaration),
+            _ => statement.as_declaration(),
+        };
+        match declaration {
+            Some(Declaration::TSInterfaceDeclaration(interface)) => {
+                names.push(qualified(prefix, &interface.id.name));
+            }
+            Some(Declaration::TSTypeAliasDeclaration(alias)) => {
+                names.push(qualified(prefix, &alias.id.name));
+            }
+            Some(Declaration::TSNamespaceDeclaration(namespace)) => {
+                augmented_namespace_names(namespace, prefix, depth, names);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn augmented_namespace_names(
+    namespace: &TSNamespaceDeclaration<'_>,
+    prefix: &str,
+    depth: usize,
+    names: &mut Vec<Box<str>>,
+) {
+    let name = qualified(prefix, &namespace.id.name);
+    match &namespace.body {
+        TSNamespaceDeclarationBody::TSModuleBlock(block) => {
+            augmented_names(&block.body, &name, depth + 1, names);
+        }
+        TSNamespaceDeclarationBody::TSNamespaceDeclaration(child) => {
+            if depth < MAX_AUGMENTATION_DEPTH {
+                augmented_namespace_names(child, &name, depth + 1, names);
+            }
+        }
+    }
+    names.push(name);
+}
+
+fn qualified(prefix: &str, name: &str) -> Box<str> {
+    if prefix.is_empty() {
+        name.into()
+    } else {
+        format!("{prefix}.{name}").into()
     }
 }
 

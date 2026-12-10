@@ -61,7 +61,8 @@ pub enum ProofTypeForm {
     /// `declare function f(): T`, a function in a declaration file, or an
     /// overload signature.
     DeclareFunction,
-    /// A module augmentation: `declare module "specifier" { ... }`.
+    /// A module augmentation: `declare module "specifier" { ... }` in a
+    /// module file.
     ModuleAugmentation,
 }
 
@@ -80,14 +81,23 @@ pub enum ProofTypeTarget {
         /// Start byte of the root identifier.
         root_start: u32,
     },
-    /// An import type such as `import("./proofs").Admin`, or the module that
-    /// a module augmentation names (with an empty member path).
+    /// An import type such as `import("./proofs").Admin`.
     Import {
         /// The module specifier.
         specifier: Box<str>,
         /// Dot-separated qualified members after the import, empty when the
         /// import type has no qualifier.
         member_path: Box<str>,
+    },
+    /// The module that a module augmentation names, and the types that the
+    /// augmentation declares.
+    Augmentation {
+        /// The module specifier.
+        specifier: Box<str>,
+        /// The dot-separated qualified name of each interface, type alias
+        /// and namespace that the augmentation body declares, also inside
+        /// its namespaces, such as `Brand` or `Vocabulary.Nested`.
+        declared: Vec<Box<str>>,
     },
 }
 
@@ -116,11 +126,7 @@ impl ProofTypeSite {
             ProofTypeTarget::Name {
                 root, member_path, ..
             } => format!("{root}.{member_path}"),
-            ProofTypeTarget::Import { specifier, .. }
-                if self.form == ProofTypeForm::ModuleAugmentation =>
-            {
-                specifier.to_string()
-            }
+            ProofTypeTarget::Augmentation { specifier, .. } => specifier.to_string(),
             ProofTypeTarget::Import {
                 specifier,
                 member_path,

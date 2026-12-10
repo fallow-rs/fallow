@@ -43,12 +43,6 @@ pub(super) struct ProofTypes {
 
 struct RuleProofTypes {
     origins: FxHashSet<Origin>,
-    /// The modules in `allowedFiles` and the modules that declare a listed
-    /// proof type. A module augmentation of one of them forges a proof.
-    modules: FxHashSet<FileId>,
-    /// The packages of the listed library proof types, and the packages
-    /// whose exports an allowed module forwards.
-    packages: FxHashSet<String>,
     /// The package specifiers that an allowed module forwards whole with a
     /// namespace re-export (`export * as N from 'pkg'`). Each type of such a
     /// package is a proof type.
@@ -130,8 +124,6 @@ pub(super) fn collect_proof_types(
         }
         let mut types = RuleProofTypes {
             origins: FxHashSet::default(),
-            modules: FxHashSet::default(),
-            packages: FxHashSet::default(),
             namespace_packages: FxHashSet::default(),
             package_star_hosts: Vec::new(),
         };
@@ -146,7 +138,6 @@ pub(super) fn collect_proof_types(
             .collect();
         allowed.sort_unstable_by_key(|file_id| file_id.0);
         for file_id in allowed {
-            types.modules.insert(file_id);
             let exports = proof_exports(origins, file_id);
             for (base, name) in exports.names {
                 insert_known(
@@ -154,10 +145,6 @@ pub(super) fn collect_proof_types(
                     origins.module_export_origin(base, &[name]),
                 );
             }
-            types
-                .packages
-                .extend(exports.namespace_packages.iter().cloned());
-            types.packages.extend(exports.star_packages);
             types.namespace_packages.extend(exports.namespace_packages);
             types.package_star_hosts.extend(exports.package_star_hosts);
         }
@@ -168,17 +155,6 @@ pub(super) fn collect_proof_types(
         for symbol in rule.rule.library_proof_types() {
             add_library_type(&mut types, &symbol, origins, files_by_path);
         }
-        // A module augmentation of the module that declares a proof type can
-        // change the type, also when a barrel renames the export.
-        let declaring: Vec<FileId> = types
-            .origins
-            .iter()
-            .filter_map(|origin| match origin {
-                Origin::Local(file_id, _) => Some(*file_id),
-                _ => None,
-            })
-            .collect();
-        types.modules.extend(declaring);
         by_rule.insert(index, types);
     }
     let aliases = if by_rule.is_empty() {
@@ -211,8 +187,6 @@ struct ProofExports {
     names: Vec<(FileId, String)>,
     /// The package specifiers that a namespace re-export forwards whole.
     namespace_packages: Vec<String>,
-    /// The package specifiers that a star re-export forwards.
-    star_packages: Vec<String>,
     /// The modules whose names include the names of a package star.
     package_star_hosts: Vec<FileId>,
 }
@@ -231,7 +205,6 @@ fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
     let mut exports = ProofExports {
         names: Vec::new(),
         namespace_packages: Vec::new(),
-        star_packages: Vec::new(),
         package_star_hosts: Vec::new(),
     };
     let mut visited: FxHashSet<(FileId, FileId)> = FxHashSet::default();
@@ -299,12 +272,12 @@ fn proof_exports(origins: &ProofOrigins<'_>, file_id: FileId) -> ProofExports {
                     (target, target, true)
                 });
             } else if super::gdp::names_npm_package(&re_export.info.source, &re_export.target) {
-                let source = re_export.info.source.clone();
                 if is_star {
-                    exports.star_packages.push(source);
                     exports.package_star_hosts.push(base);
                 } else {
-                    exports.namespace_packages.push(source);
+                    exports
+                        .namespace_packages
+                        .push(re_export.info.source.clone());
                 }
             }
         }
@@ -330,15 +303,11 @@ fn add_library_type(
 ) {
     let path = symbol.export_path();
     if let Some(package) = &symbol.package {
-        types.packages.insert(package.clone());
         // An import of a workspace package resolves to the package source,
         // so its types have local origins.
-        for origin in origins.workspace_package_origins(package, &path) {
-            if let Origin::Local(file_id, _) = &origin {
-                types.modules.insert(*file_id);
-            }
-            types.origins.insert(origin);
-        }
+        types
+            .origins
+            .extend(origins.workspace_package_origins(package, &path));
         types
             .origins
             .insert(Origin::External(package.clone(), path));
@@ -346,7 +315,6 @@ fn add_library_type(
         .normalized_module()
         .and_then(|module| files_by_path.get(&module).copied())
     {
-        types.modules.insert(file_id);
         insert_known(
             &mut types.origins,
             origins.module_export_origin(file_id, &path),
@@ -480,6 +448,7 @@ fn target_origins(
             };
             origins.resolved_import_symbol_origin(import, &symbol)
         }
+        ProofTypeTarget::Augmentation { .. } => return,
     };
     if let Origin::Local(alias_file, path) = &origin
         && let [name] = path.as_slice()
@@ -535,24 +504,35 @@ const fn form_label(form: ProofTypeForm) -> &'static str {
     }
 }
 
-/// Whether a module augmentation names a module that declares proof types
-/// of the rule, or the package of a listed library proof type.
+/// Whether a module augmentation declares a proof type of the rule in the
+/// module that it names: an interface, a type alias or a namespace whose
+/// name the module exports as a proof type, or as a member of one. A
+/// declaration of another name in the same module adds to a type that is
+/// not a proof type, so it forges no proof.
 fn augments_proof_module(
     input: &PolicyCollectionInput<'_>,
-    origins: &ProofOrigins<'_>,
+    origins: &mut ProofOrigins<'_>,
     types: &RuleProofTypes,
     files_by_path: &FxHashMap<String, FileId>,
     relative: &str,
     site: &ProofTypeSite,
 ) -> bool {
-    let ProofTypeTarget::Import { specifier, .. } = &site.target else {
+    let ProofTypeTarget::Augmentation {
+        specifier,
+        declared,
+    } = &site.target
+    else {
         return false;
     };
-    if types.packages.contains(&**specifier) {
-        return true;
-    }
-    augmented_file(input, origins, files_by_path, relative, specifier)
-        .is_some_and(|file_id| types.modules.contains(&file_id))
+    let file = augmented_file(input, origins, files_by_path, relative, specifier);
+    declared.iter().any(|name| {
+        let path: Vec<String> = name.split('.').map(str::to_owned).collect();
+        let origin = match file {
+            Some(file_id) => origins.module_export_origin(file_id, &path),
+            None => Origin::External(specifier.to_string(), path),
+        };
+        types.contains(&origin, origins)
+    })
 }
 
 /// The project file that a module augmentation names. The resolve stage
