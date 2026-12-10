@@ -207,8 +207,8 @@ pub struct MutantOutcome {
     /// True when the result comes from the journal of an interrupted run.
     /// The mutant did not run.
     pub resumed: bool,
-    /// What stopped the run that gave a `timeout` status. The cache and the
-    /// journal store no timeout, so each timeout comes from a run.
+    /// What stopped the run that gave a `timeout` status. Confirmed timeouts
+    /// keep their cause in the result cache; the journal stores no timeout.
     pub timeout_cause: Option<MutantTimeoutCause>,
     /// How the deciding run of a `killed` mutant detected it. `None` for
     /// each other status, for a stored result, and when the runner did not
@@ -550,6 +550,10 @@ struct Attempt {
     synthetic_survivor: bool,
     /// The cap facts when `--mutant-time-cap` left the mutant `pending`.
     capped: Option<Box<CappedMutant>>,
+    /// True when the attempt ended in a timeout without running each covering
+    /// test of the job (for example when the time budget skipped the post-loop
+    /// follow-up). Such a timeout is not cached under the full key.
+    unchecked_tests: bool,
 }
 
 /// A companion that has sent `ready`, with a dry run or a taken test index.
@@ -1602,10 +1606,14 @@ fn record(
     if let Some(facts) = attempt.capped {
         outcome.capped.insert(job.id.clone(), *facts);
     }
-    // The key covers each covering test. A survivor of a run without a
-    // dropped test is not proof against that test, so it is not stored.
-    let partial_survivor =
-        attempt.status == MutantStatus::Survived && !attempt.dropped_tests.is_empty();
+    // The key covers each covering test. A survivor without a dropped test, or
+    // a timeout without a dropped or unchecked test, is not proof for the full
+    // test set, so it is not stored.
+    let partial_result = match attempt.status {
+        MutantStatus::Survived => !attempt.dropped_tests.is_empty(),
+        MutantStatus::Timeout => !attempt.dropped_tests.is_empty() || attempt.unchecked_tests,
+        _ => false,
+    };
     for test in attempt.dropped_tests {
         note_restarted_baseline_failure(workers, outcome, facts, memo, test, &job.id);
     }
@@ -1622,7 +1630,7 @@ fn record(
     };
     covering_tests.sort_unstable();
     match job.cache_key {
-        Some(key) if !partial_survivor => {
+        Some(key) if !partial_result => {
             outcome.cache_keys.insert(job.id.clone(), key);
         }
         _ => {
@@ -1748,7 +1756,7 @@ fn record_first_runs(
     let mut suspects = Vec::new();
     let mut first_runs = FxHashMap::default();
     for (job, attempt) in attempts {
-        let suspect = match retry_of(config.target_full, &job, &attempt) {
+        let mut suspect = match retry_of(config.target_full, &job, &attempt) {
             Retry::Confirmation => Some(job.clone().for_confirmation()),
             Retry::DoubledTimeout => Some(Job {
                 watchdog_retry: attempt.no_result,
@@ -1760,6 +1768,14 @@ fn record_first_runs(
             }),
             Retry::None => None,
         };
+        if let Some(suspect) = &mut suspect
+            && attempt.status == MutantStatus::Timeout
+            && (!attempt.dropped_tests.is_empty() || attempt.unchecked_tests)
+        {
+            // The first pass ran without every covering test, so a timed-out
+            // retry does not confirm the full test set for the cache.
+            suspect.cache_key = None;
+        }
         if let Some(suspect) = suspect {
             first_runs.insert(job.id.clone(), attempt_record(&attempt));
             suspects.push(suspect);

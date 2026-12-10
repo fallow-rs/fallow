@@ -546,6 +546,8 @@ impl OutcomeJournal for Journal {
             kill_matrix_complete: line.kill_matrix_complete,
             killed_by: line.killed_by.clone(),
             duration_ms: line.duration_ms,
+            retried: line.status == MutantStatus::Survived,
+            timeout_cause: None,
         })
     }
 

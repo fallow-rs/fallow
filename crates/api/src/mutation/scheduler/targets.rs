@@ -246,6 +246,7 @@ fn merge_target_phases(targets: Attempt, others: Attempt) -> Attempt {
             kill_matrix_complete: targets.kill_matrix_complete && dropped_tests.is_empty(),
             duration_ms,
             dropped_tests,
+            unchecked_tests: targets.unchecked_tests || others.unchecked_tests,
             ..others
         };
     }

@@ -51,6 +51,8 @@ fn killed(test: &str) -> CachedResult {
         kill_matrix_complete: false,
         killed_by: Some(test.to_owned()),
         duration_ms: Some(5),
+        retried: false,
+        timeout_cause: None,
     }
 }
 
@@ -93,6 +95,8 @@ fn a_resume_reads_the_final_results_and_ignores_a_cut_last_line() {
             kill_matrix_complete: false,
             killed_by: None,
             duration_ms: Some(9),
+            retried: true,
+            timeout_cause: None,
         },
     );
     first.journal.append(
@@ -104,6 +108,8 @@ fn a_resume_reads_the_final_results_and_ignores_a_cut_last_line() {
             kill_matrix_complete: false,
             killed_by: None,
             duration_ms: None,
+            retried: false,
+            timeout_cause: None,
         },
     );
     drop(first);
@@ -413,6 +419,8 @@ fn a_resume_keeps_a_mutant_that_no_target_kills() {
         kill_matrix_complete: false,
         killed_by: None,
         duration_ms: Some(7),
+        retried: false,
+        timeout_cause: None,
     };
     first.journal.append("m1", "targets-first:k1", &not_killed);
     drop(first);

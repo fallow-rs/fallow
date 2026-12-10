@@ -566,7 +566,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
 }
 
 #[test]
-fn killed_and_survived_results_are_stored_with_the_not_keyed_limit() {
+fn killed_survived_and_confirmed_timeout_results_are_stored_with_the_not_keyed_limit() {
     let dir = tempfile::tempdir().unwrap();
     project(dir.path());
     let cache = open(dir.path());
@@ -576,6 +576,8 @@ fn killed_and_survived_results_are_stored_with_the_not_keyed_limit() {
             ("survived", MutantStatus::Survived, false),
             ("unretried", MutantStatus::Survived, false),
             ("timeout", MutantStatus::Timeout, false),
+            ("unretried_timeout", MutantStatus::Timeout, false),
+            ("pending", MutantStatus::Pending, false),
             ("flaky", MutantStatus::Flaky, false),
             ("error", MutantStatus::RuntimeError, false),
         ],
@@ -584,12 +586,19 @@ fn killed_and_survived_results_are_stored_with_the_not_keyed_limit() {
             ("survived", "k2"),
             ("unretried", "k3"),
             ("timeout", "k4"),
-            ("flaky", "k5"),
-            ("error", "k6"),
+            ("unretried_timeout", "k5"),
+            ("pending", "k6"),
+            ("flaky", "k7"),
+            ("error", "k8"),
         ],
     );
-    run.unretried = vec!["unretried".to_owned()];
-    assert_eq!(cache.record(&run), CacheCounts { hits: 0, stored: 2 });
+    run.results.get_mut("timeout").unwrap().timeout_cause = Some(MutantTimeoutCause::LoopCheck);
+    run.results
+        .get_mut("unretried_timeout")
+        .unwrap()
+        .timeout_cause = Some(MutantTimeoutCause::Clock);
+    run.unretried = vec!["unretried".to_owned(), "unretried_timeout".to_owned()];
+    assert_eq!(cache.record(&run), CacheCounts { hits: 0, stored: 3 });
     cache.save().unwrap();
 
     let file: serde_json::Value = serde_json::from_slice(
@@ -599,24 +608,113 @@ fn killed_and_survived_results_are_stored_with_the_not_keyed_limit() {
     let entries = file["entries"].as_object().unwrap();
     assert_eq!(
         entries.keys().collect::<Vec<_>>(),
-        ["killed", "survived"],
-        "a timeout, a flaky result, a runtime error and an unretried survivor are not stored"
+        ["killed", "survived", "timeout"],
+        "a pending, flaky, runtime error, or unretried result is not stored"
     );
     assert_eq!(
         entries["killed"]["not_keyed"],
         serde_json::json!(["dynamic-imports", "file-reads"])
     );
+    assert!(entries["killed"].get("timeout_cause").is_none());
+    assert_eq!(entries["timeout"]["timeout_cause"], "loop_check");
 
     let reopened = open(dir.path());
     let hit = reopened.get("killed", "k1").expect("a hit");
     assert_eq!(hit.status, MutantStatus::Killed);
     assert_eq!(hit.killed_by.as_deref(), Some("test/a.test.ts::adds"));
     assert_eq!(hit.duration_ms, Some(7));
+    assert_eq!(hit.timeout_cause, None);
+    let timeout_hit = reopened.get("timeout", "k4").expect("a timeout hit");
+    assert_eq!(timeout_hit.status, MutantStatus::Timeout);
+    assert_eq!(
+        timeout_hit.timeout_cause,
+        Some(MutantTimeoutCause::LoopCheck)
+    );
     assert!(
         reopened.get("killed", "other key").is_none(),
         "a key change is a miss"
     );
     assert!(reopened.get("unknown", "k1").is_none());
+}
+
+#[test]
+fn confirmed_timeouts_are_cached_while_unretried_timeouts_stay_uncached() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let cache = open(dir.path());
+    let mut run = outcome(
+        &[
+            ("confirmed_loop", MutantStatus::Timeout, false),
+            ("confirmed_clock", MutantStatus::Timeout, false),
+            ("unretried_timeout", MutantStatus::Timeout, false),
+            ("matrix_timeout", MutantStatus::Timeout, false),
+            ("targets_timeout", MutantStatus::Timeout, false),
+            ("targets_first_timeout", MutantStatus::Timeout, false),
+        ],
+        &[
+            ("confirmed_loop", "k1"),
+            ("confirmed_clock", "k2"),
+            ("unretried_timeout", "k3"),
+            ("matrix_timeout", "matrix:k4"),
+            ("targets_timeout", "targets:abc:k5"),
+            ("targets_first_timeout", "targets-first:abc:k6"),
+        ],
+    );
+    run.results.get_mut("confirmed_loop").unwrap().timeout_cause =
+        Some(MutantTimeoutCause::LoopCheck);
+    let clock_entry = run.results.get_mut("confirmed_clock").unwrap();
+    clock_entry.timeout_cause = Some(MutantTimeoutCause::Clock);
+    clock_entry.retried = true;
+    run.results
+        .get_mut("unretried_timeout")
+        .unwrap()
+        .timeout_cause = Some(MutantTimeoutCause::Clock);
+    run.results.get_mut("matrix_timeout").unwrap().timeout_cause = Some(MutantTimeoutCause::Clock);
+    run.results
+        .get_mut("targets_timeout")
+        .unwrap()
+        .timeout_cause = Some(MutantTimeoutCause::Clock);
+    run.results
+        .get_mut("targets_first_timeout")
+        .unwrap()
+        .timeout_cause = Some(MutantTimeoutCause::Clock);
+    run.unretried = vec!["unretried_timeout".to_owned()];
+
+    assert_eq!(cache.record(&run), CacheCounts { hits: 0, stored: 2 });
+    cache.save().unwrap();
+
+    let file: serde_json::Value = serde_json::from_slice(
+        &fs::read(dir.path().join(".fallow/mutation/results.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(file["format_version"], FORMAT_VERSION);
+    let entries = file["entries"].as_object().unwrap();
+    assert_eq!(
+        entries.keys().collect::<Vec<_>>(),
+        ["confirmed_clock", "confirmed_loop"]
+    );
+    assert_eq!(entries["confirmed_loop"]["timeout_cause"], "loop_check");
+    assert!(entries["confirmed_loop"].get("retried").is_none());
+    assert_eq!(entries["confirmed_clock"]["timeout_cause"], "clock");
+    assert_eq!(entries["confirmed_clock"]["retried"], true);
+
+    let reopened = open(dir.path());
+    let loop_hit = reopened.get("confirmed_loop", "k1").expect("loop hit");
+    assert_eq!(loop_hit.status, MutantStatus::Timeout);
+    assert!(!loop_hit.retried);
+    assert_eq!(loop_hit.timeout_cause, Some(MutantTimeoutCause::LoopCheck));
+    let clock_hit = reopened.get("confirmed_clock", "k2").expect("clock hit");
+    assert_eq!(clock_hit.status, MutantStatus::Timeout);
+    assert!(clock_hit.retried);
+    assert_eq!(clock_hit.timeout_cause, Some(MutantTimeoutCause::Clock));
+    assert!(reopened.get("unretried_timeout", "k3").is_none());
+    assert!(reopened.get("matrix_timeout", "matrix:k4").is_none());
+    assert!(reopened.get("targets_timeout", "targets:abc:k5").is_none());
+    assert!(
+        reopened
+            .get("targets_first_timeout", "targets-first:abc:k6")
+            .is_none()
+    );
 }
 
 #[test]
@@ -635,11 +733,26 @@ fn a_damaged_or_foreign_cache_file_gives_an_empty_cache() {
     let file = dir.path().join(".fallow/mutation/results.json");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     for text in [
-        "not json",
-        r#"{"format_version":99,"generation":1,"entries":{"m1":{"key":"k","status":"killed","not_keyed":[],"generation":1}}}"#,
-        r#"{"format_version":1,"generation":1,"entries":{"m1":{"key":"k","status":"timeout","not_keyed":[],"generation":1}}}"#,
+        "not json".to_owned(),
+        r#"{"format_version":99,"generation":1,"entries":{"m1":{"key":"k","status":"killed","not_keyed":[],"generation":1}}}"#.to_owned(),
+        format!(
+            r#"{{"format_version":{},"generation":1,"entries":{{"m1":{{"key":"k","status":"killed","not_keyed":[],"generation":1}}}}}}"#,
+            FORMAT_VERSION - 1
+        ),
+        format!(
+            r#"{{"format_version":{FORMAT_VERSION},"generation":1,"entries":{{"m1":{{"key":"k","status":"flaky","not_keyed":[],"generation":1}}}}}}"#
+        ),
+        format!(
+            r#"{{"format_version":{FORMAT_VERSION},"generation":1,"entries":{{"m1":{{"key":"k","status":"pending","not_keyed":[],"generation":1}}}}}}"#
+        ),
+        format!(
+            r#"{{"format_version":{FORMAT_VERSION},"generation":1,"entries":{{"m1":{{"key":"k","status":"runtime_error","not_keyed":[],"generation":1}}}}}}"#
+        ),
+        format!(
+            r#"{{"format_version":{FORMAT_VERSION},"generation":1,"entries":{{"m1":{{"key":"k","status":"timeout","not_keyed":[],"generation":1}}}}}}"#
+        ),
     ] {
-        fs::write(&file, text).unwrap();
+        fs::write(&file, &text).unwrap();
         assert!(open(dir.path()).get("m1", "k").is_none(), "{text}");
     }
 }

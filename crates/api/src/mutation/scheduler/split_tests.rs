@@ -489,6 +489,8 @@ impl ResultLookup for CachedKillByD {
             kill_matrix_complete: false,
             killed_by: Some(file_test_id("test/d.test.ts")),
             duration_ms: Some(3),
+            retried: false,
+            timeout_cause: None,
         })
     }
 }

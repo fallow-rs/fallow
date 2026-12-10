@@ -275,6 +275,12 @@ impl Phase<'_> {
         }
         let mut partial = narrowed(self.facts, job, ran);
         partial.partial_stages = true;
+        // The full key covers the unrun tests in `rest`. A kill in the ran
+        // stages holds regardless of `rest`, but a timeout leaves `rest`
+        // unchecked where an uncapped run could find a kill.
+        if merged.status != MutantStatus::Killed {
+            partial.cache_key = None;
+        }
         Ok((partial, merged))
     }
 }
@@ -294,6 +300,7 @@ fn merge(merged: Attempt, stage: Attempt) -> Attempt {
         dropped_tests,
         kill_matrix_complete: merged.kill_matrix_complete && stage.kill_matrix_complete,
         issue: stage.issue.or(merged.issue),
+        unchecked_tests: merged.unchecked_tests || stage.unchecked_tests,
         ..stage
     }
 }
