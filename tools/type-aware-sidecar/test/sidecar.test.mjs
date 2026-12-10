@@ -4451,3 +4451,304 @@ test("a query for a deleted file does not fail the other queries in the request"
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("calls through an inherited optional contract credit implementing class members", () => {
+  const root = makeProject();
+  try {
+    write(
+      root,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    write(
+      root,
+      "src/api.ts",
+      [
+        "export interface BasePipelineApi {",
+        "  setWeatherState?(rain: number): void;",
+        "  onWeatherChange?: (rain: number) => void;",
+        "  resetWeather?(): void;",
+        "  unusedHook?(): void;",
+        "  unusedCallback?: () => void;",
+        "}",
+        "export interface SubPipelineApi extends BasePipelineApi {",
+        "  render(): void;",
+        "  resetWeather?(force?: boolean): void;",
+        "}",
+        "export function applyWeather(api: BasePipelineApi): void {",
+        "  api.setWeatherState?.(1);",
+        "  api.onWeatherChange?.(1);",
+        "  api.resetWeather?.();",
+        "}",
+        "export const stubApi: BasePipelineApi = {",
+        "  unusedHook() {},",
+        "  unusedCallback: () => {},",
+        "};",
+        "const unusedCallback = (): void => {};",
+        "export const shorthandStubApi: BasePipelineApi = { unusedCallback };",
+        'export type UnusedCallbackType = BasePipelineApi["unusedCallback"];',
+        "export class OtherPipeline implements BasePipelineApi {",
+        "  unusedHook(): void {}",
+        "  unusedCallback = (): void => {};",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const implSource = [
+      'import type { SubPipelineApi } from "./api";',
+      "export class WebGlPipeline implements SubPipelineApi {",
+      "  render(): void {}",
+      "  setWeatherState(rain: number): void {",
+      "    void rain;",
+      "  }",
+      "  onWeatherChange = (rain: number): void => {",
+      "    void rain;",
+      "  };",
+      "  resetWeather(): void {}",
+      "  unusedHook(): void {}",
+      "  unusedCallback = (): void => {};",
+      "}",
+      "",
+    ].join("\n");
+    write(root, "src/impl.ts", implSource);
+
+    const memberSymbol = (name, declarationKind) => {
+      const symbol = symbolIdentity({
+        source: implSource,
+        marker: name,
+        occurrence: 1,
+        file: "src/impl.ts",
+        namespace: "value",
+        declarationKind,
+        exportedName: name,
+        owner: "WebGlPipeline",
+      });
+      Object.assign(symbol, utf8Position(implSource, name, 1));
+      return symbol;
+    };
+
+    const response = runSidecar(
+      semanticRequest(root, [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: memberSymbol("setWeatherState", "class_method"),
+          framework_contracts: [],
+        },
+        {
+          id: 2,
+          operation: "symbol-use",
+          symbol: memberSymbol("onWeatherChange", "class_property"),
+          framework_contracts: [],
+        },
+        {
+          id: 3,
+          operation: "symbol-use",
+          symbol: memberSymbol("resetWeather", "class_method"),
+          framework_contracts: [],
+        },
+        {
+          id: 4,
+          operation: "symbol-use",
+          symbol: memberSymbol("unusedHook", "class_method"),
+          framework_contracts: [],
+        },
+        {
+          id: 5,
+          operation: "symbol-use",
+          symbol: memberSymbol("unusedCallback", "class_property"),
+          framework_contracts: [],
+        },
+      ]),
+    );
+
+    const byId = new Map(response.results.map((result) => [result.query_id, result]));
+    for (const id of [1, 2, 3]) {
+      const result = byId.get(id);
+      assert.equal(result.assertion, "confirmed-used");
+      assert.equal(result.status, "complete");
+      assert.equal(result.reason_code, null);
+      assert.deepEqual(result.omissions, []);
+      assert.equal(result.total_evidence_count, 1);
+      assert.equal(result.evidence[0].path, "src/api.ts");
+      assert.equal(result.data.contract_relations[0].relation, "optional-contract");
+    }
+    for (const id of [4, 5]) {
+      const result = byId.get(id);
+      assert.equal(result.assertion, "no-confirmed-use");
+      assert.equal(result.status, "partial");
+      assert.equal(result.reason_code, "optional-contract");
+      assert.equal(result.total_evidence_count, 0);
+      assert.equal(result.data.closed_world_eligible, false);
+      assert.equal(result.data.contract_relations[0].relation, "optional-contract");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("optional contracts cover multiple and merged bases while guarding static, super, accessor direction, and typeof", () => {
+  const root = makeProject();
+  try {
+    write(
+      root,
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { strict: true, module: "esnext", moduleResolution: "bundler" },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    const source = [
+      "export interface Left { multi?(): void; merged?(): void }",
+      "export interface Right { multi?(): void; merged?(): void }",
+      "export interface Both extends Left, Right {}",
+      "export interface MergedBoth extends Left {}",
+      "export interface MergedBoth extends Right {}",
+      "export class MultiImpl implements Both { multi(): void {} }",
+      "export class MergedImpl implements MergedBoth { merged(): void {} }",
+      "export function callRight(r: Right): void { r.multi?.(); r.merged?.(); }",
+      "",
+      "export interface StaticContract { tag: string; slot?(): void }",
+      'export class StaticImpl implements StaticContract { tag = "ok"; static slot(): void {} }',
+      "export function callSlot(x: StaticContract): void { x.slot?.(); }",
+      "",
+      "export class BaseOptional { hook?(): void {} }",
+      "export class ChildOptional extends BaseOptional {",
+      "  hook(): void {}",
+      "  test(): void { super.hook?.(); }",
+      "}",
+      "",
+      "export interface ReadWriteContract { readOnly?: number; writeOnly?: number }",
+      "export class SetterOnlyImpl implements ReadWriteContract {",
+      "  set readOnly(value: number) { void value; }",
+      "  set writeOnly(value: number) { void value; }",
+      "}",
+      "export class GetterOnlyImpl implements ReadWriteContract {",
+      "  get readOnly(): number { return 1; }",
+      "  get writeOnly(): number { return 1; }",
+      "}",
+      "export function touchAccessors(api: ReadWriteContract): number {",
+      "  api.writeOnly = 1;",
+      "  return api.readOnly ?? 0;",
+      "}",
+      "",
+      "export interface TypeQueryContract { onlyTypeQuery?(): void; directTypeQuery?(): void }",
+      "export class TypeQueryImpl implements TypeQueryContract {",
+      "  onlyTypeQuery(): void {}",
+      "  directTypeQuery(): void {}",
+      "}",
+      "declare const contractApi: TypeQueryContract;",
+      "declare const directImpl: TypeQueryImpl;",
+      "export type ErasedContractQuery = typeof contractApi.onlyTypeQuery;",
+      "export type DirectMemberQuery = typeof directImpl.directTypeQuery;",
+      "",
+    ].join("\n");
+    write(root, "src/cases.ts", source);
+
+    const memberSymbol = (owner, name, occurrence, declarationKind = "class_method") => {
+      const symbol = symbolIdentity({
+        source,
+        marker: name,
+        occurrence,
+        file: "src/cases.ts",
+        namespace: "value",
+        declarationKind,
+        exportedName: name,
+        owner,
+      });
+      Object.assign(symbol, utf8Position(source, name, occurrence));
+      return symbol;
+    };
+
+    const response = runSidecar(
+      semanticRequest(root, [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: memberSymbol("MultiImpl", "multi", 3),
+          framework_contracts: [],
+        },
+        {
+          id: 2,
+          operation: "symbol-use",
+          symbol: memberSymbol("MergedImpl", "merged", 3),
+          framework_contracts: [],
+        },
+        {
+          id: 3,
+          operation: "symbol-use",
+          symbol: memberSymbol("StaticImpl", "slot", 2),
+          framework_contracts: [],
+        },
+        {
+          id: 4,
+          operation: "symbol-use",
+          symbol: memberSymbol("ChildOptional", "hook", 2),
+          framework_contracts: [],
+        },
+        {
+          id: 5,
+          operation: "symbol-use",
+          symbol: memberSymbol("BaseOptional", "hook", 1),
+          framework_contracts: [],
+        },
+        {
+          id: 6,
+          operation: "symbol-use",
+          symbol: memberSymbol("SetterOnlyImpl", "readOnly", 2),
+          framework_contracts: [],
+        },
+        {
+          id: 7,
+          operation: "symbol-use",
+          symbol: memberSymbol("SetterOnlyImpl", "writeOnly", 2),
+          framework_contracts: [],
+        },
+        {
+          id: 8,
+          operation: "symbol-use",
+          symbol: memberSymbol("GetterOnlyImpl", "readOnly", 3),
+          framework_contracts: [],
+        },
+        {
+          id: 9,
+          operation: "symbol-use",
+          symbol: memberSymbol("GetterOnlyImpl", "writeOnly", 3),
+          framework_contracts: [],
+        },
+        {
+          id: 10,
+          operation: "symbol-use",
+          symbol: memberSymbol("TypeQueryImpl", "onlyTypeQuery", 2),
+          framework_contracts: [],
+        },
+        {
+          id: 11,
+          operation: "symbol-use",
+          symbol: memberSymbol("TypeQueryImpl", "directTypeQuery", 2),
+          framework_contracts: [],
+        },
+      ]),
+    );
+
+    const byId = new Map(response.results.map((result) => [result.query_id, result]));
+    for (const id of [1, 2, 5, 7, 8, 11]) {
+      const result = byId.get(id);
+      assert.equal(result.assertion, "confirmed-used", `query ${id}`);
+      assert.equal(result.status, "complete", `query ${id}`);
+    }
+    assert.equal(byId.get(3).assertion, "confirmed-no-static-references");
+    assert.deepEqual(byId.get(3).data.contract_relations, []);
+    for (const id of [4, 6, 9, 10]) {
+      const result = byId.get(id);
+      assert.equal(result.assertion, "no-confirmed-use", `query ${id}`);
+      assert.equal(result.reason_code, "optional-contract", `query ${id}`);
+      assert.equal(result.total_evidence_count, 0, `query ${id}`);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

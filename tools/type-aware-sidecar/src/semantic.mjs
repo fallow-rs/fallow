@@ -4,7 +4,11 @@ import path from "node:path";
 
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
 import { ast, createApi as createBackendApi, sync } from "./backend.mjs";
-import { optionalContractDeclaration, optionalContractRelation } from "./heritage-provenance.mjs";
+import {
+  collectOptionalContractDeclarations,
+  optionalContractDeclaration,
+  optionalContractRelation,
+} from "./heritage-provenance.mjs";
 
 import { canonicalFileIdentity, resetFileIdentityCache } from "./file-identity.mjs";
 import { frameworkContractRelationsFor } from "./framework-contract-relations.mjs";
@@ -48,6 +52,9 @@ import {
   shorthandReferenceSymbols,
 } from "./shorthand-references.mjs";
 import {
+  isInTypeQuery,
+  isSuperAccess,
+  matchesDirectTarget,
   matchingAliasEntries,
   matchingSymbolEntries,
   recordSymbolUncertainty,
@@ -351,6 +358,7 @@ const symbolUseBatchState = (resolvedQueries, evidenceLimit) => {
     contractRelationsByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, []])),
     uncertaintiesByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
     declarationLocationsByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
+    directTargetKeysByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
     targetsByKey: new Map(),
     targetNames: new Set(),
     aliasEntriesByProject: new Map(),
@@ -366,15 +374,16 @@ const symbolUseBatchState = (resolvedQueries, evidenceLimit) => {
   };
 };
 
-const addSymbolTarget = (root, state, entry, declaration, namespace) => {
+const addSymbolTarget = (root, state, entry, declaration, namespace, { direct = true } = {}) => {
   if (!declarationNamespaces(declaration).has(namespace)) return;
   state.declarationLocationsByQuery
     .get(entry.query.id)
     .add(locationKey(location(root, declaration.name ?? declaration)));
   state.targetNames.add(targetName(declaration));
   const key = stableDeclarationKey(declaration, namespace);
+  if (direct) state.directTargetKeysByQuery.get(entry.query.id).add(key);
   const targets = state.targetsByKey.get(key) ?? [];
-  targets.push(entry);
+  if (!targets.includes(entry)) targets.push(entry);
   state.targetsByKey.set(key, targets);
 };
 
@@ -404,6 +413,11 @@ const registerSymbolTargets = (root, state, entry) => {
         addSymbolTarget(root, state, entry, anchor, namespace),
       );
     }
+  });
+  entry.resolved.optionalContractDeclarations.forEach((contractDeclaration) => {
+    declarationNamespaces(contractDeclaration).forEach((namespace) =>
+      addSymbolTarget(root, state, entry, contractDeclaration, namespace, { direct: false }),
+    );
   });
   state.contractRelationsByQuery.set(entry.query.id, entry.resolved.contractRelations);
 };
@@ -521,13 +535,14 @@ const isExactExportReference = (project, entry, node) => {
   );
 };
 
-const recordSymbolUse = (root, state, project, entry, node, namespace) => {
+const recordSymbolUse = (root, state, project, entry, node, namespace, viaContract = false) => {
   if (isDeclarationReference(root, state, entry, node)) return;
   if (isDeclaration(node.parent) && node.parent.name === node) return;
   const moduleEdge = moduleEdgeDeclaration(node);
   if (moduleEdge) return;
   if (!isExactExportReference(project, entry, node)) return;
-  if (!countsAsAccessorUse(entry.resolved.declaration, node)) return;
+  if (viaContract && (isSuperAccess(node) || isInTypeQuery(node))) return;
+  if (!countsAsAccessorUse(entry.resolved.declaration, node, { viaContract })) return;
   const evidence = state.evidenceByQuery.get(entry.query.id);
   state.totalByQuery.set(entry.query.id, state.totalByQuery.get(entry.query.id) + 1);
   state.directFilesByQuery.get(entry.query.id).add(sourceFileIdentity(node.getSourceFile()));
@@ -631,7 +646,12 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names) => {
         ]),
         ...surfaceEntriesForNode(state, project, node, namespace),
       ]);
-      entries.forEach((entry) => recordSymbolUse(root, state, project, entry, node, namespace));
+      entries.forEach((entry) => {
+        const viaContract =
+          entry.resolved.optionalContractDeclarations.length > 0 &&
+          !matchesDirectTarget(project, references.symbols[index], namespace, state, entry);
+        recordSymbolUse(root, state, project, entry, node, namespace, viaContract);
+      });
     });
   });
 };
@@ -837,8 +857,16 @@ const heritageRelation = (clause, declaration) => {
 
 const contractRelationsFor = (root, project, declaration, memberName) => {
   const owner = ownerDeclaration(declaration);
-  if (!owner || (!isClassDeclaration(owner) && !isClassExpression(owner))) return [];
+  if (
+    !owner ||
+    (!isClassDeclaration(owner) && !isClassExpression(owner)) ||
+    modifierNamed(declaration, "static")
+  ) {
+    return { relations: [], optionalContractDeclarations: [] };
+  }
   const relations = [];
+  const optionalContractDeclarations = [];
+  const visitedOwners = new Set();
   for (const clause of owner.heritageClauses ?? []) {
     for (const heritageType of clause.types ?? []) {
       const type = project.checker.getTypeAtLocation(heritageType);
@@ -848,17 +876,28 @@ const contractRelationsFor = (root, project, declaration, memberName) => {
       if (!symbol) continue;
       for (const contractDeclaration of declarationsForSymbol(project, symbol)) {
         const optional = optionalContractDeclaration(symbol, contractDeclaration);
+        const relation = optional
+          ? optionalContractRelation(project, contractDeclaration)
+          : heritageRelation(clause, contractDeclaration);
         relations.push({
-          relation: optional
-            ? optionalContractRelation(project, contractDeclaration)
-            : heritageRelation(clause, contractDeclaration),
+          relation,
           declaration: stableSymbolIdentity(root, contractDeclaration, "value", memberName),
           optional,
         });
+        if (relation === "optional-contract") {
+          collectOptionalContractDeclarations(
+            project,
+            heritageType,
+            contractDeclaration,
+            memberName,
+            optionalContractDeclarations,
+            visitedOwners,
+          );
+        }
       }
     }
   }
-  return uniqueSorted(relations);
+  return { relations: uniqueSorted(relations), optionalContractDeclarations };
 };
 
 const declarationEditGuard = (declaration) => {
@@ -941,10 +980,12 @@ const resolveSymbolQuery = (
   }
   const identityCount = new Set(ownerContexts.map(resolvedIdentityKey)).size;
   const primary = ownerContexts[0];
-  const contractRelations = uniqueSorted(
-    ownerContexts.flatMap(({ project, declaration }) =>
-      contractRelationsFor(root, project, declaration, query.symbol.localName),
-    ),
+  const contractEvidence = ownerContexts.map(({ project, declaration }) =>
+    contractRelationsFor(root, project, declaration, query.symbol.localName),
+  );
+  const contractRelations = uniqueSorted(contractEvidence.flatMap(({ relations }) => relations));
+  const optionalContractDeclarations = contractEvidence.flatMap(
+    ({ optionalContractDeclarations: declarations }) => declarations,
   );
   const frameworkContractEvidence = ownerContexts.map(({ project, declaration }) =>
     frameworkContractRelationsFor(
@@ -994,6 +1035,7 @@ const resolveSymbolQuery = (
       compareText,
     ),
     contractRelations,
+    optionalContractDeclarations,
     frameworkContractRelations,
     declarationUncertainties,
     editGuard: declarationEditGuard(primary.declaration),
@@ -1020,6 +1062,9 @@ const analyzeSymbolUse = (
     (relation) => relation.relation !== "optional-contract",
   );
   const frameworkContracts = resolved.frameworkContractRelations;
+  if (totalEvidenceCount > 0 || requiredContracts.length > 0 || frameworkContracts.length > 0) {
+    uncertainties.delete("optional-contract");
+  }
   const omissions = [
     ...resolved.omissions,
     ...[...uncertainties].map((reason_code) => ({ reason_code, count: 1 })),
