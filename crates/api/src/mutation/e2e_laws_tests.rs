@@ -207,6 +207,39 @@ fn each_verdict_comes_from_real_calls_and_the_output_does_not_depend_on_order() 
     assert_eq!(bytes(output), bytes(again));
 }
 
+/// Issue #6109: the run directory holds the text of each challenge, and no
+/// authored text may stay on disk after the check.
+#[test]
+fn the_check_leaves_no_file_with_the_challenge_text() {
+    let (_dir, root) = project();
+    let marker = "ZZ-challenge-text-6109";
+    let replace = format!("Math.max(a, b) / Math.min(a, b) + \\\"{marker}\\\".length * 0");
+    let challenges = format!(
+        r#","challenge":[{}]"#,
+        challenge("marker", "Math.max(a, b) / Math.min(a, b)", &replace)
+    );
+    run(&root, &[symmetry("fixed", "src/fixed.mjs", &challenges)]).expect("the check completes");
+    let mut stack = vec![root.join(".fallow")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let text = fs::read(&path).unwrap_or_default();
+                assert!(
+                    !String::from_utf8_lossy(&text).contains(marker),
+                    "{} holds the challenge text",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_challenge_that_gives_no_mutant_or_a_missing_target_is_refused_before_any_call() {
     let (_dir, root) = project();

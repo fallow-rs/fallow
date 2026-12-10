@@ -6,12 +6,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::mutation::{PlanVariant, plan_with_wraps, run_files};
+use super::mutation_authored::write_run_files;
 use super::mutation_witness::WitnessSearch;
 use crate::mutation::MutationRunOptions;
 use crate::mutation::RecordArgsMode;
 use crate::mutation::protocol::InitRequest;
 use crate::mutation::recorded_args::RecordPass;
-use crate::mutation::run_dir::write_run_dir;
 use crate::mutation::scheduler::{ScheduleConfig, ScheduleOutcome};
 use crate::mutation::transport::ProcessSpawner;
 
@@ -39,7 +39,10 @@ pub(super) fn record_pass(
         return failed("the plan of the record pass failed");
     };
     let files = run_files(&wrapped.plan);
-    let Ok(run_dir) = write_run_dir(mutation_cache, &files, Some(&spawner.companion)) else {
+    // The guard keeps an authored run directory until the pass ends.
+    let Ok((run_dir, _authored)) =
+        write_run_files(options, mutation_cache, &files, &spawner.companion)
+    else {
         return failed("the run directory of the record pass cannot be written");
     };
     let init = InitRequest {

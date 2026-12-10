@@ -18,9 +18,9 @@ use fallow_output::{
 };
 
 use super::mutation::{PlanVariant, plan_with_wraps, run_files};
+use super::mutation_authored::write_run_files;
 use crate::mutation::MutationRunOptions;
 use crate::mutation::protocol::{DryRunResult, InitRequest};
-use crate::mutation::run_dir::write_run_dir;
 use crate::mutation::scheduler::{ScheduleConfig, ScheduleOutcome};
 use crate::mutation::transport::ProcessSpawner;
 
@@ -67,7 +67,10 @@ pub(super) fn observe_pass(
         return failed("the plan of the observe pass failed");
     };
     let files = run_files(&observed.plan);
-    let Ok(run_dir) = write_run_dir(mutation_cache, &files, Some(&spawner.companion)) else {
+    // The guard keeps an authored run directory until the pass ends.
+    let Ok((run_dir, _authored)) =
+        write_run_files(options, mutation_cache, &files, &spawner.companion)
+    else {
         return failed("the run directory of the observe pass cannot be written");
     };
     let init = InitRequest {

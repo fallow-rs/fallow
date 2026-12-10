@@ -33,6 +33,7 @@ use super::mutation_test_run_facts::TestRunFacts;
 use super::mutation_witness::WitnessSearch;
 use crate::ProgrammaticError;
 use crate::analysis_context::{ProgrammaticAnalysisContext, resolve_programmatic_analysis_context};
+use crate::mutation::authored_run_dir::{AuthoredRunDir, sweep_authored};
 use crate::mutation::companion::{COMPANION_FILES, install};
 use crate::mutation::discovery::{JsRuntime, discover_runtime};
 use crate::mutation::ignore_cache_dir;
@@ -813,6 +814,9 @@ pub(super) struct Execution {
     pub(super) witness: Option<WitnessSearch>,
     /// The observe pass of `--survivor-causes`. `None` without the flag.
     pub(super) observe: Option<ObservePass>,
+    /// The authored run directory of the run. The witness search after the
+    /// execution still reads it.
+    _authored_run_dir: Option<AuthoredRunDir>,
 }
 
 impl Execution {
@@ -828,6 +832,7 @@ impl Execution {
             record: None,
             witness: None,
             observe: None,
+            _authored_run_dir: None,
         }
     }
 }
@@ -945,7 +950,7 @@ fn open_stores(
     planned: &Planned,
     mutation_cache: &Path,
     runtime: &str,
-    run_dir: &Path,
+    run_dir: &RunDir,
 ) -> ProgrammaticResult<(Option<Arc<ResultCache>>, RunJournal)> {
     let root = planned.resolved.root();
     let name = planned.runner.name();
@@ -969,10 +974,7 @@ fn open_stores(
         fallow_version: env!("CARGO_PKG_VERSION").to_owned(),
         runner: name.to_owned(),
         runtime: runtime.to_owned(),
-        run_dir: run_dir
-            .file_name()
-            .map(|hash| hash.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        run_dir: run_dir.content_hash.clone(),
         runner_config: planned.runner_config.clone(),
         runner_projects: planned.runner_projects.clone(),
         scope: scope_label(options, planned.base_ref.as_deref(), root),
@@ -1171,17 +1173,12 @@ fn execute(
     let mutation_cache = planned.cache_dir.join("mutation");
     let companion = install(&mutation_cache, COMPANION_FILES)
         .map_err(|message| mutation_error("FALLOW_MUTATION_COMPANION_INTEGRITY", message))?;
-    let (run_dir, _authored_run_dir) =
+    let (run_dir, authored_run_dir) =
         write_run(options, plan, &mutation_cache, &companion).map_err(cache_error)?;
     let root = planned.resolved.root().to_path_buf();
     let runtime_label = format!("{} {}", runtime.kind.name(), runtime.version);
-    let (result_cache, run_journal) = open_stores(
-        options,
-        planned,
-        &mutation_cache,
-        &runtime_label,
-        &run_dir.dir,
-    )?;
+    let (result_cache, run_journal) =
+        open_stores(options, planned, &mutation_cache, &runtime_label, &run_dir)?;
     let init = init_request(planned, &root, &run_dir);
     let dry_cache = result_cache.as_ref().map(|keys| {
         let operators = planned.operators.as_deref();
@@ -1229,6 +1226,7 @@ fn execute(
         record,
         witness,
         observe,
+        _authored_run_dir: authored_run_dir,
         outcome: Some(outcome),
         runner,
         cache,
@@ -1372,6 +1370,9 @@ pub fn run_mutation_with_progress(
     let mut start_snapshot = None;
     let planned = plan_for(options, |root, cache_dir| {
         guard_cache_dir(root, cache_dir)?;
+        // An authored run directory of an earlier run that ended with
+        // `SIGKILL` goes first, also when this run stops at a later check.
+        sweep_authored(&cache_dir.join("mutation").join("runs"));
         start_snapshot = take_worktree_snapshot(root, cache_dir, &options.output_paths, None)?;
         if options.test_changes_only && !options.allow_dirty && start_snapshot.is_some() {
             return Ok(());

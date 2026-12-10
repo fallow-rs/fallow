@@ -140,7 +140,7 @@ impl CompanionTemp {
 /// Creates the lock file at `lock_path`, locks it, and creates `dir`. An
 /// error leaves neither path. A lock file that exists gives an error of kind
 /// [`io::ErrorKind::AlreadyExists`].
-fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
+pub(super) fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
     let lock = private_options().create_new(true).open(lock_path)?;
     if let Err(error) = lock.lock().and_then(|()| create_private_dir(dir)) {
         drop(lock);
@@ -151,7 +151,7 @@ fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
 }
 
 /// Deletes `dir`. True when it is gone.
-fn remove_dir(dir: &Path) -> bool {
+pub(super) fn remove_dir(dir: &Path) -> bool {
     match fs::remove_dir_all(dir) {
         Ok(()) => true,
         Err(error) => error.kind() == io::ErrorKind::NotFound,
@@ -170,7 +170,7 @@ fn unique_suffix() -> String {
 /// Options that open or create a lock file for writing. On Unix, a new file
 /// is readable by its owner only, and the open does not follow a link and
 /// does not wait on a FIFO.
-fn private_options() -> OpenOptions {
+pub(super) fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true);
     #[cfg(unix)]

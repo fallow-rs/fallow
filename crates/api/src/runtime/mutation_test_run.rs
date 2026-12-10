@@ -126,6 +126,12 @@ fn unarmed_reason(planned: &Planned, options: &MutationRunOptions) -> Option<Str
     if !options.kill_matrix_targets.is_empty() {
         return Some("a kill matrix target needs its own dry run".to_owned());
     }
+    // The test run reads the run directory after this process ends, and
+    // the run directory of authored mutants holds their text. No authored
+    // text may stay on disk after the run.
+    if !options.authored.is_empty() {
+        return Some("authored mutants (`--mutants`) need their own dry run".to_owned());
+    }
     None
 }
 

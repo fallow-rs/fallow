@@ -6,6 +6,7 @@
 //! [`crate::run_mutation`] and [`crate::plan_mutation`].
 
 pub(crate) mod authored;
+pub(crate) mod authored_run_dir;
 pub(crate) mod claims;
 pub(crate) mod companion;
 pub(crate) mod companion_temp;

@@ -195,6 +195,7 @@ fn the_init_request_names_the_probed_files_with_no_mutant() {
     .expect("write");
     let run_dir = crate::mutation::run_dir::RunDir {
         dir: root.join(".run"),
+        content_hash: String::new(),
         path_map: std::collections::BTreeMap::new(),
     };
     let on = plan(root, ReachSelectionMode::On, ReachSelectionSource::Flag);
