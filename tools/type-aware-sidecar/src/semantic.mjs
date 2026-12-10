@@ -99,8 +99,6 @@ const {
 
 const ATTACHED_COMMENT_PATTERN = /\/\/|\/\*/u;
 const LINE_TERMINATOR = /[\r\n\u2028\u2029]/u;
-const TRAILING_SAME_LINE_TRIVIA =
-  /^[ \t]*(?:\/\*[^\r\n\u2028\u2029]*?\*\/[ \t]*)*(?:\/\/[^\r\n\u2028\u2029]*)?(?:\r\n|[\r\n\u2028\u2029])/u;
 const DECLARATION_KINDS = new Set([
   "export",
   "class",
@@ -825,12 +823,36 @@ const sameNamedMemberCount = (declaration) => {
   return owner?.members?.filter((member) => declarationName(member) === name).length ?? 0;
 };
 
+const stripSameLineTrailingTrivia = (trivia) => {
+  const newline = trivia.search(LINE_TERMINATOR);
+  if (newline === -1) return trivia;
+  const firstLine = trivia.slice(0, newline);
+  let cursor = 0;
+  while (cursor < firstLine.length) {
+    const ch = firstLine[cursor];
+    if (ch === " " || ch === "\t") {
+      cursor += 1;
+    } else if (firstLine.startsWith("/*", cursor)) {
+      const close = firstLine.indexOf("*/", cursor + 2);
+      if (close === -1) return trivia;
+      cursor = close + 2;
+    } else if (firstLine.startsWith("//", cursor)) {
+      cursor = firstLine.length;
+    } else {
+      return trivia;
+    }
+  }
+  const afterNewline =
+    trivia[newline] === "\r" && trivia[newline + 1] === "\n" ? newline + 2 : newline + 1;
+  return trivia.slice(afterNewline);
+};
+
 const nodeHasAttachedComment = (node) => {
   const sourceFile = node.getSourceFile();
   const fullStart = node.getFullStart();
   let trivia = sourceFile.text.slice(fullStart, node.getStart(sourceFile));
   if (fullStart > 0 && !LINE_TERMINATOR.test(sourceFile.text[fullStart - 1])) {
-    trivia = trivia.replace(TRAILING_SAME_LINE_TRIVIA, "");
+    trivia = stripSameLineTrailingTrivia(trivia);
   }
   return ATTACHED_COMMENT_PATTERN.test(trivia);
 };
