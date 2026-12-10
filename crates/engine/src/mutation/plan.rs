@@ -1577,7 +1577,7 @@ mod tests {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
-            callee_root_shadowed: false,
+            callee_root_local: false,
         }
     }
 

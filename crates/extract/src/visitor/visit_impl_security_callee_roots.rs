@@ -5,8 +5,8 @@
 //! of the callee path with the local name of an import. A parameter, a local
 //! `const` or a function of an inner scope can have the same name. The walk
 //! records the identifier root of each call that captured a sink, and the
-//! semantic pass marks the sinks whose root resolves to another binding
-//! than the module-scope binding of that name (issue #6102).
+//! semantic pass marks the sinks whose root resolves to a declared binding
+//! that is not an import (issue #6102).
 
 use oxc_ast::ast::{ChainElement, Expression};
 use oxc_span::{GetSpan, Span};
@@ -27,12 +27,17 @@ pub struct SinkCalleeRoot {
 }
 
 /// The identifier at the root of a static callee chain: `go` in `go(x)`,
-/// `cp` in `cp.exec(x)` and in `cp?.exec(x)`. `None` for a callee whose
-/// root is `this`, a call result or another expression.
+/// `cp` in `cp.exec(x)`, in `cp?.exec(x)` and in `(0, go)(x)`. `None` for a
+/// callee whose root is `this`, a call result or another expression.
 fn callee_root_identifier<'e>(
     callee: &'e Expression<'e>,
 ) -> Option<&'e oxc_ast::ast::IdentifierReference<'e>> {
-    let mut expr = callee;
+    // The canonical call admits the indirect call sequence only as the
+    // outermost callee.
+    let mut expr = match unwrap_static_expr(callee) {
+        Expression::SequenceExpression(sequence) => sequence.expressions.last()?,
+        _ => callee,
+    };
     loop {
         crate::cost::walk_step();
         expr = match unwrap_static_expr(expr) {
@@ -71,26 +76,31 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// The callee roots that the semantic pass resolves.
+    /// The callee roots that the semantic pass resolves. The roots of the
+    /// sinks that the inert-callee pass dropped stay in the list, so a
+    /// module without sinks gives none.
     pub fn sink_callee_roots(&self) -> &[SinkCalleeRoot] {
+        if self.security_sinks.is_empty() {
+            return &[];
+        }
         &self.sink_aliases.callee_roots
     }
 
-    /// Mark each sink of a call whose callee root is in `shadowed`.
-    pub fn mark_shadowed_sink_callees(&mut self, shadowed: &FxHashSet<Span>) {
-        if shadowed.is_empty() {
+    /// Mark each sink of a call whose callee root is in `local`.
+    pub fn mark_local_sink_callees(&mut self, local: &FxHashSet<Span>) {
+        if local.is_empty() {
             return;
         }
         let calls: FxHashSet<Span> = self
             .sink_aliases
             .callee_roots
             .iter()
-            .filter(|root| shadowed.contains(&root.root))
+            .filter(|root| local.contains(&root.root))
             .map(|root| root.call)
             .collect();
         for sink in &mut self.security_sinks {
             if calls.contains(&sink.span()) {
-                sink.callee_root_shadowed = true;
+                sink.callee_root_local = true;
             }
         }
     }

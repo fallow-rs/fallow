@@ -326,13 +326,13 @@ pub struct SinkSite {
     /// argument array of a call whose options position the extractor knows. `None` for every other
     /// sink, which means that the options are unknown.
     pub call_options: Option<Box<SinkCallOptions>>,
-    /// Whether the leading identifier of the callee resolves to a binding of
-    /// an inner scope, while a module-scope binding has the same name. In
+    /// Whether the leading identifier of the callee resolves to a declared
+    /// binding that is not an import, in any scope. In
     /// `function run(go) { go(next) }`, the parameter `go` hides a module
     /// import `go`, so the call does not use the import. False when the
-    /// callee has no identifier root, when no module-scope binding has the
-    /// name, and for the sinks of a template.
-    pub callee_root_shadowed: bool,
+    /// callee has no identifier root, when no binding of the program
+    /// declares the identifier, and for the sinks of a template.
+    pub callee_root_local: bool,
 }
 
 impl SinkSite {

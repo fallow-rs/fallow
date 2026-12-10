@@ -3,7 +3,7 @@ mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
     BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
-    module_binding_reference_spans, proof_scope_facts, shadowed_callee_roots,
+    local_callee_roots, module_binding_reference_spans, proof_scope_facts,
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
@@ -1462,9 +1462,8 @@ pub struct SemanticUsage {
     pub declaration_merges: Vec<fallow_types::extract::DeclarationMergeFact>,
     mock_api_reference_spans: MockApiReferenceSpans,
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
-    /// The sink callee roots that an inner-scope binding resolves while a
-    /// module-scope binding has the same name.
-    shadowed_sink_callee_roots: rustc_hash::FxHashSet<Span>,
+    /// The sink callee roots that resolve to a declared non-import binding.
+    local_sink_callee_roots: rustc_hash::FxHashSet<Span>,
     /// The module binding candidate spans that no binding declares.
     unresolved_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The value wrapper names, such as `Promise`, of the top-level type bindings.
@@ -1734,7 +1733,7 @@ fn compute_semantic_usage_with_candidates(
         declaration_merges: declaration_merge_facts(&semantic),
         mock_api_reference_spans,
         module_binding_reference_spans,
-        shadowed_sink_callee_roots: shadowed_callee_roots(&semantic, candidates.sink_callee_roots),
+        local_sink_callee_roots: local_callee_roots(&semantic, candidates.sink_callee_roots),
         unresolved_reference_spans,
         root_value_wrappers,
         subclass_binding_reference_spans: subclass.bindings,

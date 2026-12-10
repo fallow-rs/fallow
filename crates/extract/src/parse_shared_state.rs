@@ -38,7 +38,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             sink_callee_roots: extractor.sink_callee_roots(),
         },
     );
-    extractor.mark_shadowed_sink_callees(&semantic_usage.shadowed_sink_callee_roots);
+    extractor.mark_local_sink_callees(&semantic_usage.local_sink_callee_roots);
     extractor.resolve_computed_enum_key_uses(&semantic_usage.module_binding_reference_spans);
     extractor.resolve_namespace_whole_object_uses(&semantic_usage.module_binding_reference_spans);
     extractor.retain_module_scope_proof_roots(
@@ -247,48 +247,53 @@ pub(super) fn proof_scope_facts(
     (unresolved, wrappers)
 }
 
-/// The sink callee roots that resolve to a binding of an inner scope while a
-/// module-scope binding has the same name. A root that no module-scope
-/// binding names is not in the set: no import or module `require()` binds
-/// it, so the provenance check does not compare it.
-pub(super) fn shadowed_callee_roots(
+/// The sink callee roots that resolve to a declared binding other than an
+/// import: a parameter, a variable, a function, a class or a `catch`
+/// parameter, in any scope. Such a root is not the binding of a module
+/// import, also of an import in another script block of the same file. A
+/// root that no binding of the program declares is not in the set.
+pub(super) fn local_callee_roots(
     semantic: &oxc_semantic::Semantic<'_>,
     roots: &[crate::visitor::SinkCalleeRoot],
 ) -> rustc_hash::FxHashSet<Span> {
-    let mut shadowed = rustc_hash::FxHashSet::default();
+    let mut local = rustc_hash::FxHashSet::default();
     if roots.is_empty() {
-        return shadowed;
+        return local;
     }
+    let names: rustc_hash::FxHashSet<&str> = roots.iter().map(|root| root.name.as_str()).collect();
+    let spans: rustc_hash::FxHashSet<Span> = roots.iter().map(|root| root.root).collect();
     let scoping = semantic.scoping();
-    let root_scope = scoping.root_scope_id();
-    // The spans of the references of each module-scope binding that a root
-    // names, keyed by the name.
-    let mut module_references: rustc_hash::FxHashMap<&str, Option<rustc_hash::FxHashSet<Span>>> =
-        rustc_hash::FxHashMap::default();
-    for root in roots {
-        let references = module_references
-            .entry(root.name.as_str())
-            .or_insert_with(|| {
-                let symbol =
-                    scoping.get_binding(root_scope, oxc_str::Ident::from(root.name.as_str()))?;
-                Some(
-                    scoping
-                        .get_resolved_references(symbol)
-                        .filter_map(
-                            |reference| match semantic.nodes().kind(reference.node_id()) {
-                                AstKind::IdentifierReference(identifier) => Some(identifier.span),
-                                _ => None,
-                            },
-                        )
-                        .collect(),
-                )
-            });
-        if references
-            .as_ref()
-            .is_some_and(|references| !references.contains(&root.root))
-        {
-            shadowed.insert(root.root);
+    let nodes = semantic.nodes();
+    for symbol in scoping.symbol_ids() {
+        if !names.contains(scoping.symbol_name(symbol)) {
+            continue;
         }
+        // A TypeScript declaration merge can add a declaration to an import
+        // binding. The binding stays the import.
+        let binds_import = scoping.symbol_declarations(symbol).any(|declaration| {
+            matches!(
+                nodes.kind(declaration),
+                AstKind::ImportSpecifier(_)
+                    | AstKind::ImportDefaultSpecifier(_)
+                    | AstKind::ImportNamespaceSpecifier(_)
+                    | AstKind::TSImportEqualsDeclaration(_)
+            )
+        });
+        if binds_import {
+            continue;
+        }
+        local.extend(
+            scoping
+                .get_resolved_references(symbol)
+                .filter_map(|reference| match nodes.kind(reference.node_id()) {
+                    AstKind::IdentifierReference(identifier)
+                        if spans.contains(&identifier.span) =>
+                    {
+                        Some(identifier.span)
+                    }
+                    _ => None,
+                }),
+        );
     }
-    shadowed
+    local
 }

@@ -835,7 +835,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
-            callee_root_shadowed: false,
+            callee_root_local: false,
         });
     }
 
@@ -993,7 +993,7 @@ impl ModuleInfoExtractor {
                 None
             },
             call_options: None,
-            callee_root_shadowed: false,
+            callee_root_local: false,
         }
     }
 
@@ -1034,7 +1034,7 @@ impl ModuleInfoExtractor {
                 url_arg_literal: None,
                 url_shape: None,
                 call_options: None,
-                callee_root_shadowed: false,
+                callee_root_local: false,
             });
         }
         self.record_sink_callee_root(&expr.callee, expr.span, sinks_before);
@@ -1195,7 +1195,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
-            callee_root_shadowed: false,
+            callee_root_local: false,
         });
     }
 
@@ -1233,7 +1233,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
-            callee_root_shadowed: false,
+            callee_root_local: false,
         });
     }
 
@@ -1758,7 +1758,7 @@ impl ModuleInfoExtractor {
                 None
             },
             call_options: None,
-            callee_root_shadowed: false,
+            callee_root_local: false,
         });
     }
 
@@ -1801,7 +1801,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
-            callee_root_shadowed: false,
+            callee_root_local: false,
         });
     }
 
@@ -1922,7 +1922,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
-            callee_root_shadowed: false,
+            callee_root_local: false,
         })
     }
 }

@@ -543,7 +543,7 @@ fn template_dom_sink(
         url_arg_literal: None,
         url_shape: None,
         call_options: None,
-        callee_root_shadowed: false,
+        callee_root_local: false,
     })
 }
 
