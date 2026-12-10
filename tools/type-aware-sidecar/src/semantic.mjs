@@ -55,6 +55,12 @@ import { recordBoundedUse } from "./symbol-use-evidence.mjs";
 import { analyzeTypeCoupling } from "./type-coupling.mjs";
 import { discoverEntryPoints } from "./entry-point-discovery.mjs";
 import {
+  apiSurfaceEntryPoints,
+  entryPointItems,
+  joinEntries,
+  ownedEntryPointIndexes,
+} from "./api-surface-entry-points.mjs";
+import {
   MODULE_SOURCE_EXTENSIONS,
   isSupportedSemanticQuery,
   semanticOpenFiles,
@@ -1077,6 +1083,7 @@ const publicExportsFrom = (project, sourceFile) => {
           declaration,
           namespace,
           key: stableDeclarationKey(declaration, namespace),
+          entryPoint: sourceFile,
         };
       });
   });
@@ -1284,14 +1291,28 @@ const publicApiEntry = (root, project, edges, entry) => {
   };
 };
 
-const publicApiGraph = (root, project, entryPoints, includeEntries = false) => {
+const publicApiGraph = (root, project, entryPoints) => {
   const { exports, publicKeys } = collectPublicExports(project, entryPoints);
   const { edges, leaks } = collectPublicApiEdges(root, project, exports, publicKeys);
-  const entries = includeEntries
-    ? exports.map((entry) => publicApiEntry(root, project, edges, entry))
-    : [];
-  return { exports, entries, edges, leaks };
+  return { exports, edges, leaks };
 };
+
+// Only an owner project of an entry point makes the entries of that entry point.
+const ownedApiEntries = (root, project, graph, ownership) =>
+  graph.exports.flatMap((exported) => {
+    const indexes = ownedEntryPointIndexes(
+      ownership,
+      project,
+      sourceFileIdentity(exported.entryPoint),
+    );
+    if (indexes.length === 0) return [];
+    return [
+      {
+        ...publicApiEntry(root, project, graph.edges, exported),
+        entry_point_indexes: indexes,
+      },
+    ];
+  });
 
 const readyProjectStates = (query, states) => {
   const ready = states.filter((state) => state.status === "complete");
@@ -1310,20 +1331,20 @@ const graphCollection = () => ({
   resolvedEntryPoints: new Set(),
 });
 
-const collectApiSurfaceGraph = (root, query, ready) => {
+const collectApiSurfaceGraph = (root, query, ready, ownership) => {
   const collected = graphCollection();
   ready.forEach((state) => {
     const entryPoints = discoverEntryPoints(root, state.project, query.entryPoints);
     entryPoints.forEach((entryPoint) =>
       collected.resolvedEntryPoints.add(sourceFileIdentity(entryPoint)),
     );
-    const graph = publicApiGraph(root, state.project, entryPoints, true);
+    const graph = publicApiGraph(root, state.project, entryPoints);
     collected.exports.push(
       ...graph.exports.map((entry) =>
         stableSymbolIdentity(root, entry.declaration, entry.namespace, entry.exportedName),
       ),
     );
-    collected.entries.push(...graph.entries);
+    collected.entries.push(...ownedApiEntries(root, state.project, graph, ownership));
     collected.leaks.push(...graph.leaks);
     collected.edges.push(...graph.edges);
   });
@@ -1388,9 +1409,10 @@ const apiConfirmationComplete = (unavailableCount, missingCount) =>
 const analyzeApiSurface = (root, query, states, evidenceLimit) => {
   const readiness = readyProjectStates(query, states);
   if (readiness.error) return readiness.error;
-  const collected = collectApiSurfaceGraph(root, query, readiness.ready);
+  const ownership = apiSurfaceEntryPoints(root, query, states, discoverEntryPoints);
+  const collected = collectApiSurfaceGraph(root, query, readiness.ready, ownership);
   const orderedExports = uniqueSorted(collected.exports);
-  const orderedEntries = uniqueSorted(collected.entries);
+  const orderedEntries = uniqueSorted(joinEntries(collected.entries));
   const orderedLeaks = uniqueSorted(collected.leaks);
   const orderedEdges = uniqueSorted(collected.edges);
   const missingEntryPointCount = missingEntryPoints(query, collected.resolvedEntryPoints);
@@ -1408,6 +1430,7 @@ const analyzeApiSurface = (root, query, states, evidenceLimit) => {
     evidence: apiEvidence(orderedLeaks, orderedEdges),
     evidenceLimit,
     data: {
+      entry_points: entryPointItems(ownership, orderedEntries),
       exports: orderedExports.slice(0, evidenceLimit),
       total_export_count: orderedExports.length,
       entries: boundedEntries.bounded,

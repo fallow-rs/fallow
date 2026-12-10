@@ -118,7 +118,8 @@ protocol changes, `type-aware status` names `fallow type-aware setup` again.
 A companion of an older protocol refuses the request with
 `unsupported protocol_version` before it answers, and Fallow then adds the
 same hint: run `fallow type-aware setup`, or install the companion of this
-version from npm. `fallow type-aware cleanup` removes every install except
+version from npm. Wire protocol 16 adds the entry point fields of the
+API-surface result. `fallow type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -386,6 +387,33 @@ when `count` has no annotation.
 Fallow hashes the checker text as the checker prints it. The checker prints
 a type on one line, so only a string or template literal type can hold
 whitespace. That whitespace is part of the signature.
+
+The API-surface result also reports each entry point. `data.entry_points`
+holds one item for each requested entry point, in request order. A query
+without entry points gets one item for each entry point that discovery
+finds, sorted by path. Each item has these fields:
+
+- `path`: the root-relative path of the file, with `/` separators.
+- `projects`: the sorted config paths of the owner projects.
+- `status` and `reason_code`: `complete` when each owner project is ready,
+  `partial` when one owner project is ready and another is not, and
+  `unavailable` when no owner project is ready. An entry point without an
+  owner project is `unavailable` with `unknown-entry-point`. Otherwise the
+  reason is the reason of the first owner project that is not ready.
+- `entry_count`: the number of entries that name the entry point, before the
+  evidence limit.
+
+The owner projects of an entry point are the selected projects that name the
+file in their root files (`files` and `include` of the tsconfig). When no
+selected project names the file, the owner projects are the selected projects
+that load the file. A project loads each file that it imports, so this rule
+keeps a consumer project with diagnostics out of the status of a library
+entry point. Only the ready owner projects of an entry point make its
+entries. `entries[].entry_point_indexes` holds the sorted indexes of the
+entry points that expose the entry. The companion joins two entries that
+differ only in these indexes. The `status`, `reason_code`, `truncated` and
+`omissions` fields of the result keep their meaning for the whole query.
+`fallow inspect` does not show the new fields.
 
 Find exact consumers, affected files, and targeted tests:
 

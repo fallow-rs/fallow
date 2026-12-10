@@ -75,12 +75,28 @@ fn validate_api_surface_data(
             .entries
             .iter()
             .any(|entry| entry.total_referenced_type_count < entry.referenced_types.len())
+        || !entry_points_are_valid(data)
     {
         return Err(TypeAwareError::from(
             "type-aware API surface totals are smaller than their returned arrays".to_string(),
         ));
     }
     Ok(())
+}
+
+/// Each entry names known entry points in sorted order without duplicates,
+/// and no entry point counts more entries than the result holds.
+fn entry_points_are_valid(data: &ApiSurfaceData) -> bool {
+    let count = data.entry_points.len();
+    data.entry_points.iter().all(|entry_point| {
+        entry_point.is_consistent() && entry_point.entry_count <= data.total_entry_count
+    }) && data.entries.iter().all(|entry| {
+        entry
+            .entry_point_indexes
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+            && entry.entry_point_indexes.iter().all(|index| *index < count)
+    })
 }
 
 fn api_surface_result(result: &SemanticQueryResponse, data: ApiSurfaceData) -> ApiSurfaceResult {
@@ -118,6 +134,19 @@ fn api_surface_result(result: &SemanticQueryResponse, data: ApiSurfaceData) -> A
         private_type_leaks: semantic_leaks,
         omissions: result.omissions.clone(),
         actions: result.actions.clone(),
+    }
+}
+
+impl ApiSurfaceEntryPointData {
+    /// A complete entry point has no reason, an incomplete one has a reason,
+    /// and only an entry point without an owner project is unknown.
+    fn is_consistent(&self) -> bool {
+        let unknown = self.reason_code == Some(SemanticGapReason::UnknownEntryPoint);
+        is_root_relative(&self.path)
+            && (self.status == SemanticCompleteness::Complete) == self.reason_code.is_none()
+            && unknown == self.projects.is_empty()
+            && (!unknown || self.status == SemanticCompleteness::Unavailable)
+            && self.projects.windows(2).all(|pair| pair[0] < pair[1])
     }
 }
 
@@ -213,11 +242,24 @@ fn attach_or_add_private_type_leak(results: &mut AnalysisResults, upsert: Privat
         }));
 }
 
+/// True for a relative path with `/` separators that stays below the root.
+fn is_root_relative(file: &str) -> bool {
+    !file.is_empty()
+        && !file.starts_with('/')
+        && !file.contains('\\')
+        && !file.contains(':')
+        && file
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::super::tests::complete_result;
+    use tempfile::tempdir;
+
+    use super::super::tests::{complete_result, private_leak};
     use super::*;
 
     #[test]
@@ -244,6 +286,7 @@ mod tests {
         };
         let decode = |confirmation| {
             serde_json::from_value::<ApiSurfaceData>(json!({
+                "entry_points": [],
                 "exports": [],
                 "total_export_count": 0,
                 "entries": [],
@@ -294,5 +337,160 @@ mod tests {
         ] {
             assert!(validate_api_surface_data(&query, &result, &decode(confirmation)).is_err());
         }
+    }
+
+    #[test]
+    fn rejects_entry_point_data_that_breaks_its_rules() {
+        let query = SemanticQuery::ApiSurface {
+            id: 0,
+            entry_points: vec!["src/index.ts".to_string()],
+            include_cycles: false,
+            private_leak_candidates: Vec::new(),
+            evidence_limit: None,
+        };
+        let symbol = json!({
+            "path": "src/index.ts",
+            "namespace": "value",
+            "declaration_kind": "function",
+            "exported_name": "run",
+            "local_name": "run",
+            "line": 1,
+            "col": 0
+        });
+        let decode = |entry_point: serde_json::Value, indexes: serde_json::Value| {
+            serde_json::from_value::<ApiSurfaceData>(json!({
+                "entry_points": [entry_point],
+                "exports": [],
+                "total_export_count": 0,
+                "entries": [{
+                    "exposed": symbol,
+                    "origin": symbol,
+                    "signature_fingerprint": "sha256:a",
+                    "referenced_types": [],
+                    "total_referenced_type_count": 0,
+                    "entry_point_indexes": indexes
+                }],
+                "total_entry_count": 1,
+                "leaks": [],
+                "private_leak_confirmation": {
+                    "requested_candidate_count": 0,
+                    "confirmation_complete": true,
+                    "confirmed_candidate_ids": []
+                },
+                "total_leak_count": 0,
+                "public_signature_edges": [],
+                "total_public_signature_edge_count": 0
+            }))
+            .expect("API surface data")
+        };
+        let complete = json!({
+            "path": "src/index.ts",
+            "status": "complete",
+            "reason_code": null,
+            "projects": ["tsconfig.json"],
+            "entry_count": 1
+        });
+        let result = complete_result(0, SemanticOperation::ApiSurface);
+
+        assert!(
+            validate_api_surface_data(&query, &result, &decode(complete.clone(), json!([0])))
+                .is_ok()
+        );
+        let mut invalid = vec![
+            decode(complete.clone(), json!([1])),
+            decode(complete.clone(), json!([0, 0])),
+        ];
+        for (field, value) in [
+            ("path", json!("../outside.ts")),
+            ("reason_code", json!("blocking-diagnostics")),
+            ("projects", json!([])),
+            ("projects", json!(["b/tsconfig.json", "a/tsconfig.json"])),
+            ("entry_count", json!(2)),
+        ] {
+            let mut entry_point = complete.clone();
+            entry_point[field] = value;
+            invalid.push(decode(entry_point, json!([0])));
+        }
+        for data in invalid {
+            assert!(validate_api_surface_data(&query, &result, &data).is_err());
+        }
+        assert!(is_root_relative("packages/a/src/index.ts"));
+        for file in [
+            "",
+            "/abs.ts",
+            "../up.ts",
+            "a/../b.ts",
+            "a//b.ts",
+            "C:/x.ts",
+            "a\\b.ts",
+        ] {
+            assert!(!is_root_relative(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn diagnostically_partial_api_surface_retains_syntactic_private_leak_guesses() {
+        let directory = tempdir().expect("temporary directory");
+        let root = directory.path();
+        let mut results = AnalysisResults::default();
+        results.private_type_leaks.push(private_leak(
+            root.join("src/api.ts"),
+            "InternalConfig",
+            "ConfigOptions",
+        ));
+        let result = SemanticQueryResponse {
+            query_id: 0,
+            operation: SemanticOperation::ApiSurface,
+            assertion: "no-leak-confirmed".to_string(),
+            status: SemanticCompleteness::Partial,
+            reason_code: Some(SemanticGapReason::BlockingDiagnostics),
+            actions: vec!["Repair diagnostics.".to_string()],
+            evidence: Vec::new(),
+            total_evidence_count: 0,
+            truncated: false,
+            omissions: vec![SemanticOmission {
+                reason_code: SemanticGapReason::BlockingDiagnostics,
+                count: 1,
+            }],
+            data: json!({
+                "entry_points": [],
+                "exports": [],
+                "total_export_count": 0,
+                "entries": [],
+                "total_entry_count": 0,
+                "leaks": [],
+                "private_leak_confirmation": {
+                    "requested_candidate_count": 1,
+                    "confirmation_complete": false,
+                    "confirmed_candidate_ids": []
+                },
+                "total_leak_count": 0,
+                "public_signature_edges": [],
+                "total_public_signature_edge_count": 0
+            }),
+        };
+        let query = SemanticQuery::ApiSurface {
+            id: 0,
+            entry_points: vec!["src/index.ts".to_string()],
+            include_cycles: false,
+            private_leak_candidates: vec![PrivateLeakCandidate {
+                id: 0,
+                path: "src/api.ts".to_string(),
+                export_name: "InternalConfig".to_string(),
+                type_name: "ConfigOptions".to_string(),
+            }],
+            evidence_limit: None,
+        };
+
+        let mut unsafe_result = result.clone();
+        unsafe_result.data["private_leak_confirmation"]["confirmation_complete"] =
+            serde_json::Value::Bool(true);
+        assert!(apply_api_surface(root, &mut results, &query, &unsafe_result).is_err());
+        assert_eq!(results.private_type_leaks.len(), 1);
+
+        apply_api_surface(root, &mut results, &query, &result).expect("valid API surface");
+
+        assert_eq!(results.private_type_leaks.len(), 1);
+        assert!(results.private_type_leaks[0].leak.semantic.is_none());
     }
 }

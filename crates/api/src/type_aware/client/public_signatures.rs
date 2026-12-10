@@ -168,6 +168,7 @@ mod tests {
             signature_fingerprint: fingerprint.to_string(),
             referenced_types: Vec::new(),
             total_referenced_type_count: 0,
+            entry_point_indexes: vec![0],
         }
     }
 
