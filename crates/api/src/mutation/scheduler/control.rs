@@ -256,6 +256,7 @@ pub(super) struct ControlMemo {
     restarted_failures: Mutex<BTreeMap<String, RestartedFailure>>,
     pub(super) modes: super::modes::WorkerModeTally,
     pub(super) checks: super::worker_checks::WorkerChecks,
+    pub(super) load: super::error_kill::LoadTracker,
 }
 
 /// Why a test did not pass in a restarted companion, and its first error.

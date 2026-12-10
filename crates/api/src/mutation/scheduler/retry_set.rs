@@ -157,3 +157,20 @@ pub(super) fn retry_status(first: MutantStatus, job: &Job, retry: &Attempt) -> M
         retried_status(first, retry.status)
     }
 }
+
+/// The final status of a confirmation pass after an unsettled first-pass
+/// `timeout` whose doubled-timeout retry returned `survived`. A second clean
+/// survival confirms `survived`. A kill by a test that the covering retry did
+/// not execute is `killed` after its control check. A timeout or a kill by a
+/// covering test that passed in the retry is `flaky`.
+pub(super) fn timeout_confirmation_status(job: &Job, confirm: &Attempt) -> MutantStatus {
+    match confirm.status {
+        MutantStatus::RuntimeError => MutantStatus::RuntimeError,
+        MutantStatus::NoCoverage => MutantStatus::NoCoverage,
+        MutantStatus::Survived if !confirm.synthetic_survivor => MutantStatus::Survived,
+        MutantStatus::Killed if job.is_new_killer(confirm.killed_by.as_ref()) => {
+            MutantStatus::Killed
+        }
+        _ => MutantStatus::Flaky,
+    }
+}

@@ -633,6 +633,9 @@ mod tests {
             part: None,
             loop_settles: true,
             watchdog_retry: false,
+            load_widened_from: None,
+            error_kill_retry: false,
+            partial_stages: false,
         }
     }
 

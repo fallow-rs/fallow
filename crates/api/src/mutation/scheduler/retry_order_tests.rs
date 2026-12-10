@@ -1,5 +1,6 @@
 //! The order and the cost report of the survivor retries (issue #5488).
 
+use super::retry_set::retry_order;
 use super::*;
 
 /// t1 hits m1 and m2. t2 and t3 hit neither: the retry of a survivor adds
@@ -89,10 +90,10 @@ fn a_retry_with_only_the_first_run_tests_adds_no_wide_time() {
     assert_eq!(outcome.timings.retry_wide_worker, Duration::ZERO);
 }
 
-/// m2 times out in its first run, so its retry gets a doubled timeout.
+/// m2 times out in each run, so its retry gets a doubled timeout.
 /// m1 survives each run.
-fn m2_times_out(index: usize, run: &RunRequest) -> Response {
-    let status = if index == 0 && run.mutant_id.as_deref() == Some("m2") {
+fn m2_times_out(_index: usize, run: &RunRequest) -> Response {
+    let status = if run.mutant_id.as_deref() == Some("m2") {
         RunStatus::Timeout
     } else {
         RunStatus::Survived

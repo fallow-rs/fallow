@@ -1,0 +1,243 @@
+//! Confirmation of non-assertion error kills under host load (issue #6127).
+//!
+//! Under host load, a transient non-assertion error such as a database lock
+//! or a connection timeout can fail a test while a mutant is active. Without
+//! confirmation, that first-pass error becomes a cached `killed` verdict.
+//!
+//! When the scheduler has seen recent load or timeouts, or when the kill run
+//! itself was slow, a `killed` attempt with a non-assertion `error` failure
+//! runs a fresh control check in the same test context (with no active
+//! mutant). If the control run reproduces the failure, the failing test is
+//! marked as a baseline failure and the job reruns without it. If the control
+//! run passes, the attempt is flagged for a confirmation retry in a new
+//! companion so a transient error that does not repeat under the mutant
+//! becomes `flaky` instead of a cached `killed` verdict. Assertion kills stay
+//! on the fast path and pay no extra cost.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use fallow_output::{MutantFailureKind, MutantStatus};
+use rustc_hash::FxHashMap;
+
+use super::super::protocol::{RunResult, TestStatus};
+use super::control::ControlOutcome;
+use super::window::TIMEOUT_BASE_MS;
+use super::{Attempt, Capabilities, Job, ScheduleError, Worker, reserve};
+
+/// How long an unsettled timeout or slow run keeps load pressure active for
+/// error-kill confirmation.
+const RECENT_LOAD_WINDOW: Duration = Duration::from_secs(60);
+
+/// Tracks recent host load or timeout pressure across workers of a run.
+#[derive(Default)]
+pub(super) struct LoadTracker {
+    last_load: Mutex<Option<Instant>>,
+}
+
+impl LoadTracker {
+    /// Records a host-load signal at `now`.
+    pub(super) fn note(&self, now: Instant) {
+        if let Ok(mut last) = self.last_load.lock()
+            && last.is_none_or(|prev| now > prev)
+        {
+            *last = Some(now);
+        }
+    }
+
+    /// True when a host-load signal occurred within [`RECENT_LOAD_WINDOW`] of
+    /// `now`.
+    pub(super) fn is_recent(&self, now: Instant) -> bool {
+        self.last_load.lock().is_ok_and(|last| {
+            last.is_some_and(|at| now.saturating_duration_since(at) <= RECENT_LOAD_WINDOW)
+        })
+    }
+}
+
+/// True when `duration_ms` exceeds `1.5 * dry_run + TIMEOUT_BASE_MS / 2`,
+/// showing that the run stalled well past its dry-run expectation.
+pub(super) const fn is_slow_run(job: &Job, duration_ms: u64) -> bool {
+    duration_ms > job.timeout_ms.saturating_sub(TIMEOUT_BASE_MS / 2)
+}
+
+/// True when `result` includes any non-assertion `error` failure among the
+/// retained killers of `attempt`. In bail mode only `attempt.failure_kind`
+/// matters; in non-bail matrix mode any failing test with `failure_kind ==
+/// "error"` enters `killing_tests` and requires confirmation under load.
+pub(super) fn has_error_killer(result: &RunResult, attempt: &Attempt, bail: bool) -> bool {
+    if attempt.status != MutantStatus::Killed {
+        return false;
+    }
+    if attempt.failure_kind == Some(MutantFailureKind::Error) {
+        return true;
+    }
+    !bail
+        && result.tests.iter().any(|test| {
+            test.status == TestStatus::Fail
+                && test
+                    .failure_kind
+                    .as_deref()
+                    .and_then(MutantFailureKind::from_wire)
+                    == Some(MutantFailureKind::Error)
+        })
+}
+
+/// The tests to run in the control check for a load-era error kill. Whole-file
+/// runners (`!caps.test_filter`), non-bail runs, and unhandled errors use all
+/// remaining tests of the run so file-level counts and order match. Filtering
+/// bail runs replay the prefix of `tests` up to and including `killer` so any
+/// test setup earlier in the run is preserved.
+fn control_context(
+    tests: &[String],
+    killed_by: Option<&str>,
+    caps: Capabilities,
+    bail: bool,
+    is_failed: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let slice = if caps.test_filter
+        && bail
+        && let Some(killer) = killed_by
+        && let Some(pos) = tests.iter().position(|test| test == killer)
+    {
+        &tests[..=pos]
+    } else {
+        tests
+    };
+    slice
+        .iter()
+        .filter(|test| !is_failed(test))
+        .cloned()
+        .collect()
+}
+
+/// The outcome of confirming a load-era non-assertion error kill.
+pub(super) enum ErrorKillCheck {
+    /// Keep this attempt (possibly flagged for a confirmation retry, or turned
+    /// into a `runtime_error` / `pending` when the control run did not pass).
+    Kept(Attempt),
+    /// The control run reproduced the test failure and marked the test as a
+    /// baseline failure: rerun the job without it.
+    Rerun,
+}
+
+impl Worker<'_> {
+    /// Notes host load when `attempt` stalled well past its dry-run expectation.
+    pub(super) fn note_slow_run(&self, job: &Job, attempt: &Attempt) {
+        if attempt.duration_ms.is_some_and(|ms| is_slow_run(job, ms)) {
+            self.memo.load.note(self.config.clock.now());
+        }
+    }
+
+    /// Runs the post-attempt kill confirmation checks (load kill, new
+    /// confirmation killer, or load-era non-assertion error kill).
+    pub(super) fn confirm_kill(
+        &mut self,
+        (job, caps): (&Job, Capabilities),
+        tests: &[String],
+        attempt: Attempt,
+        (bail, load_kill, has_error_killer): (bool, bool, bool),
+        taken: &FxHashMap<String, String>,
+    ) -> Result<ErrorKillCheck, ScheduleError> {
+        if load_kill {
+            return Ok(ErrorKillCheck::Kept(
+                self.confirm_load_kill(job, tests, caps, attempt)?,
+            ));
+        }
+        if attempt.status == MutantStatus::Killed && job.is_new_killer(attempt.killed_by.as_ref()) {
+            return Ok(ErrorKillCheck::Kept(
+                self.confirm_new_killer(job, tests, caps, attempt)?,
+            ));
+        }
+        if self.should_confirm_error_kill(job, &attempt, has_error_killer) {
+            return self.confirm_error_kill((job, caps), tests, bail, attempt, taken);
+        }
+        Ok(ErrorKillCheck::Kept(attempt))
+    }
+
+    /// True when `attempt` has a non-assertion error kill that must be
+    /// confirmed because the run saw recent load or this run itself was slow.
+    pub(super) fn should_confirm_error_kill(
+        &self,
+        job: &Job,
+        attempt: &Attempt,
+        has_error: bool,
+    ) -> bool {
+        attempt.status == MutantStatus::Killed
+            && has_error
+            && !job.error_kill_retry
+            && (self.memo.load.is_recent(self.config.clock.now())
+                || attempt.duration_ms.is_some_and(|ms| is_slow_run(job, ms)))
+    }
+
+    /// Confirms a non-assertion error kill with a fresh control check in the
+    /// same test context. When the control run passes, marks the attempt for a
+    /// confirmation retry under the mutant in a new companion.
+    pub(super) fn confirm_error_kill(
+        &mut self,
+        (job, caps): (&Job, Capabilities),
+        tests: &[String],
+        bail: bool,
+        mut attempt: Attempt,
+        taken: &FxHashMap<String, String>,
+    ) -> Result<ErrorKillCheck, ScheduleError> {
+        if attempt
+            .killed_by
+            .as_ref()
+            .is_some_and(|killer| self.memo.is_failed(killer))
+        {
+            return Ok(ErrorKillCheck::Rerun);
+        }
+        let control_tests =
+            control_context(tests, attempt.killed_by.as_deref(), caps, bail, |test| {
+                self.memo.is_failed(test)
+            });
+        if control_tests.is_empty() {
+            return Ok(ErrorKillCheck::Rerun);
+        }
+        // `prove_taken` already ran a fresh passing control run when every
+        // test in `control_tests` was an unproven taken test of this attempt.
+        if control_tests.iter().all(|test| taken.contains_key(test)) {
+            attempt.error_kill_unconfirmed = true;
+            return Ok(ErrorKillCheck::Kept(attempt));
+        }
+        if reserve::expired(self.config) {
+            return Ok(ErrorKillCheck::Kept(Attempt::decided(
+                MutantStatus::Pending,
+                None,
+                None,
+            )));
+        }
+        let dropped_tests = attempt.dropped_tests.clone();
+        let failed = |detail: &str, settled: bool| {
+            let mut fault = Attempt::runtime_error(
+                job,
+                format!(
+                    "a non-assertion error killed the mutant under load, and the control run of the failing test did not pass: {detail}"
+                ),
+                None,
+            );
+            fault.dropped_tests.clone_from(&dropped_tests);
+            fault.settled = settled;
+            fault
+        };
+        let (outcome, _) = self.control_run(&control_tests, job, caps)?;
+        Ok(match outcome {
+            ControlOutcome::Passed => {
+                attempt.error_kill_unconfirmed = true;
+                ErrorKillCheck::Kept(attempt)
+            }
+            ControlOutcome::Failed(fault) if !fault.failed_tests.is_empty() => {
+                ErrorKillCheck::Rerun
+            }
+            ControlOutcome::Failed(fault) => ErrorKillCheck::Kept(failed(&fault.detail, true)),
+            ControlOutcome::TimedOut(detail) => {
+                self.memo.load.note(self.config.clock.now());
+                ErrorKillCheck::Kept(failed(
+                    &format!("the control run timed out ({detail})"),
+                    true,
+                ))
+            }
+            ControlOutcome::Fault(message) => ErrorKillCheck::Kept(failed(&message, false)),
+        })
+    }
+}

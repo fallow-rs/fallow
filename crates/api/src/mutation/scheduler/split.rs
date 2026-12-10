@@ -160,6 +160,16 @@ impl Split {
             .collect();
         dropped_tests.sort();
         dropped_tests.dedup();
+        let error_kill_unconfirmed = decisive.status == MutantStatus::Killed
+            && (decisive.error_kill_unconfirmed
+                || (!killing_tests.is_empty()
+                    && attempts.iter().any(|(_, attempt)| {
+                        attempt.status == MutantStatus::Killed && attempt.error_kill_unconfirmed
+                    })));
+        let synthetic_survivor = decisive.status == MutantStatus::Survived
+            && attempts.iter().any(|(_, attempt)| {
+                attempt.status == MutantStatus::Survived && attempt.synthetic_survivor
+            });
         Attempt {
             killing_tests,
             kill_matrix_complete: every_part_ran
@@ -186,6 +196,8 @@ impl Split {
             } else {
                 decisive.timeout_cause
             },
+            error_kill_unconfirmed,
+            synthetic_survivor,
             ..decisive
         }
     }
@@ -305,6 +317,9 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
         part: Some(part),
         loop_settles: job.loop_settles,
         watchdog_retry: false,
+        load_widened_from: None,
+        error_kill_retry: job.error_kill_retry,
+        partial_stages: false,
     }
 }
 
@@ -524,6 +539,9 @@ mod tests {
             part: None,
             loop_settles: true,
             watchdog_retry: false,
+            load_widened_from: None,
+            error_kill_retry: false,
+            partial_stages: false,
         }
     }
 
@@ -696,5 +714,21 @@ mod tests {
         assert_eq!(part_count(5_000, 5_000, 4, 4), 1);
         assert_eq!(part_count(5_000, 100, 4, 4), 4);
         assert_eq!(part_count(2_500, 100, 8, 8), 3);
+    }
+
+    #[test]
+    fn matrix_merge_preserves_error_kill_unconfirmed_from_non_decisive_part() {
+        let (split, started) = split_of(2);
+        let assertion = killed("a::t");
+        let mut error_part = killed("c::t");
+        error_part.error_kill_unconfirmed = true;
+        assert!(split.end("a::t", Some(assertion), started).is_none());
+        let (_, merged, _) = split.end("c::t", Some(error_part), started).expect("ended");
+        assert_eq!(merged.status, MutantStatus::Killed);
+        assert_eq!(merged.killed_by.as_deref(), Some("a::t"));
+        assert!(
+            merged.error_kill_unconfirmed,
+            "matrix merge must retain confirmation obligation from every killing part"
+        );
     }
 }
