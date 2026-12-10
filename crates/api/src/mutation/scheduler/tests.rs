@@ -7,6 +7,7 @@ use super::super::protocol::{
 use super::classification::kill_kind;
 use super::clock::{Clock, SystemClock};
 use super::control::split_control_run_failure;
+use super::retry_set::retry_extra_ms;
 use super::*;
 
 type Script = dyn Fn(usize, &Request) -> Result<Response, LinkFault> + Send + Sync;
