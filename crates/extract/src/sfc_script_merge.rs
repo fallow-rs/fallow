@@ -32,14 +32,8 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
         return;
     }
     let allocator = Allocator::default();
-    let parser_return = Parser::new(
-        &allocator,
-        &input.script.body,
-        source_type_for_script(input.script),
-    )
-    .parse();
-    crate::parse_degradation::ParseDegradation::from_parser(&parser_return)
-        .apply_to(input.combined);
+    let script = input.script;
+    let parser_return = parse_script(&allocator, script, input);
     let mut extractor = ModuleInfoExtractor::new();
     extractor.sfc_script = true;
     extractor.skip_security = !input.gates.security;
@@ -119,6 +113,15 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     // props/emits above. Remap the entries this script contributes onto the SFC
     // source via the script byte offset so the finding line/col points at the
     // real `dispatch(...)` call, not a body-relative position.
+    let alias_base = input
+        .combined
+        .proof_facts
+        .as_ref()
+        .map_or(0, |facts| facts.type_aliases.len());
+    input
+        .shared_scope_references
+        .proof_wrappers
+        .extend(extractor.take_proof_block_wrappers(), alias_base);
     let dispatch_base = input.combined.svelte_dispatched_events.len();
     input
         .html_template_assets
@@ -128,6 +131,26 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     for event in &mut input.combined.svelte_dispatched_events[dispatch_base..] {
         event.span_start += input.script.byte_offset as u32;
     }
+}
+
+/// Parse the script block, record its parse degradation on the merged
+/// module, and add its top-level type bindings to the shared scope.
+fn parse_script<'a>(
+    allocator: &'a Allocator,
+    script: &'a SfcScript,
+    input: &mut SfcScriptMergeInput<'_>,
+) -> oxc_parser::ParserReturn<'a> {
+    let parser_return =
+        Parser::new(allocator, &script.body, source_type_for_script(script)).parse();
+    crate::parse_degradation::ParseDegradation::from_parser(&parser_return)
+        .apply_to(input.combined);
+    if input.shared_scope_references.joins_blocks {
+        input
+            .shared_scope_references
+            .proof_type_bindings
+            .add_block(&parser_return.program);
+    }
+    parser_return
 }
 
 /// The SFC compilers put the top level of every script block into one module
@@ -143,9 +166,25 @@ pub(super) struct SharedScopeReferences {
     values: FxHashSet<String>,
     types: FxHashSet<String>,
     visible_imports: FxHashSet<String>,
+    /// The value wrapper names that each block declares, and the proof
+    /// types inside a wrapper that no binding of their block declares.
+    proof_wrappers: crate::visitor::BlockWrappers,
+    /// The top-level type bindings of each block, for the proof types.
+    proof_type_bindings: crate::visitor::BlockTypeBindings,
+    /// Whether the component has more than one script block, so that the
+    /// blocks share a scope.
+    joins_blocks: bool,
 }
 
 impl SharedScopeReferences {
+    /// The shared scope of a component with `blocks` script blocks.
+    pub(super) fn for_blocks(blocks: usize) -> Self {
+        Self {
+            joins_blocks: blocks > 1,
+            ..Self::default()
+        }
+    }
+
     fn record(
         &mut self,
         kind: SfcKind,
@@ -191,11 +230,21 @@ impl SharedScopeReferences {
 
 /// Credit each import of the seen script block that the seeing block uses.
 /// Such a binding is not unused, and it gets the value or type classification
-/// of the references.
+/// of the references. Then drop each proof type inside a value wrapper whose
+/// name a block of the component declares: in the joined scope, that name is
+/// not the global wrapper. Also drop each proof type name that two blocks
+/// bind, where one block declares it as a local type: the merged facts do
+/// not keep the block of the name, so the name has no certain binding.
 pub(super) fn credit_shared_scope_references(
     references: &SharedScopeReferences,
     combined: &mut ModuleInfo,
 ) {
+    references
+        .proof_wrappers
+        .drop_shadowed(&mut combined.proof_facts);
+    references
+        .proof_type_bindings
+        .drop_ambiguous(&mut combined.proof_facts);
     let mut names: Vec<&String> = references
         .visible_imports
         .iter()

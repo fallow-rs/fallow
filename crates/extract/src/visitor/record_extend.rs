@@ -161,5 +161,7 @@ impl ModuleInfoExtractor {
         self.inline_server_action_exports.clear();
         self.load_return_keys.clear();
         self.has_unharvestable_load = false;
+        self.proof_facts = fallow_types::extract::ProofFacts::default();
+        self.proof_scan = super::proof_sites::ProofScan::default();
     }
 }

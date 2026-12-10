@@ -450,6 +450,7 @@ fn empty_resolved_module(
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        resolved_augmentations: Vec::new(),
         multiline_statement_spans: Box::default(),
     }
 }
@@ -990,6 +991,7 @@ fn create_re_export_input() -> ReExportInput {
         exported_factory_return_object_shapes: std::sync::Arc::default(),
         type_member_types: std::sync::Arc::default(),
         missing_export_targets: vec![],
+        resolved_augmentations: Vec::new(),
         multiline_statement_spans: Box::default(),
     });
 
@@ -1081,6 +1083,7 @@ fn create_re_export_input() -> ReExportInput {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            resolved_augmentations: Vec::new(),
             multiline_statement_spans: Box::default(),
         });
     }
@@ -1147,6 +1150,7 @@ fn create_re_export_input() -> ReExportInput {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            resolved_augmentations: Vec::new(),
             multiline_statement_spans: Box::default(),
         });
     }
@@ -1840,6 +1844,8 @@ fn create_unscoped_banned_effect_input() -> ConfigInput {
             unique_kinds: None,
             strict_provenance: false,
             no_exported_provers: None,
+            no_proof_forging: None,
+            proof_types: Vec::new(),
             proof_kinds: Vec::new(),
             ignore_type_only: false,
             files: Vec::new(),

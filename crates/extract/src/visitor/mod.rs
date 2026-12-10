@@ -5,6 +5,7 @@ mod extractor_state;
 mod factory_resolution;
 mod member_access_records;
 mod module_info_assembly;
+mod proof_sites;
 pub use dynamic_import_shapes::extract_import_from_callable;
 use dynamic_import_shapes::*;
 mod bound_member_accesses;
@@ -33,6 +34,7 @@ pub(crate) mod react;
 mod visit_impl;
 #[path = "visit_impl_worker_env.rs"]
 mod worker_env;
+pub(crate) use proof_sites::{BlockTypeBindings, BlockWrappers, root_value_wrapper_bindings};
 pub(crate) use record_extend::{extend_member_accesses, extend_whole_object_uses};
 pub(crate) use semantic_calls::mark_template_callers;
 pub(crate) use ssr_load_module::{ssr_load_module_call, ssr_load_module_source};
@@ -1177,6 +1179,10 @@ pub(crate) struct ModuleInfoExtractor {
     /// Value references to runtime ESM import bindings, set by the semantic
     /// pass. `import_index` points into `imports`.
     import_binding_references: Vec<ImportBindingReference>,
+    /// Provers and proof forging sites for proof producer rules.
+    proof_facts: fallow_types::extract::ProofFacts,
+    /// The visitor state for `proof_facts` that the semantic pass reads.
+    proof_scan: proof_sites::ProofScan,
     /// Call evidence of plain functions, set by the semantic pass.
     /// `CallTarget::Import` points into `imports`.
     function_contracts: fallow_types::extract::FunctionContractFacts,

@@ -35,6 +35,8 @@ fn rule(id: &str, kind: RulePackRuleKind) -> RulePackRule {
         unique_kinds: None,
         strict_provenance: false,
         no_exported_provers: None,
+        no_proof_forging: None,
+        proof_types: Vec::new(),
         proof_kinds: Vec::new(),
         ignore_type_only: false,
         files: Vec::new(),
@@ -213,6 +215,7 @@ fn build_graph(root: &std::path::Path, file_names: &[&str]) -> ModuleGraph {
             exported_factory_return_object_shapes: std::sync::Arc::default(),
             type_member_types: std::sync::Arc::default(),
             missing_export_targets: vec![],
+            resolved_augmentations: Vec::new(),
             multiline_statement_spans: Box::default(),
         })
         .collect();

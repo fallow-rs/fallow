@@ -1,7 +1,11 @@
 //! Exported provers of proof producer rules (`noExportedProvers`).
 //!
 //! A prover is the value that a factory call of a rule returns and that a
-//! top-level declarator keeps: `const Admin = defineProof("Admin")`. Code
+//! top-level `const` declarator or a default export keeps:
+//! `const Admin = defineProof("Admin")` or
+//! `export default defineProof("Admin")`. The factory can be imported or
+//! declared in the same module. Code can assign a `let` binding again, so a
+//! `let` binding is not a prover. Code
 //! that holds a prover mints proofs without the check, so the rule reports
 //! each export of a prover, and each re-export outside `allowedFiles` that
 //! forwards one, also through `export *`, `export * as ns` and barrel
@@ -14,7 +18,7 @@
 //! two star exports that conflict, and `default` through `export *` all
 //! fail that check, as they do at runtime.
 
-use fallow_types::extract::{ImportBindingReferenceKind, ModuleInfo};
+use fallow_types::extract::{ImportedCallSite, ModuleInfo};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
@@ -36,7 +40,8 @@ const MAX_PATH_SEGMENTS: usize = 4;
 /// [`MAX_PATH_SEGMENTS`]. The pass stops at this budget and logs a warning.
 const MAX_FORWARD_STEPS: usize = 100_000;
 
-/// One prover: the top-level binding that keeps a factory call result.
+/// One prover: the top-level binding or the default export that keeps a
+/// factory call result.
 struct Prover {
     name: String,
     file: String,
@@ -113,23 +118,42 @@ fn collect_module_provers(
     module: &ModuleInfo,
     by_rule: &mut FxHashMap<usize, FxHashMap<Origin, Prover>>,
 ) {
+    let Some(facts) = module.proof_facts.as_deref() else {
+        return;
+    };
     let file_id = module.file_id;
-    for reference in module.import_binding_references.iter() {
-        let (ImportBindingReferenceKind::InitializerCall, Some(name), None) = (
-            reference.kind,
-            reference.declared_name.as_deref(),
-            reference.through.as_deref(),
-        ) else {
+    let held: Vec<(&str, u32)> = facts
+        .call_declarators
+        .iter()
+        .filter(|declarator| declarator.is_const)
+        .map(|declarator| (&*declarator.name, declarator.call_span_start))
+        .chain(facts.default_export_call.map(|start| ("default", start)))
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    let local_sites: FxHashMap<u32, (ImportedCallSite, Origin)> =
+        if scan.targets.declares_factory(file_id) {
+            gdp::local_factory_sites(module, file_id)
+                .into_iter()
+                .map(|(site, origin)| (site.span_start, (site, origin)))
+                .collect()
+        } else {
+            FxHashMap::default()
+        };
+    let imported: FxHashMap<u32, &ImportedCallSite> = module
+        .imported_call_sites
+        .iter()
+        .map(|site| (site.span_start, site))
+        .collect();
+    for (name, start) in held {
+        let (site, origin) = if let Some(site) = imported.get(&start) {
+            (*site, origins.site_origin(file_id, site))
+        } else if let Some((site, origin)) = local_sites.get(&start) {
+            (site, origin.clone())
+        } else {
             continue;
         };
-        let Some(site) = module
-            .imported_call_sites
-            .iter()
-            .find(|site| site.span_start == reference.span_start)
-        else {
-            continue;
-        };
-        let origin = origins.site_origin(file_id, site);
         for &index in scan.checked {
             let Some(rule_targets) = scan.targets.by_rule.get(&index) else {
                 continue;

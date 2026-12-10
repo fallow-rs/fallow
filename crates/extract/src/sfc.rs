@@ -395,7 +395,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     let mut template_visible_iterable_types: FxHashMap<String, String> = FxHashMap::default();
     let mut props_return_binding: Option<String> = None;
     let mut emit_return_binding: Option<String> = None;
-    let mut shared_scope_references = SharedScopeReferences::default();
+    let mut shared_scope_references = SharedScopeReferences::for_blocks(scripts.len());
     let mut script_binding_context = crate::template_usage::ScriptBindingContext::default();
     let has_setup_script = scripts.iter().any(|script| script.is_setup);
     let mut html_template_assets = Vec::new();

@@ -277,6 +277,7 @@ fn cache_roundtrip() {
         command_invocations: Vec::new(),
         imported_call_sites: Vec::new(),
         import_binding_references: Vec::new(),
+        proof_facts: None,
         misplaced_directives: Vec::new(),
         inline_server_action_exports: Vec::new(),
         di_key_sites: Vec::new(),

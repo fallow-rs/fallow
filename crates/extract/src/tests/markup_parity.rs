@@ -191,6 +191,7 @@ fn facts(info: &ModuleInfo) -> FactView {
             load_return_keys,
             has_unharvestable_load,
             inert_function_exports,
+            proof_facts,
             // Facts of the semantic pass over a whole script: the import
             // references and the unresolved names. A markup snippet has no
             // import declarations, so the template credit goes through the

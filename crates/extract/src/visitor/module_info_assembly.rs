@@ -169,6 +169,7 @@ impl ModuleInfoExtractor {
             command_invocations: self.command_invocations,
             imported_call_sites: self.imported_call_sites.into(),
             import_binding_references: self.import_binding_references.into(),
+            proof_facts: proof_sites::module_facts(self.proof_facts),
             misplaced_directives: self.misplaced_directives,
             inline_server_action_exports: self.inline_server_action_exports,
             di_key_sites: self.di_key_sites,
@@ -247,6 +248,7 @@ impl ModuleInfoExtractor {
         let mut type_member_types = self.collect_type_member_types();
         self.rebase_shared_state(info.imports.len() as u32);
         self.merge_import_binding_references(info);
+        self.merge_proof_facts(info);
         self.merge_function_contracts(info);
         info.imports.append(&mut self.imports);
         record_extend::append_shared(&mut info.exports, &mut self.exports);

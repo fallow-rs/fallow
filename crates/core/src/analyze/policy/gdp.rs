@@ -43,23 +43,265 @@ impl Origin {
     }
 }
 
+/// The import and export edges that origin resolution follows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EdgeKinds {
+    /// Value edges only: a type-only edge carries no runtime value.
+    Values,
+    /// Value and type-only edges, for the origin of a type reference.
+    ValuesAndTypes,
+}
+
+impl EdgeKinds {
+    /// Whether resolution follows an edge with this `is_type_only` flag.
+    fn follows(self, is_type_only: bool) -> bool {
+        !is_type_only || self == Self::ValuesAndTypes
+    }
+}
+
 pub(super) struct ProofOrigins<'a> {
     modules: FxHashMap<FileId, &'a ResolvedModule>,
+    edges: EdgeKinds,
     memo: FxHashMap<SymbolKey, Origin>,
     active: FxHashSet<SymbolKey>,
     sites: FxHashMap<SymbolKey, Origin>,
+    /// The first resolved import of each specifier, by module. Built on the
+    /// first lookup in a module.
+    imports_by_source: FxHashMap<FileId, FxHashMap<&'a str, &'a ResolvedImport>>,
+    /// The namespace that each export name forwards, by module and name.
+    namespace_memo: FxHashMap<(FileId, String), NamespaceExport<'a>>,
+    namespace_active: FxHashSet<(FileId, String)>,
+}
+
+/// What an export name of a module forwards, for the namespace scan of the
+/// proof types.
+#[derive(Clone, Copy)]
+pub(super) enum NamespaceExport<'a> {
+    /// The module does not export the name.
+    Absent,
+    /// The name forwards the namespace of the module that this specifier
+    /// resolves to.
+    Namespace(&'a str, &'a ResolveResult),
+    /// The name is another export, or its binding is not certain.
+    Other,
+}
+
+impl NamespaceExport<'_> {
+    /// Join two bindings of one name. The bindings must agree, as two
+    /// stars that forward different bindings of a name forward none.
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Absent, found) | (found, Self::Absent) => found,
+            (Self::Namespace(source, target), Self::Namespace(other_source, other_target))
+                if same_namespace(source, target, other_source, other_target) =>
+            {
+                self
+            }
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Whether two namespace forwards name the same module: the same project
+/// file, or the same package specifier.
+fn same_namespace(
+    source: &str,
+    target: &ResolveResult,
+    other_source: &str,
+    other_target: &ResolveResult,
+) -> bool {
+    match (target.internal_file_id(), other_target.internal_file_id()) {
+        (Some(file_id), Some(other)) => file_id == other,
+        (None, None) => {
+            source == other_source
+                && names_npm_package(source, target)
+                && names_npm_package(other_source, other_target)
+        }
+        _ => false,
+    }
 }
 
 impl<'a> ProofOrigins<'a> {
-    pub(super) fn new(modules: &'a [ResolvedModule]) -> Self {
+    pub(super) fn new(modules: &'a [ResolvedModule], edges: EdgeKinds) -> Self {
         Self {
             modules: modules
                 .iter()
                 .map(|module| (module.file_id, module))
                 .collect(),
+            edges,
             memo: FxHashMap::default(),
             active: FxHashSet::default(),
             sites: FxHashMap::default(),
+            imports_by_source: FxHashMap::default(),
+            namespace_memo: FxHashMap::default(),
+            namespace_active: FxHashSet::default(),
+        }
+    }
+
+    /// The first resolved import of `source` in `file_id`.
+    pub(super) fn import_by_source(
+        &mut self,
+        file_id: FileId,
+        source: &str,
+    ) -> Option<&'a ResolvedImport> {
+        let module = self.modules.get(&file_id).copied()?;
+        self.imports_by_source
+            .entry(file_id)
+            .or_insert_with(|| {
+                let mut index = FxHashMap::default();
+                for import in &module.resolved_imports {
+                    index.entry(import.info.source.as_str()).or_insert(import);
+                }
+                index
+            })
+            .get(source)
+            .copied()
+    }
+
+    /// What the export `name` of `file_id` forwards when it is a namespace: a
+    /// namespace re-export (`export * as N from './m'`), an exported
+    /// namespace import (`import * as N from './m'; export { N }`), or a
+    /// named re-export, an import or a star re-export of such an export. The
+    /// resolution follows the export rules of TypeScript: a name that the
+    /// module exports itself shadows each star, a star never forwards
+    /// `default`, and two stars that forward different bindings of the name
+    /// forward none. A star of a package or of an unresolved module can
+    /// forward any name, so the name is [`NamespaceExport::Other`] then.
+    pub(super) fn namespace_export(&mut self, file_id: FileId, name: &str) -> NamespaceExport<'a> {
+        self.namespace_export_at(file_id, name, 0)
+    }
+
+    fn namespace_export_at(
+        &mut self,
+        file_id: FileId,
+        name: &str,
+        depth: usize,
+    ) -> NamespaceExport<'a> {
+        if depth > MAX_PROVENANCE_DEPTH || name == "*" {
+            return NamespaceExport::Other;
+        }
+        let key = (file_id, name.to_owned());
+        if let Some(found) = self.namespace_memo.get(&key) {
+            return *found;
+        }
+        if !self.namespace_active.insert(key.clone()) {
+            return NamespaceExport::Other;
+        }
+        let found = self
+            .modules
+            .get(&file_id)
+            .copied()
+            .map_or(NamespaceExport::Other, |module| {
+                self.resolve_namespace_export(module, name, depth)
+            });
+        self.namespace_active.remove(&key);
+        self.namespace_memo.insert(key, found);
+        found
+    }
+
+    fn resolve_namespace_export(
+        &mut self,
+        module: &'a ResolvedModule,
+        name: &str,
+        depth: usize,
+    ) -> NamespaceExport<'a> {
+        let edges = self.edges;
+        let mut found = NamespaceExport::Absent;
+        let mut declared = false;
+        for re_export in module.re_exports.iter().filter(|re_export| {
+            edges.follows(re_export.info.is_type_only) && re_export.info.exported_name == name
+        }) {
+            declared = true;
+            let next = if is_whole_module_reexport(&re_export.info) {
+                NamespaceExport::Namespace(&re_export.info.source, &re_export.target)
+            } else {
+                self.forwarded_namespace(&re_export.target, &re_export.info.imported_name, depth)
+            };
+            found = found.merge(next);
+        }
+        for export in module
+            .exports
+            .iter()
+            .filter(|export| edges.follows(export.is_type_only) && export.name.matches_str(name))
+        {
+            declared = true;
+            let local = export.local_name.as_deref().unwrap_or(name);
+            let next = self.imported_namespace(module, local, depth);
+            found = found.merge(next);
+        }
+        if declared {
+            return match found {
+                NamespaceExport::Absent => NamespaceExport::Other,
+                found => found,
+            };
+        }
+        if name == "default" {
+            return NamespaceExport::Absent;
+        }
+        let stars: Vec<&'a ResolveResult> = module
+            .re_exports
+            .iter()
+            .filter(|re_export| {
+                edges.follows(re_export.info.is_type_only)
+                    && is_whole_module_reexport(&re_export.info)
+                    && re_export.info.exported_name == "*"
+            })
+            .map(|re_export| &re_export.target)
+            .collect();
+        for target in stars {
+            let next = match target.internal_file_id() {
+                Some(target) => self.namespace_export_at(target, name, depth + 1),
+                None => NamespaceExport::Other,
+            };
+            found = found.merge(next);
+        }
+        found
+    }
+
+    /// The namespace that the export `imported` of the module `target`
+    /// forwards.
+    fn forwarded_namespace(
+        &mut self,
+        target: &ResolveResult,
+        imported: &str,
+        depth: usize,
+    ) -> NamespaceExport<'a> {
+        target
+            .internal_file_id()
+            .map_or(NamespaceExport::Other, |file_id| {
+                self.namespace_export_at(file_id, imported, depth + 1)
+            })
+    }
+
+    /// The namespace that the binding `local` of `module` holds: a namespace
+    /// import, or an import of an export that forwards a namespace. A local
+    /// declaration is [`NamespaceExport::Other`].
+    fn imported_namespace(
+        &mut self,
+        module: &'a ResolvedModule,
+        local: &str,
+        depth: usize,
+    ) -> NamespaceExport<'a> {
+        let edges = self.edges;
+        let mut found = NamespaceExport::Absent;
+        for import in module.resolved_imports.iter().filter(|import| {
+            import.info.local_name == local && edges.follows(import.info.is_type_only)
+        }) {
+            let next = match &import.info.imported_name {
+                ImportedName::Namespace => {
+                    NamespaceExport::Namespace(&import.info.source, &import.target)
+                }
+                ImportedName::Named(imported) => {
+                    self.forwarded_namespace(&import.target, imported, depth)
+                }
+                ImportedName::Default => self.forwarded_namespace(&import.target, "default", depth),
+                ImportedName::SideEffect => NamespaceExport::Other,
+            };
+            found = found.merge(next);
+        }
+        match found {
+            NamespaceExport::Absent => NamespaceExport::Other,
+            found => found,
         }
     }
 
@@ -76,9 +318,20 @@ impl<'a> ProofOrigins<'a> {
     }
 
     pub(super) fn site_origin(&mut self, file_id: FileId, site: &ImportedCallSite) -> Origin {
-        let mut path = vec![site.local_name.clone()];
-        if !site.member_path.is_empty() {
-            path.extend(site.member_path.split('.').map(str::to_owned));
+        self.reference_origin(file_id, &site.local_name, &site.member_path)
+    }
+
+    /// The origin of a reference in `file_id` to the binding `local`, with a
+    /// dot-separated `member_path` that can be empty.
+    pub(super) fn reference_origin(
+        &mut self,
+        file_id: FileId,
+        local: &str,
+        member_path: &str,
+    ) -> Origin {
+        let mut path = vec![local.to_owned()];
+        if !member_path.is_empty() {
+            path.extend(member_path.split('.').map(str::to_owned));
         }
         let key = (file_id, path);
         if let Some(origin) = self.sites.get(&key) {
@@ -89,7 +342,7 @@ impl<'a> ProofOrigins<'a> {
             .get(&file_id)
             .copied()
             .map_or(Origin::Unknown, |module| {
-                self.local_import_origin(module, &site.local_name, &key.1[1..], 0)
+                self.local_import_origin(module, local, &key.1[1..], 0)
             });
         self.sites.insert(key, origin.clone());
         origin
@@ -107,10 +360,10 @@ impl<'a> ProofOrigins<'a> {
         member: &[String],
         depth: usize,
     ) -> Origin {
-        let mut imports = module
-            .resolved_imports
-            .iter()
-            .filter(|import| import.info.local_name == local && !import.info.is_type_only);
+        let edges = self.edges;
+        let mut imports = module.resolved_imports.iter().filter(|import| {
+            import.info.local_name == local && edges.follows(import.info.is_type_only)
+        });
         let Some(first) = imports.next() else {
             return Origin::Local(module.file_id, symbol_path(local, member));
         };
@@ -123,6 +376,16 @@ impl<'a> ProofOrigins<'a> {
             }
         }
         origin
+    }
+
+    /// The origin of `symbol` in the module that `import` resolves to, such
+    /// as the target of an import type `import("./proofs").Admin`.
+    pub(super) fn resolved_import_symbol_origin(
+        &mut self,
+        import: &ResolvedImport,
+        symbol: &[String],
+    ) -> Origin {
+        self.target_origin(&import.info.source, &import.target, symbol, 0)
     }
 
     fn import_origin(
@@ -156,25 +419,26 @@ impl<'a> ProofOrigins<'a> {
         if let Some(file_id) = target.internal_file_id() {
             return self.export_origin(file_id, symbol, depth + 1);
         }
-        match target {
-            ResolveResult::NpmPackage(package)
-                if source
-                    .strip_prefix(package.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) =>
-            {
-                Origin::External(source.to_owned(), symbol.to_vec())
-            }
-            // External files can be path mappings or unsupported module forms,
-            // so their raw written package name alone cannot prove provenance.
-            _ => Origin::Unknown,
+        // External files can be path mappings or unsupported module forms,
+        // so their raw written package name alone cannot prove provenance.
+        if names_npm_package(source, target) {
+            Origin::External(source.to_owned(), symbol.to_vec())
+        } else {
+            Origin::Unknown
         }
     }
 
     /// The origins of `symbol` in each workspace or self package module that
     /// an import or re-export of the exact `specifier` reaches. A factory
     /// named by a package that the project builds itself has these origins,
-    /// because fallow traces such imports into the package source.
-    fn workspace_package_origins(&mut self, specifier: &str, symbol: &[String]) -> Vec<Origin> {
+    /// because fallow traces such imports into the package source. A project
+    /// file that only a tsconfig `paths` entry maps the specifier to is not
+    /// a package module: another compilation can map the same name.
+    pub(super) fn workspace_package_origins(
+        &mut self,
+        specifier: &str,
+        symbol: &[String],
+    ) -> Vec<Origin> {
         let mut files: Vec<FileId> = self
             .modules
             .values()
@@ -242,11 +506,12 @@ impl<'a> ProofOrigins<'a> {
         let Some((name, member)) = symbol.split_first() else {
             return Origin::Unknown;
         };
+        let edges = self.edges;
         // The existing edge shape cannot distinguish `export *` from
         // `export * as "*"`. Neither may invent a named-star object origin.
         if name == "*"
             && module.re_exports.iter().any(|edge| {
-                !edge.info.is_type_only
+                edges.follows(edge.info.is_type_only)
                     && edge.info.exported_name == "*"
                     && is_whole_module_reexport(&edge.info)
             })
@@ -256,7 +521,8 @@ impl<'a> ProofOrigins<'a> {
         let mut declared = Origin::Missing;
         let mut has_declared = false;
         for re_export in &module.re_exports {
-            if re_export.info.is_type_only || re_export.info.exported_name != *name {
+            if !edges.follows(re_export.info.is_type_only) || re_export.info.exported_name != *name
+            {
                 continue;
             }
             has_declared = true;
@@ -278,7 +544,7 @@ impl<'a> ProofOrigins<'a> {
         for export in module
             .exports
             .iter()
-            .filter(|export| !export.is_type_only && export.name.matches_str(name))
+            .filter(|export| edges.follows(export.is_type_only) && export.name.matches_str(name))
         {
             has_declared = true;
             let local = export.local_name.as_deref().unwrap_or(name.as_str());
@@ -300,7 +566,7 @@ impl<'a> ProofOrigins<'a> {
             .re_exports
             .iter()
             .filter(|re_export| {
-                !re_export.info.is_type_only
+                edges.follows(re_export.info.is_type_only)
                     && is_whole_module_reexport(&re_export.info)
                     && re_export.info.exported_name == "*"
             })
@@ -319,6 +585,14 @@ fn symbol_path(symbol: &str, members: &[String]) -> Vec<String> {
     std::iter::once(symbol.to_owned())
         .chain(members.iter().cloned())
         .collect()
+}
+
+/// Whether `target` is the npm package that the bare specifier `source`
+/// names, also with a subpath.
+pub(super) fn names_npm_package(source: &str, target: &ResolveResult) -> bool {
+    matches!(target, ResolveResult::NpmPackage(package) if source
+        .strip_prefix(package.as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
 
 /// Whole-module export declarations retain the declaration span; quoted named
@@ -349,6 +623,13 @@ pub(super) struct ProducerTargets {
     /// Modules that declare a `module` factory. Calls inside such a module are
     /// not imported calls, so the scan reads them from the call facts.
     declaring_files: FxHashSet<FileId>,
+}
+
+impl ProducerTargets {
+    /// Whether `file_id` declares a `module` factory of a rule.
+    pub(super) fn declares_factory(&self, file_id: FileId) -> bool {
+        self.declaring_files.contains(&file_id)
+    }
 }
 
 /// Resolve the factories of every proof producer rule. A `module` factory is
@@ -558,7 +839,10 @@ pub(super) fn admitted_site<'t>(
 
 /// The calls of the factories that a module declares itself. They are not
 /// imported calls, so they come from the call facts of the module.
-fn local_factory_sites(module: &ModuleInfo, file_id: FileId) -> Vec<(ImportedCallSite, Origin)> {
+pub(super) fn local_factory_sites(
+    module: &ModuleInfo,
+    file_id: FileId,
+) -> Vec<(ImportedCallSite, Origin)> {
     let Some(facts) = module.function_contracts.as_deref() else {
         return Vec::new();
     };
@@ -611,7 +895,7 @@ pub(super) fn collect_producer_violations(
     };
     let relative = relative.to_string_lossy().replace('\\', "/");
     let file_id = input.node.file_id;
-    let local_sites = if targets.declaring_files.contains(&file_id) {
+    let local_sites = if targets.declares_factory(file_id) {
         local_factory_sites(input.module, file_id)
     } else {
         Vec::new()

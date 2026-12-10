@@ -64,6 +64,10 @@ pub const GDP_PACKAGE: &str = "@gdp-ts/core";
 /// The factory export that a `gdp-proof-producer` rule checks.
 pub const GDP_FACTORY: &str = "defineProof";
 
+/// The proof types of `@gdp-ts/core` that a `gdp-proof-producer` rule
+/// protects from forging.
+const GDP_PROOF_TYPES: [&str; 2] = ["Proof", "Named"];
+
 /// One exported symbol named by a rule: an export of an npm package or of a
 /// project module. Set exactly one of `package` and `module`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -178,8 +182,9 @@ impl EffectKind {
 /// `callees` applies only to `banned-call` rules; `specifiers`,
 /// `allowNames` and `ignoreTypeOnly` apply only to `banned-import` rules; `effects` applies
 /// only to `banned-effect` rules; `exports` applies only to `banned-export`
-/// rules. `allowedFiles`, `proofKinds`, `uniqueKinds`, `strictProvenance`
-/// and `noExportedProvers` apply only to `proof-producer` and `gdp-proof-producer` rules; `factories`
+/// rules. `allowedFiles`, `proofKinds`, `uniqueKinds`, `strictProvenance`,
+/// `noExportedProvers`, `noProofForging` and `proofTypes` apply only to
+/// `proof-producer` and `gdp-proof-producer` rules; `factories`
 /// applies only to `proof-producer` rules. `zones` can scope any rule kind to files classified into one of the
 /// named boundary zones. Setting a field on the wrong kind is a load error
 /// (fail loud, never silently ignore policy).
@@ -279,6 +284,22 @@ pub struct RulePackRule {
     /// factory returns is often the checked public API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_exported_provers: Option<bool>,
+    /// Report each site outside `allowedFiles` that forges a proof type: a
+    /// type assertion (`x as T`, `<T>x`), a definite assignment
+    /// (`let x!: T`), an ambient declaration (`declare const x: T`,
+    /// `declare function f(): T`), and a module augmentation of a module
+    /// that declares proof types. The proof types are the exports of the
+    /// modules in `allowedFiles` and the `proofTypes` entries. Fallow
+    /// resolves each type reference through imports and re-export chains,
+    /// also type-only ones. Defaults to `true` for `gdp-proof-producer` and
+    /// `false` for `proof-producer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_proof_forging: Option<bool>,
+    /// Library proof or brand types that `noProofForging` protects, in the
+    /// same shape as `factories`. A `gdp-proof-producer` rule also protects
+    /// `@gdp-ts/core.Proof` and `@gdp-ts/core.Named`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proof_types: Vec<RulePackSymbol>,
     /// When `true`, type-only imports (`import type ...` and type-only
     /// re-exports) are ignored by `banned-import`; type-only exports are
     /// ignored by `banned-export`. Defaults to `false`: type-only sites are
@@ -347,6 +368,32 @@ impl RulePackRule {
     pub fn checks_unique_kinds(&self) -> bool {
         self.unique_kinds
             .unwrap_or(self.kind == RulePackRuleKind::ProofProducer)
+    }
+
+    /// Whether an enabled proof producer rule reports forged proof types.
+    #[must_use]
+    pub fn checks_proof_forging(&self) -> bool {
+        self.kind.is_proof_producer()
+            && self.severity != Some(Severity::Off)
+            && self
+                .no_proof_forging
+                .unwrap_or(self.kind == RulePackRuleKind::GdpProofProducer)
+    }
+
+    /// The library proof types that `noProofForging` protects: the
+    /// `proofTypes` entries, plus `@gdp-ts/core.Proof` and
+    /// `@gdp-ts/core.Named` for a `gdp-proof-producer` rule.
+    #[must_use]
+    pub fn library_proof_types(&self) -> Vec<RulePackSymbol> {
+        let mut types = self.proof_types.clone();
+        if self.kind == RulePackRuleKind::GdpProofProducer {
+            types.extend(GDP_PROOF_TYPES.iter().map(|export| RulePackSymbol {
+                package: Some(GDP_PACKAGE.to_owned()),
+                module: None,
+                export: (*export).to_owned(),
+            }));
+        }
+        types
     }
 
     /// Whether an enabled proof producer rule reports exported provers.
@@ -789,6 +836,8 @@ fn validate_rule(rule: &RulePackRule, path: &Path, errors: &mut Vec<RulePackErro
             ("uniqueKinds", rule.unique_kinds.is_some()),
             ("strictProvenance", rule.strict_provenance),
             ("noExportedProvers", rule.no_exported_provers.is_some()),
+            ("noProofForging", rule.no_proof_forging.is_some()),
+            ("proofTypes", !rule.proof_types.is_empty()),
         ] {
             if is_set {
                 errors.push(err(format!(
@@ -830,8 +879,11 @@ fn validate_producer_rule(
             ));
         }
         for factory in &rule.factories {
-            validate_factory(factory, err, errors);
+            validate_symbol("factory", factory, err, errors);
         }
+    }
+    for proof_type in &rule.proof_types {
+        validate_symbol("proof type", proof_type, err, errors);
     }
     for (field, values) in [
         ("callees", &rule.callees),
@@ -860,18 +912,21 @@ fn validate_producer_rule(
     }
 }
 
-fn validate_factory(
+/// Validate a `factories` or `proofTypes` entry. `label` names the field
+/// entry in the messages.
+fn validate_symbol(
+    label: &str,
     factory: &RulePackSymbol,
     err: &impl Fn(String) -> RulePackError,
     errors: &mut Vec<RulePackError>,
 ) {
     match (&factory.package, &factory.module) {
         (Some(_), Some(_)) | (None, None) => errors.push(err(format!(
-            "factory `{}` must set exactly one of `package` and `module`",
+            "{label} `{}` must set exactly one of `package` and `module`",
             factory.export
         ))),
         (Some(package), None) if package.trim().is_empty() => {
-            errors.push(err("factory `package` must not be empty".to_owned()));
+            errors.push(err(format!("{label} `package` must not be empty")));
         }
         (None, Some(module))
             if module.trim().is_empty()
@@ -881,7 +936,7 @@ fn validate_factory(
                 || module.contains('*') =>
         {
             errors.push(err(format!(
-                "factory `module` `{module}` must be a project-root-relative file path"
+                "{label} `module` `{module}` must be a project-root-relative file path"
             )));
         }
         _ => {}
@@ -892,7 +947,7 @@ fn validate_factory(
         .any(|segment| segment.trim().is_empty())
     {
         errors.push(err(format!(
-            "factory `export` `{}` must be a name or a dot-separated member path",
+            "{label} `export` `{}` must be a name or a dot-separated member path",
             factory.export
         )));
     }

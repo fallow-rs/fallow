@@ -935,6 +935,7 @@ fn graph_find_import_span_start_names_the_statement_start() {
                 oxc_span::Span::new(3, 40),
                 FileId(1),
             )],
+            resolved_augmentations: Vec::new(),
             multiline_statement_spans: vec![oxc_span::Span::new(3, 40)].into(),
             resolved_dynamic_imports: vec![import(
                 "lazy",
