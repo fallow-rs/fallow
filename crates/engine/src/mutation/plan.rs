@@ -1183,7 +1183,8 @@ pub(super) fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool 
     {
         return false;
     }
-    let alias = fallow_security::AliasedCallee::find(module, &site.callee_path);
+    let alias =
+        fallow_security::AliasedCallee::find(module, fallow_security::WrittenCallee::of_sink(site));
     fallow_security::catalogue()
         .matchers()
         .iter()
@@ -1197,7 +1198,7 @@ pub(super) fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool 
                 )
                 && matcher.provenance_satisfied(
                     module,
-                    &site.callee_path,
+                    fallow_security::WrittenCallee::of_sink(site),
                     ProvenanceBindings::ReleasedModule,
                 )
         })
@@ -1576,6 +1577,7 @@ mod tests {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
+            callee_root_local: false,
         }
     }
 

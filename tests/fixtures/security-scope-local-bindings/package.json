@@ -1,0 +1,12 @@
+{
+  "name": "security-scope-local-bindings-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "react-router": "7.6.0",
+    "svelte": "5.0.0",
+    "vue": "3.5.0"
+  }
+}

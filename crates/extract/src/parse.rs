@@ -3,7 +3,7 @@ mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
     BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
-    module_binding_reference_spans, unresolved_reference_spans,
+    local_callee_roots, module_binding_reference_spans, proof_scope_facts,
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
@@ -1462,6 +1462,8 @@ pub struct SemanticUsage {
     pub declaration_merges: Vec<fallow_types::extract::DeclarationMergeFact>,
     mock_api_reference_spans: MockApiReferenceSpans,
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
+    /// The sink callee roots that resolve to a declared non-import binding.
+    local_sink_callee_roots: rustc_hash::FxHashSet<Span>,
     /// The module binding candidate spans that no binding declares.
     unresolved_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The value wrapper names, such as `Promise`, of the top-level type bindings.
@@ -1541,6 +1543,7 @@ struct SemanticReferenceCandidates<'a> {
     /// Whether the program is an SFC script block, so the pass must list
     /// the value wrapper names that its top-level bindings declare.
     block_wrappers: bool,
+    sink_callee_roots: &'a [crate::visitor::SinkCalleeRoot],
 }
 
 #[derive(Default)]
@@ -1638,27 +1641,6 @@ fn subclass_reference_spans(
     }
 }
 
-/// The facts that the proof type scope check reads: the candidate spans
-/// that no binding declares, and the value wrapper names of the top-level
-/// bindings of an SFC script block. A program without proof type name roots
-/// and outside an SFC computes neither.
-fn proof_scope_facts(
-    semantic: &oxc_semantic::Semantic<'_>,
-    candidates: &SemanticReferenceCandidates<'_>,
-) -> (rustc_hash::FxHashSet<Span>, Vec<&'static str>) {
-    let unresolved = if candidates.proof_roots {
-        unresolved_reference_spans(semantic, candidates.module_bindings)
-    } else {
-        rustc_hash::FxHashSet::default()
-    };
-    let wrappers = if candidates.block_wrappers {
-        crate::visitor::root_value_wrapper_bindings(semantic.scoping())
-    } else {
-        Vec::new()
-    };
-    (unresolved, wrappers)
-}
-
 fn sorted_names(names: rustc_hash::FxHashSet<String>) -> Vec<String> {
     let mut names: Vec<String> = names.into_iter().collect();
     names.sort_unstable();
@@ -1751,6 +1733,7 @@ fn compute_semantic_usage_with_candidates(
         declaration_merges: declaration_merge_facts(&semantic),
         mock_api_reference_spans,
         module_binding_reference_spans,
+        local_sink_callee_roots: local_callee_roots(&semantic, candidates.sink_callee_roots),
         unresolved_reference_spans,
         root_value_wrappers,
         subclass_binding_reference_spans: subclass.bindings,
@@ -1981,6 +1964,7 @@ pub fn compute_import_binding_usage(
             template_reads_root: false,
             proof_roots: false,
             block_wrappers: false,
+            sink_callee_roots: &[],
         },
     );
     // The exported form is exempt, exactly as it is on the extractor path, but

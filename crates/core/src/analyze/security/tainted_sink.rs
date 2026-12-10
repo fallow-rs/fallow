@@ -34,7 +34,9 @@ use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
 use crate::suppress::SuppressionContext;
-use fallow_security::{AliasedCallee, CalleePattern, Matcher, ProvenanceBindings, catalogue};
+use fallow_security::{
+    AliasedCallee, CalleePattern, Matcher, ProvenanceBindings, WrittenCallee, catalogue,
+};
 
 /// The inline suppression kind token for the tainted-sink catalogue rule. ONE
 /// token covers every catalogue category.
@@ -566,7 +568,7 @@ fn build_tainted_sink_finding(input: &TaintedSinkFindingInput<'_>) -> SecurityFi
     let (line, col) = input.sink_line_col;
     let url_shape = candidate_url_shape(&matcher.id, sink);
     let source_backed = source.is_some();
-    let alias = AliasedCallee::find(input.module, &sink.callee_path);
+    let alias = AliasedCallee::find(input.module, WrittenCallee::of_sink(sink));
     let pattern_path = matcher.pattern_callee_path(&sink.callee_path, alias.as_ref());
     let evidence = tainted_sink_evidence(
         matcher,
@@ -890,7 +892,7 @@ fn match_tainted_sink<'a>(
         run.declared_deps,
         run.context.request_receivers,
     );
-    let alias = AliasedCallee::find(module, &sink.callee_path);
+    let alias = AliasedCallee::find(module, WrittenCallee::of_sink(sink));
     candidate_matchers(run.active, sink, alias.as_ref()).find_map(|m| {
         let identifier_only = is_identifier_safe_category(&m.id) && sink.arg_reads_only_identifiers;
         let source = sources
@@ -901,7 +903,11 @@ fn match_tainted_sink<'a>(
         let pattern_path = m.pattern_callee_path(&sink.callee_path, alias.as_ref());
         (matcher_admits_sink(m, sink, pattern_path, source_id)
             && module_source_satisfied(run, m, source, module_kinds)
-            && m.provenance_satisfied(module, &sink.callee_path, ProvenanceBindings::Imports))
+            && m.provenance_satisfied(
+                module,
+                WrittenCallee::of_sink(sink),
+                ProvenanceBindings::Imports,
+            ))
         .then_some((m, source))
     })
 }
@@ -1117,6 +1123,7 @@ mod tests {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
+            callee_root_local: false,
         }
     }
 

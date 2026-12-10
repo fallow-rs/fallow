@@ -22,6 +22,8 @@ use crate::js_text::JsText;
 use crate::template_usage::StaticSinkValue;
 use canonical_call::{CallArgKind, CallForm, CanonicalCall, ReceiverPath};
 
+#[path = "visit_impl_security_callee_roots.rs"]
+pub mod callee_roots;
 #[path = "canonical_call.rs"]
 pub(super) mod canonical_call;
 #[path = "visit_impl_security_local_callees.rs"]
@@ -101,6 +103,9 @@ pub(in crate::visitor) struct SinkAliasState {
     /// Sink sites of calls of inert local callees, dropped after the walk
     /// when the module never writes the callee root.
     inert_callee_sinks: Vec<local_callees::InertCalleeSinks>,
+    /// The identifier root of each call that captured a sink, for the scope
+    /// check of the semantic pass.
+    callee_roots: Vec<callee_roots::SinkCalleeRoot>,
 }
 
 /// Flatten an `Identifier` or `StaticMemberExpression` callee to a dotted path.
@@ -830,6 +835,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
+            callee_root_local: false,
         });
     }
 
@@ -987,6 +993,7 @@ impl ModuleInfoExtractor {
                 None
             },
             call_options: None,
+            callee_root_local: false,
         }
     }
 
@@ -1027,8 +1034,10 @@ impl ModuleInfoExtractor {
                 url_arg_literal: None,
                 url_shape: None,
                 call_options: None,
+                callee_root_local: false,
             });
         }
+        self.record_sink_callee_root(&expr.callee, expr.span, sinks_before);
         if let Some(root) = inert_root {
             self.defer_inert_callee_sinks(root, sinks_before);
         }
@@ -1113,7 +1122,9 @@ impl ModuleInfoExtractor {
             }
             return;
         };
+        let sinks_before = self.security_sinks.len();
         self.capture_canonical_call_args(&call);
+        self.record_sink_callee_root(&expr.callee, expr.span, sinks_before);
     }
 
     /// The Function constructor takes its code as the last argument. When a
@@ -1184,6 +1195,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
+            callee_root_local: false,
         });
     }
 
@@ -1221,6 +1233,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
+            callee_root_local: false,
         });
     }
 
@@ -1745,6 +1758,7 @@ impl ModuleInfoExtractor {
                 None
             },
             call_options: None,
+            callee_root_local: false,
         });
     }
 
@@ -1787,6 +1801,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
+            callee_root_local: false,
         });
     }
 
@@ -1907,6 +1922,7 @@ impl ModuleInfoExtractor {
             url_arg_literal: None,
             url_shape: None,
             call_options: None,
+            callee_root_local: false,
         })
     }
 }
