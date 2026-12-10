@@ -106,8 +106,11 @@ const memberDirection = (reference) =>
   // The key of `({ value } = inst)` reads `inst.value` and writes only the local binding.
   isShorthandKey(reference) ? "read" : targetDirection(memberAccess(reference));
 
-export const countsAsAccessorUse = (declaration, reference) => {
-  if (!accessorPairExists(declaration)) return true;
+export const countsAsAccessorUse = (declaration, reference, { viaContract = false } = {}) => {
+  const isGetter = isGetAccessorDeclaration(declaration);
+  const isSetter = isSetAccessorDeclaration(declaration);
+  if (!isGetter && !isSetter) return true;
+  if (!viaContract && !accessorPairExists(declaration)) return true;
   const direction = memberDirection(reference);
-  return isSetAccessorDeclaration(declaration) ? direction !== "read" : direction !== "write";
+  return isSetter ? direction !== "read" : direction !== "write";
 };

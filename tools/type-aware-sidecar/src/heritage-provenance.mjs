@@ -1,9 +1,16 @@
 import path from "node:path";
 
 import { ast, heritageTypeName, sync } from "./backend.mjs";
-import { declarationsForSymbol } from "./semantic-identity.mjs";
+import { declarationsForSymbol, resolveAlias, symbolForDeclaration } from "./semantic-identity.mjs";
 
-const { isImportClause, isImportSpecifier, isNamespaceImport } = ast;
+const {
+  isClassDeclaration,
+  isClassExpression,
+  isImportClause,
+  isImportSpecifier,
+  isInterfaceDeclaration,
+  isNamespaceImport,
+} = ast;
 const { SymbolFlags } = sync;
 
 const isImportAlias = (node) =>
@@ -67,3 +74,112 @@ export const optionalContractRelation = (project, contractDeclaration) =>
   project.program.isSourceFileDefaultLibrary(contractDeclaration.getSourceFile())
     ? "dependency-hook"
     : "optional-contract";
+
+const isHeritageOwner = (node) =>
+  Boolean(node) &&
+  (isInterfaceDeclaration(node) || isClassDeclaration(node) || isClassExpression(node));
+
+const mergedOwnerDeclarations = (project, owner) => {
+  const declarations = declarationsForSymbol(project, symbolForDeclaration(project, owner));
+  return declarations.length > 0 ? declarations : [owner];
+};
+
+const heritageTypeOwners = (project, heritageType, type) => {
+  const { checker } = project;
+  const rawSymbols = [
+    checker.getSymbolAtLocation(heritageTypeName(heritageType)),
+    type?.getAliasSymbol?.(),
+    type?.getSymbol?.(),
+  ].filter(Boolean);
+  const owners = [];
+  for (const rawSymbol of rawSymbols) {
+    const resolved = resolveAlias(checker, rawSymbol);
+    for (const declaration of declarationsForSymbol(project, resolved)) {
+      if (isHeritageOwner(declaration)) owners.push(declaration);
+    }
+  }
+  return owners;
+};
+
+const collectFromOwner = (project, owner, memberName, targetDeclarations, visitedOwners) => {
+  if (!isHeritageOwner(owner)) return;
+  for (const ownerDeclaration of mergedOwnerDeclarations(project, owner)) {
+    if (visitedOwners.has(ownerDeclaration)) continue;
+    visitedOwners.add(ownerDeclaration);
+    for (const clause of ownerDeclaration.heritageClauses ?? []) {
+      for (const heritageType of clause.types ?? []) {
+        collectFromHeritageType(
+          project,
+          heritageType,
+          memberName,
+          targetDeclarations,
+          visitedOwners,
+        );
+      }
+    }
+  }
+};
+
+const collectFromType = (project, type, memberName, targetDeclarations, visitedOwners) => {
+  if (!type) return;
+  const symbol = project.checker
+    .getPropertiesOfType(type)
+    .find((property) => property.name === memberName);
+  if (symbol) {
+    for (const declaration of declarationsForSymbol(project, symbol)) {
+      if (
+        optionalContractDeclaration(symbol, declaration) &&
+        optionalContractRelation(project, declaration) === "optional-contract"
+      ) {
+        targetDeclarations.push(declaration);
+        collectFromOwner(
+          project,
+          declaration.parent,
+          memberName,
+          targetDeclarations,
+          visitedOwners,
+        );
+      }
+    }
+  }
+  if (Array.isArray(type.types)) {
+    for (const constituent of type.types) {
+      collectFromType(project, constituent, memberName, targetDeclarations, visitedOwners);
+      const constituentSymbol = resolveAlias(project.checker, constituent.getSymbol?.());
+      for (const declaration of declarationsForSymbol(project, constituentSymbol)) {
+        collectFromOwner(project, declaration, memberName, targetDeclarations, visitedOwners);
+      }
+    }
+  }
+};
+
+const collectFromHeritageType = (
+  project,
+  heritageType,
+  memberName,
+  targetDeclarations,
+  visitedOwners,
+) => {
+  const type = project.checker.getTypeAtLocation(heritageType);
+  collectFromType(project, type, memberName, targetDeclarations, visitedOwners);
+  for (const owner of heritageTypeOwners(project, heritageType, type)) {
+    collectFromOwner(project, owner, memberName, targetDeclarations, visitedOwners);
+  }
+};
+
+/**
+ * Project-local optional contract declarations reachable from `heritageType`,
+ * including sibling base interfaces and shadowed base contracts.
+ */
+export const collectOptionalContractDeclarations = (
+  project,
+  heritageType,
+  declaration,
+  memberName,
+  targetDeclarations,
+  visitedOwners = new Set(),
+) => {
+  targetDeclarations.push(declaration);
+  collectFromOwner(project, declaration.parent, memberName, targetDeclarations, visitedOwners);
+  collectFromHeritageType(project, heritageType, memberName, targetDeclarations, visitedOwners);
+};

@@ -1,12 +1,15 @@
-import { sync } from "./backend.mjs";
+import { SyntaxKind, ast, sync } from "./backend.mjs";
 
 import {
   declarationName,
   declarationNamespaces,
   declarationsForSymbol,
+  isDeclaration,
   stableDeclarationKey,
 } from "./semantic-identity.mjs";
+import { qualifierExpression } from "./shorthand-references.mjs";
 
+const { isTypeQueryNode } = ast;
 const { SymbolFlags } = sync;
 
 export const targetName = (declaration) => declarationName(declaration) ?? "default";
@@ -71,4 +74,38 @@ export const matchingAliasEntries = (project, symbol, namespace, state) => {
 
 export const recordSymbolUncertainty = (state, entry, reasonCode) => {
   state.uncertaintiesByQuery.get(entry.query.id).add(reasonCode);
+};
+
+export const isSuperAccess = (node) => qualifierExpression(node)?.kind === SyntaxKind.SuperKeyword;
+
+export const isInTypeQuery = (node) => {
+  let current = node.parent;
+  while (current) {
+    if (isTypeQueryNode(current)) return true;
+    if (isDeclaration(current)) return false;
+    current = current.parent;
+  }
+  return false;
+};
+
+export const matchesDirectTarget = (project, symbols, namespace, state, entry) => {
+  const directKeys = state.directTargetKeysByQuery.get(entry.query.id);
+  for (const symbol of symbols) {
+    let current = symbol;
+    const seen = new Set();
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      for (const declaration of declarationsForSymbol(project, current)) {
+        if (directKeys.has(stableDeclarationKey(declaration, namespace))) return true;
+        for (const declaredNamespace of declarationNamespaces(declaration)) {
+          if (directKeys.has(stableDeclarationKey(declaration, declaredNamespace))) return true;
+        }
+      }
+      if ((current.flags & SymbolFlags.Alias) === 0) break;
+      const aliased = project.checker.getAliasedSymbol(current);
+      if (project.checker.isUnknownSymbol(aliased) || aliased === current) break;
+      current = aliased;
+    }
+  }
+  return false;
 };
