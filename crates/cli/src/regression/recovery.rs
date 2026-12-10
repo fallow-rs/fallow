@@ -18,7 +18,6 @@ pub struct RegressionArgs<'a> {
     pub production: Option<bool>,
     pub selectors: &'a [&'static str],
     pub syntactic_fallback: bool,
-    pub combined_health: bool,
 }
 
 impl<'a> From<&'a Cli> for RegressionArgs<'a> {
@@ -35,7 +34,6 @@ impl<'a> From<&'a Cli> for RegressionArgs<'a> {
             },
             selectors: &[],
             syntactic_fallback: false,
-            combined_health: false,
         }
     }
 }
@@ -63,13 +61,7 @@ impl BaselineCommand<'_> {
     pub(super) fn save(self, file: Option<&Path>) -> String {
         let (mut command, args) = match self {
             Self::Check { name, mode, args } => {
-                // Health adds type coupling to the semantic identity of a combined run.
-                let mut command = if args.combined_health && mode == SemanticAnalysisMode::TypeAware
-                {
-                    "fallow --only dead-code,health".to_owned()
-                } else {
-                    format!("fallow {name}")
-                };
+                let mut command = format!("fallow {name}");
                 let type_aware = args.cli.and_then(Cli::type_aware_override);
                 if type_aware == Some(false) {
                     command.push_str(" --no-type-aware");

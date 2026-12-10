@@ -314,7 +314,7 @@ fn plan_response_results(
                 api_surface_mutation = Some(mutation);
             }
             QueryTarget::TypeCoupling => {
-                type_coupling = Some(decode_type_coupling(response, request, result)?);
+                type_coupling = Some(decode_type_coupling(response, result)?);
             }
             QueryTarget::PublicSignatures => {
                 public_signatures =
@@ -385,7 +385,7 @@ fn response_completeness(
     let mut completeness = aggregate_completeness(response.results.iter().filter(|result| {
         !matches!(
             reconciliation.targets.get(&result.query_id),
-            Some(QueryTarget::PublicSignatures)
+            Some(QueryTarget::PublicSignatures | QueryTarget::TypeCoupling)
         )
     }));
     if completeness == SemanticCompleteness::Complete
@@ -404,6 +404,38 @@ fn response_completeness(
     completeness
 }
 
+/// Semantic identity of a health `TypeCoupling` report, independent of any
+/// dead-code queries that shared the same sidecar batch.
+pub(super) fn type_coupling_identity(
+    response: &SemanticResponse,
+    completeness: SemanticCompleteness,
+) -> SemanticAnalysisIdentity {
+    SemanticAnalysisIdentity {
+        mode: SemanticAnalysisMode::TypeAware,
+        semantic_schema_version: SEMANTIC_SCHEMA_VERSION,
+        capabilities: vec![SemanticCapability::TypeCoupling],
+        project_config_hash: response_project_config_hash(&response.projects),
+        backend_family: response.backend.clone(),
+        completeness,
+    }
+}
+
+/// Capabilities that belong to dead-code semantic identity.
+///
+/// Health `TypeCoupling` queries can piggyback on the same sidecar batch, so
+/// excluding them here keeps dead-code baselines independent of whether health
+/// runs alongside dead code.
+pub(super) fn dead_code_identity_capabilities(
+    requested_capabilities: Vec<SemanticCapability>,
+) -> Vec<SemanticCapability> {
+    requested_capabilities
+        .into_iter()
+        .filter(|capability| *capability != SemanticCapability::TypeCoupling)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 fn build_type_aware_outcome(
     response: SemanticResponse,
     reconciliation: DeadCodeReconciliation<'_>,
@@ -417,11 +449,7 @@ fn build_type_aware_outcome(
     let candidate_decisions = std::mem::take(&mut planned.candidates.candidate_decisions);
     let mut decision_stats = std::mem::take(&mut planned.candidates.decision_stats);
     let api_surface = planned.api_surface.take();
-    let capabilities = requested_capabilities
-        .into_iter()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+    let capabilities = dead_code_identity_capabilities(requested_capabilities);
     let candidate_count = request
         .queries
         .iter()
@@ -432,19 +460,19 @@ fn build_type_aware_outcome(
     decision_stats.abstention_reasons.capacity += local_capacity.unrequested_symbol_count;
     let warning_count = response.warnings.len();
     let warnings = response.warnings.clone();
-    let identity = SemanticAnalysisIdentity {
+    let identity = (!capabilities.is_empty()).then(|| SemanticAnalysisIdentity {
         mode: SemanticAnalysisMode::TypeAware,
         semantic_schema_version: SEMANTIC_SCHEMA_VERSION,
         capabilities,
         project_config_hash: response_project_config_hash(&response.projects),
         backend_family: response.backend.clone(),
         completeness,
-    };
+    });
     let projects = project_metadata(response.projects);
     TypeAwareOutcome {
         meta: TypeAwareMeta {
             call_evidence: None,
-            identity: Some(identity),
+            identity,
             required_completeness: None,
             queries: query_summaries,
             candidate_decisions,
@@ -1429,5 +1457,146 @@ mod tests {
         );
         assert_eq!(decision.status, SemanticCompleteness::Complete);
         assert_eq!(query_summary.assertion, "confirmed-used");
+    }
+
+    #[test]
+    fn type_coupling_does_not_affect_dead_code_identity() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let root = directory.path();
+        let mut results = AnalysisResults::default();
+        results.unused_exports.push(
+            fallow_types::output_dead_code::UnusedExportFinding::with_actions(
+                fallow_types::results::UnusedExport {
+                    path: root.join("src/exports.ts"),
+                    export_name: "unused".to_string(),
+                    is_type_only: false,
+                    line: 1,
+                    col: 0,
+                    span_start: 0,
+                    is_re_export: false,
+                    deprecated: false,
+                    deprecated_reason: None,
+                },
+            ),
+        );
+        let batch = build_dead_code_queries(
+            root,
+            &results,
+            &[root.join("src/index.ts")],
+            true,
+            false,
+            Some(&[root.join("src/index.ts")]),
+        )
+        .expect("mixed semantic query batch");
+        let request = SemanticRequest {
+            protocol_version: PROTOCOL_VERSION,
+            operation: OPERATION,
+            root: root.to_string_lossy().into_owned(),
+            projects: vec!["tsconfig.json".to_string()],
+            evidence_limit: EVIDENCE_LIMIT,
+            queries: batch.queries,
+        };
+        let mut response = super::super::tests::complete_response(&request);
+        let first_symbol = match &request.queries[0] {
+            SemanticQuery::SymbolUse { symbol, .. } => symbol.clone(),
+            _ => panic!("expected symbol-use query"),
+        };
+        response.results[0].assertion = "confirmed-no-static-references".to_string();
+        response.results[0].evidence = Vec::new();
+        response.results[0].total_evidence_count = 0;
+        response.results[0].data = serde_json::json!({
+            "symbol": first_symbol,
+            "selected_project": "tsconfig.json",
+            "owning_projects": ["tsconfig.json"],
+            "total_reference_count": 0,
+            "contract_relations": [],
+            "framework_contract_relations": [],
+            "closed_world_eligible": true,
+            "edit_blockers": [],
+            "edit_guard": { "start": 0, "end": 1, "declaration_sha256": "unused" }
+        });
+        let coupling_result = response
+            .results
+            .iter_mut()
+            .find(|r| {
+                matches!(
+                    batch.targets.get(&r.query_id),
+                    Some(QueryTarget::TypeCoupling)
+                )
+            })
+            .expect("type coupling query response");
+        coupling_result.status = SemanticCompleteness::Unavailable;
+        coupling_result.assertion = "type-coupling-unavailable".to_string();
+        coupling_result.data = serde_json::json!({});
+
+        let outcome = apply_dead_code_response(
+            root,
+            &mut results,
+            DeadCodeReconciliation {
+                request: &request,
+                targets: &batch.targets,
+                capacity: batch.capacity,
+            },
+            response,
+            vec![
+                SemanticCapability::SymbolUse,
+                SemanticCapability::TypeCoupling,
+            ],
+        )
+        .expect("reconcile mixed batch");
+
+        let identity = outcome
+            .type_aware
+            .meta
+            .identity
+            .expect("dead-code semantic identity");
+        assert_eq!(identity.capabilities, vec![SemanticCapability::SymbolUse]);
+        assert_eq!(identity.completeness, SemanticCompleteness::Complete);
+        let coupling = outcome.type_coupling.expect("health type-coupling report");
+        assert_eq!(coupling.status, SemanticCompleteness::Unavailable);
+        assert_eq!(
+            coupling.identity.capabilities,
+            vec![SemanticCapability::TypeCoupling]
+        );
+        assert_eq!(
+            coupling.identity.completeness,
+            SemanticCompleteness::Unavailable
+        );
+    }
+
+    #[test]
+    fn type_coupling_does_not_displace_dead_code_symbol_queries_at_capacity() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let root = directory.path();
+        let mut results = AnalysisResults::default();
+        for index in 0..MAX_SEMANTIC_QUERIES {
+            results.unused_exports.push(
+                fallow_types::output_dead_code::UnusedExportFinding::with_actions(
+                    fallow_types::results::UnusedExport {
+                        path: root.join("src/exports.ts"),
+                        export_name: format!("unused_{index}"),
+                        is_type_only: false,
+                        line: index as u32 + 1,
+                        col: 0,
+                        span_start: 0,
+                        is_re_export: false,
+                        deprecated: false,
+                        deprecated_reason: None,
+                    },
+                ),
+            );
+        }
+        let entry = [root.join("src/index.ts")];
+        let batch = build_dead_code_queries(root, &results, &entry, true, false, Some(&entry))
+            .expect("full dead-code batch");
+        assert_eq!(batch.capacity.unrequested_symbol_count, 0);
+        assert_eq!(batch.queries.len(), MAX_SEMANTIC_QUERIES);
+        assert!(
+            !batch
+                .targets
+                .values()
+                .any(|target| matches!(target, QueryTarget::TypeCoupling)),
+            "coupling must not displace dead-code queries when the batch is full"
+        );
     }
 }

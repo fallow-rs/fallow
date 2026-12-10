@@ -416,9 +416,9 @@ pub struct CheckResult {
     pub shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
     /// Provenance for the opt-in TypeScript semantic analysis pass.
     pub type_aware_meta: Option<fallow_types::envelope::TypeAwareMeta>,
-    /// Advisory coupling report produced in the same semantic batch when a
-    /// combined run also requested health analysis.
-    pub type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
+    /// Health-scoped type-coupling metadata produced in the same semantic
+    /// batch when a combined run also requested health analysis.
+    pub type_coupling_meta: Option<fallow_types::envelope::TypeAwareMeta>,
     /// Bounded non-fatal diagnostics from the semantic backend.
     pub type_aware_warnings: Vec<String>,
     /// Workspace, source-discovery, and analysis-stage diagnostics as this
@@ -994,9 +994,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         workspaces.clone(),
         &script_used_packages,
     );
-
-    let (type_aware_meta, type_aware_warnings) = split_type_aware_outcome(type_aware, &config);
-
+    let ta = split_type_aware_outcome(type_aware, type_coupling, &config);
     // Report result volume to telemetry from the real result, independent of
     // the exit-code gate. Exact counts are bucketed before serialization.
     crate::telemetry::note_result_count(results.total_issues());
@@ -1018,9 +1016,9 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         finding_id_query,
         timings: trace_timings,
         shared_parse,
-        type_aware_meta,
-        type_coupling,
-        type_aware_warnings,
+        type_aware_meta: ta.0,
+        type_coupling_meta: ta.1,
+        type_aware_warnings: ta.2,
         workspace_diagnostics,
         discovered_file_count,
         explain_skipped: opts.explain_skipped,
@@ -1326,20 +1324,69 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
     }))
 }
 
-/// Split the type-aware outcome into the run metadata, with the required
-/// completeness of the config, and the warnings.
+/// Split the type-aware outcome into the dead-code metadata, the health
+/// type-coupling metadata (when piggybacked on the same batch), and warnings.
+///
+/// When dead code requested no semantic capabilities of its own (all
+/// symbol-use rules and `private-type-leaks` are off), `meta.identity` is
+/// `None` and the dead-code metadata stays `None`, matching a standalone
+/// dead-code run so `--type-aware-require complete` evaluates only health.
 fn split_type_aware_outcome(
     type_aware: Option<fallow_api::TypeAwareOutcome>,
+    type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
     config: &ResolvedConfig,
-) -> (Option<fallow_types::envelope::TypeAwareMeta>, Vec<String>) {
-    type_aware.map_or_else(
-        || (None, Vec::new()),
-        |outcome| {
-            let mut meta = outcome.meta;
-            meta.required_completeness = Some(config.type_aware.require.into());
-            (Some(meta), outcome.warnings)
-        },
-    )
+) -> (
+    Option<fallow_types::envelope::TypeAwareMeta>,
+    Option<fallow_types::envelope::TypeAwareMeta>,
+    Vec<String>,
+) {
+    let Some(outcome) = type_aware else {
+        return (None, None, Vec::new());
+    };
+    let required = Some(config.type_aware.require.into());
+    let mut meta = outcome.meta;
+    meta.required_completeness = required;
+    let coupling_meta =
+        type_coupling.map(|report| extract_health_type_coupling_meta(&meta, report));
+    let dead_code_meta = meta.identity.is_some().then_some(meta);
+    (dead_code_meta, coupling_meta, outcome.warnings)
+}
+
+fn extract_health_type_coupling_meta(
+    base: &fallow_types::envelope::TypeAwareMeta,
+    report: fallow_types::semantic::TypeCouplingReport,
+) -> fallow_types::envelope::TypeAwareMeta {
+    let mut meta = base.clone();
+    meta.identity = Some(report.identity.clone());
+    meta.queries.retain(|query| {
+        query.capability == fallow_types::semantic::SemanticCapability::TypeCoupling
+    });
+    meta.candidate_decisions.clear();
+    meta.symbol_traces.clear();
+    meta.api_surface = None;
+    meta.symbol_impacts.clear();
+    meta.type_coupling = Some(report);
+    meta.candidate_count = 0;
+    meta.confirmed_used_count = 0;
+    meta.contract_preserved_count = 0;
+    meta.no_static_references_count = 0;
+    meta.fix_eligible_count = 0;
+    meta.unresolved_count = 0;
+    meta.abstained_count = 0;
+    meta.abstention_reasons = fallow_types::envelope::TypeAwareAbstentionCounts::default();
+    for project in &mut meta.projects {
+        project.candidate_count = 0;
+        project.confirmed_used_count = 0;
+        project.contract_preserved_count = 0;
+        project.no_static_references_count = 0;
+        project.fix_eligible_count = 0;
+        project.unresolved_count = 0;
+        project.abstained_count = 0;
+        project.abstain_reason = None;
+    }
+    meta.warning_count = 0;
+    meta.warnings.clear();
+    meta
 }
 
 /// Apply the architecture selection of the run. Returns the results before the

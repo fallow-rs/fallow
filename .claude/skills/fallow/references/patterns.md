@@ -340,10 +340,10 @@ fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.jso
 As you fix existing issues or lower the severity of baselined health findings, update the baseline with prune. Prune removes entries that match no current finding, tightens downgraded health severity buckets, and never adds an entry, so a new finding stays visible:
 
 ```bash
-fallow baselines prune --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
+fallow baselines prune --only dead-code --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
 ```
 
-With `baselines.deadCode`, `baselines.health` and `baselines.dupes` in the config, every command reads its baseline without a flag, and `fallow baselines prune` prunes all three files in one run. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
+With `baselines.deadCode`, `baselines.health` and `baselines.dupes` in the config, every command reads its baseline without a flag, and `fallow baselines prune` prunes all three files in one run. Pass `--only <dead-code|health|dupes>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
 
 ### Duplication baseline
 

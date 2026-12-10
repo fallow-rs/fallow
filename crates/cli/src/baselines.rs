@@ -49,13 +49,19 @@ impl BaselineTargets {
     }
 }
 
-/// The files to prune: each flag wins over the config key of that kind.
+/// The files to prune: each flag wins over the config key of that kind, and
+/// `--only` restricts the selection to the named kinds when non-empty.
 pub fn prune_targets(
     root: &Path,
     keys: crate::config_baselines::BaselineConfigKeys<'_>,
     [dead_code, health, dupes]: [&Option<PathBuf>; 3],
+    only: &[BaselineKind],
 ) -> BaselineTargets {
+    let selected = |kind| only.is_empty() || only.contains(&kind);
     let target = |flag: &Option<PathBuf>, kind| {
+        if !selected(kind) {
+            return None;
+        }
         flag.as_deref().map_or_else(
             || crate::config_baselines::configured_baseline(root, kind, keys),
             |flag| crate::resolve_audit_baseline_path(root, Some(flag), None),
@@ -66,6 +72,23 @@ pub fn prune_targets(
         health: target(health, BaselineKind::Health),
         dupes: target(dupes, BaselineKind::Dupes),
     }
+}
+
+/// Explicit CLI flags to preserve verbatim when rendering a rerun prune
+/// command (without `--check`) from `--check` output.
+pub struct PruneReplayFlags<'a> {
+    pub root: Option<&'a Path>,
+    pub config: Option<&'a Path>,
+    pub allow_remote_extends: bool,
+    pub no_production: bool,
+    pub type_aware: Option<bool>,
+    pub type_aware_projects: &'a [PathBuf],
+    pub type_aware_require: Option<String>,
+    pub dead_code_baseline: Option<&'a Path>,
+    pub health_baseline: Option<&'a Path>,
+    pub dupes_baseline: Option<&'a Path>,
+    pub coverage: Option<&'a Path>,
+    pub coverage_root: Option<&'a Path>,
 }
 
 /// The first flag or environment variable that would narrow the prune run.
@@ -95,7 +118,9 @@ pub struct BaselinesPruneOptions<'a> {
     pub quiet: bool,
     pub allow_remote_extends: bool,
     pub check: bool,
+    pub only: Vec<BaselineKind>,
     pub targets: BaselineTargets,
+    pub replay: PruneReplayFlags<'a>,
     pub production: crate::cli_production::ProductionModes,
     /// The run of the command line. The analyses read their configs from it.
     pub run: &'a fallow_engine::resolved_run::ResolvedRun,
@@ -202,7 +227,7 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
     let exit = exit_code(&outcomes, opts.check);
     if matches!(opts.output, OutputFormat::Json) {
         let code = report::emit_report_json(
-            &prune_json(&outcomes, opts.check, opts.root, opts.mode_flags),
+            &prune_json(&outcomes, opts),
             "baselines prune",
             opts.json_style,
         );
@@ -540,25 +565,90 @@ fn display_path(path: &Path, root: &Path) -> String {
         .replace('\\', "/")
 }
 
+fn append_path(command: &mut String, flag: &str, path: &Path) {
+    let path = path.to_string_lossy();
+    command.push(' ');
+    command.push_str(flag);
+    command.push(if path.starts_with('-') { '=' } else { ' ' });
+    command.push_str(&shell_quote(&path));
+}
+
 /// The command that saves this file again. It keeps the mode of the run, so
 /// the new file records the mode that this prune compared in.
 fn save_command(outcome: &FileOutcome, root: &Path, mode: BaselineMode) -> String {
-    format!(
-        "fallow {}{} --save-baseline {}",
-        outcome.kind.as_str(),
-        mode.flags(),
-        shell_quote(&display_path(&outcome.path, root))
-    )
+    let mut command = format!("fallow {}{}", outcome.kind.as_str(), mode.flags());
+    append_path(
+        &mut command,
+        "--save-baseline",
+        Path::new(&display_path(&outcome.path, root)),
+    );
+    command
 }
 
 /// The command that prunes one refused file in the mode that the file records.
 fn prune_in_saved_mode(outcome: &FileOutcome, root: &Path, saved: BaselineMode) -> String {
-    format!(
-        "fallow baselines prune{} --{}-baseline {}",
+    let mut command = format!(
+        "fallow baselines prune{} --only {}",
         saved.flags(),
-        outcome.kind.as_str(),
-        shell_quote(&display_path(&outcome.path, root))
-    )
+        outcome.kind.as_str()
+    );
+    append_path(
+        &mut command,
+        &format!("--{}-baseline", outcome.kind.as_str()),
+        Path::new(&display_path(&outcome.path, root)),
+    );
+    command
+}
+
+/// The command that repeats this prune invocation without `--check`, preserving
+/// project scope, mode flags, `--only` selectors, explicit baseline paths, and
+/// health coverage inputs verbatim.
+fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
+    use std::fmt::Write as _;
+
+    let replay = &opts.replay;
+    let mut command = "fallow baselines prune".to_owned();
+    if let Some(root) = replay.root {
+        append_path(&mut command, "--root", root);
+    }
+    if let Some(config) = replay.config {
+        append_path(&mut command, "--config", config);
+    }
+    if replay.allow_remote_extends {
+        command.push_str(" --allow-remote-extends");
+    }
+    command.push_str(opts.mode_flags.flags());
+    if replay.no_production {
+        command.push_str(" --no-production");
+    }
+    if let Some(type_aware) = replay.type_aware {
+        command.push_str(if type_aware {
+            " --type-aware"
+        } else {
+            " --no-type-aware"
+        });
+    }
+    if let Some(require) = replay.type_aware_require.as_deref() {
+        let _ = write!(command, " --type-aware-require {require}");
+    }
+    for project in replay.type_aware_projects {
+        append_path(&mut command, "--type-aware-project", project);
+    }
+    for kind in &opts.only {
+        let _ = write!(command, " --only {}", kind.as_str());
+    }
+    for (flag, path) in [
+        ("--dead-code-baseline", replay.dead_code_baseline),
+        ("--health-baseline", replay.health_baseline),
+        ("--dupes-baseline", replay.dupes_baseline),
+        ("--coverage", replay.coverage),
+        ("--coverage-root", replay.coverage_root),
+    ] {
+        if let Some(path) = path {
+            append_path(&mut command, flag, path);
+        }
+    }
+    command
 }
 
 /// The remedy of a `scope-mismatch` refusal. The run can prune the file when it
@@ -590,12 +680,8 @@ fn resave_description(mode: BaselineMode) -> String {
     }
 }
 
-fn prune_json(
-    outcomes: &[FileOutcome],
-    check: bool,
-    root: &Path,
-    mode_flags: BaselineMode,
-) -> serde_json::Value {
+fn prune_json(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) -> serde_json::Value {
+    let root = opts.root;
     let files: Vec<serde_json::Value> = outcomes
         .iter()
         .map(|outcome| {
@@ -639,18 +725,17 @@ fn prune_json(
     serde_json::json!({
         "kind": "baselines-prune",
         "schema_version": 1,
-        "check": check,
+        "check": opts.check,
         "files": files,
-        "actions": prune_actions(outcomes, check, root, mode_flags),
+        "actions": prune_actions(outcomes, opts),
     })
 }
 
 fn prune_actions(
     outcomes: &[FileOutcome],
-    check: bool,
-    root: &Path,
-    mode_flags: BaselineMode,
+    opts: &BaselinesPruneOptions<'_>,
 ) -> Vec<serde_json::Value> {
+    let (check, root, mode_flags) = (opts.check, opts.root, opts.mode_flags);
     let mut actions = Vec::new();
     let written: Vec<String> = outcomes
         .iter()
@@ -695,7 +780,7 @@ fn prune_actions(
             "type": "prune-baselines",
             "auto_fixable": true,
             "description": description,
-            "command": format!("fallow baselines prune{}", mode_flags.flags()),
+            "command": rerun_prune_command(opts),
         }));
     }
     for outcome in outcomes
@@ -795,8 +880,8 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
             _ => "remove",
         };
         eprintln!(
-            "Run `fallow baselines prune{}` to {action} these entries.",
-            opts.mode_flags.flags()
+            "Run `{}` to {action} these entries.",
+            rerun_prune_command(opts)
         );
     }
 }

@@ -344,6 +344,259 @@ fn a_missing_file_fails_alone_and_the_others_are_pruned() {
     assert_eq!(file_status(&json, "dead-code")["status"], "pruned");
 }
 
+#[test]
+fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
+    let dir = project();
+    save_all(&dir);
+    fix_one_of_each(&dir);
+    let health_before = std::fs::read(dir.path().join("baselines/health.json")).unwrap();
+
+    let (check, check_json) = prune(
+        &dir,
+        &[
+            "--check",
+            "--only",
+            "dead-code",
+            "--dead-code-baseline",
+            "baselines/dead-code.json",
+        ],
+    );
+    assert_eq!(check.code, 1, "{}", check.stderr);
+    let files = check_json["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{check_json}");
+    assert_eq!(files[0]["kind"], "dead-code");
+    assert_eq!(files[0]["status"], "would-prune");
+    let expected_replay = format!(
+        "fallow baselines prune --root {} --only dead-code --dead-code-baseline baselines/dead-code.json",
+        fallow_engine::shell_quote::shell_quote(root_arg(&dir))
+    );
+    assert_eq!(check_json["actions"][0]["command"], expected_replay);
+
+    let human = run_fallow_raw(&[
+        "baselines",
+        "prune",
+        "--root",
+        root_arg(&dir),
+        "--no-cache",
+        "--check",
+        "--only",
+        "dead-code",
+        "--dead-code-baseline",
+        "baselines/dead-code.json",
+    ]);
+    assert_eq!(human.code, 1, "{}", human.stderr);
+    assert!(
+        human
+            .stderr
+            .contains(&format!("Run `{expected_replay}` to remove these entries.")),
+        "{}",
+        human.stderr
+    );
+
+    // Leading-hyphen baseline names use `--flag=value` so the replay parses cleanly.
+    std::fs::copy(
+        dir.path().join("baselines/dead-code.json"),
+        dir.path().join("-prod.json"),
+    )
+    .unwrap();
+    let (hyphen, hyphen_json) = prune(
+        &dir,
+        &[
+            "--check",
+            "--only",
+            "dead-code",
+            "--dead-code-baseline=-prod.json",
+        ],
+    );
+    assert_eq!(hyphen.code, 1, "{}", hyphen.stderr);
+    assert!(
+        hyphen_json["actions"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("--dead-code-baseline=-prod.json"),
+        "{hyphen_json}"
+    );
+
+    let (multi, multi_json) = prune(&dir, &["--only", "dupes", "--only", "dead-code"]);
+    assert_eq!(multi.code, 0, "{}", multi.stderr);
+    let kinds: Vec<&str> = multi_json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["dead-code", "dupes"]);
+    assert_eq!(
+        std::fs::read(dir.path().join("baselines/health.json")).unwrap(),
+        health_before,
+        "--only must leave unselected baselines untouched"
+    );
+
+    let (conflict, _) = prune(
+        &dir,
+        &[
+            "--only",
+            "dead-code",
+            "--health-baseline",
+            "baselines/health.json",
+        ],
+    );
+    assert_eq!(conflict.code, 2, "{}", conflict.stdout);
+    assert!(
+        conflict.stdout.contains("--health-baseline") && conflict.stdout.contains("--only"),
+        "{}",
+        conflict.stdout
+    );
+}
+
+#[test]
+fn only_reports_matching_missing_flags_and_misplaced_position() {
+    let dir = project();
+    std::fs::remove_file(dir.path().join(".fallowrc.json")).unwrap();
+    let (missing, _) = prune(&dir, &["--only", "health"]);
+    assert_eq!(missing.code, 2, "{}", missing.stdout);
+    assert!(
+        missing.stdout.contains("baselines.health")
+            && missing.stdout.contains("--health-baseline")
+            && !missing.stdout.contains("--dead-code-baseline"),
+        "{}",
+        missing.stdout
+    );
+
+    let misplaced = run_fallow_raw(&[
+        "--only",
+        "health",
+        "baselines",
+        "prune",
+        "--root",
+        root_arg(&dir),
+    ]);
+    assert_eq!(misplaced.code, 2, "{}", misplaced.stderr);
+    assert!(
+        misplaced.stderr.contains("fallow baselines prune --only"),
+        "{}",
+        misplaced.stderr
+    );
+}
+
+fn type_aware_mixed_mode_project() -> TempDir {
+    let dir = TempDir::new().expect("temp project");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"repro-6160","private":true,"type":"module"}"#,
+    );
+    write(
+        root,
+        "tsconfig.json",
+        r#"{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true,"allowImportingTsExtensions":true,"noEmit":true},"include":["src/**/*.ts"]}"#,
+    );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"rules":{"complexity-crap":"off"}}"#,
+    );
+    write(
+        root,
+        "src/entry.ts",
+        &format!("{}console.log(complex(1));\n", complex_source("complex")),
+    );
+    write(root, "src/dead.ts", "export const unused = 1;\n");
+    dir
+}
+
+/// Regression test for issue #6160: adding `baselines.health` in another mode
+/// must not change dead-code semantic identity, and `--only dead-code` prunes
+/// only the dead-code baseline.
+#[test]
+fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
+    let dir = type_aware_mixed_mode_project();
+    let root = dir.path();
+    let run_sidecar = |args: &[&str]| {
+        let mut full = vec!["--root", root_arg(&dir), "--no-cache", "--quiet"];
+        full.extend_from_slice(args);
+        let output = crate::common::type_aware_sidecar_command(&full)
+            .output()
+            .unwrap();
+        CommandOutput::from_process(output)
+    };
+
+    let save_dead = run_sidecar(&[
+        "dead-code",
+        "--production",
+        "--save-baseline",
+        root.join("prod.json").to_str().unwrap(),
+    ]);
+    assert!(root.join("prod.json").is_file(), "{}", save_dead.stderr);
+    let save_health = run_fallow_raw(&[
+        "health",
+        "--root",
+        root_arg(&dir),
+        "--complexity",
+        "--save-baseline",
+        root.join("health.json").to_str().unwrap(),
+        "--no-cache",
+        "--quiet",
+    ]);
+    assert!(root.join("health.json").is_file(), "{}", save_health.stderr);
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"entry":["src/entry.ts"],"baselines":{"health":"health.json"},"typeAware":{"enabled":true},"rules":{"complexity-crap":"off"}}"#,
+    );
+
+    let without_only = run_sidecar(&[
+        "baselines",
+        "prune",
+        "--check",
+        "--production",
+        "--dead-code-baseline",
+        "prod.json",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(without_only.code, 2, "{}", without_only.stderr);
+    let without_only_json = parse_json(&without_only);
+    assert_eq!(
+        file_status(&without_only_json, "dead-code")["status"],
+        "unchanged",
+        "{without_only_json}"
+    );
+    let health_outcome = file_status(&without_only_json, "health");
+    assert_eq!(health_outcome["status"], "refused", "{without_only_json}");
+    assert_eq!(
+        health_outcome["reason_code"], "scope-mismatch",
+        "{without_only_json}"
+    );
+    assert!(
+        health_outcome["reason"]
+            .as_str()
+            .unwrap()
+            .contains("--only"),
+        "{without_only_json}"
+    );
+
+    let with_only = run_sidecar(&[
+        "baselines",
+        "prune",
+        "--check",
+        "--production",
+        "--only",
+        "dead-code",
+        "--dead-code-baseline",
+        "prod.json",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(with_only.code, 0, "{}", with_only.stderr);
+    let with_only_json = parse_json(&with_only);
+    let files = with_only_json["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{with_only_json}");
+    assert_eq!(files[0]["kind"], "dead-code");
+    assert_eq!(files[0]["status"], "unchanged");
+}
+
 /// The pre-commit hook of `fallow hooks install --target git --prune-baselines`,
 /// run through a real `git commit`. The hook is a POSIX shell script.
 #[cfg(unix)]

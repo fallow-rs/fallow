@@ -53,13 +53,13 @@ pub(super) fn build_dead_code_queries(
 ) -> Result<DeadCodeQueryBatch, TypeAwareError> {
     let mut queries = Vec::new();
     let mut targets = BTreeMap::new();
-    let graph_query_count = usize::from(include_private_type_leaks && !entry_points.is_empty())
-        + usize::from(type_coupling.is_some());
+    let dead_code_graph_query_count =
+        usize::from(include_private_type_leaks && !entry_points.is_empty());
     let unrequested_symbol_count = if include_symbol_use {
         append_symbol_use_queries(
             root,
             results,
-            MAX_SEMANTIC_QUERIES.saturating_sub(graph_query_count),
+            MAX_SEMANTIC_QUERIES.saturating_sub(dead_code_graph_query_count),
             &mut queries,
             &mut targets,
         )?
@@ -107,7 +107,9 @@ pub(super) fn build_dead_code_queries(
             },
         );
     }
-    if let Some(coupling_entry_points) = type_coupling {
+    if let Some(coupling_entry_points) = type_coupling
+        && queries.len() < MAX_SEMANTIC_QUERIES
+    {
         let id = queries.len();
         queries.push(SemanticQuery::TypeCoupling {
             id,

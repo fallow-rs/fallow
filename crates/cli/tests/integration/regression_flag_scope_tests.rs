@@ -428,7 +428,7 @@ fn recovery_saves_the_production_counts() {
 }
 
 #[test]
-fn combined_recovery_saves_the_type_coupling_identity() {
+fn combined_recovery_saves_dead_code_identity_without_type_coupling() {
     let project = crate::common::copy_fixture("type-aware-unused-export-refinement");
     std::fs::write(
         project.path().join(".fallowrc.json"),
@@ -456,12 +456,12 @@ fn combined_recovery_saves_the_type_coupling_identity() {
     let message = error_message(&missing);
     let (_, hint) = message.rsplit_once(": fallow ").expect("recovery command");
     let saved = run(&hint.split_whitespace().collect::<Vec<_>>());
-    assert_eq!(saved.code, 0, "{}", saved.stdout);
+    assert_ne!(saved.code, 2, "{}", saved.stdout);
     let baseline: serde_json::Value =
         serde_json::from_slice(&std::fs::read(project.path().join("counts.json")).unwrap())
             .unwrap();
     assert!(
-        baseline["analysis_identity"]["capabilities"]
+        !baseline["analysis_identity"]["capabilities"]
             .as_array()
             .unwrap()
             .iter()

@@ -1749,6 +1749,27 @@ pub enum Command {
     },
 }
 
+/// Baseline kind selected by `fallow baselines prune --only`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, clap::ValueEnum)]
+pub enum BaselineKindArg {
+    /// Dead-code baseline (`baselines.deadCode`).
+    DeadCode,
+    /// Health baseline (`baselines.health`).
+    Health,
+    /// Duplication baseline (`baselines.dupes`).
+    Dupes,
+}
+
+impl From<BaselineKindArg> for fallow_engine::baseline::BaselineKind {
+    fn from(kind: BaselineKindArg) -> Self {
+        match kind {
+            BaselineKindArg::DeadCode => Self::DeadCode,
+            BaselineKindArg::Health => Self::Health,
+            BaselineKindArg::Dupes => Self::Dupes,
+        }
+    }
+}
+
 #[derive(clap::Subcommand)]
 pub enum BaselinesCli {
     /// Remove baseline entries that match no current finding and tighten
@@ -1760,8 +1781,9 @@ pub enum BaselinesCli {
     /// `audit.dupesBaseline` if unset), runs a full-project analysis
     /// (respecting `--production` and the config file), removes entries that
     /// match no current finding, and tightens health severity slots down to the
-    /// lower severities they cover. Never adds entries; use
-    /// `fallow <command> --save-baseline` to record new findings.
+    /// lower severities they cover. Use `--only` to select specific baseline
+    /// kinds when other configured baselines use another mode. Never adds
+    /// entries; use `fallow <command> --save-baseline` to record new findings.
     ///
     /// Exit codes: 0 if pruned or already clean, 1 with `--check` if stale or
     /// tightenable entries exist, and 2 if a file cannot be read or pruned.
@@ -1771,6 +1793,11 @@ pub enum BaselinesCli {
         /// Report entries that would be removed or tightened without modifying any baseline file.
         #[arg(long)]
         check: bool,
+
+        /// Prune only these baseline kinds (`dead-code`, `health`, `dupes`).
+        /// Repeatable or comma-separated.
+        #[arg(long, value_enum, value_delimiter = ',')]
+        only: Vec<BaselineKindArg>,
 
         /// Dead-code baseline file to prune. Overrides `baselines.deadCode`.
         #[arg(long, value_name = "PATH")]

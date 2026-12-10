@@ -289,7 +289,7 @@ pub use type_aware::{
     SemanticDeadCodeOutcome, SemanticInspectOutcome, TypeAwareError, TypeAwareFileChanges,
     TypeAwareOutcome, TypeAwareSession, TypeAwareStatus,
     configured_type_coupling as analyze_type_coupling, discard_unverified_semantic_candidates,
-    inspect_symbol as inspect_type_aware_symbol, merge_type_aware_meta,
+    inspect_symbol as inspect_type_aware_symbol, merge_semantic_identity, merge_type_aware_meta,
     refine_configured_dead_code_results as refine_type_aware_results_with_config,
     refine_configured_dead_code_results_with_signatures as refine_type_aware_results_with_signatures,
     shutdown_type_aware_sidecars, status as type_aware_status,

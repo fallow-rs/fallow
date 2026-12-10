@@ -436,8 +436,6 @@ fn build_combined_check_options<'a>(
         return None;
     }
     let run = runnable(opts, PlannedAnalysis::DeadCode)?;
-    let mut regression_opts = opts.regression_opts;
-    regression_opts.args.combined_health = opts.run_health;
     Some(CheckOptions {
         root: opts.root,
         config_path: opts.config_path,
@@ -483,7 +481,7 @@ fn build_combined_check_options<'a>(
         show_cascade: opts.show_cascade,
         fail_on_parse_error: opts.fail_on_parse_error,
         summary: opts.summary,
-        regression_opts,
+        regression_opts: opts.regression_opts,
         retain_modules_for_health: opts.run_health,
         public_api_signatures: false,
         defer_performance: true,
@@ -698,9 +696,9 @@ fn run_combined_health(
         *health_result = Some(result);
         return Ok(());
     }
-    if let Some(identity) = check_result
+    let coupling_meta = resolve_combined_type_coupling(opts, check_result)?;
+    if let Some(identity) = coupling_meta
         .as_ref()
-        .and_then(|check| check.type_aware_meta.as_ref())
         .and_then(|meta| meta.identity.clone())
     {
         health_opts.analysis_identity = identity;
@@ -723,56 +721,26 @@ fn run_combined_health(
     } else {
         crate::health::execute_health_in(&health_opts, health)?
     };
-    attach_combined_type_coupling(opts, check_result, &mut result)?;
+    if let Some(meta) = coupling_meta {
+        result.type_aware_meta = Some(meta);
+    }
     *health_result = Some(result);
 
     Ok(())
 }
 
-fn attach_combined_type_coupling(
+fn resolve_combined_type_coupling(
     opts: &CombinedOptions<'_>,
     check_result: &mut Option<CheckResult>,
-    health_result: &mut HealthResult,
-) -> Result<(), ExitCode> {
+) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, ExitCode> {
     let Some(check) = check_result.as_mut() else {
-        return Ok(());
+        return Ok(None);
     };
     if !check.config.type_aware.enabled {
-        return Ok(());
+        return Ok(None);
     }
-    if let Some(report) = check.type_coupling.take() {
-        let mut meta = check.type_aware_meta.clone().unwrap_or_default();
-        meta.identity = Some(report.identity.clone());
-        meta.queries.retain(|query| {
-            query.capability == fallow_types::semantic::SemanticCapability::TypeCoupling
-        });
-        meta.candidate_decisions.clear();
-        meta.symbol_traces.clear();
-        meta.api_surface = None;
-        meta.symbol_impacts.clear();
-        meta.type_coupling = Some(report);
-        meta.candidate_count = 0;
-        meta.confirmed_used_count = 0;
-        meta.contract_preserved_count = 0;
-        meta.no_static_references_count = 0;
-        meta.fix_eligible_count = 0;
-        meta.unresolved_count = 0;
-        meta.abstained_count = 0;
-        meta.abstention_reasons = fallow_types::envelope::TypeAwareAbstentionCounts::default();
-        for project in &mut meta.projects {
-            project.candidate_count = 0;
-            project.confirmed_used_count = 0;
-            project.contract_preserved_count = 0;
-            project.no_static_references_count = 0;
-            project.fix_eligible_count = 0;
-            project.unresolved_count = 0;
-            project.abstained_count = 0;
-            project.abstain_reason = None;
-        }
-        meta.warning_count = 0;
-        meta.warnings.clear();
-        health_result.type_aware_meta = Some(meta);
-        return Ok(());
+    if let Some(meta) = check.type_coupling_meta.take() {
+        return Ok(Some(meta));
     }
     let projects = check
         .config
@@ -800,12 +768,7 @@ fn attach_combined_type_coupling(
             },
         )?,
     };
-    health_result.type_aware_meta = Some(coupling_meta.clone());
-    match check.type_aware_meta.as_mut() {
-        Some(meta) => fallow_api::merge_type_aware_meta(meta, coupling_meta),
-        None => check.type_aware_meta = Some(coupling_meta),
-    }
-    Ok(())
+    Ok(Some(coupling_meta))
 }
 
 /// Run the duplication pass of a combined run. `files` is the file list of a

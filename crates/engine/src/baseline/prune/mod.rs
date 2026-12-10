@@ -166,7 +166,7 @@ impl BaselinePruneRefusal {
                     ));
                 }
                 format!(
-                    "{}, so a prune would remove valid entries",
+                    "{}, so a prune would remove valid entries. Pass `--only <kind>` to prune only matching baseline kinds",
                     facts.join(", and ")
                 )
             }

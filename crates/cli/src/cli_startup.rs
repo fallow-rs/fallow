@@ -848,8 +848,20 @@ fn regression_flag_without_baseline_error(cli: &Cli) -> Option<String> {
 
 fn global_filter_error(cli: &Cli) -> Option<&'static str> {
     if (!cli.only.is_empty() || !cli.skip.is_empty()) && cli.command.is_some() {
+        if matches!(
+            cli.command,
+            Some(Command::Baselines {
+                subcommand: crate::cli_args::BaselinesCli::Prune { .. }
+            })
+        ) && !cli.only.is_empty()
+            && cli.skip.is_empty()
+        {
+            return Some(
+                "--only must be passed after `baselines prune`, for example `fallow baselines prune --only dead-code`",
+            );
+        }
         return Some(
-            "--only and --skip can only be used without a subcommand. For audit, pass them after `audit`",
+            "--only and --skip can only be used without a subcommand. For audit, pass them after `audit`; for baselines prune, pass `--only` after `baselines prune`",
         );
     }
     if (cli.production_dead_code || cli.production_health || cli.production_dupes)
