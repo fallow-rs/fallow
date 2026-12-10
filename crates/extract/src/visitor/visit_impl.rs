@@ -159,6 +159,7 @@ use visit_security_classifiers::*;
 pub(super) use visit_security_routes::function_body_has_use_server;
 use visit_security_routes::*;
 pub(super) use visit_security_sinks::SinkAliasState;
+pub use visit_security_sinks::callee_roots::SinkCalleeRoot;
 pub(super) use visit_security_sinks::flatten_callee_path;
 pub(super) use visit_svelte_events::MarkupContext;
 #[path = "visit_impl_taint_chain.rs"]
