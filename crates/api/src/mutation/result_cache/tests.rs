@@ -33,6 +33,7 @@ fn key_files() -> KeyFiles {
         test_file_reach: BTreeMap::from([("test/a.test.ts".to_owned(), vec![0, 1])]),
         support_files: vec!["test/setup.ts".to_owned()],
         runner_projects: Vec::new(),
+        runner_config: None,
         imports_root_manifest: false,
     }
 }
@@ -749,6 +750,39 @@ fn the_key_changes_with_the_runner_project_selection() {
     assert_ne!(key_for(&["unit"]), key_for(&[]));
     assert_ne!(key_for(&["unit"]), key_for(&["api"]));
     assert_ne!(key_for(&["a", "b"]), key_for(&["ab"]));
+}
+
+#[test]
+fn the_key_changes_with_the_selected_runner_config() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let root = dir.path();
+    write(
+        root,
+        "config/a.mjs",
+        "import './b.mjs';\nexport default {};\n",
+    );
+    write(
+        root,
+        "config/b.mjs",
+        "import './a.mjs';\nexport default {};\n",
+    );
+    let support = vec!["config/a.mjs".to_owned(), "config/b.mjs".to_owned()];
+    let key_for = |selected: Option<&str>| {
+        let files = KeyFiles {
+            support_files: support.clone(),
+            runner_config: selected.map(str::to_owned),
+            ..key_files()
+        };
+        ResultCache::open(&root.join(".fallow/mutation"), root, "vitest", files).key(
+            &ready("5.0.4", "v24.0.0"),
+            &mutant("m1"),
+            &["test/a.test.ts::adds".to_owned()],
+            &["test/a.test.ts".to_owned()],
+        )
+    };
+    assert_ne!(key_for(Some("config/a.mjs")), key_for(Some("config/b.mjs")));
+    assert_ne!(key_for(Some("config/a.mjs")), key_for(None));
 }
 
 /// Each field of `MutationRunOptions` and its effect on the result key. The

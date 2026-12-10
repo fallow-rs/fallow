@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { Worker } from "node:worker_threads";
 
 import { childHitsPath } from "../src/runtime/child.mjs";
-import { createChildCoverage } from "../src/runtime/child-coverage.mjs";
+import { createChildCoverage, reportChildHitsAtExit } from "../src/runtime/child-coverage.mjs";
+
+const PreCapturedCjsWorker = createRequire(import.meta.url)("node:worker_threads").Worker;
 
 const writeChildReport = (overlayPath, token, name, hits) => {
   const dir = childHitsPath(overlayPath);
@@ -94,4 +98,65 @@ test("a run marker that stays makes the file lose hits, also with a report", (t)
   const file = coverage.finishFile();
   assert.equal(file.lost, true);
   assert.deepEqual(file.hits, ["rkilled"]);
+});
+
+test("a node worker thread started during the file marks child coverage lost", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "fallow-child-coverage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const coverage = createChildCoverage(join(root, "overlay"));
+
+  const worker = new Worker("process.exit(0)", { eval: true });
+  await new Promise((resolve) => worker.once("exit", resolve));
+
+  const file = coverage.finishFile();
+  assert.equal(file.lost, true);
+});
+
+test("a pre-captured CJS Worker constructor marks child coverage lost, while a rejected constructor does not", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "fallow-child-coverage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const rejected = createChildCoverage(join(root, "overlay-rejected"));
+  assert.throws(() => new PreCapturedCjsWorker(123));
+  assert.equal(rejected.finishFile().lost, false);
+
+  const started = createChildCoverage(join(root, "overlay-started"));
+  const worker = new PreCapturedCjsWorker("process.exit(0)", { eval: true });
+  await new Promise((resolve) => worker.once("exit", resolve));
+  assert.equal(started.finishFile().lost, true);
+
+  class NamedWorker extends PreCapturedCjsWorker {
+    get threadId() {
+      return "pool-worker";
+    }
+  }
+  const subclassed = createChildCoverage(join(root, "overlay-subclassed"));
+  const sub = new NamedWorker("process.exit(0)", { eval: true });
+  await new Promise((resolve) => sub.once("exit", resolve));
+  assert.equal(subclassed.finishFile().lost, true);
+});
+
+test("reportChildHitsAtExit leaves its run marker when the child starts a worker thread", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "fallow-child-coverage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const overlayPath = join(root, "overlay");
+  let onEnd = null;
+  reportChildHitsAtExit(
+    overlayPath,
+    "11111111-1111-1111-1111-111111111111",
+    () => ({ hits: ["m1"], loaded: [] }),
+    (fn) => {
+      onEnd = fn;
+    },
+  );
+  const worker = new Worker("process.exit(0)", { eval: true });
+  await new Promise((resolve) => worker.once("exit", resolve));
+  onEnd();
+
+  const dir = childHitsPath(overlayPath);
+  assert.equal(existsSync(dir), true);
+  assert.equal(
+    readdirSync(dir).some((name) => name.endsWith(".run")),
+    true,
+  );
 });

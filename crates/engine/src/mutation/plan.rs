@@ -204,49 +204,56 @@ pub(super) fn build(
     build_staged(inputs, request).finish(inputs.root, request.probes)
 }
 
+impl<'a> Context<'a> {
+    fn new(inputs: &'a MutationPlanInputs<'a>, request: &'a MutationPlanRequest) -> Self {
+        let graph = inputs.graph.as_graph();
+        Self {
+            inputs,
+            request,
+            graph,
+            modules: inputs
+                .modules
+                .iter()
+                .map(|module| (module.file_id, module))
+                .collect(),
+            dead_files: inputs
+                .results
+                .unused_files
+                .iter()
+                .map(|finding| finding.file.path.as_path())
+                .collect(),
+            options: MutationOptions {
+                operators: request
+                    .operators
+                    .clone()
+                    .unwrap_or_else(|| Operator::DEFAULT.to_vec()),
+                ranges: None,
+                record_exports: request.record_exports,
+                observe: request.observe,
+                ..MutationOptions::default()
+            },
+            test_entries: FxHashMap::default(),
+            runner_unreached: FxHashSet::default(),
+            runner_entries: runner_entries(inputs),
+            database_files: database_files(graph),
+            build_tool: inputs
+                .framework_config_exports
+                .map(|exports| super::build_tool::build_tool_reach(graph, inputs.root, exports))
+                .unwrap_or_default(),
+            constant_parameters: super::constant_condition::ConstantParameters::new(
+                &inputs.results.constant_parameters,
+            ),
+            authored: authored_by_file(&request.authored),
+        }
+    }
+}
+
 pub(super) fn build_staged(
     inputs: &MutationPlanInputs<'_>,
     request: &MutationPlanRequest,
 ) -> StagedPlan {
-    let graph = inputs.graph.as_graph();
-    let mut context = Context {
-        inputs,
-        request,
-        graph,
-        modules: inputs
-            .modules
-            .iter()
-            .map(|module| (module.file_id, module))
-            .collect(),
-        dead_files: inputs
-            .results
-            .unused_files
-            .iter()
-            .map(|finding| finding.file.path.as_path())
-            .collect(),
-        options: MutationOptions {
-            operators: request
-                .operators
-                .clone()
-                .unwrap_or_else(|| Operator::DEFAULT.to_vec()),
-            ranges: None,
-            record_exports: request.record_exports,
-            observe: request.observe,
-            ..MutationOptions::default()
-        },
-        test_entries: FxHashMap::default(),
-        runner_unreached: FxHashSet::default(),
-        runner_entries: runner_entries(inputs),
-        database_files: database_files(graph),
-        build_tool: inputs
-            .framework_config_exports
-            .map(|exports| super::build_tool::build_tool_reach(graph, inputs.root, exports))
-            .unwrap_or_default(),
-        constant_parameters: super::constant_condition::ConstantParameters::new(
-            &inputs.results.constant_parameters,
-        ),
-        authored: authored_by_file(&request.authored),
-    };
+    let mut context = Context::new(inputs, request);
+    let graph = context.graph;
     let (candidates, unmatched_paths) = select_files(&context);
     let reachable: Vec<FileId> = candidates
         .iter()
@@ -279,7 +286,12 @@ pub(super) fn build_staged(
     files.retain(|file| runnable.contains(file.path.as_str()));
     let test_files = plan_test_files(&files);
     let reach = super::reach::test_reach(graph, inputs.root, &test_files);
-    let support = super::reach::support_files(graph, inputs.root, inputs.setup_files);
+    let support = super::reach::support_files(
+        graph,
+        inputs.root,
+        inputs.setup_files,
+        request.runner_config.as_deref(),
+    );
     let imports_root_manifest =
         imports_root_manifest(inputs, [&reach.files, &test_files, &support.files]);
     probe_inputs.retain(|path, _| runnable.contains(path.as_str()));
@@ -340,7 +352,12 @@ fn probe_files(
     }
     let graph = inputs.graph.as_graph();
     (
-        super::reach::config_files(graph, inputs.root, inputs.modules),
+        super::reach::config_files(
+            graph,
+            inputs.root,
+            inputs.modules,
+            request.runner_config.as_deref(),
+        ),
         worker_files(reach, support),
     )
 }

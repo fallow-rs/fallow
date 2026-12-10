@@ -221,12 +221,16 @@ fn setup_module(graph: &ModuleGraph, resolved: &Path) -> Option<FileId> {
         .map(|node| node.file_id)
 }
 
-/// The graph files of the runner config modules at `root`.
-fn config_modules(graph: &ModuleGraph, root: &Path) -> Vec<FileId> {
-    let configs: Vec<PathBuf> = RUNNER_CONFIG_MODULES
+/// The graph files of the runner config modules at `root`, plus an explicit
+/// `extra_config` path when set.
+fn config_modules(graph: &ModuleGraph, root: &Path, extra_config: Option<&str>) -> Vec<FileId> {
+    let mut configs: Vec<PathBuf> = RUNNER_CONFIG_MODULES
         .iter()
         .map(|name| root.join(name))
         .collect();
+    if let Some(extra) = extra_config {
+        configs.push(root.join(extra));
+    }
     graph
         .modules()
         .iter()
@@ -235,12 +239,209 @@ fn config_modules(graph: &ModuleGraph, root: &Path) -> Vec<FileId> {
         .collect()
 }
 
-/// The setup files, the runner config modules at the root, and their
-/// reach, sorted. A setup path that matches no graph file adds nothing.
+/// Extensions tried when resolving a relative specifier of a config file
+/// outside the module graph.
+const CONFIG_EXTENSIONS: [&str; 9] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json"];
+
+/// Script extensions parsed for transitive imports outside the module graph.
+const CONFIG_SCRIPT_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+/// Resolves a relative specifier (`./` or `../`) from `parent` on disk.
+fn resolve_relative_file(parent: &Path, specifier: &str) -> Option<PathBuf> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return None;
+    }
+    let clean = specifier.split(['?', '#']).next()?;
+    let base = parent.join(clean);
+    if base.is_file() {
+        return Some(base);
+    }
+    if let Some(ext) = base.extension().and_then(|e| e.to_str()) {
+        let alts: &[&str] = match ext {
+            "js" => &["ts", "tsx"],
+            "jsx" => &["tsx"],
+            "mjs" => &["mts"],
+            "cjs" => &["cts"],
+            _ => &[],
+        };
+        for alt in alts {
+            let candidate = base.with_extension(alt);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    for ext in CONFIG_EXTENSIONS {
+        let mut os = base.as_os_str().to_os_string();
+        os.push(".");
+        os.push(ext);
+        let candidate = PathBuf::from(os);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    for ext in CONFIG_EXTENSIONS {
+        let candidate = base.join(format!("index.{ext}"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Extracts relative specifiers from a script file outside the graph.
+/// Keeps all static imports and re-exports (including inline `type`
+/// specifiers, which can still load the module under `verbatimModuleSyntax`).
+fn ungraphed_specifiers(file: &Path) -> Vec<String> {
+    let is_script = file
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| CONFIG_SCRIPT_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
+    if !is_script {
+        return Vec::new();
+    }
+    let Ok(source) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let module = fallow_extract::parse_source_to_module(FileId(0), file, &source, 0, false);
+    module
+        .imports
+        .into_iter()
+        .map(|imp| imp.source)
+        .chain(module.re_exports.into_iter().map(|re| re.source))
+        .chain(module.dynamic_imports.into_iter().map(|imp| imp.source))
+        .chain(module.require_calls.into_iter().map(|req| req.source))
+        .collect()
+}
+
+/// Walks relative imports of config files that are outside `graph` (for
+/// example a `--runner-config` path excluded from discovery, or an excluded
+/// helper that a config imports). Returns the root-relative paths of those
+/// ungraphed files and any in-graph `FileId`s that they import.
+fn walk_ungraphed_config(
+    graph: &ModuleGraph,
+    root: &Path,
+    seeds: impl IntoIterator<Item = String>,
+) -> (Vec<FileId>, Vec<String>) {
+    let graph_paths: FxHashMap<&Path, FileId> = graph
+        .modules()
+        .iter()
+        .map(|node| (node.path.as_path(), node.file_id))
+        .collect();
+    let canonical_root = std::cell::OnceCell::new();
+    let mut visited = rustc_hash::FxHashSet::default();
+    let mut stack: Vec<PathBuf> = Vec::new();
+    let mut found_graph = Vec::new();
+    let mut found_files = BTreeSet::new();
+
+    for rel in seeds {
+        let path = root.join(&rel);
+        if let Some(&id) = graph_paths.get(path.as_path()) {
+            found_graph.push(id);
+            continue;
+        }
+        found_files.insert(rel);
+        if path.is_file() && visited.insert(path.clone()) {
+            stack.push(path);
+        }
+    }
+
+    while let Some(file) = stack.pop() {
+        let Some(parent) = file.parent() else {
+            continue;
+        };
+        for specifier in ungraphed_specifiers(&file) {
+            let Some(resolved) = resolve_relative_file(parent, &specifier) else {
+                continue;
+            };
+            let canonical = dunce::canonicalize(&resolved).unwrap_or(resolved);
+            let Some(rel) = key_path(&canonical, root, || {
+                canonical_root
+                    .get_or_init(|| dunce::canonicalize(root).ok())
+                    .as_deref()
+            }) else {
+                continue;
+            };
+            let joined = root.join(&rel);
+            if let Some(&id) = graph_paths
+                .get(joined.as_path())
+                .or_else(|| graph_paths.get(canonical.as_path()))
+            {
+                found_graph.push(id);
+                continue;
+            }
+            found_files.insert(rel);
+            if visited.insert(canonical.clone()) {
+                stack.push(canonical);
+            }
+        }
+    }
+
+    (found_graph, found_files.into_iter().collect())
+}
+
+/// Extends a graph traversal result with transitive relative imports of any
+/// ungraphed seed files (such as an excluded custom runner config or an
+/// excluded script imported by a config), feeding newly reached graph nodes
+/// back through `traverse`.
+fn complete_config_closure(
+    graph: &ModuleGraph,
+    root: &Path,
+    mut starts: Vec<FileId>,
+    extra_config: Option<&str>,
+    mut traverse: impl FnMut(&[FileId]) -> ReachedFiles,
+) -> ReachedFiles {
+    let mut seen_starts: rustc_hash::FxHashSet<FileId> = starts.iter().copied().collect();
+    let mut seen_external = rustc_hash::FxHashSet::default();
+    let mut pending_seeds: Vec<String> = extra_config.into_iter().map(str::to_owned).collect();
+    let mut ungraphed_files = BTreeSet::new();
+    let mut reached = ReachedFiles::default();
+
+    loop {
+        if !pending_seeds.is_empty() {
+            let (more_starts, more_files) =
+                walk_ungraphed_config(graph, root, std::mem::take(&mut pending_seeds));
+            for id in more_starts {
+                if seen_starts.insert(id) {
+                    starts.push(id);
+                }
+            }
+            ungraphed_files.extend(more_files);
+        }
+        if starts.is_empty() {
+            break;
+        }
+        reached = traverse(&starts);
+        for ext in &reached.external {
+            if seen_external.insert(ext.clone()) {
+                pending_seeds.push(ext.clone());
+            }
+        }
+        if pending_seeds.is_empty() {
+            break;
+        }
+    }
+
+    let mut files: BTreeSet<String> = reached.files.into_iter().collect();
+    let mut external: BTreeSet<String> = reached.external.into_iter().collect();
+    for file in ungraphed_files {
+        files.insert(file.clone());
+        external.insert(file);
+    }
+    ReachedFiles {
+        files: files.into_iter().collect(),
+        external: external.into_iter().collect(),
+    }
+}
+
+/// The setup files, the runner config modules at the root (and an explicit
+/// `extra_config`), and their reach, sorted. A setup path that matches no
+/// graph file adds nothing.
 pub(super) fn support_files(
     graph: &ModuleGraph,
     root: &Path,
     setup_files: &[PathBuf],
+    extra_config: Option<&str>,
 ) -> ReachedFiles {
     let mut starts: Vec<FileId> = setup_files
         .iter()
@@ -253,16 +454,16 @@ pub(super) fn support_files(
         })
         .filter_map(|resolved| setup_module(graph, &resolved))
         .collect();
-    starts.extend(config_modules(graph, root));
-    if starts.is_empty() {
-        return ReachedFiles::default();
-    }
-    let mut seen = vec![false; graph.module_count()];
-    with_external_files(graph, root, &reached(graph, &starts, &mut seen))
+    starts.extend(config_modules(graph, root, extra_config));
+    complete_config_closure(graph, root, starts, extra_config, |nodes| {
+        let mut seen = vec![false; graph.module_count()];
+        with_external_files(graph, root, &reached(graph, nodes, &mut seen))
+    })
 }
 
-/// The runner config modules at `root` and the files that they load when
-/// the runner loads the config, with their external files, sorted.
+/// The runner config modules at `root`, an explicit `extra_config` when set,
+/// and the files that they load when the runner loads the config, with their
+/// external files, sorted.
 ///
 /// The walk follows each import except one that the TypeScript transform
 /// always removes: an `import type` or `export type` declaration, and an
@@ -274,11 +475,9 @@ pub(super) fn config_files(
     graph: &ModuleGraph,
     root: &Path,
     modules: &[ModuleInfo],
+    extra_config: Option<&str>,
 ) -> Vec<String> {
-    let starts = config_modules(graph, root);
-    if starts.is_empty() {
-        return Vec::new();
-    }
+    let starts = config_modules(graph, root, extra_config);
     let infos: FxHashMap<FileId, &ModuleInfo> = modules
         .iter()
         .map(|module| (module.file_id, module))
@@ -302,8 +501,11 @@ pub(super) fn config_files(
             .map(|(target, _)| target)
             .collect()
     };
-    let mut seen = vec![false; graph.module_count()];
-    with_external_files(graph, root, &reached_through(&starts, &mut seen, loads)).files
+    complete_config_closure(graph, root, starts, extra_config, |nodes| {
+        let mut seen = vec![false; graph.module_count()];
+        with_external_files(graph, root, &reached_through(nodes, &mut seen, loads))
+    })
+    .files
 }
 
 /// True for a symbol of an import that the TypeScript transform always

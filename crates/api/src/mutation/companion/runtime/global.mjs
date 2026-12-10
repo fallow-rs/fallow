@@ -481,12 +481,47 @@ const createRuntime = () => {
   return runtime;
 };
 
+const PROBE_FUNCTION = "__fallow_m_r";
+const PROBE_FALLBACK = Symbol.for("fallow.mutation.probeFallback");
+
+const createProbeFallback = () => {
+  const fallback = (ordinal, key) => {
+    const current = globalThis[GLOBAL_NAME];
+    if (current && typeof current.r === "function") current.r(`r${key}.${ordinal}`);
+  };
+  Object.defineProperty(fallback, PROBE_FALLBACK, { value: true });
+  return fallback;
+};
+
+/**
+ * Installs a global `__fallow_m_r` fallback so function bodies copied out of
+ * their module (for example via `fn.toString()` and `new Function`) still
+ * record their entry probe when no module-local prelude is in scope. Probed
+ * modules shadow this binding with their own epoch-cached prelude function.
+ */
+const installProbeFallback = () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, PROBE_FUNCTION);
+  if (descriptor && "value" in descriptor && descriptor.value?.[PROBE_FALLBACK] === true) return;
+  if (descriptor && !descriptor.configurable) {
+    if ("value" in descriptor && descriptor.writable) {
+      globalThis[PROBE_FUNCTION] = createProbeFallback();
+    }
+    return;
+  }
+  Object.defineProperty(globalThis, PROBE_FUNCTION, {
+    value: createProbeFallback(),
+    configurable: true,
+    writable: true,
+  });
+};
+
 /**
  * Installs `globalThis.__fallowMutation` and returns the adapter control
  * object. A second call returns the control object of the installed runtime,
  * so two module instances of this file share one state.
  */
 export const installFallowMutation = () => {
+  installProbeFallback();
   const existing = globalThis[GLOBAL_NAME];
   if (existing?.[CONTROL]) {
     return existing[CONTROL];

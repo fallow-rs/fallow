@@ -468,29 +468,8 @@ fn same_run(
             return Err(KeepCause::at(KeepReason::ChangedEnteredFunction, path).named(&body.key));
         }
     }
-    let names: BTreeSet<&String> = recorded
-        .bindings
-        .keys()
-        .chain(current.bindings.keys())
-        .collect();
-    let named = |list: &[String], name: &String| list.binary_search(name).is_ok();
-    for name in names {
-        if recorded.bindings.get(name) == current.bindings.get(name) {
-            continue;
-        }
-        let used = named(&recorded.skeleton_refs, name)
-            || named(&current.skeleton_refs, name)
-            || entered.iter().any(|body| named(&body.refs, name))
-            || (!recorded.bindings.contains_key(name) && named(&recorded.refs, name));
-        let cause = || KeepCause::at(KeepReason::ChangedBinding, path).named(name);
-        if used {
-            return Err(cause().via(Reader::File(path)));
-        }
-        if (recorded.exports_name(name) || current.exports_name(name))
-            && let Some(reader) = readers.reader(name)
-        {
-            return Err(cause().via(reader));
-        }
+    if let Some(cause) = changed_binding_cause(path, recorded, current, entered, readers) {
+        return Err(cause);
     }
     let reexports: BTreeSet<&String> = recorded
         .reexports
@@ -508,6 +487,45 @@ fn same_run(
         }
     }
     Ok(())
+}
+
+/// The keep cause for the first changed binding of `path` that code of the
+/// test file can observe, or `None` when no changed binding is observable.
+fn changed_binding_cause(
+    path: &str,
+    recorded: &Outline,
+    current: &Outline,
+    entered: &[&OutlineBody],
+    readers: &Readers<'_, '_>,
+) -> Option<KeepCause> {
+    let names: BTreeSet<&String> = recorded
+        .bindings
+        .keys()
+        .chain(current.bindings.keys())
+        .collect();
+    let opaque_local =
+        recorded.skeleton_loads || current.skeleton_loads || entered.iter().any(|body| body.loads);
+    let named = |list: &[String], name: &String| list.binary_search(name).is_ok();
+    for name in names {
+        if recorded.bindings.get(name) == current.bindings.get(name) {
+            continue;
+        }
+        let used = opaque_local
+            || named(&recorded.skeleton_refs, name)
+            || named(&current.skeleton_refs, name)
+            || entered.iter().any(|body| named(&body.refs, name))
+            || (!recorded.bindings.contains_key(name) && named(&recorded.refs, name));
+        let cause = || KeepCause::at(KeepReason::ChangedBinding, path).named(name);
+        if used {
+            return Some(cause().via(Reader::File(path)));
+        }
+        if (recorded.exports_name(name) || current.exports_name(name))
+            && let Some(reader) = readers.reader(name)
+        {
+            return Some(cause().via(reader));
+        }
+    }
+    None
 }
 
 /// True when a test file that loaded a file with `outline` and entered the
@@ -530,7 +548,9 @@ fn observes_declarator(
         list.binary_search_by(|item| item.as_str().cmp(name))
             .is_ok()
     };
-    named(&outline.skeleton_refs)
+    outline.skeleton_loads
+        || entered.iter().any(|body| body.loads)
+        || named(&outline.skeleton_refs)
         || entered.iter().any(|body| named(&body.refs))
         || (outline.exports_name(name) && readers.reader(name).is_some())
 }
