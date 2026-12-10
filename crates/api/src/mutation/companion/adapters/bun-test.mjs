@@ -199,14 +199,11 @@ const hasFailedCase = (cases) => cases.some((testCase) => testCase.status === "f
 /**
  * True for a non-zero exit with no failed test: a failure outside a test,
  * for example a test file that throws when it loads, or an unhandled error.
- * A filter that matches no test also exits non-zero; the run then has no
- * executed test.
+ * A signal exit is a runner fault, not a test or load failure. A filter that
+ * matches no test also exits non-zero; the run then has no executed test.
  */
 const failedOutsideTests = (exit, cases) =>
-  exit.code !== 0 && !hasFailedCase(cases) && !NO_MATCH.test(exit.stderr);
-
-const exitReason = (exit) =>
-  exit.signal === null ? `exit code ${exit.code}` : `signal ${exit.signal}`;
+  exit.signal === null && exit.code !== 0 && !hasFailedCase(cases) && !NO_MATCH.test(exit.stderr);
 
 /** The first error line of the Bun output, or the end of the output. */
 const errorDetail = (stderr) => {
@@ -215,16 +212,25 @@ const errorDetail = (stderr) => {
   return lines.find((line) => ERROR_LINE.test(line)) ?? nonEmpty.slice(-5).join("\n");
 };
 
-/** Gives the errors outside a test of one process. */
-const processErrors = (exit, cases, file) =>
-  failedOutsideTests(exit, cases)
+const signalMessage = (signal, stderr) => {
+  const detail = errorDetail(stderr);
+  return detail.length === 0
+    ? `bun test ended on signal ${signal}`
+    : `bun test ended on signal ${signal}: ${detail}`;
+};
+
+/** Gives the errors outside a test of one process, or its signal termination. */
+const processErrors = (exit, cases, file) => {
+  if (exit.signal !== null) return [{ message: signalMessage(exit.signal, exit.stderr), file }];
+  return failedOutsideTests(exit, cases)
     ? [
         {
-          message: `bun test failed outside a test (${exitReason(exit)}): ${errorDetail(exit.stderr)}`,
+          message: `bun test failed outside a test (exit code ${exit.code}): ${errorDetail(exit.stderr)}`,
           file,
         },
       ]
     : [];
+};
 
 const isOrdered = (ran, rows, randomized) =>
   !randomized && rows.length === ran.length && !rows.some((row) => row.overlap);
@@ -417,6 +423,7 @@ const fileResult = ({ file, exit, junit, hits, randomized, durationMs }) => {
     staticHits: new Set(rows.flatMap((row) => row.static_hits)),
     loaded: new Set(rows.flatMap((row) => row.loaded)),
     timedOut: false,
+    signalled: exit.signal !== null,
     errors: processErrors(exit, cases, file),
     durationMs,
   };

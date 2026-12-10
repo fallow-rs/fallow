@@ -75,8 +75,9 @@ use stored::{FirstRun, FirstRuns, job_key, journal_first_run, journal_retry, rec
 
 use control::{
     CONFIRMATION_RUN_FAILURE, CONTROL_RUN_FAILURE, ControlCheck, ControlMemo, ControlOutcome,
-    ControlVerdict, FailedTest, RESTARTED_DRY_RUN_FAILURE, control_fault, first_line,
-    note_control_failures, note_restarted_baseline_failure, parallel_state_hint, sorted_tests,
+    ControlVerdict, FailedTest, RESTARTED_DRY_RUN_FAILURE, control_fault, control_outcome,
+    first_line, note_control_failures, note_restarted_baseline_failure, parallel_state_hint,
+    sorted_tests,
 };
 
 /// The extra wait of the watchdog after `timeout_ms` (section 8).
@@ -983,13 +984,7 @@ impl<'a> Worker<'a> {
             ));
         };
         let outcome = match link.request(&request, watchdog) {
-            // A timeout is checked first: a test that the timeout stopped
-            // is no evidence about the run path or about the test.
-            Ok(Response::Run(result)) if result.status == RunStatus::Timeout => {
-                ControlOutcome::TimedOut(format!("a test ran longer than {timeout_ms} ms"))
-            }
-            Ok(Response::Run(result)) => control_fault(&tests, &result)
-                .map_or(ControlOutcome::Passed, ControlOutcome::Failed),
+            Ok(Response::Run(result)) => control_outcome(&tests, &result, timeout_ms),
             Ok(_) => ControlOutcome::Fault("run gave no run_result".to_owned()),
             Err(LinkFault::Timeout) => ControlOutcome::TimedOut(format!(
                 "the companion gave no result within {} ms",

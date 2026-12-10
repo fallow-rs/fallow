@@ -316,14 +316,15 @@ const emptySummary = () => ({
 /**
  * Creates the dry run and the run of an adapter that starts one test process
  * for each test file. `runFile(file, options)` runs one file and gives
- * `{ tests, staticHits, loaded, shared, timedOut, errors, durationMs }`. Each
+ * `{ tests, staticHits, loaded, shared, timedOut, signalled, errors, durationMs }`. Each
  * test has `testId`, `name`, `parts`, `line`, `durationMs`, `status`,
  * `failureKind`, `error` (the first error of a failed test, or null) and
  * `hits`. `shared` is true when a hit cannot name its test.
  * `timedOut` is true when the timeout stopped the whole file process, so a
- * requested test with no result timed out. The options are `mutantId` (null
- * in a dry run), `timeoutMs`, `pattern` (the source of a name pattern) and
- * `bail`.
+ * requested test with no result timed out. `signalled` is true when a signal
+ * ended the file process, so the run is a runtime error. The options are
+ * `mutantId` (null in a dry run), `timeoutMs`, `pattern` (the source of a
+ * name pattern) and `bail`.
  */
 const createChildProcessRunner = ({ runnerName, init, testFiles, runFile, workDir }) => {
   const testIndex = new Map();
@@ -393,6 +394,8 @@ const createChildProcessRunner = ({ runnerName, init, testFiles, runFile, workDi
     const started = performance.now();
     const tests = [];
     const errors = [];
+    const signalErrors = [];
+    let runtimeError = false;
     for (const { file, entries } of groupRequestedTests(requested, testIndex)) {
       const result = await runFile(file, {
         mutantId: request.mutant_id,
@@ -401,15 +404,21 @@ const createChildProcessRunner = ({ runnerName, init, testFiles, runFile, workDi
         bail: request.bail,
       });
       tests.push(...runEntries(result, entries, wanted, directories));
-      errors.push(...result.errors);
-      if (request.bail && hasFailure(tests, errors)) break;
+      if (result.signalled === true) {
+        runtimeError = true;
+        signalErrors.push(...result.errors);
+      } else {
+        errors.push(...result.errors);
+      }
+      if (request.bail && (hasFailure(tests, errors) || runtimeError)) break;
     }
     return runResult({
       mutantId: request.mutant_id,
       tests,
-      errors,
+      errors: [...signalErrors, ...errors],
       requestedCount: requested.length,
       durationMs: performance.now() - started,
+      runtimeError,
     });
   };
 

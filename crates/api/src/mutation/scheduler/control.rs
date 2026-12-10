@@ -120,6 +120,27 @@ pub(super) fn control_fault(tests: &[String], result: &RunResult) -> Option<Cont
     None
 }
 
+/// Maps one control-run response to a [`ControlOutcome`]. Timeouts stay
+/// `TimedOut`. A companion `runtime_error` with executed tests or an error
+/// message (such as a signal-terminated test process) is a transient `Fault`
+/// so it does not memoize a failed control set. A zero-test run with no error
+/// stays on `control_fault` so the self-check still reports `no_tests`.
+pub(super) fn control_outcome(
+    tests: &[String],
+    result: &RunResult,
+    timeout_ms: u64,
+) -> ControlOutcome {
+    if result.status == RunStatus::Timeout {
+        return ControlOutcome::TimedOut(format!("a test ran longer than {timeout_ms} ms"));
+    }
+    if result.status == RunStatus::RuntimeError
+        && (result.tests_executed > 0 || !result.unhandled_errors.is_empty())
+    {
+        return ControlOutcome::Fault(super::classification::runtime_error_reason(result));
+    }
+    control_fault(tests, result).map_or(ControlOutcome::Passed, ControlOutcome::Failed)
+}
+
 /// The message of a test that fails in a control run. The dry run runs the
 /// whole test file, and a mutant run runs only the covering tests.
 pub(super) const CONTROL_RUN_FAILURE: &str = "the test fails in a mutant run with no active mutant, but passed in the dry run of its whole file; it can depend on another test of its file";
