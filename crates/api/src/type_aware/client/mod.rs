@@ -43,8 +43,10 @@ use super::manifest::{
 #[cfg(test)]
 use super::manifest::{BACKEND_FAMILY, BACKEND_VERSION};
 use super::transport::{TypeAwareError, TypeAwareOutcome};
+#[cfg(test)]
+use api_surface::apply_api_surface;
 use api_surface::{
-    api_surface_result, decode_api_surface, decode_api_surface_data, empty_api_surface_result,
+    apply_api_surface_mutation, decode_api_surface, decode_api_surface_data, plan_api_surface,
 };
 use contract_decision::{contract_relation_phrase, deciding_contract};
 use empty::empty_semantic_outcome;
@@ -2113,95 +2115,6 @@ fn aggregate_completeness<'a>(
         .map(|result| result.status)
         .max_by_key(|status| semantic_completeness_rank(*status))
         .unwrap_or(SemanticCompleteness::Complete)
-}
-
-#[cfg(test)]
-fn apply_api_surface(
-    root: &Path,
-    results: &mut AnalysisResults,
-    query: &SemanticQuery,
-    result: &SemanticQueryResponse,
-) -> Result<ApiSurfaceResult, TypeAwareError> {
-    let (surface, mutation) = plan_api_surface(root, query, result)?;
-    apply_api_surface_mutation(results, mutation);
-    Ok(surface)
-}
-
-fn plan_api_surface(
-    root: &Path,
-    query: &SemanticQuery,
-    result: &SemanticQueryResponse,
-) -> Result<(ApiSurfaceResult, ApiSurfaceMutation), TypeAwareError> {
-    let Some(data) = decode_api_surface_data(query, result)? else {
-        return Ok((
-            empty_api_surface_result(result),
-            ApiSurfaceMutation::default(),
-        ));
-    };
-    let surface = api_surface_result(result, data.clone());
-    let retention = data
-        .private_leak_confirmation
-        .confirmation_complete
-        .then(|| PrivateLeakRetention {
-            requested_candidate_count: data.private_leak_confirmation.requested_candidate_count,
-            confirmed_candidate_ids: data
-                .private_leak_confirmation
-                .confirmed_candidate_ids
-                .iter()
-                .copied()
-                .collect(),
-        });
-    let upserts = data
-        .leaks
-        .iter()
-        .zip(&surface.private_type_leaks)
-        .map(|(wire, semantic)| PrivateLeakUpsert {
-            evidence_path: root.join(&wire.evidence.path),
-            export_name: wire.exposed_symbol.exported_name.clone(),
-            type_name: wire.private_declaration.local_name.clone(),
-            line: wire.evidence.line,
-            col: wire.evidence.col,
-            semantic: semantic.clone(),
-        })
-        .collect();
-    Ok((surface, ApiSurfaceMutation { retention, upserts }))
-}
-
-fn apply_api_surface_mutation(results: &mut AnalysisResults, mutation: ApiSurfaceMutation) {
-    if let Some(retention) = mutation.retention {
-        let mut candidate_id = 0_usize;
-        results.private_type_leaks.retain(|_| {
-            let keep = candidate_id >= retention.requested_candidate_count
-                || retention.confirmed_candidate_ids.contains(&candidate_id);
-            candidate_id += 1;
-            keep
-        });
-    }
-    for upsert in mutation.upserts {
-        attach_or_add_private_type_leak(results, upsert);
-    }
-}
-
-fn attach_or_add_private_type_leak(results: &mut AnalysisResults, upsert: PrivateLeakUpsert) {
-    if let Some(existing) = results.private_type_leaks.iter_mut().find(|finding| {
-        finding.leak.path == upsert.evidence_path
-            && finding.leak.export_name == upsert.export_name
-            && finding.leak.type_name == upsert.type_name
-    }) {
-        existing.leak.semantic = Some(upsert.semantic);
-        return;
-    }
-    results
-        .private_type_leaks
-        .push(PrivateTypeLeakFinding::with_actions(PrivateTypeLeak {
-            path: upsert.evidence_path,
-            export_name: upsert.export_name,
-            type_name: upsert.type_name,
-            line: upsert.line,
-            col: upsert.col,
-            span_start: 0,
-            semantic: Some(upsert.semantic),
-        }));
 }
 
 fn response_project_config_hash(projects: &[SemanticProjectResponse]) -> String {
