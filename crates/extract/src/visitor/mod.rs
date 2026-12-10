@@ -34,6 +34,7 @@ pub(crate) mod react;
 mod visit_impl;
 #[path = "visit_impl_worker_env.rs"]
 mod worker_env;
+pub(crate) use proof_sites::{BlockWrappers, root_value_wrapper_bindings};
 pub(crate) use record_extend::{extend_member_accesses, extend_whole_object_uses};
 pub(crate) use semantic_calls::mark_template_callers;
 pub(crate) use ssr_load_module::{ssr_load_module_call, ssr_load_module_source};

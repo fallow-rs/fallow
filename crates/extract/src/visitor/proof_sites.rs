@@ -21,7 +21,7 @@ use oxc_ast::ast::{
     VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_span::Span;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::extract::{
     CallDeclarator, ProofFacts, ProofTypeAlias, ProofTypeForm, ProofTypeSite, ProofTypeTarget,
@@ -52,10 +52,10 @@ pub(super) struct ProofScan {
     /// wrapper names.
     candidates: FxHashSet<Span>,
     /// The value wrapper names around the type that the collection visits.
-    wrappers: Vec<Span>,
+    wrappers: Vec<(Span, &'static str)>,
     /// Each value wrapper name and the start of a recorded type inside it.
     /// The type stays only when the wrapper name is the global type.
-    wrapped: Vec<(Span, u32)>,
+    wrapped: Vec<(Span, &'static str, u32)>,
     /// The start of each target of each type alias in `proof_facts`.
     alias_starts: Vec<Box<[u32]>>,
     /// Whether the program is a declaration file, where each declaration
@@ -64,6 +64,96 @@ pub(super) struct ProofScan {
     /// The number of `declare namespace` bodies around the visited node.
     /// Each declaration inside such a body is ambient.
     declared_namespace_depth: u32,
+    /// The value wrapper facts of an SFC script block that the other script
+    /// blocks of the component can change.
+    block_wrappers: BlockWrappers,
+}
+
+/// The value wrapper facts of the script blocks of one SFC. The compiler of
+/// the component joins the top level of the blocks. So a value wrapper name
+/// that one block declares or imports can shadow the global wrapper in
+/// another block, where the semantic pass of the block sees no binding.
+#[derive(Default)]
+pub struct BlockWrappers {
+    /// The value wrapper names that a block declares or imports at the top
+    /// level, as a binding that a type can reference.
+    declared: Vec<&'static str>,
+    /// Each kept type site inside a value wrapper that no binding of its
+    /// block declares: the wrapper name and the start of the site.
+    sites: Vec<(&'static str, u32)>,
+    /// Each kept type alias target inside such a wrapper: the wrapper name,
+    /// the alias index and the target index in the proof facts.
+    alias_targets: Vec<(&'static str, usize, usize)>,
+}
+
+impl BlockWrappers {
+    /// Add the facts of the next script block. `alias_base` is the number of
+    /// type aliases in the merged proof facts before the block merges.
+    pub(crate) fn extend(&mut self, block: Self, alias_base: usize) {
+        self.declared.extend(block.declared);
+        self.sites.extend(block.sites);
+        self.alias_targets.extend(
+            block
+                .alias_targets
+                .into_iter()
+                .map(|(name, alias, target)| (name, alias_base + alias, target)),
+        );
+    }
+
+    /// Drop each type site and alias target inside a value wrapper whose
+    /// name a script block of the component declares or imports.
+    pub(crate) fn drop_shadowed(&self, facts: &mut Option<Box<ProofFacts>>) {
+        let shadowed = |name: &&'static str| self.declared.contains(name);
+        let sites: FxHashSet<u32> = self
+            .sites
+            .iter()
+            .filter(|(name, _)| shadowed(name))
+            .map(|(_, start)| *start)
+            .collect();
+        let targets: FxHashSet<(usize, usize)> = self
+            .alias_targets
+            .iter()
+            .filter(|(name, _, _)| shadowed(name))
+            .map(|(_, alias, target)| (*alias, *target))
+            .collect();
+        if sites.is_empty() && targets.is_empty() {
+            return;
+        }
+        let Some(merged) = facts.as_deref_mut() else {
+            return;
+        };
+        merged
+            .type_sites
+            .retain(|site| !sites.contains(&site.span_start));
+        for (alias_index, alias) in merged.type_aliases.iter_mut().enumerate() {
+            let mut target_index = 0;
+            alias.targets.retain(|_| {
+                let keep = !targets.contains(&(alias_index, target_index));
+                target_index += 1;
+                keep
+            });
+        }
+        merged
+            .type_aliases
+            .retain(|alias| !alias.targets.is_empty());
+        if merged.is_empty() {
+            *facts = None;
+        }
+    }
+}
+
+/// The value wrapper names that a top-level binding of the program declares
+/// or imports, when a type can reference the binding.
+pub fn root_value_wrapper_bindings(scoping: &oxc_semantic::Scoping) -> Vec<&'static str> {
+    VALUE_WRAPPERS
+        .iter()
+        .copied()
+        .filter(|name| {
+            scoping
+                .get_root_binding((*name).into())
+                .is_some_and(|symbol| scoping.symbol_flags(symbol).can_be_referenced_by_type())
+        })
+        .collect()
 }
 
 impl ModuleInfoExtractor {
@@ -305,10 +395,10 @@ impl ModuleInfoExtractor {
             return;
         }
         if member_path.is_empty()
-            && VALUE_WRAPPERS.contains(&root)
+            && let Some(wrapper) = VALUE_WRAPPERS.iter().copied().find(|name| *name == root)
             && let Some(arguments) = &reference.type_arguments
         {
-            self.proof_scan.wrappers.push(root_span);
+            self.proof_scan.wrappers.push((root_span, wrapper));
             for argument in &arguments.params {
                 self.collect_value_types(argument, found);
             }
@@ -330,8 +420,11 @@ impl ModuleInfoExtractor {
     /// collection visits.
     fn record_wrapped(&mut self, start: u32) {
         let scan = &mut self.proof_scan;
-        scan.wrapped
-            .extend(scan.wrappers.iter().map(|wrapper| (*wrapper, start)));
+        scan.wrapped.extend(
+            scan.wrappers
+                .iter()
+                .map(|(span, name)| (*span, *name, start)),
+        );
     }
 
     /// Enter (`true`) or leave (`false`) a namespace body. A `declare
@@ -365,13 +458,20 @@ impl ModuleInfoExtractor {
     /// binding of the script declares. A type parameter, a local type
     /// declaration, or another inner binding that shadows an imported proof
     /// type names another type. An unresolved root can name an import of
-    /// another script block of the same component.
+    /// another script block of the same component. For an SFC script block,
+    /// `root_wrappers` holds the value wrapper names that the block declares,
+    /// and the kept types inside an unresolved wrapper wait for the check of
+    /// the other blocks.
     pub(crate) fn retain_module_scope_proof_roots(
         &mut self,
         module_scope: &FxHashSet<Span>,
         unresolved: &FxHashSet<Span>,
+        root_wrappers: Vec<&'static str>,
     ) {
         let scan = std::mem::take(&mut self.proof_scan);
+        if self.sfc_script {
+            self.proof_scan.block_wrappers.declared = root_wrappers;
+        }
         if scan.candidates.is_empty() {
             return;
         }
@@ -381,12 +481,15 @@ impl ModuleInfoExtractor {
             .filter(|span| module_scope.contains(*span) || unresolved.contains(*span))
             .map(|span| span.start)
             .collect();
-        let dropped: FxHashSet<u32> = scan
-            .wrapped
-            .iter()
-            .filter(|(wrapper, _)| !unresolved.contains(wrapper))
-            .map(|(_, start)| *start)
-            .collect();
+        let mut dropped: FxHashSet<u32> = FxHashSet::default();
+        let mut open_wrappers: FxHashMap<u32, Vec<&'static str>> = FxHashMap::default();
+        for (wrapper, name, start) in &scan.wrapped {
+            if unresolved.contains(wrapper) {
+                open_wrappers.entry(*start).or_default().push(name);
+            } else {
+                dropped.insert(*start);
+            }
+        }
         let keeps = |target: &ProofTypeTarget, start: u32| {
             !dropped.contains(&start)
                 && match target {
@@ -397,20 +500,54 @@ impl ModuleInfoExtractor {
         self.proof_facts
             .type_sites
             .retain(|site| keeps(&site.target, site.span_start));
-        for (alias, starts) in self
-            .proof_facts
-            .type_aliases
-            .iter_mut()
-            .zip(&scan.alias_starts)
-        {
-            let mut starts = starts.iter();
-            alias
-                .targets
-                .retain(|target| starts.next().is_some_and(|start| keeps(target, *start)));
+        let aliases = std::mem::take(&mut self.proof_facts.type_aliases);
+        let mut alias_starts = Vec::new();
+        for (mut alias, starts) in aliases.into_iter().zip(&scan.alias_starts) {
+            let mut starts = starts.iter().copied();
+            let mut kept_starts = Vec::new();
+            alias.targets.retain(|target| {
+                let start = starts.next().unwrap_or(u32::MAX);
+                let keep = keeps(target, start);
+                if keep {
+                    kept_starts.push(start);
+                }
+                keep
+            });
+            if !alias.targets.is_empty() {
+                self.proof_facts.type_aliases.push(alias);
+                alias_starts.push(kept_starts);
+            }
         }
-        self.proof_facts
-            .type_aliases
-            .retain(|alias| !alias.targets.is_empty());
+        if self.sfc_script && !open_wrappers.is_empty() {
+            self.record_open_wrappers(&open_wrappers, &alias_starts);
+        }
+    }
+
+    /// Keep the types inside a value wrapper that no binding of this SFC
+    /// script block declares, for the check of the other blocks.
+    fn record_open_wrappers(
+        &mut self,
+        open_wrappers: &FxHashMap<u32, Vec<&'static str>>,
+        alias_starts: &[Vec<u32>],
+    ) {
+        let block = &mut self.proof_scan.block_wrappers;
+        for site in &self.proof_facts.type_sites {
+            for name in open_wrappers.get(&site.span_start).into_iter().flatten() {
+                block.sites.push((name, site.span_start));
+            }
+        }
+        for (alias_index, starts) in alias_starts.iter().enumerate() {
+            for (target_index, start) in starts.iter().enumerate() {
+                for name in open_wrappers.get(start).into_iter().flatten() {
+                    block.alias_targets.push((name, alias_index, target_index));
+                }
+            }
+        }
+    }
+
+    /// The value wrapper facts of this SFC script block.
+    pub(crate) fn take_proof_block_wrappers(&mut self) -> BlockWrappers {
+        std::mem::take(&mut self.proof_scan.block_wrappers)
     }
 }
 
@@ -601,6 +738,17 @@ pub(super) fn remap_starts(facts: &mut ProofFacts, remap_start: &mut impl FnMut(
         for target in &mut alias.targets {
             remap_target(target, remap_start);
         }
+    }
+}
+
+/// Move the site starts of the value wrapper facts of an SFC script block
+/// with `remap_start`, as [`remap_starts`] moves the proof facts.
+pub(super) fn remap_block_wrapper_starts(
+    scan: &mut ProofScan,
+    remap_start: &mut impl FnMut(u32) -> u32,
+) {
+    for (_, start) in &mut scan.block_wrappers.sites {
+        *start = remap_start(*start);
     }
 }
 

@@ -896,6 +896,69 @@ fn proof_forging_reports_a_module_augmentation_only_of_a_proof_type() {
 }
 
 #[test]
+fn proof_forging_treats_a_wrapper_name_of_any_script_block_as_shadowed() {
+    assert_eq!(
+        brand_project(&[
+            (
+                "src/Wrapper.vue",
+                "<script lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 type Promise<T> = (value: T) => void;\n\
+                 </script>\n\
+                 <script setup lang=\"ts\">\n\
+                 const sink = (() => {}) as Promise<Brand>;\n\
+                 type Wrapped = Promise<Brand> | null;\n\
+                 const viaAlias = null as unknown as Wrapped;\n\
+                 </script>\n\
+                 <template>{{ sink }}{{ viaAlias }}</template>\n",
+            ),
+            (
+                "src/Reverse.vue",
+                "<script lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 export const sink = (() => {}) as Array<Brand>;\n\
+                 </script>\n\
+                 <script setup lang=\"ts\">\n\
+                 type Array<T> = (value: T) => void;\n\
+                 const local: Array<string> = () => {};\n\
+                 </script>\n\
+                 <template>{{ local }}</template>\n",
+            ),
+            (
+                "src/Global.vue",
+                "<script lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 </script>\n\
+                 <script setup lang=\"ts\">\n\
+                 const real = null as unknown as Promise<Brand>;\n\
+                 </script>\n\
+                 <template>{{ real }}</template>\n",
+            ),
+            (
+                "src/Wrap.svelte",
+                "<script context=\"module\" lang=\"ts\">\n\
+                 import type { Brand } from './proofs/brand';\n\
+                 type Readonly<T> = (value: T) => void;\n\
+                 </script>\n\
+                 <script lang=\"ts\">\n\
+                 const sink = (() => {}) as Readonly<Brand>;\n\
+                 </script>\n\
+                 <p>{sink}</p>\n",
+            ),
+            (
+                "src/main.ts",
+                "import Wrapper from './Wrapper.vue';\n\
+                 import Reverse from './Reverse.vue';\n\
+                 import Global from './Global.vue';\n\
+                 import Wrap from './Wrap.svelte';\n\
+                 export { Wrapper, Reverse, Global, Wrap };\n",
+            ),
+        ]),
+        [pair("src/Global.vue", "forged proof Brand (as)")]
+    );
+}
+
+#[test]
 fn proof_forging_follows_a_named_forward_of_a_namespace_re_export() {
     let results = analyze_gdp_project(
         &[

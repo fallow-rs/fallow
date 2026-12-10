@@ -119,6 +119,15 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     // props/emits above. Remap the entries this script contributes onto the SFC
     // source via the script byte offset so the finding line/col points at the
     // real `dispatch(...)` call, not a body-relative position.
+    let alias_base = input
+        .combined
+        .proof_facts
+        .as_ref()
+        .map_or(0, |facts| facts.type_aliases.len());
+    input
+        .shared_scope_references
+        .proof_wrappers
+        .extend(extractor.take_proof_block_wrappers(), alias_base);
     let dispatch_base = input.combined.svelte_dispatched_events.len();
     input
         .html_template_assets
@@ -143,6 +152,9 @@ pub(super) struct SharedScopeReferences {
     values: FxHashSet<String>,
     types: FxHashSet<String>,
     visible_imports: FxHashSet<String>,
+    /// The value wrapper names that each block declares, and the proof
+    /// types inside a wrapper that no binding of their block declares.
+    proof_wrappers: crate::visitor::BlockWrappers,
 }
 
 impl SharedScopeReferences {
@@ -191,11 +203,16 @@ impl SharedScopeReferences {
 
 /// Credit each import of the seen script block that the seeing block uses.
 /// Such a binding is not unused, and it gets the value or type classification
-/// of the references.
+/// of the references. Then drop each proof type inside a value wrapper whose
+/// name a block of the component declares: in the joined scope, that name is
+/// not the global wrapper.
 pub(super) fn credit_shared_scope_references(
     references: &SharedScopeReferences,
     combined: &mut ModuleInfo,
 ) {
+    references
+        .proof_wrappers
+        .drop_shadowed(&mut combined.proof_facts);
     let mut names: Vec<&String> = references
         .visible_imports
         .iter()

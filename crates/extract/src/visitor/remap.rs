@@ -31,6 +31,7 @@ impl ModuleInfoExtractor {
             reference.span_start = remap_start(reference.span_start);
         }
         super::proof_sites::remap_starts(&mut self.proof_facts, &mut remap_start);
+        super::proof_sites::remap_block_wrapper_starts(&mut self.proof_scan, &mut remap_start);
         for contract in &mut self.function_contracts.declarations {
             contract.span_start = remap_start(contract.span_start);
             for param in &mut contract.params {

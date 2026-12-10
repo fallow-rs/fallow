@@ -1464,6 +1464,8 @@ pub struct SemanticUsage {
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The module binding candidate spans that no binding declares.
     unresolved_reference_spans: rustc_hash::FxHashSet<Span>,
+    /// The value wrapper names, such as `Promise`, of the top-level type bindings.
+    root_value_wrappers: Vec<&'static str>,
     subclass_binding_reference_spans: rustc_hash::FxHashMap<Span, Span>,
     subclass_namespace_reference_spans: rustc_hash::FxHashSet<Span>,
     subclass_immutable_reference_spans: rustc_hash::FxHashSet<Span>,
@@ -1723,6 +1725,7 @@ fn compute_semantic_usage_with_candidates(
         mock_api_reference_spans,
         module_binding_reference_spans,
         unresolved_reference_spans,
+        root_value_wrappers: crate::visitor::root_value_wrapper_bindings(scoping),
         subclass_binding_reference_spans: subclass.bindings,
         subclass_namespace_reference_spans: subclass.namespaces,
         subclass_immutable_reference_spans: subclass.immutable,

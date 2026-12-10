@@ -40,6 +40,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
     extractor.retain_module_scope_proof_roots(
         &semantic_usage.module_binding_reference_spans,
         &semantic_usage.unresolved_reference_spans,
+        std::mem::take(&mut semantic_usage.root_value_wrappers),
     );
     extractor.set_subclass_binding_provenance(
         std::mem::take(&mut semantic_usage.subclass_binding_reference_spans),
