@@ -1043,20 +1043,36 @@ fn check_has_config_file_returns_false_for_plugin_without_config_patterns() {
 }
 
 #[test]
-fn discover_config_files_skips_resolved_plugins() {
+fn discover_config_files_skips_exact_resolved_configs_and_keeps_siblings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = root.join("packages/core");
+    std::fs::create_dir_all(&pkg).unwrap();
+    let root_vite = root.join("vite.config.ts");
+    let pkg_vite = pkg.join("vite.config.ts");
+    std::fs::write(&root_vite, "export default {};").unwrap();
+    std::fs::write(&pkg_vite, "export default {};").unwrap();
+
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
+    let resolved: FxHashSet<(&Path, &str)> =
+        std::iter::once((pkg_vite.as_path(), "vite")).collect();
 
-    let mut resolved: FxHashSet<&str> = FxHashSet::default();
-    for (plugin, _) in &matchers {
-        resolved.insert(plugin.name());
-    }
-
-    let json_configs =
-        discover_config_files(&matchers, &resolved, &[Path::new("/project")], false, None);
+    let hits: Vec<(PathBuf, &str)> =
+        discover_config_files(&matchers, &resolved, &[root, pkg.as_path()], true, None)
+            .into_iter()
+            .map(|(path, plugin)| (path, plugin.name()))
+            .collect();
     assert!(
-        json_configs.is_empty(),
-        "discover_config_files should skip all resolved plugins"
+        !hits
+            .iter()
+            .any(|(path, name)| path == &pkg_vite && *name == "vite"),
+        "already-resolved workspace vite.config.ts should be skipped, got {hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .any(|(path, name)| path == &root_vite && *name == "vite"),
+        "unresolved root vite.config.ts should still be discovered in production mode, got {hits:?}"
     );
 }
 
@@ -1064,7 +1080,7 @@ fn discover_config_files_skips_resolved_plugins() {
 fn discover_config_files_returns_empty_for_nonexistent_root() {
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
-    let resolved: FxHashSet<&str> = FxHashSet::default();
+    let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
 
     let json_configs = discover_config_files(
         &matchers,
@@ -1728,7 +1744,7 @@ fn discover_config_files_finds_in_subdirectory() {
 
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
-    let resolved: FxHashSet<&str> = FxHashSet::default();
+    let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
 
     let json_configs =
         discover_config_files(&matchers, &resolved, &[root, subdir.as_path()], false, None);
@@ -1749,7 +1765,7 @@ fn discover_config_files_expands_root_brace_patterns_for_dotfile_configs() {
 
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
-    let resolved: FxHashSet<&str> = FxHashSet::default();
+    let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
 
     let configs = discover_config_files(&matchers, &resolved, &[root], false, None);
     let found_babelrc = configs
@@ -1786,7 +1802,7 @@ fn in_memory_config_discovery_matches_filesystem() {
 
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
-    let resolved: FxHashSet<&str> = FxHashSet::default();
+    let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
     let pkg_a = root.join("packages/a");
     let prisma = root.join("prisma");
     let src = root.join("src");
@@ -1840,7 +1856,8 @@ fn discover_config_files_reads_an_indexed_file_of_a_resolved_plugin_once() {
 
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
-    let resolved: FxHashSet<&str> = ["storybook", "webpack"].into_iter().collect();
+    let resolved: FxHashSet<(&Path, &str)> =
+        std::iter::once((storybook_main.as_path(), "storybook")).collect();
     // `.rnstorybook` is a discovery hidden directory, so Phase 3a indexed its
     // file. Source discovery skips `build/`, so the index does not hold it.
     let index = ConfigCandidateIndex::build([storybook_main.as_path()]);
@@ -1869,7 +1886,7 @@ fn discover_config_files_skips_source_ext_root_patterns() {
 
     let registry = PluginRegistry::default();
     let matchers = registry.precompile_config_matchers();
-    let resolved: FxHashSet<&str> = FxHashSet::default();
+    let resolved: FxHashSet<(&Path, &str)> = FxHashSet::default();
 
     let configs = discover_config_files(&matchers, &resolved, &[root], false, None);
     let found_vite_config = configs
@@ -2905,5 +2922,198 @@ fn workspace_path_alias_to_the_plugin_root_is_scoped_to_the_workspace_dir() {
             prefix: "@site/".to_string(),
             replacement: "docs".to_string(),
         }]
+    );
+}
+
+#[test]
+fn production_mode_discovers_root_vite_config_when_workspace_vite_config_resolved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("packages/core")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/vite-plus")).unwrap();
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"type":"module","devDependencies":{"vite-plus":"1.10.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("node_modules/vite-plus/package.json"),
+        r#"{"name":"vite-plus","version":"1.10.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "packages:\n  - \"packages/*\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("vite.config.ts"),
+        "export default { build: { rollupOptions: { input: ['index.html', 'studio.html'] } } };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("index.html"),
+        r#"<script type="module" src="/src/main.ts"></script>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("studio.html"),
+        r#"<script type="module" src="/src/studio.ts"></script>"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/main.ts"), "console.log('main');\n").unwrap();
+    std::fs::write(root.join("src/studio.ts"), "console.log('studio');\n").unwrap();
+    std::fs::write(root.join("src/unused.ts"), "console.log('unused');\n").unwrap();
+    std::fs::write(
+        root.join("packages/core/package.json"),
+        r#"{"name":"@demo/core","version":"0.0.0","type":"module"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/core/vite.config.ts"),
+        "import { defineConfig } from 'vite-plus';\nexport default defineConfig({});\n",
+    )
+    .unwrap();
+
+    let fallow_config = fallow_config::FallowConfig {
+        production: fallow_config::ProductionConfig::Global(true),
+        ..Default::default()
+    };
+    let resolved = fallow_config.resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Human,
+        2,
+        true,
+        true,
+        None,
+    );
+
+    let output = crate::analyze_full(&resolved, false, false, false, false)
+        .expect("analysis should succeed");
+    let results = output.results;
+    let unused_rel: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+
+    assert!(
+        !unused_rel.iter().any(|p| p == "src/studio.ts"),
+        "root vite.config.ts rollupOptions.input HTML entries must be discovered in --production, unused_files: {unused_rel:?}"
+    );
+    assert!(
+        unused_rel.iter().any(|p| p == "src/unused.ts"),
+        "positive control: unreferenced src/unused.ts must still be reported as unused, got {unused_rel:?}"
+    );
+}
+
+#[test]
+fn production_mode_keeps_root_and_workspace_docusaurus_replacement_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("root-pages")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("packages/docs/site-pages")).unwrap();
+    std::fs::create_dir_all(root.join("packages/docs/src/pages")).unwrap();
+
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"dependencies":{"@docusaurus/core":"3.7.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "packages:\n  - \"packages/*\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docusaurus.config.ts"),
+        r#"export default { presets: [["classic", { pages: { path: "root-pages" } }]] };"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("root-pages/Home.tsx"),
+        "export default function Home() { return null; }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/unused.ts"), "export const dead = 1;\n").unwrap();
+    std::fs::write(
+        root.join("packages/docs/package.json"),
+        r#"{"name":"@demo/docs","version":"0.0.0","dependencies":{"@docusaurus/core":"3.7.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/docs/docusaurus.config.ts"),
+        r#"export default { presets: [["classic", { pages: { path: "site-pages" } }]] };"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/docs/site-pages/Guide.tsx"),
+        "export default function Guide() { return null; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/docs/src/pages/Old.tsx"),
+        "export default function Old() { return null; }\n",
+    )
+    .unwrap();
+
+    let fallow_config = fallow_config::FallowConfig {
+        production: fallow_config::ProductionConfig::Global(true),
+        ..Default::default()
+    };
+    let resolved = fallow_config.resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Human,
+        2,
+        true,
+        true,
+        None,
+    );
+
+    let output = crate::analyze_full(&resolved, false, false, false, false)
+        .expect("analysis should succeed");
+    let results = output.results;
+    let unused_rel: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+
+    assert!(
+        !unused_rel.iter().any(|p| p == "root-pages/Home.tsx"),
+        "root docusaurus.config.ts custom pages.path must survive in --production, unused_files: {unused_rel:?}"
+    );
+    assert!(
+        !unused_rel
+            .iter()
+            .any(|p| p == "packages/docs/site-pages/Guide.tsx"),
+        "workspace docusaurus.config.ts custom pages.path must not be overwritten by root config in --production, unused_files: {unused_rel:?}"
+    );
+    assert!(
+        unused_rel
+            .iter()
+            .any(|p| p == "packages/docs/src/pages/Old.tsx"),
+        "positive control: replaced workspace default pages path must stay unused, got {unused_rel:?}"
+    );
+    assert!(
+        unused_rel.iter().any(|p| p == "src/unused.ts"),
+        "positive control: unreferenced src/unused.ts must stay unused, got {unused_rel:?}"
     );
 }

@@ -1278,7 +1278,7 @@ fn resolve_workspace_plugin_configs(
         input.skip_config_plugins,
     );
 
-    let mut resolved_ws_plugins: FxHashSet<&str> = FxHashSet::default();
+    let mut resolved_ws_configs: FxHashSet<(&Path, &str)> = FxHashSet::default();
     for (plugin, matchers) in &workspace_matchers {
         resolve_plugin_matching_files(&mut PluginMatchingFilesInput {
             plugin: *plugin,
@@ -1288,13 +1288,13 @@ fn resolve_workspace_plugin_configs(
             project_root: input.project_root,
             result,
             regex_errors,
-            resolved_plugins: &mut resolved_ws_plugins,
+            resolved_configs: &mut resolved_ws_configs,
         });
     }
 
     load_workspace_filesystem_configs(&mut WorkspaceFsConfigInput {
         workspace_matchers: &workspace_matchers,
-        resolved_ws_plugins: &resolved_ws_plugins,
+        resolved_ws_configs: &resolved_ws_configs,
         root: input.root,
         project_root: input.project_root,
         production_mode: input.production_mode,
@@ -1433,9 +1433,9 @@ fn select_workspace_matchers<'a>(
         .collect()
 }
 
-struct WorkspaceFsConfigInput<'a> {
-    workspace_matchers: &'a [(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
-    resolved_ws_plugins: &'a FxHashSet<&'a str>,
+struct WorkspaceFsConfigInput<'a, 'b> {
+    workspace_matchers: &'a [(&'b dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    resolved_ws_configs: &'a FxHashSet<(&'b Path, &'b str)>,
     root: &'a Path,
     project_root: &'a Path,
     production_mode: bool,
@@ -1444,21 +1444,52 @@ struct WorkspaceFsConfigInput<'a> {
     regex_errors: &'a mut Vec<PluginRegexValidationError>,
 }
 
-/// Discover and parse workspace config files on disk for plugins not already
-/// matched against discovered source files (workspace filesystem fallback).
-fn load_workspace_filesystem_configs(input: &mut WorkspaceFsConfigInput<'_>) {
-    let search_roots: &[&Path] = if input.root == input.project_root {
-        &[input.root]
-    } else {
-        &[input.root, input.project_root]
-    };
-    let ws_json_configs = discover_config_files(
+/// Discover workspace-local config files first, falling back to `project_root`
+/// only for plugins that have no config file inside `input.root`.
+fn discover_workspace_filesystem_configs<'a>(
+    input: &WorkspaceFsConfigInput<'_, 'a>,
+) -> Vec<(PathBuf, &'a dyn Plugin)> {
+    let mut ws_configs = discover_config_files(
         input.workspace_matchers,
-        input.resolved_ws_plugins,
-        search_roots,
+        input.resolved_ws_configs,
+        &[input.root],
         input.production_mode,
         input.candidate_index,
     );
+    if input.root == input.project_root {
+        return ws_configs;
+    }
+
+    let mut workspace_local_plugins: FxHashSet<&str> = input
+        .resolved_ws_configs
+        .iter()
+        .map(|(_, plugin_name)| *plugin_name)
+        .collect();
+    for (_, plugin) in &ws_configs {
+        workspace_local_plugins.insert(plugin.name());
+    }
+    let fallback_matchers: Vec<_> = input
+        .workspace_matchers
+        .iter()
+        .filter(|(plugin, _)| !workspace_local_plugins.contains(plugin.name()))
+        .cloned()
+        .collect();
+    if !fallback_matchers.is_empty() {
+        ws_configs.extend(discover_config_files(
+            &fallback_matchers,
+            input.resolved_ws_configs,
+            &[input.project_root],
+            input.production_mode,
+            input.candidate_index,
+        ));
+    }
+    ws_configs
+}
+
+/// Discover and parse workspace config files on disk that Phase 3a did not
+/// already check against discovered source files (workspace filesystem fallback).
+fn load_workspace_filesystem_configs(input: &mut WorkspaceFsConfigInput<'_, '_>) {
+    let ws_json_configs = discover_workspace_filesystem_configs(input);
     for (abs_path, plugin) in &ws_json_configs {
         let Some(source) =
             crate::discover::project_read::read_project_file(input.project_root, abs_path)
@@ -1506,27 +1537,27 @@ fn resolve_plugin_config_files(input: &mut PluginConfigResolutionInput<'_>) {
     let trace = crate::trace_context::TraceContext::current();
     let root = input.root;
     let relative_files = input.relative_files;
-    let per_plugin: Vec<Vec<(&PathBuf, PluginResult)>> = input
+    let per_plugin: Vec<MatchedPluginFiles<'_>> = input
         .config_matchers
         .par_iter()
         .map(|(plugin, matchers)| {
             resolve_matching_files(*plugin, matchers, relative_files, (root, root), &trace)
         })
         .collect();
-    let mut resolved_plugins: FxHashSet<&str> = FxHashSet::default();
-    for ((plugin, _), resolved) in input.config_matchers.iter().zip(per_plugin) {
+    let mut resolved_configs: FxHashSet<(&Path, &str)> = FxHashSet::default();
+    for ((plugin, _), matched) in input.config_matchers.iter().zip(per_plugin) {
         merge_matching_files(
             *plugin,
-            resolved,
+            matched,
             input.result,
             input.regex_errors,
-            &mut resolved_plugins,
+            &mut resolved_configs,
         );
     }
 
     let json_configs = discover_config_files(
         input.config_matchers,
-        &resolved_plugins,
+        &resolved_configs,
         input.config_search_roots,
         input.production_mode,
         input.candidate_index,
@@ -1565,12 +1596,17 @@ struct PluginMatchingFilesInput<'plugins, 'data, 'state> {
     project_root: &'data Path,
     result: &'state mut AggregatedPluginResult,
     regex_errors: &'state mut Vec<PluginRegexValidationError>,
-    resolved_plugins: &'state mut FxHashSet<&'plugins str>,
+    resolved_configs: &'state mut FxHashSet<(&'data Path, &'plugins str)>,
+}
+
+struct MatchedPluginFiles<'f> {
+    checked_paths: Vec<&'f Path>,
+    resolved: Vec<(&'f PathBuf, PluginResult)>,
 }
 
 fn resolve_plugin_matching_files(input: &mut PluginMatchingFilesInput<'_, '_, '_>) {
     let trace = crate::trace_context::TraceContext::current();
-    let resolved = resolve_matching_files(
+    let matched = resolve_matching_files(
         input.plugin,
         input.matchers,
         input.relative_files,
@@ -1579,10 +1615,10 @@ fn resolve_plugin_matching_files(input: &mut PluginMatchingFilesInput<'_, '_, '_
     );
     merge_matching_files(
         input.plugin,
-        resolved,
+        matched,
         input.result,
         input.regex_errors,
-        input.resolved_plugins,
+        input.resolved_configs,
     );
 }
 
@@ -1596,10 +1632,10 @@ fn resolve_matching_files<'f>(
     relative_files: &'f [(PathBuf, String)],
     (root, project_root): (&Path, &Path),
     trace: &crate::trace_context::TraceContext,
-) -> Vec<(&'f PathBuf, PluginResult)> {
+) -> MatchedPluginFiles<'f> {
     use rayon::prelude::*;
 
-    let plugin_hits: Vec<&PathBuf> = relative_files
+    let plugin_hits: Vec<&'f PathBuf> = relative_files
         .par_iter()
         .filter_map(|(abs_path, rel_path)| {
             matchers
@@ -1608,8 +1644,9 @@ fn resolve_matching_files<'f>(
                 .then_some(abs_path)
         })
         .collect();
-    plugin_hits
-        .into_par_iter()
+    let resolved = plugin_hits
+        .par_iter()
+        .copied()
         .filter_map(|abs_path| {
             trace.run(|| {
                 let source =
@@ -1621,19 +1658,26 @@ fn resolve_matching_files<'f>(
                 (!plugin_result.is_empty()).then_some((abs_path, plugin_result))
             })
         })
-        .collect()
+        .collect();
+    let checked_paths = plugin_hits.into_iter().map(PathBuf::as_path).collect();
+    MatchedPluginFiles {
+        checked_paths,
+        resolved,
+    }
 }
 
 /// Merge the results of [`resolve_matching_files`] in their order.
-fn merge_matching_files<'p>(
+fn merge_matching_files<'f, 'p>(
     plugin: &'p dyn Plugin,
-    resolved: Vec<(&PathBuf, PluginResult)>,
+    matched: MatchedPluginFiles<'f>,
     result: &mut AggregatedPluginResult,
     regex_errors: &mut Vec<PluginRegexValidationError>,
-    resolved_plugins: &mut FxHashSet<&'p str>,
+    resolved_configs: &mut FxHashSet<(&'f Path, &'p str)>,
 ) {
-    for (abs_path, plugin_result) in resolved {
-        resolved_plugins.insert(plugin.name());
+    for abs_path in matched.checked_paths {
+        resolved_configs.insert((abs_path, plugin.name()));
+    }
+    for (abs_path, plugin_result) in matched.resolved {
         process_resolved_plugin_config(ResolvedPluginConfigInput {
             plugin,
             abs_path,
