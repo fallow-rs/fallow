@@ -33,6 +33,8 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             imported_calls: &imported_call_candidates,
             opaque_loads: &opaque_loads,
             template_reads_root: extractor.template_reads_root(),
+            proof_roots: !extractor.proof_root_candidates().is_empty(),
+            block_wrappers: extractor.sfc_script,
         },
     );
     extractor.resolve_computed_enum_key_uses(&semantic_usage.module_binding_reference_spans);

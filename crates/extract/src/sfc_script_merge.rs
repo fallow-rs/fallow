@@ -144,10 +144,12 @@ fn parse_script<'a>(
         Parser::new(allocator, &script.body, source_type_for_script(script)).parse();
     crate::parse_degradation::ParseDegradation::from_parser(&parser_return)
         .apply_to(input.combined);
-    input
-        .shared_scope_references
-        .proof_type_bindings
-        .add_block(&parser_return.program);
+    if input.shared_scope_references.joins_blocks {
+        input
+            .shared_scope_references
+            .proof_type_bindings
+            .add_block(&parser_return.program);
+    }
     parser_return
 }
 
@@ -169,9 +171,20 @@ pub(super) struct SharedScopeReferences {
     proof_wrappers: crate::visitor::BlockWrappers,
     /// The top-level type bindings of each block, for the proof types.
     proof_type_bindings: crate::visitor::BlockTypeBindings,
+    /// Whether the component has more than one script block, so that the
+    /// blocks share a scope.
+    joins_blocks: bool,
 }
 
 impl SharedScopeReferences {
+    /// The shared scope of a component with `blocks` script blocks.
+    pub(super) fn for_blocks(blocks: usize) -> Self {
+        Self {
+            joins_blocks: blocks > 1,
+            ..Self::default()
+        }
+    }
+
     fn record(
         &mut self,
         kind: SfcKind,

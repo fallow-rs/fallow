@@ -1535,6 +1535,12 @@ struct SemanticReferenceCandidates<'a> {
     imported_calls: &'a rustc_hash::FxHashSet<Span>,
     opaque_loads: &'a rustc_hash::FxHashSet<Span>,
     template_reads_root: bool,
+    /// Whether the extractor recorded a proof type name root, so the pass
+    /// must find the roots that no binding declares.
+    proof_roots: bool,
+    /// Whether the program is an SFC script block, so the pass must list
+    /// the value wrapper names that its top-level bindings declare.
+    block_wrappers: bool,
 }
 
 #[derive(Default)]
@@ -1632,6 +1638,27 @@ fn subclass_reference_spans(
     }
 }
 
+/// The facts that the proof type scope check reads: the candidate spans
+/// that no binding declares, and the value wrapper names of the top-level
+/// bindings of an SFC script block. A program without proof type name roots
+/// and outside an SFC computes neither.
+fn proof_scope_facts(
+    semantic: &oxc_semantic::Semantic<'_>,
+    candidates: &SemanticReferenceCandidates<'_>,
+) -> (rustc_hash::FxHashSet<Span>, Vec<&'static str>) {
+    let unresolved = if candidates.proof_roots {
+        unresolved_reference_spans(semantic, candidates.module_bindings)
+    } else {
+        rustc_hash::FxHashSet::default()
+    };
+    let wrappers = if candidates.block_wrappers {
+        crate::visitor::root_value_wrapper_bindings(semantic.scoping())
+    } else {
+        Vec::new()
+    };
+    (unresolved, wrappers)
+}
+
 fn sorted_names(names: rustc_hash::FxHashSet<String>) -> Vec<String> {
     let mut names: Vec<String> = names.into_iter().collect();
     names.sort_unstable();
@@ -1699,8 +1726,8 @@ fn compute_semantic_usage_with_candidates(
     let mock_api_reference_spans = compute_mock_api_reference_spans(&semantic, imports, root_scope);
     let module_binding_reference_spans =
         module_binding_reference_spans(&semantic, candidates.module_bindings);
-    let unresolved_reference_spans =
-        unresolved_reference_spans(&semantic, candidates.module_bindings);
+    let (unresolved_reference_spans, root_value_wrappers) =
+        proof_scope_facts(&semantic, &candidates);
     let subclass = subclass_reference_spans(&semantic, imports, candidates);
 
     let imported_call_reference_spans =
@@ -1725,7 +1752,7 @@ fn compute_semantic_usage_with_candidates(
         mock_api_reference_spans,
         module_binding_reference_spans,
         unresolved_reference_spans,
-        root_value_wrappers: crate::visitor::root_value_wrapper_bindings(scoping),
+        root_value_wrappers,
         subclass_binding_reference_spans: subclass.bindings,
         subclass_namespace_reference_spans: subclass.namespaces,
         subclass_immutable_reference_spans: subclass.immutable,
@@ -1952,6 +1979,8 @@ pub fn compute_import_binding_usage(
             imported_calls: &rustc_hash::FxHashSet::default(),
             opaque_loads: &rustc_hash::FxHashSet::default(),
             template_reads_root: false,
+            proof_roots: false,
+            block_wrappers: false,
         },
     );
     // The exported form is exempt, exactly as it is on the extractor path, but
