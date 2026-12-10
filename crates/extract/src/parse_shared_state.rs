@@ -223,3 +223,24 @@ pub(super) fn collect_binding_reference_usage<'a>(
     }
     usage
 }
+
+/// The facts that the proof type scope check reads: the candidate spans
+/// that no binding declares, and the value wrapper names of the top-level
+/// bindings of an SFC script block. A program without proof type name roots
+/// and outside an SFC computes neither.
+pub(super) fn proof_scope_facts(
+    semantic: &oxc_semantic::Semantic<'_>,
+    candidates: &SemanticReferenceCandidates<'_>,
+) -> (rustc_hash::FxHashSet<Span>, Vec<&'static str>) {
+    let unresolved = if candidates.proof_roots {
+        unresolved_reference_spans(semantic, candidates.module_bindings)
+    } else {
+        rustc_hash::FxHashSet::default()
+    };
+    let wrappers = if candidates.block_wrappers {
+        crate::visitor::root_value_wrapper_bindings(semantic.scoping())
+    } else {
+        Vec::new()
+    };
+    (unresolved, wrappers)
+}

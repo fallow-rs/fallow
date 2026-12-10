@@ -3,7 +3,7 @@ mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
     BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
-    module_binding_reference_spans, unresolved_reference_spans,
+    module_binding_reference_spans, proof_scope_facts,
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
@@ -1636,27 +1636,6 @@ fn subclass_reference_spans(
         writes,
         builtin_containers,
     }
-}
-
-/// The facts that the proof type scope check reads: the candidate spans
-/// that no binding declares, and the value wrapper names of the top-level
-/// bindings of an SFC script block. A program without proof type name roots
-/// and outside an SFC computes neither.
-fn proof_scope_facts(
-    semantic: &oxc_semantic::Semantic<'_>,
-    candidates: &SemanticReferenceCandidates<'_>,
-) -> (rustc_hash::FxHashSet<Span>, Vec<&'static str>) {
-    let unresolved = if candidates.proof_roots {
-        unresolved_reference_spans(semantic, candidates.module_bindings)
-    } else {
-        rustc_hash::FxHashSet::default()
-    };
-    let wrappers = if candidates.block_wrappers {
-        crate::visitor::root_value_wrapper_bindings(semantic.scoping())
-    } else {
-        Vec::new()
-    };
-    (unresolved, wrappers)
 }
 
 fn sorted_names(names: rustc_hash::FxHashSet<String>) -> Vec<String> {
