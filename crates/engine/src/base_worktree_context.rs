@@ -18,7 +18,7 @@ pub const AUDIT_MATERIALIZED_CONTEXT_DIRS: &[&str] =
 pub const SVELTE_KIT_DIR: &str = ".svelte-kit";
 const TSCONFIG_FILE: &str = "tsconfig.json";
 /// Marks a directory of a base view that holds files copied from the checkout.
-const GENERATED_COPY_MARKER: &str = ".fallow-base-copy";
+pub const GENERATED_COPY_MARKER: &str = ".fallow-base-copy";
 /// New content of a copy before the rename that puts it in place.
 const STAGING_FILE: &str = ".fallow-base-copy.tmp";
 
@@ -99,12 +99,17 @@ pub fn copy_generated_tsconfig(source_dir: &Path, destination_dir: &Path) -> std
 /// Apply a single active host context slot onto `worktree_path`, returning
 /// `true` when an overlay remains on disk (either newly applied or a previous
 /// overlay left behind because replacement failed).
+///
+/// With `entries`, the slot gets a managed directory with these entries
+/// instead of one link to `source` (see
+/// [`crate::base_worktree_links::workspace_entries`]).
 pub fn apply_overlay_slot(
     worktree_path: &Path,
     kind: &str,
     relative: &Path,
     source: &Path,
     was_previous: bool,
+    entries: Option<&[crate::base_worktree_links::ManagedEntry]>,
 ) -> bool {
     if crate::repo_refs::create_safe_parent_directories(worktree_path, relative).is_err() {
         return was_previous;
@@ -117,7 +122,15 @@ pub fn apply_overlay_slot(
         };
     }
     match fs::symlink_metadata(&destination) {
-        Ok(metadata) if metadata.file_type().is_dir() => return false,
+        Ok(metadata) if metadata.file_type().is_dir() => {
+            if !is_managed_directory(&destination) {
+                return false;
+            }
+            // `remove_dir_all` removes a link and does not follow it.
+            if fs::remove_dir_all(&destination).is_err() {
+                return true;
+            }
+        }
         Ok(metadata) if metadata.file_type().is_symlink() => {
             if crate::repo_refs::remove_symlink(&destination, &metadata).is_err() {
                 return true;
@@ -126,7 +139,24 @@ pub fn apply_overlay_slot(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Ok(_) | Err(_) => return was_previous,
     }
-    crate::repo_refs::symlink_dependency_dir(source, &destination).is_ok()
+    match entries {
+        Some(entries) => {
+            crate::base_worktree_links::create_managed_directory(&destination, entries).is_ok()
+                || is_managed_directory(&destination)
+        }
+        None => crate::repo_refs::symlink_dependency_dir(source, &destination).is_ok(),
+    }
+}
+
+/// True when `directory` is a real directory with a regular marker file, so
+/// fallow created it and may remove it.
+#[expect(
+    clippy::filetype_is_file,
+    reason = "only a regular marker file proves the directory is a Fallow-managed overlay"
+)]
+fn is_managed_directory(directory: &Path) -> bool {
+    fs::symlink_metadata(directory.join(GENERATED_COPY_MARKER))
+        .is_ok_and(|metadata| metadata.file_type().is_file())
 }
 
 /// Remove a previously applied overlay at `relative` inside `worktree_path`

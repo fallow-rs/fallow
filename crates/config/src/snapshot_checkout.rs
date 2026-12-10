@@ -13,13 +13,14 @@ use std::sync::{Mutex, OnceLock};
 
 use rustc_hash::FxHashMap;
 
-/// A directory of a base snapshot and the directory of the checkout that it
-/// stands for. Both paths are resolved.
+/// A path of a base snapshot and the path of the checkout that it stands
+/// for. Both paths are resolved. Most pairs are directories, and the link
+/// to an ignored file is a pair of files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotLink {
-    /// The directory in the snapshot.
+    /// The path in the snapshot.
     pub snapshot: PathBuf,
-    /// The directory in the checkout.
+    /// The path in the checkout.
     pub checkout: PathBuf,
 }
 
@@ -27,14 +28,14 @@ pub struct SnapshotLink {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotCheckout {
     /// Each dependency or generated-context directory of the snapshot that
-    /// links to (or copies) a directory of the checkout. A reader may read
-    /// the checkout directory.
+    /// links to (or copies) a directory of the checkout, and each link of
+    /// the snapshot to a path that Git ignores in a workspace package of the
+    /// checkout. A reader may read the checkout path.
     pub links: Vec<SnapshotLink>,
     /// The directory of the snapshot that stands for the read scope base of
     /// the checkout, and that base. A tracked file of the checkout has its
-    /// base version at the same relative path in the snapshot. Below this
-    /// pair, a reader may read a checkout file that Git ignores and that has
-    /// no base version.
+    /// base version at the same relative path in the snapshot. This pair
+    /// gives no read access.
     pub tree: Option<SnapshotLink>,
 }
 

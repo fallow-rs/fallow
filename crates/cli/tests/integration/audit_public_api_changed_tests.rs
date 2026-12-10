@@ -40,7 +40,7 @@ fn write_package(root: &Path, index: &str) {
     fs::write(root.join("src/index.ts"), index).unwrap();
 }
 
-fn audit_brief(root: &Path, extra: &[&str]) -> serde_json::Value {
+pub fn audit_brief(root: &Path, extra: &[&str]) -> serde_json::Value {
     let root_arg = root.to_str().expect("root should be utf-8");
     let mut args = vec![
         "audit", "--root", root_arg, "--base", "main", "--brief", "--format", "json", "--quiet",
@@ -56,7 +56,7 @@ fn audit_brief(root: &Path, extra: &[&str]) -> serde_json::Value {
     parse_json(&output)
 }
 
-fn changed_keys(json: &serde_json::Value) -> Vec<String> {
+pub fn changed_keys(json: &serde_json::Value) -> Vec<String> {
     json["deltas"]["public_api_changed"]
         .as_array()
         .unwrap_or_else(|| panic!("brief must carry public_api_changed: {json}"))
@@ -308,7 +308,7 @@ fn audit_brief_keeps_an_export_typed_by_a_linked_dependency() {
 }
 
 #[cfg(unix)]
-fn write_files(root: &Path, files: &[(&str, &str)]) {
+pub fn write_files(root: &Path, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
