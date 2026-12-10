@@ -603,6 +603,8 @@ am_step_block() {
     inside { print }
   ' "$AM_ROOT/action.yml"
 }
+assert_contains "$(am_step_block 'Restore mutation result cache')" "\${{ inputs.root }}/.fallow/mutation/shares-modules.json" "action.yml restores the shared-modules marker"
+assert_contains "$(am_step_block 'Save mutation result cache')" "\${{ inputs.root }}/.fallow/mutation/shares-modules.json" "action.yml saves the shared-modules marker"
 assert_contains "$(am_step_block 'Resolve change scope')" "GH_TOKEN: \${{ inputs.github-token }}" "action.yml gives the scope step the token"
 assert_contains "$(am_step_block 'Resolve change scope')" "if: always()" "action.yml always runs the scope step"
 assert_not_contains "$(am_step_block 'Run mutation testing')" "GH_TOKEN" "action.yml gives the mutation step no token"

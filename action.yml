@@ -541,6 +541,7 @@ runs:
         path: |
           ${{ inputs.root }}/.fallow/mutation/results.json
           ${{ inputs.root }}/.fallow/mutation/dry-runs.json
+          ${{ inputs.root }}/.fallow/mutation/shares-modules.json
         key: fallow-mutation-${{ runner.os }}-${{ steps.fallow-cache-key.outputs.root_digest }}-${{ steps.fallow-cache-key.outputs.mutation_digest }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
           fallow-mutation-${{ runner.os }}-${{ steps.fallow-cache-key.outputs.root_digest }}-${{ steps.fallow-cache-key.outputs.mutation_digest }}-
@@ -591,6 +592,7 @@ runs:
         path: |
           ${{ inputs.root }}/.fallow/mutation/results.json
           ${{ inputs.root }}/.fallow/mutation/dry-runs.json
+          ${{ inputs.root }}/.fallow/mutation/shares-modules.json
         key: fallow-mutation-${{ runner.os }}-${{ steps.fallow-cache-key.outputs.root_digest }}-${{ steps.fallow-cache-key.outputs.mutation_digest }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     - name: Run analysis

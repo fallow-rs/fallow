@@ -292,7 +292,8 @@ pub struct MutationConfig {
     /// dry-runs every file and reports any file that would be dropped but still
     /// covers a mutant.
     ///
-    /// Defaults to `off`. The `--reach-selection` CLI flag takes precedence.
+    /// Defaults to `on` for Vitest and `off` for other runners. The
+    /// `--reach-selection` CLI flag takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_selection: Option<MutationReachSelection>,
 

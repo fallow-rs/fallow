@@ -3111,20 +3111,23 @@ comes from recorded execution facts.
 
 `--reach-selection` (config key `mutation.reachSelection`) selects the mode:
 
-- `off` (the default): no probes and no selection.
+- `off`: no probes and no selection. This is the default for runners other
+  than Vitest.
 - `on`: the run records which functions each test file enters, and leaves a
   test file out of the dry run when its record proves that the file cannot
-  run a mutant of the run.
+  run a mutant of the run. This is the default for Vitest.
 - `check`: the run records in the same way, dry-runs each test file, and
   lists each mutant that a test file covers although the record drops the
   file. A non-empty list adds a `reach-selection-violation` issue and exits
   2, because the selection is wrong. A scheduled job with `check` finds such
   a defect before it hides a survivor.
 
-The flag wins over the config key. When neither is set, the mode is `off`.
-The run reports where the mode comes from in `cache.reach_selection.source`
-(`flag`, `config` or `default`). The value `default` does not occur while
-the default mode is `off`.
+The flag wins over the config key. When neither is set, the mode is `on` for
+Vitest and `off` for other runners. The run reports where the mode comes from
+in `cache.reach_selection.source` (`flag`, `config` or `default`). A default
+run that the default does not cover (another runner, `--no-cache`, kill matrix
+targets, test-run facts at the same commit, or Vitest workers that keep modules
+from the second run on) adds no probes and reports as an `off` run.
 
 The selection keeps its record in the dry-run cache. `--reach-selection`
 with `--no-cache` is an input error, and `--no-cache` turns the config key
@@ -3138,10 +3141,10 @@ example Vitest with `isolate: false`, gives no record
 
 - The first run of a set of test files has no record. It dry-runs each test
   file and writes the record.
-- The entry probes make a run with the setting cost more than a run with
-  `off`. On one change of a large project (495 dry-run test files, 4 cores),
-  a first run was 2 % and 12 % slower in two pairs of runs. The record made
-  `dry-runs.json` larger: 19.6 MB to 31.8 MB.
+- The entry probes make a first run with no record cost more than a run with
+  `off`. On two changes of a large project (495 and 673 dry-run test files,
+  hosted CI runner), a first run was about 7 % slower in paired runs. The
+  record makes `dry-runs.json` larger.
 - A later run that restores the cache can leave test files out of the dry
   run. On the same change, after an edit of one function body, the run took
   23 s with the setting and 92 s without it, and it left out 421 of the 495
@@ -3152,17 +3155,19 @@ example Vitest with `isolate: false`, gives no record
   an export that test support code can read (`changed-binding`). That run
   still has the cost of the probes.
 - A runner whose workers keep the modules of one test file for the next one
-  (for example Vitest with `isolate: false`) never leaves out a file. The
-  run still adds the probes, so each run has their cost.
+  (for example Vitest with `isolate: false`) never leaves out a file. In
+  default mode, the first run records this in `shares-modules.json`, and later
+  runs add no probes. An explicit `on` or `check` still adds the probes on
+  each run.
 - A run of kill matrix targets never leaves out a file.
 - The setting cannot run with `--no-cache`.
 
 ### Status
 
-The setting is off by default. It is a rule with a soundness argument (see
-"Rule"). The rule is new, and earlier versions of it had wrong drops that
-the differential check on real commits did not show. A wrong drop removes a
-covering test, so the run can report a mutant that a test kills as
+Reach selection is `on` by default for Vitest and `off` by default for other
+runners. Set `--reach-selection off` or `mutation.reachSelection: "off"` to
+turn it off. It is a rule with a soundness argument (see "Rule"). A wrong drop
+removes a covering test, so the run can report a mutant that a test kills as
 `survived`.
 
 A generated differential test checks the rule in the test suite of the
@@ -3172,9 +3177,7 @@ file (see `docs/development/quality-gates.md`).
 
 Use `--reach-selection check` in a scheduled job to verify the selection on
 your project. The check run dry-runs each test file and reports each wrong
-drop. The conditions for a default are in
-[#5533](https://github.com/fallow-rs/fallow/issues/5533) and
-[#5545](https://github.com/fallow-rs/fallow/issues/5545).
+drop.
 
 ### Record
 
@@ -3511,7 +3514,8 @@ A run reads the record from `dry-runs.json` in `<cache dir>/mutation`, so a
 CI job must restore that file to leave out test files. A cold cache gives only
 `no-record` reasons, and the run dry-runs each file, with no error.
 
-- The GitHub Action restores `results.json` and `dry-runs.json` from the
+- The GitHub Action restores `results.json`, `dry-runs.json` and
+  `shares-modules.json` from the
   newest cache entry of the same lockfiles and runner config files. A pull
   request can read its own entries and the entries of the default branch.
   The action saves a new entry after each run that is not refused or

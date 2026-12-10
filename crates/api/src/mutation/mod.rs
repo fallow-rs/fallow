@@ -218,7 +218,7 @@ pub enum ReachSelectionSource {
 
 /// The reach selection mode of a run when neither the caller nor the config
 /// sets one (issue #5533).
-pub const DEFAULT_REACH_SELECTION: ReachSelectionMode = ReachSelectionMode::Off;
+pub const DEFAULT_REACH_SELECTION: ReachSelectionMode = ReachSelectionMode::On;
 
 /// The cap of the measured test time of one mutant (issues #5501 and
 /// #5538). A mutant whose estimate is over the cap runs its covering tests
@@ -526,7 +526,9 @@ pub struct MutationRunOptions {
     /// mutant of a pure expression site an advisory `cause`. Off by default.
     pub survivor_causes: bool,
     /// The selection of the dry-run test files by recorded function reach.
-    /// Off by default.
+    /// Off by default for programmatic callers; the CLI resolves unset
+    /// inputs to [`DEFAULT_REACH_SELECTION`] with
+    /// [`ReachSelectionSource::Default`].
     pub reach_selection: ReachSelectionMode,
     /// Where `reach_selection` comes from. With
     /// [`ReachSelectionSource::Default`], a mode other than `off` applies
