@@ -6899,7 +6899,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     let root = fixture.path();
     let scan = TempDir::new().expect("scan root should be created");
     // The current `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` directory.
-    let snapshot_dir = root.join(".fallow/cache/audit-base-v31");
+    let snapshot_dir = root.join(".fallow/cache/audit-base-v32");
     fs::create_dir_all(&snapshot_dir).unwrap();
     let aged = snapshot_dir.join("00000000000000aa.bin");
     let fresh = snapshot_dir.join("00000000000000bb.bin");
@@ -7543,5 +7543,667 @@ fn audit_brief_and_decision_surface_match_on_moved_inherited_boundary_edge() {
     assert!(
         api_boundary_decisions.is_empty(),
         "moved inherited crossing must produce no boundary decision: {api_boundary_decisions:?}"
+    );
+}
+
+fn init_inherited_branch_repo(dir: &Path) {
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "initial");
+    let origin = dir.to_string_lossy().into_owned();
+    git(dir, &["remote", "add", "origin", &origin]);
+}
+
+fn push_feature_upstream(dir: &Path) {
+    git(
+        dir,
+        &["update-ref", "refs/remotes/origin/feature", "feature"],
+    );
+    git(dir, &["branch", "--set-upstream-to", "origin/feature"]);
+}
+
+fn run_audit_json(dir: &Path) -> serde_json::Value {
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.to_str().unwrap(),
+        "--format",
+        "json",
+        "--no-cache",
+        "--quiet",
+    ]);
+    parse_json(&output)
+}
+
+fn assert_inherited_pass(json: &serde_json::Value, api: &fallow_api::AuditProgrammaticOutput) {
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(api.attribution.dead_code_introduced, 0);
+    assert_eq!(api.attribution.dead_code_inherited, 1);
+    assert_eq!(api.verdict, fallow_api::AuditVerdict::Pass);
+}
+
+fn run_audit_api(dir: &Path) -> fallow_api::AuditProgrammaticOutput {
+    fallow_api::run_audit(&fallow_api::AuditOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(dir.to_path_buf()),
+            no_cache: true,
+            ..fallow_api::AnalysisOptions::default()
+        },
+        ..fallow_api::AuditOptions::default()
+    })
+    .expect("programmatic audit should succeed")
+}
+
+/// Issue #6113: moving an inherited unlisted dependency from an unchanged file
+/// into a changed file keeps the package key inherited.
+#[test]
+fn audit_inherited_base_keeps_unlisted_dependency_moved_into_focus() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "inherited-unlisted-dep", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(dir.join(".fallowrc.json"), r#"{"entry": ["src/index.ts"]}"#).unwrap();
+    fs::write(dir.join("src/a.ts"), "export const a = () => 'a';\n").unwrap();
+    fs::write(dir.join("src/b.ts"), "export const b = () => 'b';\n").unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { a } from './a';\nimport { b } from './b';\nexport const run = () => a() + b();\n",
+    )
+    .unwrap();
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("src/b.ts"), "export const b = () => 'b2';\n").unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("src/a.ts"),
+        "import pad from 'left-pad';\nexport const a = () => pad('a', 2);\n",
+    )
+    .unwrap();
+    commit_all(dir, "main adds unlisted dep in a.ts");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+
+    fs::write(dir.join("src/a.ts"), "export const a = () => 'a';\n").unwrap();
+    fs::write(
+        dir.join("src/b.ts"),
+        "import pad from 'left-pad';\nexport const b = () => pad('b', 2);\n",
+    )
+    .unwrap();
+    commit_all(dir, "move unlisted dep from a.ts to b.ts");
+
+    let json = run_audit_json(dir);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["unlisted_dependencies"][0]["package_name"],
+        "left-pad"
+    );
+    assert_eq!(
+        json["dead_code"]["unlisted_dependencies"][0]["introduced"],
+        false
+    );
+
+    let api_audit = run_audit_api(dir);
+    assert_eq!(api_audit.attribution.dead_code_introduced, 0);
+    assert_eq!(api_audit.attribution.dead_code_inherited, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    let api_deps = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .unlisted_dependencies;
+    assert_eq!(api_deps.len(), 1);
+    assert_eq!(api_deps[0].dep.package_name, "left-pad");
+    assert_eq!(
+        api_deps[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
+}
+
+/// Issue #6113: moving an inherited unlisted binary use from an unchanged file
+/// into a changed file keeps the binary key inherited.
+#[test]
+fn audit_inherited_base_keeps_unlisted_binary_moved_into_focus() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("node_modules")).unwrap();
+    fs::write(dir.join("node_modules/.keep"), "").unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "inherited-unlisted-bin", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{"entry": ["src/index.ts"], "rules": {"unlisted-binaries": "error"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("src/a.ts"), "export const a = () => 'a';\n").unwrap();
+    fs::write(dir.join("src/b.ts"), "export const b = () => 'b';\n").unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { a } from './a';\nimport { b } from './b';\nexport const run = () => a() + b();\n",
+    )
+    .unwrap();
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("src/b.ts"), "export const b = () => 'b2';\n").unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("src/a.ts"),
+        "import { execSync } from 'node:child_process';\nexport const a = () => String(execSync('ghost-lint --check'));\n",
+    )
+    .unwrap();
+    commit_all(dir, "main adds unlisted binary in a.ts");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+
+    fs::write(dir.join("src/a.ts"), "export const a = () => 'a';\n").unwrap();
+    fs::write(
+        dir.join("src/b.ts"),
+        "import { execSync } from 'node:child_process';\nexport const b = () => String(execSync('ghost-lint --check'));\n",
+    )
+    .unwrap();
+    commit_all(dir, "move unlisted binary from a.ts to b.ts");
+
+    let json = run_audit_json(dir);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["unlisted_binaries"][0]["binary_name"],
+        "ghost-lint"
+    );
+    assert_eq!(
+        json["dead_code"]["unlisted_binaries"][0]["introduced"],
+        false
+    );
+
+    let api_audit = run_audit_api(dir);
+    assert_eq!(api_audit.attribution.dead_code_introduced, 0);
+    assert_eq!(api_audit.attribution.dead_code_inherited, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    let api_bins = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .unlisted_binaries;
+    assert_eq!(api_bins.len(), 1);
+    assert_eq!(api_bins[0].binary.binary_name, "ghost-lint");
+    assert_eq!(
+        api_bins[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
+}
+
+/// Issue #6113: moving an inherited package-cycle edge from an unchanged file
+/// into a changed file keeps the package-cycle key inherited.
+#[test]
+fn audit_inherited_base_keeps_package_cycle_moved_into_focus() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("packages/a/src")).unwrap();
+    fs::create_dir_all(dir.join("packages/b/src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "inherited-pkg-cycle", "private": true, "workspaces": ["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{"rules": {"package-cycle": "error", "unused-files": "off", "unused-exports": "off"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/a/package.json"),
+        r#"{"name": "@repro/a", "type": "module", "exports": {"./*": "./src/*.ts"}, "dependencies": {"@repro/b": "workspace:*"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/b/package.json"),
+        r#"{"name": "@repro/b", "type": "module", "exports": {"./*": "./src/*.ts"}, "dependencies": {"@repro/a": "workspace:*"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/a/src/w.ts"),
+        "export const w = () => 'w';\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/a/src/x1.ts"),
+        "export const x1 = () => 'x1';\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/a/src/x2.ts"),
+        "export const x2 = () => 'x2';\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/b/src/y.ts"),
+        "export const y = () => 'y';\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/b/src/z.ts"),
+        "import { w } from '@repro/a/w';\nexport const z = () => w();\n",
+    )
+    .unwrap();
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(
+        dir.join("packages/a/src/x2.ts"),
+        "export const x2 = () => 'x2b';\n",
+    )
+    .unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("packages/a/src/x1.ts"),
+        "import { y } from '@repro/b/y';\nexport const x1 = () => y();\n",
+    )
+    .unwrap();
+    commit_all(dir, "main adds package cycle edge in x1.ts");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+
+    fs::write(
+        dir.join("packages/a/src/x1.ts"),
+        "export const x1 = () => 'x1';\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("packages/a/src/x2.ts"),
+        "import { y } from '@repro/b/y';\nexport const x2 = () => y();\n",
+    )
+    .unwrap();
+    commit_all(dir, "move package cycle edge from x1.ts to x2.ts");
+
+    let json = run_audit_json(dir);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["package_cycles"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(json["dead_code"]["package_cycles"][0]["introduced"], false);
+
+    let api_audit = run_audit_api(dir);
+    assert_eq!(api_audit.attribution.dead_code_introduced, 0);
+    assert_eq!(api_audit.attribution.dead_code_inherited, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    let api_cycles = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .package_cycles;
+    assert_eq!(api_cycles.len(), 1);
+    assert_eq!(
+        api_cycles[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
+}
+
+/// Issue #6113: routing an inherited prop-drilling chain through a changed hop
+/// while keeping the same origin component and prop keeps the key inherited.
+#[test]
+fn audit_inherited_base_keeps_prop_drilling_moved_into_focus() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    let layout_base = "import { Sidebar } from './Sidebar';\nexport const Layout = ({ user }: { user: { name: string } }) => (\n  <div>\n    <Sidebar user={user} />\n  </div>\n);\n";
+    for (path, content) in [
+        (
+            "package.json",
+            r#"{"name": "inherited-prop-drilling", "main": "src/main.tsx", "dependencies": {"react": "^18.3.0", "react-dom": "^18.3.0"}}"#,
+        ),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions": {"jsx": "react-jsx", "target": "ES2020", "module": "ESNext"}}"#,
+        ),
+        (
+            ".fallowrc.json",
+            r#"{"entry": ["src/main.tsx"], "rules": {"prop-drilling": "error", "unused-files": "off", "unused-exports": "off", "unused-dependencies": "off", "thin-wrappers": "off", "duplicate-prop-shapes": "off"}}"#,
+        ),
+        (
+            "src/main.tsx",
+            "import { Page } from './Page';\nexport const App = () => {\n  const user = { name: 'Ada' };\n  return <Page user={user} />;\n};\n",
+        ),
+        (
+            "src/Page.tsx",
+            "import { Layout } from './Layout';\nexport const Page = ({ user }: { user: { name: string } }) => (\n  <Layout user={user} />\n);\n",
+        ),
+        ("src/Layout.tsx", layout_base),
+        (
+            "src/Sidebar.tsx",
+            "import { Profile } from './Profile';\nexport const Sidebar = ({ user }: { user: { name: string } }) => (\n  <aside>\n    <Profile user={user} />\n  </aside>\n);\n",
+        ),
+        (
+            "src/Profile.tsx",
+            "export const Profile = (_props: { user: { name: string } }) => <span>guest</span>;\n",
+        ),
+    ] {
+        fs::write(dir.join(path), content).unwrap();
+    }
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(
+        dir.join("src/Profile.tsx"),
+        "export const Profile = (_props: { user: { name: string } }) => <span className=\"guest\">guest</span>;\n",
+    )
+    .unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("src/MainSidebar.tsx"),
+        "import { MainProfile } from './MainProfile';\nexport const MainSidebar = ({ user }: { user: { name: string } }) => (\n  <aside>\n    <MainProfile user={user} />\n  </aside>\n);\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/MainProfile.tsx"),
+        "export const MainProfile = ({ user }: { user: { name: string } }) => (\n  <span>{user.name}</span>\n);\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/Layout.tsx"),
+        "import { MainSidebar } from './MainSidebar';\nexport const Layout = ({ user }: { user: { name: string } }) => (\n  <div>\n    <MainSidebar user={user} />\n  </div>\n);\n",
+    )
+    .unwrap();
+    commit_all(
+        dir,
+        "main introduces prop drilling through MainSidebar and MainProfile",
+    );
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+
+    // Restore Layout.tsx and remove main's branch files so only Profile.tsx is in focus.
+    fs::write(dir.join("src/Layout.tsx"), layout_base).unwrap();
+    fs::remove_file(dir.join("src/MainSidebar.tsx")).unwrap();
+    fs::remove_file(dir.join("src/MainProfile.tsx")).unwrap();
+    fs::write(
+        dir.join("src/Profile.tsx"),
+        "export const Profile = ({ user }: { user: { name: string } }) => (\n  <span>{user.name}</span>\n);\n",
+    )
+    .unwrap();
+    commit_all(dir, "complete prop drilling chain in Profile.tsx");
+
+    let json = run_audit_json(dir);
+    let api_audit = run_audit_api(dir);
+    assert_inherited_pass(&json, &api_audit);
+    assert_eq!(json["dead_code"]["prop_drilling_chains"][0]["prop"], "user");
+    assert_eq!(
+        json["dead_code"]["prop_drilling_chains"][0]["introduced"],
+        false
+    );
+    let api_chains = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .prop_drilling_chains;
+    assert_eq!(api_chains.len(), 1);
+    assert_eq!(api_chains[0].chain.prop, "user");
+    assert_eq!(
+        api_chains[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
+}
+
+/// Issue #6113: renaming a file that came from an inherited base includes its
+/// pre-rename path in the inherited base pass's focus set so findings remap.
+#[test]
+fn audit_inherited_base_includes_inherited_rename_in_focus() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "inherited-rename", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{"entry": ["src/index.ts"], "rules": {"unresolved-imports": "error", "unused-files": "off", "unused-exports": "off"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("src/keep.ts"), "export const keep = () => 1;\n").unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { keep } from './keep';\nexport const run = () => keep();\n",
+    )
+    .unwrap();
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("src/keep.ts"), "export const keep = () => 2;\n").unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    let inherited_file = "\
+import './missing-module';
+export const lineOne = 'alpha';
+export const lineTwo = 'beta';
+export const lineThree = 'gamma';
+export const inheritedValue = () => lineOne + lineTwo + lineThree;
+";
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("src/old.ts"), inherited_file).unwrap();
+    commit_all(dir, "main adds src/old.ts with unresolved import");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+
+    fs::remove_file(dir.join("src/old.ts")).unwrap();
+    fs::write(dir.join("src/renamed.ts"), inherited_file).unwrap();
+    commit_all(dir, "rename inherited src/old.ts to src/renamed.ts");
+
+    let json = run_audit_json(dir);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["path"],
+        "src/renamed.ts"
+    );
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["specifier"],
+        "./missing-module"
+    );
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["introduced"],
+        false
+    );
+
+    let api_audit = run_audit_api(dir);
+    assert_eq!(api_audit.attribution.dead_code_introduced, 0);
+    assert_eq!(api_audit.attribution.dead_code_inherited, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Pass);
+    let api_unresolved = &api_audit
+        .dead_code
+        .as_ref()
+        .expect("dead code output")
+        .output
+        .results
+        .unresolved_imports;
+    assert_eq!(api_unresolved.len(), 1);
+    assert_eq!(api_unresolved[0].import.specifier, "./missing-module");
+    assert_eq!(
+        api_unresolved[0].introduced,
+        Some(fallow_types::envelope::AuditIntroduced(false))
+    );
+}
+
+/// Merging an unrelated default-branch commit must not hide a new unlisted
+/// import site when the primary base already had an unchanged site outside focus.
+#[test]
+fn audit_inherited_base_unrelated_merge_keeps_new_unlisted_import_site_introduced() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "unrelated-merge-unlisted", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(dir.join(".fallowrc.json"), r#"{"entry": ["src/index.ts"]}"#).unwrap();
+    fs::write(
+        dir.join("src/a.ts"),
+        "import pad from 'left-pad';\nexport const a = () => pad('a', 2);\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/b.ts"), "export const b = () => 'b';\n").unwrap();
+    fs::write(dir.join("src/c.ts"), "export const c = () => 'c';\n").unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { a } from './a';\nimport { b } from './b';\nimport { c } from './c';\nexport const run = () => a() + b() + c();\n",
+    )
+    .unwrap();
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("src/b.ts"), "export const b = () => 'b2';\n").unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("src/c.ts"), "export const c = () => 'c2';\n").unwrap();
+    commit_all(dir, "main unrelated change");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+
+    fs::write(
+        dir.join("src/b.ts"),
+        "import pad from 'left-pad';\nexport const b = () => pad('b', 2);\n",
+    )
+    .unwrap();
+    commit_all(dir, "add new unlisted import site in b.ts");
+
+    let json = run_audit_json(dir);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 1, "{json}");
+    assert_eq!(json["verdict"], "fail", "{json}");
+    assert_eq!(
+        json["dead_code"]["unlisted_dependencies"][0]["introduced"],
+        true
+    );
+
+    // Partial selection (`health: false`) must also keep primary focus scoping.
+    let api_audit = fallow_api::run_audit(&fallow_api::AuditOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(dir.to_path_buf()),
+            no_cache: true,
+            ..fallow_api::AnalysisOptions::default()
+        },
+        health: Some(false),
+        ..fallow_api::AuditOptions::default()
+    })
+    .expect("programmatic audit should succeed");
+    assert_eq!(api_audit.attribution.dead_code_introduced, 1);
+    assert_eq!(api_audit.verdict, fallow_api::AuditVerdict::Fail);
+}
+
+/// Renaming an inherited file during a pending `--no-commit` merge (before
+/// `MERGE_HEAD` is committed) still maps the pre-rename path into focus.
+#[test]
+fn audit_inherited_base_pending_merge_rename_stays_inherited() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "pending-merge-rename", "main": "src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{"entry": ["src/index.ts"], "rules": {"unresolved-imports": "error", "unused-files": "off", "unused-exports": "off"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("src/keep.ts"), "export const keep = () => 1;\n").unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import { keep } from './keep';\nexport const run = () => keep();\n",
+    )
+    .unwrap();
+
+    init_inherited_branch_repo(dir);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("src/keep.ts"), "export const keep = () => 2;\n").unwrap();
+    commit_all(dir, "feature base");
+    push_feature_upstream(dir);
+
+    let inherited_file = "\
+import './missing-module';
+export const lineOne = 'alpha';
+export const lineTwo = 'beta';
+export const lineThree = 'gamma';
+export const inheritedValue = () => lineOne + lineTwo + lineThree;
+";
+    git(dir, &["checkout", "main"]);
+    fs::write(dir.join("src/old.ts"), inherited_file).unwrap();
+    commit_all(dir, "main adds src/old.ts with unresolved import");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-commit", "origin/main"]);
+    git(dir, &["mv", "src/old.ts", "src/renamed.ts"]);
+
+    let json = run_audit_json(dir);
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
+    assert_eq!(json["verdict"], "pass", "{json}");
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["path"],
+        "src/renamed.ts"
+    );
+    assert_eq!(
+        json["dead_code"]["unresolved_imports"][0]["introduced"],
+        false
     );
 }

@@ -12,7 +12,7 @@ use crate::audit_keys::{
     ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
     dead_code_audit_ledger, dead_code_keys, relative_key_path,
     remap_complexity_baseline_for_renames, remap_keys_for_renames, remap_public_export_key,
-    styling_keys,
+    remap_unscoped_dead_code_keys, styling_keys,
 };
 
 /// Attribution keys of one audit side (the base commit, or the head run when
@@ -34,6 +34,16 @@ pub struct AuditKeySnapshot {
     pub syntactic_dead_code: Option<FxHashSet<String>>,
     /// Dead-code keys.
     pub dead_code: FxHashSet<String>,
+    /// Dead-code keys captured before focus filtering, for kinds whose
+    /// identity omits the use-site file (`unlisted_dependencies`,
+    /// `unlisted_binaries`, `package_cycles`, `prop_drilling_chains`).
+    ///
+    /// Kept separate from `dead_code` so a primary base still reports a new
+    /// import site in a changed file as introduced when the old site stays
+    /// outside the focus set. [`Self::absorb_inherited`] merges these keys
+    /// into `dead_code` so a moved finding from an inherited base stays
+    /// inherited (#6113).
+    pub unscoped_dead_code: FxHashSet<String>,
     /// Dead-code collections, by JSON key, that this side did not report
     /// because it could not prove their findings (see
     /// [`fallow_engine::unprovable::unprovable_dead_code_collections`]). A
@@ -153,10 +163,12 @@ impl AuditKeySnapshot {
             let UnscopedKeys {
                 boundary_edges,
                 cycles,
+                dead_code: unscoped_dead_code,
             } = dead_code
                 .unscoped_keys
                 .cloned()
                 .unwrap_or_else(|| UnscopedKeys::from_results(dead_code.results, dead_code.root));
+            snapshot.unscoped_dead_code = unscoped_dead_code;
             snapshot.boundary_edges = boundary_edges;
             snapshot.cycles = cycles;
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();
@@ -247,9 +259,20 @@ impl AuditKeySnapshot {
     /// the refined dead-code keys stay out. `inherited` must already use head
     /// paths.
     pub fn absorb_inherited(&mut self, inherited: Self) {
-        let inherited_syntactic = inherited
+        // Unscoped dead-code keys (`unlisted_dependencies`, `unlisted_binaries`,
+        // `package_cycles`, `prop_drilling_chains`) are purely syntactic and
+        // omit the use-site file. Absorb only keys absent from the primary
+        // base's unscoped set so an unrelated merge cannot hide a new import
+        // site added against the primary base.
+        let inherited_unscoped: Vec<String> = inherited
+            .unscoped_dead_code
+            .into_iter()
+            .filter(|key| !self.unscoped_dead_code.contains(key))
+            .collect();
+        let mut inherited_syntactic = inherited
             .syntactic_dead_code
             .unwrap_or_else(|| inherited.dead_code.clone());
+        inherited_syntactic.extend(inherited_unscoped.iter().cloned());
         if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
             syntactic.extend(inherited_syntactic);
         }
@@ -269,6 +292,7 @@ impl AuditKeySnapshot {
         {
             self.dead_code.extend(inherited.dead_code);
         }
+        self.dead_code.extend(inherited_unscoped);
         self.unprovable_dead_code
             .extend(inherited.unprovable_dead_code);
         self.styling.extend(inherited.styling);
@@ -325,12 +349,10 @@ impl AuditKeySnapshot {
 
     /// Relocate the keys of renamed files onto their head paths.
     ///
-    /// Applies to every path-keyed family (dead code, complexity, styling,
-    /// duplication, cycles, public API, branching, split facts). Boundary-edge
-    /// keys are
-    /// zone-pair keys without a path, and the type-aware identity has no path,
-    /// so they stay as they are. The syntactic dead-code keys of the degraded
-    /// type-aware path also stay as they are.
+    /// Applies to every path-keyed family (dead code, syntactic dead code,
+    /// complexity, styling, duplication, cycles, public API, branching, split
+    /// facts). Boundary-edge keys are zone-pair keys without a path, and the
+    /// type-aware identity has no path, so they stay as they are.
     pub fn remap_for_renames(&mut self, renames: &[RenamedFile], root: &Path) {
         let rename_map: FxHashMap<String, String> = renames
             .iter()
@@ -344,6 +366,11 @@ impl AuditKeySnapshot {
             return;
         }
         self.dead_code = remap_keys_for_renames(&self.dead_code, &rename_map);
+        if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
+            *syntactic = remap_keys_for_renames(syntactic, &rename_map);
+        }
+        self.unscoped_dead_code =
+            remap_unscoped_dead_code_keys(&self.unscoped_dead_code, &rename_map);
         if let Some(own) = self.own_config_unused_code.as_mut() {
             *own = remap_keys_for_renames(own, &rename_map);
         }

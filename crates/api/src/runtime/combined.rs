@@ -379,9 +379,12 @@ fn run_combined_with_project_artifacts(
         &prepared.dead_code,
         resolved,
         session,
-        changed_files,
         project.dead_code,
-        section_start,
+        super::dead_code::SessionDeadCodeRun {
+            changed_files,
+            capture_unscoped_keys: false,
+            start: section_start,
+        },
     )?;
     let pre_computed_duplication_for_health =
         should_precompute_duplication_for_combined_health(options, prepared, share_health)
@@ -398,6 +401,7 @@ fn run_combined_with_project_artifacts(
     let super::dead_code::DeadCodeProgrammaticRunWithArtifacts {
         output: dead_code,
         artifacts,
+        unscoped_keys: _,
     } = dead_code;
     let dead_code_artifacts = retain_dead_code_artifacts.then_some(artifacts);
     resolved.ensure_not_cancelled("the health section")?;
@@ -507,9 +511,12 @@ fn run_dead_code_with_optional_artifacts(
             &ctx.prepared.dead_code,
             ctx.resolved,
             ctx.session,
-            ctx.changed_files,
             super::dead_code::ResultFamily::All,
-            Instant::now(),
+            super::dead_code::SessionDeadCodeRun {
+                changed_files: ctx.changed_files,
+                capture_unscoped_keys: false,
+                start: Instant::now(),
+            },
         )?;
         return Ok((Some(dead_code.output), Some(dead_code.artifacts)));
     }

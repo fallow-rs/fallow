@@ -601,6 +601,23 @@ pub fn try_get_renamed_files(
     Ok(renames)
 }
 
+/// Detect files renamed between `git_ref` and the current working tree,
+/// including direct moves from `git_ref` when `git_ref` is not an ancestor of
+/// `HEAD` (such as `MERGE_HEAD` during a pending `--no-commit` merge).
+///
+/// # Errors
+///
+/// Returns an error when git cannot resolve the ref or repository state.
+pub fn try_get_renamed_files_from_commit(
+    root: &Path,
+    git_ref: &str,
+) -> Result<Vec<RenamedFile>, ChangedFilesError> {
+    let mut renames = try_get_renamed_files(root, git_ref)?;
+    let toplevel = resolve_git_toplevel(root)?;
+    merge_renames_against_tree(root, &toplevel, git_ref, &mut renames);
+    Ok(renames)
+}
+
 /// Add each move of the working tree against the merge base whose source and
 /// destination no range rename uses. Best effort: a failed query adds nothing.
 fn add_spanning_renames(
@@ -612,6 +629,18 @@ fn add_spanning_renames(
     let Ok(merge_base) = resolve_merge_base(root, git_ref) else {
         return;
     };
+    merge_renames_against_tree(root, toplevel, &merge_base, renames);
+}
+
+/// Add each move of the working tree against `tree_ref` whose source and
+/// destination `renames` do not already use. Best effort: a failed query adds
+/// nothing.
+fn merge_renames_against_tree(
+    root: &Path,
+    toplevel: &Path,
+    tree_ref: &str,
+    renames: &mut Vec<RenamedFile>,
+) {
     let Ok(spanning) = collect_git_name_status(
         root,
         toplevel,
@@ -621,7 +650,7 @@ fn add_spanning_renames(
             "-z",
             "--find-renames",
             "--end-of-options",
-            &merge_base,
+            tree_ref,
             "--",
         ],
     ) else {
