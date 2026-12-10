@@ -1086,3 +1086,41 @@ fn proof_forging_ignores_a_default_namespace_behind_a_plain_star() {
         [pair("src/index.ts", "forged proof Brand (as)")]
     );
 }
+
+#[test]
+fn proof_forging_resolves_a_name_in_a_merged_namespace_first() {
+    let results = analyze_gdp_project(
+        &[
+            STRICT_TSCONFIG,
+            (
+                "src/proofs/index.ts",
+                "export interface Brand { id: number }\n",
+            ),
+            (
+                "src/index.ts",
+                "import type { Brand } from './proofs';\n\
+                 export declare namespace API {\n\
+                   interface Brand { title: string }\n\
+                   let sameBlock: Brand;\n\
+                 }\n\
+                 export declare namespace API {\n\
+                   let laterBlock: Brand;\n\
+                   namespace Nested { var nested: Brand; }\n\
+                 }\n\
+                 export declare namespace Public {\n\
+                   let shouldReport: Brand;\n\
+                 }\n",
+            ),
+        ],
+        brand_rule(),
+    );
+    let lines: Vec<(String, u32)> = results
+        .policy_violations
+        .iter()
+        .map(|finding| (finding.violation.matched.clone(), finding.violation.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [("forged proof Brand (declare const)".to_owned(), 11)]
+    );
+}

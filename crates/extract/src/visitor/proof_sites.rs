@@ -64,6 +64,17 @@ pub(super) struct ProofScan {
     /// The number of `declare namespace` bodies around the visited node.
     /// Each declaration inside such a body is ambient.
     declared_namespace_depth: u32,
+    /// The names of the namespace bodies around the visited node, outer
+    /// first.
+    namespace_path: Vec<Box<str>>,
+    /// The dot-separated namespace path and the name of each type that a
+    /// namespace body of the program declares. TypeScript merges the bodies
+    /// of namespaces with one qualified name, so such a type can be the
+    /// binding of a name in another body of the namespace.
+    namespace_type_names: FxHashSet<(Box<str>, Box<str>)>,
+    /// The start, the namespace path and the name of each recorded type
+    /// name root inside a namespace body.
+    namespace_roots: Vec<(u32, Box<str>, Box<str>)>,
     /// The value wrapper facts of an SFC script block that the other script
     /// blocks of the component can change.
     block_wrappers: BlockWrappers,
@@ -405,6 +416,12 @@ impl ModuleInfoExtractor {
             self.proof_scan.wrappers.pop();
         }
         self.proof_scan.candidates.insert(root_span);
+        if !self.proof_scan.namespace_path.is_empty() {
+            let path = self.proof_scan.namespace_path.join(".");
+            self.proof_scan
+                .namespace_roots
+                .push((root_span.start, path.into(), root.into()));
+        }
         self.record_wrapped(root_span.start);
         found(
             ProofTypeTarget::Name {
@@ -427,13 +444,25 @@ impl ModuleInfoExtractor {
         );
     }
 
-    /// Enter (`true`) or leave (`false`) a namespace body. A `declare
-    /// namespace` body makes each declaration inside it ambient.
+    /// Enter (`true`) or leave (`false`) a namespace body, and note the
+    /// types that the body declares. A `declare namespace` body makes each
+    /// declaration inside it ambient.
     pub(super) fn track_declared_namespace(
         &mut self,
         namespace: &TSNamespaceDeclaration<'_>,
         enter: bool,
     ) {
+        let scan = &mut self.proof_scan;
+        if enter {
+            scan.namespace_path.push(namespace.id.name.as_str().into());
+            let path: Box<str> = scan.namespace_path.join(".").into();
+            namespace_body_type_names(namespace, &mut |name| {
+                scan.namespace_type_names
+                    .insert((path.clone(), name.into()));
+            });
+        } else {
+            scan.namespace_path.pop();
+        }
         if !namespace.declare {
             return;
         }
@@ -475,11 +504,27 @@ impl ModuleInfoExtractor {
         if scan.candidates.is_empty() {
             return;
         }
+        // A root inside a namespace body can bind to a type that another
+        // body of the same namespace, or of an outer namespace, declares:
+        // TypeScript merges the bodies. The semantic pass sees each body
+        // alone, so such a root is not certain and is dropped.
+        let merged_members: FxHashSet<u32> = scan
+            .namespace_roots
+            .iter()
+            .filter(|(_, path, name)| {
+                namespace_prefixes(path).any(|prefix| {
+                    scan.namespace_type_names
+                        .contains(&(Box::from(prefix), name.clone()))
+                })
+            })
+            .map(|(start, _, _)| *start)
+            .collect();
         let kept: FxHashSet<u32> = scan
             .candidates
             .iter()
             .filter(|span| module_scope.contains(*span) || unresolved.contains(*span))
             .map(|span| span.start)
+            .filter(|start| !merged_members.contains(start))
             .collect();
         let mut dropped: FxHashSet<u32> = FxHashSet::default();
         let mut open_wrappers: FxHashMap<u32, Vec<&'static str>> = FxHashMap::default();
@@ -641,6 +686,42 @@ fn augmented_namespace_names(
         }
     }
     names.push(name);
+}
+
+/// Each dot-separated prefix of a namespace path, the whole path first.
+fn namespace_prefixes(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(path).chain(path.rmatch_indices('.').map(|(end, _)| &path[..end]))
+}
+
+/// Call `found` with the name of each type that the body of `namespace`
+/// declares: an interface, a type alias, a class, an enum, a namespace or
+/// an import alias. A dotted `namespace A.B` declares `B` in `A`.
+fn namespace_body_type_names(namespace: &TSNamespaceDeclaration<'_>, found: &mut impl FnMut(&str)) {
+    let block = match &namespace.body {
+        TSNamespaceDeclarationBody::TSModuleBlock(block) => block,
+        TSNamespaceDeclarationBody::TSNamespaceDeclaration(child) => {
+            found(child.id.name.as_str());
+            return;
+        }
+    };
+    for statement in &block.body {
+        let declaration = match statement {
+            Statement::ExportDeclaration(export) => Some(&export.declaration),
+            _ => statement.as_declaration(),
+        };
+        let name = match declaration {
+            Some(Declaration::TSInterfaceDeclaration(interface)) => Some(&interface.id.name),
+            Some(Declaration::TSTypeAliasDeclaration(alias)) => Some(&alias.id.name),
+            Some(Declaration::ClassDeclaration(class)) => class.id.as_ref().map(|id| &id.name),
+            Some(Declaration::TSEnumDeclaration(declaration)) => Some(&declaration.id.name),
+            Some(Declaration::TSNamespaceDeclaration(child)) => Some(&child.id.name),
+            Some(Declaration::TSImportEqualsDeclaration(import)) => Some(&import.id.name),
+            _ => None,
+        };
+        if let Some(name) = name {
+            found(name.as_str());
+        }
+    }
 }
 
 fn qualified(prefix: &str, name: &str) -> Box<str> {
