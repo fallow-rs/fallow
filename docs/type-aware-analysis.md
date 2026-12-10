@@ -162,7 +162,7 @@ then run `node scripts/type-aware-protocol-contract.mjs --write`. The writer
 refuses a changed contract at the pinned version and a version below it. The
 pin also records `hash_method`; a change of the hash computation raises it,
 and only then may the writer record a new hash at the same version. Fallow only changes a finding when the checker
-resolves an exact declaration identity. Name-only matches are never enough.
+resolves an exact declaration identity, or when a class member matches an in-program structural call with witnessed class-to-receiver flow (`role: "structural-call"`). Name-only matches are never enough.
 
 A class-member identity holds the path, the position, the member name and the
 owner. The syntactic pass names the owner after the export, so a member of the
@@ -637,8 +637,7 @@ refinement.
 
 Every candidate has one of five outcomes:
 
-- `confirmed-used`: exact static references were found, so Fallow removes the
-  syntactic finding
+- `confirmed-used`: exact static references exist, or an in-program structural call (`role: "structural-call"`) matched a non-empty project-declared receiver with witnessed flow, so Fallow removes the finding
 - `contract-preserved`: an interface or abstract member requires the
   declaration, an override changes inherited behavior, the declaration
   implements an optional hook that a dependency or the platform declares
@@ -694,8 +693,19 @@ callers are in the program.
 
 A class that a library receives without an `implements` or `extends` clause
 gets no contract evidence, because TypeScript types are structural and the
-pass does not follow each value into library calls. Such a member keeps its
-finding unless a static reference credits it. Ordinary semantic diagnostics do
+pass does not follow each value into library calls. For in-program member calls
+through structural interfaces, type literals, type aliases, or generic
+constraints, Fallow tests assignability from the class type to the call-site
+apparent receiver type. When the receiver is a non-empty project-declared
+structural type and project code witnesses a nominal class-to-receiver flow
+(including through generic containers or inheriting subclasses), Fallow credits
+the call as `confirmed-used` with `role: "structural-call"` and records the
+witness site as a `structural-flow` hop. Both the call site and the witness
+file must be reachable for the call to credit the finding. When assignability
+holds without a witnessed flow, or against an external `.d.ts` interface, an
+unrelated class, an object literal, an unproved generic instantiation, or a hit
+safety budget, Fallow keeps the finding, abstains with `virtual-dispatch`, and
+withholds `closed_world_eligible` and automatic removal. Ordinary semantic diagnostics do
 not invalidate an exact declaration match, so Fallow does not request a
 separate full semantic diagnostic pass before scanning. It also avoids
 TypeScript's project-wide global diagnostic pass, which eagerly checks the
