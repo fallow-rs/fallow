@@ -94,26 +94,35 @@ error by suppressing a downstream detector.
   named re-exports, and the `proofTypes` entries. A `gdp-proof-producer`
   rule adds `@gdp-ts/core` `Proof` and `Named`. The exports of an allowed
   module include the names that its star re-exports (`export *` and
-  `export type *`) reach, and the members of its namespace re-exports
-  (`export * as N`). A star or a namespace re-export of a package makes
-  each export of that package a proof type. A `package` entry also matches
-  the project file that an import of the exact package name resolves to:
-  the source of a workspace package, also through a tsconfig `paths`
-  entry without a package link. An origin whose path starts with a
-  proof type, such as a type in an exported proof namespace, is a proof
-  type too. The forging forms are the target type of `x as T` and `<T>x`,
-  the type of `let x!: T`, the type of an ambient variable (`declare`, a
-  variable without an initializer in a declaration file, and a `const`
-  without an initializer), and the return
-  type of a function declaration without a body: `declare function`, a
-  function in a declaration file, and an overload signature. The extractor
+  `export type *`) of project modules reach, and the members of its
+  namespace re-exports (`export * as N`). A named export that forwards a
+  namespace, such as `export { N } from './middle'` or an exported
+  `import * as N`, also adds the members of the namespace. A namespace
+  re-export of a package makes each export of that package a proof type.
+  A star re-export of a package protects one name only when the
+  resolution of that name in the allowed module reaches the package: a
+  name that the module declares or exports itself shadows the star, a star
+  never forwards `default`, and two stars that can forward the name make
+  it ambiguous. A `package` entry also matches the workspace or self
+  package module that an import of the exact package name resolves to. An
+  origin whose path starts with a proof type, such as a type in an
+  exported proof namespace, is a proof type too. The forging forms are the
+  target type of `x as T` and `<T>x`, the type of `let x!: T`, the type of
+  an ambient variable, and the return type of a function declaration
+  without a body: `declare function`, a function in a declaration file,
+  and an overload signature. A variable is ambient with `declare`, and
+  without an initializer in a declaration file, a `declare namespace`
+  body or a module augmentation body. A `const` without an initializer is
+  ambient too. The extractor
   records a type reference only in a position that makes a value of the
   type (`crates/extract/src/visitor/proof_sites.rs`): the type itself,
   union and intersection members, parenthesized types, array and tuple
   elements, a `readonly` array, the return type of a function type, and
   the type arguments of the global `Promise`, `Array` and similar
   wrappers. A local or imported type with a wrapper name is another type,
-  so the semantic pass drops the references inside it. `keyof`,
+  so the semantic pass drops the references inside it. In a Vue or Svelte
+  component, a wrapper name that any script block declares or imports
+  shadows the global wrapper in each block (`BlockWrappers`). `keyof`,
   indexed access, `typeof`, conditional and mapped types, object type
   literals, parameter types and the arguments of other generic types are
   not such positions. The semantic pass drops a reference whose root
@@ -123,21 +132,42 @@ error by suppressing a downstream detector.
   the same Vue or Svelte component can import the name. The extractor also
   records each module-scope type alias with such references, each
   `import("...")` type, and each `declare module "<specifier>"` with a
-  body. The analysis resolves each reference with a second `ProofOrigins`
+  body in a module file, with the qualified names of the interfaces, type
+  aliases and namespaces that the body declares. In a script file the
+  syntax declares an ambient module, so the extractor does not record it.
+  The analysis resolves each reference with a second `ProofOrigins`
   that also follows type-only imports, exports and re-exports
   (`EdgeKinds::ValuesAndTypes`), and follows type aliases up to 16 deep.
-  It keeps the smallest depth at which it expanded each alias, so the
-  order of union members does not change the result. An import type
+  It expands each alias once per run with a breadth-first walk, so it
+  reaches each alias at its smallest depth and the order of union members
+  does not change the result. An import type
   resolves through the import that the extractor records for it, with one
   index of the imports of each module. The resolve stage resolves each augmentation specifier with the
   import resolver (`ResolvedModule::resolved_augmentations`), so a
   tsconfig path alias works. These targets are not graph edges. A module
-  augmentation forges a proof when its specifier is the package of a
-  listed proof type or of a forwarded package, or when it resolves to a
-  module in `allowedFiles` or to a module that declares a proof type, also
-  when a barrel renames the export. `satisfies`, a non-null
-  `!`, `any`, object spread and `typeof` of a value stay outside the
-  check: the type of a value needs type information. Both checks read
+  augmentation forges a proof only when it declares a name that the named
+  module exports as a proof type, or a member of one. For a package, the
+  name must be a listed proof type of the package or a name that an
+  allowed module forwards. An augmentation of another interface in the
+  same module does not count.
+
+  Known limits of the forging check:
+
+  - `satisfies`, a non-null `!`, `any`, object spread and `typeof` of a
+    value stay outside the check: the type of a value needs type
+    information.
+  - Fallow does not read the export names of a package. So two package
+    stars in one allowed module protect no name through the stars.
+  - A package that only a tsconfig `paths` entry maps to project source,
+    with no package link, is not a package module. Another compilation can
+    map the same name to other code.
+  - A module augmentation counts only for interface, type alias and
+    namespace declarations. A `declare module` in a script file is never a
+    finding, also under `moduleDetection: force`.
+  - The check follows type aliases up to 16 deep.
+  - `matched` labels `declare let` and `declare var` as `(declare const)`.
+
+  Both checks read
   `ModuleInfo::proof_facts` after resolution, so
   `release_resolution_payloads` keeps the facts while such a rule is on.
   Each proof producer rule also checks the `tsconfig.json` options that
