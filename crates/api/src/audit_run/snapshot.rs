@@ -6,7 +6,7 @@ use std::path::Path;
 use fallow_engine::changed_files::RenamedFile;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{AuditAnalysesView, DeadCodeView};
+use super::{AuditAnalysesView, DeadCodeView, UnscopedKeys};
 use crate::AuditProgrammaticKeySnapshot;
 use crate::audit_keys::{
     ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
@@ -14,7 +14,6 @@ use crate::audit_keys::{
     remap_complexity_baseline_for_renames, remap_keys_for_renames, remap_public_export_key,
     styling_keys,
 };
-use crate::review_deltas::{boundary_edge_keys, cycle_keys};
 
 /// Attribution keys of one audit side (the base commit, or the head run when
 /// the base pass is skipped).
@@ -151,8 +150,15 @@ impl AuditKeySnapshot {
                     .into_iter()
                     .map(str::to_owned)
                     .collect();
-            snapshot.boundary_edges = boundary_edge_keys(&dead_code.results.boundary_violations);
-            snapshot.cycles = cycle_keys(&dead_code.results.circular_dependencies, dead_code.root);
+            let UnscopedKeys {
+                boundary_edges,
+                cycles,
+            } = dead_code
+                .unscoped_keys
+                .cloned()
+                .unwrap_or_else(|| UnscopedKeys::from_results(dead_code.results, dead_code.root));
+            snapshot.boundary_edges = boundary_edges;
+            snapshot.cycles = cycles;
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();
             snapshot.public_api_consumers =
                 dead_code.public_api_consumers.cloned().unwrap_or_default();

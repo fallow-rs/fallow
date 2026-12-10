@@ -98,6 +98,34 @@ pub struct DeadCodeView<'a> {
     /// under the config of the base commit, when the change touched the config
     /// (see [`AuditKeySnapshot::own_config_unused_code`]).
     pub own_config_unused_code: Option<&'a FxHashSet<String>>,
+    /// Boundary-edge and cycle keys of the whole side before change scoping,
+    /// when the surface captured them. `None` makes the snapshot read these
+    /// keys from `results`.
+    pub unscoped_keys: Option<&'a UnscopedKeys>,
+}
+
+/// The boundary-edge and cycle keys of a whole base side.
+///
+/// A boundary-edge key is a zone pair and a cycle key is a set of files. So
+/// the base side must keep the keys of files outside the focus set. Else a
+/// boundary crossing that the change moves to another file looks new (#6105).
+#[derive(Debug, Clone, Default)]
+pub struct UnscopedKeys {
+    /// Cross-zone boundary-edge keys (`<from_zone>->-<to_zone>`).
+    pub boundary_edges: FxHashSet<String>,
+    /// Canonical circular-dependency keys.
+    pub cycles: FxHashSet<String>,
+}
+
+impl UnscopedKeys {
+    /// Read the keys from findings that the audit did not scope yet.
+    #[must_use]
+    pub fn from_results(results: &AnalysisResults, root: &Path) -> Self {
+        Self {
+            boundary_edges: crate::review_deltas::boundary_edge_keys(&results.boundary_violations),
+            cycles: crate::review_deltas::cycle_keys(&results.circular_dependencies, root),
+        }
+    }
 }
 
 /// The duplication analysis of one audit side, as the audit reads it.

@@ -6899,7 +6899,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     let root = fixture.path();
     let scan = TempDir::new().expect("scan root should be created");
     // The current `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` directory.
-    let snapshot_dir = root.join(".fallow/cache/audit-base-v30");
+    let snapshot_dir = root.join(".fallow/cache/audit-base-v31");
     fs::create_dir_all(&snapshot_dir).unwrap();
     let aged = snapshot_dir.join("00000000000000aa.bin");
     let fresh = snapshot_dir.join("00000000000000bb.bin");
@@ -7413,4 +7413,135 @@ fn audit_json_sections_carry_their_own_schema_version() {
             output.stdout
         );
     }
+}
+
+/// Issue #6105: moving an inherited boundary crossing from one file in a zone
+/// to another leaves the zone-pair edge inherited in both `fallow audit --brief`
+/// and `fallow_api::run_decision_surface`.
+#[test]
+fn audit_brief_and_decision_surface_match_on_moved_inherited_boundary_edge() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("domain")).unwrap();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name": "inherited-boundary-test", "main": "domain/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{
+  "entry": ["domain/index.ts"],
+  "boundaries": {
+    "zones": [
+      { "name": "domain", "patterns": ["domain/**"] },
+      { "name": "app", "patterns": ["app/**"] }
+    ],
+    "rules": [
+      { "from": "domain", "allow": ["domain"] },
+      { "from": "app", "allow": ["app", "domain"] }
+    ]
+  }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(dir.join("app/tool.ts"), "export const tool = () => 1;\n").unwrap();
+    fs::write(dir.join("domain/a.ts"), "export const a = () => 1;\n").unwrap();
+    fs::write(dir.join("domain/b.ts"), "export const b = () => 2;\n").unwrap();
+    fs::write(
+        dir.join("domain/index.ts"),
+        "import { a } from './a';\nimport { b } from './b';\nexport const run = () => a() + b();\n",
+    )
+    .unwrap();
+
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "initial");
+    let origin = dir.to_string_lossy().into_owned();
+    git(dir, &["remote", "add", "origin", &origin]);
+
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::write(dir.join("domain/b.ts"), "export const b = () => 3;\n").unwrap();
+    commit_all(dir, "feature base");
+    git(
+        dir,
+        &["update-ref", "refs/remotes/origin/feature", "feature"],
+    );
+    git(dir, &["branch", "--set-upstream-to", "origin/feature"]);
+
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join("domain/a.ts"),
+        "import { tool } from '../app/tool';\nexport const a = () => tool();\n",
+    )
+    .unwrap();
+    commit_all(dir, "main adds domain->app crossing in a.ts");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    git(dir, &["checkout", "feature"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+
+    // Move the crossing from domain/a.ts to domain/b.ts and restore domain/a.ts
+    // to match origin/feature so only domain/b.ts is in the primary diff.
+    fs::write(dir.join("domain/a.ts"), "export const a = () => 1;\n").unwrap();
+    fs::write(
+        dir.join("domain/b.ts"),
+        "import { tool } from '../app/tool';\nexport const b = () => tool();\n",
+    )
+    .unwrap();
+    commit_all(dir, "move domain->app crossing from a.ts to b.ts");
+
+    let cli_output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        dir.to_str().unwrap(),
+        "--brief",
+        "--format",
+        "json",
+        "--no-cache",
+        "--quiet",
+    ]);
+    let cli_json = parse_json(&cli_output);
+    let cli_boundary_introduced = cli_json["deltas"]["boundary_introduced"]
+        .as_array()
+        .expect("deltas.boundary_introduced array");
+    let cli_boundary_decisions: Vec<&str> = cli_json["decisions"]["decisions"]
+        .as_array()
+        .expect("decisions.decisions array")
+        .iter()
+        .filter(|d| d["category"] == "coupling-boundary")
+        .filter_map(|d| d["signal_key"].as_str())
+        .collect();
+
+    let api_output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
+        analysis: fallow_api::AnalysisOptions {
+            root: Some(dir.to_path_buf()),
+            no_cache: true,
+            ..Default::default()
+        },
+        base: None,
+        max_decisions: None,
+    })
+    .expect("run_decision_surface should succeed");
+    let api_boundary_decisions: Vec<&str> = api_output
+        .surface
+        .decisions
+        .iter()
+        .filter(|d| d.category == fallow_output::DecisionCategory::CouplingBoundary)
+        .map(|d| d.signal_key.as_str())
+        .collect();
+
+    assert!(
+        cli_boundary_introduced.is_empty(),
+        "inherited domain->-app crossing must not be reported as introduced: {cli_boundary_introduced:?}"
+    );
+    assert_eq!(
+        cli_boundary_decisions, api_boundary_decisions,
+        "CLI brief and run_decision_surface must return the same boundary decisions"
+    );
+    assert!(
+        api_boundary_decisions.is_empty(),
+        "moved inherited crossing must produce no boundary decision: {api_boundary_decisions:?}"
+    );
 }

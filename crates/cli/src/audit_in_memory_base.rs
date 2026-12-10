@@ -13,9 +13,9 @@ use std::process::ExitCode;
 
 use fallow_api::audit_run::{
     AuditAnalysesView, AuditBackend, AuditKeySnapshot, AuditRunInput, DeadCodeView,
-    DuplicationView, InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, base_focus_files,
-    inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
-    renamed_files, scope_dependency_findings,
+    DuplicationView, InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, UnscopedKeys,
+    base_focus_files, inspect_base_files_for_in_memory, is_git_ancestor,
+    is_in_memory_base_path_candidate, renamed_files, scope_dependency_findings,
 };
 use fallow_config::{IgnoreExportsUsedInFileConfig, PlannedAnalysis};
 use fallow_engine::audit_delta::{AuditDeadCodeDeltaSlot, AuditDeadCodeDeltaState};
@@ -560,6 +560,7 @@ fn compute_in_memory_base_snapshot(
         config: base_config,
         public_api: base_public_api,
         public_api_consumers: base_public_api_consumers,
+        unscoped_keys: base_unscoped_keys,
         shared_parse,
     } = prepare_base_dead_code(opts, &base_opts, base_dead_code, ws_roots.as_ref(), focus);
 
@@ -592,6 +593,7 @@ fn compute_in_memory_base_snapshot(
             public_api_signatures: None,
             public_api_signatures_fell_back: false,
             own_config_unused_code: None,
+            unscoped_keys: Some(&base_unscoped_keys),
         }),
         duplication: base_dupes.as_ref().map(|analysis| DuplicationView {
             clone_groups: analysis.report.clone_groups.iter().collect(),
@@ -611,6 +613,7 @@ struct PreparedBaseDeadCode {
     config: fallow_config::ResolvedConfig,
     public_api: Option<FxHashSet<String>>,
     public_api_consumers: Option<rustc_hash::FxHashMap<String, Vec<String>>>,
+    unscoped_keys: UnscopedKeys,
     shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
 }
 
@@ -676,6 +679,7 @@ fn prepare_base_dead_code(
             )
         })
         .flatten();
+    let unscoped_keys = UnscopedKeys::from_results(&results, &config.root);
     scope_audit_dead_code(base_opts, &mut results, focus, true);
     scope_dependency_findings(&mut results, &config.root, focus);
     PreparedBaseDeadCode {
@@ -683,6 +687,7 @@ fn prepare_base_dead_code(
         config,
         public_api,
         public_api_consumers,
+        unscoped_keys,
         shared_parse,
     }
 }
