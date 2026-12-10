@@ -35,14 +35,25 @@ pub enum ManagedEntry {
 
 /// The entries of the managed directory that replaces the link of the
 /// checkout `node_modules` directory `source`. `root` is the resolved
-/// analysis root of the checkout, and `worktree` is the analysis root of the
-/// snapshot.
+/// analysis root of the checkout, and `worktree` is the resolved analysis
+/// root of the snapshot. `packages` holds the workspace package directories,
+/// relative to `root`.
+///
+/// A workspace link whose package the snapshot does not have, such as a
+/// package that only the head adds, gets no entry. The base commit has no
+/// such package.
 ///
 /// The result is `None` when no entry is a workspace link. The snapshot then
 /// links the whole directory, as before.
-pub fn workspace_entries(source: &Path, root: &Path, worktree: &Path) -> Option<Vec<ManagedEntry>> {
+pub fn workspace_entries(
+    source: &Path,
+    root: &Path,
+    worktree: &Path,
+    packages: &FxHashSet<PathBuf>,
+) -> Option<Vec<ManagedEntry>> {
     let mut plan = Vec::new();
     let mut found = false;
+    let target_of = |entry: &Path| workspace_target(entry, root, worktree, packages);
     for entry in fs::read_dir(source).ok()?.flatten() {
         let name = PathBuf::from(entry.file_name());
         let path = entry.path();
@@ -55,9 +66,16 @@ pub fn workspace_entries(source: &Path, root: &Path, worktree: &Path) -> Option<
                 .unwrap_or_default();
             let targets: Vec<_> = children
                 .iter()
-                .map(|child| workspace_target(&child.path(), root, worktree))
+                .map(|child| {
+                    let is_link = child.file_type().is_ok_and(|kind| kind.is_symlink());
+                    if is_link {
+                        target_of(&child.path())
+                    } else {
+                        LinkTarget::Checkout
+                    }
+                })
                 .collect();
-            if targets.iter().all(Option::is_none) {
+            if targets.iter().all(|target| *target == LinkTarget::Checkout) {
                 plan.push(ManagedEntry::Link {
                     relative: name,
                     target: path,
@@ -67,22 +85,27 @@ pub fn workspace_entries(source: &Path, root: &Path, worktree: &Path) -> Option<
             found = true;
             plan.push(ManagedEntry::Directory(name.clone()));
             for (child, target) in children.iter().zip(targets) {
-                plan.push(ManagedEntry::Link {
-                    relative: name.join(child.file_name()),
-                    target: target.unwrap_or_else(|| child.path()),
-                });
+                if let Some(target) = target.resolve(child.path()) {
+                    plan.push(ManagedEntry::Link {
+                        relative: name.join(child.file_name()),
+                        target,
+                    });
+                }
             }
             continue;
         }
-        let target = file_type
-            .is_symlink()
-            .then(|| workspace_target(&path, root, worktree))
-            .flatten();
-        found |= target.is_some();
-        plan.push(ManagedEntry::Link {
-            relative: name,
-            target: target.unwrap_or(path),
-        });
+        let target = if file_type.is_symlink() {
+            target_of(&path)
+        } else {
+            LinkTarget::Checkout
+        };
+        found |= target != LinkTarget::Checkout;
+        if let Some(target) = target.resolve(path) {
+            plan.push(ManagedEntry::Link {
+                relative: name,
+                target,
+            });
+        }
     }
     found.then_some(plan)
 }
@@ -91,32 +114,73 @@ fn is_scope(name: &OsStr) -> bool {
     name.to_str().is_some_and(|name| name.starts_with('@'))
 }
 
-/// The directory of the snapshot that stands for the target of the link
-/// `entry`, when that target is a directory of the analysis root outside
-/// each `node_modules` directory and the snapshot has it.
+/// Where an entry of a managed `node_modules` directory points.
+#[derive(Debug, PartialEq, Eq)]
+enum LinkTarget {
+    /// The entry of the checkout.
+    Checkout,
+    /// A directory of the snapshot that holds the base version.
+    Snapshot(PathBuf),
+    /// A workspace package that the snapshot does not have: no entry.
+    Omitted,
+}
+
+impl LinkTarget {
+    fn resolve(self, checkout: PathBuf) -> Option<PathBuf> {
+        match self {
+            Self::Checkout => Some(checkout),
+            Self::Snapshot(target) => Some(target),
+            Self::Omitted => None,
+        }
+    }
+}
+
+/// The target of the link `entry` in a managed directory. A link to a
+/// directory of the analysis root outside each `node_modules` directory
+/// points to the same directory of the snapshot when the snapshot has it.
+/// A link to a workspace package of `packages` that the snapshot does not
+/// have is omitted. Each other link points to the checkout entry.
 ///
 /// A link whose text leaves the analysis root, or points into a
 /// `node_modules` directory, such as a pnpm link into `.pnpm`, is not
 /// resolved. So a directory without a workspace link costs one `readlink`
 /// for each link.
-fn workspace_target(entry: &Path, root: &Path, worktree: &Path) -> Option<PathBuf> {
-    let text = fs::read_link(entry).ok()?;
-    let lexical = normalize(&entry.parent()?.join(text));
+fn workspace_target(
+    entry: &Path,
+    root: &Path,
+    worktree: &Path,
+    packages: &FxHashSet<PathBuf>,
+) -> LinkTarget {
+    let Ok(text) = fs::read_link(entry) else {
+        return LinkTarget::Checkout;
+    };
+    let Some(parent) = entry.parent() else {
+        return LinkTarget::Checkout;
+    };
+    let lexical = normalize(&parent.join(text));
     if !lexical
         .strip_prefix(root)
         .is_ok_and(|inside| !in_dependencies(inside))
     {
-        return None;
+        return LinkTarget::Checkout;
     }
-    let real = dunce::canonicalize(entry).ok()?;
-    let relative = real.strip_prefix(root).ok()?;
+    let Ok(real) = dunce::canonicalize(entry) else {
+        return LinkTarget::Checkout;
+    };
+    let Ok(relative) = real.strip_prefix(root) else {
+        return LinkTarget::Checkout;
+    };
     if in_dependencies(relative) {
-        return None;
+        return LinkTarget::Checkout;
     }
     let target = worktree.join(relative);
-    fs::symlink_metadata(&target)
-        .is_ok_and(|metadata| metadata.file_type().is_dir())
-        .then_some(target)
+    if fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+        LinkTarget::Snapshot(target)
+    } else if packages.contains(relative) {
+        LinkTarget::Omitted
+    } else {
+        LinkTarget::Checkout
+    }
 }
 
 fn in_dependencies(relative: &Path) -> bool {
@@ -141,7 +205,8 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 /// Create the managed directory `destination` with a marker and the links
-/// of `entries`. The marker lets cleanup remove the directory.
+/// of `entries`. The caller creates it under a staging name and renames it
+/// into place, so an interrupted run leaves no partial directory there.
 pub fn create_managed_directory(
     destination: &Path,
     entries: &[ManagedEntry],
@@ -180,24 +245,33 @@ pub struct IgnoredOutputLink {
     pub relative: PathBuf,
     /// The resolved checkout path.
     pub target: PathBuf,
+    /// The workspace package that holds the path, relative to the analysis
+    /// root.
+    pub package: PathBuf,
 }
 
 /// The paths that Git ignores in the workspace packages `packages` of the
 /// checkout at `root`, and that the snapshot at `worktree` does not have.
 ///
-/// `root` is the resolved analysis root, and each package is a non-empty
-/// path relative to it. The caller names only the packages that a workspace
-/// link of a managed directory points to, so a checkout without such a link
-/// runs no Git process. A path is left out when the snapshot does not have its package, when
-/// it is below a skipped directory, or when its resolved path is outside
-/// `scope`, the read scope base of the checkout. A link of an earlier run
-/// stays in the result when `previous` names it, so the caller replaces it.
+/// `root` is the resolved analysis root, `worktree` is the analysis root of
+/// the snapshot, and each package is a non-empty path relative to `root`.
+/// The caller names only the packages that a workspace link of a managed
+/// directory points to, so a checkout without such a link runs no Git
+/// process.
+///
+/// Git lists an ignored directory as one path. When the snapshot has that
+/// directory from the base commit, each missing path below it gets a link,
+/// and the base files stay. A path is left out when the snapshot does not
+/// have its package, when it is below a skipped directory, or when its
+/// resolved path is outside `scope`, the read scope base of the checkout. A
+/// link of an earlier run stays in the result when `previous` names it, so
+/// the caller replaces it.
 pub fn ignored_output_links(
     root: &Path,
     worktree: &Path,
     packages: &[PathBuf],
     scope: &Path,
-    previous: &FxHashSet<&Path>,
+    previous: &FxHashSet<PathBuf>,
 ) -> Vec<IgnoredOutputLink> {
     let packages: Vec<&PathBuf> = packages
         .iter()
@@ -225,40 +299,84 @@ pub fn ignored_output_links(
     if !output.status.success() {
         return Vec::new();
     }
-    output
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter_map(|line| std::str::from_utf8(line).ok())
-        .map(|line| PathBuf::from(line.trim_end_matches('/')))
-        .filter(|relative| {
-            !relative.components().any(|part| {
-                SKIPPED_IGNORED_DIRS
-                    .iter()
-                    .any(|dir| part.as_os_str() == *dir)
-            })
-        })
-        .filter_map(|relative| {
-            let package = packages
+    let finder = IgnoredFinder {
+        root,
+        worktree,
+        scope,
+        previous,
+    };
+    let mut links = Vec::new();
+    for line in output.stdout.split(|byte| *byte == 0) {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let relative = PathBuf::from(line.trim_end_matches('/'));
+        let Some(package) = packages
+            .iter()
+            .find(|package| relative.starts_with(package) && relative != ***package)
+        else {
+            continue;
+        };
+        let Some(parent) = relative.parent() else {
+            continue;
+        };
+        if parent != package.as_path() && !real_directories(worktree, parent) {
+            continue;
+        }
+        finder.collect(relative, package, &mut links);
+    }
+    links
+}
+
+/// The context of [`ignored_output_links`] for one listing.
+struct IgnoredFinder<'a> {
+    root: &'a Path,
+    worktree: &'a Path,
+    scope: &'a Path,
+    previous: &'a FxHashSet<PathBuf>,
+}
+
+impl IgnoredFinder<'_> {
+    /// Add the link for the ignored path `relative` of `package`. When the
+    /// snapshot has `relative` as a real directory, add the links for the
+    /// missing paths below it instead.
+    fn collect(&self, relative: PathBuf, package: &Path, links: &mut Vec<IgnoredOutputLink>) {
+        if relative.components().any(|part| {
+            SKIPPED_IGNORED_DIRS
                 .iter()
-                .find(|package| relative.starts_with(package) && relative != ***package)?;
-            crate::repo_refs::validate_materialized_path(&relative).ok()?;
-            let parent = relative.parent()?;
-            if parent != package.as_path() && !real_directories(worktree, parent) {
-                return None;
+                .any(|dir| part.as_os_str() == *dir)
+        }) || crate::repo_refs::validate_materialized_path(&relative).is_err()
+        {
+            return;
+        }
+        match fs::symlink_metadata(self.worktree.join(&relative)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(metadata)
+                if metadata.file_type().is_symlink() && self.previous.contains(&relative) => {}
+            Ok(metadata) if metadata.file_type().is_dir() => {
+                let checkout = self.root.join(&relative);
+                let is_checkout_dir = fs::symlink_metadata(&checkout)
+                    .is_ok_and(|metadata| metadata.file_type().is_dir());
+                if is_checkout_dir && let Ok(children) = fs::read_dir(&checkout) {
+                    for child in children.flatten() {
+                        self.collect(relative.join(child.file_name()), package, links);
+                    }
+                }
+                return;
             }
-            match fs::symlink_metadata(worktree.join(&relative)) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Ok(metadata)
-                    if metadata.file_type().is_symlink()
-                        && previous.contains(relative.as_path()) => {}
-                _ => return None,
-            }
-            let target = dunce::canonicalize(root.join(&relative)).ok()?;
-            target
-                .starts_with(scope)
-                .then_some(IgnoredOutputLink { relative, target })
-        })
-        .collect()
+            _ => return,
+        }
+        let Ok(target) = dunce::canonicalize(self.root.join(&relative)) else {
+            return;
+        };
+        if target.starts_with(self.scope) {
+            links.push(IgnoredOutputLink {
+                relative,
+                target,
+                package: package.to_path_buf(),
+            });
+        }
+    }
 }
 
 /// True when each directory from `worktree` down to `relative` is a real
@@ -306,11 +424,19 @@ mod tests {
         fs::create_dir_all(&worktree).unwrap();
 
         assert_eq!(
-            workspace_entries(&root.join("node_modules"), &root, &worktree),
+            workspace_entries(
+                &root.join("node_modules"),
+                &root,
+                &worktree,
+                &FxHashSet::default()
+            ),
             None
         );
     }
 
+    /// A workspace link points to the package of the snapshot. A workspace
+    /// package that only the head has gets no entry, and a link to another
+    /// directory that the snapshot does not have points to the checkout.
     #[test]
     fn a_workspace_link_points_to_the_package_of_the_snapshot() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -320,14 +446,22 @@ mod tests {
         let modules = root.join("node_modules");
         fs::create_dir_all(root.join("packages/sib")).unwrap();
         fs::create_dir_all(root.join("packages/new")).unwrap();
+        fs::create_dir_all(root.join("tools/local")).unwrap();
         fs::create_dir_all(modules.join("dep")).unwrap();
         fs::create_dir_all(modules.join("@acme")).unwrap();
         fs::create_dir_all(worktree.join("packages/sib")).unwrap();
         std::os::unix::fs::symlink("../packages/sib", modules.join("sib")).unwrap();
         std::os::unix::fs::symlink("../../packages/sib", modules.join("@acme/sib")).unwrap();
+        std::os::unix::fs::symlink("../../packages/new", modules.join("@acme/new")).unwrap();
         std::os::unix::fs::symlink("../packages/new", modules.join("new")).unwrap();
+        std::os::unix::fs::symlink("../tools/local", modules.join("local")).unwrap();
+        let packages: FxHashSet<PathBuf> = ["packages/sib", "packages/new"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
 
-        let mut plan = workspace_entries(&modules, &root, &worktree).expect("a workspace link");
+        let mut plan =
+            workspace_entries(&modules, &root, &worktree, &packages).expect("a workspace link");
         plan.sort_by(|left, right| format!("{left:?}").cmp(&format!("{right:?}")));
 
         let link = |relative: &str, target: PathBuf| ManagedEntry::Link {
@@ -338,7 +472,7 @@ mod tests {
             ManagedEntry::Directory(PathBuf::from("@acme")),
             link("@acme/sib", worktree.join("packages/sib")),
             link("dep", modules.join("dep")),
-            link("new", modules.join("new")),
+            link("local", modules.join("local")),
             link("sib", worktree.join("packages/sib")),
         ];
         expected.sort_by(|left, right| format!("{left:?}").cmp(&format!("{right:?}")));

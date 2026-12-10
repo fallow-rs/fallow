@@ -21,6 +21,9 @@ const TSCONFIG_FILE: &str = "tsconfig.json";
 pub const GENERATED_COPY_MARKER: &str = ".fallow-base-copy";
 /// New content of a copy before the rename that puts it in place.
 const STAGING_FILE: &str = ".fallow-base-copy.tmp";
+/// The suffix of the staging name of a managed directory. The staging
+/// directory of `node_modules` is `.node_modules.fallow-base-staging`.
+const STAGING_DIRECTORY_SUFFIX: &str = ".fallow-base-staging";
 
 const NODE_MODULES_MARKERS: &[&str] = &[".package-lock.json", ".modules.yaml", ".yarn-state.yml"];
 const NUXT_MARKERS: &[&str] = &[
@@ -102,7 +105,10 @@ pub fn copy_generated_tsconfig(source_dir: &Path, destination_dir: &Path) -> std
 ///
 /// With `entries`, the slot gets a managed directory with these entries
 /// instead of one link to `source` (see
-/// [`crate::base_worktree_links::workspace_entries`]).
+/// [`crate::base_worktree_links::workspace_entries`]). A directory at the
+/// slot counts as managed only when the overlay record of an earlier run
+/// names it (`was_previous`) and it holds the marker. The base commit
+/// controls the snapshot, so a marker alone proves nothing.
 pub fn apply_overlay_slot(
     worktree_path: &Path,
     kind: &str,
@@ -121,35 +127,84 @@ pub fn apply_overlay_slot(
             Err(_) => was_previous,
         };
     }
-    match fs::symlink_metadata(&destination) {
-        Ok(metadata) if metadata.file_type().is_dir() => {
-            if !is_managed_directory(&destination) {
-                return false;
-            }
-            // `remove_dir_all` removes a link and does not follow it.
-            if fs::remove_dir_all(&destination).is_err() {
-                return true;
-            }
+    let owned_directory = match fs::symlink_metadata(&destination) {
+        Ok(metadata)
+            if metadata.file_type().is_dir()
+                && was_previous
+                && is_managed_directory(&destination) =>
+        {
+            true
         }
+        Ok(metadata) if metadata.file_type().is_dir() => return false,
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            if crate::repo_refs::remove_symlink(&destination, &metadata).is_err() {
-                return true;
+            match crate::repo_refs::remove_symlink(&destination, &metadata) {
+                Ok(()) => false,
+                Err(_) => return true,
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Ok(_) | Err(_) => return was_previous,
-    }
+    };
     match entries {
-        Some(entries) => {
-            crate::base_worktree_links::create_managed_directory(&destination, entries).is_ok()
-                || is_managed_directory(&destination)
+        Some(entries) => replace_with_managed_directory(&destination, entries, owned_directory),
+        None => {
+            // `remove_dir_all` removes a link and does not follow it.
+            if owned_directory && fs::remove_dir_all(&destination).is_err() {
+                return true;
+            }
+            crate::repo_refs::symlink_dependency_dir(source, &destination).is_ok()
         }
-        None => crate::repo_refs::symlink_dependency_dir(source, &destination).is_ok(),
     }
 }
 
-/// True when `directory` is a real directory with a regular marker file, so
-/// fallow created it and may remove it.
+/// Build the managed directory under a staging name beside `destination`,
+/// then rename it into place. An interrupted run leaves only the staging
+/// directory, which the next run removes. Returns `true` when an overlay
+/// remains at `destination`.
+fn replace_with_managed_directory(
+    destination: &Path,
+    entries: &[crate::base_worktree_links::ManagedEntry],
+    owned_directory: bool,
+) -> bool {
+    let (Some(parent), Some(name)) = (destination.parent(), destination.file_name()) else {
+        return owned_directory;
+    };
+    let mut staging_name = std::ffi::OsString::from(".");
+    staging_name.push(name);
+    staging_name.push(STAGING_DIRECTORY_SUFFIX);
+    let staging = parent.join(staging_name);
+    match fs::symlink_metadata(&staging) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(metadata) if metadata.file_type().is_dir() && is_managed_directory(&staging) => {
+            if fs::remove_dir_all(&staging).is_err() {
+                return owned_directory;
+            }
+        }
+        Ok(metadata) if metadata.file_type().is_dir() => {
+            // An empty staging directory can come from an interruption before
+            // the marker write. Git never tracks an empty directory.
+            if fs::remove_dir(&staging).is_err() {
+                return owned_directory;
+            }
+        }
+        Ok(_) | Err(_) => return owned_directory,
+    }
+    if crate::base_worktree_links::create_managed_directory(&staging, entries).is_err() {
+        let _ = fs::remove_dir_all(&staging);
+        return owned_directory;
+    }
+    if owned_directory && fs::remove_dir_all(destination).is_err() {
+        let _ = fs::remove_dir_all(&staging);
+        return true;
+    }
+    if fs::rename(&staging, destination).is_err() {
+        let _ = fs::remove_dir_all(&staging);
+        return false;
+    }
+    true
+}
+
+/// True when `directory` is a real directory with a regular marker file.
 #[expect(
     clippy::filetype_is_file,
     reason = "only a regular marker file proves the directory is a Fallow-managed overlay"
@@ -351,6 +406,80 @@ mod tests {
         .unwrap();
         remove_overlay_entry(&worktree, Path::new(".svelte-kit")).unwrap();
         assert!(worktree.join(".svelte-kit/tsconfig.json").is_file());
+    }
+
+    fn workspace_plan(target: &Path) -> Vec<crate::base_worktree_links::ManagedEntry> {
+        vec![crate::base_worktree_links::ManagedEntry::Link {
+            relative: std::path::PathBuf::from("sib"),
+            target: target.to_path_buf(),
+        }]
+    }
+
+    /// The base commit can track a `node_modules` directory with a file
+    /// named like the marker. Without a record of an earlier run, the
+    /// directory is not an overlay and stays.
+    #[test]
+    fn a_tracked_directory_with_a_marker_stays() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let worktree = temp.path().join("base");
+        let tracked = worktree.join("node_modules");
+        fs::create_dir_all(tracked.join("kept")).unwrap();
+        fs::write(tracked.join(GENERATED_COPY_MARKER), "").unwrap();
+        let plan = workspace_plan(temp.path());
+
+        let applied = apply_overlay_slot(
+            &worktree,
+            "node_modules",
+            Path::new("node_modules"),
+            temp.path(),
+            false,
+            Some(&plan),
+        );
+
+        assert!(!applied);
+        assert!(tracked.join("kept").is_dir());
+        assert!(fs::symlink_metadata(tracked.join("sib")).is_err());
+    }
+
+    /// A managed directory appears at its place only when it is complete.
+    /// The staging directory of an interrupted run goes away, with or without
+    /// a marker when empty, and an overlay of an earlier run is replaced.
+    #[test]
+    fn a_managed_directory_replaces_the_staging_of_an_interrupted_run() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let worktree = temp.path().join("base");
+        let staging = worktree.join(".node_modules.fallow-base-staging");
+        let plan = workspace_plan(temp.path());
+
+        // An empty staging directory left before the marker write goes away.
+        fs::create_dir_all(&staging).unwrap();
+        assert!(apply_overlay_slot(
+            &worktree,
+            "node_modules",
+            Path::new("node_modules"),
+            temp.path(),
+            false,
+            Some(&plan),
+        ));
+        assert!(is_managed_directory(&worktree.join("node_modules")));
+        assert!(fs::symlink_metadata(&staging).is_err());
+
+        // A marked staging directory also goes away, and a previous overlay is
+        // replaced.
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(GENERATED_COPY_MARKER), "").unwrap();
+        assert!(apply_overlay_slot(
+            &worktree,
+            "node_modules",
+            Path::new("node_modules"),
+            temp.path(),
+            true,
+            Some(&plan),
+        ));
+        let destination = worktree.join("node_modules");
+        assert!(is_managed_directory(&destination));
+        assert_eq!(fs::read_link(destination.join("sib")).unwrap(), temp.path());
+        assert!(fs::symlink_metadata(&staging).is_err());
     }
 
     #[test]

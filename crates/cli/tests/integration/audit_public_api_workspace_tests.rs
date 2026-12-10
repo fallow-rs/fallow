@@ -35,11 +35,48 @@ enum SiblingLink {
 /// `head` changes the checkout.
 fn sibling_keys(link: SiblingLink, sib: &[(&str, &str)], head: impl FnOnce(&Path)) -> Vec<String> {
     let tmp = TempDir::new().expect("temp dir should be created");
-    let root = tmp.path();
+    let json = sibling_audit(
+        Workspace {
+            top: tmp.path(),
+            prefix: "",
+            link,
+            sib,
+        },
+        |_| {},
+        head,
+        &[],
+    );
+    changed_keys(&json)
+}
+
+/// A workspace of [`sibling_audit`]: the Git root `top`, the analysis root
+/// `prefix` below it, the link of `sib`, and the files of `sib`.
+struct Workspace<'a> {
+    top: &'a Path,
+    prefix: &'a str,
+    link: SiblingLink,
+    sib: &'a [(&'a str, &'a str)],
+}
+
+/// The brief of the workspace of [`sibling_keys`], with the analysis root
+/// at `prefix` below the Git root `top`. `base` runs before the base commit
+/// and `head` before the head commit. Both get the analysis root.
+fn sibling_audit(
+    Workspace {
+        top,
+        prefix,
+        link,
+        sib,
+    }: Workspace<'_>,
+    base: impl FnOnce(&Path),
+    head: impl FnOnce(&Path),
+    extra: &[&str],
+) -> serde_json::Value {
+    let root = top.join(prefix);
+    write_files(top, &[(".gitignore", "node_modules\n.fallow\ndist\n")]);
     write_files(
-        root,
+        &root,
         &[
-            (".gitignore", "node_modules\n.fallow\ndist\n"),
             (
                 "package.json",
                 r#"{"name": "root", "private": true, "workspaces": ["packages/*"]}"#,
@@ -67,7 +104,7 @@ fn sibling_keys(link: SiblingLink, sib: &[(&str, &str)], head: impl FnOnce(&Path
         .iter()
         .map(|(name, text)| (name.as_str(), *text))
         .collect();
-    write_files(root, &files);
+    write_files(&root, &files);
     match link {
         SiblingLink::Root => {
             fs::create_dir_all(root.join("node_modules")).unwrap();
@@ -79,14 +116,17 @@ fn sibling_keys(link: SiblingLink, sib: &[(&str, &str)], head: impl FnOnce(&Path
                 .unwrap();
         }
     }
-    git(root, &["init", "-b", "main"]);
-    commit_all(root, "base");
-    git(root, &["checkout", "-b", "feature"]);
-    write_files(root, &[("packages/app/src/index.ts", APP_HEAD)]);
-    head(root);
-    commit_all(root, "change");
+    git(top, &["init", "-b", "main"]);
+    base(&root);
+    commit_all(top, "base");
+    git(top, &["checkout", "-b", "feature"]);
+    write_files(&root, &[("packages/app/src/index.ts", APP_HEAD)]);
+    head(&root);
+    commit_all(top, "change");
 
-    changed_keys(&audit_brief(root, &["--no-cache"]))
+    let mut args = vec!["--no-cache"];
+    args.extend_from_slice(extra);
+    audit_brief(&root, &args)
 }
 
 fn keys(names: &[&str]) -> Vec<String> {
@@ -252,4 +292,111 @@ fn audit_brief_reads_ignored_build_types_through_a_package_link() {
     });
 
     assert_eq!(changed, keys(&["g"]));
+}
+
+const IGNORED_DIST_TYPES: [(&str, &str); 1] = [(
+    "package.json",
+    r#"{"name": "sib", "version": "1.0.0", "types": "dist/index.d.ts"}"#,
+)];
+
+fn write_ignored_dist_types(root: &Path) {
+    write_files(
+        root,
+        &[(
+            "packages/sib/dist/index.d.ts",
+            "export declare function make(): { n: number };\n",
+        )],
+    );
+}
+
+/// The analysis root is the workspace `web` below the Git root. The base
+/// view must map the workspace packages below `web` of the snapshot.
+#[test]
+fn audit_brief_maps_workspace_packages_below_the_git_root() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+
+    let json = sibling_audit(
+        Workspace {
+            top: tmp.path(),
+            prefix: "web",
+            link: SiblingLink::Root,
+            sib: &IGNORED_DIST_TYPES,
+        },
+        |_| {},
+        write_ignored_dist_types,
+        &[],
+    );
+
+    assert_eq!(changed_keys(&json), keys(&["g"]), "{json}");
+}
+
+/// The base tracks `dist/tracked.js`, and the head removes it. Git then
+/// lists the whole ignored `dist` directory, which the snapshot already has
+/// from the base. The ignored `dist/index.d.ts` must still reach the base.
+#[test]
+fn audit_brief_links_ignored_files_into_a_directory_that_the_base_tracks() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+
+    let json = sibling_audit(
+        Workspace {
+            top: tmp.path(),
+            prefix: "",
+            link: SiblingLink::Root,
+            sib: &IGNORED_DIST_TYPES,
+        },
+        |root| {
+            write_files(root, &[("packages/sib/dist/tracked.js", "export {};\n")]);
+            git(root, &["add", "-f", "packages/sib/dist/tracked.js"]);
+        },
+        |root| {
+            git(root, &["rm", "-q", "packages/sib/dist/tracked.js"]);
+            write_ignored_dist_types(root);
+        },
+        &[],
+    );
+
+    assert_eq!(changed_keys(&json), keys(&["g"]), "{json}");
+}
+
+/// Many ignored declaration files beside the tracked sources of `sib`. The
+/// relation that the companion gets must stay small enough to start it.
+#[test]
+fn audit_brief_starts_the_companion_with_many_ignored_files() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let sib = [
+        (
+            "package.json",
+            r#"{"name": "sib", "version": "1.0.0", "types": "src/index.ts"}"#,
+        ),
+        (
+            "src/index.ts",
+            "export function make(): { n: number } { return { n: 1 }; }\n",
+        ),
+        ("src/.gitignore", "*.d.ts\n"),
+    ];
+
+    let json = sibling_audit(
+        Workspace {
+            top: tmp.path(),
+            prefix: "",
+            link: SiblingLink::Root,
+            sib: &sib,
+        },
+        |_| {},
+        |root| {
+            let src = root.join("packages/sib/src");
+            for index in 0..7_500 {
+                fs::write(
+                    src.join(format!(
+                        "generated-declaration-of-module-number-{index:05}.d.ts"
+                    )),
+                    "export {};\n",
+                )
+                .unwrap();
+            }
+        },
+        &["--type-aware-require", "complete"],
+    );
+
+    assert_eq!(changed_keys(&json), keys(&["g"]), "{json}");
 }

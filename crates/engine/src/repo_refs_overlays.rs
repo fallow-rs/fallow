@@ -1,11 +1,11 @@
 //! The dependency and generated-context overlays of a base view: links and
 //! copies of the host checkout context inside the base worktree.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{
-    AuditMaterializedContextSlot, audit_materialized_context_slots, canonical_context_directory,
-    validate_materialized_path,
+    audit_materialized_context_slots, canonical_context_directory, validate_materialized_path,
 };
 use crate::base_worktree_context::{
     apply_overlay_slot, base_has_slot_parent, remove_overlay_entry,
@@ -17,13 +17,40 @@ use crate::base_worktree_links::{
 
 /// Share dependency and generated context from the host checkout with a base view.
 ///
-/// `workspace_patterns` are the `workspaces.patterns` of the resolved config.
+/// `repo_root` is the analysis root of the checkout, and `worktree_path` is
+/// the top of the base view, which stands for the Git top level of the
+/// checkout. `workspace_patterns` are the `workspaces.patterns` of the
+/// resolved config.
 pub fn materialize_base_dependency_context(
     repo_root: &Path,
     worktree_path: &Path,
     workspace_patterns: &[String],
 ) {
-    let _ = sync_base_dependency_context(repo_root, worktree_path, workspace_patterns, &[]);
+    let _ = sync_with(
+        repo_root,
+        worktree_path,
+        workspace_patterns,
+        &[],
+        IgnoredOutputs::Link,
+    );
+}
+
+/// Share dependency context with a base view that runs commands, such as the
+/// tests of mutation testing. Such a view gets no link to an ignored path of
+/// the checkout, because a command that writes that path, such as a build
+/// that writes `dist`, would change the checkout.
+pub fn materialize_executable_base_dependency_context(
+    repo_root: &Path,
+    worktree_path: &Path,
+    workspace_patterns: &[String],
+) {
+    let _ = sync_with(
+        repo_root,
+        worktree_path,
+        workspace_patterns,
+        &[],
+        IgnoredOutputs::Skip,
+    );
 }
 
 /// Relative overlay paths that `repo_root` would materialize into `worktree_path`.
@@ -39,11 +66,19 @@ pub fn planned_base_dependency_overlays(
         repo_root,
         worktree_path,
         workspace_patterns,
-        &rustc_hash::FxHashSet::default(),
+        &[],
+        IgnoredOutputs::Link,
     );
     plan.slots
         .into_iter()
-        .map(|planned| planned.slot.relative)
+        // A real directory already on disk is either in the previous overlay
+        // record or tracked by the base commit. Skip it so a tracked directory
+        // never enters the pre-mutation overlay record.
+        .filter(|planned| {
+            !fs::symlink_metadata(worktree_path.join(&planned.relative))
+                .is_ok_and(|metadata| metadata.file_type().is_dir())
+        })
+        .map(|planned| planned.relative)
         .chain(plan.ignored.into_iter().map(|link| link.relative))
         .collect()
 }
@@ -61,14 +96,46 @@ pub fn sync_base_dependency_context(
     workspace_patterns: &[String],
     previous_overlays: &[PathBuf],
 ) -> Vec<PathBuf> {
+    sync_with(
+        repo_root,
+        worktree_path,
+        workspace_patterns,
+        previous_overlays,
+        IgnoredOutputs::Link,
+    )
+}
+
+/// Whether a base view gets links to the paths that Git ignores in its
+/// linked workspace packages.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IgnoredOutputs {
+    /// A view that only analysis reads.
+    Link,
+    /// A view that runs commands.
+    Skip,
+}
+
+fn sync_with(
+    repo_root: &Path,
+    worktree_path: &Path,
+    workspace_patterns: &[String],
+    previous_overlays: &[PathBuf],
+    ignored_outputs: IgnoredOutputs,
+) -> Vec<PathBuf> {
     let started = std::time::Instant::now();
     let previous_set: rustc_hash::FxHashSet<&Path> =
         previous_overlays.iter().map(PathBuf::as_path).collect();
-    let plan = OverlayPlan::new(repo_root, worktree_path, workspace_patterns, &previous_set);
+    let plan = OverlayPlan::new(
+        repo_root,
+        worktree_path,
+        workspace_patterns,
+        previous_overlays,
+        ignored_outputs,
+    );
     let active_relatives: rustc_hash::FxHashSet<&Path> = plan
         .slots
         .iter()
-        .map(|planned| planned.slot.relative.as_path())
+        .map(|planned| planned.relative.as_path())
         .chain(plan.ignored.iter().map(|link| link.relative.as_path()))
         .collect();
     let mut surviving = Vec::new();
@@ -82,50 +149,54 @@ pub fn sync_base_dependency_context(
         }
     }
 
-    let snapshot = &plan.snapshot;
     let mut links = Vec::new();
     let mut managed_entries = 0;
-    for PlannedSlot {
-        slot,
-        source,
-        entries,
-    } in &plan.slots
-    {
-        let was_previous = previous_set.contains(slot.relative.as_path());
-        managed_entries += entries.as_ref().map_or(0, Vec::len);
+    for planned in &plan.slots {
+        let was_previous = previous_set.contains(planned.relative.as_path());
+        managed_entries += planned.entries.as_ref().map_or(0, Vec::len);
         if apply_overlay_slot(
             worktree_path,
-            slot.kind,
-            &slot.relative,
-            source,
+            planned.kind,
+            &planned.relative,
+            &planned.source,
             was_previous,
-            entries.as_deref(),
+            planned.entries.as_deref(),
         ) {
             links.push(fallow_config::SnapshotLink {
-                snapshot: snapshot.join(&slot.relative),
-                checkout: source.clone(),
+                snapshot: plan.top.join(&planned.relative),
+                checkout: planned.source.clone(),
             });
-            surviving.push(slot.relative.clone());
+            surviving.push(planned.relative.clone());
         }
     }
-    let ignored_outputs = plan.ignored.len();
+    // One pair for each package keeps the relation small: the companion
+    // gets it in an environment variable, which the system limits in size.
+    let mut linked_packages = rustc_hash::FxHashSet::default();
+    let ignored_count = plan.ignored.len();
     for link in plan.ignored {
         if apply_ignored_output_link(worktree_path, &link) {
-            links.push(fallow_config::SnapshotLink {
-                snapshot: snapshot.join(&link.relative),
-                checkout: link.target,
-            });
+            linked_packages.insert(link.package);
             surviving.push(link.relative);
+        }
+    }
+    let mut linked_packages: Vec<PathBuf> = linked_packages.into_iter().collect();
+    linked_packages.sort();
+    for package in linked_packages {
+        if let Ok(checkout) = dunce::canonicalize(plan.root.join(&package)) {
+            links.push(fallow_config::SnapshotLink {
+                snapshot: plan.base_root.join(&package),
+                checkout,
+            });
         }
     }
     tracing::debug!(
         managed_entries,
-        ignored_outputs,
+        ignored_outputs = ignored_count,
         links = links.len(),
         elapsed_us = started.elapsed().as_micros(),
         "applied the base snapshot overlays",
     );
-    register_snapshot_checkout(&plan.root, &plan.scope, snapshot, links);
+    register_snapshot_checkout(&plan.root, &plan.scope, &plan.top, links);
 
     surviving.sort();
     surviving.dedup();
@@ -133,13 +204,16 @@ pub fn sync_base_dependency_context(
 }
 
 /// The overlays that the checkout at `repo_root` supplies to a base view.
+/// Each relative path of the plan is relative to the top of the base view.
 struct OverlayPlan {
     /// The resolved analysis root of the checkout.
     root: PathBuf,
     /// The read scope base of the checkout.
     scope: PathBuf,
+    /// The resolved top of the base view.
+    top: PathBuf,
     /// The resolved analysis root of the base view.
-    snapshot: PathBuf,
+    base_root: PathBuf,
     /// Each context slot that the base view gets.
     slots: Vec<PlannedSlot>,
     /// Each path that Git ignores in a linked workspace package and that the
@@ -149,7 +223,9 @@ struct OverlayPlan {
 
 /// A context slot with its resolved checkout directory.
 struct PlannedSlot {
-    slot: AuditMaterializedContextSlot,
+    kind: &'static str,
+    /// The path of the slot, relative to the top of the base view.
+    relative: PathBuf,
     source: PathBuf,
     /// The entries of a managed `node_modules` directory, or `None` for one
     /// link to `source` (see [`workspace_entries`]).
@@ -161,54 +237,99 @@ impl OverlayPlan {
         repo_root: &Path,
         worktree_path: &Path,
         workspace_patterns: &[String],
-        previous: &rustc_hash::FxHashSet<&Path>,
+        previous: &[PathBuf],
+        ignored_outputs: IgnoredOutputs,
     ) -> Self {
         let root = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
         let scope = fallow_config::project_scope_base(&root);
-        let snapshot =
+        let top =
             dunce::canonicalize(worktree_path).unwrap_or_else(|_| worktree_path.to_path_buf());
-        let slots: Vec<PlannedSlot> =
-            audit_materialized_context_slots(repo_root, workspace_patterns)
-                .into_iter()
-                .filter_map(|slot| {
-                    let source = canonical_context_directory(&slot.source).ok()?;
-                    if !base_has_slot_parent(worktree_path, slot.kind, &slot.relative)
-                        || validate_materialized_path(&slot.relative).is_err()
-                    {
-                        return None;
-                    }
-                    let entries = (slot.kind == "node_modules")
-                        .then(|| workspace_entries(&source, &root, &snapshot))
-                        .flatten();
-                    Some(PlannedSlot {
-                        slot,
-                        source,
-                        entries,
-                    })
+        let inside = root_inside_checkout(&root);
+        let base_root = top.join(&inside);
+        let mut plan = Self {
+            root,
+            scope,
+            top,
+            base_root,
+            slots: Vec::new(),
+            ignored: Vec::new(),
+        };
+        // A root that only the head has gets an empty base view.
+        if !fs::symlink_metadata(&plan.base_root).is_ok_and(|metadata| metadata.is_dir()) {
+            return plan;
+        }
+        let all_slots = audit_materialized_context_slots(repo_root, workspace_patterns);
+        let packages: rustc_hash::FxHashSet<PathBuf> = all_slots
+            .iter()
+            .filter(|slot| slot.kind == "node_modules")
+            .filter_map(|slot| slot.relative.parent())
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .collect();
+        plan.slots = all_slots
+            .into_iter()
+            .filter_map(|slot| {
+                let source = canonical_context_directory(&slot.source).ok()?;
+                if !base_has_slot_parent(&plan.base_root, slot.kind, &slot.relative) {
+                    return None;
+                }
+                let relative = inside.join(&slot.relative);
+                validate_materialized_path(&relative).ok()?;
+                let entries = (slot.kind == "node_modules")
+                    .then(|| workspace_entries(&source, &plan.root, &plan.base_root, &packages))
+                    .flatten();
+                Some(PlannedSlot {
+                    kind: slot.kind,
+                    relative,
+                    source,
+                    entries,
                 })
-                .collect();
-        let mut packages: Vec<PathBuf> = slots
+            })
+            .collect();
+        if ignored_outputs == IgnoredOutputs::Skip {
+            return plan;
+        }
+        let mut linked: Vec<PathBuf> = plan
+            .slots
             .iter()
             .filter_map(|planned| planned.entries.as_deref())
             .flatten()
             .filter_map(|entry| match entry {
-                ManagedEntry::Link { target, .. } => target.strip_prefix(&snapshot).ok(),
+                ManagedEntry::Link { target, .. } => target.strip_prefix(&plan.base_root).ok(),
                 ManagedEntry::Directory(_) => None,
             })
             .filter(|package| !package.as_os_str().is_empty())
             .map(Path::to_path_buf)
             .collect();
-        packages.sort();
-        packages.dedup();
-        let ignored = ignored_output_links(&root, worktree_path, &packages, &scope, previous);
-        Self {
-            root,
-            scope,
-            snapshot,
-            slots,
-            ignored,
-        }
+        linked.sort();
+        linked.dedup();
+        let previous: rustc_hash::FxHashSet<PathBuf> = previous
+            .iter()
+            .filter_map(|path| path.strip_prefix(&inside).ok())
+            .map(Path::to_path_buf)
+            .collect();
+        plan.ignored =
+            ignored_output_links(&plan.root, &plan.base_root, &linked, &plan.scope, &previous)
+                .into_iter()
+                .map(|link| IgnoredOutputLink {
+                    relative: inside.join(&link.relative),
+                    ..link
+                })
+                .collect();
+        plan
     }
+}
+
+/// The path of the resolved analysis root `root` below the Git top level of
+/// its checkout, or an empty path when the root is the top level or is not
+/// in a Git checkout.
+fn root_inside_checkout(root: &Path) -> PathBuf {
+    if fs::symlink_metadata(root.join(".git")).is_ok() {
+        return PathBuf::new();
+    }
+    super::git_toplevel(root)
+        .and_then(|top| root.strip_prefix(top).ok().map(Path::to_path_buf))
+        .unwrap_or_default()
 }
 
 /// Record the checkout relation of the base view at `snapshot` (see
@@ -278,6 +399,66 @@ mod tests {
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-m", "initial"]);
         repo
+    }
+
+    /// A workspace with a linked package `sib` whose `dist` Git ignores.
+    #[cfg(unix)]
+    fn workspace_repo(parent: &Path) -> std::path::PathBuf {
+        let repo = parent.join("repo");
+        fs::create_dir_all(repo.join("packages/sib/dist")).expect("create package");
+        fs::write(repo.join(".gitignore"), "node_modules\ndist\n").expect("write gitignore");
+        fs::write(
+            repo.join("package.json"),
+            r#"{"name": "root", "private": true, "workspaces": ["packages/*"]}"#,
+        )
+        .expect("write manifest");
+        fs::write(
+            repo.join("packages/sib/package.json"),
+            r#"{"name": "sib", "types": "dist/index.d.ts"}"#,
+        )
+        .expect("write package manifest");
+        fs::write(repo.join("packages/sib/dist/index.d.ts"), "export {};\n")
+            .expect("write build output");
+        fs::create_dir_all(repo.join("node_modules")).expect("create node_modules");
+        std::os::unix::fs::symlink("../packages/sib", repo.join("node_modules/sib"))
+            .expect("link package");
+        git(&repo, &["init", "-b", "main"]);
+        git(&repo, &["config", "user.name", "Test User"]);
+        git(&repo, &["config", "user.email", "test@example.com"]);
+        git(&repo, &["config", "commit.gpgsign", "false"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "initial"]);
+        repo
+    }
+
+    /// An analysis snapshot links the ignored build output of a linked
+    /// workspace package. An exact snapshot runs tests, so it gets no such
+    /// link: a build in the snapshot must not write into the checkout.
+    #[cfg(unix)]
+    #[test]
+    fn only_an_analysis_snapshot_links_ignored_build_output() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = workspace_repo(temp.path());
+
+        let analysis =
+            TemporaryBaseWorktree::create(&repo, "HEAD", &[]).expect("analysis snapshot");
+        let exact =
+            TemporaryBaseWorktree::create_exact(&repo, "HEAD", &[]).expect("exact snapshot");
+
+        assert!(
+            fs::symlink_metadata(analysis.path().join("packages/sib/dist"))
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        );
+        assert!(
+            fs::symlink_metadata(exact.path().join("packages/sib/dist")).is_err(),
+            "the exact snapshot has no link into the checkout"
+        );
+        assert_eq!(
+            fs::read_link(exact.path().join("node_modules/sib")).expect("package link"),
+            dunce::canonicalize(exact.path())
+                .expect("resolve snapshot")
+                .join("packages/sib")
+        );
     }
 
     /// A `node_modules` link of the checkout to a directory outside the
