@@ -1,0 +1,3 @@
+### Fixed
+
+- **Type-aware `symbol-use` results no longer report a false `evidence-limit` gap when multiple references come from fewer than 40 files.** The sidecar keeps one evidence item per referencing file, up to the 40-item limit. It sets `truncated` to `true` when `total_evidence_count` exceeds the returned count. Before, Fallow inferred `evidence-limit` from `truncated` alone whenever every returned reference was outside the reachable scope or was a re-export. Now Fallow records `evidence-limit` only when `truncated` is `true` and raw returned evidence reaches the request limit before scope filtering. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6156](https://github.com/fallow-rs/fallow/issues/6156))

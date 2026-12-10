@@ -521,9 +521,9 @@ for example `confirmed-no-static-references`, still needs complete evidence.
 
 Fallow credits a use only when a returned evidence item is a read in a reachable
 file. When every returned item is in an unreachable file or is a re-export, the
-candidate is `retained-abstained` and `partial`. When the evidence limit also
-dropped references, the result has the `evidence-limit` reason, because a
-dropped reference can be a reachable read. A class member with a deciding
+candidate is `retained-abstained` and `partial`. When the companion returns 40
+items before path filtering and `truncated` is `true`, the result has the
+`evidence-limit` reason. An omitted file can hold a reachable read. A class member with a deciding
 contract is the exception: the contract decides, as for a member with no
 reference, and the candidate is `contract-preserved`. A deciding contract is
 a required contract, an optional hook of a dependency, or a framework
