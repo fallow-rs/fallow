@@ -332,3 +332,100 @@ fn a_capped_static_mutant_stays_out_of_the_journal_and_resumes_as_pending() {
         resume_journal.ids()
     );
 }
+
+#[test]
+fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Arc::new(crate::mutation::result_cache::ResultCache::open(
+        &dir.path().join(".fallow/mutation"),
+        dir.path(),
+        "vitest",
+        crate::mutation::result_cache::KeyFiles::default(),
+    ));
+    let journal = Arc::new(FakeJournal::default());
+    let seen = Mutex::new(FxHashSet::default());
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        move |_, run| {
+            let id = run.mutant_id.clone().unwrap_or_default();
+            let first_run = seen.lock().unwrap().insert(id);
+            if first_run {
+                return Ok(run_result(run, RunStatus::Timeout, None));
+            }
+            // Retry kills the mutant and reports a terminal result for every
+            // test in the request (`t1` fails, all other requested tests pass).
+            let killer = tid("t1");
+            Ok(Response::Run(RunResult {
+                mutant_id: run.mutant_id.clone(),
+                status: RunStatus::Killed,
+                killed_by: Some(killer.clone()),
+                duration_ms: Some(5.0),
+                tests_executed: run.test_ids.len(),
+                tests: run
+                    .test_ids
+                    .iter()
+                    .map(|test_id| {
+                        let failed = test_id == &killer;
+                        RunTest {
+                            test_id: test_id.clone(),
+                            status: if failed {
+                                TestStatus::Fail
+                            } else {
+                                TestStatus::Pass
+                            },
+                            failure_kind: failed.then(|| "assertion".to_owned()),
+                            message: None,
+                        }
+                    })
+                    .collect(),
+                unhandled_errors: Vec::new(),
+                loop_timeout: false,
+                worker_mode: None,
+            }))
+        },
+    ));
+    let mut run_config = capped_config();
+    run_config.kill_matrix = true;
+    run_config.cache = Some(Arc::clone(&cache) as Arc<dyn ResultLookup>);
+    run_config.journal = Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &run_config).expect("run");
+
+    // Positive control: m2 fits inside the cap, so its retry ran every covering test.
+    let m2 = &outcome.results["m2"];
+    assert_eq!(m2.status, MutantStatus::Killed);
+    assert!(m2.kill_matrix_complete);
+    assert_eq!(
+        m2.attempts
+            .iter()
+            .map(|attempt| attempt.kill_matrix_complete)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+    assert!(outcome.cache_keys.contains_key("m2"));
+
+    // m1 timed out in stage 1 (`[t1, t2]`) before `t3` ran. Its retry only
+    // ran `[t1, t2]`, so kill-matrix evidence is incomplete and must not enter
+    // the journal or the result cache.
+    assert_eq!(
+        runs_of(&spawner, "m1"),
+        [vec![tid("t1"), tid("t2")], vec![tid("t1"), tid("t2")]]
+    );
+    let m1 = &outcome.results["m1"];
+    assert_eq!(m1.status, MutantStatus::Killed);
+    assert_eq!(m1.killing_tests, [tid("t1")]);
+    assert_eq!(m1.covering_tests, [tid("t1"), tid("t2"), tid("t3")]);
+    assert!(
+        !m1.kill_matrix_complete,
+        "a retry over partial stages must not mark kill_matrix_complete true"
+    );
+    assert_eq!(
+        m1.attempts
+            .iter()
+            .map(|attempt| attempt.kill_matrix_complete)
+            .collect::<Vec<_>>(),
+        [false, false]
+    );
+    assert_eq!(journal.ids(), vec!["m2".to_owned()]);
+    assert!(!outcome.cache_keys.contains_key("m1"));
+    assert_eq!(cache.record(&outcome).stored, 1);
+}

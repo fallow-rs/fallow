@@ -105,7 +105,10 @@ impl Attempt {
         };
         Self {
             killing_tests,
-            kill_matrix_complete,
+            // A job narrowed by `--mutant-time-cap` leaves later covering
+            // tests unrun, so results for its subset never complete the kill
+            // matrix (#6147).
+            kill_matrix_complete: kill_matrix_complete && !job.partial_stages,
             failure_kind: kind.or(decided.failure_kind),
             // A runtime with no thread CPU clock checks the loop budget on
             // the wall clock and sends no `loop_timeout`.
