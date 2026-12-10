@@ -263,3 +263,87 @@ fn looks_through_typescript_wrappers_in_a_callee_chain() {
     }
     assert!(!paths.contains(&"this.update"), "{paths:?}");
 }
+
+#[test]
+fn captures_static_string_literal_computed_member_callees() {
+    let info = parse_source(
+        "\
+class S {
+  run(obj: any, key: string, factory: any) {
+    performance['now']();
+    performance?.['now']();
+    (performance?.['now'])();
+    performance[('now' as const)]();
+    globalThis['Math']['random']();
+    (globalThis?.Math)['random']();
+    globalThis.window['alert']('x');
+    new globalThis['Date']();
+    this['db']['booking'].update({});
+    (this?.db)?.booking['update']({});
+    this['update']();
+    (this?.['update'])();
+    (factory?.())();
+    obj['a.b']();
+    obj['']();
+    obj['foo-bar']();
+    obj['0']();
+    obj[key]();
+    obj[0]();
+  }
+}
+",
+    );
+    let pairs: Vec<(&str, bool)> = info
+        .callee_uses
+        .iter()
+        .map(|u| (u.callee_path.as_str(), u.is_new))
+        .collect();
+    for expected in [
+        ("performance.now", false),
+        ("globalThis.Math.random", false),
+        ("globalThis.window.alert", false),
+        ("globalThis.Date", true),
+        ("this.db.booking.update", false),
+    ] {
+        assert!(
+            pairs.contains(&expected),
+            "{expected:?} missing from {pairs:?}"
+        );
+    }
+    let perf = info
+        .callee_uses
+        .iter()
+        .find(|u| u.callee_path == "performance.now" && !u.is_new)
+        .expect("performance.now entry");
+    assert_eq!(
+        perf.span_starts.len(),
+        4,
+        "all four performance['now']() sites should group under one entry"
+    );
+    let math = info
+        .callee_uses
+        .iter()
+        .find(|u| u.callee_path == "globalThis.Math.random" && !u.is_new)
+        .expect("globalThis.Math.random entry");
+    assert_eq!(
+        math.span_starts.len(),
+        2,
+        "both globalThis.Math.random sites should group under one entry"
+    );
+    let factory_sites = info
+        .callee_uses
+        .iter()
+        .find(|u| u.callee_path == "factory" && !u.is_new)
+        .expect("inner factory?.() call");
+    assert_eq!(
+        factory_sites.span_starts.len(),
+        1,
+        "outer call on (factory?.())() must not flatten"
+    );
+    assert!(
+        !pairs
+            .iter()
+            .any(|(path, _)| *path == "this.update" || path.starts_with("obj")),
+        "direct this['update'] and invalid or dynamic bracket keys must not capture: {pairs:?}"
+    );
+}

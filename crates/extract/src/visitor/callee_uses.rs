@@ -2,7 +2,7 @@
 //! `boundaries.calls.forbidden` match.
 
 use fallow_types::extract::CalleeUse;
-use oxc_ast::ast::Expression;
+use oxc_ast::ast::{ChainElement, Expression};
 
 use super::ModuleInfoExtractor;
 use super::visit_impl::join_member_path;
@@ -12,8 +12,8 @@ const STACK_PATH_CAP: usize = 128;
 impl ModuleInfoExtractor {
     /// Record the statically flattenable callee path of a call or `new` site. Each site is
     /// kept, grouped under one entry per path and form, so a suppression comment covers one
-    /// site only. Capture is unconditional because extraction is config-blind. Computed
-    /// members and dynamic dispatch flatten to `None` and stay uncaptured (documented
+    /// site only. Capture is unconditional because extraction is config-blind. Non-identifier
+    /// computed members and dynamic dispatch flatten to `None` and stay uncaptured (documented
     /// false negatives). See [`flatten_callee_use_path`] for the accepted forms.
     pub(super) fn record_callee_use(
         &mut self,
@@ -99,6 +99,9 @@ impl ModuleInfoExtractor {
 /// - A direct member of `this` (`this.update`) returns `None`: it calls a method of the
 ///   class itself, so a `*.update` pattern for an injected receiver must not match it.
 ///   The security catalogue makes the same split (`is_this_member_path`).
+/// - Static string-literal computed members (`performance['now']`) flatten when the
+///   literal is a valid JavaScript identifier name. Non-identifier keys such as
+///   `obj['a.b']` and non-literal keys return `None`.
 /// - Parentheses and TypeScript wrappers (`x!`, `x as T`, `x satisfies T`, `<T>x`) do not
 ///   change the runtime callee, so the walk looks through them.
 fn flatten_callee_use_path(mut expr: &Expression<'_>) -> Option<String> {
@@ -112,6 +115,26 @@ fn flatten_callee_use_path(mut expr: &Expression<'_>) -> Option<String> {
                 properties.push(member.property.name.as_str());
                 expr = &member.object;
             }
+            Expression::ComputedMemberExpression(member) => {
+                let key = static_callee_property_key(&member.expression)?;
+                properties.push(key);
+                expr = &member.object;
+            }
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::StaticMemberExpression(member) => {
+                    properties.push(member.property.name.as_str());
+                    expr = &member.object;
+                }
+                ChainElement::ComputedMemberExpression(member) => {
+                    let key = static_callee_property_key(&member.expression)?;
+                    properties.push(key);
+                    expr = &member.object;
+                }
+                ChainElement::TSNonNullExpression(inner) => expr = &inner.expression,
+                ChainElement::CallExpression(_) | ChainElement::PrivateFieldExpression(_) => {
+                    return None;
+                }
+            },
             Expression::ParenthesizedExpression(inner) => expr = &inner.expression,
             Expression::TSNonNullExpression(inner) => expr = &inner.expression,
             Expression::TSAsExpression(inner) => expr = &inner.expression,
@@ -121,4 +144,24 @@ fn flatten_callee_use_path(mut expr: &Expression<'_>) -> Option<String> {
         }
     };
     Some(join_member_path(root, &properties))
+}
+
+/// Extract a valid JavaScript identifier name from a static string-literal
+/// computed property key, unwrapping parentheses and TypeScript wrappers.
+fn static_callee_property_key<'a>(mut expr: &'a Expression<'a>) -> Option<&'a str> {
+    loop {
+        crate::cost::walk_step();
+        match expr {
+            Expression::ParenthesizedExpression(inner) => expr = &inner.expression,
+            Expression::TSNonNullExpression(inner) => expr = &inner.expression,
+            Expression::TSAsExpression(inner) => expr = &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => expr = &inner.expression,
+            Expression::TSTypeAssertion(inner) => expr = &inner.expression,
+            Expression::StringLiteral(lit) => {
+                let key = lit.value.as_str()?;
+                return oxc_syntax::identifier::is_identifier_name(key).then_some(key);
+            }
+            _ => return None,
+        }
+    }
 }

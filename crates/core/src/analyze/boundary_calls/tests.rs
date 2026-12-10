@@ -563,3 +563,71 @@ fn distinct_written_paths_for_same_canonical_callee_both_report() {
     assert!(callees.contains(&"cp.exec"));
     assert!(callees.contains(&"execSync"));
 }
+
+#[test]
+fn globalthis_prefixed_callee_matches_unprefixed_and_explicit_patterns() {
+    let root = PathBuf::from("/tmp/boundary-calls-test");
+    let config = make_config(
+        root.clone(),
+        vec![
+            forbid("domain", "Math.random"),
+            forbid("domain", "my-math.*"),
+            forbid("ui", "globalThis.*"),
+        ],
+    );
+    let graph = build_graph(
+        &root,
+        &[
+            "src/domain/sim.ts",
+            "src/ui/App.tsx",
+            "src/domain/shadow.ts",
+        ],
+    );
+    let modules = vec![
+        module(
+            0,
+            vec![
+                callee("globalThis.Math.random", 0),
+                callee("window.Math.random", 5),
+                callee("globalThis.Math.floor", 10),
+            ],
+            vec![import(
+                "my-math",
+                ImportedName::Named("Math".to_string()),
+                "Math",
+                false,
+            )],
+        ),
+        module(
+            1,
+            vec![callee("globalThis.fetch", 0), callee("fetch", 5)],
+            Vec::new(),
+        ),
+        module(
+            2,
+            vec![callee("globalThis.Math.random", 0)],
+            vec![import(
+                "./clock",
+                ImportedName::Namespace,
+                "globalThis",
+                false,
+            )],
+        ),
+    ];
+    let suppressions = SuppressionContext::empty();
+    let line_offsets = FxHashMap::default();
+
+    let violations =
+        find_boundary_call_violations(&graph, &modules, &config, &suppressions, &line_offsets);
+    let found: Vec<(&str, &str, &str)> = violations
+        .iter()
+        .map(|v| (v.zone.as_str(), v.callee.as_str(), v.pattern.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("domain", "globalThis.Math.random", "Math.random"),
+            ("ui", "globalThis.fetch", "globalThis.*"),
+        ]
+    );
+}
