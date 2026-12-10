@@ -1,9 +1,23 @@
 const isReExportUse = (use) => use.role.includes("re-export");
 
+const structuralWitnessPath = (use) =>
+  use.role === "structural-call"
+    ? (use.via?.find((hop) => hop.relation === "structural-flow")?.path ?? "")
+    : undefined;
+
+const sameFileBucket = (kept, use) => {
+  if (kept.path !== use.path) return false;
+  const keptWitness = structuralWitnessPath(kept);
+  const useWitness = structuralWitnessPath(use);
+  // Keep distinct witness files for a structural call so a reachable witness
+  // survives even when another witness lives in an unreachable test file.
+  return keptWitness === undefined && useWitness === undefined ? true : keptWitness === useWitness;
+};
+
 // The client credits a use only from a reachable file that reads the binding.
 // One item for each file lets a capped result still show such a file.
 const recordFileUse = (evidence, use, limit) => {
-  const index = evidence.findIndex((kept) => kept.path === use.path);
+  const index = evidence.findIndex((kept) => sameFileBucket(kept, use));
   if (index === -1) {
     if (evidence.length < limit) evidence.push(use);
     return;

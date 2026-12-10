@@ -36,6 +36,10 @@ import {
   symbolForDeclaration,
 } from "./semantic-identity.mjs";
 import { recordDeclarationEmitUses } from "./declaration-emit-uses.mjs";
+import {
+  collectStructuralAccessSite,
+  resolveStructuralMemberUses,
+} from "./structural-member-uses.mjs";
 import { signatureFingerprint } from "./signature-fingerprint.mjs";
 import { analyzeSymbolImpact } from "./symbol-impact.mjs";
 import { isJavaScriptFile, referenceNames } from "./reference-names.mjs";
@@ -370,6 +374,8 @@ const symbolUseBatchState = (resolvedQueries, evidenceLimit) => {
     classMemberEntriesByName: entriesByName(classMemberEntries),
     classMemberEntrySetsByProject: new Map(),
     projectsWithUnknownDynamicAccess: new Set(),
+    structuralAccessSites: [],
+    skippedSharedFilesByProject: new Map(),
     evidenceLimit,
   };
 };
@@ -652,6 +658,9 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names) => {
           !matchesDirectTarget(project, references.symbols[index], namespace, state, entry);
         recordSymbolUse(root, state, project, entry, node, namespace, viaContract);
       });
+      if (namespace === "value" && !(isDeclaration(node.parent) && node.parent.name === node)) {
+        collectStructuralAccessSite(state, project, projectEntries, node, entries);
+      }
     });
   });
 };
@@ -662,7 +671,12 @@ const scanSymbolUseProjects = (root, state, projects, names) => {
   for (const project of projects) {
     for (const sourceFile of projectSourceFiles(project)) {
       const fileIdentity = sourceFileIdentity(sourceFile);
-      if (scannedFiles.has(fileIdentity)) continue;
+      if (scannedFiles.has(fileIdentity)) {
+        const skipped = state.skippedSharedFilesByProject.get(project) ?? [];
+        skipped.push(sourceFile);
+        state.skippedSharedFilesByProject.set(project, skipped);
+        continue;
+      }
       scannedFiles.add(fileIdentity);
       sourceScanCount += 1;
       scanSymbolUseFile(root, state, project, sourceFile, names);
@@ -676,6 +690,7 @@ const batchSymbolUseEvidence = (root, resolvedQueries, scanProjects, evidenceLim
   resolvedQueries.forEach((entry) => registerSymbolTargets(root, state, entry));
   const names = referenceNames(scanProjects, [...state.candidateNames, ...state.targetNames]);
   const sourceScanCount = scanSymbolUseProjects(root, state, scanProjects, names);
+  resolveStructuralMemberUses(root, state, location, classMemberEntrySetForProject);
   recordDeclarationEmitUses(root, scanProjects, state, resolvedQueries, location);
   return {
     evidenceByQuery: state.evidenceByQuery,

@@ -506,6 +506,18 @@ fn project_metadata(projects: Vec<SemanticProjectResponse>) -> Vec<TypeAwareProj
         .collect()
 }
 
+fn evidence_is_reachable(
+    evidence: &SemanticReference,
+    reachable_files: &BTreeSet<PathBuf>,
+) -> bool {
+    reachable_files.contains(&evidence.path)
+        && evidence
+            .via
+            .iter()
+            .filter(|hop| hop.relation == "structural-flow")
+            .all(|hop| reachable_files.contains(&hop.path))
+}
+
 fn retain_non_crediting_evidence(
     mut decision: SemanticCandidateDecision,
     reachable_files: &BTreeSet<PathBuf>,
@@ -518,13 +530,13 @@ fn retain_non_crediting_evidence(
     let only_unreachable = decision
         .evidence
         .iter()
-        .all(|evidence| !reachable_files.contains(&evidence.path));
+        .all(|evidence| !evidence_is_reachable(evidence, reachable_files));
     let only_re_exports = decision
         .evidence
         .iter()
         .all(|evidence| evidence.role.contains("re-export"));
     let all_non_crediting = decision.evidence.iter().all(|evidence| {
-        !reachable_files.contains(&evidence.path) || evidence.role.contains("re-export")
+        !evidence_is_reachable(evidence, reachable_files) || evidence.role.contains("re-export")
     });
     if !all_non_crediting {
         return decision;
@@ -1085,5 +1097,67 @@ mod tests {
             decision.decision,
             SemanticCandidateDecisionKind::RetainedAbstained
         );
+    }
+
+    #[test]
+    fn structural_call_requires_both_call_site_and_witness_to_be_reachable() {
+        let reachable = BTreeSet::from([PathBuf::from("src/consumer.ts")]);
+        let mut candidate = confirmed_used("src/consumer.ts");
+        candidate.evidence[0].role = "structural-call".to_string();
+        candidate.evidence[0].via = vec![fallow_types::semantic::SemanticAliasHop {
+            path: PathBuf::from("src/consumer.test.ts"),
+            from_name: "Concrete".to_string(),
+            to_name: "Pingable".to_string(),
+            relation: "structural-flow".to_string(),
+        }];
+        let mut query_summary = summary();
+
+        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+
+        assert_eq!(
+            decision.decision,
+            SemanticCandidateDecisionKind::RetainedAbstained
+        );
+        assert_eq!(decision.status, SemanticCompleteness::Partial);
+        assert!(!decision.closed_world_eligible);
+    }
+
+    #[test]
+    fn structural_call_credits_when_both_call_site_and_witness_are_reachable() {
+        let reachable = BTreeSet::from([
+            PathBuf::from("src/consumer.ts"),
+            PathBuf::from("src/entry.ts"),
+        ]);
+        let mut candidate = confirmed_used("src/consumer.ts");
+        candidate.evidence[0].role = "structural-call".to_string();
+        candidate.evidence[0].via = vec![fallow_types::semantic::SemanticAliasHop {
+            path: PathBuf::from("src/consumer.test.ts"),
+            from_name: "Concrete".to_string(),
+            to_name: "Pingable".to_string(),
+            relation: "structural-flow".to_string(),
+        }];
+        candidate.evidence.push(SemanticReference {
+            path: PathBuf::from("src/consumer.ts"),
+            line: 4,
+            col: 2,
+            role: "structural-call".to_string(),
+            namespace: SemanticNamespace::Value,
+            via: vec![fallow_types::semantic::SemanticAliasHop {
+                path: PathBuf::from("src/entry.ts"),
+                from_name: "Concrete".to_string(),
+                to_name: "Pingable".to_string(),
+                relation: "structural-flow".to_string(),
+            }],
+        });
+        let mut query_summary = summary();
+
+        let decision = retain_non_crediting_evidence(candidate, &reachable, &mut query_summary);
+
+        assert_eq!(
+            decision.decision,
+            SemanticCandidateDecisionKind::ConfirmedUsed
+        );
+        assert_eq!(decision.status, SemanticCompleteness::Complete);
+        assert_eq!(query_summary.assertion, "confirmed-used");
     }
 }
