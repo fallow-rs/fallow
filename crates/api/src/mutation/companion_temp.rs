@@ -170,7 +170,7 @@ fn unique_suffix() -> String {
 /// Options that open or create a lock file for writing. On Unix, a new file
 /// is readable by its owner only, and the open does not follow a link and
 /// does not wait on a FIFO.
-fn private_options() -> OpenOptions {
+pub(super) fn private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true);
     #[cfg(unix)]
@@ -240,9 +240,7 @@ fn sweep_stale(parent: &Path, now: SystemTime, own: &Metadata) {
     }
 }
 
-/// Removes `dir` and then `lock_path` when the lock file has the owner of
-/// `own` and no live process holds its lock.
-pub(super) fn remove_if_unowned(lock_path: &Path, dir: &Path, own: &Metadata) {
+fn remove_if_unowned(lock_path: &Path, dir: &Path, own: &Metadata) {
     let Ok(lock) = private_options().open(lock_path) else {
         return;
     };

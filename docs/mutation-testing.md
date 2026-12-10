@@ -3924,8 +3924,13 @@ A verdict document replaces an inline suppression comment:
   - The run holds a lock on the owner file `runs/authored-<unique
     name>.owner`. Each later run removes each authored run directory whose
     lock is free, of any age.
-  - `fallow mutation laws` handles the run directory of its challenge
-    entries in the same way.
+  - The record pass of `--record-args` and the observe pass of
+    `--survivor-causes` write their own authored run directories in the
+    same way. `fallow mutation laws` does the same for its challenge
+    entries.
+  - `fallow mutation test-run` gives no dry-run facts for a plan with
+    authored mutants, because the test command reads the run directory
+    after Fallow ends. The mutation run then does its own dry run.
 - The mutant id hashes the path, the entry `id`, the region and both texts.
   An edit with other text never reuses a cached result.
 - The operators, the changed-line ranges, `--mutants-per-line` and

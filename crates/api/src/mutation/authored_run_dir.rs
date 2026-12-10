@@ -26,8 +26,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::companion::InstalledCompanion;
-use super::companion_temp::{create_locked_dir, remove_dir, remove_if_unowned};
-use super::run_dir::{Layout, RunDir, RunFile, content_hash, layout, write_staging};
+use super::companion_temp::{create_locked_dir, private_options, remove_dir};
+use super::run_dir::{Layout, RunDir, RunFile, content_hash, layout, write_into};
 
 /// The name prefix of an authored run directory and of its owner file.
 pub(super) const AUTHORED_PREFIX: &str = "authored-";
@@ -80,7 +80,7 @@ pub fn write_authored_run_dir(
     fs::create_dir_all(&runs).map_err(failed)?;
     sweep_authored(&runs);
     let guard = AuthoredRunDir::create(&runs).map_err(failed)?;
-    write_staging(&guard.dir, &expected).map_err(failed)?;
+    write_into(&guard.dir, &expected).map_err(failed)?;
     Ok((
         RunDir {
             dir: guard.dir.clone(),
@@ -175,9 +175,6 @@ pub fn sweep_authored(runs: &Path) {
     let Ok(entries) = fs::read_dir(runs) else {
         return;
     };
-    let Some(own) = owner_reference(runs) else {
-        return;
-    };
     for entry in entries.flatten() {
         let file_name = entry.file_name();
         let Some(name) = file_name.to_str().filter(|name| is_authored_name(name)) else {
@@ -187,28 +184,39 @@ pub fn sweep_authored(runs: &Path) {
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-        remove_unowned(runs, name, &own);
+        remove_unowned(runs, name);
     }
 }
 
-/// The metadata of `runs`, the owner reference of the sweep: the sweep
-/// opens only an owner file of the same user. `None` when `runs` is not a
-/// real directory.
-pub(super) fn owner_reference(runs: &Path) -> Option<fs::Metadata> {
-    fs::symlink_metadata(runs).ok().filter(fs::Metadata::is_dir)
-}
-
 /// Removes the authored run directory `name` below `runs` when no live run
-/// owns it.
-pub(super) fn remove_unowned(runs: &Path, name: &str, own: &fs::Metadata) {
+/// owns it. The run directory is in the cache directory of the project, not
+/// in a shared temp directory, so the owner file of another user needs no
+/// check: its mode refuses the open.
+pub(super) fn remove_unowned(runs: &Path, name: &str) {
     let dir = runs.join(name);
     let owner_path = runs.join(format!("{name}{OWNER_SUFFIX}"));
     match fs::symlink_metadata(&owner_path) {
-        Ok(_) => remove_if_unowned(&owner_path, &dir, own),
+        Ok(meta) if meta.is_file() => remove_if_free(&owner_path, &dir),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let _ = remove_dir(&dir);
         }
-        Err(_) => {}
+        Ok(_) | Err(_) => {}
+    }
+}
+
+/// Removes `dir` and then `owner_path` when no live process holds the lock
+/// of the owner file. The open does not follow a link.
+fn remove_if_free(owner_path: &Path, dir: &Path) {
+    let Ok(owner) = private_options().open(owner_path) else {
+        return;
+    };
+    if owner.try_lock().is_err() {
+        return;
+    }
+    let removed = remove_dir(dir);
+    drop(owner);
+    if removed {
+        let _ = fs::remove_file(owner_path);
     }
 }
 

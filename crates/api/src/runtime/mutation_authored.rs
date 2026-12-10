@@ -9,7 +9,7 @@ use rustc_hash::FxHashSet;
 use super::mutation::{ProgrammaticResult, run_files};
 use crate::mutation::MutationRunOptions;
 use crate::mutation::authored_run_dir::{AuthoredRunDir, write_authored_run_dir};
-use crate::mutation::run_dir::{RunDir, write_run_dir};
+use crate::mutation::run_dir::{RunDir, RunFile, write_run_dir};
 use crate::mutation::scheduler::{ScheduleOutcome, SchedulePlan, ScheduledMutant};
 
 fn scheduled(plan: &MutationPlan, disposition: MutantDisposition) -> Vec<ScheduledMutant> {
@@ -78,20 +78,30 @@ pub fn has_unretried(plan: &MutationPlan, outcome: &ScheduleOutcome) -> bool {
     })
 }
 
-/// Writes the run directory of `plan`. A run with authored mutants gets an
-/// authored run directory, whose guard removes it: its instrumented copy
-/// holds the text of the authored edits, and the report promises that no
-/// authored text stays on disk.
+/// Writes the run directory of `plan`, see [`write_run_files`].
 pub fn write_run(
     options: &MutationRunOptions,
     plan: &MutationPlan,
     mutation_cache: &Path,
     companion: &crate::mutation::companion::InstalledCompanion,
 ) -> Result<(RunDir, Option<AuthoredRunDir>), String> {
-    let files = run_files(plan);
+    write_run_files(options, mutation_cache, &run_files(plan), companion)
+}
+
+/// Writes the run directory of `files`. A plan of a run with authored
+/// mutants holds the text of the authored edits, so it gets an authored run
+/// directory, and the guard removes it. Keep the guard until each companion
+/// that reads the directory ended: the report promises that no authored
+/// text stays on disk.
+pub fn write_run_files(
+    options: &MutationRunOptions,
+    mutation_cache: &Path,
+    files: &[RunFile<'_>],
+    companion: &crate::mutation::companion::InstalledCompanion,
+) -> Result<(RunDir, Option<AuthoredRunDir>), String> {
     if options.authored.is_empty() {
-        return write_run_dir(mutation_cache, &files, Some(companion)).map(|dir| (dir, None));
+        return write_run_dir(mutation_cache, files, Some(companion)).map(|dir| (dir, None));
     }
-    write_authored_run_dir(mutation_cache, &files, Some(companion))
+    write_authored_run_dir(mutation_cache, files, Some(companion))
         .map(|(dir, guard)| (dir, Some(guard)))
 }

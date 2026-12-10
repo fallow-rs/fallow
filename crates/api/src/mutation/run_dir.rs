@@ -344,24 +344,46 @@ const PUBLISH_ATTEMPTS: u32 = 50;
 const PUBLISH_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// Writes each file of `expected` below `staging`.
-pub(super) fn write_staging(
-    staging: &Path,
-    expected: &[(String, Content<'_>)],
-) -> std::io::Result<()> {
+fn write_staging(staging: &Path, expected: &[(String, Content<'_>)]) -> std::io::Result<()> {
     for (relative, content) in expected {
         let target = staging.join(relative);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        match content {
-            Content::Text(text) => fs::write(&target, text)?,
-            Content::Owned(text) => fs::write(&target, text)?,
-            Content::Copy(source) => {
-                fs::copy(source, &target)?;
-            }
-        }
+        write_one(&target, content)?;
     }
     Ok(())
+}
+
+/// Writes each file of `expected` into the existing directory `dir`. It
+/// creates the folders below `dir`, but never `dir` itself. A signal cleanup
+/// can delete `dir` between two writes, and a later write must then fail
+/// instead of creating `dir` again.
+pub(super) fn write_into(dir: &Path, expected: &[(String, Content<'_>)]) -> std::io::Result<()> {
+    for (relative, content) in expected {
+        let target = dir.join(relative);
+        let mut parent = dir.to_path_buf();
+        let components: Vec<_> = Path::new(relative).components().collect();
+        for component in components.iter().take(components.len().saturating_sub(1)) {
+            parent.push(component);
+            match fs::create_dir(&parent) {
+                Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(error);
+                }
+                _ => {}
+            }
+        }
+        write_one(&target, content)?;
+    }
+    Ok(())
+}
+
+fn write_one(target: &Path, content: &Content<'_>) -> std::io::Result<()> {
+    match content {
+        Content::Text(text) => fs::write(target, text),
+        Content::Owned(text) => fs::write(target, text),
+        Content::Copy(source) => fs::copy(source, target).map(|_| ()),
+    }
 }
 
 /// The last use of a run directory: the modification time of its marker,
@@ -394,7 +416,6 @@ fn prune_run_dirs(runs: &Path, in_use: &Path, now: SystemTime) {
             .is_ok_and(|age| age > RUN_DIR_GRACE)
     };
     let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
-    let own = super::authored_run_dir::owner_reference(runs);
     for entry in entries.flatten() {
         let path = entry.path();
         if path == in_use || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -405,9 +426,7 @@ fn prune_run_dirs(runs: &Path, in_use: &Path, now: SystemTime) {
             .to_str()
             .filter(|name| super::authored_run_dir::is_authored_name(name));
         if let Some(name) = authored {
-            if let Some(own) = &own {
-                super::authored_run_dir::remove_unowned(runs, name, own);
-            }
+            super::authored_run_dir::remove_unowned(runs, name);
             continue;
         }
         let used = last_used(&path).unwrap_or(UNIX_EPOCH);
@@ -435,6 +454,23 @@ fn prune_run_dirs(runs: &Path, in_use: &Path, now: SystemTime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A signal cleanup can delete an authored run directory while the run
+    /// writes it. A later write must fail and leave no directory.
+    #[test]
+    fn a_write_into_a_deleted_directory_does_not_create_it_again() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("authored-x");
+        let expected = [("files/src/a.js".to_owned(), Content::Text("authored text"))];
+        assert!(write_into(&dir, &expected).is_err());
+        assert!(!dir.exists());
+        fs::create_dir(&dir).unwrap();
+        write_into(&dir, &expected).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("files/src/a.js")).unwrap(),
+            "authored text"
+        );
+    }
 
     #[test]
     fn the_run_dir_holds_each_file_and_the_path_map_under_a_content_hash() {
