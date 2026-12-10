@@ -270,6 +270,19 @@ fn public_api_removal_question(count: usize) -> String {
     )
 }
 
+/// Frame the public-API signature-change decision (one per change).
+/// Wording stays neutral ("signature differs") because a widened type can
+/// remain compatible and external package consumers are outside the graph.
+fn public_api_changed_question(count: usize) -> String {
+    if count == 1 {
+        "The signature differs from the base for 1 export on the public API surface. Is this contract change intentional and compatible with downstream callers?".to_string()
+    } else {
+        format!(
+            "The signature differs from the base for {count} exports on the public API surface. Are these contract changes intentional and compatible with downstream callers?"
+        )
+    }
+}
+
 /// Frame a coordination-gap (contract consumed outside the diff) decision.
 fn coordination_question(changed_file: &str, symbols: &[String], consumers: u64) -> String {
     format!(
@@ -330,6 +343,18 @@ fn public_api_removal_tradeoff(count: usize, consumers: u64) -> String {
         if count == 1 { "" } else { "s" },
         if consumers == 1 { "file" } else { "files" },
         if count == 1 { "it" } else { "them" }
+    )
+}
+
+/// The named structural sacrifice for the public-API signature-change decision,
+/// as a FACT. Wording stays neutral because a widened type can remain
+/// compatible and external package consumers are outside the graph.
+fn public_api_changed_tradeoff(count: usize, consumers: u64) -> String {
+    format!(
+        "Signature differs on {count} maintained contract{}; {consumers} in-repo {} {} this anchor, and external package consumers are outside the graph.",
+        if count == 1 { "" } else { "s" },
+        modules_word(consumers),
+        agrees("consume", consumers),
     )
 }
 
@@ -412,6 +437,9 @@ fn build_decision(spec: DecisionSpec, inputs: &DecisionInputs<'_>) -> Decision {
 fn remap_key_paths(key: &str, rename_old_path: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     if let Some(removed) = key.strip_prefix("removed:") {
         return remap_key_paths(removed, rename_old_path).map(|old| format!("removed:{old}"));
+    }
+    if let Some(changed) = key.strip_prefix("changed:") {
+        return remap_key_paths(changed, rename_old_path).map(|old| format!("changed:{old}"));
     }
     let mut moved = false;
     let mut parts: Vec<String> = key
@@ -636,6 +664,7 @@ fn append_boundary_decisions(decisions: &mut Vec<Decision>, inputs: &DecisionInp
 
 fn append_public_api_decision(decisions: &mut Vec<Decision>, inputs: &DecisionInputs<'_>) {
     append_public_api_removal_decision(decisions, inputs);
+    append_public_api_changed_decision(decisions, inputs);
     if !inputs.deltas.public_api_added.is_empty() {
         // The candidate key is the full sorted added-key set joined: one stable
         // id per change, never one-per-symbol (kills the 111-export noise).
@@ -704,6 +733,40 @@ fn append_public_api_removal_decision(decisions: &mut Vec<Decision>, inputs: &De
             anchor_line: 0,
             blast: consumer_count,
             internal_consumer_count: consumer_count,
+            reversibility_weight: None,
+        },
+        inputs,
+    ));
+}
+
+/// One decision for all public exports whose TypeScript signature differs from
+/// the base (R1: one per change, never one per symbol). Emitted only when
+/// type-aware signature comparison completed on both base and head for at least
+/// one published entry point.
+fn append_public_api_changed_decision(decisions: &mut Vec<Decision>, inputs: &DecisionInputs<'_>) {
+    let Some(coverage) = inputs.deltas.public_api_signature_coverage.as_ref() else {
+        return;
+    };
+    if coverage.entry_points_compared.is_empty() {
+        return;
+    }
+    let changed = &inputs.deltas.public_api_changed;
+    let Some(first) = changed.first() else {
+        return;
+    };
+    let key = changed.join("|");
+    let anchor_file = first.split("::").next().unwrap_or_default().to_string();
+    let internal_consumer_count = (inputs.internal_consumers)(&anchor_file);
+    decisions.push(build_decision(
+        DecisionSpec {
+            category: DecisionCategory::PublicApiContract,
+            candidate_key: format!("changed:{key}"),
+            question: public_api_changed_question(changed.len()),
+            tradeoff: public_api_changed_tradeoff(changed.len(), internal_consumer_count),
+            anchor_file,
+            anchor_line: 0,
+            blast: inputs.affected_not_shown,
+            internal_consumer_count,
             reversibility_weight: None,
         },
         inputs,
@@ -1330,6 +1393,146 @@ mod tests {
             Some(derive_signal_id(
                 DecisionCategory::PublicApiContract,
                 "removed:packages/lib/src/old.ts::widget"
+            ))
+        );
+    }
+
+    fn changed_deltas(changed: &[&str], compared: Option<&[&str]>) -> ReviewDeltas {
+        let mut d = deltas(&[], &[]);
+        d.public_api_changed = changed.iter().map(|s| (*s).to_string()).collect();
+        d.public_api_signature_coverage =
+            compared.map(|entries| fallow_output::PublicApiSignatureCoverage {
+                entry_points_compared: entries.iter().map(|s| (*s).to_string()).collect(),
+                entry_points_skipped: Vec::new(),
+                entry_points_out_of_scope: Vec::new(),
+            });
+        d
+    }
+
+    #[test]
+    fn changed_public_api_emits_one_grouped_decision_with_neutral_wording() {
+        let d = changed_deltas(
+            &[
+                "packages/lib/src/index.ts::f",
+                "packages/lib/src/index.ts::Handler:type",
+            ],
+            Some(&["packages/lib/src/index.ts"]),
+        );
+        let routing = empty_routing();
+        let two = |rel: &str| -> u64 { u64::from(rel == "packages/lib/src/index.ts") * 2 };
+        let surface = extract_decision_surface(&DecisionInputs {
+            deltas: &d,
+            boundary_anchors: &[],
+            coordination: &[],
+            dependency_anchors: &[],
+            public_api_anchor_line: 0,
+            affected_not_shown: 5,
+            routing: &routing,
+            head_source: &no_source,
+            rename_old_path: &no_source,
+            internal_consumers: &two,
+            in_diff: &|_| false,
+            cap: 4,
+        });
+        assert_eq!(
+            surface.decisions.len(),
+            1,
+            "one grouped decision per change"
+        );
+        let decision = &surface.decisions[0];
+        assert_eq!(decision.category, DecisionCategory::PublicApiContract);
+        assert_eq!(
+            decision.signal_key,
+            "changed:packages/lib/src/index.ts::f|packages/lib/src/index.ts::Handler:type"
+        );
+        assert_eq!(decision.anchor_file, "packages/lib/src/index.ts");
+        assert_eq!(decision.internal_consumer_count, 2);
+        assert_eq!(decision.blast, 5);
+        assert!(
+            decision
+                .question
+                .to_ascii_lowercase()
+                .contains("signature differs"),
+            "question should use neutral wording: {}",
+            decision.question
+        );
+        assert!(
+            !decision.question.to_ascii_lowercase().contains("breaking"),
+            "question must not claim breaking change: {}",
+            decision.question
+        );
+        assert!(
+            !decision.tradeoff.to_ascii_lowercase().contains("breaking"),
+            "tradeoff must not claim breaking change: {}",
+            decision.tradeoff
+        );
+    }
+
+    #[test]
+    fn changed_public_api_single_widening_uses_neutral_singular_wording() {
+        let d = changed_deltas(&["src/index.ts::widen"], Some(&["src/index.ts"]));
+        let surface = removal_surface(&d, &|_| false, &no_source);
+        assert_eq!(surface.decisions.len(), 1);
+        let decision = &surface.decisions[0];
+        assert_eq!(decision.category, DecisionCategory::PublicApiContract);
+        assert!(
+            decision
+                .question
+                .to_ascii_lowercase()
+                .contains("signature differs"),
+            "question should use neutral wording: {}",
+            decision.question
+        );
+        assert!(
+            decision.question.contains("1 export "),
+            "singular export wording: {}",
+            decision.question
+        );
+        assert!(
+            !decision.question.to_ascii_lowercase().contains("breaking"),
+            "question must not claim breaking change: {}",
+            decision.question
+        );
+        assert!(
+            !decision.tradeoff.to_ascii_lowercase().contains("breaking"),
+            "tradeoff must not claim breaking change: {}",
+            decision.tradeoff
+        );
+    }
+
+    #[test]
+    fn changed_public_api_omits_decision_when_type_aware_coverage_is_absent_or_empty() {
+        let no_coverage = changed_deltas(&["src/index.ts::f"], None);
+        let surface_none = removal_surface(&no_coverage, &|_| false, &no_source);
+        assert!(
+            surface_none.decisions.is_empty(),
+            "absent type-aware coverage must omit the decision"
+        );
+
+        let empty_compared = changed_deltas(&["src/index.ts::f"], Some(&[]));
+        let surface_empty = removal_surface(&empty_compared, &|_| false, &no_source);
+        assert!(
+            surface_empty.decisions.is_empty(),
+            "empty compared entry points must omit the decision"
+        );
+    }
+
+    #[test]
+    fn changed_public_api_decision_on_a_renamed_entry_carries_a_previous_signal_id() {
+        let d = changed_deltas(
+            &["packages/lib/src/new.ts::widget"],
+            Some(&["packages/lib/src/new.ts"]),
+        );
+        let rename = |rel: &str| -> Option<String> {
+            (rel == "packages/lib/src/new.ts").then(|| "packages/lib/src/old.ts".to_string())
+        };
+        let surface = removal_surface(&d, &|_| false, &rename);
+        assert_eq!(surface.decisions.len(), 1);
+        assert_eq!(
+            surface.decisions[0].previous_signal_id,
+            Some(derive_signal_id(
+                DecisionCategory::PublicApiContract,
+                "changed:packages/lib/src/old.ts::widget"
             ))
         );
     }

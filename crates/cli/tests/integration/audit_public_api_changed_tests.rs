@@ -103,6 +103,42 @@ fn audit_brief_reports_a_changed_public_signature() {
             serde_json::json!(["src/index.ts::h"]),
             "{run}: an added export stays in public_api_added: {json}"
         );
+        let changed_decision = json["decisions"]["decisions"]
+            .as_array()
+            .and_then(|decisions| {
+                decisions.iter().find(|decision| {
+                    decision["signal_key"]
+                        .as_str()
+                        .is_some_and(|key| key.starts_with("changed:"))
+                })
+            })
+            .unwrap_or_else(|| {
+                panic!("{run}: a changed signature must raise one decision: {json}")
+            });
+        assert_eq!(
+            changed_decision["category"], "public-api-contract",
+            "{run}: {json}"
+        );
+        assert_eq!(
+            changed_decision["signal_key"], "changed:src/index.ts::f",
+            "{run}: {json}"
+        );
+        let question = changed_decision["question"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let tradeoff = changed_decision["tradeoff"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        assert!(
+            question.contains("signature differs"),
+            "{run}: neutral wording expected: {question}"
+        );
+        assert!(
+            !question.contains("breaking") && !tradeoff.contains("breaking"),
+            "{run}: compatible widening must not claim breaking change: {changed_decision}"
+        );
     }
 }
 
@@ -156,6 +192,19 @@ fn audit_brief_omits_changed_signatures_without_type_aware_analysis() {
         json["deltas"].get("public_api_changed").is_none(),
         "a syntactic run has no signatures to compare: {json}"
     );
+    let has_changed_decision = json["decisions"]["decisions"]
+        .as_array()
+        .is_some_and(|decisions| {
+            decisions.iter().any(|decision| {
+                decision["signal_key"]
+                    .as_str()
+                    .is_some_and(|key| key.starts_with("changed:"))
+            })
+        });
+    assert!(
+        !has_changed_decision,
+        "a syntactic run must not emit a changed-signature decision: {json}"
+    );
 }
 
 #[test]
@@ -177,6 +226,26 @@ fn audit_brief_reports_a_changed_public_type_declaration() {
             "src/index.ts::Status:type".to_string()
         ],
         "a widened union and a new interface member change the signature: {json}"
+    );
+    let changed_decisions: Vec<_> = json["decisions"]["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|decision| {
+            decision["signal_key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("changed:"))
+        })
+        .collect();
+    assert_eq!(
+        changed_decisions.len(),
+        1,
+        "multiple changed signatures collapse into one grouped decision: {json}"
+    );
+    assert_eq!(
+        changed_decisions[0]["signal_key"],
+        "changed:src/index.ts::Box:type|src/index.ts::Status:type",
+        "{json}"
     );
 }
 
