@@ -81,6 +81,16 @@ export function drain(limit: number): number {
   return count;
 }
 
+export function wallSpin(): number {
+  if (__fallow_m_a("m15")) {
+    const error = new Error("Test timed out in 200ms: the mutant run still evaluated instrumented code after the loop budget");
+    error.name = "FallowMutationWallLoopTimeout";
+    throw error;
+  }
+  __fallow_m_c("m15");
+  return 1;
+}
+
 export const READY = (__fallow_m_a("m7") ? ((() => { throw new Error("load failure"); })()) : (__fallow_m_c("m7"), (true)));
 `;
 

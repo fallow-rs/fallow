@@ -14,6 +14,7 @@ childRunnerSuite({
   fixture: "node-basic",
   runtime: process.execPath,
   runnerVersion: process.versions.node,
+  hasThreadClock: typeof process.threadCpuUsage === "function",
   testFiles: [
     "test/concurrent.test.ts",
     "test/faults.test.ts",
@@ -338,4 +339,106 @@ describe("node-test adapter with a test that starts a Node child process", () =>
     });
     assert.equal(result.status, "survived", JSON.stringify(result));
   });
+});
+
+describe("node-test adapter enforces loop_budget_ms inside beforeEach and afterEach hooks", () => {
+  const HAS_THREAD_CLOCK = typeof process.threadCpuUsage === "function";
+  let workspace;
+  let companion;
+  let nextId = 1;
+  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+
+  before(async () => {
+    workspace = mkdtempSync(join(tmpdir(), "fallow-mutation-node-hook-loop-"));
+    const root = join(workspace, "project");
+    const runDir = join(workspace, "run");
+    const files = {
+      "project/package.json": '{"name":"p","type":"module"}\n',
+      "project/src/hooks.mjs": [
+        "export function setupWork() { return 1; }",
+        "export function teardownWork() { return 1; }",
+        "",
+      ].join("\n"),
+      "project/test/before-hook.test.mjs": [
+        'import assert from "node:assert/strict";',
+        'import { beforeEach, test } from "node:test";',
+        'import { setupWork } from "../src/hooks.mjs";',
+        "beforeEach(() => { setupWork(); });",
+        'test("runs after setup", () => { assert.equal(1, 1); });',
+        "",
+      ].join("\n"),
+      "project/test/after-hook.test.mjs": [
+        'import assert from "node:assert/strict";',
+        'import { afterEach, test } from "node:test";',
+        'import { teardownWork } from "../src/hooks.mjs";',
+        "afterEach(() => { teardownWork(); });",
+        'test("runs before teardown", () => { assert.equal(1, 1); });',
+        "",
+      ].join("\n"),
+      "run/files/src/hooks.mjs": `${PRELUDE}
+export function setupWork() {
+  let count = 0;
+  while (count < 3) {
+    count = (__fallow_m_a("hb1") ? count : (__fallow_m_c("hb1"), count + 1));
+  }
+  return count;
+}
+export function teardownWork() {
+  let count = 0;
+  while (count < 3) {
+    count = (__fallow_m_a("ha1") ? count : (__fallow_m_c("ha1"), count + 1));
+  }
+  return count;
+}
+`,
+    };
+    for (const [path, text] of Object.entries(files)) {
+      const target = join(workspace, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, text);
+    }
+    companion = startCompanion();
+    const ready = await request({
+      type: "init",
+      root,
+      runner: "node-test",
+      config_path: null,
+      run_dir: runDir,
+      path_map: { "src/hooks.mjs": "files/src/hooks.mjs" },
+      options: { env: {} },
+    });
+    assert.equal(ready.type, "ready", JSON.stringify(ready));
+    const dry = await request({
+      type: "dry_run",
+      test_files: ["test/before-hook.test.mjs", "test/after-hook.test.mjs"],
+    });
+    assert.equal(dry.type, "dry_run_result", JSON.stringify(dry));
+  });
+
+  after(async () => {
+    await request({ type: "shutdown" }).catch(() => {});
+    companion?.stop();
+    if (workspace) rmSync(workspace, { recursive: true, force: true });
+  });
+
+  for (const [label, mutantId, testId] of [
+    ["beforeEach", "hb1", "test/before-hook.test.mjs::runs after setup"],
+    ["afterEach", "ha1", "test/after-hook.test.mjs::runs before teardown"],
+  ]) {
+    test(`an endless loop in top-level ${label} stops at loop_budget_ms`, async () => {
+      const started = performance.now();
+      const result = await request({
+        type: "run",
+        mutant_id: mutantId,
+        test_ids: [testId],
+        timeout_ms: 60_000,
+        loop_budget_ms: 50,
+        bail: true,
+      });
+      assert.equal(result.status, "timeout", JSON.stringify(result));
+      assert.equal(result.loop_timeout, HAS_THREAD_CLOCK || undefined, JSON.stringify(result));
+      assert.equal(result.tests[0].failure_kind, "timeout", JSON.stringify(result));
+      assert.ok(performance.now() - started < 10_000, "hook loop waited past loop_budget_ms");
+    });
+  }
 });

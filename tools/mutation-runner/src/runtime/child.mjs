@@ -11,6 +11,8 @@ export const CHILD_ENV = Object.freeze({
   overlay: "FALLOW_MUTATION_OVERLAY",
   /** The id of the active mutant. Absent in a dry run. */
   active: "FALLOW_MUTATION_ACTIVE",
+  /** The loop budget in ms of a mutant run. Absent in a dry run or when unset. */
+  loopBudget: "FALLOW_MUTATION_LOOP_BUDGET",
   /** The path of the file that receives one JSON line for each finished test. */
   hits: "FALLOW_MUTATION_HITS",
   /** `1` in a dry run that records the arguments of the wrapped exports. */

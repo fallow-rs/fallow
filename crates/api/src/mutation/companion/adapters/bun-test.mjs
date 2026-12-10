@@ -13,6 +13,7 @@ import {
   tomlTable,
 } from "../runtime/bun-config.mjs";
 import { CHILD_ENV, overlayErrorsPath } from "../runtime/child.mjs";
+import { LOOP_TIMEOUT_NAME, WALL_LOOP_TIMEOUT_NAME } from "../runtime/global.mjs";
 import {
   hasProjectLoader,
   subprocessPreloadFlag,
@@ -101,8 +102,10 @@ const xmlAttributes = (text) =>
 
 const JUNIT_TAG = /<(\/?)(testsuite|testcase|failure|error|skipped)\b([^>]*?)(\/?)>/gu;
 
+const isLoopTimeoutType = (type) => type === LOOP_TIMEOUT_NAME || type === WALL_LOOP_TIMEOUT_NAME;
+
 const failureKind = (type) => {
-  if (type === "TimeoutError") return "timeout";
+  if (type === "TimeoutError" || isLoopTimeoutType(type)) return "timeout";
   return type === "AssertionError" ? "assertion" : "error";
 };
 
@@ -124,12 +127,35 @@ const junitCase = (suites, file, attributes) => ({
   durationMs: secondsToMs(attributes.time),
   status: "pass",
   failureKind: null,
+  loopTimeout: false,
   error: null,
 });
 
 const markFailed = (testCase, attributes) => {
+  const alreadyFailed = testCase.status === "fail";
   testCase.status = "fail";
-  testCase.failureKind = failureKind(attributes.type);
+  const kind = failureKind(attributes.type);
+  // Only the thread CPU clock makes a loop timeout final. Host load can use
+  // wall time, so a wall-clock loop timeout gets the normal retry. Preserve
+  // loop-timeout and timeout classification when a test emits multiple tags.
+  if (attributes.type === LOOP_TIMEOUT_NAME) {
+    testCase.loopTimeout = true;
+    testCase.failureKind = "timeout";
+    if (attributes.message !== undefined) {
+      testCase.error = { name: attributes.type, message: attributes.message };
+    }
+    return;
+  }
+  if (testCase.loopTimeout) return;
+  if (kind === "timeout") {
+    testCase.failureKind = "timeout";
+    if (attributes.message !== undefined) {
+      testCase.error = { name: attributes.type, message: attributes.message };
+    }
+    return;
+  }
+  if (alreadyFailed && testCase.failureKind === "timeout") return;
+  testCase.failureKind = kind;
   if (attributes.message !== undefined) {
     testCase.error = { name: attributes.type, message: attributes.message };
   }
@@ -353,7 +379,7 @@ const nodeOptions = (overlayPath, mutantId) => {
     .join(" ");
 };
 
-const childEnv = (workDir, hits, mutantId) => {
+const childEnv = (workDir, hits, mutantId, loopBudgetMs = null) => {
   const env = {
     ...process.env,
     [CHILD_ENV.overlay]: workDir.overlayPath,
@@ -364,6 +390,8 @@ const childEnv = (workDir, hits, mutantId) => {
   else env[CHILD_ENV.hits] = hits;
   if (mutantId === null) delete env[CHILD_ENV.active];
   else env[CHILD_ENV.active] = mutantId;
+  if (loopBudgetMs === null || loopBudgetMs === undefined) delete env[CHILD_ENV.loopBudget];
+  else env[CHILD_ENV.loopBudget] = String(loopBudgetMs);
   return env;
 };
 
@@ -652,7 +680,7 @@ export const createAdapter = async (init) => {
     try {
       const exit = await spawnBun(bunArgs(files, junitPath, folder.config, options), {
         cwd: folder.cwd,
-        env: childEnv(workDir, hits, options.mutantId),
+        env: childEnv(workDir, hits, options.mutantId, options.loopBudgetMs),
       });
       const durationMs = performance.now() - started;
       const incomplete = readFileSync(errorsPath, "utf8").trim();

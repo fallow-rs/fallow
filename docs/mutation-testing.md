@@ -234,8 +234,9 @@ The rules of the operators in detail:
 - `negate-condition`: the test of an `if` statement, a `? :` expression and a
   loop becomes `true` and `false`. A loop test that is a comparison or a
   logical expression becomes `false` only, because `true` gives an endless
-  loop. Only the Vitest adapter stops such a loop before the watchdog (see
-  Timeouts). A plain loop test such as `while (x)` keeps both mutants.
+  loop. The Vitest, `node:test`, and `bun test` adapters stop such a loop
+  before the watchdog (see Timeouts). A plain loop test such as `while (x)`
+  keeps both mutants.
 - `negate-condition`: `for (init;; update)` gets the test `false`, so the body
   never runs. The mutant inserts `false`, so its `original` text is empty.
 - `negate-condition`: an operand of `&&` that is a comparison or a `!x`
@@ -1219,8 +1220,8 @@ Each mutant run has two time limits:
   and 2 seconds. When the watchdog fires, Fallow stops the companion, starts
   a new one, and dry-runs again.
 - `loop_budget_ms` is `1.5` times the same dry-run time, plus 500 ms. It is
-  part of the `run` request. Only the Vitest adapter checks it. The
-  `node:test` and `bun test` adapters ignore it.
+  part of the `run` request. The Vitest, `node:test`, and `bun test` adapters
+  check it.
 
 A synchronous endless loop blocks the test worker, so the test timeout of
 the runner cannot stop it. In a mutant run, each instrumented site calls the

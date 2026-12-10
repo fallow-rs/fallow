@@ -23,6 +23,7 @@ export const childRunnerSuite = ({
   runtime,
   runnerVersion,
   testFiles,
+  hasThreadClock = true,
   skip = false,
 }) => {
   describe(`${runner} adapter`, { skip }, () => {
@@ -238,11 +239,71 @@ export const childRunnerSuite = ({
       const started = performance.now();
       const result = await run("m5", [id("pauses", FAULTS)], 500);
       assert.equal(result.status, "timeout", JSON.stringify(result));
+      assert.equal(result.loop_timeout, undefined, "the test timeout is no loop timeout");
       assert.equal(result.killed_by, null);
       assert.deepEqual(result.tests.map(withoutMessage), [
         { test_id: id("pauses", FAULTS), status: "fail", failure_kind: "timeout" },
       ]);
       assert.ok(performance.now() - started < 10_000, "the run waited for the slow test");
+    });
+
+    test(
+      "an endless loop through the active mutant times out at loop_budget_ms",
+      { timeout: 20_000 },
+      async () => {
+        const started = performance.now();
+        const result = await request({
+          type: "run",
+          mutant_id: "m11",
+          test_ids: [id("spins", FAULTS)],
+          timeout_ms: 60_000,
+          loop_budget_ms: 200,
+          bail: true,
+        });
+        assert.equal(result.status, "timeout", JSON.stringify(result));
+        assert.equal(result.loop_timeout, hasThreadClock || undefined);
+        assert.equal(result.killed_by, null);
+        assert.deepEqual(result.tests.map(withoutMessage), [
+          { test_id: id("spins", FAULTS), status: "fail", failure_kind: "timeout" },
+        ]);
+        assert.ok(performance.now() - started < 10_000, "the run waited past the loop budget");
+        const control = await run(null, [id("spins", FAULTS)]);
+        assert.equal(control.status, "survived", JSON.stringify(control));
+      },
+    );
+
+    test(
+      "an endless loop through other instrumented code times out at loop_budget_ms",
+      { timeout: 20_000 },
+      async () => {
+        const result = await request({
+          type: "run",
+          mutant_id: "m13",
+          test_ids: [id("drains", FAULTS)],
+          timeout_ms: 60_000,
+          loop_budget_ms: 200,
+          bail: true,
+        });
+        assert.equal(result.status, "timeout", JSON.stringify(result));
+        assert.equal(result.loop_timeout, hasThreadClock || undefined);
+      },
+    );
+
+    test("a wall-clock loop timeout classifies as timeout without loop_timeout", async () => {
+      const result = await request({
+        type: "run",
+        mutant_id: "m15",
+        test_ids: [id("wall spins", FAULTS)],
+        timeout_ms: 10_000,
+        loop_budget_ms: 200,
+        bail: true,
+      });
+      assert.equal(result.status, "timeout", JSON.stringify(result));
+      assert.equal(result.loop_timeout, undefined);
+      assert.equal(result.killed_by, null);
+      assert.deepEqual(result.tests.map(withoutMessage), [
+        { test_id: id("wall spins", FAULTS), status: "fail", failure_kind: "timeout" },
+      ]);
     });
 
     test("a mutant that breaks the module load is killed, not a runtime error", async () => {

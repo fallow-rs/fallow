@@ -78,6 +78,55 @@ test("a run without bail runs each file in request order", async () => {
   assert.deepEqual(started, [FAST, SLOW]);
 });
 
+test("only a loop timeout on the first failing test sets loop_timeout", async () => {
+  const seenBudgets = [];
+  const makeAdapter = (resultsByFile) =>
+    childProcessAdapter({
+      runnerName: "node-test",
+      init: { root: "/project", run_dir: "/project", path_map: {} },
+      version: "0.0.0",
+      testFiles: [FAST, SLOW],
+      workDir: { remove: () => {} },
+      runFile: async (file, options) => {
+        if (options.mutantId !== null) seenBudgets.push(options.loopBudgetMs);
+        const name = file === FAST ? "fast" : "slow";
+        if (options.mutantId === null) return fileResult([testOf(file, name, "pass")]);
+        return fileResult([{ ...testOf(file, name, "fail"), ...resultsByFile[file] }]);
+      },
+    });
+
+  const nonLoopFirst = makeAdapter({
+    [FAST]: { failureKind: "timeout", loopTimeout: false },
+    [SLOW]: { failureKind: "timeout", loopTimeout: true },
+  });
+  await nonLoopFirst.dryRun({});
+  const firstResult = await nonLoopFirst.run({
+    mutant_id: "m1",
+    test_ids: [`${FAST}::fast`, `${SLOW}::slow`],
+    timeout_ms: 5000,
+    loop_budget_ms: 300,
+    bail: false,
+  });
+  assert.equal(firstResult.status, "timeout");
+  assert.equal(firstResult.loop_timeout, undefined);
+  assert.deepEqual(seenBudgets, [300, 300]);
+
+  const loopFirst = makeAdapter({
+    [FAST]: { failureKind: "timeout", loopTimeout: true },
+    [SLOW]: { failureKind: "timeout", loopTimeout: false },
+  });
+  await loopFirst.dryRun({});
+  const secondResult = await loopFirst.run({
+    mutant_id: "m1",
+    test_ids: [`${FAST}::fast`, `${SLOW}::slow`],
+    timeout_ms: 5000,
+    loop_budget_ms: 300,
+    bail: false,
+  });
+  assert.equal(secondResult.status, "timeout");
+  assert.equal(secondResult.loop_timeout, true);
+});
+
 test("the file groups keep the order of the first request of each file", () => {
   const index = new Map([
     ["z::1", { file: "z.test.ts", parts: ["1"] }],

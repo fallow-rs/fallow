@@ -231,11 +231,16 @@ const timedOutEntries = (entries, reported) => {
     .map((entry) => ({ test_id: entry.testId, status: "fail", failure_kind: "timeout" }));
 };
 
-/** The report entries of one file in a run. */
-const runEntries = (result, entries, wanted, directories) => {
+/** The report entries and first-failure loop-timeout flag of one file or batch. */
+const collectRunEntries = (result, entries, wanted, directories) => {
   const reported = result.tests.filter((test) => wanted.has(test.testId) && hasRun(test.status));
   const timedOut = result.timedOut ? timedOutEntries(entries, reported) : [];
-  return [...reported.map((test) => runEntry(test, directories)), ...timedOut];
+  const firstFailure = reported.find((test) => test.status === "fail");
+  return {
+    tests: [...reported.map((test) => runEntry(test, directories)), ...timedOut],
+    hasFailure: firstFailure !== undefined || timedOut.length > 0,
+    loopTimeout: firstFailure?.loopTimeout === true,
+  };
 };
 
 const hasFailure = (tests, errors) =>
@@ -320,13 +325,13 @@ const emptySummary = () => ({
  * set. `runFile(file, options)` runs one file and gives
  * `{ tests, staticHits, loaded, shared, timedOut, signalled, errors, durationMs }`. Each
  * test has `testId`, `name`, `parts`, `line`, `durationMs`, `status`,
- * `failureKind`, `error` (the first error of a failed test, or null) and
- * `hits`. `shared` is true when a hit cannot name its test.
+ * `failureKind`, `loopTimeout`, `error` (the first error of a failed test, or
+ * null) and `hits`. `shared` is true when a hit cannot name its test.
  * `timedOut` is true when the timeout stopped the whole file process, so a
  * requested test with no result timed out. `signalled` is true when a signal
  * ended the file process, so the run is a runtime error. The options are
- * `mutantId` (null in a dry run), `timeoutMs`, `pattern` (the source of a
- * name pattern) and `bail`.
+ * `mutantId` (null in a dry run), `timeoutMs`, `loopBudgetMs`, `pattern` (the
+ * source of a name pattern) and `bail`.
  */
 const createChildProcessRunner = ({
   runnerName,
@@ -401,7 +406,12 @@ const createChildProcessRunner = ({
   };
 
   const recordRunResult = (result, entries, state, wanted) => {
-    state.tests.push(...runEntries(result, entries, wanted, directories));
+    const collected = collectRunEntries(result, entries, wanted, directories);
+    if (!state.hasFailure && collected.hasFailure) {
+      state.hasFailure = true;
+      state.loopTimeout = collected.loopTimeout;
+    }
+    state.tests.push(...collected.tests);
     if (result.signalled === true) {
       state.runtimeError = true;
       state.signalErrors.push(...result.errors);
@@ -418,6 +428,7 @@ const createChildProcessRunner = ({
       const result = await runSingle(group, {
         mutantId: request.mutant_id,
         timeoutMs: request.timeout_ms,
+        loopBudgetMs: request.loop_budget_ms ?? null,
         pattern: namePatternSource(group.entries),
         bail: request.bail,
       });
@@ -433,7 +444,14 @@ const createChildProcessRunner = ({
     const requested = [...new Set(request.test_ids)];
     const wanted = new Set(requested);
     const started = performance.now();
-    const state = { tests: [], errors: [], signalErrors: [], runtimeError: false };
+    const state = {
+      tests: [],
+      errors: [],
+      signalErrors: [],
+      runtimeError: false,
+      hasFailure: false,
+      loopTimeout: false,
+    };
     const groups = groupRequestedTests(requested, testIndex);
     if (runBatch === undefined) {
       const runSingle = (group, options) => runFile(group.file, options);
@@ -445,6 +463,7 @@ const createChildProcessRunner = ({
         const result = await runBatch(batch, {
           mutantId: request.mutant_id,
           timeoutMs: request.timeout_ms,
+          loopBudgetMs: request.loop_budget_ms ?? null,
           pattern: namePatternSource(entries),
           bail: request.bail,
         });
@@ -479,6 +498,7 @@ const createChildProcessRunner = ({
       errors: [...state.signalErrors, ...state.errors],
       requestedCount: requested.length,
       durationMs: performance.now() - started,
+      loopTimeout: state.loopTimeout,
       runtimeError: state.runtimeError,
     });
   };

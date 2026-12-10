@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
 import { CHILD_ENV, HITS_DIAGNOSTIC, overlayErrorsPath } from "../runtime/child.mjs";
+import { LOOP_TIMEOUT_NAME, WALL_LOOP_TIMEOUT_NAME } from "../runtime/global.mjs";
 import { SIDES } from "../runtime/replay.mjs";
 import { subprocessPreloadFlag } from "../runtime/subprocess-options.mjs";
 import {
@@ -142,12 +143,23 @@ const errorOf = (data) => detailsOf(data).error ?? {};
 
 const isAssertion = (cause) => cause?.code === "ERR_ASSERTION" || cause?.name === "AssertionError";
 
-const isTimeout = (error) => error.failureType === TIMEOUT_FAILURE;
+const isNodeTimeout = (error) => error.failureType === TIMEOUT_FAILURE;
+
+const errorName = (error) => (error.cause ?? error)?.name;
+
+const isLoopTimeout = (error) => {
+  const name = errorName(error);
+  return name === LOOP_TIMEOUT_NAME || name === WALL_LOOP_TIMEOUT_NAME;
+};
+
+// Only the thread CPU clock makes a loop timeout final. Host load can use wall
+// time, so a wall-clock loop timeout gets the normal retry.
+const isCpuLoopTimeout = (error) => errorName(error) === LOOP_TIMEOUT_NAME;
 
 const isSignal = (error) => typeof error.signal === "string" && error.signal.length > 0;
 
 const failureKind = (error) => {
-  if (isTimeout(error)) return "timeout";
+  if (isNodeTimeout(error) || isLoopTimeout(error)) return "timeout";
   return isAssertion(error.cause) ? "assertion" : "error";
 };
 
@@ -249,6 +261,8 @@ const nodeArgs = (root, args = []) =>
 
 const testFailureKind = (status, data) => (status === "fail" ? failureKind(errorOf(data)) : null);
 
+const testLoopTimeout = (status, data) => status === "fail" && isCpuLoopTimeout(errorOf(data));
+
 /** The error that failed a test: the cause of the test failure. */
 const testError = (status, data) => {
   if (status !== "fail") return null;
@@ -266,6 +280,7 @@ const testEntry = (names, type, data) => {
     durationMs: orNull(detailsOf(data).duration_ms),
     status,
     failureKind: testFailureKind(status, data),
+    loopTimeout: testLoopTimeout(status, data),
     error: testError(status, data),
     hits: [],
   };
@@ -273,7 +288,7 @@ const testEntry = (names, type, data) => {
 
 const fileResultKind = (data) => {
   const error = errorOf(data);
-  if (isTimeout(error)) return "fileTimeout";
+  if (isNodeTimeout(error)) return "fileTimeout";
   if (isSignal(error)) return "fileSignal";
   return "outside";
 };
@@ -290,7 +305,7 @@ const resultKind = (type, data) =>
 const recordFileSignal = (state, data) => {
   if (state.signalled) return;
   const error = errorOf(data);
-  if (!isFileResult(data) || isTimeout(error) || !isSignal(error)) return;
+  if (!isFileResult(data) || isNodeTimeout(error) || !isSignal(error)) return;
   state.signalled = true;
   state.errors.unshift({ message: signalMessage(data, state.stderr), file: state.file });
 };
@@ -424,6 +439,11 @@ const setActiveMutant = (mutantId) => {
   else process.env[CHILD_ENV.active] = mutantId;
 };
 
+const setLoopBudget = (loopBudgetMs) => {
+  if (loopBudgetMs === null || loopBudgetMs === undefined) delete process.env[CHILD_ENV.loopBudget];
+  else process.env[CHILD_ENV.loopBudget] = String(loopBudgetMs);
+};
+
 /** The `run()` options that only a mutant run sets. */
 const runOptions = ({ timeoutMs, pattern }) => ({
   // Node 24 and later apply the timeout to each test. Node 22 applies it to
@@ -474,6 +494,7 @@ export const createAdapter = async (init) => {
     process.env[CHILD_ENV.overlay] = workDir.overlayPath;
     if (options.recordArgs === true) process.env[CHILD_ENV.record] = "1";
     setActiveMutant(options.mutantId);
+    setLoopBudget(options.loopBudgetMs);
     try {
       const stream = runNodeTests({
         files: [resolve(root, file)],
@@ -492,6 +513,7 @@ export const createAdapter = async (init) => {
       delete process.env[CHILD_ENV.overlay];
       delete process.env[CHILD_ENV.record];
       setActiveMutant(null);
+      setLoopBudget(null);
     }
   };
 
