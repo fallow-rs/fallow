@@ -147,7 +147,7 @@ const RUN_CHECKS = [
   [REASONS.shard, (vitest) => vitest.config.shard !== undefined && vitest.config.shard !== null],
   [
     REASONS.isolateFalse,
-    (vitest) => vitest.projects.some((project) => project.config.isolate === false),
+    (vitest) => vitest.projects.some((project) => !parts.isProjectIsolated(project)),
   ],
   [REASONS.vmPool, (vitest) => vitest.projects.some(isVmPool)],
   [REASONS.coverageCustom, customCoverage],
@@ -350,9 +350,7 @@ const createReporter = (context) => ({
         nonce: plan.nonce,
         runner_version: vitest.version,
         runtime_version: process.version,
-        capabilities: parts.vitestCapabilities(
-          vitest.projects.every((project) => project.config.isolate !== false),
-        ),
+        capabilities: parts.vitestCapabilities(vitest.projects.every(parts.isProjectIsolated)),
         ...runIdentity(vitest),
         files: {},
         unhandled_errors: unhandledErrors.map((error) => ({
