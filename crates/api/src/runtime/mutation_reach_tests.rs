@@ -205,3 +205,104 @@ fn the_init_request_names_the_probed_files_with_no_mutant() {
     let init = super::super::mutation::init_request(&off, root, &run_dir);
     assert!(init.options.probe_only_files.is_empty());
 }
+
+#[test]
+fn a_custom_runner_config_and_its_imports_enter_config_support_files() {
+    let dir = project(VITEST_MANIFEST, VITEST_TEST, Some("vitest"));
+    let root = dir.path();
+    fs::create_dir_all(root.join("config")).expect("dir");
+    fs::write(
+        root.join("config/helper.ts"),
+        "export const env = { DO_CHECK: \"no\" };\n",
+    )
+    .expect("write");
+    fs::write(
+        root.join("config/alt.ts"),
+        "import { env } from \"./helper\";\nexport default { test: { env } };\n",
+    )
+    .expect("write");
+    let options = MutationRunOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            ..AnalysisOptions::default()
+        },
+        scope: MutationRunScope::Paths(vec![PathBuf::from("src/math.ts")]),
+        runner_config: Some(PathBuf::from("config/alt.ts")),
+        reach_selection: ReachSelectionMode::On,
+        reach_selection_source: ReachSelectionSource::Flag,
+        ..MutationRunOptions::default()
+    };
+    let planned = plan_for(&options, |_, _| Ok(())).expect("the plan");
+    assert!(
+        planned
+            .plan
+            .config_support_files
+            .iter()
+            .any(|path| path == "config/alt.ts"),
+        "{:?}",
+        planned.plan.config_support_files
+    );
+    assert!(
+        planned
+            .plan
+            .config_support_files
+            .iter()
+            .any(|path| path == "config/helper.ts"),
+        "{:?}",
+        planned.plan.config_support_files
+    );
+}
+
+#[test]
+fn an_ignored_custom_runner_config_still_walks_its_relative_imports() {
+    let dir = project(VITEST_MANIFEST, VITEST_TEST, Some("vitest"));
+    let root = dir.path();
+    fs::write(
+        root.join(".fallowrc.json"),
+        "{\"ignorePatterns\":[\"config/**\"],\"mutation\":{\"runner\":\"vitest\"}}\n",
+    )
+    .expect("write");
+    fs::create_dir_all(root.join("config")).expect("dir");
+    fs::write(
+        root.join("config/env.ts"),
+        "export const env = { DO_CHECK: \"no\" };\n",
+    )
+    .expect("write");
+    fs::write(
+        root.join("config/alt.ts"),
+        "import { env } from \"./env\";\nexport default { test: { env } };\n",
+    )
+    .expect("write");
+    let options = MutationRunOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            ..AnalysisOptions::default()
+        },
+        scope: MutationRunScope::Paths(vec![PathBuf::from("src/math.ts")]),
+        runner_config: Some(PathBuf::from("config/alt.ts")),
+        reach_selection: ReachSelectionMode::On,
+        reach_selection_source: ReachSelectionSource::Flag,
+        ..MutationRunOptions::default()
+    };
+    let planned = plan_for(&options, |_, _| Ok(())).expect("the plan");
+    for expected in ["config/alt.ts", "config/env.ts"] {
+        assert!(
+            planned
+                .plan
+                .config_support_files
+                .iter()
+                .any(|path| path == expected),
+            "missing {expected} from config_support_files: {:?}",
+            planned.plan.config_support_files
+        );
+        assert!(
+            planned
+                .plan
+                .support_files
+                .iter()
+                .any(|path| path == expected),
+            "missing {expected} from support_files: {:?}",
+            planned.plan.support_files
+        );
+    }
+}

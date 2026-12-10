@@ -391,6 +391,9 @@ pub(super) fn plan_with_wraps(
             && !super::mutation_reach::yields_to_test_run(options, &cache_dir, resolved.root()),
         base_sources: Arc::new(BTreeMap::new()),
         authored: crate::mutation::authored::requests(&options.authored),
+        runner_config: runner_config(options, &session, resolved.root(), Runner::Vitest)
+            .ok()
+            .flatten(),
     };
     request.base_sources = Arc::new(super::mutation_scope::base_sources(
         resolved.root(),

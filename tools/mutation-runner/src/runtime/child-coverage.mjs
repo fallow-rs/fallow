@@ -2,6 +2,7 @@ import { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import workerThreads from "node:worker_threads";
 
 import { childHitsPath, fileChildHitsPath } from "./child.mjs";
 
@@ -44,6 +45,7 @@ export const reportChildHitsAtExit = (
   onEnd = (report) => process.on("exit", report),
 ) => {
   if (overlayPath === null || token === null || !TOKEN.test(token)) return;
+  const workers = trackWorkerThreads();
   const dir = childHitsPath(overlayPath);
   const path = join(dir, `${token}.${randomUUID()}`);
   try {
@@ -53,13 +55,16 @@ export const reportChildHitsAtExit = (
     // Without a marker, a lost hits file does not show.
   }
   onEnd(() => {
+    const workerLost = workers.finish();
     try {
       const { hits, loaded } = collect();
       if (hits.length > 0 || loaded.length > 0) {
         writeFileSync(`${path}.tmp`, JSON.stringify({ hits, loaded }));
         renameSync(`${path}.tmp`, `${path}${FILE_SUFFIX}`);
       }
-      rmSync(`${path}${RUN_SUFFIX}`, { force: true });
+      // Leave the run marker when this child started a worker thread, so the
+      // parent marks the test file record incomplete.
+      if (!workerLost) rmSync(`${path}${RUN_SUFFIX}`, { force: true });
     } catch {
       // A hit that cannot be written is lost, and the marker stays.
     }
@@ -120,6 +125,7 @@ const isNode = (file) =>
   (file === process.execPath || /^node(?:\.exe)?$/iu.test(basename(file)));
 
 const SPAWN_HOOK = Symbol.for("fallow.mutation.childSpawnHook");
+const WORKER_HOOK = Symbol.for("fallow.mutation.workerThreadHook");
 
 /**
  * Calls each listener of the set when this process starts a Node child. The
@@ -142,13 +148,90 @@ const spawnListeners = () => {
   return listeners;
 };
 
+const WORKER_THREAD_ID_GETTER = Object.getOwnPropertyDescriptor(
+  workerThreads.Worker?.prototype ?? {},
+  "threadId",
+)?.get;
+
+/**
+ * True when a `worker_threads` `Worker` instance actually started a thread
+ * (instead of throwing synchronously during constructor validation). Calls the
+ * built-in `Worker.prototype.threadId` getter directly so a subclass override
+ * of `threadId` cannot hide a running worker.
+ */
+const workerThreadStarted = (worker) => {
+  try {
+    const id =
+      typeof WORKER_THREAD_ID_GETTER === "function"
+        ? WORKER_THREAD_ID_GETTER.call(worker)
+        : worker.threadId;
+    return typeof id === "number";
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Calls each listener of the set when this process constructs a
+ * `worker_threads` `Worker`. Proxying the super-constructor of `Worker`
+ * intercepts pre-captured CJS references, live ESM bindings, Bun named
+ * imports, and subclasses. Node does not pass `NODE_OPTIONS` preloads to
+ * worker threads, so a worker thread executes unprobed modules and its test
+ * file must not keep an incomplete reach record.
+ */
+const workerListeners = () => {
+  const installed = globalThis[WORKER_HOOK];
+  if (installed instanceof Set) return installed;
+  const listeners = new Set();
+  Object.defineProperty(globalThis, WORKER_HOOK, { value: listeners, configurable: true });
+  const WorkerClass = workerThreads.Worker;
+  const superCtor = typeof WorkerClass === "function" ? Object.getPrototypeOf(WorkerClass) : null;
+  if (typeof superCtor === "function") {
+    Object.setPrototypeOf(
+      WorkerClass,
+      new Proxy(superCtor, {
+        construct(target, args, newTarget) {
+          const instance = Reflect.construct(target, args, newTarget);
+          for (const listener of listeners) listener(instance);
+          return instance;
+        },
+      }),
+    );
+  }
+  return listeners;
+};
+
+/**
+ * Tracks `worker_threads` `Worker` instances started until `finish()`.
+ * `lost()` is true only when at least one constructed worker started a thread.
+ */
+export const trackWorkerThreads = () => {
+  const candidates = [];
+  const workers = workerListeners();
+  const listener = (instance) => {
+    candidates.push(instance);
+  };
+  workers.add(listener);
+  const lost = () => candidates.some(workerThreadStarted);
+  return {
+    lost,
+    finish: () => {
+      workers.delete(listener);
+      const started = lost();
+      candidates.length = 0;
+      return started;
+    },
+  };
+};
+
 /**
  * Tracks the Node children that this process starts until `stop()`. A child
  * that a test starts with `unref()` just before the end of its file can still
  * be in start when the test process takes the reports, so it has no run
- * marker yet. `lost()` is true when such a child still runs, or when a signal
- * ended a child. Sync starts (`execFileSync`, `spawnSync`) end before they
- * return, so the run marker covers them.
+ * marker yet. `lost()` is true when such a child still runs, when a signal
+ * ended a child, or when the file started a `worker_threads` `Worker`. Sync
+ * starts (`execFileSync`, `spawnSync`) end before they return, so the run
+ * marker covers them.
  */
 const trackNodeChildren = () => {
   let running = 0;
@@ -162,9 +245,14 @@ const trackNodeChildren = () => {
     });
   };
   listeners.add(listener);
+  const workers = trackWorkerThreads();
+  let workerLost = false;
   return {
-    lost: () => running > 0 || signalled,
-    stop: () => listeners.delete(listener),
+    lost: () => running > 0 || signalled || workerLost || workers.lost(),
+    stop: () => {
+      listeners.delete(listener);
+      workerLost ||= workers.finish();
+    },
     /** Tracks a child that the runtime starts outside `node:child_process`. */
     watch: (exited, signal) => {
       running += 1;
