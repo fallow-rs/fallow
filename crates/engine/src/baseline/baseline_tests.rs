@@ -1242,7 +1242,7 @@ fn health_baseline_saved_before_file_lines_categories_still_accepts_its_long_fil
         let filtered = super::filter_new_health_findings(findings.clone(), &legacy, &root, mode);
         assert!(filtered.is_empty(), "{mode:?}: {filtered:?}");
         let overlap = legacy.overlap_entries(&findings, &root, mode);
-        assert_eq!(overlap.matched_entries, 2, "{mode:?}");
+        assert_eq!(overlap.matched, 2, "{mode:?}");
     }
 }
 
@@ -1345,8 +1345,8 @@ fn health_baseline_overlap_counts_partial_category_overflow() {
         &root,
         HealthBaselineMode::Count,
     );
-    assert_eq!(overlap.matched_entries, 1);
-    assert_eq!(overlap.moved_entries, 0);
+    assert_eq!(overlap.matched, 1);
+    assert_eq!(overlap.moved, 0);
 }
 
 /// Baseline saved the way `--baseline-mode identity` saves it.
@@ -1475,11 +1475,11 @@ fn health_identity_baseline_follows_file_move() {
 
     let overlap = baseline.overlap_entries(&moved, &root, HealthBaselineMode::Identity);
     assert_eq!(
-        overlap.matched_entries, 1,
+        overlap.matched, 1,
         "a followed move counts as matched, not stale"
     );
     assert_eq!(
-        overlap.moved_entries, 1,
+        overlap.moved, 1,
         "the followed move stays observable as a moved entry"
     );
     let filtered =
@@ -1581,8 +1581,8 @@ fn health_identity_placeholder_allowance_covers_new_context_names() {
     );
     assert!(filtered.is_empty(), "{filtered:?}");
     let overlap = baseline.overlap_entries(&current, &root, HealthBaselineMode::Identity);
-    assert_eq!(overlap.matched_entries, 2);
-    assert_eq!(overlap.moved_entries, 0);
+    assert_eq!(overlap.matched, 2);
+    assert_eq!(overlap.moved, 0);
 }
 
 #[test]
@@ -1639,7 +1639,7 @@ fn health_identity_placeholder_allowance_tops_up_a_known_name() {
     );
     assert!(filtered.is_empty(), "{filtered:?}");
     let overlap = baseline.overlap_entries(&current, &root, HealthBaselineMode::Identity);
-    assert_eq!(overlap.matched_entries, 2);
+    assert_eq!(overlap.matched, 2);
 }
 
 #[test]

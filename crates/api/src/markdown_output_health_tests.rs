@@ -84,6 +84,7 @@ fn accepting_baseline() -> fallow_output::BaselineStaleness {
         baseline_entries: 1,
         matched_entries: 1,
         stale_entries: 0,
+        tightenable_entries: None,
         current_findings: 1,
         remaining_findings: None,
         change_scoped: false,

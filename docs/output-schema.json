@@ -30160,6 +30160,13 @@
           "type": "integer",
           "description": "Entries that matched no current finding on this run:\n`baseline_entries - matched_entries`."
         },
+        "tightenable_entries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Health only: matched entries whose saved severity bucket is higher than\nthe current finding it covered, so `fallow baselines prune` can tighten\nthe slot down to a lower severity.\n\n`dead-code` and `dupes` do not emit it. An envelope from a fallow\nversion before this member does not carry it either."
+        },
         "current_findings": {
           "type": "integer",
           "description": "Findings this run produced before the baseline filtered them. Zero means\nthere was nothing to compare, either because the project is clean or\nbecause the scope was empty, which is why `stale` stays false there even\nwhen every entry went unmatched."
@@ -30185,7 +30192,7 @@
         },
         "gate_trips": {
           "type": "boolean",
-          "description": "True exactly when `unrecognised_format` is true, or\n`!change_scoped && baseline_entries > 0 && matched_entries < baseline_entries`.\nThat is the rule `--fail-on-stale-baseline` applies. Deliberately\nstricter than `stale`: any unmatched entry counts, and so does a file\nthis command could not read as its own, which protects nothing at all.\nThe second half is suppressed by `change_scoped` and the first is not:\nwhich command wrote a file does not depend on how much of the project\nthe run looked at.\n\nIt describes the baseline, not the run's exit code: `health\n--report-only` is an explicit request never to fail, so that run exits 0\nand says so on stderr while still reporting `gate_trips: true` here, and\n`fallow audit` never judges a baseline at all, so its\n`gate_outcomes[\"stale-baseline\"]` stands down beside a section that\nreports `true`."
+          "description": "True exactly when `unrecognised_format` is true, or\n`!change_scoped && baseline_entries > 0 && (matched_entries < baseline_entries || tightenable_entries.unwrap_or(0) > 0)`.\nThat is the rule `--fail-on-stale-baseline` applies. Deliberately\nstricter than `stale`: any unmatched or tightenable entry counts, and so\ndoes a file this command could not read as its own, which protects\nnothing at all.\nThe second half is suppressed by `change_scoped` and the first is not:\nwhich command wrote a file does not depend on how much of the project\nthe run looked at.\n\nIt describes the baseline, not the run's exit code: `health\n--report-only` is an explicit request never to fail, so that run exits 0\nand says so on stderr while still reporting `gate_trips: true` here, and\n`fallow audit` never judges a baseline at all, so its\n`gate_outcomes[\"stale-baseline\"]` stands down beside a section that\nreports `true`."
         },
         "moved_entries": {
           "type": "integer",

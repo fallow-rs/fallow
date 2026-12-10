@@ -380,6 +380,9 @@ outputs:
   baseline-stale-entries:
     description: 'Baseline entries that matched nothing this run. Empty when no baseline was loaded.'
     value: ${{ steps.analyze.outputs.baseline_stale_entries }}
+  baseline-tightenable-entries:
+    description: 'Health baseline entries that matched only a lower severity and can tighten. Empty when no health baseline was loaded or the fallow version predates the member.'
+    value: ${{ steps.analyze.outputs.baseline_tightenable_entries }}
   baseline-advisory:
     description: 'Which staleness advisory the baseline earned: none, partial, or zero-overlap. Empty when no baseline was loaded.'
     value: ${{ steps.analyze.outputs.baseline_advisory }}
@@ -396,7 +399,7 @@ outputs:
     description: 'The command that saved the loaded baseline (dead-code, dupes or health), when baseline-unrecognised is true and the file names a writer that fallow knows. A baseline that the architecture command saves is a dead-code baseline, so it reports dead-code. Empty otherwise, and when the fallow version predates the member. The value set is open: a later fallow can add a writer.'
     value: ${{ steps.analyze.outputs.baseline_saved_by }}
   baseline-gate-trips:
-    description: 'true when the baseline has entries that match nothing and the run could judge it, or when the loaded file is not this command''s own baseline. That is what fail-on-stale-baseline exits on. Gate on this in a downstream step to report staleness without failing the job.'
+    description: 'true when the baseline has unmatched entries, health entries that can tighten to a lower severity, or an unrecognised format. That is what fail-on-stale-baseline exits on. Gate on this in a downstream step to report staleness without failing the job.'
     value: ${{ steps.analyze.outputs.baseline_gate_trips }}
   baseline-path:
     description: 'The baseline the run compared against, as the baseline input spelled it. Without the input, the path that the baselines section of the fallow config names, relative to the workspace. Empty when no baseline was loaded and when one reached the run through the args input, where this action never sees the path.'
@@ -778,6 +781,7 @@ runs:
         FALLOW_PR_COMMENT_ENVELOPE_FILE: ${{ inputs.artifacts-dir }}/fallow-pr-comment-envelope.json
         FALLOW_BASELINE_ADVISORY: ${{ steps.analyze.outputs.baseline_advisory }}
         FALLOW_BASELINE_STALE_ENTRIES: ${{ steps.analyze.outputs.baseline_stale_entries }}
+        FALLOW_BASELINE_TIGHTENABLE_ENTRIES: ${{ steps.analyze.outputs.baseline_tightenable_entries }}
         FALLOW_BASELINE_ENTRIES: ${{ steps.analyze.outputs.baseline_entries }}
         FALLOW_BASELINE_GATE_TRIPS: ${{ steps.analyze.outputs.baseline_gate_trips }}
         FALLOW_BASELINE_UNRECOGNISED: ${{ steps.analyze.outputs.baseline_unrecognised }}

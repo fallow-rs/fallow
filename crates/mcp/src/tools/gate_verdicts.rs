@@ -268,6 +268,7 @@ fn baseline_warning(
         return unjudged_baseline_warning(&verdict, &subject, &total);
     }
 
+    let tightenable = verdict.tightenable_entries;
     let mut message = match advisory {
         "zero-overlap" => format!(
             "Baseline staleness: {subject} has {total} but matched 0 current {noun}s. \
@@ -276,6 +277,14 @@ fn baseline_warning(
         "partial" => format!(
             "Baseline staleness: {stale} of {total} in {subject} matched no current {noun}, \
              so it protects less than what was saved."
+        ),
+        _ if stale == 0 && tightenable > 0 => format!(
+            "Baseline staleness: {tightenable} of {total} in {subject} can be tightened to a \
+             lower severity."
+        ),
+        _ if stale > 0 && tightenable > 0 => format!(
+            "Baseline staleness: {stale} of {total} in {subject} matched no current {noun}, and \
+             {tightenable} can be tightened to a lower severity."
         ),
         _ => format!(
             "Baseline staleness: {stale} of {total} in {subject} matched no current {noun}."
@@ -1779,5 +1788,21 @@ mod tests {
             "{warnings:?}"
         );
         assert!(!warnings[0].contains("WIDER"), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_tightenable_health_baseline_names_tightening_instead_of_zero_unmatched() {
+        let mut object = staleness("none", 1, 1, true);
+        object["tightenable_entries"] = serde_json::json!(1);
+        let warnings = warnings_of(&serde_json::json!({
+            "kind": "health",
+            "summary": { "baseline_staleness": object },
+        }));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("1 of 1 entry in the loaded baseline can be tightened"),
+            "{warnings:?}"
+        );
+        assert!(!warnings[0].contains("matched no current"), "{warnings:?}");
     }
 }

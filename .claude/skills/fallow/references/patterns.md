@@ -337,7 +337,7 @@ fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.jso
 
 ### Step 4: Gradually fix and prune the baseline
 
-As you fix existing issues, remove their entries from the baseline. Prune removes only the entries that match no current finding, so a new finding stays visible:
+As you fix existing issues or lower the severity of baselined health findings, update the baseline with prune. Prune removes entries that match no current finding, tightens downgraded health severity buckets, and never adds an entry, so a new finding stays visible:
 
 ```bash
 fallow baselines prune --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet

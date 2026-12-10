@@ -42,7 +42,7 @@ set -euo pipefail
 : "${FALLOW_PR_COMMENT_ENVELOPE_FILE:=}" "${HAS_NATIVE_REPORT:=false}"
 : "${FALLOW_BIN:=fallow}" "${FALLOW_RENDER_PATH_PREFIX_SET:=0}"
 : "${FALLOW_RENDER_PATH_PREFIX:=}" "${FALLOW_BASELINE_ENTRIES:=}"
-: "${FALLOW_BASELINE_STALE_ENTRIES:=}" "${FALLOW_BASELINE_ADVISORY:=}"
+: "${FALLOW_BASELINE_STALE_ENTRIES:=}" "${FALLOW_BASELINE_TIGHTENABLE_ENTRIES:=0}" "${FALLOW_BASELINE_ADVISORY:=}"
 : "${FALLOW_BASELINE_GATE_TRIPS:=}" "${FALLOW_BASELINE_UNRECOGNISED:=}"
 : "${FALLOW_BASELINE_SAVED_BY:=}"
 : "${FALLOW_BASELINE_PATH:=}" "${FALLOW_GATES_FAILED:=}" "${FALLOW_GATES_WARNED:=}"
@@ -202,7 +202,13 @@ append_baseline_advisory() {
       ;;
     *)
       if [ "${FALLOW_BASELINE_GATE_TRIPS:-}" = "true" ]; then
-        line="> **Baseline has stale entries.** ${FALLOW_BASELINE_STALE_ENTRIES} of ${FALLOW_BASELINE_ENTRIES} saved entries matched nothing this run. The project may be clean, or the baseline may no longer describe it."
+        if [ "${FALLOW_BASELINE_STALE_ENTRIES:-0}" = "0" ] && [ "${FALLOW_BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
+          line="> **Baseline has tightenable entries.** ${FALLOW_BASELINE_TIGHTENABLE_ENTRIES} of ${FALLOW_BASELINE_ENTRIES} saved entries can be tightened to a lower severity. Run \`fallow baselines prune\` or re-save it with the \`save-baseline\` input."
+        elif [ "${FALLOW_BASELINE_TIGHTENABLE_ENTRIES:-0}" -gt 0 ] 2> /dev/null; then
+          line="> **Baseline has stale and tightenable entries.** ${FALLOW_BASELINE_STALE_ENTRIES} of ${FALLOW_BASELINE_ENTRIES} saved entries matched nothing this run, and ${FALLOW_BASELINE_TIGHTENABLE_ENTRIES} can be tightened to a lower severity. Run \`fallow baselines prune\` or re-save it with the \`save-baseline\` input."
+        else
+          line="> **Baseline has stale entries.** ${FALLOW_BASELINE_STALE_ENTRIES} of ${FALLOW_BASELINE_ENTRIES} saved entries matched nothing this run. The project may be clean, or the baseline may no longer describe it."
+        fi
       fi
       ;;
   esac

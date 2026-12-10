@@ -456,3 +456,167 @@ mod git_hook {
         assert_eq!(git_capture(dir.path(), &["status", "--porcelain"]), "");
     }
 }
+
+fn nested_ifs_source(count: usize) -> String {
+    let mut body = String::from("export function work(x: number): number {\n  let s = 0;\n");
+    for i in 0..count {
+        writeln!(body, "  if (x === {i}) {{ if (x > -1) {{ s += {i}; }} }}").unwrap();
+    }
+    body.push_str("  return s;\n}\n");
+    body
+}
+
+fn setup_downgrade_repro_project() -> (TempDir, String) {
+    let dir = TempDir::new().expect("temp project");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"repro-6157","private":true,"type":"module"}"#,
+    );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"entry":["src/work.ts"],"health":{"maxCrap":0},"rules":{"complexity-crap":"off","complexity-cognitive":"error","complexity-cyclomatic":"error"}}"#,
+    );
+    write(root, "src/work.ts", &nested_ifs_source(9));
+    crate::common::git(root, &["init", "-b", "main"]);
+    let baseline = root.join("baseline.json");
+    let baseline_str = baseline.to_str().unwrap().to_owned();
+    let saved = run_fallow_raw(&[
+        "health",
+        "--complexity",
+        "--root",
+        root_arg(&dir),
+        "--save-baseline",
+        &baseline_str,
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert!(baseline.is_file(), "{}", saved.stderr);
+    crate::common::commit_all(root, "initial high complexity");
+    // Refactor down from complexity_high (cognitive 27) to complexity_moderate (cognitive 18).
+    write(root, "src/work.ts", &nested_ifs_source(6));
+    (dir, baseline_str)
+}
+
+fn assert_downgrade_prune_and_tighten(dir: &TempDir, baseline_str: &str) {
+    let (check_out, check_json) = prune(dir, &["--health-baseline", baseline_str, "--check"]);
+    assert_eq!(check_out.code, 1, "{}", check_out.stderr);
+    let file = file_status(&check_json, "health");
+    assert_eq!(file["status"], "would-prune", "{check_json}");
+    assert_eq!(file["entries_before"], 1);
+    assert_eq!(file["entries_after"], 1);
+    assert_eq!(file["removed"], serde_json::json!([]));
+    assert_eq!(
+        file["tightened"],
+        serde_json::json!([{
+            "key": "src/work.ts",
+            "from": "complexity_high",
+            "to": "complexity_moderate",
+            "count": 1
+        }])
+    );
+
+    let human_prune = run_fallow_raw(&[
+        "baselines",
+        "prune",
+        "--root",
+        root_arg(dir),
+        "--health-baseline",
+        baseline_str,
+        "--no-cache",
+    ]);
+    assert_eq!(human_prune.code, 0, "{}", human_prune.stderr);
+    assert!(
+        human_prune.stderr.contains("Tightened 1 entry")
+            && human_prune
+                .stderr
+                .contains("complexity_high -> complexity_moderate"),
+        "{}",
+        human_prune.stderr
+    );
+
+    let (recheck_out, recheck_json) = prune(dir, &["--health-baseline", baseline_str, "--check"]);
+    assert_eq!(recheck_out.code, 0, "{}", recheck_out.stderr);
+    assert_eq!(file_status(&recheck_json, "health")["status"], "unchanged");
+    assert_eq!(
+        file_status(&recheck_json, "health")["tightened"],
+        serde_json::json!([])
+    );
+}
+
+/// Regression test for issue #6157: refactoring a baselined complexity finding
+/// to a lower severity trips `--fail-on-stale-baseline`, tightens under
+/// `baselines prune`, passes `--fail-on-baseline-growth`, and catches a later
+/// regression back to the higher severity.
+#[test]
+fn health_severity_downgrade_trips_stale_gate_tightens_on_prune_and_passes_growth_gate() {
+    let (dir, baseline_str) = setup_downgrade_repro_project();
+    let run_health = |extra: &[&str]| {
+        let mut args = vec![
+            "health",
+            "--complexity",
+            "--root",
+            root_arg(&dir),
+            "--baseline",
+            &baseline_str,
+            "--quiet",
+            "--no-cache",
+        ];
+        args.extend_from_slice(extra);
+        run_fallow_raw(&args)
+    };
+
+    let stale_out = run_health(&["--fail-on-stale-baseline", "--format", "json"]);
+    assert_eq!(stale_out.code, 1, "stderr: {}", stale_out.stderr);
+    assert!(
+        stale_out
+            .stderr
+            .contains("can be tightened to a lower severity"),
+        "{}",
+        stale_out.stderr
+    );
+    let stale_json = parse_json(&stale_out);
+    let s = &stale_json["summary"]["baseline_staleness"];
+    assert_eq!(s["matched_entries"], 1);
+    assert_eq!(s["stale_entries"], 0);
+    assert_eq!(s["tightenable_entries"], 1);
+    assert_eq!(s["gate_trips"], true);
+    assert_eq!(
+        stale_json["gate_outcomes"]["stale-baseline"]["status"],
+        "fail"
+    );
+
+    assert_downgrade_prune_and_tighten(&dir, &baseline_str);
+
+    let clean_stale = run_health(&[
+        "--fail-on-stale-baseline",
+        "--fail-on-baseline-growth",
+        "--baseline-base",
+        "HEAD",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(clean_stale.code, 0, "stderr: {}", clean_stale.stderr);
+    let clean_json = parse_json(&clean_stale);
+    assert_eq!(
+        clean_json["summary"]["baseline_staleness"]["tightenable_entries"],
+        0
+    );
+    assert_eq!(
+        clean_json["summary"]["baseline_staleness"]["gate_trips"],
+        false
+    );
+    assert_eq!(
+        clean_json["gate_outcomes"]["baseline-growth"]["status"],
+        "pass"
+    );
+
+    write(dir.path(), "src/work.ts", &nested_ifs_source(9));
+    assert_eq!(
+        run_health(&[]).code,
+        1,
+        "ratchet must catch regression back to high"
+    );
+}

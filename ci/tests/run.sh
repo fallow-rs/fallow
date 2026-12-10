@@ -523,6 +523,10 @@ if [ "${MOCK_BASELINE_STALENESS:-}" = "1" ]; then
     printf '%s\n' '{"total_issues":0,"dupes":{"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true,"unrecognised_format":true,"saved_by":"health"}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     exit 0
   fi
+  if [ "${MOCK_BARE_SECTIONS:-}" = "4" ]; then
+    printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
+    exit 0
+  fi
   if [ "$scoped" = "true" ]; then
     if [ "${MOCK_NO_SCOPE_REASONS:-}" = "1" ]; then
       printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":8,"matched_entries":0,"stale_entries":8,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false}}'
@@ -568,6 +572,10 @@ if [ "${MOCK_BASELINE_STALENESS:-}" = "1" ]; then
   fi
   if [ "${MOCK_ZERO_ENTRY_BASELINE:-}" = "1" ]; then
     printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":0,"matched_entries":0,"stale_entries":0,"current_findings":0,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}}'
+    exit 0
+  fi
+  if [ "${MOCK_TIGHTENABLE_ONLY:-}" = "1" ]; then
+    printf '%s\n' '{"total_issues":0,"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}}'
     exit 0
   fi
   printf '%s\n' '{"total_issues":0,"baseline_staleness":{"baseline_entries":8,"matched_entries":3,"stale_entries":5,"current_findings":3,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}'
@@ -1113,6 +1121,52 @@ if [ "$BARE_SECTION_EXIT" -eq 1 ]; then
   pass "bare baselines: a health baseline from FALLOW_ARGS fails the pipeline when stale"
 else
   fail "bare baselines: a health baseline from FALLOW_ARGS fails the pipeline when stale" "exit $BARE_SECTION_EXIT"
+fi
+
+# Tighten-only health baseline in standalone and bare modes warns about tightening
+# and names prune instead of reporting "0 of N matched nothing".
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+TIGHTEN_EXIT=0
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  MOCK_TIGHTENABLE_ONLY=1 \
+  FALLOW_COMMAND=health \
+  FALLOW_BASELINE=health-baseline.json \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1) || TIGHTEN_EXIT=$?
+assert_contains "$OUT" "WARNING: 1 of 6 baseline entries can be tightened to a lower severity" \
+  "stale gate: tighten-only health baseline warns about tightening"
+assert_contains "$OUT" "fallow baselines prune" \
+  "stale gate: tighten-only health warning names prune"
+assert_not_contains "$OUT" "matched nothing" \
+  "stale gate: tighten-only health baseline never claims matched nothing"
+assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 1 of 6 entries in health-baseline.json can be tightened to a lower severity" \
+  "stale gate: tighten-only health gate failure explains tightening"
+if [ "$TIGHTEN_EXIT" -eq 1 ]; then
+  pass "stale gate: tighten-only health gate exits 1"
+else
+  fail "stale gate: tighten-only health gate exits 1" "exit $TIGHTEN_EXIT"
+fi
+
+rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
+BARE_TIGHTEN_EXIT=0
+OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
+  MOCK_BASELINE_STALENESS=1 \
+  MOCK_BARE_SECTIONS=4 \
+  FALLOW_COMMAND= \
+  FALLOW_HEALTH_BASELINE=he.json \
+  FALLOW_FAIL_ON_STALE_BASELINE=true 2>&1) || BARE_TIGHTEN_EXIT=$?
+assert_contains "$OUT" "WARNING: 1 of 6 entries in the health baseline at he.json can be tightened to a lower severity" \
+  "bare baselines: tighten-only health baseline warns about tightening"
+assert_contains "$OUT" "fallow baselines prune" \
+  "bare baselines: tighten-only health warning names prune"
+assert_not_contains "$OUT" "matched nothing" \
+  "bare baselines: tighten-only health baseline never claims matched nothing"
+assert_contains "$OUT" "ERROR: Fallow baseline gate failed: 1 of 6 entries in the health baseline at he.json can be tightened to a lower severity" \
+  "bare baselines: tighten-only health gate failure explains tightening"
+if [ "$BARE_TIGHTEN_EXIT" -eq 1 ]; then
+  pass "bare baselines: tighten-only health gate exits 1"
+else
+  fail "bare baselines: tighten-only health gate exits 1" "exit $BARE_TIGHTEN_EXIT"
 fi
 
 # Other commands keep ignoring the two variables.

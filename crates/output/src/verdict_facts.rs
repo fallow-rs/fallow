@@ -353,6 +353,9 @@ pub struct BaselineVerdict {
     pub baseline_entries: u64,
     /// The number of saved entries that matched nothing on this run.
     pub stale_entries: u64,
+    /// Health only: the number of matched entries whose saved severity bucket
+    /// can tighten to a lower severity. Zero when absent.
+    pub tightenable_entries: u64,
     /// Whether the run analyzed only part of the project.
     pub change_scoped: bool,
     /// Whether the file has no entries that this command recognises.
@@ -385,6 +388,7 @@ pub fn read_baseline_verdict(staleness: &Value) -> BaselineVerdict {
         gate_trips: flag("gate_trips"),
         baseline_entries: count("baseline_entries"),
         stale_entries: count("stale_entries"),
+        tightenable_entries: count("tightenable_entries"),
         change_scoped: flag("change_scoped"),
         unrecognised_format: flag("unrecognised_format"),
         saved_by: staleness
@@ -425,6 +429,7 @@ mod tests {
             "gate_trips": true,
             "baseline_entries": 8,
             "stale_entries": 5,
+            "tightenable_entries": 2,
             "change_scoped": true,
             "unrecognised_format": true,
             "saved_by": "dead-code",
@@ -437,6 +442,7 @@ mod tests {
                 gate_trips: true,
                 baseline_entries: 8,
                 stale_entries: 5,
+                tightenable_entries: 2,
                 change_scoped: true,
                 unrecognised_format: true,
                 saved_by: Some("dead-code".to_owned()),

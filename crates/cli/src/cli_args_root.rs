@@ -491,11 +491,12 @@ pub struct Cli {
     pub fail_on_regression: bool,
 
     /// Exit with code 1 if a loaded `--baseline` has any entry that matches no
-    /// finding in this run.
+    /// finding in this run, or any health entry that can tighten to a lower
+    /// severity bucket.
     ///
-    /// Stricter than the default warning: fails on any stale entry instead of
-    /// waiting for a quarter of the baseline to go stale. Applies in every
-    /// output format. JSON output always includes
+    /// Stricter than the default warning: fails on any stale or tightenable
+    /// entry instead of waiting for a quarter of the baseline to go stale.
+    /// Applies in every output format. JSON output always includes
     /// `gate_outcomes["stale-baseline"]`; this flag marks it `enforced`, sets
     /// the exit code to 1, and prints a line to stderr. Inactive if no baseline
     /// is loaded, on partial-project runs, on `health` or `dupes` in production

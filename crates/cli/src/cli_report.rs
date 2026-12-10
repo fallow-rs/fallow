@@ -592,6 +592,7 @@ mod status_note_tests {
             baseline_entries: 8,
             matched_entries: 0,
             stale_entries: 8,
+            tightenable_entries: None,
             current_findings: 6,
             remaining_findings: None,
             change_scoped: false,

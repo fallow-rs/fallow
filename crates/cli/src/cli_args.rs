@@ -1751,22 +1751,24 @@ pub enum Command {
 
 #[derive(clap::Subcommand)]
 pub enum BaselinesCli {
-    /// Remove baseline entries that match no current finding.
+    /// Remove baseline entries that match no current finding and tighten
+    /// downgraded health severity buckets.
     ///
     /// Reads the files configured under `baselines.deadCode`,
     /// `baselines.health`, and `baselines.dupes` (falling back to
     /// `audit.deadCodeBaseline`, `audit.healthBaseline`, and
     /// `audit.dupesBaseline` if unset), runs a full-project analysis
-    /// (respecting `--production` and the config file), and removes entries
-    /// that match no current finding. Never adds entries; use
+    /// (respecting `--production` and the config file), removes entries that
+    /// match no current finding, and tightens health severity slots down to the
+    /// lower severities they cover. Never adds entries; use
     /// `fallow <command> --save-baseline` to record new findings.
     ///
-    /// Exit codes: 0 if pruned or already clean, 1 with `--check` if stale
-    /// entries exist, and 2 if a file cannot be read or pruned. Files using an
-    /// older key format or a different mode (`--production` or
+    /// Exit codes: 0 if pruned or already clean, 1 with `--check` if stale or
+    /// tightenable entries exist, and 2 if a file cannot be read or pruned.
+    /// Files using an older key format or a different mode (`--production` or
     /// `--include-entry-exports`) are skipped with the command to re-run.
     Prune {
-        /// Report entries that would be removed without modifying any baseline file.
+        /// Report entries that would be removed or tightened without modifying any baseline file.
         #[arg(long)]
         check: bool,
 

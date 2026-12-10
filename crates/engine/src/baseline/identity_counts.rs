@@ -4,23 +4,30 @@ use super::*;
 
 /// The result of the greedy match for one bucket and one dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SeveritySlotMatch {
+pub struct SeveritySlotMatch {
     /// Saved slots per severity that a current finding uses.
-    pub(super) used: [usize; 3],
+    pub used: [usize; 3],
+    /// Current findings per severity that a saved slot covers.
+    pub(super) covered: [usize; 3],
     /// `true` for a severity that has more current findings than
     /// compatible slots.
-    pub(super) overflow: [bool; 3],
+    pub overflow: [bool; 3],
 }
 
 /// Match current findings to saved slots, lowest severity first. A finding
 /// takes the lowest free slot of its own or a higher severity.
-pub(super) fn match_severity_slots(current: [usize; 3], saved: [usize; 3]) -> SeveritySlotMatch {
+pub fn match_severity_slots(current: [usize; 3], saved: [usize; 3]) -> SeveritySlotMatch {
     let mut available = saved;
+    let mut covered = [0; 3];
     let mut overflow = [false; 3];
     for severity_idx in 0..3 {
-        let compatible = available[severity_idx..].iter().sum::<usize>();
+        let compatible = available[severity_idx..]
+            .iter()
+            .copied()
+            .fold(0usize, usize::saturating_add);
         overflow[severity_idx] = compatible < current[severity_idx];
         let mut matched = current[severity_idx].min(compatible);
+        covered[severity_idx] = matched;
         for slot in available.iter_mut().skip(severity_idx) {
             let taken = matched.min(*slot);
             *slot -= taken;
@@ -36,8 +43,42 @@ pub(super) fn match_severity_slots(current: [usize; 3], saved: [usize; 3]) -> Se
             saved[1] - available[1],
             saved[2] - available[2],
         ],
+        covered,
         overflow,
     }
+}
+
+/// Unique minimal downward severity shifts `(from_idx, to_idx, count)` that
+/// transform `used` saved slots into `covered` current severities.
+///
+/// Exact-severity slots stay where they are; only higher-severity slots used by
+/// lower-severity findings tighten. Because `excess` and `deficit` have disjoint
+/// supports over three severities (`excess[0] == 0`, `deficit[2] == 0`), this
+/// decomposition is unique.
+pub(super) fn severity_tightenings(
+    used: [usize; 3],
+    covered: [usize; 3],
+) -> [(usize, usize, usize); 3] {
+    let mut excess = [0; 3];
+    let mut deficit = [0; 3];
+    for idx in 0..3 {
+        let kept = used[idx].min(covered[idx]);
+        excess[idx] = used[idx] - kept;
+        deficit[idx] = covered[idx] - kept;
+    }
+    debug_assert_eq!(excess[0], 0, "moderate slots cannot tighten further");
+    debug_assert_eq!(
+        deficit[2], 0,
+        "critical findings cannot borrow from a higher slot"
+    );
+    let high_to_moderate = deficit[0].min(excess[1]);
+    let critical_to_moderate = (deficit[0] - high_to_moderate).min(excess[2]);
+    let critical_to_high = deficit[1].min(excess[2] - critical_to_moderate);
+    [
+        (1, 0, high_to_moderate),
+        (2, 0, critical_to_moderate),
+        (2, 1, critical_to_high),
+    ]
 }
 
 /// A slot that a placeholder bucket lends to a named bucket of the same file.
@@ -46,6 +87,10 @@ pub(super) struct PlaceholderLoan {
     pub(super) from: String,
     /// The current bucket of the named function that uses the slot.
     pub(super) to: String,
+    /// The dimension of the slot.
+    pub(super) dimension: HealthFindingDimension,
+    /// The severity of the slot.
+    pub(super) severity: fallow_output::FindingSeverity,
     /// The category of the slot.
     pub(super) category: &'static str,
     /// The number of lent slots.
@@ -109,8 +154,7 @@ pub(super) fn placeholder_loans(
                 let category = HealthFindingCategory {
                     dimension,
                     severity,
-                }
-                .key();
+                };
                 book.lend(key, category, saved[index] - used[index], recipients);
             }
         }
@@ -131,22 +175,18 @@ impl<'a> LoanBook<'a> {
     fn lend(
         &mut self,
         from: &str,
-        category: &'static str,
+        category: HealthFindingCategory,
         mut unused: usize,
         recipients: &[NamedBucket<'a>],
     ) {
+        let key = category.key();
         for (recipient_key, recipient_counts) in recipients {
             if unused == 0 {
                 break;
             }
-            let current = recipient_counts
-                .get(category)
-                .map_or(0, |entry| entry.count);
-            let own = bucket_category_count(self.saved_counts, recipient_key, category);
-            let given = self
-                .given
-                .entry((recipient_key.as_str(), category))
-                .or_default();
+            let current = recipient_counts.get(key).map_or(0, |entry| entry.count);
+            let own = bucket_category_count(self.saved_counts, recipient_key, key);
+            let given = self.given.entry((recipient_key.as_str(), key)).or_default();
             let take = current.saturating_sub(own + *given).min(unused);
             if take == 0 {
                 continue;
@@ -156,7 +196,9 @@ impl<'a> LoanBook<'a> {
             self.loans.push(PlaceholderLoan {
                 from: from.to_owned(),
                 to: (*recipient_key).clone(),
-                category,
+                dimension: category.dimension,
+                severity: category.severity,
+                category: key,
                 count: take,
             });
         }

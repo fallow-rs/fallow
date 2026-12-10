@@ -98,11 +98,29 @@ fn advisory_sentence(staleness: &Value, analysis: Option<&str>) -> Option<String
         // "none", and any advisory this build does not recognise: an unknown
         // value must not invent a sentence, but `gate_trips` is a separate
         // member and a run whose gate rule holds still has something to say.
-        _ if verdict.gate_trips => Some(format!(
-            "**{subject} has stale entries.** {stale} of {entries} saved entries matched \
-             nothing this run. The project may be clean, or the baseline may no longer \
-             describe it."
-        )),
+        _ if verdict.gate_trips => {
+            let tightenable = verdict.tightenable_entries;
+            if stale == 0 && tightenable > 0 {
+                Some(format!(
+                    "**{subject} has tightenable entries.** {tightenable} of {entries} saved \
+                     entries can be tightened to a lower severity. Run `fallow baselines prune` \
+                     or re-save it from a whole-project run."
+                ))
+            } else if stale > 0 && tightenable > 0 {
+                Some(format!(
+                    "**{subject} has stale and tightenable entries.** {stale} of {entries} saved \
+                     entries matched nothing this run, and {tightenable} can be tightened to a \
+                     lower severity. Run `fallow baselines prune` or re-save it from a \
+                     whole-project run."
+                ))
+            } else {
+                Some(format!(
+                    "**{subject} has stale entries.** {stale} of {entries} saved entries matched \
+                     nothing this run. The project may be clean, or the baseline may no longer \
+                     describe it."
+                ))
+            }
+        }
         _ => None,
     }
 }
@@ -333,6 +351,7 @@ mod tests {
                 baseline_entries: 8,
                 matched_entries: matched,
                 stale_entries: 8 - matched,
+                tightenable_entries: None,
                 current_findings: 4,
                 remaining_findings: None,
                 change_scoped: false,
@@ -359,5 +378,22 @@ mod tests {
     #[test]
     fn a_live_run_without_a_baseline_says_nothing() {
         assert!(advisory_line_for_staleness(None).is_none());
+    }
+
+    #[test]
+    fn a_tightenable_health_baseline_names_tightening_instead_of_unmatched() {
+        let mut object = staleness("none", 1, 1, true);
+        object["tightenable_entries"] = serde_json::json!(1);
+        let line = advisory_line(&serde_json::json!({
+            "kind": "health",
+            "summary": { "baseline_staleness": object }
+        }))
+        .expect("tightenable entries trip the gate");
+        assert!(line.contains("tightenable entries"), "{line}");
+        assert!(
+            line.contains("1 of 1 saved entries can be tightened"),
+            "{line}"
+        );
+        assert!(!line.contains("matched nothing"), "{line}");
     }
 }

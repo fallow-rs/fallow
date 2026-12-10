@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
-use fallow_engine::baseline::{BaselineKind, BaselinePrune, BaselinePruneRefusal, PrunedEntry};
+use fallow_engine::baseline::{
+    BaselineKind, BaselinePrune, BaselinePruneRefusal, PrunedEntry, TightenedEntry,
+};
 use fallow_output::BaselineMode;
 
 use crate::combined::{CombinedOptions, CombinedResults, collect_combined_results};
@@ -133,6 +135,7 @@ struct FileOutcome {
     entries_before: usize,
     entries_after: usize,
     removed: Vec<PrunedEntry>,
+    tightened: Vec<TightenedEntry>,
     content: Option<String>,
     reason: Option<String>,
     reason_code: Option<&'static str>,
@@ -384,7 +387,7 @@ fn outcome_for(
 ) -> FileOutcome {
     match pruned {
         Ok(pruned) => {
-            let status = if pruned.removed.is_empty() {
+            let status = if pruned.removed.is_empty() && pruned.tightened.is_empty() {
                 Status::Unchanged
             } else if check {
                 Status::WouldPrune
@@ -398,6 +401,7 @@ fn outcome_for(
                 entries_before: pruned.entries_before,
                 entries_after: pruned.entries_after,
                 removed: pruned.removed,
+                tightened: pruned.tightened,
                 content: pruned.content,
                 reason: None,
                 reason_code: None,
@@ -434,6 +438,7 @@ fn outcome_for(
                 entries_before: 0,
                 entries_after: 0,
                 removed: Vec::new(),
+                tightened: Vec::new(),
                 content: None,
                 reason: Some(reason),
                 reason_code,
@@ -605,6 +610,18 @@ fn prune_json(
                     })
                 })
                 .collect();
+            let tightened: Vec<serde_json::Value> = outcome
+                .tightened
+                .iter()
+                .map(|entry| {
+                    serde_json::json!({
+                        "key": entry.key,
+                        "from": entry.from,
+                        "to": entry.to,
+                        "count": entry.count,
+                    })
+                })
+                .collect();
             let failed = matches!(outcome.status, Status::Refused | Status::Error);
             serde_json::json!({
                 "kind": outcome.kind.as_str(),
@@ -613,6 +630,7 @@ fn prune_json(
                 "entries_before": outcome.entries_before,
                 "entries_after": outcome.entries_after,
                 "removed": removed,
+                "tightened": tightened,
                 "reason_code": outcome.reason_code,
                 "reason": outcome.reason.as_deref().filter(|_| failed),
             })
@@ -660,10 +678,23 @@ fn prune_actions(
             .iter()
             .any(|outcome| outcome.status == Status::WouldPrune)
     {
+        let has_removed = outcomes
+            .iter()
+            .any(|outcome| outcome.status == Status::WouldPrune && !outcome.removed.is_empty());
+        let has_tightened = outcomes
+            .iter()
+            .any(|outcome| outcome.status == Status::WouldPrune && !outcome.tightened.is_empty());
+        let description = match (has_removed, has_tightened) {
+            (true, true) => {
+                "Remove stale entries and tighten downgraded severity buckets in the baseline files"
+            }
+            (false, true) => "Tighten downgraded severity buckets in the baseline files",
+            _ => "Remove the baseline entries that match no current finding",
+        };
         actions.push(serde_json::json!({
             "type": "prune-baselines",
             "auto_fixable": true,
-            "description": "Remove the baseline entries that match no current finding",
+            "description": description,
             "command": format!("fallow baselines prune{}", mode_flags.flags()),
         }));
     }
@@ -719,19 +750,7 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
                 entry_noun(outcome.entries_before)
             ),
             Status::Pruned | Status::WouldPrune => {
-                let removed: usize = outcome.removed.iter().map(|entry| entry.count).sum();
-                let verb = if outcome.status == Status::Pruned {
-                    "Pruned"
-                } else {
-                    "Would prune"
-                };
-                eprintln!(
-                    "{verb} {removed} {} from the {kind} baseline {path} ({} -> {})",
-                    entry_noun(removed),
-                    outcome.entries_before,
-                    outcome.entries_after
-                );
-                print_removed(&outcome.removed);
+                print_pruned_outcome(outcome, kind, &path);
             }
             Status::Refused => {
                 let remedy = match outcome.mismatch {
@@ -764,11 +783,65 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
             .iter()
             .any(|outcome| outcome.status == Status::WouldPrune)
     {
+        let has_removed = outcomes
+            .iter()
+            .any(|outcome| outcome.status == Status::WouldPrune && !outcome.removed.is_empty());
+        let has_tightened = outcomes
+            .iter()
+            .any(|outcome| outcome.status == Status::WouldPrune && !outcome.tightened.is_empty());
+        let action = match (has_removed, has_tightened) {
+            (true, true) => "update",
+            (false, true) => "tighten",
+            _ => "remove",
+        };
         eprintln!(
-            "Run `fallow baselines prune{}` to remove these entries.",
+            "Run `fallow baselines prune{}` to {action} these entries.",
             opts.mode_flags.flags()
         );
     }
+}
+
+fn print_pruned_outcome(outcome: &FileOutcome, kind: &str, path: &str) {
+    let removed: usize = outcome.removed.iter().map(|entry| entry.count).sum();
+    let tightened: usize = outcome.tightened.iter().map(|entry| entry.count).sum();
+    let applied = outcome.status == Status::Pruned;
+    match (removed > 0, tightened > 0) {
+        (true, false) => {
+            let verb = if applied { "Pruned" } else { "Would prune" };
+            eprintln!(
+                "{verb} {removed} {} from the {kind} baseline {path} ({} -> {})",
+                entry_noun(removed),
+                outcome.entries_before,
+                outcome.entries_after
+            );
+        }
+        (false, true) => {
+            let verb = if applied {
+                "Tightened"
+            } else {
+                "Would tighten"
+            };
+            eprintln!(
+                "{verb} {tightened} {} in the {kind} baseline {path} ({} {})",
+                entry_noun(tightened),
+                outcome.entries_before,
+                entry_noun(outcome.entries_before)
+            );
+        }
+        _ => {
+            let verb = if applied { "Pruned" } else { "Would prune" };
+            let tighten_verb = if applied { "tightened" } else { "tighten" };
+            eprintln!(
+                "{verb} {removed} {} and {tighten_verb} {tightened} {} in the {kind} baseline {path} ({} -> {})",
+                entry_noun(removed),
+                entry_noun(tightened),
+                outcome.entries_before,
+                outcome.entries_after
+            );
+        }
+    }
+    print_removed(&outcome.removed);
+    print_tightened(&outcome.tightened);
 }
 
 fn print_removed(removed: &[PrunedEntry]) {
@@ -792,6 +865,28 @@ fn print_removed(removed: &[PrunedEntry]) {
     }
 }
 
+fn print_tightened(tightened: &[TightenedEntry]) {
+    for entry in tightened.iter().take(HUMAN_REMOVED_KEY_LIMIT) {
+        let count = if entry.count > 1 {
+            format!(" (x{})", entry.count)
+        } else {
+            String::new()
+        };
+        eprintln!(
+            "  {}: {} -> {}{count}",
+            entry.key.replace('\0', "#"),
+            entry.from,
+            entry.to
+        );
+    }
+    if tightened.len() > HUMAN_REMOVED_KEY_LIMIT {
+        eprintln!(
+            "  ... and {} more (use --format json for the full list)",
+            tightened.len() - HUMAN_REMOVED_KEY_LIMIT
+        );
+    }
+}
+
 const fn entry_noun(count: usize) -> &'static str {
     if count == 1 { "entry" } else { "entries" }
 }
@@ -808,6 +903,7 @@ mod tests {
             entries_before: 1,
             entries_after: 0,
             removed: Vec::new(),
+            tightened: Vec::new(),
             content: Some("{}".to_owned()),
             reason: None,
             reason_code: None,

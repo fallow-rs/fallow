@@ -4189,6 +4189,10 @@ if [ "${MOCK_BARE_SECTIONS:-}" = "3" ]; then
   printf '{"schema_version":9,"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}}},"gate_outcomes":{"stale-baseline":{"status":"pass","enforced":false}}}\n'
   exit 0
 fi
+if [ "${MOCK_BARE_SECTIONS:-}" = "4" ]; then
+  printf '{"schema_version":9,"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":6,"stale_entries":0,"tightenable_entries":1,"current_findings":6,"change_scoped":false,"stale":false,"warning":"none","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}\n'
+  exit 0
+fi
 if [ "${MOCK_GATE_RUN_BROKEN:-}" = "1" ] && [ "$scoped" = "false" ]; then
   printf 'not json at all\n'
   exit 2
@@ -4208,6 +4212,11 @@ if [ "$scoped" = "true" ]; then
 fi
 gate_trips=false
 if [ "$stale" -gt 0 ]; then gate_trips=true; fi
+tightenable_json=""
+if [ -n "${MOCK_TIGHTENABLE:-}" ]; then
+  tightenable_json=",\"tightenable_entries\":${MOCK_TIGHTENABLE}"
+  if [ "${MOCK_TIGHTENABLE}" -gt 0 ]; then gate_trips=true; fi
+fi
 stale_flag=false
 if [ "$advisory" != "none" ]; then stale_flag=true; fi
 unrecognised=""
@@ -4225,8 +4234,8 @@ if [ "${MOCK_UNRECOGNISED:-}" = "1" ]; then
   fi
 fi
 # `stats.clone_groups` is the issue count of `fallow dupes`.
-printf '{"schema_version":9,"total_issues":%s,"stats":{"clone_groups":0},"baseline_staleness":{"baseline_entries":%s,"matched_entries":%s,"stale_entries":%s,"current_findings":%s,"change_scoped":false,"stale":%s,"warning":"%s","gate_trips":%s%s}}\n' \
-  "${MOCK_TOTAL_ISSUES:-0}" "$entries" "$matched" "$stale" "$findings" "$stale_flag" "$advisory" "$gate_trips" "$unrecognised"
+printf '{"schema_version":9,"total_issues":%s,"stats":{"clone_groups":0},"baseline_staleness":{"baseline_entries":%s,"matched_entries":%s,"stale_entries":%s,"current_findings":%s,"change_scoped":false,"stale":%s,"warning":"%s","gate_trips":%s%s%s}}\n' \
+  "${MOCK_TOTAL_ISSUES:-0}" "$entries" "$matched" "$stale" "$findings" "$stale_flag" "$advisory" "$gate_trips" "$tightenable_json" "$unrecognised"
 if [ "${MOCK_EXIT_ONE:-}" = "1" ]; then
   exit 1
 fi
@@ -4791,6 +4800,37 @@ run_stale_summary "typed" HAS_NATIVE_REPORT="false" \
   FALLOW_PR_COMMENT_ENVELOPE_FILE="envelope.json"
 run_stale_summary "legacy renderer" HAS_NATIVE_REPORT="false"
 
+# Tighten-only health baseline summary reports tightening and names prune, never
+# "0 of N saved entries matched nothing".
+STALE_SUMMARY_EXPECTED="Baseline has tightenable entries" \
+  run_stale_summary "tighten-only" HAS_NATIVE_REPORT="false" \
+    FALLOW_COMMAND="health" \
+    FALLOW_BASELINE_ENTRIES="6" \
+    FALLOW_BASELINE_STALE_ENTRIES="0" \
+    FALLOW_BASELINE_TIGHTENABLE_ENTRIES="1" \
+    FALLOW_BASELINE_ADVISORY="none" \
+    FALLOW_BASELINE_GATE_TRIPS="true"
+
+# Standalone health baseline with tighten-only entries warns and fails cleanly.
+run_stale_analyze INPUT_COMMAND="health" INPUT_BASELINE="health-baseline.json" \
+  MOCK_ENTRIES="6" MOCK_MATCHED="6" MOCK_ADVISORY="none" MOCK_FINDINGS="6" \
+  MOCK_TIGHTENABLE="1" INPUT_FAIL_ON_STALE_BASELINE="true"
+assert_contains "$STALE_STDOUT" "::warning::fallow: 1 of 6 baseline entries can be tightened to a lower severity" \
+  "stale gate: tighten-only health baseline warns about tightening"
+assert_contains "$STALE_STDOUT" "fallow baselines prune" \
+  "stale gate: tighten-only health warning names prune"
+assert_not_contains "$STALE_STDOUT" "0 of 6" \
+  "stale gate: tighten-only health warning never reports 0 of N matched nothing"
+assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: 1 of 6 entries in health-baseline.json can be tightened to a lower severity" \
+  "stale gate: tighten-only health gate failure explains tightening"
+assert_contains "$(cat "$STALE_OUTPUT_FILE")" "baseline_tightenable_entries=1" \
+  "stale gate: tightenable count reaches step outputs"
+if [ "$STALE_EXIT" -eq 1 ]; then
+  pass "stale gate: tighten-only health gate exits 1"
+else
+  fail "stale gate: tighten-only health gate exits 1" "exit ${STALE_EXIT}"
+fi
+
 # 15. A baseline written by another command suppresses nothing, so the run says
 # so and an armed gate fails on it. The branch reads the binary's own verdict
 # rather than the entry count, so the command here is only the one this mock's
@@ -5084,6 +5124,23 @@ if [ "$STALE_EXIT" -eq 1 ]; then
   pass "bare baselines: a health baseline from args fails the run when stale"
 else
   fail "bare baselines: a health baseline from args fails the run when stale" "exit ${STALE_EXIT}"
+fi
+
+# Bare run with a tighten-only health baseline warns about tightening and fails the gate.
+run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="4" \
+  INPUT_HEALTH_BASELINE="he.json" INPUT_FAIL_ON_STALE_BASELINE="true"
+assert_contains "$STALE_STDOUT" "::warning::fallow: 1 of 6 entries in the health baseline at he.json can be tightened to a lower severity" \
+  "bare baselines: tighten-only health baseline warns about tightening"
+assert_contains "$STALE_STDOUT" "fallow baselines prune" \
+  "bare baselines: tighten-only health warning names prune"
+assert_not_contains "$STALE_STDOUT" "matched nothing" \
+  "bare baselines: tighten-only health baseline never claims matched nothing"
+assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed: 1 of 6 entries in the health baseline at he.json can be tightened to a lower severity" \
+  "bare baselines: tighten-only health gate failure explains tightening"
+if [ "$STALE_EXIT" -eq 1 ]; then
+  pass "bare baselines: tighten-only health gate exits 1"
+else
+  fail "bare baselines: tighten-only health gate exits 1" "exit ${STALE_EXIT}"
 fi
 
 # On another command the same input pair still has no baseline to judge.
