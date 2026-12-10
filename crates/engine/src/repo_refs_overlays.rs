@@ -99,13 +99,20 @@ pub fn sync_base_dependency_context(
 /// [`fallow_config::register_snapshot_checkout`]). The type-aware checker of
 /// the base pass then reads the overlay targets in the checkout, at their
 /// paths in the base view.
+///
+/// A link whose resolved target is outside the read scope base of the
+/// checkout (see [`fallow_config::project_scope_base`]), such as a
+/// `node_modules` link to a shared store, is left out. So the base pass reads
+/// no directory that the head pass may not read.
 fn register_snapshot_checkout(
     repo_root: &Path,
     snapshot: &Path,
-    links: Vec<fallow_config::SnapshotLink>,
+    mut links: Vec<fallow_config::SnapshotLink>,
 ) {
+    let root = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+    let scope = fallow_config::project_scope_base(&root);
+    links.retain(|link| link.checkout.starts_with(&scope));
     let tree = fallow_types::audit_snapshot::snapshot_root(snapshot).and_then(|top| {
-        let root = dunce::canonicalize(repo_root).ok()?;
         let checkout = fallow_config::project_checkout_top(&root)?.to_path_buf();
         Some(fallow_config::SnapshotLink {
             snapshot: top.to_path_buf(),
@@ -159,14 +166,9 @@ mod tests {
         );
     }
 
-    /// The programmatic base snapshot records its checkout relation while it
-    /// exists, so the type-aware companion of its base pass reads the linked
-    /// `node_modules` of the checkout.
-    #[test]
-    fn a_temporary_base_worktree_records_its_checkout_until_drop() {
-        let temp = tempfile::tempdir().expect("temp dir");
-        let repo = temp.path().join("repo");
-        fs::create_dir_all(repo.join("node_modules/dep")).expect("create repo");
+    fn committed_repo(parent: &Path) -> std::path::PathBuf {
+        let repo = parent.join("repo");
+        fs::create_dir_all(&repo).expect("create repo");
         fs::write(repo.join(".gitignore"), "node_modules\n").expect("write gitignore");
         fs::write(repo.join("index.ts"), "export const a = 1;\n").expect("write source");
         git(&repo, &["init", "-b", "main"]);
@@ -175,6 +177,42 @@ mod tests {
         git(&repo, &["config", "commit.gpgsign", "false"]);
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-m", "initial"]);
+        repo
+    }
+
+    /// A `node_modules` link of the checkout to a directory outside the
+    /// checkout gives the base pass no read access there, because the head
+    /// pass has none either.
+    #[cfg(unix)]
+    #[test]
+    fn a_dependency_directory_outside_the_checkout_is_not_recorded() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = committed_repo(temp.path());
+        let store = temp.path().join("store");
+        fs::create_dir_all(store.join("dep")).expect("create store");
+        std::os::unix::fs::symlink(&store, repo.join("node_modules")).expect("link store");
+
+        let worktree =
+            TemporaryBaseWorktree::create(&repo, "HEAD", &[]).expect("temporary worktree");
+
+        let relation = fallow_config::snapshot_checkout(worktree.path())
+            .expect("the snapshot records its checkout relation");
+        assert_eq!(
+            relation.links,
+            Vec::new(),
+            "the store is outside the checkout"
+        );
+        assert!(relation.tree.is_some());
+    }
+
+    /// The programmatic base snapshot records its checkout relation while it
+    /// exists, so the type-aware companion of its base pass reads the linked
+    /// `node_modules` of the checkout.
+    #[test]
+    fn a_temporary_base_worktree_records_its_checkout_until_drop() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let repo = committed_repo(temp.path());
+        fs::create_dir_all(repo.join("node_modules/dep")).expect("create dependency");
         let checkout = dunce::canonicalize(&repo).expect("resolve repo");
 
         let worktree =
