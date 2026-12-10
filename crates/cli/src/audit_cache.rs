@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use fallow_output::{ExceededThreshold, FindingSeverity};
 use fallow_types::audit_cache::{
     AuditCacheKeyBuilder, AuditConfigFingerprint, AuditCoverageFileFingerprint,
-    AuditCoverageFingerprint, AuditTypeAwareFingerprint,
+    AuditCoverageFingerprint, AuditRulePackFingerprint, AuditTypeAwareFingerprint,
 };
 use fallow_types::path_guard::CacheTarget;
 use fallow_types::read_guard::ReadRefusal;
@@ -85,7 +85,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 29 adds the type-aware signature fingerprint of each public export.
 /// A version-28 snapshot has none, so the brief would not report a changed
 /// signature.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 29;
+/// Version 30 includes the content hash of each head rule pack in the cache
+/// key. A version-29 snapshot was built from base rule packs without head
+/// pack hashes, so an edited head pack could reuse a stale snapshot.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 30;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -780,6 +783,7 @@ fn config_identity(
             AuditConfigFingerprint {
                 path: None,
                 resolved_hash: None,
+                rule_packs: Vec::new(),
             },
             section,
         ));
@@ -790,13 +794,35 @@ fn config_identity(
             opts.output,
         )
     })?;
+    let rule_packs = rule_pack_fingerprints(opts.root, &config.rule_packs);
     Ok((
         AuditConfigFingerprint {
             path: Some(path.to_string_lossy().to_string()),
             resolved_hash: Some(format!("{:016x}", xxh3_64(&bytes))),
+            rule_packs,
         },
         section,
     ))
+}
+
+fn rule_pack_fingerprints(root: &Path, rule_packs: &[String]) -> Vec<AuditRulePackFingerprint> {
+    rule_packs
+        .iter()
+        .map(|pack_path| {
+            let full_path = root.join(pack_path);
+            let content_hash = fallow_types::read_guard::read_bytes_inside(
+                root,
+                &full_path,
+                fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+            )
+            .ok()
+            .map(|bytes| format!("{:016x}", xxh3_64(&bytes)));
+            AuditRulePackFingerprint {
+                path: pack_path.clone(),
+                content_hash,
+            }
+        })
+        .collect()
 }
 
 /// The type-aware selection of the base pass, from the resolver of the

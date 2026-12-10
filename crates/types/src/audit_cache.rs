@@ -53,6 +53,16 @@ pub struct AuditMaterializedContextFingerprint {
     pub directories: Vec<AuditContextDirectoryFingerprint>,
 }
 
+/// Fingerprint of one rule pack file read from the head root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuditRulePackFingerprint {
+    /// Configured path in `rulePacks`.
+    pub path: String,
+    /// Stable content hash when readable inside the head root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
+}
+
 /// Fingerprint of the resolved config that can affect audit output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AuditConfigFingerprint {
@@ -60,6 +70,9 @@ pub struct AuditConfigFingerprint {
     pub path: Option<String>,
     /// Stable hash of the resolved config object.
     pub resolved_hash: Option<String>,
+    /// Fingerprints of the configured head rule packs, in config order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_packs: Vec<AuditRulePackFingerprint>,
 }
 
 /// Fingerprint of the coverage input of the base pass.
@@ -343,6 +356,7 @@ mod tests {
         AuditConfigFingerprint {
             path: Some("fallow.toml".to_string()),
             resolved_hash: Some("abc".to_string()),
+            rule_packs: Vec::new(),
         }
     }
 

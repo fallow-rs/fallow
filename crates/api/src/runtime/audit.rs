@@ -255,7 +255,29 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             coverage_root: coverage.coverage_root,
             ..self.options.clone()
         };
-        let subanalyses = run_audit_subanalyses(&base_options, &base_analysis, focus, true)?;
+        let resolved = audit_section_context(&base_analysis)?;
+        let base_run = fallow_engine::resolved_run::resolve_base_run_with_head_decisions(
+            self.run,
+            fallow_engine::resolved_run::BaseSide::base(
+                fallow_types::sourced::Given {
+                    value: base_root.to_path_buf(),
+                    origin: fallow_types::sourced::Origin::ApiOption("audit.base"),
+                },
+                fallow_engine::resolved_run::BaseConfig::Head,
+                None,
+            ),
+        )
+        .map_err(|err| crate::run::programmatic_error(&err))?;
+        let subanalyses = run_audit_subanalyses_in_context(
+            &base_options,
+            &base_analysis,
+            AuditSide {
+                resolved: &resolved,
+                run: &base_run,
+            },
+            focus,
+            true,
+        )?;
         let own_config_unused_code = subanalyses.dead_code.as_ref().and_then(|dead_code| {
             own_config::base_own_config_unused_code(&own_config::BaseOwnConfigInput {
                 options: self.options,

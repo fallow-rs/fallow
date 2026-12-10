@@ -115,7 +115,19 @@ pub(crate) fn mode_entry(
     options: ResolveOptions,
     env: &EnvSnapshot,
 ) -> EngineResult<ModeEntry> {
-    let (inputs, inputs_before_resolve, config) = resolve_with_inputs(root, config, options, env);
+    mode_entry_with_rule_pack_root(root, root, config, options, env)
+}
+
+/// [`mode_entry`], reading `rulePacks` from `rule_pack_root`.
+pub(crate) fn mode_entry_with_rule_pack_root(
+    root: &Path,
+    rule_pack_root: &Path,
+    config: FallowConfig,
+    options: ResolveOptions,
+    env: &EnvSnapshot,
+) -> EngineResult<ModeEntry> {
+    let (inputs, inputs_before_resolve, config) =
+        resolve_with_inputs(root, rule_pack_root, config, options, env);
     let (workspaces, workspace_diagnostics, workspace_discovery_ms) =
         collect_workspace_metadata(&config)?;
     Ok(ModeEntry {
@@ -135,7 +147,19 @@ pub(crate) fn mode_entry_lossy(
     options: ResolveOptions,
     env: &EnvSnapshot,
 ) -> ModeEntry {
-    let (inputs, inputs_before_resolve, config) = resolve_with_inputs(root, config, options, env);
+    mode_entry_lossy_with_rule_pack_root(root, root, config, options, env)
+}
+
+/// [`mode_entry_lossy`], reading `rulePacks` from `rule_pack_root`.
+pub(crate) fn mode_entry_lossy_with_rule_pack_root(
+    root: &Path,
+    rule_pack_root: &Path,
+    config: FallowConfig,
+    options: ResolveOptions,
+    env: &EnvSnapshot,
+) -> ModeEntry {
+    let (inputs, inputs_before_resolve, config) =
+        resolve_with_inputs(root, rule_pack_root, config, options, env);
     let (workspaces, workspace_diagnostics, workspace_discovery_ms) =
         collect_workspace_metadata(&config).unwrap_or_default();
     ModeEntry {
@@ -150,13 +174,14 @@ pub(crate) fn mode_entry_lossy(
 
 fn resolve_with_inputs(
     root: &Path,
+    rule_pack_root: &Path,
     config: FallowConfig,
     options: ResolveOptions,
     env: &EnvSnapshot,
 ) -> (ConfigInputs, ConfigInputsSnapshot, ResolvedConfig) {
-    let inputs = ConfigInputs::new(root, &config);
+    let inputs = ConfigInputs::with_rule_pack_root(root, rule_pack_root, &config);
     let inputs_before_resolve = inputs.snapshot();
-    let resolved = resolve_with_env_from(config, root, options, env);
+    let resolved = resolve_with_env_and_rule_pack_root(config, root, rule_pack_root, options, env);
     (inputs, inputs_before_resolve, resolved)
 }
 
@@ -168,8 +193,19 @@ pub(crate) fn resolve_with_env_from(
     options: ResolveOptions,
     env: &EnvSnapshot,
 ) -> ResolvedConfig {
-    let mut resolved = config.resolve(
+    resolve_with_env_and_rule_pack_root(config, root, root, options, env)
+}
+
+fn resolve_with_env_and_rule_pack_root(
+    config: FallowConfig,
+    root: &Path,
+    rule_pack_root: &Path,
+    options: ResolveOptions,
+    env: &EnvSnapshot,
+) -> ResolvedConfig {
+    let mut resolved = config.resolve_with_rule_pack_root(
         root.to_path_buf(),
+        rule_pack_root,
         options.output,
         options.threads,
         options.no_cache,
@@ -268,17 +304,18 @@ fn with_undeclared_workspace_diagnostics(
 pub(crate) fn validate_command_config(
     command: CommandKind,
     root: &Path,
+    rule_pack_root: &Path,
     config: &FallowConfig,
     snapshot: AnalysisSnapshot,
 ) -> EngineResult<()> {
     match command {
         CommandKind::PluginCheck => {
-            validate_snapshot_boundaries_and_rule_packs(root, config, snapshot)
+            validate_snapshot_boundaries_and_rule_packs(root, rule_pack_root, config, snapshot)
         }
         CommandKind::CoverageUpload => validate_external_plugins(root, config),
         _ => {
             validate_external_plugins(root, config)?;
-            validate_snapshot_boundaries_and_rule_packs(root, config, snapshot)
+            validate_snapshot_boundaries_and_rule_packs(root, rule_pack_root, config, snapshot)
         }
     }
 }
@@ -303,22 +340,24 @@ pub(crate) fn validate_boundaries_and_rule_packs(
     root: &Path,
     config: &FallowConfig,
 ) -> EngineResult<()> {
-    validate_snapshot_boundaries_and_rule_packs(root, config, AnalysisSnapshot::Current)
+    validate_snapshot_boundaries_and_rule_packs(root, root, config, AnalysisSnapshot::Current)
 }
 
 /// Validate the boundaries and the rule packs of the given revision.
 fn validate_snapshot_boundaries_and_rule_packs(
     root: &Path,
+    rule_pack_root: &Path,
     config: &FallowConfig,
     snapshot: AnalysisSnapshot,
 ) -> EngineResult<()> {
     config
         .validate_snapshot_boundaries(root, snapshot)
         .map_err(|errors| joined_config_errors("invalid boundary configuration", &errors))?;
-    let packs = fallow_config::load_rule_packs(root, &config.rule_packs)
+    let packs = fallow_config::load_rule_packs(rule_pack_root, &config.rule_packs)
         .map_err(|errors| joined_config_errors("invalid rule pack", &errors))?;
-    let zone_errors = fallow_config::validate_rule_pack_zones(
+    let zone_errors = fallow_config::validate_rule_pack_zones_from(
         root,
+        rule_pack_root,
         &config.boundaries,
         &config.rule_packs,
         &packs,

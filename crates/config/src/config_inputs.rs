@@ -16,6 +16,7 @@ use crate::{FallowConfig, external_plugin_source_files};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigInputs {
     root: PathBuf,
+    rule_pack_root: PathBuf,
     plugin_paths: Vec<String>,
     rule_pack_paths: Vec<String>,
     auto_discover_dirs: Vec<PathBuf>,
@@ -39,8 +40,16 @@ impl ConfigInputs {
     /// input changed while resolution read it.
     #[must_use]
     pub fn new(root: &Path, config: &FallowConfig) -> Self {
+        Self::with_rule_pack_root(root, root, config)
+    }
+
+    /// The inputs of `config` for `root`, reading `rulePacks` from
+    /// `rule_pack_root`.
+    #[must_use]
+    pub fn with_rule_pack_root(root: &Path, rule_pack_root: &Path, config: &FallowConfig) -> Self {
         Self {
             root: root.to_path_buf(),
+            rule_pack_root: rule_pack_root.to_path_buf(),
             plugin_paths: config.plugins.clone(),
             rule_pack_paths: config.rule_packs.clone(),
             auto_discover_dirs: config.boundaries.auto_discover_dirs(root),
@@ -50,12 +59,18 @@ impl ConfigInputs {
     /// Read the current content of the inputs.
     #[must_use]
     pub fn snapshot(&self) -> ConfigInputsSnapshot {
-        let files = external_plugin_source_files(&self.root, &self.plugin_paths)
+        let plugin_files = external_plugin_source_files(&self.root, &self.plugin_paths)
             .into_iter()
-            .chain(self.rule_pack_paths.iter().map(|path| self.root.join(path)))
-            .map(|path| {
+            .map(|path| (&self.root, path));
+        let pack_files = self
+            .rule_pack_paths
+            .iter()
+            .map(|path| (&self.rule_pack_root, self.rule_pack_root.join(path)));
+        let files = plugin_files
+            .chain(pack_files)
+            .map(|(guard_root, path)| {
                 let content = fallow_types::read_guard::read_bytes_inside(
-                    &self.root,
+                    guard_root,
                     &path,
                     fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
                 )
