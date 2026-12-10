@@ -1,7 +1,9 @@
 //! The join of `fallow security survivors`: each verifier verdict is matched
-//! to its candidates, and the kept candidates form the output.
+//! to its candidates, and the kept candidates form the output. This module
+//! also renders the human form of that output.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::time::Instant;
 
 use fallow_output::{
@@ -11,11 +13,12 @@ use fallow_output::{
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
 use fallow_types::results::SecurityFinding;
 
-use super::SecuritySurvivorsOptions;
 use super::survivors_input::{
     CandidateInput, load_candidate_map, load_verdicts, resolve_verdict_candidate,
     unknown_verdict_message,
 };
+use super::{SecuritySurvivorsOptions, push_survivor_group};
+use crate::report::plural;
 
 pub(super) fn build_survivors_output(
     opts: &SecuritySurvivorsOptions<'_>,
@@ -136,4 +139,57 @@ fn survivor_from_verdict(
         fix_direction: verdict.fix_direction.clone(),
         candidate: candidate.clone(),
     }
+}
+
+#[must_use]
+pub(super) fn render_survivors_human(output: &SecuritySurvivorsOutput) -> String {
+    let mut out = String::new();
+    let s = &output.summary;
+    let survivors = s.survivors;
+    let _ = writeln!(
+        out,
+        "Security survivors: {survivors} verifier-retained candidate{}.",
+        plural(survivors)
+    );
+    let covered = s.candidates.saturating_sub(s.unverdicted);
+    let _ = writeln!(
+        out,
+        "Verdicts: {covered}/{} candidates covered, {} dismissed.",
+        s.candidates, s.dismissed
+    );
+    if s.needs_human_review > 0 {
+        let _ = writeln!(
+            out,
+            "Needs human review: {} candidate{}.",
+            s.needs_human_review,
+            plural(s.needs_human_review)
+        );
+    }
+    if s.unverdicted > 0 {
+        let _ = writeln!(
+            out,
+            "Unreviewed candidates: {} candidate{}.",
+            s.unverdicted,
+            plural(s.unverdicted)
+        );
+    }
+    out.push_str(
+        "Retained and human-review rows are verifier dispositions, not vulnerabilities proven by fallow.\n",
+    );
+    if s.unverdicted > 0 {
+        out.push_str("Unreviewed candidates have no verifier disposition yet.\n");
+    }
+
+    if output.survivors.is_empty() && output.needs_human_review.is_empty() {
+        if s.unverdicted > 0 {
+            out.push_str("\nNo retained or human-review details to show yet.\n");
+        } else {
+            out.push_str("\nNo retained candidate details to show.\n");
+        }
+        return out;
+    }
+
+    push_survivor_group(&mut out, "Survivors", &output.survivors);
+    push_survivor_group(&mut out, "Needs human review", &output.needs_human_review);
+    out
 }

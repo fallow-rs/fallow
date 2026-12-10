@@ -215,17 +215,27 @@ fn survivors_applies_a_group_verdict_to_each_member() {
         .to_string(),
     )
     .expect("write verdicts");
-    let survivors = run_fallow_raw(&[
-        "security",
-        "survivors",
-        "--candidates",
-        &candidates.to_string_lossy(),
-        "--verdicts",
-        &verdicts.to_string_lossy(),
-        "--require-verdict-for-each-candidate",
-        "--format",
-        "json",
-    ]);
+    let run = |format: &str| {
+        run_fallow_raw(&[
+            "security",
+            "survivors",
+            "--candidates",
+            &candidates.to_string_lossy(),
+            "--verdicts",
+            &verdicts.to_string_lossy(),
+            "--require-verdict-for-each-candidate",
+            "--format",
+            format,
+        ])
+    };
+    let human = run("human");
+    assert_eq!(human.code, 0, "stderr: {}", human.stderr);
+    assert!(
+        human.stdout.contains("Verdicts: 6/6 candidates covered"),
+        "stdout: {}",
+        human.stdout
+    );
+    let survivors = run("json");
     assert_eq!(survivors.code, 0, "stderr: {}", survivors.stderr);
     let survivors = parse_json(&survivors);
     assert_eq!(survivors["summary"]["unverdicted"], 0);
@@ -233,4 +243,96 @@ fn survivors_applies_a_group_verdict_to_each_member() {
     let retained = survivors["survivors"].as_object().expect("survivor map");
     assert_eq!(retained.len(), 1);
     assert!(retained.contains_key(id("s2", "finding_id").as_str().expect("finding id")));
+}
+
+const MARKER: &str = "// fallow-ignore-file security-client-server-leak\n";
+
+fn write_client_project(root: &Path, files: &[(&str, &str)]) {
+    write(
+        root,
+        "package.json",
+        r#"{ "name": "client-cone", "private": true, "type": "module", "main": "src/client.js" }"#,
+    );
+    for (path, source) in files {
+        write(root, path, source);
+    }
+}
+
+#[test]
+fn suppression_in_shared_module_keeps_the_blind_spot_count() {
+    let shared = "import { backend } from './backend.js'\nexport const shared = backend\n";
+    let files = |shared: &str| {
+        let project = tempfile::tempdir().expect("project dir");
+        write_client_project(
+            project.path(),
+            &[
+                (
+                    "src/client.js",
+                    "'use client'\nimport { shared } from './shared.js'\nexport const c = shared\n",
+                ),
+                ("src/shared.js", shared),
+                (
+                    "src/backend.js",
+                    "import fs from 'node:fs'\nexport const backend = fs\nexport const load = (n) => import(`./x/${n}.js`)\n",
+                ),
+            ],
+        );
+        let output = run_fallow_in_root(
+            "security",
+            project.path(),
+            &["--no-cache", "--format", "json", "--quiet"],
+        );
+        let json = parse_json(&output);
+        (
+            json["security_findings"]
+                .as_array()
+                .expect("findings")
+                .len(),
+            json["unresolved_edge_files"].clone(),
+        )
+    };
+    assert_eq!(files(shared), (1, serde_json::json!(1)));
+    // The suppression hides the candidate, but the cone still walks the
+    // backend module, so its dynamic import stays in the blind-spot count.
+    assert_eq!(
+        files(&format!("{MARKER}{shared}")),
+        (0, serde_json::json!(1))
+    );
+}
+
+#[test]
+fn shared_module_suppression_without_a_runnable_secret_is_stale() {
+    let project = tempfile::tempdir().expect("project dir");
+    write_client_project(
+        project.path(),
+        &[
+            (
+                "src/client.js",
+                "'use client'\nimport { safe } from './keys.js'\nexport const c = safe\n",
+            ),
+            (
+                "src/keys.js",
+                &format!(
+                    "{MARKER}export const safe = 1\nexport function key() {{ return process.env.API_SECRET_KEY }}\n"
+                ),
+            ),
+            (
+                ".fallowrc.json",
+                r#"{ "rules": { "security-client-server-leak": "warn", "stale-suppressions": "warn" } }"#,
+            ),
+        ],
+    );
+    let output = run_fallow_in_root(
+        "dead-code",
+        project.path(),
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    let stale = parse_json(&output)["stale_suppressions"].clone();
+    // The client file never runs `key()`, so the marker hides no candidate.
+    assert!(
+        stale
+            .as_array()
+            .is_some_and(|entries| entries.iter().any(|entry| entry["path"] == "src/keys.js")),
+        "stale: {stale}"
+    );
 }

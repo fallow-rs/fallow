@@ -75,7 +75,7 @@ mod sarif;
 mod survivors_input;
 #[path = "security_survivors_join.rs"]
 mod survivors_join;
-use survivors_join::build_survivors_output;
+use survivors_join::{build_survivors_output, render_survivors_human};
 
 pub use sarif::build_security_sarif;
 use sarif::render_sarif;
@@ -1680,57 +1680,6 @@ fn render_survivors_json_with_style(
     fallow_output::serialize_security_survivors_json_output(output.clone())
         .and_then(|value| json_style.serialize(&value))
         .map_err(|err| format!("failed to serialize security survivors output: {err}"))
-}
-
-#[must_use]
-fn render_survivors_human(output: &SecuritySurvivorsOutput) -> String {
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "Security survivors: {} verifier-retained candidate{}.",
-        output.summary.survivors,
-        plural(output.summary.survivors)
-    );
-    let _ = writeln!(
-        out,
-        "Verdicts: {}/{} candidates covered, {} dismissed.",
-        output.summary.verdicts, output.summary.candidates, output.summary.dismissed
-    );
-    if output.summary.needs_human_review > 0 {
-        let _ = writeln!(
-            out,
-            "Needs human review: {} candidate{}.",
-            output.summary.needs_human_review,
-            plural(output.summary.needs_human_review)
-        );
-    }
-    if output.summary.unverdicted > 0 {
-        let _ = writeln!(
-            out,
-            "Unreviewed candidates: {} candidate{}.",
-            output.summary.unverdicted,
-            plural(output.summary.unverdicted)
-        );
-    }
-    out.push_str(
-        "Retained and human-review rows are verifier dispositions, not vulnerabilities proven by fallow.\n",
-    );
-    if output.summary.unverdicted > 0 {
-        out.push_str("Unreviewed candidates have no verifier disposition yet.\n");
-    }
-
-    if output.survivors.is_empty() && output.needs_human_review.is_empty() {
-        if output.summary.unverdicted > 0 {
-            out.push_str("\nNo retained or human-review details to show yet.\n");
-        } else {
-            out.push_str("\nNo retained candidate details to show.\n");
-        }
-        return out;
-    }
-
-    push_survivor_group(&mut out, "Survivors", &output.survivors);
-    push_survivor_group(&mut out, "Needs human review", &output.needs_human_review);
-    out
 }
 
 fn push_survivor_group(

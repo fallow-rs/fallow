@@ -659,7 +659,9 @@ pub struct SecurityVerifierVerdict {
     pub schema_version: String,
     /// Candidate id: `security_findings[].finding_id` or
     /// `security_findings[].stable_finding_id`. Use the stable id when the
-    /// verdict must survive edits that move the sink to another line.
+    /// verdict must survive edits that move the sink to another line. A
+    /// `security_findings[].stable_group_id` names each candidate of the group
+    /// that has no verdict of its own.
     pub finding_id: String,
     /// Verifier's verdict for the candidate.
     pub verdict: SecurityVerifierVerdictStatus,

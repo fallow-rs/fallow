@@ -20921,7 +20921,7 @@
         },
         "finding_id": {
           "type": "string",
-          "description": "Candidate id: `security_findings[].finding_id` or\n`security_findings[].stable_finding_id`. Use the stable id when the\nverdict must survive edits that move the sink to another line."
+          "description": "Candidate id: `security_findings[].finding_id` or\n`security_findings[].stable_finding_id`. Use the stable id when the\nverdict must survive edits that move the sink to another line. A\n`security_findings[].stable_group_id` names each candidate of the group\nthat has no verdict of its own."
         },
         "verdict": {
           "description": "Verifier's verdict for the candidate.",
