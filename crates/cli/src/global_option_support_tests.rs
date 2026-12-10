@@ -184,22 +184,37 @@ fn security_rejects_the_analysis_options() {
 }
 
 #[test]
-fn doctor_rejects_every_option_except_project_and_presentation() {
+fn doctor_rejects_every_option_except_project_presentation_and_ignored_noops() {
     for row in GLOBAL_OPTION_SUPPORT {
-        let accepted = matches!(
+        let support = row.support_for("doctor");
+        if matches!(
             row.option,
             "--root" | "--config" | "--format" | "--pretty" | "--quiet"
-        );
-        assert_eq!(
-            row.support_for("doctor") == Support::Supported,
-            accepted,
-            "doctor and {}",
-            row.option
-        );
+        ) {
+            assert_eq!(support, Support::Supported, "doctor and {}", row.option);
+        } else if matches!(row.option, "--full-tables" | "--no-cache" | "--threads") {
+            assert!(
+                matches!(support, Support::Ignored { reason } if !reason.is_empty()),
+                "doctor should ignore {} with a reason, got {support:?}",
+                row.option
+            );
+        } else {
+            assert!(
+                matches!(support, Support::Rejected { .. }),
+                "doctor should reject {}, got {support:?}",
+                row.option
+            );
+        }
     }
+    assert_eq!(rejection(&["doctor", "--no-cache"]), None);
+    assert_eq!(rejection(&["doctor", "--threads", "2"]), None);
     assert_eq!(
-        rejection(&["doctor", "--threads", "2"]).as_deref(),
-        Some("--threads is not valid with `fallow doctor`.")
+        rejection(&["doctor", "--performance"]).as_deref(),
+        Some("--performance is not valid with `fallow doctor`.")
+    );
+    assert_eq!(
+        rejection(&["doctor", "--type-aware"]).as_deref(),
+        Some("--type-aware is not valid with `fallow doctor`.")
     );
     assert_eq!(
         rejection(&["doctor", "--output-file", "r.json"]).as_deref(),
@@ -271,9 +286,11 @@ fn the_remaining_command_checks_come_from_the_table() {
 #[test]
 fn an_option_before_the_subcommand_counts() {
     assert_eq!(
-        rejection(&["--threads", "2", "doctor"]).as_deref(),
-        Some("--threads is not valid with `fallow doctor`.")
+        rejection(&["--performance", "doctor"]).as_deref(),
+        Some("--performance is not valid with `fallow doctor`.")
     );
+    assert_eq!(rejection(&["--no-cache", "doctor"]), None);
+    assert_eq!(rejection(&["--threads", "2", "doctor"]), None);
 }
 
 #[test]

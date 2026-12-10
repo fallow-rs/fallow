@@ -8,21 +8,176 @@
       "name": "path",
       "type": "string",
       "required": false,
-      "description": "Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings"
+      "description": "Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings",
+      "command_support": null
     },
     {
       "name": "--root",
       "type": "string",
       "required": false,
       "description": "Project root directory",
-      "short": "-r"
+      "short": "-r",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "ignored",
+            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
+            "command": "config-schema"
+          },
+          {
+            "status": "ignored",
+            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "ignored",
+            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "ignored",
+            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
+            "command": "schema"
+          },
+          {
+            "status": "ignored",
+            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
+            "command": "telemetry"
+          },
+          {
+            "status": "ignored",
+            "reason": "The command reads no project. It accepts `--root` because a caller can pass it to each command.",
+            "command": "feedback"
+          }
+        ]
+      }
     },
     {
       "name": "--config",
       "type": "string",
       "required": false,
       "description": "Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`)",
-      "short": "-c"
+      "short": "-c",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "config-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "telemetry"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "feedback"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "agent"
+          },
+          {
+            "status": "ignored",
+            "reason": "`fallow audit-cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.",
+            "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "ci"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "ci-template"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "cloud"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "explain"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "impact"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "init"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "license"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "migrate"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "recommend"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "rule-pack schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "setup-hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "type-aware"
+          }
+        ]
+      }
     },
     {
       "name": "--allow-remote-extends",
@@ -32,7 +187,19 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--format",
@@ -55,7 +222,13 @@
         "badge",
         "github-annotations",
         "github-summary"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": []
+      }
     },
     {
       "name": "--pretty",
@@ -65,7 +238,13 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": []
+      }
     },
     {
       "name": "--lean",
@@ -76,7 +255,27 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "--lean applies to `fallow dead-code`, `fallow health` and bare `fallow`. Remove --lean."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          }
+        ]
+      }
     },
     {
       "name": "--full-tables",
@@ -86,7 +285,23 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "ignored",
+          "reason": "`--full-tables` changes only the health tables of `--lean`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          }
+        ]
+      }
     },
     {
       "name": "--quiet",
@@ -97,14 +312,32 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": []
+      }
     },
     {
       "name": "--changed-since",
       "type": "string",
       "required": false,
       "description": "Report only findings in files changed since this git ref (for example `main` or `HEAD~5`)",
-      "long_description": "Report only findings in files changed since this git ref (for example `main` or `HEAD~5`).\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run."
+      "long_description": "Report only findings in files changed since this git ref (for example `main` or `HEAD~5`).\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run.",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--no-package-baselines",
@@ -115,13 +348,92 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--diff-file",
       "type": "string",
       "required": false,
-      "description": "Unified diff file for line-level scoping. Pass `-` to read from stdin. Project-level findings still appear. If both `--diff-file` and `--changed-since` are set, the diff controls finding scope while `--changed-since` controls file discovery"
+      "description": "Unified diff file for line-level scoping. Pass `-` to read from stdin. Project-level findings still appear. If both `--diff-file` and `--changed-since` are set, the diff controls finding scope while `--changed-since` controls file discovery",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "config-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "schema"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "telemetry"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "feedback"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "impact statusline"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "ci-template"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "migrate"
+          }
+        ]
+      }
     },
     {
       "name": "--diff-stdin",
@@ -131,26 +443,129 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--churn-file",
       "type": "string",
       "required": false,
-      "description": "Import change history from a `fallow-churn/v1` JSON file instead of `git log`. Enables hotspots, ownership, and refactoring targets in projects without Git (such as Arc, Mercurial, or Perforce), resolved relative to `--root`. Affects `health --hotspots`, `--ownership`, and `--targets` only; `audit`, `impact`, and `--changed-since` still require Git"
+      "description": "Import change history from a `fallow-churn/v1` JSON file instead of `git log`. Enables hotspots, ownership, and refactoring targets in projects without Git (such as Arc, Mercurial, or Perforce), resolved relative to `--root`. Affects `health --hotspots`, `--ownership`, and `--targets` only; `audit`, `impact`, and `--changed-since` still require Git",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--max-file-size",
       "type": "string",
       "required": false,
       "description": "Skip source files larger than this size in megabytes (default: 5). Pass `0` for no limit",
-      "long_description": "Skip source files larger than this size in megabytes (default: 5). Pass `0` for no limit.\n\nPrevents out-of-memory errors from multi-megabyte generated or vendored files. Declaration files (`.d.ts`) are always analyzed. Skipped files are reported and excluded from analysis. Also settable via `FALLOW_MAX_FILE_SIZE`."
+      "long_description": "Skip source files larger than this size in megabytes (default: 5). Pass `0` for no limit.\n\nPrevents out-of-memory errors from multi-megabyte generated or vendored files. Declaration files (`.d.ts`) are always analyzed. Skipped files are reported and excluded from analysis. Also settable via `FALLOW_MAX_FILE_SIZE`.",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--baseline",
       "type": "string",
       "required": false,
-      "description": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only; use `--health-baseline` and `--dupes-baseline` for the other analyses"
+      "description": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only; use `--health-baseline` and `--dupes-baseline` for the other analyses",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
+            "command": "baselines"
+          },
+          {
+            "status": "rejected",
+            "message": "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --dupes-baseline (or save them with `fallow dead-code|health|dupes --save-baseline <file>`)",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--baseline-mode",
@@ -161,20 +576,107 @@
       "possible_values": [
         "count",
         "identity"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--parent-run",
       "type": "string",
       "required": false,
       "description": "Correlate this run with a previous opt-in telemetry run",
-      "long_description": "Correlate this run with a previous opt-in telemetry run.\n\nUsed only for opt-in telemetry follow-up measurement. Not treated as a path, repository, package, or user identifier."
+      "long_description": "Correlate this run with a previous opt-in telemetry run.\n\nUsed only for opt-in telemetry follow-up measurement. Not treated as a path, repository, package, or user identifier.",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--save-baseline",
       "type": "string",
       "required": false,
-      "description": "Save the current findings as a baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this saves the dead-code baseline only; save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
+      "description": "Save the current findings as a baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this saves the dead-code baseline only; save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
+            "command": "baselines"
+          },
+          {
+            "status": "rejected",
+            "message": "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --dupes-baseline (or save them with `fallow dead-code|health|dupes --save-baseline <file>`)",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--no-baseline",
@@ -184,7 +686,59 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
+            "command": "baselines"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--production",
@@ -194,7 +748,29 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--no-production",
@@ -204,7 +780,29 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--production-dead-code",
@@ -215,7 +813,8 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": null
     },
     {
       "name": "--production-health",
@@ -226,7 +825,8 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": null
     },
     {
       "name": "--production-dupes",
@@ -237,21 +837,46 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": null
     },
     {
       "name": "--workspace",
       "type": "string",
       "required": false,
       "description": "Scope output to selected workspaces. Accepts exact names, glob patterns, and `!`-prefixed negations, comma-separated or repeated",
-      "short": "-w"
+      "short": "-w",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--changed-workspaces",
       "type": "string",
       "required": false,
       "description": "Scope output to workspaces changed since the given git ref. Requires Git and conflicts with `--workspace`",
-      "long_description": "Scope output to workspaces changed since the given git ref. Requires Git and conflicts with `--workspace`.\n\nA ref that Git cannot resolve is an error (exit code 2)."
+      "long_description": "Scope output to workspaces changed since the given git ref. Requires Git and conflicts with `--workspace`.\n\nA ref that Git cannot resolve is an error (exit code 2).",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--group-by",
@@ -264,13 +889,47 @@
         "directory",
         "package",
         "section"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--group",
       "type": "string",
       "required": false,
-      "description": "Keep only matching groups from a `--group-by` health run. Accepts exact group keys, glob patterns, and `!`-prefixed negations, comma-separated or repeated. Project-level sections are not filtered. Supported by `fallow health` only"
+      "description": "Keep only matching groups from a `--group-by` health run. Accepts exact group keys, glob patterns, and `!`-prefixed negations, comma-separated or repeated. Project-level sections are not filtered. Supported by `fallow health` only",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "--group is valid with `fallow health --group-by` only."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "health"
+          }
+        ]
+      }
     },
     {
       "name": "--explain",
@@ -281,7 +940,29 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
     },
     {
       "name": "--explain-skipped",
@@ -291,7 +972,29 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--summary",
@@ -301,7 +1004,34 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
     },
     {
       "name": "--ci",
@@ -311,7 +1041,144 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "init"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-check"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "explain"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci-template"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "trace"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "flags"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "migrate"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "license"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "cloud"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "coverage"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "setup-hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "impact statusline"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
     },
     {
       "name": "--fail-on-issues",
@@ -321,33 +1188,578 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "init"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-check"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "explain"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci-template"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "trace"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "flags"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "migrate"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "license"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "cloud"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "coverage"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "setup-hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "impact statusline"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
     },
     {
       "name": "--sarif-file",
       "type": "string",
       "required": false,
-      "description": "Write SARIF output to a file in addition to the primary `--format` output. Supported by bare `fallow`, `dead-code`, `architecture`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
+      "description": "Write SARIF output to a file in addition to the primary `--format` output. Supported by bare `fallow`, `dead-code`, `architecture`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "This command does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "init"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-check"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "explain"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci-template"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "trace"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "flags"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "migrate"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "license"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "cloud"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "coverage"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "setup-hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
     },
     {
       "name": "--json-file",
       "type": "string",
       "required": false,
-      "description": "Write the JSON report to a file in addition to the primary `--format` output, for example to keep the full report as a CI artifact while the log shows `human` output. The file holds what `--format json` prints; `--pretty` indents it, `--lean` changes stdout only. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, `health`, `audit`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
+      "description": "Write the JSON report to a file in addition to the primary `--format` output, for example to keep the full report as a CI artifact while the log shows `human` output. The file holds what `--format json` prints; `--pretty` indents it, `--lean` changes stdout only. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, `health`, `audit`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes`, `fallow health`, `fallow audit` or `fallow security`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes`, `fallow health`, `fallow audit` or `fallow security`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes`, `fallow health`, `fallow audit` or `fallow security`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
     },
     {
       "name": "--output-file",
       "type": "string",
       "required": false,
       "description": "Write the report to a file instead of stdout, without ANSI colors, for any `--format`. Progress and confirmation messages stay on stderr. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
-      "short": "-o"
+      "short": "-o",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "init"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-check"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "explain"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci-template"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "trace"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "flags"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "migrate"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "license"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "cloud"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "coverage"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "setup-hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "audit-cache"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` writes the file of `--output-file` only with <formats>. With another format it prints its output to stdout, so `--output-file` has no effect.",
+            "command": "agent"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "github-summary"
+            ],
+            "message": "`fallow <command>` writes the file of `--output-file` only with <formats>. With another format it prints its output to stdout, so `--output-file` has no effect.",
+            "command": "fix"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` writes the file of `--output-file` only with <formats>. With another format it prints its output to stdout, so `--output-file` has no effect.",
+            "command": "rule-pack list"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
+            "command": "impact"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
+            "command": "recommend"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
+            "command": "rule-pack"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
+            "command": "suppressions"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow viz` writes the map to the path of `--out`, so `--output-file` has no effect. Use `fallow viz --out <PATH>`.",
+            "command": "viz"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
+            "command": "workspaces"
+          },
+          {
+            "status": "rejected",
+            "message": "--output-file is not valid with `fallow doctor`; doctor is read-only and writes its report to stdout",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "telemetry"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "feedback"
+          }
+        ]
+      }
     },
     {
       "name": "--report-path-prefix",
       "type": "string",
       "required": false,
       "description": "Prefix prepended to file paths in CI formats (`github-annotations`, `github-summary`, `codeclimate`, `pr-comment-github`, `pr-comment-gitlab`, `review-github`, and `review-gitlab`)",
-      "long_description": "Prefix prepended to file paths in CI formats (`github-annotations`, `github-summary`, `codeclimate`, `pr-comment-github`, `pr-comment-gitlab`, `review-github`, and `review-gitlab`).\n\nCI platforms expect repository-root-relative paths, so projects in a subdirectory (such as `packages/app/`) need that prefix. Fallow detects the offset from the Git repository root automatically; pass this flag to override it, or pass an empty string to emit paths relative to `--root`."
+      "long_description": "Prefix prepended to file paths in CI formats (`github-annotations`, `github-summary`, `codeclimate`, `pr-comment-github`, `pr-comment-gitlab`, `review-github`, and `review-gitlab`).\n\nCI platforms expect repository-root-relative paths, so projects in a subdirectory (such as `packages/app/`) need that prefix. Fallow detects the offset from the Git repository root automatically; pass this flag to override it, or pass an empty string to emit paths relative to `--root`.",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--fail-on-regression",
@@ -358,7 +1770,65 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow dupes --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--fail-on-stale-baseline",
@@ -369,7 +1839,24 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--fail-on-baseline-growth",
@@ -380,13 +1867,117 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
+            "command": "baselines"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--baseline-base",
       "type": "string",
       "required": false,
-      "description": "Git ref that `--fail-on-baseline-growth` compares the baseline against. Defaults to the `fallow audit` base resolution. Requires `--fail-on-baseline-growth`"
+      "description": "Git ref that `--fail-on-baseline-growth` compares the baseline against. Defaults to the `fallow audit` base resolution. Requires `--fail-on-baseline-growth`",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --dupes-baseline, or with the `baselines` section of the config.",
+            "command": "baselines"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--fail-on-parse-error",
@@ -397,7 +1988,34 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run.",
+            "command": "fix"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--tolerance",
@@ -405,20 +2023,194 @@
       "required": false,
       "description": "Allowed finding count increase before flagging a regression (default: 0)",
       "long_description": "Allowed finding count increase before flagging a regression (default: 0).\n\nWith `list --entry-weight`, sets the allowed growth in eager source bytes per entry point as a byte count (for example `1024`) or percentage (for example `5%`).",
-      "default": "0"
+      "default": "0",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow dupes --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "audit"
+          },
+          {
+            "status": "ignored",
+            "reason": "`fallow security` has no regression gate, and `--tolerance` sets only the gate.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--regression-baseline",
       "type": "string",
       "required": false,
       "description": "Path to the regression baseline file",
-      "long_description": "Path to the regression baseline file.\n\nWithout this flag, fallow uses `regression.baseline` from the config file."
+      "long_description": "Path to the regression baseline file.\n\nWithout this flag, fallow uses `regression.baseline` from the config file.",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow dupes --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--save-regression-baseline",
       "type": "string",
       "required": false,
-      "description": "Save the current finding counts as a regression baseline. Omit PATH to update regression.baseline in the discovered fallow config (or create .fallowrc.json when none exists), or pass PATH to write a standalone file. PATH must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory"
+      "description": "Save the current finding counts as a regression baseline. Omit PATH to update regression.baseline in the discovered fallow config (or create .fallowrc.json when none exists), or pass PATH to write a standalone file. PATH must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow dupes --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--only",
@@ -431,7 +2223,8 @@
         "dupes",
         "health",
         "architecture"
-      ]
+      ],
+      "command_support": null
     },
     {
       "name": "--skip",
@@ -444,7 +2237,8 @@
         "dupes",
         "health",
         "architecture"
-      ]
+      ],
+      "command_support": null
     },
     {
       "name": "--dupes-mode",
@@ -456,7 +2250,39 @@
         "mild",
         "weak",
         "semantic"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-mode`. Set `duplicates.mode` in the config, or pass `--dupes-mode` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-mode`. Use `fallow dupes --mode`, or set `duplicates.mode` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-near",
@@ -466,31 +2292,191 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-near`. Set `duplicates.near` in the config, or pass `--dupes-near` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-near`. Use `fallow dupes --near`, or set `duplicates.near` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-threshold",
       "type": "string",
       "required": false,
-      "description": "Override duplication threshold percentage in combined mode"
+      "description": "Override duplication threshold percentage in combined mode",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-threshold`. Set `duplicates.threshold` in the config, or pass `--dupes-threshold` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-threshold`. Use `fallow dupes --threshold`, or set `duplicates.threshold` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-min-tokens",
       "type": "string",
       "required": false,
-      "description": "Override the minimum token count for a clone group in combined mode"
+      "description": "Override the minimum token count for a clone group in combined mode",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-min-tokens`. Set `duplicates.minTokens` in the config, or pass `--dupes-min-tokens` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-min-tokens`. Use `fallow dupes --min-tokens`, or set `duplicates.minTokens` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-min-lines",
       "type": "string",
       "required": false,
-      "description": "Override the minimum line count for a clone group in combined mode"
+      "description": "Override the minimum line count for a clone group in combined mode",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-min-lines`. Set `duplicates.minLines` in the config, or pass `--dupes-min-lines` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-min-lines`. Use `fallow dupes --min-lines`, or set `duplicates.minLines` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-min-occurrences",
       "type": "string",
       "required": false,
-      "description": "Override the minimum number of instances for a clone group in combined mode (must be >= 2)"
+      "description": "Override the minimum number of instances for a clone group in combined mode (must be >= 2)",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-min-occurrences`. Set `duplicates.minOccurrences` in the config, or pass `--dupes-min-occurrences` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-min-occurrences`. Use `fallow dupes --min-occurrences`, or set `duplicates.minOccurrences` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-skip-local",
@@ -500,7 +2486,39 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-skip-local`. Set `duplicates.skipLocal` in the config, or pass `--dupes-skip-local` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-skip-local`. Use `fallow dupes --skip-local`, or set `duplicates.skipLocal` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-cross-language",
@@ -510,7 +2528,39 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-cross-language`. Set `duplicates.crossLanguage` in the config, or pass `--dupes-cross-language` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-cross-language`. Use `fallow dupes --cross-language`, or set `duplicates.crossLanguage` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-ignore-imports",
@@ -520,7 +2570,39 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-ignore-imports`. Set `duplicates.ignoreImports` in the config, or pass `--dupes-ignore-imports` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-ignore-imports`. Use `fallow dupes --ignore-imports`, or set `duplicates.ignoreImports` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-no-ignore-imports",
@@ -530,7 +2612,39 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-no-ignore-imports`. Set `duplicates.ignoreImports` in the config, or pass `--dupes-no-ignore-imports` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-no-ignore-imports`. Use `fallow dupes --no-ignore-imports`, or set `duplicates.ignoreImports` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-ignore-symlinks",
@@ -540,7 +2654,39 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-ignore-symlinks`. Set `duplicates.ignoreSymlinks` in the config, or pass `--dupes-ignore-symlinks` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-ignore-symlinks`. Use `fallow dupes --ignore-symlinks`, or set `duplicates.ignoreSymlinks` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--dupes-no-ignore-symlinks",
@@ -550,7 +2696,39 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `--dupes-no-ignore-symlinks`. Set `duplicates.ignoreSymlinks` in the config, or pass `--dupes-no-ignore-symlinks` to bare `fallow`."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow dupes` does not read `--dupes-no-ignore-symlinks`. Use `fallow dupes --no-ignore-symlinks`, or set `duplicates.ignoreSymlinks` in the config.",
+            "command": "dupes"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--score",
@@ -560,7 +2738,8 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": null
     },
     {
       "name": "--trend",
@@ -571,43 +2750,50 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": null
     },
     {
       "name": "--trend-from",
       "type": "string",
       "required": false,
-      "description": "Compare current health metrics against a specific snapshot file in combined mode. Implies `--trend` and `--score`"
+      "description": "Compare current health metrics against a specific snapshot file in combined mode. Implies `--trend` and `--score`",
+      "command_support": null
     },
     {
       "name": "--save-snapshot",
       "type": "string",
       "required": false,
-      "description": "Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory"
+      "description": "Save a health snapshot for trend tracking in combined mode. Omit `PATH` to write under `.fallow/snapshots/`, or pass a path inside the project root, its Git work tree, the CI workspace, or a temp directory",
+      "command_support": null
     },
     {
       "name": "--coverage",
       "type": "string",
       "required": false,
-      "description": "Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage`"
+      "description": "Path to Istanbul or raw V8 coverage data for measured CRAP scores in combined mode. Also settable via `FALLOW_COVERAGE` or `health.coverage`",
+      "command_support": null
     },
     {
       "name": "--coverage-root",
       "type": "string",
       "required": false,
-      "description": "Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`"
+      "description": "Absolute path prefix to strip from coverage file paths in combined mode. Also settable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot`",
+      "command_support": null
     },
     {
       "name": "--dupes-baseline",
       "type": "string",
       "required": false,
-      "description": "Compare clone groups against a saved baseline in combined mode (created by `fallow dupes --save-baseline`)"
+      "description": "Compare clone groups against a saved baseline in combined mode (created by `fallow dupes --save-baseline`)",
+      "command_support": null
     },
     {
       "name": "--health-baseline",
       "type": "string",
       "required": false,
-      "description": "Compare health findings against a saved baseline in combined mode (created by `fallow health --save-baseline`)"
+      "description": "Compare health findings against a saved baseline in combined mode (created by `fallow health --save-baseline`)",
+      "command_support": null
     },
     {
       "name": "--include-entry-exports",
@@ -617,7 +2803,29 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--show-cascade",
@@ -627,7 +2835,29 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--type-aware",
@@ -637,7 +2867,24 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--no-type-aware",
@@ -647,13 +2894,80 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--type-aware-project",
       "type": "string",
       "required": false,
-      "description": "Path to a TypeScript `tsconfig.json` file for type-aware analysis (repeatable)"
+      "description": "Path to a TypeScript `tsconfig.json` file for type-aware analysis (repeatable)",
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--type-aware-require",
@@ -663,7 +2977,24 @@
       "possible_values": [
         "best-effort",
         "complete"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     },
     {
       "name": "--no-cache",
@@ -673,13 +3004,37 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "ignored",
+            "reason": "`fallow doctor` does not write or reuse analysis caches. It accepts `--no-cache` as a no-op.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--threads",
       "type": "string",
       "required": false,
-      "description": "Number of worker threads to use"
+      "description": "Number of worker threads to use",
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "ignored",
+            "reason": "`--threads` controls analysis workers. `fallow doctor` does not run an analysis.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--performance",
@@ -689,7 +3044,29 @@
       "possible_values": [
         "true",
         "false"
-      ]
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ]
+      }
     }
   ],
   "commands": [

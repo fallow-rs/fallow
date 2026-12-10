@@ -4547,8 +4547,8 @@
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
+            "status": "ignored",
+            "reason": "`fallow doctor` does not write or reuse analysis caches. It accepts `--no-cache` as a no-op.",
             "command": "doctor"
           }
         ]
@@ -4586,8 +4586,8 @@
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
+            "status": "ignored",
+            "reason": "`--threads` controls analysis workers. `fallow doctor` does not run an analysis.",
             "command": "doctor"
           }
         ]
