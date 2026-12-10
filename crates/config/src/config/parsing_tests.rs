@@ -2735,6 +2735,53 @@ fn validate_user_globs_framework_plugin_invalid_entry_glob() {
 }
 
 #[test]
+fn validate_user_globs_rejects_invalid_mutation_include_and_ignore_globs() {
+    let config: FallowConfig = serde_json::from_str(
+        r#"{"mutation": {"include": ["/abs/**", "../escape/**"], "ignore": ["[invalid-glob"]}}"#,
+    )
+    .unwrap();
+    let errors: Vec<String> = config
+        .validate_user_globs()
+        .unwrap_err()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(errors.len(), 3, "{errors:?}");
+    assert!(
+        errors[0].contains("mutation.include") && errors[0].contains("absolute path"),
+        "{errors:?}"
+    );
+    assert!(
+        errors[1].contains("mutation.include") && errors[1].contains("'..'"),
+        "{errors:?}"
+    );
+    assert!(
+        errors[2].contains("mutation.ignore") && errors[2].contains("invalid glob"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "thousands of regex builds are too slow under Miri")]
+fn validate_user_globs_rejects_oversized_mutation_glob_set() {
+    let tail = "[\u{65e5}-\u{672c}]*".repeat(50);
+    let oversized: Vec<String> = (0..2_000)
+        .map(|index| format!("src/p{index}/{tail}"))
+        .collect();
+    let mut config = FallowConfig::default();
+    config.mutation.include = oversized;
+    let errors = config
+        .validate_user_globs()
+        .expect_err("oversized mutation.include glob set must fail validation");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let message = errors[0].to_string();
+    assert!(
+        message.contains("mutation.include") && message.contains("cannot be compiled together"),
+        "{message}"
+    );
+}
+
+#[test]
 fn validate_user_globs_rejects_invalid_production_ignore_glob() {
     let config: FallowConfig =
         serde_json::from_str(r#"{"production": {"ignore": ["[invalid-glob"]}}"#).unwrap();

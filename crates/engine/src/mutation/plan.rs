@@ -22,7 +22,7 @@ use super::sampling::RankEntry;
 use super::{
     FunctionFacts, MutantDisposition, MutantTestReach, MutationPlan, MutationPlanCounts,
     MutationPlanInputs, MutationPlanRequest, MutationScope, PlannedFile, PlannedMutant,
-    PruneReason, SkipReason, SkippedFile, UnmatchedPath,
+    PruneReason, SkipReason, SkippedFile, UnmatchedPath, UnmatchedReason,
 };
 use crate::graph::{ModuleGraph, is_declaration_file_path};
 use crate::module_graph::{
@@ -529,18 +529,75 @@ fn skipped_tests(context: &Context<'_>) -> Vec<super::SkippedTest> {
     tests
 }
 
+fn is_mutation_ignored(context: &Context<'_>, rel: &str) -> bool {
+    context
+        .inputs
+        .mutation_ignore
+        .is_some_and(|ignore| ignore.is_match(rel))
+}
+
+fn matches_mutation_include(context: &Context<'_>, rel: &str) -> bool {
+    context
+        .inputs
+        .mutation_include
+        .is_none_or(|include| include.is_match(rel))
+}
+
+fn mark_matching_paths(file: &Path, root: &Path, paths: &[PathBuf], flags: &mut [bool]) -> bool {
+    let mut selected = false;
+    for (index, path) in paths.iter().enumerate() {
+        if in_path(file, root, path) {
+            flags[index] = true;
+            selected = true;
+        }
+    }
+    selected
+}
+
+fn collect_unmatched_paths(
+    context: &Context<'_>,
+    matched: &[bool],
+    mutation_ignored: &[bool],
+) -> Vec<UnmatchedPath> {
+    let root = context.inputs.root;
+    let mut unmatched: Vec<UnmatchedPath> = match &context.request.scope {
+        MutationScope::Paths(paths) => paths
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !matched[*index])
+            .map(|(index, path)| UnmatchedPath {
+                path: path.to_string_lossy().replace('\\', "/"),
+                reason: if mutation_ignored[index] {
+                    UnmatchedReason::MutationIgnored
+                } else {
+                    super::unmatched::reason(root, &root.join(path), context.inputs.ignore_patterns)
+                },
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    unmatched.sort();
+    unmatched.dedup();
+    unmatched
+}
+
 /// The source files in scope, sorted by root-relative path. Test code, test
 /// support, declaration files and files that are not JavaScript, TypeScript,
 /// Vue, Svelte or Astro are never selected.
 /// Test code is a test entry point of the graph (a file that the runner
 /// config makes a test) or a file that the test path rule matches.
+/// `mutation.ignore` excludes matching files across every scope.
+/// `mutation.include` filters `--all` and changed-code scopes; explicit
+/// `Paths` entries override `mutation.include`.
 /// The second value holds the `Paths` scope entries that select no file.
 fn select_files<'a>(context: &Context<'a>) -> (Vec<Candidate<'a>>, Vec<UnmatchedPath>) {
     let root = context.inputs.root;
-    let mut matched = match &context.request.scope {
-        MutationScope::Paths(paths) => vec![false; paths.len()],
-        _ => Vec::new(),
+    let path_count = match &context.request.scope {
+        MutationScope::Paths(paths) => paths.len(),
+        _ => 0,
     };
+    let mut matched = vec![false; path_count];
+    let mut mutation_ignored = vec![false; path_count];
     let mut candidates: Vec<Candidate<'a>> = context
         .graph
         .modules()
@@ -554,8 +611,17 @@ fn select_files<'a>(context: &Context<'a>) -> (Vec<Candidate<'a>>, Vec<Unmatched
             {
                 return None;
             }
+            if is_mutation_ignored(context, &rel) {
+                if let MutationScope::Paths(paths) = &context.request.scope {
+                    mark_matching_paths(&node.path, root, paths, &mut mutation_ignored);
+                }
+                return None;
+            }
             let added_lines = match &context.request.scope {
                 MutationScope::ChangedSinceBase(diff) => {
+                    if !matches_mutation_include(context, &rel) {
+                        return None;
+                    }
                     let key = diff.key_for(&node.path, root)?;
                     // A file with only removed lines has no added line, and
                     // only its `reverted-change` mutants can select it.
@@ -568,16 +634,14 @@ fn select_files<'a>(context: &Context<'a>) -> (Vec<Candidate<'a>>, Vec<Unmatched
                     lines.sort_unstable();
                     Some(lines)
                 }
-                MutationScope::All => None,
-                MutationScope::Paths(paths) => {
-                    let mut selected = false;
-                    for (index, path) in paths.iter().enumerate() {
-                        if in_path(&node.path, root, path) {
-                            matched[index] = true;
-                            selected = true;
-                        }
+                MutationScope::All => {
+                    if !matches_mutation_include(context, &rel) {
+                        return None;
                     }
-                    if !selected {
+                    None
+                }
+                MutationScope::Paths(paths) => {
+                    if !mark_matching_paths(&node.path, root, paths, &mut matched) {
                         return None;
                     }
                     None
@@ -594,24 +658,7 @@ fn select_files<'a>(context: &Context<'a>) -> (Vec<Candidate<'a>>, Vec<Unmatched
         })
         .collect();
     candidates.sort_by(|left, right| left.rel.cmp(&right.rel));
-    let mut unmatched: Vec<UnmatchedPath> = match &context.request.scope {
-        MutationScope::Paths(paths) => paths
-            .iter()
-            .zip(&matched)
-            .filter(|(_, matched)| !**matched)
-            .map(|(path, _)| UnmatchedPath {
-                path: path.to_string_lossy().replace('\\', "/"),
-                reason: super::unmatched::reason(
-                    root,
-                    &root.join(path),
-                    context.inputs.ignore_patterns,
-                ),
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    unmatched.sort();
-    unmatched.dedup();
+    let unmatched = collect_unmatched_paths(context, &matched, &mutation_ignored);
     (candidates, unmatched)
 }
 

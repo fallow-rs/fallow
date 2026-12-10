@@ -1342,8 +1342,8 @@ impl FallowConfig {
     /// and deep-merged before this config's values are applied.
     ///
     /// User-supplied glob patterns (`entry`, `ignorePatterns`,
-    /// `dynamicallyLoaded`, `duplicates.ignore`, `similarCode.ignore`, `health.ignore`,
-    /// `health.thresholdOverrides[].files`, `boundaries.zones[].patterns`, `overrides[].files`,
+    /// `dynamicallyLoaded`, `duplicates.ignore`, `similarCode.ignore`, `mutation.include`,
+    /// `mutation.ignore`, `health.ignore`, `health.thresholdOverrides[].files`, `boundaries.zones[].patterns`, `overrides[].files`,
     /// `ignoreExports[].file`, `ignoreCatalogReferences[].consumer`) are
     /// validated against absolute paths, `..` traversal segments, and invalid
     /// glob syntax. Loading fails loud on any rejection so silent no-match
@@ -1515,8 +1515,8 @@ impl FallowConfig {
     /// time.
     ///
     /// Covered filesystem glob fields: `entry`, `ignorePatterns`, `ignoreFindings`,
-    /// `dynamicallyLoaded`, `duplicates.ignore`, `similarCode.ignore`, `health.ignore`,
-    /// `health.thresholdOverrides[].files`, `overrides[].files`, `ignoreExports[].file`,
+    /// `dynamicallyLoaded`, `duplicates.ignore`, `similarCode.ignore`, `mutation.include`,
+    /// `mutation.ignore`, `health.ignore`, `health.thresholdOverrides[].files`, `overrides[].files`, `ignoreExports[].file`,
     /// `ignoreCatalogReferences[].consumer`, `boundaries.zones[].patterns`,
     /// `boundaries.coverage.allowUnmatched`,
     /// plus every glob-bearing field on inline `framework[]` plugin
@@ -1647,7 +1647,8 @@ impl FallowConfig {
     ) {
         use super::glob_validation::{
             validate_user_dependency_globs, validate_user_finding_ignore_globs,
-            validate_user_globs, validate_user_ignore_pattern_globs, validate_user_specifier_globs,
+            validate_user_glob_set, validate_user_globs, validate_user_ignore_pattern_globs,
+            validate_user_specifier_globs,
         };
 
         validate_user_globs(&self.entry, "entry", errors);
@@ -1693,6 +1694,8 @@ impl FallowConfig {
             errors,
         );
         validate_user_globs(&self.similar_code.ignore, "similarCode.ignore", errors);
+        validate_user_glob_set(&self.mutation.include, "mutation.include", errors);
+        validate_user_glob_set(&self.mutation.ignore, "mutation.ignore", errors);
         validate_user_globs(&self.health.ignore, "health.ignore", errors);
         validate_user_globs(
             &self.health.shallow_directories.ignore,

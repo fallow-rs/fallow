@@ -1,0 +1,3 @@
+### Added
+
+- **`fallow mutation` supports `mutation.include` and `mutation.ignore` config glob lists.** Teams can now scope `--all` and changed-code mutation runs to specific paths and exclude tooling scripts or directories without adding them to top-level `ignorePatterns`, so `fallow check`, `fallow health`, and `fallow dupes` still analyze those files. Both keys use the same project-root-relative glob validation and matching rules as `health.ignore` and `duplicates.ignore`. Explicit positional CLI paths override `mutation.include`, while `mutation.ignore` takes precedence across all mutation scopes and reports `mutation-ignored` in `unmatched_path_reasons` when it excludes an explicit path. (Closes [#6130](https://github.com/fallow-rs/fallow/issues/6130))

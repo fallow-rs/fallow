@@ -125,6 +125,23 @@ read-only next steps. It never writes a test and never proposes a code change.
 - The script blocks of a component parse as one program for the side-effect
   and framework-config rules. A sink in a component template does not run when
   the module loads, so it does not prune the top-level mutants.
+- `mutation.include` and `mutation.ignore` filter source files for mutation
+  planning without changing discovery for `check`, `health`, or `dupes`. Both
+  keys accept project-root-relative globs validated with the shared path-glob
+  rules (a single `*` stays within one path segment; `**` crosses directories).
+  - Top-level `ignorePatterns` and built-in ignores run first during discovery.
+    `mutation.include` never restores a file that `ignorePatterns` excludes.
+  - `mutation.ignore` excludes matching source files from `--all`,
+    changed-code, and explicit positional path runs, and overrides
+    `mutation.include`.
+  - `mutation.include` restricts `--all` and changed-code runs when non-empty.
+    Omit it or pass `[]` to keep all non-ignored source files.
+  - Explicit positional CLI paths override `mutation.include`. When
+    `mutation.ignore` excludes every source file under an explicit CLI path,
+    `unmatched_path_reasons` reports `mutation-ignored` (human output prints
+    `mutation.ignore excludes it`). Test files, declaration files, and missing
+    paths keep their own unmatched reasons (`no-source-file`, `not-found`),
+    and files excluded by `ignorePatterns` keep `ignored`.
 
 ## Operators
 
@@ -5147,10 +5164,15 @@ reads files only. It runs no test.
   `--mutant-time-cap` wins. See [Mutant time cap](#mutant-time-cap).
 - `typecheck: true` turns on the survivor type check for each run.
   `--typecheck` turns it on for one run. No flag turns it off.
-- The section has no source globs and no timeout keys. `MutationRunOptions`
-  has no field for them, and a public key must have an effect. The section
-  rejects unknown keys, so a config with `include`, `exclude`, `timeoutFactor`
-  or `timeoutMs` fails to load. Add a key only together with its run option.
+- `include` and `ignore` are project-root-relative glob lists that narrow
+  mutation runs without changing `check`, `health`, or `dupes`. `include`
+  filters `--all` and changed-code runs when non-empty; explicit positional
+  CLI paths override `include`. `ignore` excludes matching files from `--all`,
+  changed-code, and explicit path runs and takes precedence over `include`.
+  Top-level `ignorePatterns` still run first during discovery.
+- The section has no timeout keys and rejects unknown keys, so a config with
+  `exclude`, `timeoutFactor` or `timeoutMs` fails to load. Add a key only
+  together with its run option.
 - The section is not part of the detection digest of dead-code findings.
 
 ## CI

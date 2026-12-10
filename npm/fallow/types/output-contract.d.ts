@@ -24387,9 +24387,11 @@ export interface MutationUnmatchedPath {
 path: string
 /**
  * Why the path selects no file, kebab-case: `not-found` (the path does
- * not exist), `ignored` (the ignore globs of the config exclude the
- * path or a file under it) or `no-source-file` (the path holds only
- * test code, declaration files or files outside the module graph).
+ * not exist), `ignored` (the `ignorePatterns` of the config or a built-in
+ * ignore exclude the path or a file under it), `mutation-ignored` (the
+ * `mutation.ignore` globs of the config exclude the path or a file under
+ * it) or `no-source-file` (the path holds only test code, declaration
+ * files or files outside the module graph).
  */
 reason: string
 }

@@ -248,6 +248,11 @@ pub struct MutationPlanInputs<'a> {
     /// The ignore globs of the config. They give the reason of an unmatched
     /// path. `None` when the caller has no config.
     pub ignore_patterns: Option<&'a fallow_config::IgnorePatternSet>,
+    /// Compiled `mutation.include` globs from the config, when non-empty.
+    /// `None` selects all non-ignored source files.
+    pub mutation_include: Option<&'a globset::GlobSet>,
+    /// Compiled `mutation.ignore` globs from the config, when non-empty.
+    pub mutation_ignore: Option<&'a globset::GlobSet>,
     /// The test entry patterns that a test runner reads. A file below
     /// `__tests__` without a test-file marker is a test only when one of
     /// them selects it. `None` when the caller has no plugin facts. The plan
@@ -411,6 +416,9 @@ pub enum UnmatchedReason {
     /// The `ignorePatterns` of the config, or a built-in ignore, exclude the
     /// path or a file under it.
     Ignored,
+    /// The `mutation.ignore` globs of the config exclude the path or a file
+    /// under it.
+    MutationIgnored,
     /// The path exists, but it holds only test code, declaration files or
     /// files outside the module graph.
     NoSourceFile,
@@ -597,6 +605,13 @@ pub enum MutationPlanError {
     /// The plugin stage failed, so the plan cannot read the framework config
     /// exports.
     Plugins(String),
+    /// A mutation config field failed validation or compilation.
+    InvalidConfig {
+        /// Config field name (for example `mutation.include`).
+        field: &'static str,
+        /// Underlying failure message.
+        message: String,
+    },
 }
 
 impl std::fmt::Display for MutationPlanError {
@@ -610,6 +625,7 @@ impl std::fmt::Display for MutationPlanError {
                 )
             }
             Self::Plugins(message) => write!(f, "the plugin stage failed: {message}"),
+            Self::InvalidConfig { field, message } => write!(f, "{field}: {message}"),
         }
     }
 }
@@ -694,6 +710,10 @@ pub fn plan_mutations_for_session_with(
     let mut setup_files = inventory.plugins.backend().setup_files();
     setup_files.extend(crate::core_backend::bun_preload_files(session.root()));
     let test_includes = inventory.plugins.backend().test_includes();
+    let mutation_include =
+        build_mutation_glob_set(&session.config().mutation.include, "mutation.include")?;
+    let mutation_ignore =
+        build_mutation_glob_set(&session.config().mutation.ignore, "mutation.ignore")?;
     let inputs = MutationPlanInputs {
         root: session.root(),
         graph,
@@ -702,6 +722,8 @@ pub fn plan_mutations_for_session_with(
         framework_config_exports: Some(&framework_config_exports),
         setup_files: &setup_files,
         ignore_patterns: Some(&session.config().ignore_patterns),
+        mutation_include: mutation_include.as_ref(),
+        mutation_ignore: mutation_ignore.as_ref(),
         test_includes: Some(&test_includes),
     };
     let staged = plan::build_staged(&inputs, request);
@@ -795,6 +817,37 @@ fn is_tool_config_glob(pattern: &str) -> bool {
     }
     let stem = name.split(['.', '{']).find(|part| !part.is_empty());
     stem.is_some_and(|stem| stem.ends_with("rc"))
+}
+
+/// Compile a non-empty mutation scope glob list (`mutation.include` or
+/// `mutation.ignore`) using the shared path glob rules.
+///
+/// Fails loud if any pattern or the combined glob set cannot compile so a
+/// broken config never silently widens scope or drops exclusions.
+fn build_mutation_glob_set(
+    patterns: &[String],
+    field: &'static str,
+) -> Result<Option<globset::GlobSet>, MutationPlanError> {
+    if patterns.is_empty() {
+        return Ok(None);
+    }
+    let mut builder = globset::GlobSetBuilder::new();
+    for pattern in patterns {
+        let glob = fallow_config::compile_path_glob(pattern).map_err(|error| {
+            MutationPlanError::InvalidConfig {
+                field,
+                message: format!("invalid glob '{pattern}': {error}"),
+            }
+        })?;
+        builder.add(glob);
+    }
+    builder
+        .build()
+        .map(Some)
+        .map_err(|error| MutationPlanError::InvalidConfig {
+            field,
+            message: format!("glob patterns cannot be compiled together: {error}"),
+        })
 }
 
 /// The tool config globs, each also tried under `**/`, because a glob is
