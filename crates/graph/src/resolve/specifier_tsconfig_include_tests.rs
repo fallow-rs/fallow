@@ -1,11 +1,12 @@
 //! Tests for the scope of `include` patterns in a referenced tsconfig.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use fallow_types::discover::FileId;
 use tempfile::tempdir;
 
-use super::tests::with_ctx_at_root;
+use super::tests::{with_ctx_at_root, with_ctx_at_root_and_files};
 use crate::resolve::ResolveResult;
 
 /// Issue #3946: a referenced tsconfig whose `include` starts with `./`
@@ -231,4 +232,141 @@ fn glob_values_match_keeps_single_star_in_one_segment() {
         &question,
         Path::new("/repo/src/a/b.ts")
     ));
+}
+
+/// Write an outer project with a `#testing/*` tsconfig alias and an inner
+/// analysed root with the same alias in `package.json` `imports`. Both
+/// projects hold `testing/commands.ts`. The inner root gets its own
+/// tsconfig, which excludes `tool.ts`, only when `inner_tsconfig` is true.
+/// The returned folders are canonical, as the CLI passes a canonical root.
+fn write_nested_checkout(temp: &Path, inner_tsconfig: bool) -> (PathBuf, PathBuf) {
+    let outer = dunce::canonicalize(temp).unwrap();
+    let inner = outer.join("inner");
+    fs::create_dir_all(outer.join("testing")).unwrap();
+    fs::create_dir_all(inner.join("testing")).unwrap();
+    let alias = r##"{"compilerOptions":{"paths":{"#testing/*":["./testing/*"]}}}"##;
+    fs::write(outer.join("tsconfig.json"), alias).unwrap();
+    if inner_tsconfig {
+        fs::write(
+            inner.join("tsconfig.json"),
+            r##"{"compilerOptions":{"paths":{"#testing/*":["./testing/*"]}},"exclude":["tool.ts"]}"##,
+        )
+        .unwrap();
+    }
+    fs::write(
+        inner.join("package.json"),
+        r##"{"name":"inner","type":"module","imports":{"#testing/*":"./testing/*"}}"##,
+    )
+    .unwrap();
+    fs::write(outer.join("testing/commands.ts"), "export const a = 1;\n").unwrap();
+    fs::write(inner.join("testing/commands.ts"), "export const a = 1;\n").unwrap();
+    fs::write(inner.join("tool.ts"), "").unwrap();
+    (outer, inner)
+}
+
+/// Issue #6116: the project tsconfig excludes the importing file, so
+/// `oxc_resolver` walks up to a tsconfig above the analysed root. That
+/// tsconfig must not decide `paths` for a file inside the root. The alias
+/// resolves to the file inside the root instead of the outer copy.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn tsconfig_above_root_does_not_decide_paths_for_excluded_file() {
+    let temp = tempdir().unwrap();
+    let (_, inner) = write_nested_checkout(temp.path(), true);
+    let commands = inner.join("testing/commands.ts");
+    let files = [(commands.as_path(), FileId(1))];
+
+    with_ctx_at_root_and_files(&inner, &files, |ctx| {
+        let result =
+            super::resolve_specifier(ctx, &inner.join("tool.ts"), "#testing/commands.ts", false);
+        assert!(
+            matches!(result, ResolveResult::InternalModule(FileId(1))),
+            "alias must resolve inside the root, got {result:?}"
+        );
+    });
+}
+
+/// A root without its own tsconfig, such as a workspace package analysed
+/// with `--root`, keeps the `paths` of the tsconfig above it.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn tsconfig_above_root_still_applies_when_root_has_no_tsconfig() {
+    let temp = tempdir().unwrap();
+    let (outer, inner) = write_nested_checkout(temp.path(), false);
+    let commands = inner.join("testing/commands.ts");
+    let files = [(commands.as_path(), FileId(1))];
+
+    with_ctx_at_root_and_files(&inner, &files, |ctx| {
+        let result =
+            super::resolve_specifier(ctx, &inner.join("tool.ts"), "#testing/commands.ts", false);
+        let ResolveResult::ExternalFile(path) = result else {
+            panic!("the outer tsconfig alias must still apply, got {result:?}");
+        };
+        assert_eq!(path, outer.join("testing/commands.ts"));
+    });
+}
+
+/// A tsconfig above the root without `paths` must not change the result.
+/// The project tsconfig excludes the importer and maps the alias to a file
+/// that does not exist. The `package.json` `imports` entry still resolves it,
+/// as it does when no tsconfig exists above the root.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn tsconfig_above_root_without_paths_keeps_package_imports() {
+    let temp = tempdir().unwrap();
+    let (outer, inner) = write_nested_checkout(temp.path(), true);
+    fs::write(outer.join("tsconfig.json"), "{}").unwrap();
+    fs::write(
+        inner.join("tsconfig.json"),
+        r##"{"compilerOptions":{"paths":{"#testing/*":["./missing/*"]}},"exclude":["tool.ts"]}"##,
+    )
+    .unwrap();
+    let commands = inner.join("testing/commands.ts");
+    let files = [(commands.as_path(), FileId(1))];
+
+    with_ctx_at_root_and_files(&inner, &files, |ctx| {
+        let result =
+            super::resolve_specifier(ctx, &inner.join("tool.ts"), "#testing/commands.ts", false);
+        assert!(
+            matches!(result, ResolveResult::InternalModule(FileId(1))),
+            "package imports must resolve the alias, got {result:?}"
+        );
+    });
+}
+
+/// A solution tsconfig above the root that references a tsconfig inside the
+/// root must not select that tsconfig. The project tsconfig does not
+/// reference it, so its `paths` do not count.
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn tsconfig_above_root_does_not_select_unreferenced_inner_config() {
+    let temp = tempdir().unwrap();
+    let (outer, inner) = write_nested_checkout(temp.path(), true);
+    fs::write(
+        outer.join("tsconfig.json"),
+        r#"{"files":[],"include":[],"references":[{"path":"./inner/tsconfig.tools.json"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        inner.join("tsconfig.tools.json"),
+        r##"{"compilerOptions":{"paths":{"#testing/*":["./wrong/*"]}},"files":["tool.ts"]}"##,
+    )
+    .unwrap();
+    fs::create_dir_all(inner.join("wrong")).unwrap();
+    fs::write(inner.join("wrong/commands.ts"), "export const a = 1;\n").unwrap();
+    let commands = inner.join("testing/commands.ts");
+    let wrong = inner.join("wrong/commands.ts");
+    let files = [
+        (commands.as_path(), FileId(1)),
+        (wrong.as_path(), FileId(2)),
+    ];
+
+    with_ctx_at_root_and_files(&inner, &files, |ctx| {
+        let result =
+            super::resolve_specifier(ctx, &inner.join("tool.ts"), "#testing/commands.ts", false);
+        assert!(
+            matches!(result, ResolveResult::InternalModule(FileId(1))),
+            "the unreferenced inner config must not decide paths, got {result:?}"
+        );
+    });
 }

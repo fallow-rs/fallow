@@ -525,6 +525,7 @@ pub(super) struct TsconfigCache {
         DashMap<PathBuf, Option<Arc<super::tsconfig_scope::CompiledTsconfigScope>>, FxBuildHasher>,
     references: DashMap<PathBuf, Arc<[PathBuf]>, FxBuildHasher>,
     nearest: DashMap<PathBuf, Option<PathBuf>, FxBuildHasher>,
+    unowned: DashMap<PathBuf, bool, FxBuildHasher>,
 }
 
 impl TsconfigCache {
@@ -597,6 +598,17 @@ impl TsconfigCache {
         let found = find();
         self.nearest.insert(dir.to_path_buf(), found.clone());
         found
+    }
+
+    /// Return whether the tsconfig files inside the root leave a source file
+    /// unowned, computing it on first miss.
+    pub fn unowned(&self, from_file: &Path, compute: impl FnOnce() -> bool) -> bool {
+        if let Some(entry) = self.unowned.get(from_file) {
+            return *entry;
+        }
+        let unowned = compute();
+        self.unowned.insert(from_file.to_path_buf(), unowned);
+        unowned
     }
 
     /// Return the cached tsconfig chain for a source file, if one exists.

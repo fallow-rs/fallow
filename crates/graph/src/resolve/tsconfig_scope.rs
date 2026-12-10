@@ -46,6 +46,54 @@ fn nearest_tsconfig_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<P
     })
 }
 
+/// True when the analysed root has a tsconfig on the walk from `from_file` up
+/// to the root, and no tsconfig of that walk contains the file.
+///
+/// A tsconfig contains the file through its `files`, `include` and `exclude`,
+/// or through a direct reference that contains the file. This is the test
+/// that the tsconfig discovery of `oxc_resolver` applies to each directory.
+/// When this function returns true, that discovery would continue above the
+/// root. The result is cached for each file.
+pub(super) fn root_tsconfigs_leave_file_unowned(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+) -> bool {
+    if !from_file.starts_with(ctx.root) {
+        return false;
+    }
+    ctx.tsconfig_cache.unowned(from_file, || {
+        let mut probe = from_file.to_path_buf();
+        let mut found = false;
+        while let Some(tsconfig) = nearest_tsconfig_path(ctx, &probe) {
+            found = true;
+            if tsconfig_or_reference_applies(ctx, &tsconfig, from_file) {
+                return false;
+            }
+            let Some(dir) = tsconfig.parent() else {
+                break;
+            };
+            if dir == ctx.root {
+                break;
+            }
+            // `nearest_tsconfig_path` starts at the parent of its argument, so
+            // the next lookup starts above this directory.
+            probe = dir.to_path_buf();
+        }
+        found
+    })
+}
+
+fn tsconfig_or_reference_applies(
+    ctx: &ResolveContext<'_>,
+    tsconfig: &Path,
+    from_file: &Path,
+) -> bool {
+    tsconfig_applies_to_file(ctx, tsconfig, from_file)
+        || tsconfig_references(ctx, tsconfig)
+            .iter()
+            .any(|reference| tsconfig_applies_to_file(ctx, reference, from_file))
+}
+
 /// The tsconfig files whose `paths`, `baseUrl` and `rootDirs` count for
 /// `from_file`, in lookup order.
 ///
@@ -92,19 +140,34 @@ pub(super) fn collect_local_tsconfig_chain(
     };
     chain.push(tsconfig_path.to_path_buf());
 
-    let root = ctx.root;
-    let references = ctx.tsconfig_cache.references(tsconfig_path, || {
-        let tsconfig_dir = tsconfig_path.parent().unwrap_or(root);
-        referenced_tsconfig_paths(tsconfig_dir, &json)
-            .into_iter()
-            .filter(|reference| reference.traced_is_file())
-            .collect()
-    });
+    let references = tsconfig_references_of(ctx, tsconfig_path, &json);
     for reference in references.iter() {
         if tsconfig_applies_to_file(ctx, reference, from_file) {
             collect_local_tsconfig_chain(ctx, from_file, reference, chain, seen);
         }
     }
+}
+
+/// The `references` of a tsconfig that point to an existing file.
+fn tsconfig_references(ctx: &ResolveContext<'_>, tsconfig_path: &Path) -> Arc<[PathBuf]> {
+    match read_tsconfig_json_cached(ctx, tsconfig_path) {
+        Some(json) => tsconfig_references_of(ctx, tsconfig_path, &json),
+        None => Arc::from([]),
+    }
+}
+
+fn tsconfig_references_of(
+    ctx: &ResolveContext<'_>,
+    tsconfig_path: &Path,
+    json: &Value,
+) -> Arc<[PathBuf]> {
+    ctx.tsconfig_cache.references(tsconfig_path, || {
+        let tsconfig_dir = tsconfig_path.parent().unwrap_or(ctx.root);
+        referenced_tsconfig_paths(tsconfig_dir, json)
+            .into_iter()
+            .filter(|reference| reference.traced_is_file())
+            .collect()
+    })
 }
 
 fn referenced_tsconfig_paths(base_dir: &Path, json: &Value) -> Vec<PathBuf> {

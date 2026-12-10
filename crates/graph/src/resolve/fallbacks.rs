@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use fallow_types::discover::FileId;
 use rustc_hash::FxHashMap;
 
-use super::package_manifests::PackageManifests;
 use super::path_info::{extract_package_name, is_bare_specifier, is_valid_package_name};
 use super::types::{
     MISSING_ONLY_OUTPUT_DIRS, OUTPUT_DIRS, PackageManifestInfo, ResolveContext, ResolveResult,
     SOURCE_EXTS,
 };
+use super::{file_attempt::resolve_file_in_root, package_manifests::PackageManifests};
 use crate::read_trace::TracedPath;
 
 #[path = "fallbacks_package_map.rs"]
@@ -143,7 +143,7 @@ fn try_resolve_scss(
     specifier: &str,
 ) -> Option<ResolveResult> {
     super::work::note_oxc_resolve();
-    let resolved = ctx.resolver.resolve_file(from_file, specifier).ok()?;
+    let resolved = resolve_file_in_root(ctx, ctx.resolver, from_file, specifier).ok()?;
     let resolved_path = resolved.path();
 
     if let Some(&file_id) = ctx.raw_path_to_id.get(resolved_path) {
