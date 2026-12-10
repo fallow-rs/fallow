@@ -210,11 +210,20 @@ fn the_default_cap_is_off_in_a_kill_matrix_run() {
 
 #[test]
 fn a_capped_timeout_lists_each_covering_test_and_retries_its_kept_tests() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Arc::new(crate::mutation::result_cache::ResultCache::open(
+        &dir.path().join(".fallow/mutation"),
+        dir.path(),
+        "vitest",
+        crate::mutation::result_cache::KeyFiles::default(),
+    ));
     let spawner = FakeSpawner::new(script(
         |_| wide_dry(),
         |_, run| Ok(run_result(run, RunStatus::Timeout, None)),
     ));
-    let outcome = run_schedule(&spawner, &plan(&["m1"]), &capped_config()).expect("run");
+    let mut run_config = capped_config();
+    run_config.cache = Some(Arc::clone(&cache) as Arc<dyn ResultLookup>);
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &run_config).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::Timeout);
     assert_eq!(
         runs_of(&spawner, "m1"),
@@ -226,6 +235,11 @@ fn a_capped_timeout_lists_each_covering_test_and_retries_its_kept_tests() {
         [tid("t1"), tid("t2"), tid("t3")]
     );
     assert!(outcome.capped.is_empty(), "a timeout is no cap pending");
+    assert!(
+        !outcome.cache_keys.contains_key("m1"),
+        "a timeout that left later stages unrun must not cache under the full key"
+    );
+    assert_eq!(cache.record(&outcome).stored, 0);
 }
 
 #[test]

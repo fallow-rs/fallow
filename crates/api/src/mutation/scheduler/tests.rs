@@ -2318,6 +2318,8 @@ impl ResultLookup for FakeCache {
             kill_matrix_complete: false,
             killed_by: Some(tid("t1")),
             duration_ms: Some(3),
+            retried: false,
+            timeout_cause: None,
         })
     }
 }
@@ -3527,6 +3529,8 @@ impl ResultLookup for CachedNewKiller {
             kill_matrix_complete: false,
             killed_by: Some(tid("t2")),
             duration_ms: Some(3),
+            retried: false,
+            timeout_cause: None,
         })
     }
 }
@@ -3658,6 +3662,8 @@ fn each_final_result_reaches_the_journal_before_the_schedule_returns() {
                     kill_matrix_complete: false,
                     killed_by: Some(tid("t1")),
                     duration_ms: Some(12),
+                    retried: false,
+                    timeout_cause: None,
                 }
             ),
             (
@@ -3669,6 +3675,8 @@ fn each_final_result_reaches_the_journal_before_the_schedule_returns() {
                     kill_matrix_complete: false,
                     killed_by: None,
                     duration_ms: Some(12),
+                    retried: true,
+                    timeout_cause: None,
                 }
             ),
         ],
@@ -3712,6 +3720,8 @@ fn a_resumed_result_skips_the_run_and_a_changed_key_runs_again() {
         kill_matrix_complete: false,
         killed_by: Some(tid(test)),
         duration_ms: Some(3),
+        retried: false,
+        timeout_cause: None,
     };
     let journal = Arc::new(FakeJournal {
         resume: FxHashMap::from_iter([

@@ -2672,12 +2672,14 @@ example in a workspace package, are not in the key. A change to them does not
 invalidate a stored result. Each cache entry records this limit in
 `not_keyed`, and the report repeats it in `cache.not_keyed`.
 
-- A `timeout`, `flaky`, `runtime_error` or `pending` result is never stored.
-  A control run (see Run-path self-check) is never stored.
-  A timeout depends on the load of the machine. A survivor that the time
-  budget left without a retry is not stored. A survivor of a run without a
-  dropped covering test (see Baseline failures) is not stored, because the
-  key covers that test.
+- A `flaky`, `runtime_error`, or `pending` result is never stored. A control
+  run (see Run-path self-check) is never stored. A confirmed `timeout` result
+  is stored with its `timeout_cause` (from a settled loop budget, a fast
+  control run, or a doubled-timeout retry). A survivor or timeout that the
+  time budget left without a retry is not stored. A survivor or timeout of a
+  run that dropped a covering test (see Baseline failures), or a timeout that
+  left covering tests unchecked because of a time cap, halted split, or
+  expired budget, is not stored, because the key covers all covering tests.
 - A reused result has `cached: true` in `mutants[]`. It counts in the score
   and the coverage the same as a result of this run.
 - `cache` in the report gives `hits`, `stored`, `dry_run_hits`,

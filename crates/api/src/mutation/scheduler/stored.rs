@@ -2,7 +2,7 @@
 //! journal of an interrupted run, and the journal writes of a running
 //! schedule.
 
-use fallow_output::MutantStatus;
+use fallow_output::{MutantStatus, MutantTimeoutCause};
 use rustc_hash::FxHashMap;
 
 use super::super::protocol::Ready;
@@ -24,6 +24,10 @@ pub struct CachedResult {
     /// True only for exact requested membership with terminal pass or fail results.
     pub kill_matrix_complete: bool,
     pub duration_ms: Option<u64>,
+    /// True when the stored status came from a first run and a retry.
+    pub retried: bool,
+    /// What stopped a cached `timeout` run. `None` for each other status.
+    pub timeout_cause: Option<MutantTimeoutCause>,
 }
 
 /// Looks up the result of a mutant from an earlier run.
@@ -108,12 +112,18 @@ fn stored_outcome(
         covering_tests,
         static_mutant,
         duration_ms: hit.duration_ms,
-        // The cache and the journal keep a survivor only after its retry.
-        retried: hit.status == MutantStatus::Survived,
+        // The cache records whether the stored result was retried. The journal
+        // has no `retried` field yet and stores a survivor only after its retry.
+        retried: match source {
+            StoredSource::Cache => hit.retried,
+            StoredSource::Journal => hit.retried || hit.status == MutantStatus::Survived,
+        },
         attempts: Vec::new(),
         cached: source == StoredSource::Cache,
         resumed: source == StoredSource::Journal,
-        timeout_cause: None,
+        timeout_cause: hit
+            .timeout_cause
+            .filter(|_| hit.status == MutantStatus::Timeout),
         failure_kind: None,
     }
 }
@@ -231,6 +241,8 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
             kill_matrix_complete: attempt.kill_matrix_complete,
             killed_by: attempt.killed_by.clone(),
             duration_ms: attempt.duration_ms,
+            retried: false,
+            timeout_cause: None,
         },
     );
 }
@@ -285,6 +297,8 @@ pub(super) fn journal_retry(
                         && retry.kill_matrix_complete,
                     killed_by: retry.killed_by.clone(),
                     duration_ms: retry.duration_ms,
+                    retried: true,
+                    timeout_cause: None,
                 },
             );
         }
@@ -300,6 +314,8 @@ pub(super) fn journal_retry(
             kill_matrix_complete: retry.kill_matrix_complete,
             killed_by: retry.killed_by.clone(),
             duration_ms: retry.duration_ms,
+            retried: true,
+            timeout_cause: None,
         },
         MutantStatus::Survived if retry.dropped_tests.is_empty() => CachedResult {
             status: MutantStatus::Survived,
@@ -307,6 +323,8 @@ pub(super) fn journal_retry(
             kill_matrix_complete: retry.kill_matrix_complete,
             killed_by: None,
             duration_ms: first_ms,
+            retried: true,
+            timeout_cause: None,
         },
         _ => return,
     };
@@ -332,6 +350,8 @@ pub(super) fn journal_timeout_confirmation(
                 kill_matrix_complete: confirm.kill_matrix_complete,
                 killed_by: confirm.killed_by.clone(),
                 duration_ms: confirm.duration_ms,
+                retried: true,
+                timeout_cause: None,
             },
             MutantStatus::Survived if confirm.dropped_tests.is_empty() => CachedResult {
                 status: MutantStatus::Survived,
@@ -339,6 +359,8 @@ pub(super) fn journal_timeout_confirmation(
                 kill_matrix_complete: confirm.kill_matrix_complete,
                 killed_by: None,
                 duration_ms: entry.retry_duration.or(confirm.duration_ms),
+                retried: true,
+                timeout_cause: None,
             },
             _ => return,
         },
@@ -358,6 +380,8 @@ pub(super) fn journal_timeout_confirmation(
                 kill_matrix_complete: *kill_matrix_complete && confirm.kill_matrix_complete,
                 killed_by: confirm.killed_by.clone(),
                 duration_ms: confirm.duration_ms,
+                retried: true,
+                timeout_cause: None,
             }
         }
     };

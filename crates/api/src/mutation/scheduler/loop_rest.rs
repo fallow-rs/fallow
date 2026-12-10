@@ -60,13 +60,13 @@ impl Worker<'_> {
         (job, caps): (&Job, Capabilities),
         rest: &[String],
         worker_mode: Option<RunWorkerMode>,
-        attempt: Attempt,
+        mut attempt: Attempt,
     ) -> Attempt {
-        if rest.is_empty()
-            || attempt.status != MutantStatus::Timeout
-            || self.link.is_none()
-            || reserve::expired(self.config)
-        {
+        if rest.is_empty() || attempt.status != MutantStatus::Timeout {
+            return attempt;
+        }
+        if self.link.is_none() || reserve::expired(self.config) {
+            attempt.unchecked_tests = true;
             return attempt;
         }
         if !caps.hot_switch || (job.static_mutant && !caps.fresh_modules_per_run) {
@@ -82,13 +82,16 @@ impl Worker<'_> {
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let Some(link) = self.link.as_mut() else {
+            attempt.unchecked_tests = true;
             return attempt;
         };
         let Ok(Response::Run(result)) = link.request(&request, watchdog) else {
             self.reset();
+            attempt.unchecked_tests = true;
             return attempt;
         };
         let Ok((status, killed_by)) = self.memo.modes.classified(job, rest, &result) else {
+            attempt.unchecked_tests = true;
             return attempt;
         };
         if status != MutantStatus::Killed || is_load_kill(&result, status, killed_by.as_ref()) {

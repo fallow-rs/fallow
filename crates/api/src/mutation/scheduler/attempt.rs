@@ -29,6 +29,7 @@ impl Attempt {
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
             capped: None,
+            unchecked_tests: false,
         }
     }
 
@@ -50,6 +51,7 @@ impl Attempt {
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
             capped: None,
+            unchecked_tests: false,
         }
     }
 
@@ -80,6 +82,7 @@ impl Attempt {
             error_kill_unconfirmed: false,
             synthetic_survivor: false,
             capped: None,
+            unchecked_tests: false,
         }
     }
 

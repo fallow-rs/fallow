@@ -1,6 +1,7 @@
 //! The result cache of mutation runs.
 //!
-//! A run stores the result of each killed or survived mutant under a key.
+//! A run stores the result of each killed, confirmed survived, or confirmed
+//! timeout mutant under a key.
 //! A later run uses the stored result, and does not run the mutant, when the
 //! key is equal. The key hashes these parts:
 //!
@@ -32,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use fallow_engine::mutation::{MutationPlan, RUNNER_CONFIG_MODULES};
-use fallow_output::MutantStatus;
+use fallow_output::{MutantStatus, MutantTimeoutCause};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -52,7 +53,7 @@ pub const RESULT_CACHE_FILE: &str = "results.json";
 const MAX_RESULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 /// The version of the key and of the file format. A change to the key
 /// parts or to the file shape needs a new version.
-const FORMAT_VERSION: u32 = 10;
+const FORMAT_VERSION: u32 = 11;
 /// The most entries that the file keeps.
 pub const MAX_ENTRIES: usize = 20_000;
 /// The inputs of a test that the key does not hash.
@@ -271,6 +272,10 @@ struct Entry {
     kill_matrix_complete: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    retried: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout_cause: Option<MutantTimeoutCause>,
     /// The inputs of a test that the key does not hash.
     not_keyed: Vec<String>,
     /// The generation of the last run that stored or used the entry.
@@ -285,13 +290,15 @@ struct CacheFile {
     entries: BTreeMap<String, Entry>,
 }
 
-/// True for a status that the cache stores. A timeout depends on the load
-/// of the machine, and a flaky or runtime error result asks for a new run.
-const fn is_cacheable(status: MutantStatus) -> bool {
-    matches!(
-        status,
-        MutantStatus::Killed | MutantStatus::Survived | MutantStatus::NotKilledByTarget
-    )
+/// True for a status and timeout cause that the cache stores. Confirmed
+/// timeouts stay deterministic for unchanged inputs and always carry their
+/// cause; flaky, pending, and runtime error results ask for a new run.
+const fn is_cacheable(status: MutantStatus, timeout_cause: Option<MutantTimeoutCause>) -> bool {
+    match status {
+        MutantStatus::Killed | MutantStatus::Survived | MutantStatus::NotKilledByTarget => true,
+        MutantStatus::Timeout => timeout_cause.is_some(),
+        _ => false,
+    }
 }
 
 /// The files that the key reads, from the mutation plan.
@@ -374,7 +381,9 @@ impl ResultCache {
             .and_then(|bytes| serde_json::from_slice::<CacheFile>(&bytes).ok())
             .filter(|state| state.format_version == FORMAT_VERSION)
             .map(|mut state| {
-                state.entries.retain(|_, entry| is_cacheable(entry.status));
+                state
+                    .entries
+                    .retain(|_, entry| is_cacheable(entry.status, entry.timeout_cause));
                 state
             })
             .unwrap_or_default();
@@ -553,7 +562,7 @@ impl ResultCache {
     }
 
     /// Adds the stored results of `outcome` and returns the counts. Only a
-    /// killed mutant, or a survivor that a retry confirmed, is stored.
+    /// killed mutant, a confirmed survivor, or a confirmed timeout is stored.
     pub fn record(&self, outcome: &ScheduleOutcome) -> CacheCounts {
         let mut counts = CacheCounts {
             hits: outcome
@@ -572,7 +581,7 @@ impl ResultCache {
                 continue;
             };
             if result.cached
-                || !is_cacheable(result.status)
+                || !is_cacheable(result.status, result.timeout_cause)
                 || outcome.unretried.contains(id)
                 || ((key.starts_with("matrix:")
                     || key.starts_with("targets:")
@@ -590,6 +599,10 @@ impl ResultCache {
                     kill_matrix_complete: result.kill_matrix_complete,
                     killed_by: result.killed_by.clone(),
                     duration_ms: result.duration_ms,
+                    retried: result.retried,
+                    timeout_cause: result
+                        .timeout_cause
+                        .filter(|_| result.status == MutantStatus::Timeout),
                     not_keyed: NOT_KEYED.iter().map(|&item| item.to_owned()).collect(),
                     generation,
                 },
@@ -687,6 +700,10 @@ impl ResultLookup for ResultCache {
                     kill_matrix_complete: entry.kill_matrix_complete,
                     killed_by: entry.killed_by.clone(),
                     duration_ms: entry.duration_ms,
+                    retried: entry.retried,
+                    timeout_cause: entry
+                        .timeout_cause
+                        .filter(|_| entry.status == MutantStatus::Timeout),
                 }
             });
         drop(state);

@@ -126,8 +126,19 @@ impl Split {
         let attempts = std::mem::take(&mut state.attempts);
         drop(state);
         let wall = now.saturating_duration_since(self.started);
+        let incomplete_parts = attempts.len() < self.parts
+            || attempts.iter().any(|(_, attempt)| {
+                matches!(
+                    attempt.status,
+                    MutantStatus::Pending | MutantStatus::RuntimeError | MutantStatus::Flaky
+                )
+            });
         let merged = self.merge(attempts, wall);
-        Some((self.job.clone(), merged, wall))
+        let mut whole = self.job.clone();
+        if merged.status == MutantStatus::Timeout && incomplete_parts {
+            whole.cache_key = None;
+        }
+        Some((whole, merged, wall))
     }
 
     /// The attempt of the whole job from the attempts of its parts.
@@ -198,6 +209,7 @@ impl Split {
             },
             error_kill_unconfirmed,
             synthetic_survivor,
+            unchecked_tests: attempts.iter().any(|(_, attempt)| attempt.unchecked_tests),
             ..decisive
         }
     }
@@ -699,6 +711,26 @@ mod tests {
                 "the loop check of {loop_part} detects the mutant on its own"
             );
         }
+    }
+
+    #[test]
+    fn a_settled_timeout_with_a_pending_sibling_clears_the_cache_key() {
+        let settled_timeout = Attempt {
+            settled: true,
+            timeout_cause: Some(MutantTimeoutCause::LoopCheck),
+            ..of(MutantStatus::Timeout)
+        };
+        let (split, started) = split_of(2);
+        assert!(split.end("a::t", Some(settled_timeout), started).is_none());
+        let (whole, merged, _) = split
+            .end("c::t", Some(of(MutantStatus::Pending)), started)
+            .expect("ended");
+        assert_eq!(merged.status, MutantStatus::Timeout);
+        assert!(merged.settled);
+        assert_eq!(
+            whole.cache_key, None,
+            "a split timeout with a halted pending sibling must not cache under the full key"
+        );
     }
 
     #[test]
