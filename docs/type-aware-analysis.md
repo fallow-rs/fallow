@@ -395,7 +395,8 @@ finds, sorted by path. An `unavailable` result also holds these items, with
 no other `data` field. Each item has these fields:
 
 - `path`: the root-relative path of the file, with `/` separators. For a
-  requested entry point, it is the path of the request.
+  requested entry point, it is the path of the request without `./` and
+  empty segments.
 - `projects`: the sorted config paths of the owner projects.
 - `status` and `reason_code`: `complete` when each owner project is ready and
   loads the file as a source file, `partial` when only some owner projects
@@ -408,11 +409,14 @@ no other `data` field. Each item has these fields:
   evidence limit.
 
 The owner projects of an entry point are the selected projects that name the
-file in their root files (`files` and `include` of the tsconfig). When no
-selected project names the file, the owner projects are the selected projects
-that load the file. A project loads each file that it imports, so this rule
-keeps a consumer project with diagnostics out of the status of a library
-entry point. Only the ready owner projects of an entry point make its
+file in their root files (`files` and `include` of the tsconfig). A project
+loads each file that it imports, so this rule keeps a consumer project with
+diagnostics out of the status of a library entry point. When no selected
+project names the file, the owner projects are the selected projects that
+load the file as a source file. When no project does that either, the owner
+projects are the selected projects whose program loads the file, for example
+a declaration file that a source file imports. Such an owner gives
+`unknown-entry-point`. Only the ready owner projects of an entry point make its
 entries, also for an entry point that discovery found in another project.
 `entries[].entry_point_indexes` holds the sorted indexes of the entry points
 that expose the entry. The companion joins two entries that differ only in

@@ -85,21 +85,20 @@ fn validate_api_surface_data(
     Ok(())
 }
 
-/// An unavailable result has no entry data. When it reports the entry
-/// points, the rows must follow the rules of a decoded result.
+/// An unavailable result has no entry data, but it reports a row for each
+/// requested entry point. Each row must be unavailable and count no entries.
 fn check_unavailable_entry_points(
     query: &SemanticQuery,
     result: &SemanticQueryResponse,
 ) -> Result<(), TypeAwareError> {
-    let Some(rows) = result.data.get("entry_points") else {
-        return Ok(());
-    };
-    let rows: Vec<ApiSurfaceEntryPointData> =
-        serde_json::from_value(rows.clone()).map_err(|error| {
+    let rows = match result.data.get("entry_points") {
+        Some(rows) => serde_json::from_value(rows.clone()).map_err(|error| {
             TypeAwareError::from(format!(
                 "failed to decode type-aware API entry points: {error}"
             ))
-        })?;
+        })?,
+        None => Vec::new(),
+    };
     let valid = rows_match_request(query, &rows)
         && rows.iter().all(|row| {
             row.is_consistent()
@@ -116,7 +115,7 @@ fn check_unavailable_entry_points(
 }
 
 /// A query with entry points gets one row for each of them, in request
-/// order.
+/// order. The paths match after [`normalized_path`].
 fn rows_match_request(query: &SemanticQuery, rows: &[ApiSurfaceEntryPointData]) -> bool {
     let SemanticQuery::ApiSurface { entry_points, .. } = query else {
         return false;
@@ -126,13 +125,24 @@ fn rows_match_request(query: &SemanticQuery, rows: &[ApiSurfaceEntryPointData]) 
             && rows
                 .iter()
                 .zip(entry_points)
-                .all(|(row, path)| row.path == *path))
+                .all(|(row, path)| normalized_path(&row.path) == normalized_path(path)))
 }
 
-/// The rows match the request, each entry names at least one known row in
-/// sorted order without duplicates, and no row returns more entries than it
-/// counts or counts more entries than the result holds.
+/// A root-relative path without `.` segments and empty segments, so
+/// `./src/a.ts` and `src//a.ts` both give `src/a.ts`.
+fn normalized_path(path: &str) -> String {
+    path.split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The rows match the request, and each entry names at least one known row
+/// in sorted order without duplicates. An unavailable row has no entries. A
+/// result with all its entries returns exactly `entry_count` entries for each
+/// row. A truncated result returns at most `entry_count` entries for a row.
 fn entry_points_are_valid(query: &SemanticQuery, data: &ApiSurfaceData) -> bool {
+    let untruncated = data.entries.len() == data.total_entry_count;
     let count = data.entry_points.len();
     let mut returned = vec![0_usize; count];
     let indexes_are_valid = data.entries.iter().all(|entry| {
@@ -154,8 +164,14 @@ fn entry_points_are_valid(query: &SemanticQuery, data: &ApiSurfaceData) -> bool 
             .iter()
             .zip(returned)
             .all(|(row, returned)| {
+                let count_matches = if untruncated {
+                    returned == row.entry_count
+                } else {
+                    returned <= row.entry_count
+                };
                 row.is_consistent()
-                    && returned <= row.entry_count
+                    && count_matches
+                    && (returned == 0 || row.status != SemanticCompleteness::Unavailable)
                     && row.entry_count <= data.total_entry_count
             })
 }
@@ -305,16 +321,19 @@ fn attach_or_add_private_type_leak(results: &mut AnalysisResults, upsert: Privat
 }
 
 /// True for a relative path with `/` separators that stays below the root.
-/// A colon or a backslash is a valid file name character outside Windows, so
-/// only a Windows drive prefix is refused.
+///
+/// The companion sends root-relative paths with `/`. So the check refuses
+/// only an absolute path and a `..` segment. An absolute path starts with `/`
+/// or `\`, or with a drive letter, a colon and a separator (`C:/x`). A colon
+/// or a backslash elsewhere is a valid file name character outside Windows,
+/// so `a:v1.ts` passes.
 fn is_root_relative(file: &str) -> bool {
-    let drive_prefix =
-        matches!(file.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
-    !drive_prefix
-        && !file.starts_with('/')
-        && file
-            .split('/')
-            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+    let absolute = file.starts_with(['/', '\\'])
+        || matches!(
+            file.as_bytes(),
+            [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic()
+        );
+    !file.is_empty() && !absolute && file.split('/').all(|segment| segment != "..")
 }
 
 #[cfg(test)]
@@ -403,10 +422,10 @@ mod tests {
         }
     }
 
-    fn entry_point_query(path: &str) -> SemanticQuery {
+    fn entry_point_query(paths: &[&str]) -> SemanticQuery {
         SemanticQuery::ApiSurface {
             id: 0,
-            entry_points: vec![path.to_string()],
+            entry_points: paths.iter().map(ToString::to_string).collect(),
             include_cycles: false,
             private_leak_candidates: Vec::new(),
             evidence_limit: None,
@@ -423,29 +442,44 @@ mod tests {
         })
     }
 
-    fn entry_point_data(rows: &serde_json::Value, indexes: &serde_json::Value) -> ApiSurfaceData {
-        let symbol = json!({
-            "path": "src/index.ts",
-            "namespace": "value",
-            "declaration_kind": "function",
-            "exported_name": "run",
-            "local_name": "run",
-            "line": 1,
-            "col": 0
-        });
+    /// API-surface data with `rows` and one entry for each index list of
+    /// `memberships`. `total` is the entry count before the evidence limit.
+    fn entry_point_data(
+        rows: &serde_json::Value,
+        memberships: &serde_json::Value,
+        total: usize,
+    ) -> ApiSurfaceData {
+        let entries = memberships
+            .as_array()
+            .expect("membership lists")
+            .iter()
+            .enumerate()
+            .map(|(index, indexes)| {
+                let symbol = json!({
+                    "path": "src/index.ts",
+                    "namespace": "value",
+                    "declaration_kind": "function",
+                    "exported_name": format!("run{index}"),
+                    "local_name": format!("run{index}"),
+                    "line": 1,
+                    "col": 0
+                });
+                json!({
+                    "exposed": symbol,
+                    "origin": symbol,
+                    "signature_fingerprint": "sha256:a",
+                    "referenced_types": [],
+                    "total_referenced_type_count": 0,
+                    "entry_point_indexes": indexes
+                })
+            })
+            .collect::<Vec<_>>();
         serde_json::from_value(json!({
             "entry_points": rows,
             "exports": [],
             "total_export_count": 0,
-            "entries": [{
-                "exposed": symbol,
-                "origin": symbol,
-                "signature_fingerprint": "sha256:a",
-                "referenced_types": [],
-                "total_referenced_type_count": 0,
-                "entry_point_indexes": indexes
-            }],
-            "total_entry_count": 1,
+            "entries": entries,
+            "total_entry_count": total,
             "leaks": [],
             "private_leak_confirmation": {
                 "requested_candidate_count": 0,
@@ -461,57 +495,116 @@ mod tests {
 
     #[test]
     fn rejects_entry_point_data_that_breaks_its_rules() {
-        let query = entry_point_query("src/index.ts");
+        let query = entry_point_query(&["src/index.ts"]);
+        let pair = entry_point_query(&["src/a.ts", "src/b.ts"]);
         let result = complete_result(0, SemanticOperation::ApiSurface);
         let row = entry_point_row("src/index.ts");
         let valid = |query: &SemanticQuery, data: &ApiSurfaceData| {
             validate_api_surface_data(query, &result, data).is_ok()
         };
+        let counted = |path: &str, count: usize| {
+            let mut row = entry_point_row(path);
+            row["entry_count"] = json!(count);
+            row
+        };
 
-        assert!(valid(&query, &entry_point_data(&json!([row]), &json!([0]))));
-        // A colon is a valid file name character outside Windows.
         assert!(valid(
-            &entry_point_query("src/api:v1.ts"),
-            &entry_point_data(&json!([entry_point_row("src/api:v1.ts")]), &json!([0])),
+            &query,
+            &entry_point_data(&json!([row]), &json!([[0]]), 1)
         ));
+        // A colon is a valid file name character outside Windows.
+        for path in ["src/api:v1.ts", "a:v1.ts"] {
+            assert!(
+                valid(
+                    &entry_point_query(&[path]),
+                    &entry_point_data(&json!([entry_point_row(path)]), &json!([[0]]), 1),
+                ),
+                "{path}"
+            );
+        }
+        // The request and the row name one file in two forms.
+        assert!(valid(
+            &entry_point_query(&["./src/index.ts"]),
+            &entry_point_data(&json!([row]), &json!([[0]]), 1),
+        ));
+        // A truncated result returns at most `entry_count` entries for a row.
+        assert!(valid(
+            &pair,
+            &entry_point_data(
+                &json!([counted("src/a.ts", 2), counted("src/b.ts", 1)]),
+                &json!([[0], [1]]),
+                3,
+            ),
+        ));
+        let unowned = json!({
+            "path": "src/index.ts",
+            "status": "unavailable",
+            "reason_code": "unknown-entry-point",
+            "projects": [],
+            "entry_count": 1
+        });
         let mut invalid = vec![
-            // No row for the requested entry point.
-            entry_point_data(&json!([]), &json!([])),
-            // An entry without an entry point.
-            entry_point_data(&json!([row]), &json!([])),
-            entry_point_data(&json!([row]), &json!([1])),
-            entry_point_data(&json!([row]), &json!([0, 0])),
-            // A row for another file than the request.
-            entry_point_data(&json!([entry_point_row("src/other.ts")]), &json!([0])),
+            (&query, entry_point_data(&json!([]), &json!([[]]), 1)),
+            (&query, entry_point_data(&json!([row]), &json!([[]]), 1)),
+            (&query, entry_point_data(&json!([row]), &json!([[1]]), 1)),
+            (&query, entry_point_data(&json!([row]), &json!([[0, 0]]), 1)),
+            (
+                &query,
+                entry_point_data(&json!([entry_point_row("src/other.ts")]), &json!([[0]]), 1),
+            ),
+            // An untruncated result returns exactly `entry_count` entries.
+            (
+                &pair,
+                entry_point_data(
+                    &json!([counted("src/a.ts", 2), counted("src/b.ts", 1)]),
+                    &json!([[0], [1]]),
+                    2,
+                ),
+            ),
+            // An unavailable row has no entries.
+            (
+                &query,
+                entry_point_data(&json!([unowned]), &json!([[0]]), 1),
+            ),
         ];
         for (field, value) in [
             ("reason_code", json!("blocking-diagnostics")),
             ("projects", json!([])),
             ("projects", json!(["b/tsconfig.json", "a/tsconfig.json"])),
-            // More entries than the whole result holds.
             ("entry_count", json!(2)),
-            // Fewer entries than the result returns for the row.
             ("entry_count", json!(0)),
         ] {
             let mut entry_point = row.clone();
             entry_point[field] = value;
-            invalid.push(entry_point_data(&json!([entry_point]), &json!([0])));
+            invalid.push((
+                &query,
+                entry_point_data(&json!([entry_point]), &json!([[0]]), 1),
+            ));
         }
-        for data in invalid {
-            assert!(!valid(&query, &data), "{:?}", data.entry_points);
+        for (query, data) in invalid {
+            assert!(!valid(query, &data), "{:?}", data.entry_points);
         }
-        for file in ["packages/a/src/index.ts", "src/api:v1.ts", "a\\b.ts"] {
+    }
+
+    #[test]
+    fn root_relative_paths_refuse_only_absolute_and_parent_paths() {
+        for file in [
+            "packages/a/src/index.ts",
+            "a:v1.ts",
+            "c:x.ts",
+            "a\\b.ts",
+            "./a.ts",
+        ] {
             assert!(is_root_relative(file), "{file}");
         }
         for file in [
             "",
             "/abs.ts",
+            "\\abs.ts",
+            "C:/x.ts",
+            "C:\\x.ts",
             "../up.ts",
             "a/../b.ts",
-            "./a.ts",
-            "a//b.ts",
-            "C:/x.ts",
-            "c:x.ts",
         ] {
             assert!(!is_root_relative(file), "{file}");
         }
@@ -519,7 +612,7 @@ mod tests {
 
     #[test]
     fn checks_the_entry_point_rows_of_an_unavailable_result() {
-        let query = entry_point_query("src/index.ts");
+        let query = entry_point_query(&["src/index.ts"]);
         let mut result = complete_result(0, SemanticOperation::ApiSurface);
         result.status = SemanticCompleteness::Unavailable;
         result.reason_code = Some(SemanticGapReason::UnknownEntryPoint);
@@ -530,25 +623,31 @@ mod tests {
             "projects": [],
             "entry_count": 0
         });
-        let decode = |data: serde_json::Value| {
+        let decode = |query: &SemanticQuery, data: serde_json::Value| {
             let mut result = result.clone();
             result.data = data;
-            decode_api_surface_data(&query, &result)
+            decode_api_surface_data(query, &result)
         };
 
-        assert!(matches!(decode(json!({})), Ok(None)));
         assert!(matches!(
-            decode(json!({ "entry_points": [unknown] })),
+            decode(&query, json!({ "entry_points": [unknown] })),
+            Ok(None)
+        ));
+        // A query without entry points needs no rows.
+        assert!(matches!(
+            decode(&entry_point_query(&[]), json!({})),
             Ok(None)
         ));
         let mut outside = unknown;
         outside["path"] = json!("../outside.ts");
         for data in [
+            // A query with entry points needs the rows.
+            json!({}),
             json!({ "entry_points": [] }),
             json!({ "entry_points": [outside] }),
             json!({ "entry_points": [entry_point_row("src/index.ts")] }),
         ] {
-            assert!(decode(data).is_err());
+            assert!(decode(&query, data).is_err());
         }
     }
 

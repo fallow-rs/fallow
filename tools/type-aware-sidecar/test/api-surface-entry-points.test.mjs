@@ -407,3 +407,32 @@ test("a config that names a declaration file or a missing file is its owner", ()
     },
   );
 });
+
+test("a project that loads a declaration file through an import is its owner", () => {
+  withRoot(
+    {
+      "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true }, files: ["main.ts"] }),
+      "main.ts": 'import { api } from "./api";\nexport const value = api;\n',
+      "api.d.ts": "export declare const api: number;\n",
+    },
+    (root) => {
+      const result = apiSurface(root, ["tsconfig.json"], ["./api.d.ts", "./main.ts"]);
+      assert.deepEqual(result.data.entry_points, [
+        {
+          path: "api.d.ts",
+          status: "unavailable",
+          reason_code: "unknown-entry-point",
+          projects: ["tsconfig.json"],
+          entry_count: 0,
+        },
+        {
+          path: "main.ts",
+          status: "complete",
+          reason_code: null,
+          projects: ["tsconfig.json"],
+          entry_count: 1,
+        },
+      ]);
+    },
+  );
+});

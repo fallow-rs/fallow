@@ -3291,7 +3291,7 @@ mod tests {
 
         let query = SemanticQuery::ApiSurface {
             id: 0,
-            entry_points: vec!["src/index.ts".to_string()],
+            entry_points: Vec::new(),
             include_cycles: false,
             private_leak_candidates: vec![PrivateLeakCandidate {
                 id: 0,

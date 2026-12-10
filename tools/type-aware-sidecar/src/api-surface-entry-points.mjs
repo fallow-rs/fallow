@@ -50,11 +50,32 @@ const rootFiles = (project) =>
     () => new Set(projectRootFiles(project).map(canonicalFileIdentity)),
   );
 
-const ownerStates = (identity, states) => {
-  const named = states.filter((state) => rootFiles(state.project).has(identity));
-  const owners =
-    named.length > 0 ? named : states.filter((state) => loadedSources(state.project).has(identity));
-  return owners.toSorted((left, right) => compareText(left.config, right.config));
+// A program also loads a declaration file that a source file imports. The
+// project source files leave it out, so the program answers for it.
+const programLoads = (project, fileName) => {
+  try {
+    return Boolean(project.program.getSourceFile(fileName));
+  } catch {
+    return false;
+  }
+};
+
+// The owners are the projects that name the file in their root files, else
+// the projects that load it as a source file, else the projects whose
+// program loads it in another way.
+const ownerStates = ({ identity, fileName }, states) => {
+  const tiers = [
+    (state) => rootFiles(state.project).has(identity),
+    (state) => loadedSources(state.project).has(identity),
+    (state) => programLoads(state.project, fileName),
+  ];
+  for (const inTier of tiers) {
+    const owners = states.filter(inTier);
+    if (owners.length > 0) {
+      return owners.toSorted((left, right) => compareText(left.config, right.config));
+    }
+  }
+  return [];
 };
 
 /** An owner that can make the entries of the entry point: ready, and it loads the file. */
@@ -74,6 +95,7 @@ const slashRelative = (root, absolutePath) =>
 const requestedEntryPoints = (root, query) =>
   query.entryPoints.map((entryPoint) => ({
     identity: canonicalFileIdentity(entryPoint.absolutePath),
+    fileName: entryPoint.absolutePath,
     path: slashRelative(root, entryPoint.absolutePath),
   }));
 
@@ -85,7 +107,7 @@ const discoveredEntryPoints = (root, states, discoverEntryPoints) => {
     ),
   );
   return [...identities]
-    .map((identity) => ({ identity, path: relativePath(root, identity) }))
+    .map((identity) => ({ identity, fileName: identity, path: relativePath(root, identity) }))
     .toSorted((left, right) => compareText(left.path, right.path));
 };
 
@@ -101,7 +123,7 @@ export const apiSurfaceEntryPoints = (root, query, states, discoverEntryPoints) 
       : discoveredEntryPoints(root, states, discoverEntryPoints);
   const entryPoints = listed.map((entryPoint) => ({
     ...entryPoint,
-    owners: ownerStates(entryPoint.identity, states),
+    owners: ownerStates(entryPoint, states),
   }));
   const indexesByIdentity = new Map();
   entryPoints.forEach((entryPoint, index) =>
