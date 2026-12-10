@@ -307,6 +307,7 @@ fn audit_brief_keeps_an_export_typed_by_a_linked_dependency() {
     );
 }
 
+#[cfg(unix)]
 fn write_files(root: &Path, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = root.join(name);
