@@ -739,8 +739,14 @@ fn a_flag_usage_error_prints_before_the_config_loads() {
     let growth = "Error: --baseline-base needs --fail-on-baseline-growth.";
     let cases: [(&[&str], &str); 6] = [
         (
-            &["dead-code", "--type-aware-project", "tsconfig.json"],
-            "Error: --type-aware-project requires --type-aware",
+            &[
+                "dead-code",
+                "--trace",
+                "src/index.ts:foo",
+                "--format",
+                "compact",
+            ],
+            "Error: focused trace and impact queries support human and JSON output",
         ),
         (&["dead-code", "--baseline-base", "main"], growth),
         (&["dupes", "--baseline-base", "main"], growth),

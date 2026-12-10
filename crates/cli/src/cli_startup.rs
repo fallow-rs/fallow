@@ -127,11 +127,11 @@ pub fn validate_inputs(
     Ok((root, threads))
 }
 
-/// The error for a `--type-aware-project` path that does not exist, as given
-/// or relative to the project root, when `--type-aware` is on the command
-/// line. The check runs at startup, so it also fails a run in which no
-/// command reads the project, such as an audit with no changed file. The
-/// environment and the config can turn type-aware analysis on too; the
+/// The error for a `--type-aware-project` path that does not exist relative
+/// to the project root (or at its absolute path) when `--type-aware` is on
+/// the command line. The check runs at startup, so it also fails a run in
+/// which no command reads the project, such as an audit with no changed file.
+/// The environment and the config can turn type-aware analysis on too; the
 /// command that reads the project checks those sources when it resolves its
 /// type-aware settings.
 fn missing_type_aware_project(cli: &Cli, root: &Path) -> Option<String> {
@@ -140,7 +140,7 @@ fn missing_type_aware_project(cli: &Cli, root: &Path) -> Option<String> {
     }
     cli.type_aware_project
         .iter()
-        .find(|project| !project.exists() && !root.join(project).exists())
+        .find(|project| !root.join(project).exists())
         .map(|project| {
             format!(
                 "--type-aware-project {} does not exist. Pass the path of a tsconfig file, relative to the project root.",

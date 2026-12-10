@@ -128,6 +128,10 @@ pub fn type_aware_values(
     })
 }
 
+/// Error message when `--type-aware-require` is passed while effective
+/// type-aware analysis is off.
+pub const TYPE_AWARE_REQUIRE_DISABLED_MESSAGE: &str = "--type-aware-require requires --type-aware, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config";
+
 /// The error of a `--type-aware-project` that has no effect. With type-aware
 /// analysis off for the run, from the flags, the environment and the config,
 /// the run reads no project. With it on, the type-aware run skips a project
@@ -144,7 +148,7 @@ fn given_project_error(projects: &[PathBuf], enabled: bool, root: &Path) -> Opti
     }
     projects
         .iter()
-        .find(|project| !project.exists() && !root.join(project).exists())
+        .find(|project| !root.join(project).exists())
         .map(|project| {
             format!(
                 "--type-aware-project {} does not exist. Pass the path of a tsconfig file, relative to the project root.",

@@ -1,4 +1,11 @@
-//! Validation of the type-aware options of a dead-code run.
+//! Pre-config format validation for type-aware and focused trace options.
+//!
+//! Options that depend on the effective type-aware state are validated once
+//! CLI flags, environment variables, and config files have been resolved:
+//! `--type-aware-project` inside `prepare_check_config` (with an early startup
+//! path check when `--type-aware` is passed on the command line), and
+//! `--type-aware-require` and `--symbol-impact` right after
+//! `prepare_check_config`.
 
 use super::*;
 
@@ -7,24 +14,6 @@ pub(super) fn validate_type_aware_check_options(
     args: &CheckDispatchArgs,
 ) -> Option<ExitCode> {
     let output = dispatch.output;
-    if !args.type_aware_project.is_empty() && args.type_aware != Some(true) {
-        return Some(emit_input_error(
-            "--type-aware-project requires --type-aware",
-            output,
-        ));
-    }
-    if args.type_aware_require.is_some() && args.type_aware != Some(true) {
-        return Some(emit_input_error(
-            "--type-aware-require requires --type-aware",
-            output,
-        ));
-    }
-    if args.trace_opts.symbol_impact.is_some() && args.type_aware != Some(true) {
-        return Some(emit_input_error(
-            "--symbol-impact requires --type-aware",
-            output,
-        ));
-    }
     let focused_output = args.trace_opts.trace_export.is_some()
         || args.trace_opts.trace_file.is_some()
         || args.trace_opts.trace_dependency.is_some()

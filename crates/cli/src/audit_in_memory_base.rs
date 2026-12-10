@@ -42,15 +42,29 @@ use crate::health::HealthResult;
 
 /// Delta capture slots passed into HEAD's three analyses when attempting
 /// in-memory base execution.
-pub(super) struct HeadDeltaSlots<'a> {
-    pub(super) dead_code: &'a AuditDeadCodeDeltaSlot,
-    pub(super) dupes: &'a AuditDupeDeltaSlot,
-    pub(super) css: &'a AuditCssDeltaSlot,
+struct HeadDeltaSlots<'a> {
+    dead_code: &'a AuditDeadCodeDeltaSlot,
+    dupes: &'a AuditDupeDeltaSlot,
+    css: &'a AuditCssDeltaSlot,
+}
+
+/// Run the three HEAD-side analyses with intra-pipeline sharing intact:
+/// dead-code parses first and hands Oxc parse tokens to duplication beside the
+/// module graph, and hands parsed modules to health when production modes match.
+/// The audit runs this inside `rayon::join` alongside the base pass.
+pub(super) fn run_audit_head_analyses(
+    opts: &AuditOptions<'_>,
+    run: &ResolvedRun,
+    type_aware: AuditTypeAwareOptions<'_>,
+    changed_since: Option<&str>,
+    changed_files: &FxHashSet<PathBuf>,
+) -> Result<HeadAnalyses, ExitCode> {
+    run_audit_head_analyses_with_delta(opts, run, type_aware, changed_since, changed_files, None)
 }
 
 /// Run the HEAD-side analyses, optionally capturing reusable state for an
 /// in-memory base pass.
-pub(super) fn run_audit_head_analyses_with_delta(
+fn run_audit_head_analyses_with_delta(
     opts: &AuditOptions<'_>,
     run: &ResolvedRun,
     type_aware: AuditTypeAwareOptions<'_>,
