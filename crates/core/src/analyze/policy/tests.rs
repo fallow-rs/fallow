@@ -394,6 +394,78 @@ fn banned_call_matches_new_form_and_reports_new_prefix() {
 }
 
 #[test]
+fn banned_call_matches_globalthis_prefix_without_breaking_explicit_rules() {
+    let root = PathBuf::from("/tmp/policy-test");
+    let config = make_config(
+        root.clone(),
+        vec![pack(vec![banned_call(
+            "no-nondeterminism",
+            &["Math.random", "window.alert", "fetch", "Date"],
+        )])],
+        Severity::Error,
+    );
+    let graph = build_graph(&root, &["src/sim.ts"]);
+    let modules = vec![module(
+        0,
+        vec![
+            callee("globalThis.Math.random", 0),
+            callee("globalThis.window.alert", 10),
+            callee("globalThis.fetch", 20),
+            new_callee("globalThis.Date", 30),
+            callee("globalThis.globalThis.Math.random", 40),
+            callee("window.Math.random", 50),
+            callee("self.Math.random", 60),
+            callee("global.Math.random", 70),
+            callee("foo.globalThis.Math.random", 80),
+            callee("globalThis", 90),
+        ],
+        Vec::new(),
+    )];
+    let suppressions = SuppressionContext::empty();
+    let line_offsets = FxHashMap::default();
+
+    let violations =
+        find_policy_violations(&graph, &modules, &config, &suppressions, &line_offsets);
+    let matched: Vec<&str> = violations.iter().map(|v| v.matched.as_str()).collect();
+    assert_eq!(
+        matched,
+        vec![
+            "globalThis.Math.random",
+            "globalThis.window.alert",
+            "globalThis.fetch",
+            "new globalThis.Date",
+            "globalThis.globalThis.Math.random",
+        ]
+    );
+
+    let explicit_config = make_config(
+        root,
+        vec![pack(vec![banned_call("no-globalthis", &["globalThis.*"])])],
+        Severity::Error,
+    );
+    let explicit_modules = vec![module(
+        0,
+        vec![
+            callee("globalThis.Math.random", 0),
+            callee("Math.random", 10),
+        ],
+        Vec::new(),
+    )];
+    let explicit_violations = find_policy_violations(
+        &graph,
+        &explicit_modules,
+        &explicit_config,
+        &suppressions,
+        &line_offsets,
+    );
+    let explicit_matched: Vec<&str> = explicit_violations
+        .iter()
+        .map(|v| v.matched.as_str())
+        .collect();
+    assert_eq!(explicit_matched, vec!["globalThis.Math.random"]);
+}
+
+#[test]
 fn banned_effect_ignores_new_form() {
     let root = PathBuf::from("/tmp/policy-test");
     let config = make_config(

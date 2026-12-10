@@ -15,9 +15,11 @@ use super::{LineOffsetsMap, byte_offset_to_line_col};
 /// `boundaries.calls.forbidden`.
 ///
 /// A callee use is a call or a `new` expression. Each one is matched against
-/// the zone's patterns twice: on the written path (`cp.exec`, `console.log`)
-/// and on an import-resolved canonical path (`child_process.exec` for `import { exec } from "node:child_process"`
-/// or a namespace/default import of the package). Canonicalization only uses
+/// the zone's patterns on the written path (`cp.exec`, `console.log`), on the
+/// path with leading `globalThis.` prefixes stripped (`Math.random` for
+/// `globalThis.Math.random`), and on an import-resolved canonical path
+/// (`child_process.exec` for `import { exec } from "node:child_process"` or a
+/// namespace/default import of the package). Canonicalization only uses
 /// real import provenance from bare specifiers; relative sources are skipped
 /// because zone-to-zone calls are the import rules' job. Unzoned files are
 /// unrestricted, consistent with the import rules; `coverage.requireAllFiles`
@@ -172,14 +174,28 @@ pub(super) fn display_callee(callee_use: &CalleeUse) -> String {
     }
 }
 
-/// First pattern (in config order) matching the written callee path or its
-/// import-resolved canonical form.
-fn first_matching_pattern<'p>(
+/// First pattern (in config order) matching the written callee path, the path
+/// with leading `globalThis.` prefixes stripped (when `globalThis` is not a
+/// value import in `module`), or its import-resolved canonical form.
+pub(super) fn first_matching_pattern<'p>(
     patterns: &'p [CalleePattern],
     callee_path: &str,
     module: &ModuleInfo,
 ) -> Option<&'p CalleePattern> {
     if let Some(pattern) = patterns.iter().find(|p| p.matches(callee_path)) {
+        return Some(pattern);
+    }
+    let mut stripped = callee_path;
+    while let Some(next) = stripped.strip_prefix("globalThis.") {
+        stripped = next;
+    }
+    if stripped != callee_path
+        && !module
+            .imports
+            .iter()
+            .any(|import| !import.is_type_only && import.local_name == "globalThis")
+        && let Some(pattern) = patterns.iter().find(|p| p.matches(stripped))
+    {
         return Some(pattern);
     }
     let canonical = canonical_callee_path(module, callee_path)?;

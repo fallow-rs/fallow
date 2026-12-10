@@ -20,7 +20,7 @@ use crate::graph::ModuleGraph;
 use crate::resolve::ResolvedModule;
 use crate::suppress::SuppressionContext;
 
-use super::boundary_calls::{canonical_callee_path, display_callee};
+use super::boundary_calls::{canonical_callee_path, display_callee, first_matching_pattern};
 use super::security::CalleePattern;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
@@ -48,22 +48,11 @@ impl CompiledRule<'_> {
         self.rule.severity.unwrap_or(master)
     }
 
-    /// Whether any callee pattern matches the written callee path or its
-    /// import-resolved canonical form (same two-pass matching as
-    /// `boundaries.calls.forbidden`).
+    /// Whether any callee pattern matches the written callee path, the path
+    /// with leading `globalThis.` prefixes stripped, or its import-resolved
+    /// canonical form (shared with `boundaries.calls.forbidden`).
     fn matches_callee(&self, module: &ModuleInfo, callee_path: &str) -> bool {
-        if self
-            .callee_patterns
-            .iter()
-            .any(|pattern| pattern.matches(callee_path))
-        {
-            return true;
-        }
-        canonical_callee_path(module, callee_path).is_some_and(|canonical| {
-            self.callee_patterns
-                .iter()
-                .any(|pattern| pattern.matches(&canonical))
-        })
+        first_matching_pattern(&self.callee_patterns, callee_path, module).is_some()
     }
 }
 
@@ -115,9 +104,11 @@ pub(super) struct PolicyAnalysisInput<'a> {
 /// carry only `error` or `warn`.
 ///
 /// Banned-call matching mirrors `boundaries.calls.forbidden`: the written
-/// callee path and an import-resolved canonical path are both tried, so
-/// `child_process.*` covers named, namespace, and default imports from
-/// `child_process` / `node:child_process`. One finding is reported per call or
+/// callee path, the path with leading `globalThis.` prefixes stripped, and an
+/// import-resolved canonical path are tried, so `Math.random` covers
+/// `globalThis.Math.random()` and `child_process.*` covers named, namespace,
+/// and default imports from `child_process` / `node:child_process`. One finding
+/// is reported per call or
 /// `new` site, so a suppression comment covers only the site on its next line.
 /// Banned-effect matching also reports one finding per site, and reads calls
 /// only. Banned-import matching is segment-aware on the RAW
