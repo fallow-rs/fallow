@@ -530,6 +530,12 @@ fn partial_line(view: &MutationCiView) -> Option<String> {
     {
         line.push_str(" The next run with the same budget continues from the result cache.");
     }
+    if completion
+        .reasons
+        .contains(&MutationIncompleteReason::Interrupted)
+    {
+        line.push_str(" `--resume` continues the run from its journal.");
+    }
     Some(line)
 }
 
@@ -551,6 +557,7 @@ const fn reason_text(reason: MutationIncompleteReason) -> &'static str {
         MutationIncompleteReason::WorktreeChanged => "files changed during the run",
         MutationIncompleteReason::TypecheckFailed => "the type check failed",
         MutationIncompleteReason::WorktreeUnchecked => "the run could not check the worktree",
+        MutationIncompleteReason::Interrupted => "a signal stopped the run",
     }
 }
 

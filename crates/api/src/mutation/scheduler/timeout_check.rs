@@ -39,7 +39,23 @@ impl Phase<'_> {
     /// [`Self::run_staged`]. A timeout of the first pass gets the load
     /// check. A retry is the last attempt of a mutant, so a timeout of the
     /// retry phase gets none.
+    ///
+    /// A signal cleanup kills each companion. A result or an error that the
+    /// job gets after the cleanup began can come from that kill, so the job
+    /// stays `pending` and its mutant runs again in a later run.
     pub(super) fn run_job(
+        &self,
+        worker: &mut Worker<'_>,
+        job: &Job,
+    ) -> Result<(Option<Job>, Attempt), ScheduleError> {
+        let ran = self.run_unstopped(worker, job);
+        if fallow_process::stop_requested() {
+            return Ok((None, Attempt::decided(MutantStatus::Pending, None, None)));
+        }
+        ran
+    }
+
+    fn run_unstopped(
         &self,
         worker: &mut Worker<'_>,
         job: &Job,

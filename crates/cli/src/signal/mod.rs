@@ -48,6 +48,22 @@ static GRACEFUL: AtomicBool = AtomicBool::new(false);
 /// [`after_pending_exit`] reads it.
 static EXIT_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// True once a signal thread began to end the process.
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+/// The count of termination signals that the process got.
+static SIGNALS: AtomicUsize = AtomicUsize::new(0);
+
+/// True once the main thread passed its exit code to [`after_pending_exit`].
+/// A command that prints a report on a signal printed it by then.
+static MAIN_DONE: AtomicBool = AtomicBool::new(false);
+
+/// How long the signal handler waits for the report of a command that prints
+/// one on a signal (see `fallow_process::report_on_signal`). The command
+/// returns soon after the children end, so the wait ends early in practice.
+/// A second signal ends the wait at once.
+const REPORT_WAIT: Duration = Duration::from_secs(10);
+
 /// True once the main command finished and background TLS threads should stop
 /// starting new requests before process exit.
 static BACKGROUND_EXITING: AtomicBool = AtomicBool::new(false);
@@ -252,6 +268,7 @@ pub fn exit_pending() -> bool {
 /// of `128 + signum`. The main thread passes its exit code through this
 /// before it returns.
 pub fn after_pending_exit(code: std::process::ExitCode) -> std::process::ExitCode {
+    MAIN_DONE.store(true, Ordering::SeqCst);
     while EXIT_PENDING.load(Ordering::SeqCst) {
         std::thread::park_timeout(std::time::Duration::from_millis(50));
     }
@@ -284,10 +301,19 @@ fn platform_install() -> std::io::Result<()> {
 /// drain, a Ctrl+C during analysis would let the parent return from
 /// the inner pass only after every git child completed naturally,
 /// defeating the entire "Ctrl+C reaps in-flight git work" contract.
-/// Invoked by the platform-specific handler thread.
+/// Invoked by the platform-specific handler thread, one thread for each
+/// signal.
+///
+/// A command that prints a report on a signal (`fallow mutation` during its
+/// mutant runs) gets time to print it: the first signal waits for the main
+/// thread after the drain. A second signal ends the process at once.
 fn handle_signal(exit_code: i32) {
-    SHUTDOWN.store(true, Ordering::SeqCst);
+    let first = SIGNALS.fetch_add(1, Ordering::SeqCst) == 0;
+    // Read the mode before the shutdown flag: the watch loop ends on the
+    // flag and leaves graceful mode, and this signal must still count as a
+    // graceful one.
     let graceful = GRACEFUL.load(Ordering::SeqCst);
+    SHUTDOWN.store(true, Ordering::SeqCst);
     let mut pending = (!graceful).then(PendingExit::start);
     fallow_process::drain_and_kill();
     // The drain returned, so the exit below follows.
@@ -297,6 +323,16 @@ fn handle_signal(exit_code: i32) {
     if graceful {
         return;
     }
+    if first && fallow_process::reports_on_signal() && !wait_for_report(REPORT_WAIT) {
+        // A later signal ends the process.
+        park_forever();
+    }
+    // Each signal runs on its own thread. Two threads in `exit` at one time
+    // are undefined behavior, so only the first thread here ends the
+    // process.
+    if EXITING.swap(true, Ordering::SeqCst) {
+        park_forever();
+    }
     BACKGROUND_EXITING.store(true, Ordering::Release);
     wait_for_background_tls_for(BACKGROUND_TLS_EXIT_WAIT);
     #[expect(
@@ -304,6 +340,26 @@ fn handle_signal(exit_code: i32) {
         reason = "signal handler MUST terminate the process; that is the entire point of the path"
     )]
     std::process::exit(exit_code);
+}
+
+/// Blocks the calling thread until the process ends.
+fn park_forever() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// Waits until the main thread printed its report, at most `limit`. False
+/// when a later signal came first: its thread ends the process.
+fn wait_for_report(limit: Duration) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    while !MAIN_DONE.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+        if SIGNALS.load(Ordering::SeqCst) > 1 {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
 }
 
 #[cfg(test)]

@@ -592,7 +592,7 @@ or relational mutant, so it adds little test-strength signal for its run time.
 | `0` | The plan, the run or inspect finished. Survivors do not fail a run. |
 | `1` | `--min-score` or `mutation.minScore` is set, and the score is lower. |
 | `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
-| `128 + signal` | SIGINT, SIGTERM, SIGHUP or SIGQUIT stopped the run (`130` for SIGINT). A run that a signal stops during the mutant runs prints the report of the finished mutants, with the completion `partial`. A run that a signal stops earlier prints no report and no error. |
+| `128 + signal` | SIGINT, SIGTERM, SIGHUP or SIGQUIT stopped the run (`130` for SIGINT). A run that a signal stops during the mutant runs prints the report of the finished mutants, with the completion `partial` and the reason `interrupted`. Each mutant whose run did not end before the signal is `pending`, and `--resume` continues the run from its journal. The signal also ends the end-of-run worktree check, so the report also has the reason `worktree-unchecked`. A second signal ends the run at once, without the report. A run with `--compare` is not complete after a signal, so it prints no report. A run that a signal stops earlier prints no report and no error. |
 
 The flag wins over the config key. The minimum applies to the score, in
 percent. A run with a minimum writes the result into the report as
@@ -5343,7 +5343,8 @@ Other rules of the section:
 - Killed counts `killed` and `timeout`. Not measured counts `pending`,
   `runtime_error`, `flaky`, `compile_error` and `not_killed_by_target`.
 - The partial-run line comes before the headline. The result-cache sentence
-  shows only for the `time-budget` reason.
+  shows only for the `time-budget` reason. For the `interrupted` reason, the
+  line ends with ``--resume` continues the run from its journal.``.
 - `N survived mutants are not shown because their file changed after the run.`
   shows when the digest check hides survivors (see
   [Survivor findings](#survivor-findings)).

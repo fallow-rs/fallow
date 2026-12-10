@@ -520,6 +520,7 @@ fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> Sch
         dry_run_miss_reasons: BTreeMap::new(),
         dry_run_entries: Vec::new(),
         reach: None,
+        interrupted: false,
         ready: None,
         results: results
             .iter()

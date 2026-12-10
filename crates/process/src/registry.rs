@@ -9,7 +9,7 @@
 //! normally. Most children register one PID; subprocess wrappers can register
 //! a dedicated process tree so signal cleanup also terminates descendants.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -31,6 +31,13 @@ pub type ProcessTreeHandle = Arc<ProcessTree>;
 /// One-shot guard: repeated signals during drain (signal storm) no-op
 /// the second-and-onwards entries.
 static DRAINING: AtomicU64 = AtomicU64::new(0);
+
+/// True after a drain deleted the registered paths.
+static DRAINED: AtomicBool = AtomicBool::new(false);
+
+/// The time that a second drain waits for the first one, on top of the drain
+/// budget: the path deletion tries each path for up to half a second.
+const DRAIN_WAIT_EXTRA: Duration = Duration::from_secs(2);
 
 fn registry() -> &'static Mutex<FxHashMap<u64, KillTarget>> {
     REGISTRY.get_or_init(|| Mutex::new(FxHashMap::default()))
@@ -98,6 +105,7 @@ pub fn is_registered(id: u64) -> bool {
 /// lock under signal storm.
 pub fn drain_and_kill() {
     if !begin_drain() {
+        wait_for_drain();
         return;
     }
     crate::cleanup_paths::close_registry();
@@ -109,6 +117,19 @@ pub fn drain_and_kill() {
         .collect();
     kill_and_wait(&targets);
     crate::cleanup_paths::delete_registered();
+    DRAINED.store(true, Ordering::SeqCst);
+}
+
+/// Waits until the drain of another thread deleted the registered paths.
+/// On Windows each console event calls the handler on its own thread, so a
+/// second Ctrl+C can come while the first drain runs. Its exit must not cut
+/// that drain short. The wait is bounded: a drain that hangs must not keep
+/// the process alive.
+fn wait_for_drain() {
+    let deadline = Instant::now() + drain_budget() + DRAIN_WAIT_EXTRA;
+    while !DRAINED.load(Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Like [`drain_and_kill`], but returns at once when another thread holds
@@ -127,6 +148,7 @@ pub fn try_drain_and_kill() {
     };
     kill_and_wait(&targets);
     crate::cleanup_paths::try_delete_registered();
+    DRAINED.store(true, Ordering::SeqCst);
 }
 
 /// The targets of the registry, or `None` when another drain already began.
@@ -136,6 +158,11 @@ fn drain_targets(registry: &mut FxHashMap<u64, KillTarget>) -> Option<Vec<KillTa
     }
     crate::cleanup_paths::close_registry();
     Some(registry.drain().map(|(_id, target)| target).collect())
+}
+
+/// True after a drain began.
+pub fn is_draining() -> bool {
+    DRAINING.load(Ordering::SeqCst) != 0
 }
 
 fn begin_drain() -> bool {

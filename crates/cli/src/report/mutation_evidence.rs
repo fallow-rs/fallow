@@ -53,7 +53,7 @@ const VALUE_MAX_CHARS: usize = 80;
 const REASON_MAX_CHARS: usize = 500;
 
 /// Each reason of a partial run, to map a wire name to its value.
-const INCOMPLETE_REASONS: [MutationIncompleteReason; 12] = [
+const INCOMPLETE_REASONS: [MutationIncompleteReason; 13] = [
     MutationIncompleteReason::RuntimeError,
     MutationIncompleteReason::MutantLimit,
     MutationIncompleteReason::SampledOut,
@@ -66,6 +66,7 @@ const INCOMPLETE_REASONS: [MutationIncompleteReason; 12] = [
     MutationIncompleteReason::WorktreeChanged,
     MutationIncompleteReason::TypecheckFailed,
     MutationIncompleteReason::WorktreeUnchecked,
+    MutationIncompleteReason::Interrupted,
 ];
 
 /// The stdout document of `fallow mutation --format json` on exit 2.
@@ -1080,10 +1081,11 @@ mod tests {
                 | MutationIncompleteReason::BaselineFailure
                 | MutationIncompleteReason::WorktreeChanged
                 | MutationIncompleteReason::TypecheckFailed
-                | MutationIncompleteReason::WorktreeUnchecked => reason,
+                | MutationIncompleteReason::WorktreeUnchecked
+                | MutationIncompleteReason::Interrupted => reason,
             }
         }
-        assert_eq!(INCOMPLETE_REASONS.len(), 12);
+        assert_eq!(INCOMPLETE_REASONS.len(), 13);
         for reason in INCOMPLETE_REASONS {
             assert_eq!(listed(reason), reason);
         }
