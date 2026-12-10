@@ -1,6 +1,12 @@
 import path from "node:path";
 
-import { ast, isInferredProject, projectConfigFileName, sync } from "./backend.mjs";
+import {
+  ast,
+  isInferredProject,
+  projectConfigFileName,
+  projectRootFiles,
+  sync,
+} from "./backend.mjs";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
 
@@ -399,7 +405,7 @@ const sourceFilesByProgram = new WeakMap();
 const sourceNameFilter = (project) => {
   const configFileName = projectConfigFileName(project);
   const configDirectory = isInferredProject(project) ? null : path.dirname(configFileName);
-  const rootFiles = new Set(project.rootFiles ?? []);
+  const rootFiles = new Set(projectRootFiles(project));
   const belowNodeModules = (fileName) =>
     configDirectory !== null &&
     !rootFiles.has(fileName) &&
