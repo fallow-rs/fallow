@@ -207,7 +207,7 @@
       }
     },
     "mutation": {
-      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
+      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `dupes`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
       "$ref": "#/$defs/MutationConfig"
     },
     "health": {
@@ -1296,6 +1296,22 @@
           "description": "Test runner to use (`auto`, `vitest`, `node-test`, or `bun-test`).\nDefaults to `auto`, which detects the runner from the project.",
           "$ref": "#/$defs/MutationRunner",
           "default": "auto"
+        },
+        "include": {
+          "description": "Project-root-relative glob patterns selecting files for `--all` and\nchanged-code mutation runs. Omit or leave empty to select all\nnon-ignored source files. Explicit positional CLI paths override\n`mutation.include`. Top-level `ignorePatterns` and `mutation.ignore`\nstill exclude matching files.\n\nA single `*` matches within one path segment; use `**` to match across\ndirectories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "ignore": {
+          "description": "Project-root-relative glob patterns for files to exclude from mutation\ntesting without affecting `check`, `health`, or `dupes`. Applies to\n`--all`, changed-code, and explicit positional CLI path runs. Global\n`ignorePatterns` still apply first, and `mutation.ignore` takes\nprecedence over `mutation.include` and explicit positional CLI paths.\n\nA single `*` matches within one path segment; use `**` to match across\ndirectories.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         },
         "operators": {
           "description": "Mutation operators to run. Omit to use the default operator set.\nOpt-in operators run only when listed here or passed via `--operators`.\nThe `--operators` CLI flag takes precedence.",
