@@ -210,20 +210,29 @@ impl TypeAwareSession {
     where
         Request: Serialize + ?Sized,
     {
-        let envelope = SessionRequest {
-            r#type: SESSION_ENVELOPE_TYPES[0],
-            request_id: u64::MAX,
-            revision: u64::MAX,
-            request,
-            file_changes: changes,
+        let serialize_len = |file_changes| {
+            let envelope = SessionRequest {
+                r#type: SESSION_ENVELOPE_TYPES[0],
+                request_id: u64::MAX,
+                revision: u64::MAX,
+                request,
+                file_changes,
+            };
+            serde_json::to_vec(&envelope)
+                .map(|bytes| bytes.len())
+                .map_err(|error| {
+                    TypeAwareError::from(format!(
+                        "failed to serialize persistent type-aware request: {error}"
+                    ))
+                })
         };
-        serde_json::to_vec(&envelope)
-            .map(|bytes| bytes.len())
-            .map_err(|error| {
-                TypeAwareError::from(format!(
-                    "failed to serialize persistent type-aware request: {error}"
-                ))
-            })
+        let primary_len = serialize_len(changes)?;
+        let invalidate_all = TypeAwareFileChanges {
+            invalidate_all: true,
+            ..TypeAwareFileChanges::default()
+        };
+        let retry_len = serialize_len(Some(&invalidate_all))?;
+        Ok(primary_len.max(retry_len))
     }
 
     fn request_once<Request, Response>(

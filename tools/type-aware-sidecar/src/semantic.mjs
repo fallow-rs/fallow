@@ -627,28 +627,57 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
   });
 };
 
+const replaySharedFileUncertainties = (state, project, sourceFile, names, inScope) => {
+  const hasExportWork =
+    (state.exportEntriesByProject.get(project)?.size ?? 0) > 0 || state.exportedNames.size > 0;
+  const projectEntries = classMemberEntrySetForProject(state, project);
+  if (!hasExportWork && projectEntries.size === 0) return;
+  const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
+  const nodes = [];
+  visit(sourceFile, (node) => {
+    if (hasExportWork) {
+      recordDynamicImportUncertainty(state, project, node, moduleIdentityForSpecifier, inScope);
+    }
+    if (projectEntries.size > 0) {
+      recordStringDispatchedMemberAccess(state, projectEntries, node, inScope);
+      recordComputedMemberAccess(state, project, projectEntries, node, inScope);
+    }
+    if (isIdentifierReference(node, fileNames) || isElementReference(node, state.candidateNames)) {
+      nodes.push(node);
+    }
+  });
+  if (nodes.length === 0) return;
+  const symbols = project.checker.getSymbolAtLocation(nodes);
+  if (projectEntries.size > 0) {
+    const references = shorthandReferenceSymbols(project, nodes, symbols, state);
+    references.unresolved.forEach((node) =>
+      recordNameUncertainty(state, projectEntries, node, inScope),
+    );
+  }
+  if (hasExportWork) {
+    nodes.forEach((node, index) =>
+      recordNamespaceUse(state, project, node, symbols[index], inScope),
+    );
+  }
+};
+
 const scanSymbolUseProjects = (root, state, projects, names) => {
   const scannedFiles = new Set();
   let sourceScanCount = 0;
   for (const project of projects) {
     for (const sourceFile of projectSourceFiles(project)) {
       const fileIdentity = sourceFileIdentity(sourceFile);
+      const inScope = isFileInScope(state, fileIdentity);
       if (scannedFiles.has(fileIdentity)) {
         const skipped = state.skippedSharedFilesByProject.get(project) ?? [];
         skipped.push(sourceFile);
         state.skippedSharedFilesByProject.set(project, skipped);
+        replaySharedFileUncertainties(state, project, sourceFile, names, inScope);
         continue;
       }
       scannedFiles.add(fileIdentity);
       sourceScanCount += 1;
-      scanSymbolUseFile(
-        root,
-        state,
-        project,
-        sourceFile,
-        names,
-        isFileInScope(state, fileIdentity),
-      );
+      scanSymbolUseFile(root, state, project, sourceFile, names, inScope);
     }
   }
   return sourceScanCount;

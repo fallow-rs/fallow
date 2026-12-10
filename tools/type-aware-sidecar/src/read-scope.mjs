@@ -273,3 +273,14 @@ export const createReadScope = (
  */
 export const resolvesInside = (root, file) =>
   isWithin(readScopeBase(root), createResolver()(file).real);
+
+/**
+ * Returns a predicate that checks whether a path resolves physically inside
+ * `root`, following directory and file symlinks with a per-call directory
+ * cache.
+ */
+export const createRootConfinementCheck = (root) => {
+  const realRoot = realOrResolved(root);
+  const resolve = createResolver();
+  return (file) => isWithin(realRoot, resolve(file).real);
+};

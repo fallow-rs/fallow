@@ -10,7 +10,7 @@ import {
   WIRE_PROTOCOL_VERSION,
 } from "./generated-protocol.mjs";
 import { canonicalFileIdentity } from "./file-identity.mjs";
-import { resolvesInside } from "./read-scope.mjs";
+import { createRootConfinementCheck, resolvesInside } from "./read-scope.mjs";
 import { normalizePhaseTimings, normalizeSemanticResult } from "./response-normalization.mjs";
 
 const require = createRequire(import.meta.url);
@@ -390,9 +390,15 @@ const parseEvidenceLimit = (value) => {
 
 const parseScopeFiles = (value, root) => {
   if (value === undefined || value === null) return null;
-  return requireBoundedArray(value, "scope_files", MAX_PROJECT_FILES).map(
-    (file, index) => parseCandidatePath(file, `scope_files[${index}]`, root).absolutePath,
-  );
+  const resolvesWithinRoot = createRootConfinementCheck(root);
+  return requireBoundedArray(value, "scope_files", MAX_PROJECT_FILES).map((file, index) => {
+    const field = `scope_files[${index}]`;
+    const { absolutePath } = parseCandidatePath(file, field, root);
+    if (!resolvesWithinRoot(absolutePath)) {
+      throw new Error(`${field} must resolve within root`);
+    }
+    return absolutePath;
+  });
 };
 
 const parseBatchRequest = (value) => {

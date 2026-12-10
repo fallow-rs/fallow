@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -79,6 +79,20 @@ test("protocol validates scope_files shape and path confinement", () => {
       ["../outside.ts"],
     ]) {
       assert.throws(() => parseRequest(requestFor(root, [], badScope)));
+    }
+
+    // An in-root symlink resolving outside root must be rejected physically.
+    const outsideDir = makeProject();
+    try {
+      write(outsideDir, "escape.ts", "export const x = 1;\n");
+      mkdirSync(path.join(root, "src"), { recursive: true });
+      symlinkSync(path.join(outsideDir, "escape.ts"), path.join(root, "src/link.ts"));
+      assert.throws(
+        () => parseRequest(requestFor(root, [], ["src/link.ts"])),
+        /must resolve within root/,
+      );
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -270,13 +284,110 @@ test("out-of-scope string dispatch, computed access, unresolved shorthand, and v
 });
 
 test("out-of-scope uncertainty caches never mask a subsequent in-scope file", () => {
+  const cases = [
+    {
+      name: "namespace escape cache isolation",
+      file: "src/lib.ts",
+      source: "export const prodDead = 2;\n",
+      marker: "prodDead",
+      declarationKind: "export",
+      exportedName: "prodDead",
+      testSource:
+        "import * as ns from './lib.ts';\nexport function testEscape(): unknown { return Object.keys(ns); }\n",
+      prodSource:
+        "import * as ns from './lib.ts';\nexport function prodEscape(): unknown { return Object.keys(ns); }\n",
+      expectedReason: "dynamic-behavior",
+    },
+    {
+      name: "typed computed member access seenTypes cache isolation",
+      file: "src/worker.ts",
+      source: "export class Worker {\n  deadMethod(): void {}\n}\n",
+      marker: "deadMethod",
+      declarationKind: "class_method",
+      exportedName: "deadMethod",
+      owner: "Worker",
+      testSource:
+        "import { Worker } from './worker.ts';\nexport function testRead(w: Worker, k: keyof Worker): unknown { return w[k]; }\n",
+      prodSource:
+        "import { Worker } from './worker.ts';\nexport function prodRead(w: Worker, k: keyof Worker): unknown { return w[k]; }\n",
+      expectedReason: "dynamic-member-access",
+    },
+    {
+      name: "unknown computed member access project cache isolation",
+      file: "src/worker.ts",
+      source: "export class Worker {\n  deadMethod(): void {}\n}\n",
+      marker: "deadMethod",
+      declarationKind: "class_method",
+      exportedName: "deadMethod",
+      owner: "Worker",
+      testSource:
+        "export function testUnknown(obj: Record<string, any>, k: string): unknown { return obj[k]; }\n",
+      prodSource:
+        "export function prodUnknown(obj: Record<string, any>, k: string): unknown { return obj[k]; }\n",
+      expectedReason: "dynamic-member-access",
+    },
+  ];
+
+  for (const item of cases) {
+    const root = makeProject();
+    try {
+      write(
+        root,
+        "tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            target: "ES2022",
+            module: "ESNext",
+            moduleResolution: "bundler",
+            strict: true,
+            allowImportingTsExtensions: true,
+            noEmit: true,
+          },
+          include: ["src/**/*.ts"],
+        }),
+      );
+      // Alphabetically first out-of-scope file runs before `src/z-entry.ts`.
+      write(root, "src/a.test.ts", item.testSource);
+      write(root, item.file, item.source);
+      write(root, "src/z-entry.ts", item.prodSource);
+
+      const response = runSidecar(
+        requestFor(
+          root,
+          [
+            {
+              id: 0,
+              operation: "symbol-use",
+              symbol: symbolAt({
+                source: item.source,
+                marker: item.marker,
+                file: item.file,
+                declarationKind: item.declarationKind,
+                exportedName: item.exportedName,
+                owner: item.owner,
+              }),
+              framework_contracts: [],
+            },
+          ],
+          [item.file, "src/z-entry.ts"],
+        ),
+      );
+      assert.equal(response.results[0].status, "partial", item.name);
+      assert.equal(response.results[0].reason_code, item.expectedReason, item.name);
+      assert.deepEqual(response.results[0].data.edit_blockers, [], item.name);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("multi-project shared file replays in-scope uncertainties regardless of tsconfig order", () => {
   const root = makeProject();
   try {
     const libSource = "export const prodDead = 2;\n";
-    const workerSource = "export class Worker {\n  deadMethod(): void {}\n}\n";
     write(
       root,
-      "tsconfig.json",
+      "tsconfig.a.json",
       JSON.stringify({
         compilerOptions: {
           target: "ES2022",
@@ -286,76 +397,67 @@ test("out-of-scope uncertainty caches never mask a subsequent in-scope file", ()
           allowImportingTsExtensions: true,
           noEmit: true,
         },
-        include: ["src/**/*.ts"],
+        files: ["src/shared.ts"],
       }),
     );
-    // Alphabetically first out-of-scope test file triggers namespace escape,
-    // typed computed access, and unknown computed access before the in-scope
-    // file `src/z-entry.ts` runs.
     write(
       root,
-      "src/a.test.ts",
-      [
-        "import * as ns from './lib.ts';",
-        "import { Worker } from './worker.ts';",
-        "export function testEscape(w: Worker, k: keyof Worker, anyObj: Record<string, any>, anyKey: string): unknown {",
-        "  return [Object.keys(ns), w[k], anyObj[anyKey]];",
-        "}",
-        "",
-      ].join("\n"),
+      "tsconfig.b.json",
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "ESNext",
+          moduleResolution: "bundler",
+          strict: true,
+          allowImportingTsExtensions: true,
+          noEmit: true,
+        },
+        files: ["src/shared.ts", "src/lib.ts", "src/only.test.ts"],
+      }),
+    );
+    write(
+      root,
+      "src/shared.ts",
+      "export async function loadProd(name: string): Promise<unknown> {\n  return import(name);\n}\n",
     );
     write(root, "src/lib.ts", libSource);
-    write(root, "src/worker.ts", workerSource);
     write(
       root,
-      "src/z-entry.ts",
-      [
-        "import * as ns from './lib.ts';",
-        "import { Worker } from './worker.ts';",
-        "export function prodEscape(w: Worker, k: keyof Worker, anyObj: Record<string, any>, anyKey: string): unknown {",
-        "  return [Object.keys(ns), w[k], anyObj[anyKey]];",
-        "}",
-        "",
-      ].join("\n"),
+      "src/only.test.ts",
+      "export async function loadTest(name: string): Promise<unknown> {\n  return import(name);\n}\n",
     );
 
-    const queries = [
-      {
-        id: 0,
-        operation: "symbol-use",
-        symbol: symbolAt({
-          source: libSource,
-          marker: "prodDead",
-          file: "src/lib.ts",
-          declarationKind: "export",
-          exportedName: "prodDead",
-        }),
-        framework_contracts: [],
-      },
-      {
-        id: 1,
-        operation: "symbol-use",
-        symbol: symbolAt({
-          source: workerSource,
-          marker: "deadMethod",
-          file: "src/worker.ts",
-          declarationKind: "class_method",
-          exportedName: "deadMethod",
-          owner: "Worker",
-        }),
-        framework_contracts: [],
-      },
-    ];
+    const query = {
+      id: 0,
+      operation: "symbol-use",
+      symbol: symbolAt({
+        source: libSource,
+        marker: "prodDead",
+        file: "src/lib.ts",
+        declarationKind: "export",
+        exportedName: "prodDead",
+      }),
+      framework_contracts: [],
+    };
+    const scopeFiles = ["src/shared.ts", "src/lib.ts"];
 
-    const response = runSidecar(
-      requestFor(root, queries, ["src/lib.ts", "src/worker.ts", "src/z-entry.ts"]),
-    );
-    assert.equal(response.results[0].status, "partial");
-    assert.equal(response.results[0].reason_code, "dynamic-behavior");
-    assert.deepEqual(response.results[0].data.edit_blockers, []);
-    assert.equal(response.results[1].status, "partial");
-    assert.equal(response.results[1].reason_code, "dynamic-member-access");
-    assert.deepEqual(response.results[1].data.edit_blockers, []);
+    for (const projects of [
+      ["tsconfig.a.json", "tsconfig.b.json"],
+      ["tsconfig.b.json", "tsconfig.a.json"],
+    ]) {
+      const response = runSidecar({
+        protocol_version: WIRE_PROTOCOL_VERSION,
+        operation: ANALYSIS_OPERATION,
+        root,
+        projects,
+        evidence_limit: 40,
+        scope_files: scopeFiles,
+        queries: [query],
+      });
+      assert.equal(response.results[0].status, "partial", projects.join(", "));
+      assert.equal(response.results[0].reason_code, "dynamic-behavior", projects.join(", "));
+      assert.deepEqual(response.results[0].data.edit_blockers, [], projects.join(", "));
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
