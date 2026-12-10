@@ -1456,4 +1456,97 @@ fn generator_default_parameter_keeps_changed_private_binding() {
     }
 }
 
+#[test]
+fn a_setup_file_without_a_module_probe_keeps_on_edit_mutant_or_imported_export_change() {
+    const SETUP: &str = "src/setup.ts";
+    let setup_before =
+        "import { flag } from './a';\nexport default function setup() { return flag; }\n";
+    let setup_after =
+        "import { flag } from './a';\nexport default function setup() { return !flag; }\n";
+    let a_before = "export const flag = false;\nexport const a = (x: number): number => x + 1;\n";
+    let a_flag_changed =
+        "export const flag = true;\nexport const a = (x: number): number => x + 1;\n";
+
+    let mut first = Run::new();
+    first.edit(A, a_before);
+    first.edit(SETUP, setup_before);
+    first.write(TEST, "import { b } from './b';\nb(1);\n");
+    // The test loads `A` and `B`, but `SETUP`'s module probe never fired.
+    let probes = share(
+        &[module_probe(&probe_key(A)), module_probe(&probe_key(B))],
+        &[function_probe(&probe_key(B), 0)],
+    );
+    let mut store = ReachStore::default();
+    let count = store.record(
+        &first.facts(&[]).with_setup_files(&[SETUP]),
+        std::slice::from_ref(&probes),
+        true,
+        (|_: &str| ENV.to_owned(), CONFIG),
+        1,
+    );
+    assert_eq!(count, 1);
+
+    // Unchanged setup file with an unrelated mutant in `A`'s uncalled function `a` still drops.
+    let mut unchanged = Run::new();
+    unchanged.edit(A, a_before);
+    unchanged.edit(SETUP, setup_before);
+    unchanged.write(TEST, "import { b } from './b';\nb(1);\n");
+    unchanged.mutant(A, "x + 1");
+    assert_eq!(
+        store.decide(
+            &unchanged.facts(&[]).with_setup_files(&[SETUP]),
+            TEST,
+            (ENV, CONFIG)
+        ),
+        Ok(()),
+        "an unchanged setup file without a module probe does not cause a false keep"
+    );
+
+    // Editing the setup file keeps the test file.
+    let mut edited = Run::new();
+    edited.edit(A, a_before);
+    edited.edit(SETUP, setup_after);
+    edited.write(TEST, "import { b } from './b';\nb(1);\n");
+    assert_eq!(
+        store.decide(
+            &edited.facts(&[]).with_setup_files(&[SETUP]),
+            TEST,
+            (ENV, CONFIG)
+        ),
+        Err(KeepReason::ChangedFileWithoutProbes),
+        "an edit to a setup file without a module probe keeps the test file"
+    );
+
+    // A mutant in the setup file keeps the test file.
+    let mut mutated = Run::new();
+    mutated.edit(A, a_before);
+    mutated.edit(SETUP, setup_before);
+    mutated.write(TEST, "import { b } from './b';\nb(1);\n");
+    mutated.mutant(SETUP, "flag");
+    assert_eq!(
+        store.decide(
+            &mutated.facts(&[]).with_setup_files(&[SETUP]),
+            TEST,
+            (ENV, CONFIG)
+        ),
+        Err(KeepReason::MutantInFileWithoutProbes),
+        "a mutant in a setup file without a module probe keeps the test file"
+    );
+
+    // Changing an export of a loaded module that the unprobed setup file imports keeps the test file.
+    let mut export_changed = Run::new();
+    export_changed.edit(A, a_flag_changed);
+    export_changed.edit(SETUP, setup_before);
+    export_changed.write(TEST, "import { b } from './b';\nb(1);\n");
+    assert_eq!(
+        store.decide(
+            &export_changed.facts(&[]).with_setup_files(&[SETUP]),
+            TEST,
+            (ENV, CONFIG)
+        ),
+        Err(KeepReason::ChangedBinding),
+        "changing an export imported by an unprobed setup file keeps the test file"
+    );
+}
+
 mod kept_by;

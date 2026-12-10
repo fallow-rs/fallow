@@ -52,7 +52,7 @@ pub const RESULT_CACHE_FILE: &str = "results.json";
 const MAX_RESULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 /// The version of the key and of the file format. A change to the key
 /// parts or to the file shape needs a new version.
-const FORMAT_VERSION: u32 = 9;
+const FORMAT_VERSION: u32 = 10;
 /// The most entries that the file keeps.
 pub const MAX_ENTRIES: usize = 20_000;
 /// The inputs of a test that the key does not hash.
@@ -69,11 +69,21 @@ const LOCKFILES: [&str; 6] = [
     "bun.lockb",
 ];
 
-/// The runner config files at the root that are not modules. With
-/// [`RUNNER_CONFIG_MODULES`], a file that is absent also is a key fact, so a
-/// new config file changes the key. The files that a config module reaches
-/// through static imports are in [`KeyFiles::support_files`].
-const RUNNER_CONFIG_DATA: [&str; 4] = ["vitest.workspace.json", BUNFIG, MANIFEST, TSCONFIG];
+/// The runner config and Vite test-mode env files at the root that are not
+/// modules. With [`RUNNER_CONFIG_MODULES`], a file that is absent also is a
+/// key fact, so a new config or env file changes the key. The files that a
+/// config module reaches through static imports are in
+/// [`KeyFiles::support_files`].
+const RUNNER_CONFIG_DATA: [&str; 8] = [
+    "vitest.workspace.json",
+    BUNFIG,
+    MANIFEST,
+    TSCONFIG,
+    ".env",
+    ".env.local",
+    ".env.test",
+    ".env.test.local",
+];
 
 /// The Bun test config. `bun test` reads it from its working folder, and
 /// the Bun adapter runs a test file from the folder of the nearest one. The

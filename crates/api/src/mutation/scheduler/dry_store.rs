@@ -355,6 +355,7 @@ fn new_entries(
                 .iter()
                 .filter_map(|error| error.file.as_deref()),
         )
+        .chain(dry.incomplete_files.iter().map(String::as_str))
         .collect();
     let duplicates: FxHashSet<&str> = dry.duplicate_test_ids.iter().map(String::as_str).collect();
     let mut entries = Vec::new();

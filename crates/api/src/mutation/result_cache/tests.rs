@@ -879,3 +879,40 @@ fn the_default_snapshot_path_is_in_the_folder_of_the_test_file() {
     );
     assert_eq!(snapshot_path("b.test.ts"), "__snapshots__/b.test.ts.snap");
 }
+
+#[test]
+fn an_edit_of_a_vite_env_file_changes_both_result_and_reach_keys() {
+    for name in [".env", ".env.local", ".env.test", ".env.test.local"] {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        let (key_absent, env_absent) = (key(dir.path()), env_part(dir.path()));
+        write(dir.path(), name, "VITE_FAST=no\n");
+        let (key_created, env_created) = (key(dir.path()), env_part(dir.path()));
+        assert_ne!(
+            key_absent, key_created,
+            "creating {name} changes result key"
+        );
+        assert_ne!(
+            env_absent, env_created,
+            "creating {name} changes reach env part"
+        );
+        write(dir.path(), name, "VITE_FAST=yes\n");
+        let (key_edited, env_edited) = (key(dir.path()), env_part(dir.path()));
+        assert_ne!(key_created, key_edited, "editing {name} changes result key");
+        assert_ne!(
+            env_created, env_edited,
+            "editing {name} changes reach env part"
+        );
+        fs::remove_file(dir.path().join(name)).unwrap();
+        assert_eq!(
+            key_absent,
+            key(dir.path()),
+            "deleting {name} restores result key"
+        );
+        assert_eq!(
+            env_absent,
+            env_part(dir.path()),
+            "deleting {name} restores reach env part"
+        );
+    }
+}

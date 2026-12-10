@@ -246,15 +246,11 @@ const CONFIG_EXTENSIONS: [&str; 9] = ["ts", "tsx", "mts", "cts", "js", "jsx", "m
 /// Script extensions parsed for transitive imports outside the module graph.
 const CONFIG_SCRIPT_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
-/// Resolves a relative specifier (`./` or `../`) from `parent` on disk.
-fn resolve_relative_file(parent: &Path, specifier: &str) -> Option<PathBuf> {
-    if !specifier.starts_with("./") && !specifier.starts_with("../") {
-        return None;
-    }
-    let clean = specifier.split(['?', '#']).next()?;
-    let base = parent.join(clean);
+/// Resolves a path on disk, trying direct match, JS-to-TS extension swaps,
+/// appended source/JSON extensions, and directory `index.*` files.
+fn resolve_file_path(base: &Path) -> Option<PathBuf> {
     if base.is_file() {
-        return Some(base);
+        return Some(base.to_path_buf());
     }
     if let Some(ext) = base.extension().and_then(|e| e.to_str()) {
         let alts: &[&str] = match ext {
@@ -287,6 +283,15 @@ fn resolve_relative_file(parent: &Path, specifier: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Resolves a relative specifier (`./` or `../`) from `parent` on disk.
+fn resolve_relative_file(parent: &Path, specifier: &str) -> Option<PathBuf> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return None;
+    }
+    let clean = specifier.split(['?', '#']).next()?;
+    resolve_file_path(&parent.join(clean))
 }
 
 /// Extracts relative specifiers from a script file outside the graph.
@@ -380,20 +385,125 @@ fn walk_ungraphed_config(
     (found_graph, found_files.into_iter().collect())
 }
 
+/// Support files separated into the full closure (for the result cache) and
+/// the worker-setup-only closure (excluding config-only and type-only config
+/// imports, for reach selection).
+pub(super) struct SupportFiles {
+    pub all: ReachedFiles,
+    pub setup: Vec<String>,
+}
+
+/// True when `path` has a script extension that can hold Vitest config options.
+fn is_config_script(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| CONFIG_SCRIPT_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+/// Converts a lexically normalized `path` inside `root` to a root-relative
+/// forward-slash key, even when the file does not exist yet on disk.
+fn relative_under_root(path: &Path, root: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let text = rel.to_string_lossy().replace('\\', "/");
+    let text = text.trim_start_matches("./");
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Scans one config-closure script file for Vitest `globalSetup`, optional
+/// `setupFiles`, and non-default Vite `.env*` files.
+struct ConfigFileDiscovery {
+    global_setup: Vec<PathBuf>,
+    setup_files: Vec<PathBuf>,
+    env_files: Vec<String>,
+}
+
+fn scan_vitest_config_file(
+    root: &Path,
+    rel: &str,
+    include_setup_files: bool,
+) -> ConfigFileDiscovery {
+    let config_path = root.join(rel);
+    if !is_config_script(&config_path) {
+        return ConfigFileDiscovery {
+            global_setup: Vec::new(),
+            setup_files: Vec::new(),
+            env_files: Vec::new(),
+        };
+    }
+    let Ok(source) = std::fs::read_to_string(&config_path) else {
+        return ConfigFileDiscovery {
+            global_setup: Vec::new(),
+            setup_files: Vec::new(),
+            env_files: Vec::new(),
+        };
+    };
+    let global_setup =
+        fallow_core::plugins::extract_vitest_global_setup_files(&source, &config_path, root);
+    let setup_files = if include_setup_files {
+        fallow_core::plugins::extract_vitest_setup_files(&source, &config_path, root)
+    } else {
+        Vec::new()
+    };
+    let env_files = fallow_core::plugins::extract_vitest_env_files(&source, &config_path, root)
+        .into_iter()
+        .filter_map(|path| relative_under_root(&path, root))
+        .collect();
+    ConfigFileDiscovery {
+        global_setup,
+        setup_files,
+        env_files,
+    }
+}
+
+/// Splits setup paths into in-graph start nodes and root-relative paths of
+/// existing files outside the module graph. Missing paths add nothing.
+fn partition_setup_seeds(
+    graph: &ModuleGraph,
+    root: &Path,
+    paths: &[PathBuf],
+) -> (Vec<FileId>, Vec<String>) {
+    let canonical_root = std::cell::OnceCell::new();
+    let mut starts = Vec::new();
+    let mut ungraphed = Vec::new();
+    for path in paths {
+        let resolved = if path.is_absolute() {
+            path.clone()
+        } else {
+            root.join(path)
+        };
+        if let Some(id) = setup_module(graph, &resolved) {
+            starts.push(id);
+            continue;
+        }
+        let Some(existing) = resolve_file_path(&resolved) else {
+            continue;
+        };
+        let canonical = dunce::canonicalize(&existing).unwrap_or(existing);
+        if let Some(rel) = key_path(&canonical, root, || {
+            canonical_root
+                .get_or_init(|| dunce::canonicalize(root).ok())
+                .as_deref()
+        }) {
+            ungraphed.push(rel);
+        }
+    }
+    (starts, ungraphed)
+}
+
 /// Extends a graph traversal result with transitive relative imports of any
-/// ungraphed seed files (such as an excluded custom runner config or an
-/// excluded script imported by a config), feeding newly reached graph nodes
-/// back through `traverse`.
+/// ungraphed seed files (such as an excluded custom runner config, an excluded
+/// setup file, or an excluded script imported by a config), feeding newly
+/// reached graph nodes back through `traverse`.
 fn complete_config_closure(
     graph: &ModuleGraph,
     root: &Path,
     mut starts: Vec<FileId>,
-    extra_config: Option<&str>,
+    extra_seeds: Vec<String>,
     mut traverse: impl FnMut(&[FileId]) -> ReachedFiles,
 ) -> ReachedFiles {
     let mut seen_starts: rustc_hash::FxHashSet<FileId> = starts.iter().copied().collect();
     let mut seen_external = rustc_hash::FxHashSet::default();
-    let mut pending_seeds: Vec<String> = extra_config.into_iter().map(str::to_owned).collect();
+    let mut pending_seeds = extra_seeds;
     let mut ungraphed_files = BTreeSet::new();
     let mut reached = ReachedFiles::default();
 
@@ -434,35 +544,114 @@ fn complete_config_closure(
     }
 }
 
+/// Expands the runner config closure to a fixed point by scanning each newly
+/// reached config module (including re-exported or imported config fragments)
+/// for Vitest `globalSetup`, optional `setupFiles`, and custom Vite `.env*`
+/// paths. Returns the reached closure (with env files in both `files` and
+/// `external`) and any discovered worker `setupFiles` paths.
+fn expand_vitest_config_closure(
+    graph: &ModuleGraph,
+    root: &Path,
+    extra_config: Option<&str>,
+    include_setup_files: bool,
+    mut traverse: impl FnMut(&[FileId]) -> ReachedFiles,
+) -> (ReachedFiles, Vec<PathBuf>) {
+    let mut starts = config_modules(graph, root, extra_config);
+    let mut seen_starts: rustc_hash::FxHashSet<FileId> = starts.iter().copied().collect();
+    let mut extra_seeds: Vec<String> = extra_config.into_iter().map(str::to_owned).collect();
+    let mut seen_seeds: rustc_hash::FxHashSet<String> = extra_seeds.iter().cloned().collect();
+    let mut scanned: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
+    let mut env_files = BTreeSet::new();
+    let mut discovered_setup = Vec::new();
+
+    let mut reached = loop {
+        let current = complete_config_closure(
+            graph,
+            root,
+            starts.clone(),
+            extra_seeds.clone(),
+            &mut traverse,
+        );
+        let mut added = false;
+        let mut new_global = Vec::new();
+        for rel in &current.files {
+            if !scanned.insert(rel.clone()) {
+                continue;
+            }
+            let discovery = scan_vitest_config_file(root, rel, include_setup_files);
+            new_global.extend(discovery.global_setup);
+            discovered_setup.extend(discovery.setup_files);
+            env_files.extend(discovery.env_files);
+        }
+        let (more_starts, more_seeds) = partition_setup_seeds(graph, root, &new_global);
+        for id in more_starts {
+            if seen_starts.insert(id) {
+                starts.push(id);
+                added = true;
+            }
+        }
+        for seed in more_seeds {
+            if seen_seeds.insert(seed.clone()) {
+                extra_seeds.push(seed);
+                added = true;
+            }
+        }
+        if !added {
+            break current;
+        }
+    };
+
+    if !env_files.is_empty() {
+        let mut files: BTreeSet<String> = reached.files.into_iter().collect();
+        let mut external: BTreeSet<String> = reached.external.into_iter().collect();
+        for env_file in env_files {
+            files.insert(env_file.clone());
+            external.insert(env_file);
+        }
+        reached.files = files.into_iter().collect();
+        reached.external = external.into_iter().collect();
+    }
+    (reached, discovered_setup)
+}
+
 /// The setup files, the runner config modules at the root (and an explicit
-/// `extra_config`), and their reach, sorted. A setup path that matches no
-/// graph file adds nothing.
+/// `extra_config`), Vitest `globalSetup` and custom `envDir` env files, and
+/// their reach, sorted. A setup path that matches no graph file or file on
+/// disk adds nothing.
 pub(super) fn support_files(
     graph: &ModuleGraph,
     root: &Path,
     setup_files: &[PathBuf],
     extra_config: Option<&str>,
-) -> ReachedFiles {
-    let mut starts: Vec<FileId> = setup_files
-        .iter()
-        .map(|path| {
-            if path.is_absolute() {
-                path.clone()
-            } else {
-                root.join(path)
-            }
-        })
-        .filter_map(|resolved| setup_module(graph, &resolved))
-        .collect();
-    starts.extend(config_modules(graph, root, extra_config));
-    complete_config_closure(graph, root, starts, extra_config, |nodes| {
+) -> SupportFiles {
+    let mut traverse = |nodes: &[FileId]| {
         let mut seen = vec![false; graph.module_count()];
         with_external_files(graph, root, &reached(graph, nodes, &mut seen))
-    })
+    };
+    let (config_reached, discovered_setup) =
+        expand_vitest_config_closure(graph, root, extra_config, true, &mut traverse);
+    let mut worker_setup_paths: Vec<PathBuf> = setup_files.to_vec();
+    worker_setup_paths.extend(discovered_setup);
+    let (setup_starts, setup_seeds) = partition_setup_seeds(graph, root, &worker_setup_paths);
+    let setup_reached = complete_config_closure(graph, root, setup_starts, setup_seeds, traverse);
+
+    let mut all_files: BTreeSet<String> = config_reached.files.into_iter().collect();
+    all_files.extend(setup_reached.files.iter().cloned());
+    let mut all_external: BTreeSet<String> = config_reached.external.into_iter().collect();
+    all_external.extend(setup_reached.external);
+
+    SupportFiles {
+        all: ReachedFiles {
+            files: all_files.into_iter().collect(),
+            external: all_external.into_iter().collect(),
+        },
+        setup: setup_reached.files,
+    }
 }
 
 /// The runner config modules at `root`, an explicit `extra_config` when set,
-/// and the files that they load when the runner loads the config, with their
+/// Vitest `globalSetup` modules, custom `envDir` env files, and the files that
+/// they load when the runner loads them in the main process, with their
 /// external files, sorted.
 ///
 /// The walk follows each import except one that the TypeScript transform
@@ -477,7 +666,6 @@ pub(super) fn config_files(
     modules: &[ModuleInfo],
     extra_config: Option<&str>,
 ) -> Vec<String> {
-    let starts = config_modules(graph, root, extra_config);
     let infos: FxHashMap<FileId, &ModuleInfo> = modules
         .iter()
         .map(|module| (module.file_id, module))
@@ -501,11 +689,11 @@ pub(super) fn config_files(
             .map(|(target, _)| target)
             .collect()
     };
-    complete_config_closure(graph, root, starts, extra_config, |nodes| {
+    let (reached, _) = expand_vitest_config_closure(graph, root, extra_config, false, |nodes| {
         let mut seen = vec![false; graph.module_count()];
         with_external_files(graph, root, &reached_through(nodes, &mut seen, loads))
-    })
-    .files
+    });
+    reached.files
 }
 
 /// True for a symbol of an import that the TypeScript transform always

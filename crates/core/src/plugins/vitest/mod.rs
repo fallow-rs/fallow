@@ -1346,6 +1346,156 @@ fn vitest_extglob(pattern: &str) -> String {
     out
 }
 
+/// Resolve an inline project's Vitest root (`test.root`, else `root`) against
+/// the declaring config's Vitest root.
+fn inline_project_root(project: &ObjectExpression<'_>, vitest_root: &Path) -> PathBuf {
+    config_parser::object_nested_string(project, &["test", "root"])
+        .or_else(|| config_parser::object_nested_string(project, &["root"]))
+        .map_or_else(
+            || vitest_root.to_path_buf(),
+            |dir| lexical_join(vitest_root, &dir),
+        )
+}
+
+/// Extract `test.<key>` and inline `test.projects[*].test.<key>` paths,
+/// resolving each inline project against its own `root` or `test.root`.
+fn extract_root_and_project_entries(
+    source: &str,
+    config_path: &Path,
+    vitest_root: &Path,
+    key: &str,
+) -> Vec<PathBuf> {
+    if !source.contains(key) {
+        return Vec::new();
+    }
+    let mut entries: Vec<PathBuf> =
+        config_parser::extract_config_string_or_array(source, config_path, &["test", key])
+            .iter()
+            .map(|f| lexical_join(vitest_root, f))
+            .collect();
+    if source.contains("projects") {
+        config_parser::visit_config_array_objects(
+            source,
+            config_path,
+            &["test", "projects"],
+            |project, program| {
+                let project_root = inline_project_root(project, vitest_root);
+                for f in
+                    config_parser::object_nested_string_or_array(project, &["test", key], program)
+                {
+                    entries.push(lexical_join(&project_root, &f));
+                }
+            },
+        );
+    }
+    entries
+}
+
+/// Extract `test.setupFiles` and inline `test.projects[*].test.setupFiles`
+/// resolved against each project's Vitest root.
+fn extract_setup_entries(source: &str, config_path: &Path, vitest_root: &Path) -> Vec<PathBuf> {
+    extract_root_and_project_entries(source, config_path, vitest_root, "setupFiles")
+}
+
+/// Extract `test.globalSetup` and inline `test.projects[*].test.globalSetup`
+/// resolved against each project's Vitest root.
+fn extract_global_setup_entries(
+    source: &str,
+    config_path: &Path,
+    vitest_root: &Path,
+) -> Vec<PathBuf> {
+    extract_root_and_project_entries(source, config_path, vitest_root, "globalSetup")
+}
+
+/// Emit the Vite env file paths for one config or inline project object when
+/// its `envDir` differs from `run_dir` or its `mode` differs from `"test"`.
+fn collect_object_env_files(
+    obj: &ObjectExpression<'_>,
+    project_root: &Path,
+    run_dir: &Path,
+    out: &mut Vec<PathBuf>,
+) {
+    if config_parser::object_nested_is_disabled(obj, &["envDir"]) {
+        return;
+    }
+    let env_dir = config_parser::object_nested_string(obj, &["envDir"]).map_or_else(
+        || project_root.to_path_buf(),
+        |dir| lexical_join(project_root, &dir),
+    );
+    let mode = config_parser::object_nested_string(obj, &["mode"]);
+    let custom_mode = mode.as_deref().filter(|m| !m.is_empty() && *m != "test");
+    if env_dir == run_dir && custom_mode.is_none() {
+        return;
+    }
+    if env_dir != run_dir {
+        for name in [".env", ".env.local", ".env.test", ".env.test.local"] {
+            out.push(env_dir.join(name));
+        }
+    }
+    if let Some(m) = custom_mode {
+        out.push(env_dir.join(format!(".env.{m}")));
+        out.push(env_dir.join(format!(".env.{m}.local")));
+    }
+}
+
+/// Extract `test.setupFiles` paths from a Vitest or Vite config file, resolved
+/// against its Vitest root (and each inline project's own root).
+#[must_use]
+pub fn extract_vitest_setup_files(
+    source: &str,
+    config_path: &Path,
+    run_dir: &Path,
+) -> Vec<PathBuf> {
+    if !source.contains("setupFiles") {
+        return Vec::new();
+    }
+    let dirs = VitestDirs::read(source, config_path, run_dir);
+    extract_setup_entries(source, config_path, &dirs.root)
+}
+
+/// Extract `test.globalSetup` paths from a Vitest or Vite config file, resolved
+/// against its Vitest root (and each inline project's own root).
+#[must_use]
+pub fn extract_vitest_global_setup_files(
+    source: &str,
+    config_path: &Path,
+    run_dir: &Path,
+) -> Vec<PathBuf> {
+    if !source.contains("globalSetup") {
+        return Vec::new();
+    }
+    let dirs = VitestDirs::read(source, config_path, run_dir);
+    extract_global_setup_entries(source, config_path, &dirs.root)
+}
+
+/// Extract non-default Vite `.env*` file paths configured by `envDir`, `root`,
+/// `test.root`, or `mode` in a Vitest or Vite config file (including inline
+/// `test.projects`). Default root `.env`, `.env.local`, `.env.test`, and
+/// `.env.test.local` are always hashed separately.
+#[must_use]
+pub fn extract_vitest_env_files(source: &str, config_path: &Path, run_dir: &Path) -> Vec<PathBuf> {
+    if !source.contains("envDir") && !source.contains("root") && !source.contains("mode") {
+        return Vec::new();
+    }
+    let dirs = VitestDirs::read(source, config_path, run_dir);
+    let mut files = Vec::new();
+    config_parser::visit_config_objects(source, config_path, |obj, _| {
+        collect_object_env_files(obj, &dirs.root, run_dir, &mut files);
+    });
+    if source.contains("projects") {
+        config_parser::visit_config_array_objects(
+            source,
+            config_path,
+            &["test", "projects"],
+            |project, _| {
+                let project_root = inline_project_root(project, &dirs.root);
+                collect_object_env_files(project, &project_root, run_dir, &mut files);
+            },
+        );
+    }
+    files
+}
+
 /// Register `setupFiles` and `globalSetup` relative to the Vitest root of
 /// the config.
 fn add_vitest_setup_files(
@@ -1354,44 +1504,14 @@ fn add_vitest_setup_files(
     config_path: &Path,
     vitest_root: &Path,
 ) {
-    let has_projects = source.contains("projects");
-    if source.contains("setupFiles") {
-        let mut setup_files = config_parser::extract_config_string_or_array(
-            source,
-            config_path,
-            &["test", "setupFiles"],
-        );
-        if has_projects {
-            setup_files.extend(config_parser::extract_config_array_nested_string_or_array(
-                source,
-                config_path,
-                &["test", "projects"],
-                &["test", "setupFiles"],
-            ));
-        }
-        for f in &setup_files {
-            result.setup_files.push(lexical_join(vitest_root, f));
-        }
-    }
-
-    if source.contains("globalSetup") {
-        let mut global_setup = config_parser::extract_config_string_or_array(
-            source,
-            config_path,
-            &["test", "globalSetup"],
-        );
-        if has_projects {
-            global_setup.extend(config_parser::extract_config_array_nested_string_or_array(
-                source,
-                config_path,
-                &["test", "projects"],
-                &["test", "globalSetup"],
-            ));
-        }
-        for f in &global_setup {
-            result.setup_files.push(lexical_join(vitest_root, f));
-        }
-    }
+    result
+        .setup_files
+        .extend(extract_setup_entries(source, config_path, vitest_root));
+    result.setup_files.extend(extract_global_setup_entries(
+        source,
+        config_path,
+        vitest_root,
+    ));
 }
 
 fn add_vitest_environment_dependency(result: &mut PluginResult, source: &str, config_path: &Path) {
