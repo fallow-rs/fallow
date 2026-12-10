@@ -381,14 +381,16 @@ export const attributeHits = (entries) => {
 const failureStatus = (failure) => (failure.failure_kind === "timeout" ? "timeout" : "killed");
 
 /**
- * Gives the status of a run. An error outside a test fails the run, so the
- * mutant is detected. Zero executed tests, or fewer than requested with no
- * failure, is a fault of the run and never evidence that the mutant
- * survived.
+ * Gives the status of a run. A failed test decides the status first. A runner
+ * fault (such as a test process ended by a signal) is a `runtime_error`, never
+ * a kill or a survivor. An error outside a test fails the run, so the mutant
+ * is detected. Zero executed tests, or fewer than requested with no failure,
+ * is a fault of the run and never evidence that the mutant survived.
  */
-const runStatus = (tests, errors, requestedCount) => {
+const runStatus = (tests, errors, requestedCount, runtimeError) => {
   const firstFailure = tests.find((test) => test.status === "fail");
   if (firstFailure !== undefined) return failureStatus(firstFailure);
+  if (runtimeError) return "runtime_error";
   if (errors.length > 0) return "killed";
   return tests.length === requestedCount ? "survived" : "runtime_error";
 };
@@ -397,6 +399,8 @@ const runStatus = (tests, errors, requestedCount) => {
  * Builds a `run_result` body from the tests and the errors of a run.
  * `loopTimeout` is true when the loop budget failed the first failing test.
  * The body then has `loop_timeout: true` when the status is `timeout`.
+ * `runtimeError` is true when a runner fault ended a test process, such as an
+ * external signal.
  */
 export const runResult = ({
   mutantId,
@@ -405,8 +409,9 @@ export const runResult = ({
   requestedCount,
   durationMs,
   loopTimeout = false,
+  runtimeError = false,
 }) => {
-  const status = runStatus(tests, errors, requestedCount);
+  const status = runStatus(tests, errors, requestedCount, runtimeError);
   return {
     ...(loopTimeout && status === "timeout" ? { loop_timeout: true } : {}),
     mutant_id: mutantId,

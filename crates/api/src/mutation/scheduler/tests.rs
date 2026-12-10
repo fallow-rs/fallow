@@ -1071,6 +1071,24 @@ fn a_runtime_error_retry_keeps_its_reason_and_a_single_run_has_no_attempts() {
             ),
         ]
     );
+    let error_with_detail = retried_m1(
+        |run| Ok(run_result(run, RunStatus::Survived, None)),
+        |run| {
+            let Response::Run(mut result) = run_result(run, RunStatus::RuntimeError, None) else {
+                unreachable!("run_result gives a run response");
+            };
+            result.unhandled_errors.push(UnhandledError {
+                message: "bun test ended on signal SIGKILL\nextra line".to_owned(),
+                file: Some("test/a.test.ts".to_owned()),
+            });
+            Ok(Response::Run(result))
+        },
+    );
+    assert_eq!(error_with_detail.status, MutantStatus::RuntimeError);
+    assert_eq!(
+        error_with_detail.attempts[1].detail.as_deref(),
+        Some("the companion reported a runtime error: bun test ended on signal SIGKILL")
+    );
     let killed = retried_m1(
         |run| Ok(run_result(run, RunStatus::Killed, Some(&tid("t1")))),
         |run| Ok(run_result(run, RunStatus::Survived, None)),
@@ -2785,6 +2803,45 @@ fn a_zero_test_kill_whose_tests_fail_without_the_mutant_is_a_runtime_error() {
         controls,
         vec![vec![tid("t1")], vec![tid("t1"), tid("t2")]],
         "the memo answers the control of m3 (t1) from the self-check"
+    );
+}
+
+#[test]
+fn a_signal_runtime_error_in_a_control_run_does_not_memoize_or_settle() {
+    // The self-check of t1 passes. m2 and m3 break module load and cover
+    // (t1, t2). The first control run of (t1, t2) ends with a signal
+    // runtime_error, which must fault without memoizing a permanent failure.
+    // The retry of m2 runs the control again; it passes, confirming both m2
+    // and m3 as killed.
+    let control_calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&control_calls);
+    let spawner = FakeSpawner::new(script(
+        |_| shared_set_dry(),
+        |_, run| Ok(m1_killed_others_fail_at_load(run)),
+    ))
+    .with_control(move |_, run| {
+        if run.test_ids.len() == 2 && calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            let Response::Run(mut result) = run_result(run, RunStatus::RuntimeError, None) else {
+                unreachable!("run_result gives a run result");
+            };
+            result.tests.clear();
+            result.tests_executed = 0;
+            result.unhandled_errors.push(UnhandledError {
+                message: "bun test ended on signal SIGTERM".to_owned(),
+                file: Some("test/a.test.ts".to_owned()),
+            });
+            return Ok(Response::Run(result));
+        }
+        Ok(passing_control(run))
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2", "m3"]), &config(1)).expect("run");
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert_eq!(status(&outcome, "m3"), MutantStatus::Killed);
+    assert_eq!(
+        control_calls.load(Ordering::SeqCst),
+        2,
+        "transient signal runtime_error in control_run retries instead of memoizing Failed"
     );
 }
 

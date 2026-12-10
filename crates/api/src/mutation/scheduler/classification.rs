@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Formats the reason for a companion `runtime_error`, keeping the first
+/// non-empty line of its first unhandled error when present.
+pub(super) fn runtime_error_reason(result: &RunResult) -> String {
+    let detail = result
+        .unhandled_errors
+        .first()
+        .map(|error| first_line(&error.message).trim())
+        .filter(|line| !line.is_empty());
+    detail.map_or_else(
+        || "the companion reported a runtime error".to_owned(),
+        |line| format!("the companion reported a runtime error: {line}"),
+    )
+}
+
 /// Maps a `run_result` to a status with the fail-closed rules 5 and 6.
 /// `tests` are the test ids of the request: the covering tests of `job`
 /// without the tests that a restarted companion dropped.
@@ -32,7 +46,7 @@ pub(super) fn classify(
             None => Err("the run result is `killed` with no failed test and no error".to_owned()),
         },
         RunStatus::Timeout => Ok((MutantStatus::Timeout, None)),
-        RunStatus::RuntimeError => Err("the companion reported a runtime error".to_owned()),
+        RunStatus::RuntimeError => Err(runtime_error_reason(result)),
         RunStatus::Survived => {
             if result.tests_executed == 0 {
                 return Err("zero tests ran".to_owned());

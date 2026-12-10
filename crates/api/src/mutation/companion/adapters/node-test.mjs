@@ -144,6 +144,8 @@ const isAssertion = (cause) => cause?.code === "ERR_ASSERTION" || cause?.name ==
 
 const isTimeout = (error) => error.failureType === TIMEOUT_FAILURE;
 
+const isSignal = (error) => typeof error.signal === "string" && error.signal.length > 0;
+
 const failureKind = (error) => {
   if (isTimeout(error)) return "timeout";
   return isAssertion(error.cause) ? "assertion" : "error";
@@ -197,6 +199,14 @@ const stderrDetail = (stderr) => {
 const causeText = (error) => errorMessage(error.cause ?? error.message ?? "failed");
 
 const joinDetail = (head, tail) => (tail.length === 0 ? head : `${head}: ${tail}`);
+
+/** Gives the message of a test file process that ended from a signal. */
+const signalMessage = (data, stderr) => {
+  const { errorLine, tail } = stderrDetail(stderr);
+  const detail =
+    errorLine === undefined ? tail : tail.length === 0 ? errorLine : `${errorLine}\n${tail}`;
+  return joinDetail(`node:test ended on signal ${errorOf(data).signal}`, detail);
+};
 
 /**
  * Gives the message of a failure outside a test. A file process that fails
@@ -261,20 +271,36 @@ const testEntry = (names, type, data) => {
   };
 };
 
-const fileResultKind = (data) => (isTimeout(errorOf(data)) ? "fileTimeout" : "outside");
+const fileResultKind = (data) => {
+  const error = errorOf(data);
+  if (isTimeout(error)) return "fileTimeout";
+  if (isSignal(error)) return "fileSignal";
+  return "outside";
+};
 
 const otherResultKind = (type, data) => {
   if (isSuiteError(type, data)) return "outside";
   return isSuite(data) ? "suite" : "test";
 };
 
-/** Sorts a result event: a file timeout, a failure outside a test, a suite, or a test. */
+/** Sorts a result event: a file timeout, a signal exit, a failure outside a test, a suite, or a test. */
 const resultKind = (type, data) =>
   isFileResult(data) ? fileResultKind(data) : otherResultKind(type, data);
+
+const recordFileSignal = (state, data) => {
+  if (state.signalled) return;
+  const error = errorOf(data);
+  if (!isFileResult(data) || isTimeout(error) || !isSignal(error)) return;
+  state.signalled = true;
+  state.errors.unshift({ message: signalMessage(data, state.stderr), file: state.file });
+};
 
 const RESULT_ACTIONS = {
   fileTimeout: (state) => {
     state.timedOut = true;
+  },
+  fileSignal: (state, type, data) => {
+    if (type === "test:fail") recordFileSignal(state, data);
   },
   outside: (state, type, data) => {
     if (type === "test:fail") {
@@ -328,6 +354,7 @@ const EVENT_HANDLERS = {
   },
   "test:pass": (state, data) => recordResult(state, "test:pass", data),
   "test:fail": (state, data) => recordResult(state, "test:fail", data),
+  "test:complete": recordFileSignal,
   "test:diagnostic": recordDiagnostic,
   "test:stderr": (state, data) => {
     if (state.stderr.length < MAX_STDERR_CHUNKS) state.stderr.push(String(data.message));
@@ -342,7 +369,7 @@ const handleEvent = (state, { type, data }) => EVENT_HANDLERS[type]?.(state, dat
 const isResultEvent = (type) => type === "test:pass" || type === "test:fail";
 
 const hasFailed = (state) =>
-  state.last?.status === "fail" || state.timedOut || state.errors.length > 0;
+  state.last?.status === "fail" || state.timedOut || state.signalled || state.errors.length > 0;
 
 /** True when a failure ends the read: `stopAtFailure()` stopped the process. */
 const shouldStop = (state, type, stopAtFailure) =>
@@ -360,6 +387,7 @@ const newFileState = (file) => ({
   durationMs: null,
   shared: false,
   timedOut: false,
+  signalled: false,
   records: new Map(),
 });
 
@@ -376,7 +404,8 @@ const readFileEvents = async (stream, file, stopAtFailure) => {
     handleEvent(state, event);
     if (shouldStop(state, event.type, stopAtFailure)) break;
   }
-  const { tests, errors, loaded, staticHits, shared, timedOut, durationMs, records } = state;
+  const { tests, errors, loaded, staticHits, shared, timedOut, signalled, durationMs, records } =
+    state;
   return {
     records,
     tests: withTestIds(file, tests),
@@ -385,6 +414,7 @@ const readFileEvents = async (stream, file, stopAtFailure) => {
     staticHits,
     shared,
     timedOut,
+    signalled,
     durationMs,
   };
 };
