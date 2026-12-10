@@ -452,7 +452,8 @@ impl ProofTypes {
     /// site. The walk is breadth first, so it reaches each alias at its
     /// smallest depth, and the order of the members of a union does not
     /// change the result. The result does not depend on the site, so each
-    /// alias expands once per run.
+    /// distinct alias that a site names starts one walk per run. The walk
+    /// visits each alias that it reaches once.
     fn alias_origins(&self, origins: &mut ProofOrigins<'_>, root: AliasKey) -> Rc<[Origin]> {
         if let Some(reached) = self.alias_memo.borrow().get(&root) {
             return Rc::clone(reached);
