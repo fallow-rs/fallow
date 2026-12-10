@@ -1081,7 +1081,7 @@
         },
         "cascade_hidden": {
           "type": "integer",
-          "description": "Number of `unused_exports`, `unused_types`, `unused_class_members` and\n`unused_enum_members` findings that this run did not report because\ntheir file is an unused file. Deleting the file removes them, so they\nadd no information. `--show-cascade` or the `showCascade` config key\nkeeps them in the report, and then this count is zero. The count is\ntaken after the scope and the rules and before a baseline. Serialized\nonly when not zero, so a run without such findings keeps its JSON."
+          "description": "Number of `unused_exports`, `unused_types`, `unused_class_members`,\n`unused_enum_members` and `namespace_escapes` findings that this run\ndid not report because their file is an unused file. Deleting the file\nremoves them, so they add no information. `--show-cascade` or the\n`showCascade` config key keeps them in the report, and then this count\nis zero. The count is taken after the scope and the rules and before a\nbaseline. Serialized only when not zero, so a run without such findings\nkeeps its JSON."
         },
         "baseline_deltas": {
           "anyOf": [
@@ -1258,7 +1258,7 @@
         },
         "cascade_hidden": {
           "type": "integer",
-          "description": "Number of export and member findings that the run hid because their\nfile is an unused file. The count covers the whole run, so it is on\nthe root and not in a group. Serialized only when not zero, like the\nflat `CheckOutput` field."
+          "description": "Number of export, member and namespace-escape findings that the run\nhid because their file is an unused file. The count covers the whole\nrun, so it is on the root and not in a group. Serialized only when not\nzero, like the flat `CheckOutput` field."
         },
         "baseline_staleness": {
           "anyOf": [
@@ -1804,7 +1804,7 @@
         },
         "cascade_hidden": {
           "type": "integer",
-          "description": "Number of `unused_exports`, `unused_types`, `unused_class_members` and\n`unused_enum_members` findings that this run did not report because\ntheir file is an unused file. Deleting the file removes them, so they\nadd no information. `--show-cascade` or the `showCascade` config key\nkeeps them in the report, and then this count is zero. The count is\ntaken after the scope and the rules and before a baseline. Serialized\nonly when not zero, so a run without such findings keeps its JSON."
+          "description": "Number of `unused_exports`, `unused_types`, `unused_class_members`,\n`unused_enum_members` and `namespace_escapes` findings that this run\ndid not report because their file is an unused file. Deleting the file\nremoves them, so they add no information. `--show-cascade` or the\n`showCascade` config key keeps them in the report, and then this count\nis zero. The count is taken after the scope and the rules and before a\nbaseline. Serialized only when not zero, so a run without such findings\nkeeps its JSON."
         }
       },
       "required": [
@@ -7929,7 +7929,7 @@
         },
         "cascade_hidden": {
           "type": "integer",
-          "description": "Number of `unused_exports`, `unused_types`, `unused_class_members` and\n`unused_enum_members` findings that this run did not report because\ntheir file is an unused file. Deleting the file removes them, so they\nadd no information. `--show-cascade` or the `showCascade` config key\nkeeps them in the report, and then this count is zero. The count is\ntaken after the scope and the rules and before a baseline. Serialized\nonly when not zero, so a run without such findings keeps its JSON."
+          "description": "Number of `unused_exports`, `unused_types`, `unused_class_members`,\n`unused_enum_members` and `namespace_escapes` findings that this run\ndid not report because their file is an unused file. Deleting the file\nremoves them, so they add no information. `--show-cascade` or the\n`showCascade` config key keeps them in the report, and then this count\nis zero. The count is taken after the scope and the rules and before a\nbaseline. Serialized only when not zero, so a run without such findings\nkeeps its JSON."
         }
       },
       "required": [
@@ -32381,7 +32381,7 @@
         },
         "cascade_hidden": {
           "type": "integer",
-          "description": "Number of export and member findings that the run hid because their\nfile is an unused file. The count covers the whole run, so it is on\nthe root and not in a group. Serialized only when not zero, like the\nflat `CheckOutput` field."
+          "description": "Number of export, member and namespace-escape findings that the run\nhid because their file is an unused file. The count covers the whole\nrun, so it is on the root and not in a group. Serialized only when not\nzero, like the flat `CheckOutput` field."
         },
         "baseline_staleness": {
           "anyOf": [
@@ -32940,7 +32940,7 @@
         },
         "cascade_hidden": {
           "type": "integer",
-          "description": "Number of `unused_exports`, `unused_types`, `unused_class_members` and\n`unused_enum_members` findings that this run did not report because\ntheir file is an unused file. Deleting the file removes them, so they\nadd no information. `--show-cascade` or the `showCascade` config key\nkeeps them in the report, and then this count is zero. The count is\ntaken after the scope and the rules and before a baseline. Serialized\nonly when not zero, so a run without such findings keeps its JSON."
+          "description": "Number of `unused_exports`, `unused_types`, `unused_class_members`,\n`unused_enum_members` and `namespace_escapes` findings that this run\ndid not report because their file is an unused file. Deleting the file\nremoves them, so they add no information. `--show-cascade` or the\n`showCascade` config key keeps them in the report, and then this count\nis zero. The count is taken after the scope and the rules and before a\nbaseline. Serialized only when not zero, so a run without such findings\nkeeps its JSON."
         },
         "baseline_deltas": {
           "anyOf": [

@@ -435,8 +435,8 @@ pub struct ResolvedConfig {
     /// When true, entry-point exports are subject to `unused-export`
     /// detection instead of being auto-credited as used.
     pub include_entry_exports: bool,
-    /// When true, the report keeps the export and member findings of an
-    /// unused file. When false, the rule pass hides them.
+    /// When true, the report keeps the export, member and namespace-escape
+    /// findings of an unused file. When false, the rule pass hides them.
     pub show_cascade: bool,
     /// When true, drop Nuxt convention entry-pattern fallbacks that
     /// `nuxt.config` does not explicitly declare; auto-import graph edges are

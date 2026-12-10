@@ -531,3 +531,110 @@ fn fixture_copy_skips_the_fallow_cache() {
     assert!(target.path().join("src/index.ts").is_file());
     assert!(!target.path().join(".fallow").exists());
 }
+
+/// Regression test for issue #6161: namespace-escapes findings inside an
+/// unused file are cascade-hidden by default, visible with `--show-cascade` or
+/// `--namespace-escapes`, and stay fresh in a saved baseline.
+#[test]
+fn namespace_escapes_in_unused_files_are_cascade_hidden() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"repro","private":true,"type":"module"}"#,
+    )
+    .expect("package.json");
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"entry":["src/entry.ts"],"rules":{"unused-files":"error","namespace-escapes":"error"}}"#,
+    )
+    .expect(".fallowrc.json");
+    std::fs::write(
+        root.join("src/entry.ts"),
+        "import { a } from './lib.ts';\nconsole.log(a);\n",
+    )
+    .expect("entry.ts");
+    std::fs::write(
+        root.join("src/lib.ts"),
+        "export const a = 1;\nexport const b = 2;\n",
+    )
+    .expect("lib.ts");
+    std::fs::write(
+        root.join("src/deadCatalog.ts"),
+        "import * as lib from './lib.ts';\nexport const catalog = { lib };\n",
+    )
+    .expect("deadCatalog.ts");
+
+    // Default run hides namespace-escapes inside the unused file.
+    let hidden = dead_code_json(root, &["--no-cache"]);
+    assert_eq!(
+        paths(&hidden, "unused_files"),
+        vec!["src/deadCatalog.ts".to_owned()]
+    );
+    assert!(hidden.get("namespace_escapes").is_none());
+    assert!(hidden["summary"].get("namespace_escapes").is_none());
+    assert_eq!(hidden["cascade_hidden"], 1);
+    assert_counts_agree(&hidden);
+
+    // `--show-cascade` restores the namespace escape.
+    let shown = dead_code_json(root, &["--no-cache", "--show-cascade"]);
+    assert_eq!(
+        paths(&shown, "namespace_escapes"),
+        vec!["src/deadCatalog.ts".to_owned()]
+    );
+    assert!(shown.get("cascade_hidden").is_none());
+    assert_counts_agree(&shown);
+
+    // `--namespace-escapes` omits unused files, so the escape stays visible.
+    let escapes_only = dead_code_json(root, &["--no-cache", "--namespace-escapes"]);
+    assert_eq!(
+        paths(&escapes_only, "namespace_escapes"),
+        vec!["src/deadCatalog.ts".to_owned()]
+    );
+    assert!(escapes_only.get("cascade_hidden").is_none());
+    assert_counts_agree(&escapes_only);
+
+    // A baseline saved with `--show-cascade` stays fresh when cascade hides the escape.
+    let baseline = root.join("baseline.json");
+    let baseline_str = baseline.to_str().unwrap();
+    let saved = run_fallow_in_root(
+        "dead-code",
+        root,
+        &json_args(&[
+            "--no-cache",
+            "--show-cascade",
+            "--save-baseline",
+            baseline_str,
+        ]),
+    );
+    assert!(saved.code == 0 || saved.code == 1, "{}", saved.stderr);
+    let saved_baseline: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&baseline).expect("read baseline"))
+            .expect("baseline json");
+    assert_eq!(
+        saved_baseline["namespace_escapes"]
+            .as_array()
+            .expect("namespace_escapes array")
+            .len(),
+        1
+    );
+
+    let checked = run_fallow_in_root(
+        "dead-code",
+        root,
+        &json_args(&[
+            "--no-cache",
+            "--baseline",
+            baseline_str,
+            "--fail-on-stale-baseline",
+        ]),
+    );
+    assert_eq!(checked.code, 0, "stderr: {}", checked.stderr);
+    let checked_json = parse_json(&checked);
+    assert_eq!(checked_json["baseline_staleness"]["baseline_entries"], 2);
+    assert_eq!(checked_json["baseline_staleness"]["matched_entries"], 2);
+    assert_eq!(checked_json["baseline_staleness"]["stale_entries"], 0);
+    assert_eq!(checked_json["baseline_staleness"]["gate_trips"], false);
+    assert_eq!(checked_json["total_issues"], 0);
+}

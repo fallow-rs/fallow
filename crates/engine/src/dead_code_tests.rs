@@ -4,12 +4,14 @@ use super::*;
 use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 use fallow_types::output_dead_code::{
     BoundaryViolationFinding, CircularDependencyFinding, DuplicateExportFinding,
-    PrivateTypeLeakFinding, UnlistedDependencyFinding, UnusedClassMemberFinding,
-    UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding, UnusedTypeFinding,
+    NamespaceEscapeFinding, PrivateTypeLeakFinding, UnlistedDependencyFinding,
+    UnusedClassMemberFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
+    UnusedTypeFinding,
 };
 use fallow_types::results::{
     BoundaryViolation, CircularDependency, DuplicateExport, DuplicateLocation, ImportSite,
-    PrivateTypeLeak, UnlistedDependency, UnusedExport, UnusedFile, UnusedMember,
+    NamespaceEscape, NamespaceEscapeReason, PrivateTypeLeak, UnlistedDependency, UnusedExport,
+    UnusedFile, UnusedMember,
 };
 
 #[test]
@@ -777,6 +779,110 @@ fn cascade_hidden_serializes_only_when_not_zero() {
     let after = serde_json::to_value(&results).expect("serializes");
     assert_eq!(after["cascade_hidden"], 4);
     assert!(after.get("cascade").is_none());
+}
+
+fn namespace_escape(path: &str) -> NamespaceEscapeFinding {
+    NamespaceEscapeFinding::with_actions(NamespaceEscape {
+        path: PathBuf::from(path),
+        line: 1,
+        col: 7,
+        local_name: "lib".to_string(),
+        module: PathBuf::from("/project/src/lib.ts"),
+        hidden_exports: 1,
+        reason: NamespaceEscapeReason::WholeObjectUse,
+    })
+}
+
+fn namespace_escape_cascade_fixture() -> AnalysisResults {
+    let mut results = AnalysisResults::default();
+    results
+        .unused_files
+        .push(UnusedFileFinding::with_actions(UnusedFile {
+            path: PathBuf::from(DEAD_FILE),
+        }));
+    for path in [DEAD_FILE, LIVE_FILE] {
+        results.namespace_escapes.push(namespace_escape(path));
+    }
+    results
+}
+
+#[test]
+fn rule_pass_hides_namespace_escapes_of_unused_files() {
+    let config = resolve(fallow_config::FallowConfig {
+        rules: RulesConfig {
+            namespace_escapes: Severity::Error,
+            ..RulesConfig::default()
+        },
+        ..fallow_config::FallowConfig::default()
+    });
+    let mut results = namespace_escape_cascade_fixture();
+
+    apply_rule_severities(&mut results, &config);
+
+    let paths: Vec<PathBuf> = results
+        .namespace_escapes
+        .iter()
+        .map(|f| f.escape.path.clone())
+        .collect();
+    assert_eq!(paths, vec![PathBuf::from(LIVE_FILE)]);
+    assert_eq!(results.cascade_hidden, 1);
+    assert_eq!(results.cascade.hidden.len(), 1);
+
+    // Calling the rule pass a second time does not double-count the hidden escape.
+    apply_rule_severities(&mut results, &config);
+    assert_eq!(results.cascade_hidden, 1);
+    assert_eq!(results.cascade.hidden.len(), 1);
+
+    // Restoring cascade findings returns the hidden escape and clears the count.
+    results.restore_cascade_findings();
+    assert_eq!(results.namespace_escapes.len(), 2);
+    assert_eq!(results.cascade_hidden, 0);
+    assert!(results.cascade.hidden.is_empty());
+}
+
+#[test]
+fn namespace_escapes_rule_off_does_not_inflate_cascade_hidden() {
+    let config = resolve(fallow_config::FallowConfig::default());
+    let mut results = namespace_escape_cascade_fixture();
+
+    apply_rule_severities(&mut results, &config);
+
+    assert!(results.namespace_escapes.is_empty());
+    assert_eq!(results.cascade_hidden, 0);
+    assert!(results.cascade.hidden.is_empty());
+}
+
+#[test]
+fn show_cascade_and_suppressed_unused_file_apply_to_namespace_escapes() {
+    let rules = RulesConfig {
+        namespace_escapes: Severity::Warn,
+        ..RulesConfig::default()
+    };
+
+    let shown_config = resolve(fallow_config::FallowConfig {
+        rules: rules.clone(),
+        show_cascade: true,
+        ..fallow_config::FallowConfig::default()
+    });
+    let mut shown = namespace_escape_cascade_fixture();
+    apply_rule_severities(&mut shown, &shown_config);
+    assert_eq!(shown.namespace_escapes.len(), 2);
+    assert_eq!(shown.cascade_hidden, 0);
+
+    let hidden_config = resolve(fallow_config::FallowConfig {
+        rules,
+        ..fallow_config::FallowConfig::default()
+    });
+    let mut suppressed = namespace_escape_cascade_fixture();
+    suppressed.unused_files.clear();
+    suppressed.cascade.suppressed_unused_files = vec![PathBuf::from(DEAD_FILE)];
+    apply_rule_severities(&mut suppressed, &hidden_config);
+    assert_eq!(suppressed.namespace_escapes.len(), 1);
+    assert_eq!(
+        suppressed.namespace_escapes[0].escape.path,
+        PathBuf::from(LIVE_FILE)
+    );
+    assert_eq!(suppressed.cascade_hidden, 1);
 }
 
 #[test]

@@ -771,7 +771,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub include_entry_exports: bool,
 
-    /// Keep `unused-exports`, `unused-types`, `unused-class-members`, and `unused-enum-members` findings on files that are already reported as unused files (default: `false`; CLI equivalent: `--show-cascade`). When `false`, fallow hides these cascading findings and reports their count in `cascade_hidden`, because deleting the unused file removes them.
+    /// Keep `unused-exports`, `unused-types`, `unused-class-members`, `unused-enum-members`, and `namespace-escapes` findings on files that are already reported as unused files (default: `false`; CLI equivalent: `--show-cascade`). When `false`, fallow hides these cascading findings and reports their count in `cascade_hidden`, because deleting the unused file removes them.
     #[serde(default)]
     pub show_cascade: bool,
 

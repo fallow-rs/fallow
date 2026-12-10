@@ -221,6 +221,56 @@ fn cascade_hidden_findings_keep_their_baseline_entries_fresh() {
 }
 
 #[test]
+fn cascade_hidden_namespace_escapes_stay_fresh_in_baseline_and_prune() {
+    let mut saved = crate::results::AnalysisResults::default();
+    saved.unused_files.push(
+        fallow_types::output_dead_code::UnusedFileFinding::with_actions(
+            fallow_types::results::UnusedFile {
+                path: PathBuf::from("/project/src/deadCatalog.ts"),
+            },
+        ),
+    );
+    saved.namespace_escapes.push(
+        fallow_types::output_dead_code::NamespaceEscapeFinding::with_actions(
+            fallow_types::results::NamespaceEscape {
+                path: PathBuf::from("/project/src/deadCatalog.ts"),
+                line: 1,
+                col: 7,
+                local_name: "lib".to_string(),
+                module: PathBuf::from("/project/src/lib.ts"),
+                hidden_exports: 1,
+                reason: fallow_types::results::NamespaceEscapeReason::WholeObjectUse,
+            },
+        ),
+    );
+    let content = dead_code_content(&saved);
+
+    let mut current = saved;
+    current.hide_cascade_findings(&|path| path == Path::new("/project/src/deadCatalog.ts"));
+    assert!(current.namespace_escapes.is_empty());
+    assert_eq!(current.cascade_hidden, 1);
+
+    let pruned = prune_dead_code(&content, &current).unwrap();
+    assert!(pruned.removed.is_empty(), "{:?}", pruned.removed);
+    assert_eq!(pruned.content, None);
+
+    let outcome = apply_dead_code_baseline(
+        &mut current,
+        &content,
+        Path::new(ROOT),
+        &SemanticAnalysisIdentity::syntactic(),
+        false,
+    )
+    .unwrap();
+    let DeadCodeBaselineOutcome::Applied { staleness, .. } = outcome else {
+        panic!("a saved dead-code baseline stays a dead-code baseline");
+    };
+    assert_eq!(staleness.stale_entries(), 0, "{staleness:?}");
+    assert!(!staleness.trips_gate(), "{staleness:?}");
+    assert_eq!(current.total_issues(), 0);
+}
+
+#[test]
 fn dead_code_prune_never_adds_a_new_finding() {
     let saved = make_results();
     let content = dead_code_content(&saved);
