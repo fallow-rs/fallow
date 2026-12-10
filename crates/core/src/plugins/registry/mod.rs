@@ -878,6 +878,31 @@ impl PluginRegistry {
         super::bun::preload_files(root)
     }
 
+    /// The `test.globalSetup` files of a Vitest or Vite config source, resolved
+    /// against each project's root.
+    #[must_use]
+    pub fn vitest_global_setup_files(
+        source: &str,
+        config_path: &Path,
+        run_dir: &Path,
+    ) -> Vec<PathBuf> {
+        super::vitest::extract_vitest_global_setup_files(source, config_path, run_dir)
+    }
+
+    /// The `test.setupFiles` files of a Vitest or Vite config source, resolved
+    /// against each project's root.
+    #[must_use]
+    pub fn vitest_setup_files(source: &str, config_path: &Path, run_dir: &Path) -> Vec<PathBuf> {
+        super::vitest::extract_vitest_setup_files(source, config_path, run_dir)
+    }
+
+    /// Non-default Vite `.env*` files configured by `envDir`, `root`, or `mode`
+    /// in a Vitest or Vite config source.
+    #[must_use]
+    pub fn vitest_env_files(source: &str, config_path: &Path, run_dir: &Path) -> Vec<PathBuf> {
+        super::vitest::extract_vitest_env_files(source, config_path, run_dir)
+    }
+
     /// Hidden directory names that should be traversed before full plugin execution.
     ///
     /// Source discovery runs before plugin config parsing, so this helper only uses

@@ -1828,9 +1828,6 @@ pub use trace_provenance::ExportCredits;
 pub use used_export_names::UsedExportNames;
 pub(crate) use used_export_rule::{ConfigExportCredit, is_export_ignored};
 pub use used_export_rule::{PluginUsedExportRule, UsedExportRule};
-pub use vitest::{
-    extract_vitest_env_files, extract_vitest_global_setup_files, extract_vitest_setup_files,
-};
 
 mod adonis;
 mod ag_ui;
