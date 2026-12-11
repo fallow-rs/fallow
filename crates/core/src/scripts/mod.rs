@@ -1473,13 +1473,13 @@ pub fn is_shell_builtin(cmd: &str) -> bool {
 }
 
 /// The binary names that the commands of one script body run, after
-/// environment, package-manager and wrapper prefixes. A command that a
-/// package manager downloads on demand (`npx`, `pnpm dlx`) is not included.
+/// environment, package-manager and wrapper prefixes. It leaves out a command
+/// that a package manager downloads (`npx`) or a shell builtin (`:`, `shift`).
 #[must_use]
 pub fn script_binaries(script: &str) -> Vec<String> {
     let mut binaries = Vec::new();
     for segment in shell::split_shell_operators(script) {
-        if shell::downloads_its_command(segment) {
+        if shell::downloads_its_command(segment) || shell::runs_posix_builtin(segment) {
             continue;
         }
         for command in parse_script(segment) {

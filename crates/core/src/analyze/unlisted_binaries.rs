@@ -646,27 +646,4 @@ mod tests {
         assert!(is_checkable_binary("gnome-extensions"));
         assert!(is_checkable_binary("pkg-config"));
     }
-
-    /// The POSIX shell runs its special builtins and intrinsic utilities
-    /// before a `PATH` lookup, so no package can provide them (#6251).
-    #[test]
-    fn posix_shell_builtins_are_not_judged() {
-        let config = fallow_config::FallowConfig::default().resolve(
-            std::path::PathBuf::from("/project"),
-            fallow_config::OutputFormat::Human,
-            1,
-            true,
-            true,
-            None,
-        );
-        for builtin in [
-            ":", ".", "[", "break", "continue", "eval", "exec", "exit", "export", "readonly",
-            "return", "set", "shift", "times", "trap", "unset", "alias", "bg", "cd", "command",
-            "fc", "fg", "getopts", "hash", "jobs", "kill", "read", "type", "ulimit", "umask",
-            "unalias", "wait", "test", "true", "false",
-        ] {
-            assert!(is_skipped_binary(builtin, &config), "{builtin}");
-        }
-        assert!(!is_skipped_binary("gnome-extensions", &config));
-    }
 }

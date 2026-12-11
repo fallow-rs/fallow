@@ -121,18 +121,30 @@ fn starts_windows_path(source: &str) -> bool {
 pub(super) const BUN_RUNTIME_FLAGS: &[&str] =
     &["--bun", "--watch", "--hot", "--smol", "--no-clear-screen"];
 
-/// POSIX special builtins and intrinsic utilities. The shell runs them
-/// before a `PATH` lookup, so a package bin with the same name never runs.
+/// POSIX special builtins and intrinsic utilities that the other skip lists
+/// do not hold. The shell runs them itself, before a `PATH` lookup. A wrapper
+/// such as `env jobs` or a call without a shell does look up `PATH`.
 const POSIX_SHELL_BUILTINS: &[&str] = &[
     ":", "alias", "bg", "break", "continue", "fc", "fg", "getopts", "jobs", "readonly", "return",
     "shift", "times", "unalias",
 ];
 
+/// Whether the shell runs the command of `segment` as one of its own
+/// builtins (`: && tsc`, `shift`). Such a command needs no package.
+pub(super) fn runs_posix_builtin(segment: &str) -> bool {
+    let words = split_words(segment);
+    let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+    let Some(start) = command_start(&tokens) else {
+        return false;
+    };
+    tokens[start..]
+        .iter()
+        .find(|token| !super::is_env_assignment(token))
+        .is_some_and(|token| POSIX_SHELL_BUILTINS.contains(token))
+}
+
 /// Check if a command is a shell built-in (not an npm package).
 pub(super) fn is_builtin_command(cmd: &str) -> bool {
-    if POSIX_SHELL_BUILTINS.contains(&cmd) {
-        return true;
-    }
     matches!(
         cmd,
         "echo"
@@ -1476,5 +1488,22 @@ mod tests {
     fn advance_bun_runtime_flag_only_returns_none() {
         let tokens = vec!["bun", "--watch"];
         assert_eq!(advance_past_package_manager(&tokens, 0), None);
+    }
+
+    /// The shell runs its POSIX builtins before a `PATH` lookup, so no package
+    /// provides them (#6251). A command after a wrapper looks up `PATH`.
+    #[test]
+    fn script_binaries_skip_posix_shell_builtins() {
+        for (script, expected) in [
+            (": && node src/index.js", vec!["node"]),
+            ("A=1 : ; hyprctl reload", vec!["hyprctl"]),
+            ("shift; getopts ab opt || return 0", vec![]),
+            ("jobs && fg && unalias x", vec![]),
+            ("env jobs", vec!["jobs"]),
+            ("cross-env A=1 shift", vec!["shift"]),
+            ("hyprctl jobs", vec!["hyprctl"]),
+        ] {
+            assert_eq!(super::super::script_binaries(script), expected, "{script}");
+        }
     }
 }

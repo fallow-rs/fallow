@@ -1,0 +1,3 @@
+### Fixed
+
+- **Fallow now skips POSIX special builtins and POSIX intrinsic utilities in the `unlisted-binaries` check.** Before, the check reported `:` in scripts such as `"test": ": && node src/index.js"`. Users had to use `ignoreBinaries` as a workaround. Fallow now skips `:`, `alias`, `bg`, `break`, `continue`, `fc`, `fg`, `getopts`, `jobs`, `readonly`, `return`, `shift`, `times`, and `unalias`. A POSIX shell runs these names itself before it searches `PATH`, so no package can provide them. Fallow still checks these names after a wrapper such as `env`, and in a process call without a shell, because these look up `PATH`. Thanks [@sdalonzo](https://github.com/sdalonzo) for the report. (Closes [#6251](https://github.com/fallow-rs/fallow/issues/6251))
