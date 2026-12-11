@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow watch --format json` frames now carry `workspace_diagnostics[]`.** Before, each watch frame had no `workspace_diagnostics` field, so a consumer could not see a degraded analysis, for example `node-modules-missing`. Each frame now carries the same entries as a one-shot `fallow dead-code` run on the same project, also the config-pattern notes such as `ignore-patterns-entry-redundant`. A plugin warning such as `plugin-config-unreadable` also goes away on the next analysis after you fix its cause. Before, a watch rerun or a long-lived engine session kept the old entry. (Closes [#6254](https://github.com/fallow-rs/fallow/issues/6254))

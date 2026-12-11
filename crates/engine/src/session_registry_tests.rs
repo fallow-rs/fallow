@@ -241,3 +241,35 @@ fn config_reload_after_the_analyze_pass_keeps_the_bun_lockb_skip_readable() {
          {current:?}"
     );
 }
+
+/// Issue #6254: `fallow watch` opens a new session for each rerun. The plugin
+/// run of the rerun replaces the plugin-stage entries in the registry, so a
+/// session must not keep a plugin-stage entry of an earlier run once the user
+/// fixed its cause.
+#[test]
+fn later_session_drops_stale_plugin_stage_diagnostic_after_plugin_rerun() {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    write_single_source_project(root, r#"{"name":"issue-6254-plugin-rerun","private":true}"#);
+    let stale = WorkspaceDiagnostic::new(
+        root,
+        root.join("module-federation.config.ts"),
+        fallow_config::WorkspaceDiagnosticKind::PluginConfigUnreadable {
+            plugin: "module-federation".to_owned(),
+            key: "exposes".to_owned(),
+            reason: "not-object-literal".to_owned(),
+        },
+    );
+    // The registry holds the entry of an earlier plugin run.
+    fallow_config::append_workspace_diagnostics(root, vec![stale]);
+
+    let session = AnalysisSession::load(root, None).expect("session loads");
+    session
+        .analyze_dead_code()
+        .expect("analysis without a plugin config succeeds");
+    let current = session.current_workspace_diagnostics();
+    assert!(
+        !has_diagnostic_kind(&current, "plugin-config-unreadable"),
+        "the plugin rerun replaced the entry, so the session must not keep it: {current:?}"
+    );
+}

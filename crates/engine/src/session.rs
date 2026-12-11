@@ -154,8 +154,7 @@ impl AnalysisSession {
         } else {
             discovery.workspaces().to_vec()
         };
-        // Read analysis-stage entries live. Concurrent walks can have different
-        // production scopes, so keep source skips from this walk (#2366).
+        // Read analysis and plugin stages live (#6254); keep source skips of this walk (#2366).
         let workspace_diagnostics = merge_workspace_diagnostics(
             merge_workspace_diagnostics(
                 project_config.workspace_diagnostics,
@@ -163,6 +162,7 @@ impl AnalysisSession {
                     .into_iter()
                     .filter(|diagnostic| {
                         !diagnostic.kind.is_analysis_stage()
+                            && !diagnostic.kind.is_plugin_stage()
                             && !diagnostic.kind.is_source_discovery()
                     })
                     .collect(),
