@@ -121,8 +121,18 @@ fn starts_windows_path(source: &str) -> bool {
 pub(super) const BUN_RUNTIME_FLAGS: &[&str] =
     &["--bun", "--watch", "--hot", "--smol", "--no-clear-screen"];
 
+/// POSIX special builtins and intrinsic utilities. The shell runs them
+/// before a `PATH` lookup, so a package bin with the same name never runs.
+const POSIX_SHELL_BUILTINS: &[&str] = &[
+    ":", "alias", "bg", "break", "continue", "fc", "fg", "getopts", "jobs", "readonly", "return",
+    "shift", "times", "unalias",
+];
+
 /// Check if a command is a shell built-in (not an npm package).
 pub(super) fn is_builtin_command(cmd: &str) -> bool {
+    if POSIX_SHELL_BUILTINS.contains(&cmd) {
+        return true;
+    }
     matches!(
         cmd,
         "echo"
