@@ -1,0 +1,3 @@
+### Fixed
+
+- **Fallow now counts the Vitest Browser `expect.element(locator)` call as an assertion.** Before, `low-signal-tests` did not see `await expect.element(locator).toHaveTextContent("Ready")` as a value assertion. A test with this assertion and a spy call assertion got a `mock-call-mirror` finding. A test with only `expect.element` assertions got a `smoke` finding. Now Fallow treats `expect.element` the same as `expect.soft` and `expect.poll`. The assertion count of the `weakened-tests` diff-risk rule also counts `expect.element` now. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6242](https://github.com/fallow-rs/fallow/issues/6242))

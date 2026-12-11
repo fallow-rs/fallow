@@ -1019,7 +1019,8 @@ fn is_expect_root_callee(callee: &Expression<'_>) -> bool {
                 return false;
             };
             match member.property.name.as_str() {
-                "soft" | "poll" => object.name == "expect",
+                // `expect.element(locator)` is the Vitest Browser entry point.
+                "soft" | "poll" | "element" => object.name == "expect",
                 "expect" => object.name == "chai",
                 _ => false,
             }

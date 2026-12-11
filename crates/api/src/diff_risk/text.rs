@@ -46,7 +46,8 @@ const TEST_CASE_MEMBERS: &[&str] = &[
     "prop",
 ];
 /// Members of `expect` that are an assertion (`expect.soft(x)`).
-const EXPECT_ASSERTION_MEMBERS: &[&str] = &["soft", "poll"];
+/// `expect.element(locator)` is the Vitest Browser entry point.
+const EXPECT_ASSERTION_MEMBERS: &[&str] = &["soft", "poll", "element"];
 
 /// Comment tokens that turn off a check. `fallow-ignore` has its own rule.
 const SUPPRESSION_TOKENS: &[&str] = &[
@@ -849,8 +850,8 @@ mod tests {
 
     #[test]
     fn assertion_count_counts_expect_assert_and_should() {
-        let src = "expect(a).toBe(1);\nexpect.soft(b).toBe(2);\nassert.equal(c, 3);\nassert(d);\nx.should.equal(4);\nexpect.assertions(2);\n// expect(e)\n";
-        assert_eq!(assertion_count(src), 5);
+        let src = "expect(a).toBe(1);\nexpect.soft(b).toBe(2);\nassert.equal(c, 3);\nassert(d);\nx.should.equal(4);\nexpect.assertions(2);\n// expect(e)\nawait expect.element(f).toBeVisible();\n";
+        assert_eq!(assertion_count(src), 6);
     }
 
     #[test]

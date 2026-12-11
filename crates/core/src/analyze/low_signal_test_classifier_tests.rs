@@ -339,6 +339,11 @@ test('checks call and custom helper', () => {
   expect(logger.info).toHaveBeenCalled();
   expectValidState();
 });
+test('checks call and Vitest Browser element', async () => {
+  run();
+  await expect.element(page.getByRole('status')).toHaveTextContent('Ready');
+  expect(logger.info).toHaveBeenCalled();
+});
 ";
     assert!(run(src).is_empty());
 }
