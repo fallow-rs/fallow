@@ -533,15 +533,24 @@ fn warn_unmatched_boundary_zones(
     let classified_zones: rustc_hash::FxHashSet<&str> =
         zone_cache.values().filter_map(|z| z.as_deref()).collect();
     for zone in &config.boundaries.zones {
-        if !classified_zones.contains(zone.name.as_str())
-            && !config.boundaries.optional_zones.contains(&zone.name)
+        let name = zone.name.as_str();
+        if classified_zones.contains(name) || config.boundaries.optional_zones.contains(&zone.name)
         {
-            tracing::warn!(
-                target: fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET,
-                "{}",
-                unmatched_zone_warning(&zone.name, config)
-            );
+            continue;
         }
+        // Production mode dropped every file of this zone, so it is empty by
+        // design (issue #6167).
+        if config.production && config.boundaries.production_excluded_zones.contains(name) {
+            tracing::debug!(
+                "boundary zone '{name}' matched 0 files because production mode excludes its files"
+            );
+            continue;
+        }
+        tracing::warn!(
+            target: fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET,
+            "{}",
+            unmatched_zone_warning(name, config)
+        );
     }
 }
 

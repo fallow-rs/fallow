@@ -629,6 +629,9 @@ pub struct ResolvedBoundaryConfig {
     /// as the `tests` zone of `deep-modules`. A run does not warn when such
     /// a zone matches no file.
     pub optional_zones: Vec<String>,
+    /// Zones that hold a file which production mode excluded, as recorded by
+    /// source discovery.
+    pub production_excluded_zones: super::ProductionExcludedZones,
 }
 
 /// Resolved boundary zone coverage policy.
@@ -1413,6 +1416,7 @@ impl BoundaryConfig {
             coverage: self.resolve_coverage(),
             calls_forbidden_by_zone: self.resolve_calls_forbidden_by_zone(),
             optional_zones: Vec::new(),
+            production_excluded_zones: super::ProductionExcludedZones::default(),
         }
     }
 

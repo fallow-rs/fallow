@@ -1,0 +1,3 @@
+### Fixed
+
+- **Production runs skip the `matched 0 files` warning when production exclusions remove all files in a boundary zone.** Before this change, `fallow` printed `boundary zone '<zone>' matched 0 files` when `--production` or `production` config excluded every file in a zone. Now source discovery records the zones of the files that production mode excludes, and the warning skips those zones. A production run warns for the same zones as a default run, except the zones that production mode empties. A zone with a pattern that matches no files still warns. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6167](https://github.com/fallow-rs/fallow/issues/6167))

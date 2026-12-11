@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{execute_command, fallow_command, parse_json, run_fallow_in_root};
 use tempfile::TempDir;
 
 fn write(root: &Path, relative: &str, contents: &str) {
@@ -118,4 +118,97 @@ fn production_ignore_follows_the_per_analysis_scope() {
         2,
         "health in production mode drops scripts/"
     );
+}
+
+/// A project with four boundary zones:
+/// - `app`: `src/app.ts`, kept in every mode;
+/// - `test-kit`: `test-kit/helper.ts`, which `production.ignore` removes;
+/// - `scratch`: `.scratch/check.test.ts`, in a hidden folder that discovery
+///   never opens, so the zone is empty in every mode;
+/// - `missing`: a pattern that matches no file.
+fn zone_project() -> TempDir {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{ "name": "repro", "private": true, "type": "module" }"#,
+    );
+    write(root, "src/app.ts", "console.log(1);\n");
+    write(root, "test-kit/helper.ts", "export const h = 1;\n");
+    write(root, ".scratch/check.test.ts", "export const c = 1;\n");
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{
+          "entry": ["src/app.ts"],
+          "production": { "ignore": ["test-kit/**"] },
+          "boundaries": {
+            "zones": [
+              { "name": "app", "patterns": ["src/**"] },
+              { "name": "test-kit", "patterns": ["test-kit/**"] },
+              { "name": "scratch", "patterns": [".scratch/**"] },
+              { "name": "missing", "patterns": ["lib/**"] }
+            ],
+            "rules": [{ "from": "app", "allow": ["app"] }]
+          }
+        }"#,
+    );
+    dir
+}
+
+/// The unused files and the stderr of a `dead-code` run with `extra` flags.
+fn zone_run(root: &Path, extra: &[&str]) -> (Vec<String>, String) {
+    // `fallow_command` sets an empty `RUST_LOG`, which hides the warning.
+    let mut cmd = fallow_command();
+    cmd.env_remove("RUST_LOG")
+        .arg("dead-code")
+        .arg("--root")
+        .arg(root)
+        .args(["--no-cache", "--format", "json"])
+        .args(extra);
+    let output = execute_command(cmd);
+    assert!(
+        output.code == 0 || output.code == 1,
+        "dead-code should not crash. stderr: {}",
+        output.stderr
+    );
+    let json = parse_json(&output);
+    let files = json["unused_files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap().replace('\\', "/"))
+        .collect();
+    (files, output.stderr)
+}
+
+fn warns_for(stderr: &str, zone: &str) -> bool {
+    stderr.contains(&format!("boundary zone '{zone}' matched 0 files"))
+}
+
+/// A zone whose files production mode removes is empty by design in a
+/// production run, so that run does not warn about it. A zone that is empty
+/// in every mode still warns (issue #6167).
+#[test]
+fn production_run_warns_only_for_zones_that_are_empty_in_every_mode() {
+    let dir = zone_project();
+
+    let (files, stderr) = zone_run(dir.path(), &[]);
+    assert!(
+        files.contains(&"test-kit/helper.ts".to_owned()),
+        "{files:?}"
+    );
+    assert!(!warns_for(&stderr, "test-kit"), "stderr:\n{stderr}");
+    assert!(warns_for(&stderr, "scratch"), "stderr:\n{stderr}");
+    assert!(warns_for(&stderr, "missing"), "stderr:\n{stderr}");
+
+    let (files, stderr) = zone_run(dir.path(), &["--production"]);
+    assert!(
+        !files.contains(&"test-kit/helper.ts".to_owned()),
+        "{files:?}"
+    );
+    assert!(!warns_for(&stderr, "test-kit"), "stderr:\n{stderr}");
+    assert!(warns_for(&stderr, "scratch"), "stderr:\n{stderr}");
+    assert!(warns_for(&stderr, "missing"), "stderr:\n{stderr}");
 }

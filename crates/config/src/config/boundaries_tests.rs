@@ -1619,6 +1619,7 @@ fn resolved_boundary_config_with_only_logical_groups_not_empty() {
         coverage: ResolvedBoundaryCoverageConfig::default(),
         calls_forbidden_by_zone: rustc_hash::FxHashMap::default(),
         optional_zones: Vec::new(),
+        production_excluded_zones: crate::ProductionExcludedZones::default(),
     };
     assert!(!resolved.is_empty());
 }

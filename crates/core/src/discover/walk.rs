@@ -14,12 +14,12 @@ use ignore::WalkBuilder;
 use rustc_hash::FxHashMap;
 
 use super::legacy_glob::should_emit_note_once;
+use super::source_partition::{
+    SizedFile, excluded_zone_file, excluded_zone_probe, is_declaration_file, partition_by_size,
+    partition_minified_generated_js, record_excluded_zones,
+};
 use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST};
-
-/// A discovered file path paired with its on-disk size in bytes, as collected
-/// by the parallel walker before [`DiscoveredFile`] ids are assigned.
-type SizedFile = (PathBuf, u64);
 
 /// Dot-prefixed directories the walk dropped, collected inside the parallel
 /// walker's `filter_entry` predicate.
@@ -215,15 +215,6 @@ const MINIFIED_SAMPLE_BYTES: usize = 256 * 1024;
 /// minified output. This avoids parsing assets that can expand to huge ASTs.
 const MINIFIED_LONG_LINE_BYTES: usize = 128 * 1024;
 
-/// Whether a path is a TypeScript declaration file (`.d.ts`/`.d.mts`/`.d.cts`).
-/// Declaration files are exempt from the per-file size skip because they are
-/// reachability roots for global types: skipping a large `auto-imports.d.ts`
-/// would false-flag the files whose types it provides.
-fn is_declaration_file(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts")
-}
-
 fn is_plain_js_file(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|ext| ext.to_str()),
@@ -260,7 +251,7 @@ fn has_minified_line_shape(path: &Path) -> bool {
     false
 }
 
-fn is_probably_minified_generated_js(path: &Path, size_bytes: u64) -> bool {
+pub(super) fn is_probably_minified_generated_js(path: &Path, size_bytes: u64) -> bool {
     size_bytes >= MINIFIED_FILE_SKIP_BYTES
         && is_plain_js_file(path)
         && !is_declaration_file(path)
@@ -294,32 +285,6 @@ fn summarize_examples(root: &Path, examples: &[SizedFile]) -> String {
     } else {
         shown.join(", ")
     }
-}
-
-/// Split discovered `(path, size)` pairs into the kept set and the set skipped
-/// for exceeding `max_file_size_bytes`. Declaration files are never skipped.
-fn partition_by_size(
-    raw: Vec<SizedFile>,
-    max_file_size_bytes: Option<u64>,
-) -> (Vec<SizedFile>, Vec<SizedFile>) {
-    let Some(limit) = max_file_size_bytes else {
-        return (raw, Vec::new());
-    };
-    raw.into_iter()
-        .partition(|(path, size)| *size <= limit || is_declaration_file(path))
-}
-
-/// Split discovered `(path, size)` pairs into files kept for parsing and files
-/// skipped because they look like generated minified JavaScript.
-fn partition_minified_generated_js(
-    raw: Vec<SizedFile>,
-    max_file_size_bytes: Option<u64>,
-) -> (Vec<SizedFile>, Vec<SizedFile>) {
-    if max_file_size_bytes.is_none() {
-        return (raw, Vec::new());
-    }
-    raw.into_iter()
-        .partition(|(path, size)| !is_probably_minified_generated_js(path, *size))
 }
 
 /// Include the missing dependency tree in the walk's source-discovery diagnostics.
@@ -900,6 +865,10 @@ struct FileVisitor<'a> {
     config_local: Vec<std::path::PathBuf>,
     excluded_local: ExclusionTally,
     match_buf: Vec<usize>,
+    /// The boundaries whose zones a production-excluded file is recorded for.
+    zone_probe: Option<&'a fallow_config::ResolvedBoundaryConfig>,
+    zone_shared: &'a Mutex<Vec<SizedFile>>,
+    zone_local: Vec<SizedFile>,
 }
 
 impl FileVisitor<'_> {
@@ -965,11 +934,11 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             self.record_ignore_exclusion(relative, has_source_extension(entry.path()));
             return ignore::WalkState::Continue;
         }
-        if self
+        let production_excluded = self
             .production_excludes
             .as_ref()
-            .is_some_and(|excludes| excludes.is_match(relative))
-        {
+            .is_some_and(|excludes| excludes.is_match(relative));
+        if production_excluded && self.zone_probe.is_none() {
             return ignore::WalkState::Continue;
         }
         if self.ignore_patterns.has_exceptions()
@@ -992,6 +961,15 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         } else {
             None
         };
+        if production_excluded {
+            self.zone_local.extend(excluded_zone_file(
+                self.zone_probe,
+                &entry,
+                relative,
+                symlink_info.map(|(_, size)| size),
+            ));
+            return ignore::WalkState::Continue;
+        }
         if has_source_extension(entry.path()) {
             let size_bytes = super::walk_types::record_source_entry_size(
                 &entry,
@@ -1027,6 +1005,10 @@ impl Drop for FileVisitor<'_> {
                 .expect("config lock")
                 .append(&mut self.config_local);
         }
+        if !self.zone_local.is_empty() {
+            let mut shared = self.zone_shared.lock().expect("zone lock");
+            shared.append(&mut self.zone_local);
+        }
         if !self.excluded_local.is_empty() {
             let mut shared = self.excluded_shared.lock().expect("exclusion lock");
             for (index, tally) in std::mem::take(&mut self.excluded_local) {
@@ -1047,6 +1029,8 @@ struct FileVisitorBuilder<'a> {
     shared: &'a WalkCollector,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
+    zone_probe: Option<&'a fallow_config::ResolvedBoundaryConfig>,
+    zone_shared: &'a Mutex<Vec<SizedFile>>,
 }
 
 impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
@@ -1066,6 +1050,9 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             config_local: Vec::new(),
             excluded_local: ExclusionTally::default(),
             match_buf: Vec::new(),
+            zone_probe: self.zone_probe,
+            zone_shared: self.zone_shared,
+            zone_local: Vec::new(),
         })
     }
 }
@@ -1297,6 +1284,8 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let collected = Mutex::new((Vec::new(), DiscoveredSymlinks::empty_known()));
     let config_collected: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let excluded_collected: Mutex<ExclusionTally> = Mutex::new(ExclusionTally::default());
+    let zone_collected: Mutex<Vec<SizedFile>> = Mutex::new(Vec::new());
+    let zone_probe = excluded_zone_probe(config);
     let mut visitor_builder = FileVisitorBuilder {
         root: &config.root,
         canonical_root: canonical_root.as_deref(),
@@ -1307,9 +1296,15 @@ pub fn discover_files_config_candidates_and_diagnostics(
         shared: &collected,
         config_shared: capture_config.then_some(&config_collected),
         excluded_shared: &excluded_collected,
+        zone_probe,
+        zone_shared: &zone_collected,
     };
     walk_builder.build_parallel().visit(&mut visitor_builder);
     config.ignore_patterns.mark_walked();
+    if let Some(boundaries) = zone_probe {
+        let candidates = zone_collected.into_inner().expect("zone lock poisoned");
+        record_excluded_zones(config, boundaries, candidates);
+    }
 
     let (mut raw, mut symlinks) = collected
         .into_inner()
