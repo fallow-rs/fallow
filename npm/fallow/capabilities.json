@@ -2946,6 +2946,10 @@
           },
           {
             "status": "supported",
+            "command": "decision-surface"
+          },
+          {
+            "status": "supported",
             "command": "fix"
           },
           {
