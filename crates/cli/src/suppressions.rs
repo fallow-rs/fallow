@@ -160,6 +160,10 @@ fn load_suppressions_config<'a>(
 /// when `typeAware.enabled` is active, returning any candidate kinds whose
 /// type-aware staleness could not be verified (degradation, capacity, or
 /// unresolved project/symbol).
+///
+/// When `typeAware.require` is `complete` and any suppressed group remains
+/// unchecked after refinement, emits a completeness error and returns exit
+/// code 2.
 fn refine_suppressed_staleness(
     config: &mut ResolvedConfig,
     results: &mut AnalysisResults,
@@ -221,6 +225,18 @@ fn refine_suppressed_staleness(
         .collect();
     unchecked.sort_unstable();
     unchecked.dedup();
+    if config.type_aware.require == fallow_config::TypeAwareRequire::Complete
+        && !unchecked.is_empty()
+    {
+        return Err(crate::error::emit_input_error_with_style(
+            &format!(
+                "Type-aware completeness failed: Fallow could not verify type-aware staleness for: {}. Pass --type-aware-require best-effort to report unchecked kinds instead.",
+                unchecked.join(", ")
+            ),
+            opts.output,
+            opts.json_style,
+        ));
+    }
     Ok(unchecked)
 }
 

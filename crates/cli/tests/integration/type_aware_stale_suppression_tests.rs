@@ -283,3 +283,114 @@ fn file_level_suppression_stays_active_when_sibling_member_is_test_only() {
         "file-level suppression protecting a production-only sibling must stay active: {refined}"
     );
 }
+
+fn run_suppressions_require(
+    root: &Path,
+    require: &str,
+    format: &str,
+) -> crate::common::CommandOutput {
+    let root_arg = root.to_string_lossy();
+    run_fallow_raw_with_type_aware_sidecar(&[
+        "suppressions",
+        "--root",
+        &root_arg,
+        "--type-aware",
+        "--type-aware-require",
+        require,
+        "--format",
+        format,
+        "--quiet",
+        "--no-cache",
+    ])
+}
+
+#[test]
+fn suppressions_require_complete_exits_two_when_suppressed_query_is_unresolved() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write_repro_project(root);
+    // Exclude src/box.ts from tsconfig so the sidecar returns a valid response
+    // whose suppressed-candidate query is unresolved (`no-project`).
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true,"allowImportingTsExtensions":true,"noEmit":true},"include":["src/entry.ts"]}"#,
+    )
+    .expect("write tsconfig");
+    std::fs::write(root.join("src/entry.ts"), "export const entryOk = 1;\n")
+        .expect("write entry.ts");
+    std::fs::write(
+        root.join("src/tool.ts"),
+        "import { Box } from './box.ts';\nnew Box().live();\n",
+    )
+    .expect("write tool.ts");
+
+    // Positive control: best-effort exits 0 and reports the unchecked kind.
+    let best_effort = run_suppressions_require(root, "best-effort", "json");
+    assert_eq!(best_effort.code, 0, "stderr: {}", best_effort.stderr);
+    let best_effort_json = parse_json(&best_effort);
+    assert_eq!(
+        best_effort_json["summary"]["stale_unchecked_kinds"],
+        serde_json::json!(["unused-class-member"]),
+        "best-effort must report unresolved suppressed kind: {best_effort_json}"
+    );
+
+    // Under --type-aware-require complete, JSON format emits a structured error and exits 2.
+    let complete_json_out = run_suppressions_require(root, "complete", "json");
+    assert_eq!(
+        complete_json_out.code, 2,
+        "complete mode must exit 2 when suppressed queries stay unchecked; stdout: {}, stderr: {}",
+        complete_json_out.stdout, complete_json_out.stderr
+    );
+    let complete_json = parse_json(&complete_json_out);
+    assert_eq!(complete_json["error"], true, "{complete_json}");
+    assert_eq!(complete_json["exit_code"], 2, "{complete_json}");
+    assert!(
+        complete_json["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("unused-class-member")),
+        "JSON error message must name unchecked kind: {complete_json}"
+    );
+
+    // Under --type-aware-require complete, human format writes the error to stderr and exits 2.
+    let complete_human_out = run_suppressions_require(root, "complete", "human");
+    assert_eq!(
+        complete_human_out.code, 2,
+        "human complete mode must exit 2; stdout: {}, stderr: {}",
+        complete_human_out.stdout, complete_human_out.stderr
+    );
+    assert!(
+        complete_human_out.stderr.contains("unused-class-member"),
+        "human stderr must name unchecked kind: {}",
+        complete_human_out.stderr
+    );
+    assert!(
+        complete_human_out.stdout.is_empty(),
+        "human completeness failure must not emit inventory on stdout: {}",
+        complete_human_out.stdout
+    );
+
+    // Non-core unchecked kinds (like code-duplication) must not trip
+    // --type-aware-require complete once all type-aware groups verify cleanly.
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"bundler","strict":true,"allowImportingTsExtensions":true,"noEmit":true},"include":["src/**/*.ts"]}"#,
+    )
+    .expect("restore tsconfig");
+    std::fs::write(
+        root.join("src/entry.ts"),
+        "// fallow-ignore-next-line code-duplication -- intentional template\nexport const entryOk = 1;\n",
+    )
+    .expect("add non-core marker");
+    let non_core_complete = run_suppressions_require(root, "complete", "json");
+    assert_eq!(
+        non_core_complete.code, 0,
+        "non-core unchecked markers must not fail --type-aware-require complete; stdout: {}, stderr: {}",
+        non_core_complete.stdout, non_core_complete.stderr
+    );
+    let non_core_json = parse_json(&non_core_complete);
+    assert_eq!(
+        non_core_json["summary"]["stale_unchecked_kinds"],
+        serde_json::json!(["code-duplication"]),
+        "non-core kind must still appear in stale_unchecked_kinds: {non_core_json}"
+    );
+}
