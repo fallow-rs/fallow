@@ -447,6 +447,8 @@ mod sfc_template_assets;
 mod stale_suppressions;
 #[path = "integration_test/suppression_comments.rs"]
 mod suppression_comments;
+#[path = "integration_test/test_entry_fallbacks.rs"]
+mod test_entry_fallbacks;
 #[path = "integration_test/test_only_deps.rs"]
 mod test_only_deps;
 #[path = "integration_test/thin_wrapper.rs"]

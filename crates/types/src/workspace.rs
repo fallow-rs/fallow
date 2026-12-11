@@ -595,21 +595,27 @@ pub enum WorkspaceDiagnosticKind {
     /// not a static literal. The analysis records it from the facts of the
     /// parse, which a warm cache restores (issue #2795). A `.vue` or `.svelte`
     /// file gets it for a call in its `<script>` blocks (issue #2876).
+    ///
+    /// The Playwright plugin records it with `key` `testMatch` and `reason`
+    /// `regex-not-translated` when a regular-expression `testMatch` has no
+    /// glob translation. Every script file below `testDir` is then an entry
+    /// point, so an unused file there is not reported (issue #6222).
     PluginConfigUnreadable {
         /// The plugin that read the config, as it labels itself:
         /// `module-federation` for a standalone `module-federation.config.*`,
         /// or the bundler plugin (`webpack`, `rspack`, `rsbuild`, `vite`) that
-        /// read the same options inline from its own config.
+        /// read the same options inline from its own config, or `playwright`.
         plugin: String,
         /// The config key that was present and not fully readable (`exposes`,
-        /// `remotes`), or the Module Federation runtime function whose
+        /// `remotes`, `testMatch`), or the Module Federation runtime function whose
         /// argument was not readable (`registerRemotes`, `loadRemote`, `init`,
         /// `createInstance`). The set is open.
         key: String,
         /// Why it could not be read, as a kebab-case token:
         /// `not-object-literal`, `array-form`, `spread`,
         /// `unreadable-entries`, `unrecognized-call`,
-        /// `import-target-unreadable` or `dynamic-argument`. The set is open.
+        /// `import-target-unreadable`, `dynamic-argument` or
+        /// `regex-not-translated`. The set is open.
         ///
         /// The reason decides the remedy, which is why it is on the wire: a
         /// value that is not an object literal is fixed by writing one, while

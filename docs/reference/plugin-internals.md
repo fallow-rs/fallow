@@ -527,6 +527,42 @@ from a package script. Playwright resolves `testDir`, `globalSetup`,
 the directory that it runs in, so the plugin reads a script config the same
 way as a config that it finds by name.
 
+The test entries of a Playwright config come from `testDir` and `testMatch`
+of the top level and of each project. The plugin reads each branch of a
+spread conditional in `projects` and in a `testMatch` array. A value that it
+cannot read, such as `projects: shard([...])` or a call as `testMatch`, keeps
+a fallback. When `testDir` is the project root, the fallback is the
+Playwright default `testMatch` (`*.{spec,test}.<ext>`), so that an unused
+source file stays reportable. Below a dedicated `testDir`, the fallback is
+every script file. A glob with a directory part is narrowed below `testDir`
+only when no directory name of the glob names `testDir` or a parent of it,
+because Playwright matches the glob against the absolute path.
+
+A regular-expression `testMatch` or `testIgnore` becomes globs when it
+matches inside one path segment: literal characters, escaped punctuation,
+`.`, groups of literal alternatives, `?`, top-level alternatives, a leading
+`.*` and a trailing `$` (see `playwright/test_regex.rs`). The `testMatch`
+globs select every file that the expression selects and can select more: a
+`.` becomes `*` or `/`, case is ignored (also the Unicode folds of `s` and
+`k`), and an `m` flag removes the end anchor. They select only script files,
+as Playwright does. An expression without a `$` can also match a directory
+name, so it also selects the files below such a directory. When a name can
+match at or above `testDir`, the scope keeps every script file. A `testMatch`
+expression without a translation keeps every script file below `testDir`
+(or the config directory) and records a `plugin-config-unreadable` advisory
+with the key `testMatch` and the reason `regex-not-translated`.
+
+The `testIgnore` globs select only files that Playwright ignores, because a
+broader exclusion makes a test file look unused. The plugin reads only
+string literals and regular expressions without a spread in the array. It
+leaves out a glob with braces, an expression with a `.`, and an expression
+with the `y` or `g` flag. A regular expression keeps its case unless it has
+the `i` flag.
+
+A project element `a ? {...} : {...}` gives one project for each branch. A
+branch that is not an object literal adds the fallback scopes, and the other
+branch keeps its entries.
+
 A Playwright `webServer` can start an app that exists only for the tests,
 such as `app/` for `pnpm start` with a `start` script
 `cd ./app && pnpm run dev`. The plugin follows each `webServer.command`
