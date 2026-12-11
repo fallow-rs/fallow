@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "fallow",
-  "version": "3.56.0",
+  "version": "3.57.0",
   "about": "Keep TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity hotspots, styling drift, and PR gates",
   "usage": "fallow [OPTIONS] [PATH] [COMMAND]",
   "root_command": {

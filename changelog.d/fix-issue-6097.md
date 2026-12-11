@@ -1,3 +1,0 @@
-### Fixed
-
-- **Show the original imported name in `fallow security` findings for aliased named imports.** For `import { redirect as go } from 'react-router'`, the evidence now reads "Non-literal target passed to React Router redirect() (imported as go)." The JSON output keeps `candidate.sink.callee` as `"go"` and adds the optional `candidate.sink.imported_callee` field with value `"redirect"`. Calls without an alias omit `imported_callee`, so JSON output for direct imports and `schema_version` do not change. This fix applies to every catalogue rule that matches an aliased import, including `react-router-open-redirect` and `remix-open-redirect`. Thanks to @cr101 for the report and the reproduction. ([#6097](https://github.com/fallow-rs/fallow/issues/6097))

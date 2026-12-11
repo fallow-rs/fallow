@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow suppressions --type-aware-require complete` now exits with code 2 when suppressed-candidate queries stay unchecked.** Previously, when the type-aware sidecar returned a valid response with unresolved suppressed queries (such as `no-project` or `unknown-symbol`) or skipped groups from query capacity, `fallow suppressions` reported `summary.stale_unchecked_kinds` and exited 0. Now `fallow suppressions` emits a completeness error naming the unverified kinds and exits 2 whenever effective `typeAware.require` is `complete` and type-aware suppressed kinds remain unchecked. Non-core unchecked kinds such as `code-duplication` do not trigger this error. (Closes [#6204](https://github.com/fallow-rs/fallow/issues/6204))

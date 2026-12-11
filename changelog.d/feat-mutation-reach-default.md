@@ -1,3 +1,0 @@
-### Changed
-
-- **Reach selection is now on by default for Vitest mutation runs.** Cached follow-up runs skip dry-running test files whose reach record proves they cannot reach a mutant. Pass `--reach-selection off` or set `mutation.reachSelection` to `"off"` to disable it. Non-Vitest runners, `--no-cache`, kill matrix targets, test-run facts at the same commit, fork pull requests in the GitHub Action, and Vitest projects with `isolate: false` (from the second run) keep the `off` behavior. The GitHub Action now also caches `.fallow/mutation/shares-modules.json`. (Closes [#5533](https://github.com/fallow-rs/fallow/issues/5533))

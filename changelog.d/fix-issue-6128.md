@@ -1,3 +1,0 @@
-### Performance
-
-- **`fallow mutation` enforces `loop_budget_ms` in `bun-test` and `node-test`.** The `bun-test` and `node-test` adapters now forward `loop_budget_ms` through the test process environment into the mutation runtime. Both adapters classify `FallowMutationLoopTimeout` and `FallowMutationWallLoopTimeout` as `failure_kind: "timeout"`. They set `loop_timeout: true` on `run_result` only when `FallowMutationLoopTimeout` stops the first failing test, matching the Vitest adapter. An infinite-loop mutant now stops at `loop_budget_ms` instead of `timeout_ms`, and the scheduler settles it without a doubled-timeout retry when the job has a measured test budget. (Closes [#6128](https://github.com/fallow-rs/fallow/issues/6128))
