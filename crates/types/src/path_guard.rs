@@ -461,6 +461,17 @@ fn has_link_between(upper: &Path, lower: &Path) -> bool {
     })
 }
 
+/// The canonical common Git directory of the work tree that contains `dir`.
+///
+/// The main checkout and every linked worktree of one repository give the
+/// same directory. The function reads only the `.git` entry and the
+/// `commondir` file, and starts no `git` process. `None` when `dir` is not
+/// in a work tree or the Git metadata cannot be read.
+#[must_use]
+pub fn repository_common_dir(dir: &Path) -> Option<PathBuf> {
+    common_dir_of_work_tree(work_tree_top(dir)?)
+}
+
 /// The canonical common Git directory of the work tree at `top`.
 fn common_dir_of_work_tree(top: &Path) -> Option<PathBuf> {
     git_dir_of_entry(&top.join(GIT_ENTRY)).and_then(|git_dir| common_dir_of(&git_dir))

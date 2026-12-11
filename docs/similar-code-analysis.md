@@ -61,7 +61,13 @@ npx fallow similar-code --format json --quiet > similar-code.json
 
 Inference stays local and offline. A cold run may take several minutes on a
 large repository because every admitted function needs an embedding. Later
-runs reuse a user-local vector cache namespaced by the canonical project root.
+runs reuse a user-local vector cache. Each entry is keyed by the digest of the
+function source, so the cache does not depend on the path of the checkout. In a
+Git repository, the main checkout and all linked worktrees share one store,
+namespaced by the canonical common Git directory. A new worktree embeds only the
+functions that no sibling worktree embedded. Outside Git, the store is
+namespaced by the canonical project root. A save waits up to 10 seconds for a
+concurrent writer, then merges its entries with the entries on disk.
 File, changed-file, diff, and workspace scopes prioritize matching functions
 before hard limits and compare only pairs with at least one fully matching
 endpoint. A deterministic background sample preserves useful context inside the
@@ -265,6 +271,12 @@ Clear derived project vectors without removing the user-level model:
 ```bash
 npx fallow similar-code cache clear --yes
 ```
+
+In a Git repository, this command clears the shared store, so it also removes
+the vectors of the sibling worktrees. It also removes the store of this
+checkout that earlier releases wrote under the root-path namespace. A run
+reads that older store when the shared store does not exist yet, and moves its
+entries into the shared store.
 
 ## Trust and privacy boundary
 

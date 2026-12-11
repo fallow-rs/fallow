@@ -1,0 +1,3 @@
+### Fixed
+
+- **Linked worktrees share the similar-code vector cache.** In a Git repository, `fallow similar-code` keys its vector store on the common Git directory, not on the path of the checkout. A new linked worktree now embeds only the functions that no sibling worktree embedded. A save waits for a concurrent writer in a sibling worktree and merges the entries. The first run after the upgrade reads the old per-checkout store, so a warm checkout stays warm. `fallow similar-code cache clear` removes the shared store and the old store of the checkout. Thanks [@Jgordon-pencilwrench](https://github.com/Jgordon-pencilwrench) for the report. (Closes [#6240](https://github.com/fallow-rs/fallow/issues/6240))
