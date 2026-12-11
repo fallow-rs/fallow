@@ -8,6 +8,7 @@ use structural_cycle_detectors::{run_package_cycle_detector, run_re_export_cycle
 mod boundary;
 mod boundary_calls;
 mod boundary_coverage;
+mod build_output_entries;
 mod bundle_externalization;
 mod class_member_rules;
 mod component_health;
@@ -704,6 +705,7 @@ pub(crate) fn find_dead_code_full(
         results: &mut results,
     });
     public_packages::record_candidate_diagnostics(graph, config, workspaces, &results);
+    build_output_entries::record_diagnostics(graph, config, workspaces, &results);
 
     // Run last so reclassified findings also receive caveats. Read diagnostics
     // from the registry because skipped files have no `ModuleInfo`. Skip on

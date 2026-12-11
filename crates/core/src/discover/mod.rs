@@ -22,6 +22,7 @@ use fallow_config::{PackageJson, ResolvedConfig};
 use rustc_hash::FxHashSet;
 
 pub(crate) use default_index::PackageFiles;
+pub(crate) use entry_points::entry_output_dir::is_source_index_fallback;
 pub use entry_points::{
     CategorizedEntryPoints, discover_entry_points, discover_plugin_entry_points,
 };

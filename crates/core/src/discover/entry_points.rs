@@ -21,7 +21,7 @@ use crate::scripts::{IgnoredCommandEntries, ScriptCatalog, WorkspacePackages};
 #[path = "entry_dedup.rs"]
 mod entry_dedup;
 #[path = "entry_output_dir.rs"]
-mod entry_output_dir;
+pub(super) mod entry_output_dir;
 #[path = "manual_entries.rs"]
 mod manual_entries;
 #[cfg(test)]

@@ -399,6 +399,29 @@ pub enum WorkspaceDiagnosticKind {
         /// with forward slashes. Capped at five entries.
         files: Vec<String>,
     },
+    /// A `package.json` entry points into a build output directory such as
+    /// `dist/`, and no analyzed source file maps to it (issue #6247). A
+    /// build step can make the file from a source file with another name,
+    /// for example a bundler plugin that builds a virtual module. Fallow
+    /// does not run the build, so that source file and its imports can show
+    /// as unused files. The fix is an `entry` pattern for the source file.
+    ///
+    /// The dead-code pass records one entry for each such `package.json`
+    /// entry, at most five for each run. It checks only a package that owns
+    /// a reported unused file, and records none when the config has an
+    /// `entry` pattern. An entry that maps only to the source index of its
+    /// package (`src/index.ts`) counts as unmapped, unless the `source` field
+    /// names that file. Type declaration targets (`types`, `typings`,
+    /// `.d.ts`) and targets that are not scripts (a stylesheet) are not
+    /// reported. `path` is the manifest file: `package.json`, or `deno.json`
+    /// or `deno.jsonc` for a Deno package.
+    BuildOutputEntryUnmapped {
+        /// The `package.json` field that declares the entry (`main`,
+        /// `module`, `source`, `browser`, `bin` or `exports`).
+        field: String,
+        /// The entry target, as written in `package.json`.
+        entry: String,
+    },
     /// One of fallow's built-in discovery ignore patterns (`**/dist/**`,
     /// `**/build/**`, `**/coverage/**`, and the four minified-bundle globs)
     /// removed at least one candidate source file from this walk. The files
@@ -1398,6 +1421,13 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
             file_count,
             files,
         } => production_text::excluded_import_message(pattern, *file_count, files),
+        WorkspaceDiagnosticKind::BuildOutputEntryUnmapped { field, entry } => format!(
+            "The `{field}` entry '{entry}' in '{display}' is build output, and no analyzed source \
+             file maps to it. A build step can make this file from a source file with another \
+             name, for example through a bundler plugin or a virtual module. Fallow then reports \
+             that source file and its imports as unused. Add the source file to `entry` in the \
+             fallow config."
+        ),
         WorkspaceDiagnosticKind::NoSourceFilesAnalyzed {
             excluded_file_count,
         } => {

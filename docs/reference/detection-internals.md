@@ -1690,6 +1690,43 @@ Preserve these properties:
   `source_never_analyzed` kind, so no finding gets a caveat and `fallow fix`
   keeps its actions.
 
+## Build output entries with no source
+
+A bundler can build a `package.json` entry such as `./dist/widget-bundle.cjs`
+from a source file with another name, for example through a plugin that
+makes a virtual module (issue #6247). Entry discovery maps an output entry to
+a source file of the same stem only. Fallow does not run the build, so the
+source file and its imports can show as unused files.
+
+`analyze/build_output_entries.rs` runs after the detectors of the dead-code
+pass. It resolves each script entry in an `OUTPUT_DIRS` directory again, with
+the resolver and the canonical package directory that entry discovery uses.
+It records one `build-output-entry-unmapped` diagnostic for each entry that
+resolves to no graph file, or only to the source index fallback of the
+package.
+
+Preserve these properties:
+
+- The pass records nothing when the config has an `entry` pattern, or on a
+  `Base` audit snapshot.
+- Only a package that owns a reported unused file is checked. A file belongs
+  to the deepest package directory that holds it. A file that
+  `ignoreFindings` hides does not count.
+- `types`, `typings`, `.d.ts` targets, globs and non-script targets (a
+  stylesheet) are not checked.
+- The source index fallback (`src/index.ts` for any output entry) is a guess,
+  so `is_source_index_fallback` counts it as unmapped. These count as mapped:
+  a name mapping, a tsconfig output mapping, the `source` field of the
+  manifest, and an equal module path below the output directory and below
+  `src/` (`dist/index.cjs.js` and `src/index.ts`, but not
+  `dist/widget/index.js`).
+- `path` is the manifest that the loader read: `package.json`, else
+  `deno.json` or `deno.jsonc`.
+- A run reports at most five entries. The pass stops at the fifth.
+- The kind is analysis-stage. It warns on stderr and sets
+  `degrades_analysis`. It is not a `source_never_analyzed` kind, so no
+  finding gets a caveat.
+
 ## Test-side files and test-only exports
 
 `fallow_core::test_side::TestSideMatcher` is the one definition of a
