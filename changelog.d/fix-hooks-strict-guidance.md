@@ -1,0 +1,3 @@
+### Fixed
+
+- **`AGENTS.md` block matches strict gate mode and project config syntax.** In strict mode, the managed block states that runtime errors, unexpected exit codes, or unreadable reports block `git commit` or `git push`. A reinstall without `--strict` or `--no-strict` keeps strict guidance when an earlier strict gate exists. The `audit.gate` hint uses `[audit] gate = "all"` for TOML configs and `"audit": { "gate": "all" }` for JSON configs. Both `fallow agent install` and `fallow hooks install --target agent` apply this fix across all harnesses. Run `fallow agent install` again to get the new block. Thanks [@viclafouch](https://github.com/viclafouch) for the report. (Closes [#6234](https://github.com/fallow-rs/fallow/issues/6234))
