@@ -419,7 +419,7 @@ impl FallowMcp {
         )
     }
 
-    /// File feedback about Fallow (a false positive, false negative, bug, dead end, docs gap or missing feature) as a public GitHub issue on fallow-rs/fallow. By default it sends nothing and returns `feedback.status: "preview"` with the issue `title`, `body`, `digest` and a prefilled `new_issue_url`. Show the preview to the user. Only after the user approves, call again with `submit: true` and `confirm` set to the preview `digest`. Then `gh` creates the issue under the user's account, and `issue_url` is the receipt to give the user. An error result with `status: "manual"` means `gh` is missing or signed out; give the user `new_issue_url`. Never put source code, secrets or private names in the text.
+    /// File feedback about Fallow (a false positive, false negative, bug, dead end, docs gap or missing feature) as a public GitHub issue on fallow-rs/fallow. The first line of `message` is the issue title. By default it sends nothing and returns `feedback.status: "preview"` with the issue `title`, `body`, `digest` and a prefilled `new_issue_url`. Show the preview to the user. Only after the user approves, call again with `submit: true` and `confirm` set to the preview `digest`. Then `gh` creates the issue under the user's account, and `issue_url` is the receipt to give the user. An error result with `status: "manual"` means `gh` is missing or signed out; give the user `new_issue_url`. Never put source code, secrets or private names in the text.
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = false,

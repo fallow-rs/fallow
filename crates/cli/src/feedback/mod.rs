@@ -11,6 +11,7 @@
 //! become `~`, and token-shaped strings become `[redacted]`.
 
 mod gh;
+mod markdown;
 mod redact;
 
 use std::fmt::Write as _;
@@ -366,8 +367,9 @@ fn home_text(host: &fallow_process::HostPaths) -> Option<String> {
 
 fn build_issue(report: &Report, diagnostics: bool, home: Option<&str>) -> Issue {
     let clean = |text: &str| clean_text(text, home);
-    let title = build_title(report, &clean(&report.message));
-    let body = build_body(report, diagnostics, &clean);
+    let message = markdown::split_message(&clean(&report.message));
+    let title = build_title(report, &message.title);
+    let body = build_body(report, &message.summary, diagnostics, &clean);
     let (url, url_truncated) = new_issue_url(&title, &body);
     let digest = digest(&title, &body);
     Issue {
@@ -396,9 +398,8 @@ fn digest(title: &str, body: &str) -> String {
         })
 }
 
-fn build_title(report: &Report, message: &str) -> String {
-    let summary: String = message.lines().next().unwrap_or_default().trim().to_owned();
-    let summary = truncate_chars(&summary, MAX_TITLE_SUMMARY_CHARS);
+fn build_title(report: &Report, summary: &str) -> String {
+    let summary = markdown::truncate_words(summary, MAX_TITLE_SUMMARY_CHARS);
     let source = if report.agent.is_some() {
         "Agent feedback"
     } else {
@@ -408,7 +409,12 @@ fn build_title(report: &Report, message: &str) -> String {
     format!("{source} ({kind}): {summary}")
 }
 
-fn build_body(report: &Report, diagnostics: bool, clean: &dyn Fn(&str) -> String) -> String {
+fn build_body(
+    report: &Report,
+    summary: &str,
+    diagnostics: bool,
+    clean: &dyn Fn(&str) -> String,
+) -> String {
     let mut body = String::from(BODY_MARKER);
     body.push_str("\n\n");
     let _ = writeln!(
@@ -419,7 +425,7 @@ fn build_body(report: &Report, diagnostics: bool, clean: &dyn Fn(&str) -> String
     if let Some(impact) = report.impact {
         let _ = writeln!(body, "**Impact:** {}", impact.label());
     }
-    push_section(&mut body, "Summary", &clean(&report.message), false);
+    push_section(&mut body, "Summary", summary, false);
     let sections = [
         ("Task", &report.task, false),
         ("Command", &report.command, true),
@@ -662,6 +668,27 @@ mod tests {
                 .contains("### Summary\n\naudit flags a used export\nmore detail")
         );
         assert!(!issue.body.contains("### Environment"));
+    }
+
+    #[test]
+    fn a_markdown_message_gives_a_plain_title_and_demoted_headings() {
+        let message = "# low-signal-tests: Vitest Browser expect.element assertion reported as mock-call-mirror\n\n\
+                       Fallow reports a finding.\n\n## Reproduce\n\n```sh\n# install\nnpm test\n```";
+        let mut report = report(message);
+        report.kind = Some(FeedbackKind::Bug);
+        let issue = build_issue(&report, false, None);
+        assert_eq!(
+            issue.title,
+            "Feedback (bug): low-signal-tests: Vitest Browser expect.element assertion reported as..."
+        );
+        assert!(
+            issue.body.contains(
+                "### Summary\n\nFallow reports a finding.\n\n#### Reproduce\n\n```sh\n# install\nnpm test\n```\n"
+            ),
+            "{}",
+            issue.body
+        );
+        assert!(!issue.body.contains("\n# low-signal"), "{}", issue.body);
     }
 
     #[test]
