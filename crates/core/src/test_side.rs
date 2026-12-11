@@ -10,7 +10,7 @@ use fixedbitset::FixedBitSet;
 use globset::GlobSet;
 use rustc_hash::FxHashSet;
 
-use crate::discover::{FileId, production_exclude_globs};
+use crate::discover::{FileId, production_exclude_globs, test_file_patterns};
 use crate::graph::{ModuleGraph, ModuleNode};
 
 /// Decides which files of a graph without production mode are test-side.
@@ -26,10 +26,13 @@ use crate::graph::{ModuleGraph, ModuleNode};
 /// An unreachable file is never test-side: an unused test helper is not an
 /// importer.
 ///
-/// [`Self::with_support_reach`] narrows the second rule to the files that
-/// no support entry reaches either. Production mode analyzes most files that
-/// a support entry reaches, for example a source file that a bundler config
-/// names, so the `test-only-export` rule treats them as production code.
+/// [`Self::with_support_reach`] narrows both rules. The second rule applies
+/// only to the files that no support entry reaches either. Production mode
+/// analyzes most files that a support entry reaches, for example a source
+/// file that a bundler config names, so the `test-only-export` rule treats
+/// them as production code. The first rule leaves out the tooling-config
+/// patterns (`*.config.*` and dot-prefixed files): a tool config such as
+/// `vite.config.ts` runs in the production build, so it is not a test.
 pub struct TestSideMatcher {
     root: PathBuf,
     excludes: Option<GlobSet>,
@@ -57,8 +60,9 @@ impl TestSideMatcher {
     #[must_use]
     pub fn with_support_reach(config: &ResolvedConfig, graph: &ModuleGraph) -> Self {
         Self {
+            root: config.root.clone(),
+            excludes: test_side_globs(config),
             support_reachable: Some(graph.support_reachable()),
-            ..Self::new(config)
         }
     }
 
@@ -80,6 +84,22 @@ impl TestSideMatcher {
             .as_ref()
             .is_some_and(|excludes| excludes.is_match(relative))
     }
+}
+
+/// The test, story, fixture and benchmark patterns plus the
+/// `production.ignore` globs. A pattern that does not compile is left out.
+fn test_side_globs(config: &ResolvedConfig) -> Option<GlobSet> {
+    let mut builder = globset::GlobSetBuilder::new();
+    let built_in = test_file_patterns().map(str::to_owned);
+    for pattern in built_in.chain(config.production_ignore.iter().cloned()) {
+        if let Ok(glob) = globset::GlobBuilder::new(&pattern)
+            .literal_separator(true)
+            .build()
+        {
+            builder.add(glob);
+        }
+    }
+    builder.build().ok()
 }
 
 /// The test-side files of `graph` for the `test-only-export` rule. See
