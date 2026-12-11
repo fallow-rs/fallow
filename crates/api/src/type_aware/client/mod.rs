@@ -10,9 +10,10 @@ mod public_signatures;
 mod queries;
 mod reconcile;
 mod response_path;
+mod scope_files;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use fallow_types::envelope::{
     TypeAwareAbstentionCounts, TypeAwareInvalidationKind, TypeAwareMeta, TypeAwarePhaseTimings,
@@ -62,6 +63,7 @@ use reconcile::semantic_only_candidate_stays_hidden;
 use response_path::{
     ResponseScope, contract_paths_in_scope, impact_paths, reference_paths_in_scope,
 };
+use scope_files::{build_scope_files, guard_scope_files_request_size, protocol_path};
 
 const EVIDENCE_LIMIT: usize = 40;
 /// A type-coupling result is one project-wide report, not one symbol, so it
@@ -79,6 +81,7 @@ struct SemanticRequest {
     root: String,
     projects: Vec<String>,
     evidence_limit: usize,
+    scope_files: Option<Vec<String>>,
     queries: Vec<SemanticQuery>,
 }
 
@@ -524,6 +527,7 @@ pub fn refine_dead_code_results(
     include_private_type_leaks: bool,
     type_coupling: Option<&[PathBuf]>,
     public_signature_entry_points: Option<&[PathBuf]>,
+    production: bool,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     let candidates = std::mem::take(&mut results.constant_parameter_candidates);
     let outcome = refine_dead_code_results_with_transport(
@@ -536,6 +540,7 @@ pub fn refine_dead_code_results(
             include_private_type_leaks,
             type_coupling,
             public_signature_entry_points,
+            production,
         },
         SemanticRequestTransport::OneShot,
     );
@@ -558,6 +563,7 @@ pub fn refine_dead_code_results_in_session(
     include_symbol_use: bool,
     include_private_type_leaks: bool,
     type_coupling: Option<&[PathBuf]>,
+    production: bool,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     call_evidence::drop_candidates(results);
     let outcome = refine_dead_code_results_with_transport(
@@ -570,6 +576,7 @@ pub fn refine_dead_code_results_in_session(
             include_private_type_leaks,
             type_coupling,
             public_signature_entry_points: None,
+            production,
         },
         SemanticRequestTransport::Session(session, changes),
     );
@@ -593,6 +600,19 @@ enum SemanticRequestTransport<'a> {
 }
 
 impl SemanticRequestTransport<'_> {
+    fn serialized_byte_len(&self, request: &SemanticRequest) -> Result<usize, TypeAwareError> {
+        match self {
+            Self::OneShot => serde_json::to_vec(request)
+                .map(|bytes| bytes.len())
+                .map_err(|error| {
+                    TypeAwareError::from(format!("failed to serialize type-aware request: {error}"))
+                }),
+            Self::Session(_, changes) => {
+                super::transport::TypeAwareSession::serialized_request_byte_len(request, *changes)
+            }
+        }
+    }
+
     fn send(
         &mut self,
         root: &Path,
@@ -635,6 +655,7 @@ fn refine_dead_code_results_with_transport(
         include_private_type_leaks,
         type_coupling,
         public_signature_entry_points,
+        production,
     } = scope;
     if !include_symbol_use {
         discard_unverified_semantic_candidates(results);
@@ -678,6 +699,7 @@ fn refine_dead_code_results_with_transport(
     if queries.is_empty() {
         return empty_dead_code_outcome(results, requested_capabilities).map(Some);
     }
+    let (scope_files, mut scope_warnings) = build_scope_files(&canonical_root, results, production);
     let mut request = SemanticRequest {
         protocol_version: PROTOCOL_VERSION,
         operation: OPERATION,
@@ -687,8 +709,10 @@ fn refine_dead_code_results_with_transport(
             .map(|path| path.to_string_lossy().into_owned())
             .collect(),
         evidence_limit: EVIDENCE_LIMIT,
+        scope_files,
         queries,
     };
+    guard_scope_files_request_size(&mut request, &transport, &mut scope_warnings)?;
     let sent = public_signatures::send_with_fallback(
         &mut request,
         &mut targets,
@@ -709,6 +733,14 @@ fn refine_dead_code_results_with_transport(
         )?,
         None => empty_dead_code_outcome(results, requested_capabilities)?,
     };
+    if !scope_warnings.is_empty() {
+        outcome
+            .type_aware
+            .warnings
+            .extend(scope_warnings.iter().cloned());
+        outcome.type_aware.meta.warnings.extend(scope_warnings);
+        outcome.type_aware.meta.warning_count = outcome.type_aware.meta.warnings.len();
+    }
     outcome.public_signatures_fell_back = sent.signatures_fell_back;
     Ok(Some(outcome))
 }
@@ -950,6 +982,7 @@ pub fn inspect_symbol(
             .map(|path| path.to_string_lossy().into_owned())
             .collect(),
         evidence_limit: EVIDENCE_LIMIT,
+        scope_files: None,
         queries: vec![
             SemanticQuery::SymbolTrace {
                 id: 0,
@@ -1316,6 +1349,7 @@ fn run_single_query(
             .map(|path| path.to_string_lossy().into_owned())
             .collect(),
         evidence_limit: EVIDENCE_LIMIT,
+        scope_files: None,
         queries: vec![query],
     };
     let response = super::transport::run_semantic_request(&canonical_root, &request)?;
@@ -1350,52 +1384,6 @@ const fn namespace_name(namespace: SemanticNamespace) -> &'static str {
         SemanticNamespace::Value => "value",
         SemanticNamespace::Type => "type",
     }
-}
-
-fn protocol_path(root: &Path, path: &Path) -> Result<PathBuf, TypeAwareError> {
-    let root = dunce::simplified(root);
-    let path = dunce::simplified(path);
-    let canonical: Option<(PathBuf, PathBuf)>;
-    let relative = if path.is_absolute() {
-        match path.strip_prefix(root) {
-            Ok(relative) => relative,
-            Err(_) => {
-                // Symlinked prefixes (macOS temp dirs live in /var, a symlink
-                // to /private/var) make one side canonical and the other not.
-                // Canonicalize both sides before concluding the path escapes
-                // the project root.
-                canonical = dunce::canonicalize(path)
-                    .ok()
-                    .zip(dunce::canonicalize(root).ok());
-                canonical
-                    .as_ref()
-                    .and_then(|(canonical_path, canonical_root)| {
-                        canonical_path.strip_prefix(canonical_root).ok()
-                    })
-                    .ok_or_else(|| {
-                        TypeAwareError::from(format!(
-                            "type-aware path {} is outside project root {}",
-                            path.display(),
-                            root.display()
-                        ))
-                    })?
-            }
-        }
-    } else {
-        path
-    };
-    if relative.components().any(|component| {
-        matches!(
-            component,
-            Component::ParentDir | Component::RootDir | Component::Prefix(_)
-        )
-    }) {
-        return Err(TypeAwareError::from(format!(
-            "type-aware path {} is not project-relative",
-            path.display()
-        )));
-    }
-    Ok(relative.to_path_buf())
 }
 
 fn validate_response(
@@ -2095,6 +2083,7 @@ mod tests {
             root: root.to_string_lossy().into_owned(),
             projects: vec!["tsconfig.json".to_string()],
             evidence_limit: EVIDENCE_LIMIT,
+            scope_files: None,
             queries: vec![
                 SemanticQuery::SymbolUse {
                     id: 0,
@@ -2283,6 +2272,7 @@ mod tests {
             root: root.to_string_lossy().into_owned(),
             projects: vec!["tsconfig.json".to_string()],
             evidence_limit: EVIDENCE_LIMIT,
+            scope_files: None,
             queries: batch.queries,
         };
         let mut response = complete_response(&request);
@@ -2444,6 +2434,7 @@ mod tests {
             root: root.to_string_lossy().into_owned(),
             projects: vec!["tsconfig.json".to_string()],
             evidence_limit: EVIDENCE_LIMIT,
+            scope_files: None,
             queries: batch.queries,
         };
         let response = malformed_final_capability_response(&request);

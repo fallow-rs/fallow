@@ -1264,6 +1264,178 @@ fn type_aware_leading_comment_blocks_namespace_overload_and_enum_fold() {
     }
 }
 
+fn run_type_aware_json(
+    command: &str,
+    root: &std::path::Path,
+    extra_args: &[&str],
+    context: &str,
+) -> serde_json::Value {
+    let root_arg = root.to_string_lossy();
+    let mut args = vec![command, "--root", &root_arg, "--type-aware"];
+    args.extend_from_slice(extra_args);
+    args.extend_from_slice(&["--format", "json", "--no-cache", "--quiet"]);
+    let output = run_fallow_raw_with_type_aware_sidecar(&args);
+    assert_eq!(
+        output.code, 0,
+        "{context}\nstdout: {}\nstderr: {}",
+        output.stdout, output.stderr
+    );
+    parse_json(&output)
+}
+
+#[test]
+fn type_aware_production_scopes_test_dynamic_import_to_edit_blocker() {
+    let dir = tempfile::tempdir().expect("production scope project");
+    let root = dir.path();
+    write_leading_comment_project(
+        root,
+        &[
+            (
+                "src/lib.ts",
+                "export const prodLive = 1;\nexport const prodDead = 2;\n",
+            ),
+            (
+                "src/entry.ts",
+                "import { prodLive } from './lib.ts';\nconsole.log(prodLive);\n",
+            ),
+            (
+                "src/lib.test.ts",
+                "export async function loadFixture(mod: string): Promise<unknown> {\n  return import(mod);\n}\n",
+            ),
+        ],
+        r#"{"unused-exports":"warn","unused-files":"warn"}"#,
+    );
+
+    let prod_json = run_type_aware_json(
+        "dead-code",
+        root,
+        &["--production", "--type-aware-require", "complete"],
+        "test-only dynamic import must not fail --production --type-aware-require complete",
+    );
+    assert_eq!(
+        prod_json["_meta"]["type_aware"]["identity"]["completeness"],
+        "complete"
+    );
+    let prod_dead = prod_json["unused_exports"]
+        .as_array()
+        .expect("unused exports")
+        .iter()
+        .find(|e| e["export_name"] == "prodDead")
+        .expect("prodDead export");
+    assert_eq!(prod_dead["semantic"]["status"], "complete");
+    assert_eq!(
+        prod_dead["semantic"]["decision"],
+        "confirmed-no-static-references"
+    );
+    assert_eq!(
+        prod_dead["semantic"]["edit_blockers"],
+        serde_json::json!(["out-of-scope-dynamic-behavior"])
+    );
+    assert_eq!(prod_dead["actions"][0]["auto_fixable"], false);
+
+    let fix_json = run_type_aware_json(
+        "fix",
+        root,
+        &["--production", "--dry-run"],
+        "production fix preview",
+    );
+    let fixes = fix_json["fixes"].as_array().expect("fix preview");
+    assert!(
+        fixes.is_empty(),
+        "out-of-scope dynamic-behavior blocker must withhold auto-fix: {fixes:?}"
+    );
+
+    // Without --production, the test file is in scope and keeps dynamic-behavior as an omission.
+    let full_json = run_type_aware_json("dead-code", root, &[], "full dead-code check");
+    assert_eq!(
+        full_json["_meta"]["type_aware"]["identity"]["completeness"],
+        "partial"
+    );
+    let full_dead = full_json["unused_exports"]
+        .as_array()
+        .expect("unused exports")
+        .iter()
+        .find(|e| e["export_name"] == "prodDead")
+        .expect("prodDead in full run");
+    assert_eq!(full_dead["semantic"]["status"], "partial");
+    assert_eq!(full_dead["semantic"]["reason_code"], "dynamic-behavior");
+}
+
+#[test]
+fn type_aware_production_retains_test_only_static_reference_under_scope_files() {
+    let dir = tempfile::tempdir().expect("test-only static ref project");
+    let root = dir.path();
+    write_leading_comment_project(
+        root,
+        &[
+            (
+                "src/lib.ts",
+                "export const prodLive = 1;\nexport const prodDead = 2;\nexport const testUsed = 3;\n",
+            ),
+            (
+                "src/entry.ts",
+                "import { prodLive } from './lib.ts';\nconsole.log(prodLive);\n",
+            ),
+            (
+                "src/lib.test.ts",
+                concat!(
+                    "import { testUsed } from './lib.ts';\n",
+                    "console.log(testUsed);\n",
+                    "export async function loadFixture(mod: string): Promise<unknown> {\n",
+                    "  return import(mod);\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        r#"{"unused-exports":"warn","unused-files":"warn"}"#,
+    );
+
+    let prod_json = run_type_aware_json(
+        "dead-code",
+        root,
+        &["--production"],
+        "production dead-code check",
+    );
+    let exports = prod_json["unused_exports"]
+        .as_array()
+        .expect("unused exports");
+    let prod_dead = exports
+        .iter()
+        .find(|e| e["export_name"] == "prodDead")
+        .expect("prodDead export");
+    assert_eq!(prod_dead["semantic"]["status"], "complete");
+    assert_eq!(
+        prod_dead["semantic"]["edit_blockers"],
+        serde_json::json!(["out-of-scope-dynamic-behavior"])
+    );
+    assert_eq!(prod_dead["actions"][0]["auto_fixable"], false);
+
+    // The sidecar still scans test files so static test references are retained
+    // by `retain_non_crediting_evidence` and never become auto-fixable.
+    let test_used = exports
+        .iter()
+        .find(|e| e["export_name"] == "testUsed")
+        .expect("testUsed export");
+    assert_eq!(test_used["semantic"]["decision"], "retained-abstained");
+    assert_eq!(
+        test_used["semantic"]["evidence"][0]["path"],
+        "src/lib.test.ts"
+    );
+    assert_eq!(test_used["actions"][0]["auto_fixable"], false);
+
+    let fix_json = run_type_aware_json(
+        "fix",
+        root,
+        &["--production", "--dry-run"],
+        "production fix preview with test-only reference",
+    );
+    let fixes = fix_json["fixes"].as_array().expect("fix preview");
+    assert!(
+        fixes.is_empty(),
+        "both blocked and test-referenced exports must withhold auto-fix: {fixes:?}"
+    );
+}
+
 #[test]
 fn duplicate_export_add_to_config_is_auto_fixable_with_explicit_config() {
     let dir = tempfile::tempdir().unwrap();

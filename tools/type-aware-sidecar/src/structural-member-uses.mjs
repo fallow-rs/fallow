@@ -32,7 +32,7 @@ import {
   unwrapReceiverTypes,
   visitAst,
 } from "./structural-type-facts.mjs";
-import { recordSymbolUncertainty } from "./symbol-targets.mjs";
+import { isFileInScope, recordSymbolUncertainty } from "./symbol-targets.mjs";
 import { recordBoundedUse } from "./symbol-use-evidence.mjs";
 
 const { SignatureKind, TypeFlags } = sync;
@@ -1387,29 +1387,38 @@ const evaluateProjectSites = (root, state, project, sites, locate) => {
 
   const context = createProjectContext(hasStaticCandidates);
   const derivedByAncestor = collectProjectDerivedClasses(project, candidateOwnerKeys, context);
+  const inScopeSiteEntries = new Set(
+    activeSites
+      .filter((site) => isFileInScope(state, sourceFileIdentity(site.node.getSourceFile())))
+      .flatMap((site) => site.candidates),
+  );
   if (derivedByAncestor === CHECKER_FAILED) {
     for (const entry of uniqueEntries) {
       if (state.totalByQuery.get(entry.query.id) > 0 || hasDecidingContract(entry)) continue;
-      recordSymbolUncertainty(state, entry, "virtual-dispatch");
+      recordSymbolUncertainty(state, entry, "virtual-dispatch", inScopeSiteEntries.has(entry));
     }
     return;
   }
 
   const tier1Sites = [];
   const unresolvedPending = new Map();
-  const tier2Entries = new Set();
+  const inScopeTier2Entries = new Set();
+  const outOfScopeTier2Entries = new Set();
+  const markTier2 = (entry, siteInScope) =>
+    (siteInScope ? inScopeTier2Entries : outOfScopeTier2Entries).add(entry);
 
   const receiverTypes = resolveSiteReceiverTypes(project, activeSites, context);
 
   activeSites.forEach(({ node, access, candidates }, siteIndex) => {
+    const siteInScope = isFileInScope(state, sourceFileIdentity(node.getSourceFile()));
     const rawReceiver = receiverTypes[siteIndex];
     if (rawReceiver === CHECKER_FAILED) {
-      candidates.forEach((entry) => tier2Entries.add(entry));
+      candidates.forEach((entry) => markTier2(entry, siteInScope));
       return;
     }
     const constituents = unwrapReceiverTypes(project, rawReceiver, context);
     if (constituents === CHECKER_FAILED) {
-      candidates.forEach((entry) => tier2Entries.add(entry));
+      candidates.forEach((entry) => markTier2(entry, siteInScope));
       return;
     }
     if (constituents.length === 0) return;
@@ -1426,27 +1435,27 @@ const evaluateProjectSites = (root, state, project, sites, locate) => {
     for (const constituent of constituents) {
       const props = cachedPropertiesOfType(project, constituent, context);
       if (props === CHECKER_FAILED) {
-        candidates.forEach((entry) => tier2Entries.add(entry));
+        candidates.forEach((entry) => markTier2(entry, siteInScope));
         continue;
       }
       if (props.length === 0) continue;
       const memberProp = cachedPropertyOfType(project, constituent, memberName, context);
       if (memberProp === CHECKER_FAILED) {
-        candidates.forEach((entry) => tier2Entries.add(entry));
+        candidates.forEach((entry) => markTier2(entry, siteInScope));
         continue;
       }
       if (!memberProp) continue;
 
       const projectStructural = isProjectStructuralType(project, constituent, memberName, context);
       if (projectStructural === CHECKER_FAILED) {
-        candidates.forEach((entry) => tier2Entries.add(entry));
+        candidates.forEach((entry) => markTier2(entry, siteInScope));
         continue;
       }
 
       for (const entry of candidates) {
         const classInfo = resolveCandidateClassInfo(project, entry, derivedByAncestor, context);
         if (classInfo === CHECKER_FAILED) {
-          tier2Entries.add(entry);
+          markTier2(entry, siteInScope);
           continue;
         }
         if (!classInfo) continue;
@@ -1472,19 +1481,19 @@ const evaluateProjectSites = (root, state, project, sites, locate) => {
           if (effective.isGenericClass) hasGenericPossibility = true;
         }
         if (failed) {
-          tier2Entries.add(entry);
+          markTier2(entry, siteInScope);
           continue;
         }
         if (!matchedDirect && !hasGenericPossibility) continue;
 
         if (!projectStructural) {
-          tier2Entries.add(entry);
+          markTier2(entry, siteInScope);
           continue;
         }
 
         const binding = getSiteBinding();
         if (binding === CHECKER_FAILED || !binding) {
-          tier2Entries.add(entry);
+          markTier2(entry, siteInScope);
           continue;
         }
 
@@ -1496,7 +1505,7 @@ const evaluateProjectSites = (root, state, project, sites, locate) => {
               ? `c:${binding.classKey}:${binding.memberName}:${binding.typeParamId ?? ""}:${pathKey}`
               : `v:${binding.symbolKey}:${binding.typeParamId ?? ""}:${pathKey}`;
         const pendingKey = `${entry.query.id}\0${constituent.id}\0${bindingKey}`;
-        tier1Sites.push({ pendingKey, entry, node, targetType: constituent });
+        tier1Sites.push({ pendingKey, entry, node, targetType: constituent, siteInScope });
         if (!unresolvedPending.has(pendingKey)) {
           unresolvedPending.set(pendingKey, {
             pendingKey,
@@ -1551,13 +1560,23 @@ const evaluateProjectSites = (root, state, project, sites, locate) => {
         }
       }
     } else {
-      tier2Entries.add(site.entry);
+      markTier2(site.entry, site.siteInScope);
     }
   }
 
-  for (const entry of tier2Entries) {
+  for (const entry of inScopeTier2Entries) {
     if (state.totalByQuery.get(entry.query.id) > 0 || hasDecidingContract(entry)) continue;
-    recordSymbolUncertainty(state, entry, "virtual-dispatch");
+    recordSymbolUncertainty(state, entry, "virtual-dispatch", true);
+  }
+  for (const entry of outOfScopeTier2Entries) {
+    if (
+      inScopeTier2Entries.has(entry) ||
+      state.totalByQuery.get(entry.query.id) > 0 ||
+      hasDecidingContract(entry)
+    ) {
+      continue;
+    }
+    recordSymbolUncertainty(state, entry, "virtual-dispatch", false);
   }
 };
 

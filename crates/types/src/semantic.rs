@@ -353,6 +353,16 @@ pub enum SemanticEditBlocker {
     /// Source comments are attached to the declaration and must be reviewed
     /// before editing or removing it.
     AttachedComment,
+    /// Dynamic imports, namespace escapes, or `require()` calls in files
+    /// outside the active analysis scope may still consume the symbol at
+    /// runtime.
+    OutOfScopeDynamicBehavior,
+    /// Computed, string-dispatched, or unresolved shorthand member access in
+    /// files outside the active analysis scope may still read the member.
+    OutOfScopeDynamicMemberAccess,
+    /// Virtual or structural dispatch in files outside the active analysis
+    /// scope may still call the member.
+    OutOfScopeVirtualDispatch,
 }
 
 impl SemanticEditBlocker {
@@ -361,6 +371,9 @@ impl SemanticEditBlocker {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AttachedComment => "attached-comment",
+            Self::OutOfScopeDynamicBehavior => "out-of-scope-dynamic-behavior",
+            Self::OutOfScopeDynamicMemberAccess => "out-of-scope-dynamic-member-access",
+            Self::OutOfScopeVirtualDispatch => "out-of-scope-virtual-dispatch",
         }
     }
 }

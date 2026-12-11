@@ -44899,6 +44899,21 @@
           "type": "string",
           "const": "attached-comment",
           "description": "Source comments are attached to the declaration and must be reviewed\nbefore editing or removing it."
+        },
+        {
+          "type": "string",
+          "const": "out-of-scope-dynamic-behavior",
+          "description": "Dynamic imports, namespace escapes, or `require()` calls in files\noutside the active analysis scope may still consume the symbol at\nruntime."
+        },
+        {
+          "type": "string",
+          "const": "out-of-scope-dynamic-member-access",
+          "description": "Computed, string-dispatched, or unresolved shorthand member access in\nfiles outside the active analysis scope may still read the member."
+        },
+        {
+          "type": "string",
+          "const": "out-of-scope-virtual-dispatch",
+          "description": "Virtual or structural dispatch in files outside the active analysis\nscope may still call the member."
         }
       ],
       "description": "Stable reason why a semantically confirmed finding is withheld from\nautomatic source edits while remaining semantically complete."

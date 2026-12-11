@@ -43,6 +43,15 @@ pub(super) const fn gap_reason_phrase(reason: Option<SemanticGapReason>) -> &'st
 pub(super) const fn edit_blocker_phrase(blocker: SemanticEditBlocker) -> &'static str {
     match blocker {
         SemanticEditBlocker::AttachedComment => "the attached source comment",
+        SemanticEditBlocker::OutOfScopeDynamicBehavior => {
+            "dynamic runtime behavior outside the active scope"
+        }
+        SemanticEditBlocker::OutOfScopeDynamicMemberAccess => {
+            "computed or reflective member access outside the active scope"
+        }
+        SemanticEditBlocker::OutOfScopeVirtualDispatch => {
+            "interface or virtual dispatch outside the active scope"
+        }
     }
 }
 
@@ -294,6 +303,98 @@ mod tests {
             vec![SemanticEditBlocker::AttachedComment]
         );
         assert!(decision.explanation.contains("attached source comment"));
+    }
+
+    #[test]
+    fn out_of_scope_edit_blockers_decode_cleanly_and_withhold_guarded_fix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).expect("create src");
+        let source = "export class Worker {\n  execute(): void {}\n}\n";
+        std::fs::write(root.join("src/worker.ts"), source).expect("write source");
+        let start = source.find("execute").expect("method start");
+        let end = source[start..].find('}').expect("method end") + start + 1;
+        let digest = crate::type_aware::client::digest_hex(sha2::Sha256::digest(
+            &source.as_bytes()[start..end],
+        ));
+        let query = SemanticQuery::SymbolUse {
+            id: 3,
+            symbol: SemanticSymbol {
+                line: 2,
+                ..method_symbol()
+            },
+            framework_contracts: Vec::new(),
+        };
+        let scope = ResponseScope::new(root);
+
+        for (wire, expected, phrase) in [
+            (
+                "out-of-scope-dynamic-behavior",
+                SemanticEditBlocker::OutOfScopeDynamicBehavior,
+                "dynamic runtime behavior outside the active scope",
+            ),
+            (
+                "out-of-scope-dynamic-member-access",
+                SemanticEditBlocker::OutOfScopeDynamicMemberAccess,
+                "computed or reflective member access outside the active scope",
+            ),
+            (
+                "out-of-scope-virtual-dispatch",
+                SemanticEditBlocker::OutOfScopeVirtualDispatch,
+                "interface or virtual dispatch outside the active scope",
+            ),
+        ] {
+            let response = SemanticQueryResponse {
+                query_id: 3,
+                operation: SemanticOperation::SymbolUse,
+                assertion: "confirmed-no-static-references".to_string(),
+                status: SemanticCompleteness::Complete,
+                reason_code: None,
+                actions: Vec::new(),
+                evidence: Vec::new(),
+                total_evidence_count: 0,
+                truncated: false,
+                omissions: Vec::new(),
+                data: json!({
+                    "symbol": SemanticSymbol { line: 2, ..method_symbol() },
+                    "selected_project": "tsconfig.json",
+                    "owning_projects": ["tsconfig.json"],
+                    "total_reference_count": 0,
+                    "contract_relations": [],
+                    "framework_contract_relations": [],
+                    "closed_world_eligible": true,
+                    "edit_guard": {
+                        "start": start,
+                        "end": end,
+                        "declaration_sha256": digest,
+                    },
+                    "edit_blockers": [wire],
+                }),
+            };
+            let decision = decode_candidate_decision(
+                root,
+                &scope,
+                &query,
+                &response,
+                true,
+                &mut FxHashMap::default(),
+            )
+            .expect("out-of-scope blocker decodes cleanly");
+
+            assert_eq!(decision.status, SemanticCompleteness::Complete);
+            assert_eq!(
+                decision.decision,
+                SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
+            );
+            assert!(!decision.closed_world_eligible);
+            assert!(decision.edit_guard.is_none());
+            assert_eq!(decision.edit_blockers, vec![expected]);
+            assert!(
+                decision.explanation.contains(phrase),
+                "{}",
+                decision.explanation
+            );
+        }
     }
 
     #[test]

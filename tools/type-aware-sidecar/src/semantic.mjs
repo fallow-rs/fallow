@@ -57,12 +57,15 @@ import {
   shorthandReferenceSymbols,
 } from "./shorthand-references.mjs";
 import {
+  isFileInScope,
   isInTypeQuery,
   isSuperAccess,
   matchesDirectTarget,
   matchingAliasEntries,
   matchingSymbolEntries,
+  mergeOutOfScopeEditBlockers,
   recordSymbolUncertainty,
+  symbolUseBatchState,
   targetName,
 } from "./symbol-targets.mjs";
 import { recordBoundedUse } from "./symbol-use-evidence.mjs";
@@ -337,49 +340,6 @@ const isElementReference = (node, candidateNames) =>
   candidateNameMatches(candidateNames, node.text) &&
   isLiteralMemberName(node);
 
-const entriesByName = (entries) => {
-  const byName = new Map();
-  for (const entry of entries) {
-    const names = new Set([entry.query.symbol.localName, entry.query.symbol.exportedName]);
-    for (const name of names) {
-      const named = byName.get(name) ?? [];
-      named.push(entry);
-      byName.set(name, named);
-    }
-  }
-  return byName;
-};
-
-const symbolUseBatchState = (resolvedQueries, evidenceLimit) => {
-  const classMemberEntries = resolvedQueries.filter(({ query }) =>
-    ["class_method", "class_property"].includes(query.symbol.declarationKind),
-  );
-  return {
-    evidenceByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, []])),
-    totalByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, 0])),
-    directFilesByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
-    aliasHopTotalByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, 0])),
-    contractRelationsByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, []])),
-    uncertaintiesByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
-    declarationLocationsByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
-    directTargetKeysByQuery: new Map(resolvedQueries.map(({ query }) => [query.id, new Set()])),
-    targetsByKey: new Map(),
-    targetNames: new Set(),
-    aliasEntriesByProject: new Map(),
-    exportEntriesByModule: new Map(),
-    exportEntriesByProject: new Map(),
-    exportedNames: new Set(),
-    candidateNames: new Set(),
-    classMemberEntries,
-    classMemberEntriesByName: entriesByName(classMemberEntries),
-    classMemberEntrySetsByProject: new Map(),
-    projectsWithUnknownDynamicAccess: new Set(),
-    structuralAccessSites: [],
-    skippedSharedFilesByProject: new Map(),
-    evidenceLimit,
-  };
-};
-
 const addSymbolTarget = (root, state, entry, declaration, namespace, { direct = true } = {}) => {
   if (!declarationNamespaces(declaration).has(namespace)) return;
   state.declarationLocationsByQuery
@@ -577,14 +537,14 @@ const classMemberEntrySetForProject = (state, project) => {
 const isExactElementReference = (node) =>
   isLiteralMemberName(node) && typeof node.text === "string";
 
-const recordNameUncertainty = (state, projectEntries, node) =>
+const recordNameUncertainty = (state, projectEntries, node, inScope) =>
   (state.classMemberEntriesByName.get(node.text) ?? [])
     .filter((entry) => projectEntries.has(entry))
-    .forEach((entry) => recordSymbolUncertainty(state, entry, "dynamic-member-access"));
+    .forEach((entry) => recordSymbolUncertainty(state, entry, "dynamic-member-access", inScope));
 
-const recordStringDispatchedMemberAccess = (state, projectEntries, node) => {
+const recordStringDispatchedMemberAccess = (state, projectEntries, node, inScope) => {
   if (!isStringLiteralLikeNode(node) || isExactElementReference(node)) return;
-  recordNameUncertainty(state, projectEntries, node);
+  recordNameUncertainty(state, projectEntries, node, inScope);
 };
 
 const referenceNamespaces = (project, node, rawSymbol) => {
@@ -623,15 +583,15 @@ const surfaceEntriesForNode = (state, project, node, namespace) => {
   return entries;
 };
 
-const scanSymbolUseFile = (root, state, project, sourceFile, names) => {
+const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => {
   const projectEntries = classMemberEntrySetForProject(state, project);
   const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
   const nodes = [];
   visit(sourceFile, (node) => {
-    recordDynamicImportUncertainty(state, project, node, moduleIdentityForSpecifier);
+    recordDynamicImportUncertainty(state, project, node, moduleIdentityForSpecifier, inScope);
     if (projectEntries.size > 0) {
-      recordStringDispatchedMemberAccess(state, projectEntries, node);
-      recordComputedMemberAccess(state, project, projectEntries, node);
+      recordStringDispatchedMemberAccess(state, projectEntries, node, inScope);
+      recordComputedMemberAccess(state, project, projectEntries, node, inScope);
     }
     if (isIdentifierReference(node, fileNames)) {
       nodes.push(node);
@@ -641,10 +601,12 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names) => {
   });
   const symbols = project.checker.getSymbolAtLocation(nodes);
   const references = shorthandReferenceSymbols(project, nodes, symbols, state);
-  references.unresolved.forEach((node) => recordNameUncertainty(state, projectEntries, node));
+  references.unresolved.forEach((node) =>
+    recordNameUncertainty(state, projectEntries, node, inScope),
+  );
   nodes.forEach((node, index) => {
     const rawSymbol = symbols[index];
-    recordNamespaceUse(state, project, node, rawSymbol);
+    recordNamespaceUse(state, project, node, rawSymbol, inScope);
     referenceNamespaces(project, node, rawSymbol).forEach((namespace) => {
       const entries = new Set([
         ...references.symbols[index].flatMap((symbol) => [
@@ -665,28 +627,70 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names) => {
   });
 };
 
+const replaySharedFileUncertainties = (state, project, sourceFile, names, inScope) => {
+  const hasExportWork =
+    (state.exportEntriesByProject.get(project)?.size ?? 0) > 0 || state.exportedNames.size > 0;
+  const projectEntries = classMemberEntrySetForProject(state, project);
+  if (!hasExportWork && projectEntries.size === 0) return;
+  const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
+  const nodes = [];
+  visit(sourceFile, (node) => {
+    if (hasExportWork) {
+      recordDynamicImportUncertainty(state, project, node, moduleIdentityForSpecifier, inScope);
+    }
+    if (projectEntries.size > 0) {
+      recordStringDispatchedMemberAccess(state, projectEntries, node, inScope);
+      recordComputedMemberAccess(state, project, projectEntries, node, inScope);
+    }
+    if (isIdentifierReference(node, fileNames) || isElementReference(node, state.candidateNames)) {
+      nodes.push(node);
+    }
+  });
+  if (nodes.length === 0) return;
+  const symbols = project.checker.getSymbolAtLocation(nodes);
+  if (projectEntries.size > 0) {
+    const references = shorthandReferenceSymbols(project, nodes, symbols, state);
+    references.unresolved.forEach((node) =>
+      recordNameUncertainty(state, projectEntries, node, inScope),
+    );
+  }
+  if (hasExportWork) {
+    nodes.forEach((node, index) =>
+      recordNamespaceUse(state, project, node, symbols[index], inScope),
+    );
+  }
+};
+
 const scanSymbolUseProjects = (root, state, projects, names) => {
   const scannedFiles = new Set();
   let sourceScanCount = 0;
   for (const project of projects) {
     for (const sourceFile of projectSourceFiles(project)) {
       const fileIdentity = sourceFileIdentity(sourceFile);
+      const inScope = isFileInScope(state, fileIdentity);
       if (scannedFiles.has(fileIdentity)) {
         const skipped = state.skippedSharedFilesByProject.get(project) ?? [];
         skipped.push(sourceFile);
         state.skippedSharedFilesByProject.set(project, skipped);
+        replaySharedFileUncertainties(state, project, sourceFile, names, inScope);
         continue;
       }
       scannedFiles.add(fileIdentity);
       sourceScanCount += 1;
-      scanSymbolUseFile(root, state, project, sourceFile, names);
+      scanSymbolUseFile(root, state, project, sourceFile, names, inScope);
     }
   }
   return sourceScanCount;
 };
 
-const batchSymbolUseEvidence = (root, resolvedQueries, scanProjects, evidenceLimit) => {
-  const state = symbolUseBatchState(resolvedQueries, evidenceLimit);
+const batchSymbolUseEvidence = (
+  root,
+  resolvedQueries,
+  scanProjects,
+  evidenceLimit,
+  scopeFileIdentities,
+) => {
+  const state = symbolUseBatchState(resolvedQueries, evidenceLimit, scopeFileIdentities);
   resolvedQueries.forEach((entry) => registerSymbolTargets(root, state, entry));
   const names = referenceNames(scanProjects, [...state.candidateNames, ...state.targetNames]);
   const sourceScanCount = scanSymbolUseProjects(root, state, scanProjects, names);
@@ -699,6 +703,7 @@ const batchSymbolUseEvidence = (root, resolvedQueries, scanProjects, evidenceLim
     aliasHopTotalByQuery: state.aliasHopTotalByQuery,
     contractRelationsByQuery: state.contractRelationsByQuery,
     uncertaintiesByQuery: state.uncertaintiesByQuery,
+    outOfScopeUncertaintiesByQuery: state.outOfScopeUncertaintiesByQuery,
     sourceScanCount,
   };
 };
@@ -1064,6 +1069,7 @@ const analyzeSymbolUse = (
   evidence,
   totalEvidenceCount,
   batchUncertainties,
+  batchOutOfScopeUncertainties,
 ) => {
   const uncertainties = new Set([...resolved.declarationUncertainties, ...batchUncertainties]);
   const requiredContracts = resolved.contractRelations.filter(
@@ -1077,6 +1083,12 @@ const analyzeSymbolUse = (
     ...resolved.omissions,
     ...[...uncertainties].map((reason_code) => ({ reason_code, count: 1 })),
   ];
+  const editBlockers = mergeOutOfScopeEditBlockers(
+    resolved.editBlockers,
+    uncertainties,
+    batchOutOfScopeUncertainties,
+    compareText,
+  );
   const closedWorldEligible =
     totalEvidenceCount === 0 &&
     requiredContracts.length === 0 &&
@@ -1108,7 +1120,7 @@ const analyzeSymbolUse = (
       framework_contract_relations: frameworkContracts,
       closed_world_eligible: closedWorldEligible,
       edit_guard: resolved.editGuard,
-      edit_blockers: resolved.editBlockers,
+      edit_blockers: editBlockers,
     },
   });
 };
@@ -1622,7 +1634,14 @@ const resolveSemanticQueries = ({
   return resolvedByQuery;
 };
 
-const runSymbolUseBatch = (root, queries, resolvedByQuery, semanticProjects, evidenceLimit) => {
+const runSymbolUseBatch = (
+  root,
+  queries,
+  resolvedByQuery,
+  semanticProjects,
+  evidenceLimit,
+  scopeFileIdentities,
+) => {
   const resolvedSymbolUses = queries
     .filter((query) => query.symbol)
     .flatMap((query) => {
@@ -1637,10 +1656,17 @@ const runSymbolUseBatch = (root, queries, resolvedByQuery, semanticProjects, evi
       aliasHopTotalByQuery: new Map(),
       contractRelationsByQuery: new Map(),
       uncertaintiesByQuery: new Map(),
+      outOfScopeUncertaintiesByQuery: new Map(),
       sourceScanCount: 0,
     };
   }
-  return batchSymbolUseEvidence(root, resolvedSymbolUses, semanticProjects, evidenceLimit);
+  return batchSymbolUseEvidence(
+    root,
+    resolvedSymbolUses,
+    semanticProjects,
+    evidenceLimit,
+    scopeFileIdentities,
+  );
 };
 
 const analyzeGraphSemanticQuery = (root, query, graphStates, evidenceLimit) => {
@@ -1672,6 +1698,7 @@ const analyzeSymbolUseQuery = (root, query, resolved, evidenceLimit, symbolUseBa
     evidence === undefined ? [] : evidence,
     total === undefined ? 0 : total,
     symbolUseBatch.uncertaintiesByQuery.get(query.id) ?? new Set(),
+    symbolUseBatch.outOfScopeUncertaintiesByQuery.get(query.id) ?? new Set(),
   );
 };
 
@@ -1808,6 +1835,7 @@ const executeSemanticAnalysis = ({
   projects,
   queries,
   evidenceLimit,
+  scopeFiles = null,
   setupStartedAt,
   setup,
 }) => {
@@ -1830,12 +1858,15 @@ const executeSemanticAnalysis = ({
   const semanticProjects = states
     .filter((state) => state.status === "complete")
     .map((state) => state.project);
+  const scopeFileIdentities =
+    scopeFiles === null ? null : new Set(scopeFiles.map((file) => canonicalFileIdentity(file)));
   const symbolUseBatch = runSymbolUseBatch(
     root,
     queries,
     resolvedByQuery,
     semanticProjects,
     evidenceLimit,
+    scopeFileIdentities,
   );
   const context = {
     root,
@@ -1872,7 +1903,7 @@ const executeDisposableSemanticAnalysis = (input) => {
 };
 
 export const analyzeSemanticQueries = (
-  { root, projects, queries, evidenceLimit },
+  { root, projects, queries, evidenceLimit, scopeFiles = null },
   { createApi = (cwd) => createBackendApi({ cwd }) } = {},
 ) => {
   if (queries.length === 0) return emptyRequestedAnalysis();
@@ -1885,6 +1916,7 @@ export const analyzeSemanticQueries = (
       projects,
       queries,
       evidenceLimit,
+      scopeFiles,
       setupStartedAt,
       setup: semanticSetup(root, projects, queries, api),
     });
@@ -1922,6 +1954,7 @@ export const createSemanticSession = (
         projects: request.projects,
         queries: request.queries,
         evidenceLimit: request.evidenceLimit,
+        scopeFiles: request.scopeFiles ?? null,
         setupStartedAt,
         setup: semanticSetup(root, request.projects, request.queries, api, state),
       });

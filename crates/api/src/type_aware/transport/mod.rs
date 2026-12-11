@@ -47,7 +47,7 @@ pub use session::{TypeAwareFileChanges, TypeAwareSession};
 const SIDECAR_SCRIPT_ENV: &str = "FALLOW_TYPE_AWARE_SCRIPT";
 const SIDECAR_TIMEOUT_ENV: &str = "FALLOW_TYPE_AWARE_TIMEOUT_SECS";
 const DEFAULT_SIDECAR_TIMEOUT_SECS: u64 = 120;
-const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
+pub(in crate::type_aware) const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SEMANTIC_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_STDERR_BYTES: usize = MAX_STDERR_CHARS * 4;

@@ -10,7 +10,7 @@ import {
   WIRE_PROTOCOL_VERSION,
 } from "./generated-protocol.mjs";
 import { canonicalFileIdentity } from "./file-identity.mjs";
-import { resolvesInside } from "./read-scope.mjs";
+import { createRootConfinementCheck, resolvesInside } from "./read-scope.mjs";
 import { normalizePhaseTimings, normalizeSemanticResult } from "./response-normalization.mjs";
 
 const require = createRequire(import.meta.url);
@@ -31,6 +31,7 @@ const BATCH_REQUEST_KEYS = new Set([
   "projects",
   "queries",
   "evidence_limit",
+  "scope_files",
 ]);
 const SYMBOL_QUERY_KEYS = new Set(["id", "operation", "symbol"]);
 const SYMBOL_USE_QUERY_KEYS = new Set(["id", "operation", "symbol", "framework_contracts"]);
@@ -83,6 +84,7 @@ const MAX_EVIDENCE_PER_RESULT = 40;
 // semantic response byte limit.
 const MAX_GRAPH_QUERY_EVIDENCE = 10_000;
 const MAX_STRING_CHARS = 4_096;
+const MAX_PROJECT_FILES = 100_000;
 
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
@@ -386,6 +388,19 @@ const parseEvidenceLimit = (value) => {
   return limit;
 };
 
+const parseScopeFiles = (value, root) => {
+  if (value === undefined || value === null) return null;
+  const resolvesWithinRoot = createRootConfinementCheck(root);
+  return requireBoundedArray(value, "scope_files", MAX_PROJECT_FILES).map((file, index) => {
+    const field = `scope_files[${index}]`;
+    const { absolutePath } = parseCandidatePath(file, field, root);
+    if (!resolvesWithinRoot(absolutePath)) {
+      throw new Error(`${field} must resolve within root`);
+    }
+    return absolutePath;
+  });
+};
+
 const parseBatchRequest = (value) => {
   requireObject(value, "request");
   requireExactKeys(value, BATCH_REQUEST_KEYS, "request");
@@ -399,7 +414,8 @@ const parseBatchRequest = (value) => {
   validateGraphQueryCount(queries);
   requireUniqueCandidateIds(queries);
   const evidenceLimit = parseEvidenceLimit(value.evidence_limit);
-  return { root, projects, queries, evidenceLimit };
+  const scopeFiles = parseScopeFiles(value.scope_files, root);
+  return { root, projects, queries, evidenceLimit, scopeFiles };
 };
 
 const MUTANT_TYPECHECK_REQUEST_KEYS = new Set(["protocol_version", "operation", "root", "files"]);
@@ -478,7 +494,6 @@ const MAX_DEFAULT_CANDIDATES = 50_000;
 const MAX_CANDIDATE_ARGUMENTS = 200_000;
 const MAX_CLASS_CANDIDATES = 20_000;
 const MAX_CLASS_METHODS = 2_000;
-const MAX_PROJECT_FILES = 100_000;
 
 const parseArgument = (value, field, root) => {
   requireObject(value, field);

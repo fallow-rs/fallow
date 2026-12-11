@@ -555,6 +555,7 @@ mod tests {
             root: "/project".to_string(),
             projects: Vec::new(),
             evidence_limit: EVIDENCE_LIMIT,
+            scope_files: None,
             queries,
         }
     }

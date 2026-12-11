@@ -1107,6 +1107,7 @@ mod tests {
             root: root.to_string_lossy().into_owned(),
             projects: vec!["tsconfig.json".to_string()],
             evidence_limit: EVIDENCE_LIMIT,
+            scope_files: None,
             queries: vec![SemanticQuery::SymbolUse {
                 id: 0,
                 symbol: symbol.clone(),
@@ -1494,6 +1495,7 @@ mod tests {
             root: root.to_string_lossy().into_owned(),
             projects: vec!["tsconfig.json".to_string()],
             evidence_limit: EVIDENCE_LIMIT,
+            scope_files: None,
             queries: batch.queries,
         };
         let mut response = super::super::tests::complete_response(&request);

@@ -50,6 +50,7 @@ const projectCacheFor = (entries, project) => {
   if (!cache) {
     cache = {
       seenTypes: new Set(),
+      seenOutOfScopeTypes: new Set(),
       ownerTypes: new Map(),
       ownerPropertyNames: new Map(),
       indexedOwners: null,
@@ -385,31 +386,36 @@ const isGenericStructuralMatch = (cache, project, ownerType, branchType, branchP
   return branchProperties.some((property) => propertyTypeContainsGeneric(project, property));
 };
 
-const markPropertyBranches = (state, project, entries, cache, propertyBranches) => {
+const hasDynamicMemberAccess = (state, entry, inScope) =>
+  state.uncertaintiesByQuery.get(entry.query.id).has("dynamic-member-access") ||
+  (!inScope &&
+    state.outOfScopeUncertaintiesByQuery.get(entry.query.id).has("dynamic-member-access"));
+
+const markPropertyBranches = (state, project, entries, cache, propertyBranches, inScope) => {
   for (const { branchType, properties } of propertyBranches) {
     for (const property of properties) {
       if (!state.candidateNames.has(property.name)) continue;
       for (const entry of matchingSymbolEntries(project, property, "value", state)) {
-        recordSymbolUncertainty(state, entry, "dynamic-member-access");
+        recordSymbolUncertainty(state, entry, "dynamic-member-access", inScope);
       }
       const sameNameEntries = state.classMemberEntriesByName.get(property.name) ?? [];
       for (const entry of sameNameEntries) {
         if (!entries.has(entry)) continue;
-        if (state.uncertaintiesByQuery.get(entry.query.id).has("dynamic-member-access")) continue;
+        if (hasDynamicMemberAccess(state, entry, inScope)) continue;
         const ownerType = ownerTypeForEntry(cache, entry, project);
         if (!ownerType) continue;
         if (
           project.checker.isTypeAssignableTo(ownerType, branchType) ||
           isGenericStructuralMatch(cache, project, ownerType, branchType, properties)
         ) {
-          recordSymbolUncertainty(state, entry, "dynamic-member-access");
+          recordSymbolUncertainty(state, entry, "dynamic-member-access", inScope);
         }
       }
     }
   }
 };
 
-const markIndexBranches = (state, project, entries, cache, indexBranches) => {
+const markIndexBranches = (state, project, entries, cache, indexBranches, inScope) => {
   const indexedOwners = indexedOwnersFor(cache, entries, project, state);
   if (indexedOwners.length === 0) return;
 
@@ -427,7 +433,7 @@ const markIndexBranches = (state, project, entries, cache, indexBranches) => {
     for (const { ownerType, indexInfos: ownerInfos, entries: ownerEntries } of indexedOwners) {
       const pending = ownerEntries.filter(
         (entry) =>
-          !state.uncertaintiesByQuery.get(entry.query.id).has("dynamic-member-access") &&
+          !hasDynamicMemberAccess(state, entry, inScope) &&
           isMemberAddressableByIndex(entry, hasStringKey, hasNumberKey, hasSymbolKey),
       );
       if (pending.length === 0) continue;
@@ -436,7 +442,9 @@ const markIndexBranches = (state, project, entries, cache, indexBranches) => {
         project.checker.isTypeAssignableTo(ownerType, indexType) ||
         hasGenericCompatibleIndexInfo(ownerInfos, receiverInfos)
       ) {
-        pending.forEach((entry) => recordSymbolUncertainty(state, entry, "dynamic-member-access"));
+        pending.forEach((entry) =>
+          recordSymbolUncertainty(state, entry, "dynamic-member-access", inScope),
+        );
       }
     }
   }
@@ -446,33 +454,45 @@ const markIndexBranches = (state, project, entries, cache, indexBranches) => {
  * Records a `dynamic-member-access` uncertainty for the class members that a
  * computed member access or a computed pattern key can read.
  */
-export const recordComputedMemberAccess = (state, project, entries, node) => {
+export const recordComputedMemberAccess = (state, project, entries, node, inScope = true) => {
   if (entries.size === 0 || state.projectsWithUnknownDynamicAccess.has(project)) return;
+  if (!inScope && state.projectsWithOutOfScopeUnknownDynamicAccess.has(project)) return;
   const receiverType = computedReceiverType(project, node);
   if (receiverType === undefined) return;
   if (receiverType === null) {
-    entries.forEach((entry) => recordSymbolUncertainty(state, entry, "dynamic-member-access"));
-    state.projectsWithUnknownDynamicAccess.add(project);
+    entries.forEach((entry) =>
+      recordSymbolUncertainty(state, entry, "dynamic-member-access", inScope),
+    );
+    (inScope
+      ? state.projectsWithUnknownDynamicAccess
+      : state.projectsWithOutOfScopeUnknownDynamicAccess
+    ).add(project);
     return;
   }
 
   const cache = projectCacheFor(entries, project);
   const typeKey = receiverType.id ?? receiverType;
   if (cache.seenTypes.has(typeKey)) return;
-  cache.seenTypes.add(typeKey);
+  if (!inScope && cache.seenOutOfScopeTypes.has(typeKey)) return;
+  (inScope ? cache.seenTypes : cache.seenOutOfScopeTypes).add(typeKey);
 
   const inspection = { unknown: false, propertyBranches: [], indexBranches: [] };
   inspectReceiverType(project, receiverType, inspection);
   if (inspection.unknown) {
-    entries.forEach((entry) => recordSymbolUncertainty(state, entry, "dynamic-member-access"));
-    state.projectsWithUnknownDynamicAccess.add(project);
+    entries.forEach((entry) =>
+      recordSymbolUncertainty(state, entry, "dynamic-member-access", inScope),
+    );
+    (inScope
+      ? state.projectsWithUnknownDynamicAccess
+      : state.projectsWithOutOfScopeUnknownDynamicAccess
+    ).add(project);
     return;
   }
 
   if (inspection.propertyBranches.length > 0) {
-    markPropertyBranches(state, project, entries, cache, inspection.propertyBranches);
+    markPropertyBranches(state, project, entries, cache, inspection.propertyBranches, inScope);
   }
   if (inspection.indexBranches.length > 0) {
-    markIndexBranches(state, project, entries, cache, inspection.indexBranches);
+    markIndexBranches(state, project, entries, cache, inspection.indexBranches, inScope);
   }
 };

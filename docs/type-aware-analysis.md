@@ -120,7 +120,9 @@ A companion of an older protocol refuses the request with
 same hint: run `fallow type-aware setup`, or install the companion of this
 version from npm. Wire protocol 17 adds the `edit_blockers` field on
 `symbol-use` data so leading comments withhold auto-fixes without downgrading
-semantic completeness. `fallow type-aware cleanup` removes every install except
+semantic completeness. Wire protocol 18 adds the `scope_files` request field so
+production runs scope scan-time uncertainty recorders to reachable production
+files and demote out-of-scope hits to `edit_blockers`. `fallow type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -682,7 +684,15 @@ abstract declarations, or a dynamic import that can consume an export without
 an exact static property reference. Attached leading comments do not cause
 semantic abstention: the query stays `complete` and records `attached-comment`
 in `edit_blockers`, so `auto_fixable` and `fallow fix --type-aware` withhold
-automatic edits while `--type-aware-require complete` still passes.
+automatic edits while `--type-aware-require complete` still passes. Under
+`--production`, the client sends the reachable production files in
+`scope_files` (falling back to unscoped with a warning when the list cannot fit
+within the 8 MiB request limit). The sidecar still scans every file in each
+TypeScript project so test-only static references remain visible, while
+scan-time uncertainties that occur solely in out-of-scope files emit
+`out-of-scope-dynamic-behavior`, `out-of-scope-dynamic-member-access`, or
+`out-of-scope-virtual-dispatch` in `edit_blockers` instead of downgrading
+semantic completeness.
 
 An optional member of an interface or base class that a dependency or the
 platform declares is a hook: code of the dependency can call it, and that
