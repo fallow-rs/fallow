@@ -1255,3 +1255,18 @@ fn template_literal_test_titles_name_their_callbacks() {
     assert!(all.contains(&"test(\"scenario A ${mode}\")"), "{all:?}");
     assert!(all.contains(&"test(\"scenario B ${mode}\")"), "{all:?}");
 }
+
+#[test]
+fn template_titles_do_not_rename_named_generators() {
+    let results = analyze(
+        "function load() { return Effect.fn(`Users.${op}`)(function* () { if (op) {} }); }\n\
+         on(`event ${id}`, wrap(\"old\", function* () { if (id) {} }));\n\
+         Effect.fn(`a.${b}`)(wrap(\"inner\", function* () { if (b) {} }));",
+    );
+    let all = names(&results);
+    assert_eq!(all.iter().filter(|n| **n == "load").count(), 2, "{all:?}");
+    assert!(all.contains(&"wrap(\"old\")"), "{all:?}");
+    assert!(all.contains(&"wrap(\"inner\")"), "{all:?}");
+    assert!(!all.contains(&"Users.${op}"), "{all:?}");
+    assert!(!all.contains(&"on(\"event ${id}\")"), "{all:?}");
+}

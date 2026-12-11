@@ -35,11 +35,31 @@ const CUT_LITERAL_SUFFIX: &str = "...";
 /// `Effect.fn("span")(function* () {...})`.
 const SPAN_NAMED_CONSTRUCTOR: &str = "fn";
 
+/// A context name and how far it reaches.
+pub struct ContextName {
+    pub name: String,
+    pub reach: NameReach,
+}
+
+/// Which functions a context name can name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NameReach {
+    /// A name from a string literal or a template literal without
+    /// substitutions. It also reaches an anonymous generator through a call
+    /// argument, and it replaces the name that a returned generator takes
+    /// from its enclosing function.
+    Calls,
+    /// A name from a template literal with substitutions. It reaches only a
+    /// function argument that would otherwise get a placeholder, so a name
+    /// that the visitor gave before this name existed never changes.
+    DirectFunctions,
+}
+
 /// Name for the first argument of `<x>.fn("span")(fn)` or `fn("span")(fn)`.
 ///
 /// Effect uses the string as the name of the function in traces, so the
 /// complexity unit uses it too. Returns `None` for any other call shape.
-pub fn span_name(call: &CallExpression<'_>, source: &str) -> Option<String> {
+pub fn span_name(call: &CallExpression<'_>, source: &str) -> Option<ContextName> {
     let Expression::CallExpression(constructor) = call.callee.without_parentheses() else {
         return None;
     };
@@ -57,7 +77,10 @@ pub fn span_name(call: &CallExpression<'_>, source: &str) -> Option<String> {
         .arguments
         .first()
         .and_then(|argument| argument_literal(argument, source))
-        .map(|literal| cut_literal(&literal))
+        .map(|(literal, reach)| ContextName {
+            name: cut_literal(&literal),
+            reach,
+        })
 }
 
 /// Name for the function arguments after a string-literal first argument:
@@ -65,13 +88,13 @@ pub fn span_name(call: &CallExpression<'_>, source: &str) -> Option<String> {
 ///
 /// Returns `None` when the first argument is not a string or template literal,
 /// or when the callee has no readable name (a call result, a computed member).
-pub fn string_keyed_call_name(call: &CallExpression<'_>, source: &str) -> Option<String> {
+pub fn string_keyed_call_name(call: &CallExpression<'_>, source: &str) -> Option<ContextName> {
     // Most calls with a string first argument (`require("x")`, `t("key")`)
     // hold no function, so check the shape before any allocation.
     if !call.arguments.iter().skip(1).any(can_hold_named_function) {
         return None;
     }
-    let literal = call
+    let (literal, reach) = call
         .arguments
         .first()
         .and_then(|argument| argument_literal(argument, source))?;
@@ -81,7 +104,10 @@ pub fn string_keyed_call_name(call: &CallExpression<'_>, source: &str) -> Option
     let quoted = cut_literal(&literal)
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
-    Some(format!("{callee}(\"{quoted}\")"))
+    Some(ContextName {
+        name: format!("{callee}(\"{quoted}\")"),
+        reach,
+    })
 }
 
 /// Whether an argument is a function, or a call that can hold an anonymous
@@ -140,14 +166,21 @@ fn has_generator_argument(call: &CallExpression<'_>) -> bool {
 /// `case ${mode}`. A character that breaks a one-line name becomes a space.
 ///
 /// `source` is the text that the AST spans index.
-fn argument_literal(argument: &Argument<'_>, source: &str) -> Option<String> {
+fn argument_literal(argument: &Argument<'_>, source: &str) -> Option<(String, NameReach)> {
     match argument {
         Argument::StringLiteral(literal) => {
             let mut text = LiteralText::default();
             text.push(&literal.value.text());
-            Some(text.0)
+            Some((text.0, NameReach::Calls))
         }
-        Argument::TemplateLiteral(template) => template_text(template, source),
+        Argument::TemplateLiteral(template) => {
+            let reach = if template.expressions.is_empty() {
+                NameReach::Calls
+            } else {
+                NameReach::DirectFunctions
+            };
+            Some((template_text(template, source)?, reach))
+        }
         _ => None,
     }
 }
@@ -211,10 +244,11 @@ impl LiteralText {
     }
 }
 
-/// A control character breaks the line. A `|` or a backtick breaks a
-/// Markdown table cell or a code span in the CI summaries.
+/// A control character or a Unicode line or paragraph separator breaks the
+/// line. A `|` or a backtick breaks a Markdown table cell or a code span in
+/// the CI summaries.
 fn breaks_one_line_name(c: char) -> bool {
-    c.is_control() || c == '|' || c == '`'
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '|' | '`')
 }
 
 fn cut_literal(literal: &str) -> String {
@@ -292,10 +326,10 @@ mod tests {
 
     fn call_name(
         source: &str,
-        name: fn(&CallExpression<'_>, &str) -> Option<String>,
+        name: fn(&CallExpression<'_>, &str) -> Option<ContextName>,
     ) -> Option<String> {
         with_expression(source, |expr| match expr {
-            Expression::CallExpression(call) => name(call, source),
+            Expression::CallExpression(call) => name(call, source).map(|name| name.name),
             _ => panic!("expected a call in {source}"),
         })
     }
@@ -389,6 +423,17 @@ mod tests {
         assert_eq!(
             call_name("Effect.fn(`Users.${op}`)(function* () {})", span_name),
             Some("Users.${op}".to_owned())
+        );
+    }
+
+    #[test]
+    fn unicode_line_separators_become_spaces() {
+        assert_eq!(
+            call_name(
+                "it(`a\u{2028}b\u{2029}${c}`, () => 1)",
+                string_keyed_call_name
+            ),
+            Some("it(\"a b ${c}\")".to_owned())
         );
     }
 
