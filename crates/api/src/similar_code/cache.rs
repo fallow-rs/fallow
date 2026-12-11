@@ -4,6 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use fallow_engine::source::similar_code::SimilarCodeSourceDigest;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -19,6 +20,10 @@ const TOKEN_TRUNCATED_FLAG: u8 = 1;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const HEADER_BYTES: usize = 8 + 4 + 4 + 4 + 4 + 32 + 4;
 const MAX_TEMP_FILE_ATTEMPTS: usize = 32;
+/// How long a save waits for a concurrent writer, for example a run in a
+/// sibling worktree of the same repository.
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+const LOCK_POLL: Duration = Duration::from_millis(20);
 
 static CACHE_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -41,6 +46,42 @@ struct CacheLocation {
     root: PathBuf,
     path: PathBuf,
     lock_path: PathBuf,
+    /// The store of the per-checkout namespace that releases before the
+    /// repository namespace used. Its entries move to the repository store
+    /// at the next save, and the save then removes it.
+    legacy_path: Option<PathBuf>,
+}
+
+impl CacheLocation {
+    /// The legacy store of this checkout, when it exists below trusted
+    /// directories.
+    fn legacy_store(&self) -> Option<&Path> {
+        let legacy = self.legacy_path.as_deref()?;
+        trusted_existing_parent(&self.root, legacy)
+            .ok()?
+            .then_some(legacy)
+    }
+
+    /// The persisted entries: the repository store merged with the legacy
+    /// store of this checkout. The flag tells whether the legacy store had
+    /// entries. An entry of the repository store wins.
+    fn read(&self) -> (CacheRead, bool) {
+        let shared = read_cache(&self.path);
+        let legacy = match self.legacy_store().map(read_cache) {
+            Some(CacheRead::Hit(entries)) if !entries.is_empty() => entries,
+            _ => return (shared, false),
+        };
+        match shared {
+            CacheRead::Hit(mut entries) => {
+                for (digest, entry) in legacy {
+                    entries.entry(digest).or_insert(entry);
+                }
+                (CacheRead::Hit(entries), true)
+            }
+            CacheRead::Missing | CacheRead::Corrupt => (CacheRead::Hit(legacy), true),
+            CacheRead::Unsafe(problem) => (CacheRead::Unsafe(problem), false),
+        }
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -56,6 +97,7 @@ pub(super) struct VectorCache {
     pending: FxHashSet<SimilarCodeSourceDigest>,
     dirty: bool,
     disabled_problem: Option<String>,
+    lock_wait: Duration,
     pub(super) load_state: CacheLoadState,
 }
 
@@ -68,6 +110,7 @@ impl VectorCache {
             pending: FxHashSet::default(),
             dirty: false,
             disabled_problem: problem,
+            lock_wait: LOCK_WAIT,
             load_state: CacheLoadState::Disabled,
         }
     }
@@ -80,6 +123,7 @@ impl VectorCache {
             pending: FxHashSet::default(),
             dirty: load_state == CacheLoadState::Corrupt,
             disabled_problem: None,
+            lock_wait: LOCK_WAIT,
             load_state,
         }
     }
@@ -92,17 +136,21 @@ impl VectorCache {
             Ok(location) => location,
             Err(problem) => return Self::disabled(Some(problem)),
         };
-        match read_cache(&location.path) {
+        let (read, legacy_entries) = location.read();
+        match read {
             CacheRead::Missing => Self::empty(location, CacheLoadState::Missing),
             CacheRead::Corrupt => Self::empty(location, CacheLoadState::Corrupt),
             CacheRead::Unsafe(problem) => Self::disabled(Some(problem)),
             CacheRead::Hit(entries) => Self {
+                // Entries of the legacy store move to the repository store
+                // at the next save.
+                dirty: legacy_entries,
                 location: Some(location),
                 entries,
                 active: FxHashSet::default(),
                 pending: FxHashSet::default(),
-                dirty: false,
                 disabled_problem: None,
+                lock_wait: LOCK_WAIT,
                 load_state: CacheLoadState::Hit,
             },
         }
@@ -156,7 +204,7 @@ impl VectorCache {
                 problem: Some(problem),
             };
         }
-        let _lock = match try_cache_lock(&location.lock_path) {
+        let _lock = match wait_for_cache_lock(&location.lock_path, self.lock_wait) {
             Ok(Some(lock)) => lock,
             Ok(None) => {
                 return CacheSaveOutcome {
@@ -175,7 +223,8 @@ impl VectorCache {
             }
         };
 
-        let disk_entries = match read_cache(&location.path) {
+        let (read, legacy_entries) = location.read();
+        let disk_entries = match read {
             CacheRead::Hit(entries) => entries,
             CacheRead::Missing | CacheRead::Corrupt => FxHashMap::default(),
             CacheRead::Unsafe(problem) => {
@@ -209,6 +258,12 @@ impl VectorCache {
             };
         }
 
+        if legacy_entries && let Some(legacy) = location.legacy_store() {
+            // The repository store now holds these entries. A failed removal
+            // only repeats the merge at the next save.
+            let _ = remove_cache_file(legacy);
+        }
+
         self.entries = ordered.into_iter().collect();
         self.pending.clear();
         self.dirty = false;
@@ -219,42 +274,66 @@ impl VectorCache {
     }
 }
 
-#[expect(
-    clippy::filetype_is_file,
-    reason = "cache mutation accepts only regular files and rejects symlinks and special files"
-)]
+/// Remove the repository store and the legacy store of this checkout.
+///
+/// The repository store is shared, so a clear in one worktree also clears
+/// the vectors of its sibling worktrees. A sibling that still has a legacy
+/// store moves those entries to the repository store at its next run.
 pub(super) fn clear(provider_cache_dir: &Path, project_root: &Path) -> Result<bool, String> {
     let location = trusted_cache_location(provider_cache_dir, project_root)?;
     let Some(parent) = location.path.parent() else {
         return Err("similar-code vector cache has no parent directory".to_owned());
     };
-    if !parent.exists() {
-        return Ok(false);
-    }
-    ensure_secure_parent(&location)?;
-    let Some(_lock) = try_cache_lock(&location.lock_path)? else {
-        return Err("similar-code vector cache lock is contended; retry cache clear".to_owned());
+    // Take the lock before the first removal, so a contended clear removes
+    // nothing.
+    let lock = if parent.exists() {
+        ensure_secure_parent(&location)?;
+        let Some(lock) = try_cache_lock(&location.lock_path)? else {
+            return Err(
+                "similar-code vector cache lock is contended; retry cache clear".to_owned(),
+            );
+        };
+        Some(lock)
+    } else {
+        None
     };
-    let metadata = match std::fs::symlink_metadata(&location.path) {
+    let mut removed = false;
+    if let Some(legacy) = &location.legacy_path
+        && trusted_existing_parent(&location.root, legacy)?
+    {
+        removed |= remove_cache_file(legacy)?;
+    }
+    if lock.is_some() {
+        removed |= remove_cache_file(&location.path)?;
+    }
+    Ok(removed)
+}
+
+#[expect(
+    clippy::filetype_is_file,
+    reason = "cache mutation accepts only regular files and rejects symlinks and special files"
+)]
+fn remove_cache_file(path: &Path) -> Result<bool, String> {
+    let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {
             return Err(format!(
                 "failed to inspect similar-code vector cache {}: {error}",
-                location.path.display()
+                path.display()
             ));
         }
     };
     if !metadata.file_type().is_file() {
         return Err(format!(
             "similar-code vector cache {} is not a regular file",
-            location.path.display()
+            path.display()
         ));
     }
-    std::fs::remove_file(&location.path).map_err(|error| {
+    std::fs::remove_file(path).map_err(|error| {
         format!(
             "failed to remove similar-code vector cache {}: {error}",
-            location.path.display()
+            path.display()
         )
     })?;
     Ok(true)
@@ -323,17 +402,40 @@ fn trusted_cache_location(
         );
     }
 
-    let namespace = project_namespace(&canonical_project);
-    let directory = canonical_cache_root
-        .join("vectors")
-        .join(format!("v{WIRE_PROTOCOL_VERSION}"))
-        .join(namespace)
-        .join(MODEL_REVISION);
+    let namespace_directory = |namespace: String| {
+        canonical_cache_root
+            .join("vectors")
+            .join(format!("v{WIRE_PROTOCOL_VERSION}"))
+            .join(namespace)
+            .join(MODEL_REVISION)
+    };
+    let checkout_directory = namespace_directory(project_namespace(&canonical_project));
+    // Entries are keyed by the digest of the function source, so the
+    // worktrees of one repository can share one store.
+    let (directory, legacy_path) =
+        match fallow_types::path_guard::repository_common_dir(&canonical_project) {
+            Some(common_dir) => (
+                namespace_directory(repository_namespace(&common_dir)),
+                Some(checkout_directory.join("vectors.bin")),
+            ),
+            None => (checkout_directory, None),
+        };
     Ok(CacheLocation {
         root: canonical_cache_root,
         path: directory.join("vectors.bin"),
         lock_path: directory.join("vectors.lock"),
+        legacy_path,
     })
+}
+
+/// The namespace of the store that all worktrees of the repository with the
+/// common Git directory `common_dir` share. The prefix keeps it apart from
+/// the namespace of a checkout whose root path has the same bytes.
+fn repository_namespace(common_dir: &Path) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"git-common-dir\0");
+    hasher.update(common_dir.as_os_str().as_encoded_bytes());
+    hex(&hasher.finalize())
 }
 
 fn project_namespace(project_root: &Path) -> String {
@@ -361,12 +463,21 @@ fn ensure_secure_parent(location: &CacheLocation) -> Result<(), String> {
                 ));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir(&current).map_err(|error| {
-                    format!(
-                        "failed to create similar-code vector cache {}: {error}",
-                        current.display()
-                    )
-                })?;
+                match std::fs::create_dir(&current) {
+                    Ok(()) => {}
+                    // A concurrent run created it first; accept it only as
+                    // a real directory.
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::AlreadyExists
+                            && std::fs::symlink_metadata(&current)
+                                .is_ok_and(|metadata| metadata.file_type().is_dir()) => {}
+                    Err(error) => {
+                        return Err(format!(
+                            "failed to create similar-code vector cache {}: {error}",
+                            current.display()
+                        ));
+                    }
+                }
             }
             Err(error) => {
                 return Err(format!(
@@ -377,6 +488,39 @@ fn ensure_secure_parent(location: &CacheLocation) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether the parent directory of `path` exists, with every directory from
+/// `root` down to it a real directory. A symlink or a special file in the
+/// chain is an error, so a removal never follows a link out of the cache.
+fn trusted_existing_parent(root: &Path, path: &Path) -> Result<bool, String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "similar-code vector cache has no parent directory".to_owned())?;
+    let relative = parent
+        .strip_prefix(root)
+        .map_err(|_| "similar-code vector cache escaped the verified user cache root".to_owned())?;
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(format!(
+                    "similar-code vector cache directory {} is not trusted",
+                    current.display()
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => {
+                return Err(format!(
+                    "failed to inspect similar-code vector cache {}: {error}",
+                    current.display()
+                ));
+            }
+        }
+    }
+    Ok(true)
 }
 
 struct CacheLock(File);
@@ -419,6 +563,20 @@ fn try_cache_lock(path: &Path) -> Result<Option<CacheLock>, String> {
             "failed to lock similar-code vector cache {}: {error}",
             path.display()
         )),
+    }
+}
+
+/// [`try_cache_lock`] that retries until `wait` passes.
+fn wait_for_cache_lock(path: &Path, wait: Duration) -> Result<Option<CacheLock>, String> {
+    let started = Instant::now();
+    loop {
+        if let Some(lock) = try_cache_lock(path)? {
+            return Ok(Some(lock));
+        }
+        if started.elapsed() >= wait {
+            return Ok(None);
+        }
+        std::thread::sleep(LOCK_POLL);
     }
 }
 
@@ -715,7 +873,7 @@ mod tests {
     use super::*;
 
     struct Fixture {
-        _temp: tempfile::TempDir,
+        temp: tempfile::TempDir,
         provider_cache_dir: PathBuf,
         project_root: PathBuf,
     }
@@ -729,7 +887,7 @@ mod tests {
             std::fs::create_dir_all(&cache_root).unwrap();
             std::fs::create_dir_all(&project_root).unwrap();
             Self {
-                _temp: temp,
+                temp,
                 provider_cache_dir,
                 project_root,
             }
@@ -951,6 +1109,7 @@ mod tests {
         ensure_secure_parent(&location).unwrap();
         let held = try_cache_lock(&location.lock_path).unwrap().unwrap();
         let mut cache = fixture.load(false);
+        cache.lock_wait = Duration::ZERO;
         assert!(cache.insert(SimilarCodeSourceDigest::new([4; 32]), vector(0.25), false));
         let outcome = cache.save();
         assert_eq!(outcome.durable_writes, 0);
@@ -982,6 +1141,172 @@ mod tests {
         let location = fixture.location();
         let reacquired = try_cache_lock(&location.lock_path).unwrap().unwrap();
         drop(reacquired);
+    }
+
+    /// A main checkout at `<temp>/main` and a linked worktree at
+    /// `<temp>/linked`, laid out as `git worktree add` writes them.
+    fn linked_worktree_pair(temp: &Path) -> (PathBuf, PathBuf) {
+        let main = temp.join("main");
+        let linked = temp.join("linked");
+        let admin = main.join(".git/worktrees/linked");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(admin.join("commondir"), "../..\n").unwrap();
+        std::fs::write(
+            admin.join("gitdir"),
+            format!("{}\n", linked.join(".git").display()),
+        )
+        .unwrap();
+        std::fs::write(
+            linked.join(".git"),
+            format!("gitdir: {}\n", admin.display()),
+        )
+        .unwrap();
+        (main, linked)
+    }
+
+    #[test]
+    fn linked_worktree_reuses_vectors_of_the_main_checkout() {
+        let fixture = Fixture::new();
+        let (main, linked) = linked_worktree_pair(fixture.temp.path());
+        let digest = SimilarCodeSourceDigest::new([11; 32]);
+        let mut warm = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+        assert!(warm.insert(digest, vector(0.5), false));
+        assert_eq!(warm.save().durable_writes, 1);
+
+        let mut cold = VectorCache::load(&fixture.provider_cache_dir, &linked, false);
+        assert_eq!(cold.load_state, CacheLoadState::Hit);
+        assert_eq!(cold.get(&digest), Some(&entry(0.5, false)));
+    }
+
+    #[test]
+    fn save_waits_for_a_writer_in_a_sibling_worktree() {
+        let fixture = Fixture::new();
+        let (main, linked) = linked_worktree_pair(fixture.temp.path());
+        let location = trusted_cache_location(&fixture.provider_cache_dir, &linked).unwrap();
+        let main_location = trusted_cache_location(&fixture.provider_cache_dir, &main).unwrap();
+        assert_eq!(location.lock_path, main_location.lock_path);
+        ensure_secure_parent(&location).unwrap();
+        let held = try_cache_lock(&location.lock_path).unwrap().unwrap();
+        let hold = Duration::from_millis(200);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(hold);
+            drop(held);
+        });
+        let mut cache = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+        assert!(cache.insert(SimilarCodeSourceDigest::new([12; 32]), vector(0.25), false));
+        let started = Instant::now();
+        let outcome = cache.save();
+        assert!(started.elapsed() >= hold / 2);
+        release.join().unwrap();
+        assert_eq!(
+            outcome,
+            CacheSaveOutcome {
+                durable_writes: 1,
+                problem: None
+            }
+        );
+    }
+
+    fn write_legacy(fixture: &Fixture, root: &Path, digest: u8) -> PathBuf {
+        let location = trusted_cache_location(&fixture.provider_cache_dir, root).unwrap();
+        let legacy = location.legacy_path.unwrap();
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(
+            &legacy,
+            encode_cache(&entries(&[(digest, 0.5)]), &FxHashSet::default()),
+        )
+        .unwrap();
+        legacy
+    }
+
+    #[test]
+    fn each_legacy_checkout_store_moves_into_the_repository_store() {
+        let fixture = Fixture::new();
+        let (main, linked) = linked_worktree_pair(fixture.temp.path());
+        let main_legacy = write_legacy(&fixture, &main, 13);
+        let linked_legacy = write_legacy(&fixture, &linked, 14);
+        let main_digest = SimilarCodeSourceDigest::new([13; 32]);
+        let linked_digest = SimilarCodeSourceDigest::new([14; 32]);
+
+        let mut upgraded = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+        assert_eq!(upgraded.get(&main_digest), Some(&entry(0.5, false)));
+        assert_eq!(upgraded.save(), CacheSaveOutcome::default());
+        assert!(!main_legacy.exists());
+
+        let mut sibling = VectorCache::load(&fixture.provider_cache_dir, &linked, false);
+        assert_eq!(sibling.get(&linked_digest), Some(&entry(0.5, false)));
+        assert_eq!(sibling.get(&main_digest), Some(&entry(0.5, false)));
+        assert_eq!(sibling.save(), CacheSaveOutcome::default());
+        assert!(!linked_legacy.exists());
+
+        let mut merged = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+        assert_eq!(merged.get(&linked_digest), Some(&entry(0.5, false)));
+    }
+
+    #[test]
+    fn clear_in_a_sibling_worktree_keeps_migrated_vectors_cleared() {
+        let fixture = Fixture::new();
+        let (main, linked) = linked_worktree_pair(fixture.temp.path());
+        write_legacy(&fixture, &main, 13);
+        let digest = SimilarCodeSourceDigest::new([13; 32]);
+        let mut upgraded = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+        assert!(upgraded.get(&digest).is_some());
+        upgraded.save();
+
+        assert!(clear(&fixture.provider_cache_dir, &linked).unwrap());
+        let mut cleared = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+        assert_eq!(cleared.load_state, CacheLoadState::Missing);
+        assert!(cleared.get(&digest).is_none());
+        assert!(!clear(&fixture.provider_cache_dir, &main).unwrap());
+    }
+
+    #[test]
+    fn contended_clear_removes_nothing() {
+        let fixture = Fixture::new();
+        let (main, _) = linked_worktree_pair(fixture.temp.path());
+        let legacy = write_legacy(&fixture, &main, 13);
+        let location = trusted_cache_location(&fixture.provider_cache_dir, &main).unwrap();
+        ensure_secure_parent(&location).unwrap();
+        let held = try_cache_lock(&location.lock_path).unwrap().unwrap();
+        assert!(
+            clear(&fixture.provider_cache_dir, &main)
+                .unwrap_err()
+                .contains("contended")
+        );
+        assert!(legacy.exists());
+        drop(held);
+        assert!(clear(&fixture.provider_cache_dir, &main).unwrap());
+        assert!(!legacy.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_does_not_follow_a_linked_legacy_directory() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = Fixture::new();
+        let (main, _) = linked_worktree_pair(fixture.temp.path());
+        let location = trusted_cache_location(&fixture.provider_cache_dir, &main).unwrap();
+        let legacy = location.legacy_path.unwrap();
+        let outside = fixture.temp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("vectors.bin"), b"must remain").unwrap();
+        std::fs::create_dir_all(legacy.parent().unwrap().parent().unwrap()).unwrap();
+        symlink(&outside, legacy.parent().unwrap()).unwrap();
+
+        assert!(
+            clear(&fixture.provider_cache_dir, &main)
+                .unwrap_err()
+                .contains("not trusted")
+        );
+        assert_eq!(
+            std::fs::read(outside.join("vectors.bin")).unwrap(),
+            b"must remain"
+        );
+        let mut cache = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+        assert_eq!(cache.load_state, CacheLoadState::Missing);
+        assert!(cache.get(&SimilarCodeSourceDigest::new([1; 32])).is_none());
     }
 
     #[test]

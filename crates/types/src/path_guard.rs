@@ -23,6 +23,10 @@ const GITDIR_PREFIX: &str = "gitdir:";
 /// The file in a linked Git directory that names the common Git directory.
 const COMMONDIR_FILE: &str = "commondir";
 
+/// The file in a linked Git directory that names the `.git` file of its
+/// work tree.
+const GITDIR_FILE: &str = "gitdir";
+
 /// Why a write under a base directory is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refusal {
@@ -368,7 +372,8 @@ fn read_git_entry(entry: &Path) -> Result<Option<PathBuf>, Unreadable> {
     let named = text
         .lines()
         .find_map(|line| line.strip_prefix(GITDIR_PREFIX))
-        .map(str::trim)
+        // Git writes one space after the prefix.
+        .map(|named| git_path_value(named.strip_prefix(' ').unwrap_or(named)))
         .filter(|named| !named.is_empty())
         .ok_or(Unreadable)?;
     let parent = entry.parent().ok_or(Unreadable)?;
@@ -384,7 +389,7 @@ fn common_dir_of(git_dir: &Path) -> Option<PathBuf> {
         &git_dir.join(COMMONDIR_FILE),
         GIT_FILE_MAX_BYTES,
     ) {
-        Ok(text) => std::fs::canonicalize(git_dir.join(text.trim())).ok(),
+        Ok(text) => std::fs::canonicalize(git_dir.join(git_path_value(&text))).ok(),
         Err(error) if error.is_not_found() => Some(git_dir.to_path_buf()),
         Err(_) => None,
     }
@@ -459,6 +464,44 @@ fn has_link_between(upper: &Path, lower: &Path) -> bool {
             .symlink_metadata()
             .is_ok_and(|meta| !meta.file_type().is_symlink())
     })
+}
+
+/// The path in the text of a Git metadata file. Git ends the line with a
+/// line terminator. Spaces belong to the path, so only the terminator is
+/// removed.
+fn git_path_value(text: &str) -> &str {
+    text.trim_end_matches(['\n', '\r'])
+}
+
+/// The canonical common Git directory of the work tree that contains `dir`,
+/// when the repository confirms that the work tree belongs to it.
+///
+/// The main checkout and every linked worktree of one repository give the
+/// same directory. The function reads only Git metadata files and starts no
+/// `git` process. A checkout controls its own `.git` entry, so a linked
+/// worktree counts only when the common Git directory has an admin entry
+/// for it (`worktrees/<name>/gitdir`) that names this `.git` file. `None`
+/// when `dir` is not in a work tree, when the metadata cannot be read, and
+/// for a `.git` file without that admin entry, such as a submodule.
+#[must_use]
+pub fn repository_common_dir(dir: &Path) -> Option<PathBuf> {
+    let entry = work_tree_top(dir)?.join(GIT_ENTRY);
+    let git_dir = git_dir_of_entry(&entry)?;
+    let common = common_dir_of(&git_dir)?;
+    if git_dir == common {
+        return entry
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_dir())
+            .then_some(common);
+    }
+    if git_dir.parent() != Some(common.join("worktrees").as_path()) {
+        return None;
+    }
+    let named =
+        crate::read_guard::read_to_string_bounded(&git_dir.join(GITDIR_FILE), GIT_FILE_MAX_BYTES)
+            .ok()?;
+    let named = std::fs::canonicalize(git_dir.join(git_path_value(&named))).ok()?;
+    (named == std::fs::canonicalize(&entry).ok()?).then_some(common)
 }
 
 /// The canonical common Git directory of the work tree at `top`.
@@ -1534,5 +1577,99 @@ mod tests {
         assert!(made.success());
         let root = std::fs::canonicalize(&root).expect("repo");
         assert!(is_protected_link_target(&root, &root.join("src/a.ts")));
+    }
+
+    fn git(args: &[&str], cwd: &Path) {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A main checkout and a linked worktree that `git worktree add` made
+    /// share one common Git directory.
+    #[test]
+    fn a_linked_worktree_shares_the_common_dir_of_its_main_checkout() {
+        let f = fixture();
+        let main = f.root.join("main");
+        std::fs::create_dir_all(&main).expect("main");
+        git(&["init", "-q"], &main);
+        git(
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "c",
+            ],
+            &main,
+        );
+        git(&["worktree", "add", "-q", "../linked"], &main);
+        let common = repository_common_dir(&main.join("src")).expect("main common dir");
+        assert_eq!(
+            common,
+            std::fs::canonicalize(main.join(".git")).expect("git dir")
+        );
+        assert_eq!(repository_common_dir(&f.root.join("linked")), Some(common));
+    }
+
+    /// Git keeps spaces at the end of the Git directory that a `.git` file
+    /// names, so a link into that directory is refused.
+    #[test]
+    fn a_link_into_a_git_dir_with_a_trailing_space_is_refused() {
+        let f = fixture();
+        let main = f.root.join("main");
+        std::fs::create_dir_all(&main).expect("main");
+        git(&["init", "-q", "--separate-git-dir", "../store "], &main);
+        let main = std::fs::canonicalize(&main).expect("main");
+        let store = std::fs::canonicalize(f.root.join("store ")).expect("store");
+        assert!(is_protected_link_target(&main, &store.join("config")));
+    }
+
+    /// A checkout writes its own `.git` entry. When it names the Git
+    /// directory of another repository, and that repository has no admin
+    /// entry for this checkout, the checkout gets no common Git directory.
+    #[test]
+    fn a_checkout_that_names_another_repository_gets_no_common_dir() {
+        let f = fixture();
+        let common = f.outside.join(".git");
+        linked_work_tree(&common, &f.outside.join("linked"), "linked");
+        std::fs::write(
+            common.join("worktrees/linked/gitdir"),
+            format!("{}\n", f.outside.join("linked/.git").display()),
+        )
+        .expect("admin gitdir");
+        assert!(repository_common_dir(&f.outside.join("linked")).is_some());
+
+        let hostile = f.root.join("hostile");
+        std::fs::create_dir_all(&hostile).expect("hostile");
+        std::fs::write(
+            hostile.join(".git"),
+            format!("gitdir: {}\n", common.join("worktrees/linked").display()),
+        )
+        .expect("git file");
+        assert_eq!(repository_common_dir(&hostile), None);
+
+        let forged = f.root.join("forged");
+        std::fs::create_dir_all(forged.join(".git")).expect("git dir");
+        std::fs::write(
+            forged.join(".git/commondir"),
+            format!("{}\n", common.display()),
+        )
+        .expect("commondir");
+        std::fs::write(
+            forged.join(".git/gitdir"),
+            format!("{}\n", forged.join(".git").display()),
+        )
+        .expect("gitdir");
+        assert_eq!(repository_common_dir(&forged), None);
     }
 }
