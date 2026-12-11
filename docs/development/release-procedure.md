@@ -712,7 +712,9 @@ The release workflow does these steps:
    day, and trains nothing. The `pgo-profile-cross` job downloads that binary
    on the `train_os` runner and does steps 3 and 4 there.
    The `x86_64-apple-darwin` leg builds on the arm64 runner of its build leg
-   and runs the instrumented binary through Rosetta.
+   and runs the instrumented binary through Rosetta. Both jobs run the steps
+   of the local composite action `.github/actions/pgo-train`. Its `stage`
+   input selects `build-and-train`, `build`, or `train`.
 2. The job builds an instrumented `fallow-multicall` and fetches the pinned
    training fixtures: preact, fastify, zod, vue-core, and svelte. An
    `actions/cache` entry keyed on the runner OS, the runner architecture, and
@@ -845,7 +847,8 @@ query, vite, and astro, then run
 
 `pgo-validate.yml` runs on pull requests that change `scripts/pgo-train.sh`,
 `.github/scripts/pgo-compare.mjs`, `.github/scripts/pgo-profile-match.mjs`,
-`benchmarks/download-fixtures.mjs`, `.github/actions/setup-rust/**`,
+`.github/scripts/pgo-build-log.mjs`, `benchmarks/download-fixtures.mjs`,
+`.github/actions/setup-rust/**`, `.github/actions/pgo-train/**`,
 `.cargo/config.toml`, `release.yml`, `pgo-validate.yml`, `Cargo.toml`, or
 `rust-toolchain.toml`. It skips Dependabot Cargo branches, and it runs every
 Sunday on `main`. It trains a profile for the Linux x64 gnu and macOS arm64

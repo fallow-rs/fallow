@@ -35,7 +35,8 @@ On pull requests:
 - `Protocol parity`, when `crates/cli/Cargo.toml` or `Cargo.lock` changes.
 - `PGO Validate`, when `scripts/pgo-train.sh`,
   `.github/scripts/pgo-compare.mjs`, `.github/scripts/pgo-profile-match.mjs`,
-  `benchmarks/download-fixtures.mjs`, `.github/actions/setup-rust/**`,
+  `.github/scripts/pgo-build-log.mjs`, `benchmarks/download-fixtures.mjs`,
+  `.github/actions/setup-rust/**`, `.github/actions/pgo-train/**`,
   `.cargo/config.toml`, `release.yml`, `pgo-validate.yml`, `Cargo.toml`, or
   `rust-toolchain.toml` changes. It skips Dependabot Cargo branches. For
   `Cargo.toml`, it runs only when a `[profile.release]` or

@@ -1,0 +1,215 @@
+name: Train PGO profile
+description: >-
+  Build an instrumented fallow-multicall for one release target, train it on
+  the pinned public fixtures, and upload the merged PGO profile.
+
+# release.yml and pgo-release-profile.yml train with these steps. A profile
+# matches only a build for the same target on the same host toolchain,
+# because Cargo hashes both into the crate symbol names. So the caller runs
+# this action on the runner and in the container of the build leg of the
+# target. The caller checks out the repository first.
+#
+# `stage` selects the work of the runner:
+# - `build-and-train`: build the instrumented binary, train it, and upload
+#   the profile as `pgo-profile-<target>`.
+# - `build`: build the instrumented binary and upload it as
+#   `pgo-instrumented-<target>` for one day. The runner of a cross-compiled
+#   target cannot run the binary.
+# - `train`: download `pgo-instrumented-<target>` of the same run, train it
+#   on a runner of the target architecture, and upload the profile.
+#
+# No artifact name of this action may start with `fallow-`, `npm-` or
+# `unsigned-binaries-`, because later release jobs download those patterns
+# as release content.
+
+inputs:
+  target:
+    description: Rust target triple of the build leg
+    required: true
+  stage:
+    description: '`build-and-train`, `build`, or `train`'
+    required: true
+  cache-key:
+    description: Rust cache key of this leg
+    required: true
+  save-cache:
+    description: >-
+      Set to `false` to only restore the Rust and fixture caches. When empty,
+      only a run on `main` saves them.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Check PGO training inputs
+      shell: bash
+      env:
+        PGO_STAGE: ${{ inputs.stage }}
+        PGO_SAVE_CACHE: ${{ inputs.save-cache }}
+      run: |
+        case "$PGO_STAGE" in
+          build-and-train | build | train) ;;
+          *)
+            echo "::error::Unknown PGO training stage '${PGO_STAGE}'"
+            exit 1
+            ;;
+        esac
+        case "$PGO_SAVE_CACHE" in
+          '' | false) ;;
+          *)
+            echo "::error::save-cache must be empty or 'false', not '${PGO_SAVE_CACHE}'"
+            exit 1
+            ;;
+        esac
+
+    - uses: ./.github/actions/setup-rust
+      with:
+        targets: ${{ inputs.stage != 'train' && inputs.target || '' }}
+        # llvm-profdata of the same toolchain merges the raw profiles.
+        components: llvm-tools
+        cache-key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.save-cache }}
+
+    # The same packages as the musl and aarch64 steps of the build job in
+    # release.yml. Read those steps for the reason of each apt workaround.
+    - name: Install target tools
+      if: inputs.stage != 'train' && (contains(inputs.target, 'musl') || inputs.target == 'aarch64-unknown-linux-gnu')
+      shell: bash
+      env:
+        FALLOW_TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        apt_get="apt-get"
+        sed_i="sed -i"
+        if command -v sudo >/dev/null 2>&1; then
+          apt_get="sudo apt-get"
+          sed_i="sudo sed -i"
+        fi
+        if [ -f /etc/apt/sources.list ] && grep -q 'deb.debian.org/debian-security' /etc/apt/sources.list; then
+          $sed_i 's|^deb http://deb.debian.org/debian-security|deb [check-valid-until=no] http://deb.debian.org/debian-security|' /etc/apt/sources.list
+          grep -q 'check-valid-until=no' /etc/apt/sources.list \
+            || { echo "could not scope the freshness exemption to bullseye-security"; exit 1; }
+        fi
+        $apt_get update || echo "apt-get update reported errors on at least one source"
+        case "$FALLOW_TARGET" in
+          *musl) $apt_get install -y musl-tools ;;
+          aarch64-unknown-linux-gnu) $apt_get install -y gcc-aarch64-linux-gnu ;;
+        esac
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: inputs.stage != 'build'
+      with:
+        node-version: '26'
+
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      if: inputs.stage != 'build'
+      with:
+        # pnpm 10 and later switch to the packageManager version of each project.
+        version: 12.6.0
+
+    # node_modules of the fixtures hold native packages for one OS and CPU.
+    - name: Cache training fixtures
+      if: inputs.stage != 'build' && inputs.save-cache != 'false'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: benchmarks/fixtures/real-world
+        key: pgo-train-fixtures-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('benchmarks/download-fixtures.mjs') }}
+
+    - name: Restore training fixtures
+      if: inputs.stage != 'build' && inputs.save-cache == 'false'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: benchmarks/fixtures/real-world
+        key: pgo-train-fixtures-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('benchmarks/download-fixtures.mjs') }}
+
+    - name: Fetch training fixtures
+      if: inputs.stage != 'build'
+      shell: bash
+      run: node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte
+
+    # A per-target rustflags value in a `--config` file merges with
+    # .cargo/config.toml. Never set a global RUSTFLAGS in a PGO workflow.
+    # Build only fallow-multicall: it gives the same crate hashes as the
+    # combined build in the build job of release.yml.
+    # The instrumented build skips LTO through rustflags. Cargo hashes the
+    # profile LTO value into the crate symbol names, so a profile change
+    # makes the profile match almost no function. Rustflags do not change
+    # the hash. `-Clinker-plugin-lto=no` makes the crates emit object code,
+    # because a build without LTO cannot link bitcode-only crates. The
+    # aarch64 gnu leg uses the cross linker and the job limit of its build leg.
+    - name: Build instrumented multicall binary
+      if: inputs.stage != 'train'
+      shell: bash
+      env:
+        FALLOW_TARGET: ${{ inputs.target }}
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      run: |
+        set -euo pipefail
+        if [ "$FALLOW_TARGET" = aarch64-unknown-linux-gnu ]; then
+          export CARGO_BUILD_JOBS=1
+        fi
+        mkdir -p target
+        printf "[target.%s]\nrustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no']\n" "$FALLOW_TARGET" > target/pgo-generate.toml
+        cargo build --release --locked --target "$FALLOW_TARGET" -p fallow-multicall --config target/pgo-generate.toml
+
+    # The x86_64 macOS leg builds on the arm64 runner of its build leg and
+    # runs the instrumented binary through Rosetta.
+    - name: Install Rosetta
+      if: inputs.stage != 'build' && inputs.target == 'x86_64-apple-darwin'
+      shell: bash
+      run: |
+        /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null \
+          || sudo softwareupdate --install-rosetta --agree-to-license
+        /usr/bin/arch -x86_64 /usr/bin/true
+
+    - name: Download instrumented binary
+      if: inputs.stage == 'train'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: pgo-instrumented-${{ inputs.target }}
+        path: target/pgo-instrumented
+
+    - name: Train PGO profile
+      if: inputs.stage != 'build'
+      shell: bash
+      env:
+        FALLOW_TARGET: ${{ inputs.target }}
+        PGO_STAGE: ${{ inputs.stage }}
+      run: |
+        set -euo pipefail
+        if [ "$PGO_STAGE" = train ]; then
+          bin="target/pgo-instrumented/fallow-multicall"
+          chmod +x "$bin"
+        else
+          bin="target/${FALLOW_TARGET}/release/fallow-multicall"
+          if [ -f "${bin}.exe" ]; then
+            bin="${bin}.exe"
+          fi
+        fi
+        scripts/pgo-train.sh \
+          "$bin" \
+          benchmarks/fixtures/real-world \
+          pgo-profile/fallow.profdata
+        echo "PGO profile (${FALLOW_TARGET}): $(wc -c < pgo-profile/fallow.profdata) bytes" >> "$GITHUB_STEP_SUMMARY"
+
+    # Only the `train` stage of the same run downloads this artifact.
+    - name: Upload instrumented binary for cross training
+      if: inputs.stage == 'build'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: pgo-instrumented-${{ inputs.target }}
+        path: target/${{ inputs.target }}/release/fallow-multicall
+        if-no-files-found: error
+        retention-days: 1
+        include-hidden-files: false
+
+    # Upload only the profile.
+    - name: Upload PGO profile
+      if: inputs.stage != 'build'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: pgo-profile-${{ inputs.target }}
+        path: pgo-profile/fallow.profdata
+        if-no-files-found: error
+        retention-days: 7
+        include-hidden-files: false

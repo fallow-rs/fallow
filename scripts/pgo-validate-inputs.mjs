@@ -15,6 +15,7 @@ export const PGO_PATHS = Object.freeze([
   ".github/scripts/pgo-build-log.mjs",
   "benchmarks/download-fixtures.mjs",
   ".github/actions/setup-rust/**",
+  ".github/actions/pgo-train/**",
   ".cargo/config.toml",
   ".github/workflows/pgo-validate.yml",
   ".github/workflows/release.yml",
