@@ -67,6 +67,20 @@ fn a_plugin_reference_credit_names_the_invoked_package() {
 }
 
 #[test]
+fn plugin_tooling_without_evidence_names_the_plugin() {
+    let karma = trace("karma");
+    assert_eq!(karma["is_used"], false, "{karma:#}");
+    assert!(karma.get("tooling_credit").is_none(), "{karma:#}");
+    assert_eq!(karma["tooling_without_evidence"], json!(["karma"]), "{karma:#}");
+
+    let companion = trace("ts-mocha");
+    assert!(
+        companion.get("tooling_without_evidence").is_none(),
+        "{companion:#}"
+    );
+}
+
+#[test]
 fn a_hook_invocation_traces_as_a_script_reference() {
     let syncpack = trace("syncpack");
     assert_eq!(syncpack["is_used"], true, "{syncpack:#}");

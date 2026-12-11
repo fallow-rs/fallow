@@ -774,7 +774,6 @@ pub fn trace_dependency(
     credit: &DependencyCredit<'_>,
 ) -> DependencyTrace {
     let (imported_by, type_only_imported_by) = package_importers(graph, root, package_name);
-
     let import_count = imported_by.len();
     let used_in_scripts = credit.script_used_packages.contains(package_name);
     let peer_of = crate::core_backend::peer_dependency_hosts(
@@ -795,6 +794,7 @@ pub fn trace_dependency(
         peer_of,
         sources: Vec::new(),
         tooling_credit: None,
+        tooling_without_evidence: Vec::new(),
         unused_in: Vec::new(),
         usage: None,
     };

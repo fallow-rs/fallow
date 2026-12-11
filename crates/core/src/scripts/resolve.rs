@@ -28,6 +28,7 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
     ("nest", &["@nestjs/cli"]),
     ("cap", &["@capacitor/cli"]),
     ("cucumber-js", &["@cucumber/cucumber", "cucumber"]),
+    ("email", &["react-email"]),
     ("depcruise", &["dependency-cruiser"]),
     ("depcruise-baseline", &["dependency-cruiser"]),
     ("depcruise-fmt", &["dependency-cruiser"]),

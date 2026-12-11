@@ -378,6 +378,11 @@ fn push_plugin_evidence_trace_credits(
     };
     for entry in &plugin_result.plugin_tooling {
         let Some(evidence) = entry.evidence(&plugin_result.script_used_packages) else {
+            for dependency in &entry.dependencies {
+                if !only_optional(dependency) {
+                    provenance.push_uncredited_tooling(dependency.clone(), entry.plugin.clone());
+                }
+            }
             continue;
         };
         let credit = match evidence {
