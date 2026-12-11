@@ -2626,7 +2626,11 @@ test("the PGO training action trains one target as the release build needs", () 
     action.includes(PGO_GENERATE_RUSTFLAGS),
     "the instrumented build must skip LTO through rustflags",
   );
-  assert.doesNotMatch(action, PROFILE_LTO_OVERRIDE, "a profile LTO override breaks the profile match");
+  assert.doesNotMatch(
+    action,
+    PROFILE_LTO_OVERRIDE,
+    "a profile LTO override breaks the profile match",
+  );
   assert.match(action, /-p fallow-multicall --config target\/pgo-generate\.toml/u);
   assert.match(action, /scripts\/pgo-train\.sh/u);
   assert.match(action, /download-fixtures\.mjs --only preact,fastify,zod,vue-core,svelte/u);
@@ -2640,7 +2644,10 @@ test("the PGO training action trains one target as the release build needs", () 
     Array.from(action.matchAll(/^\s+name: (.+)\n\s+path: (.+)$/gmu), (m) => [m[1], m[2]]),
     [
       ["pgo-instrumented-${{ inputs.target }}", "target/pgo-instrumented"],
-      ["pgo-instrumented-${{ inputs.target }}", "target/${{ inputs.target }}/release/fallow-multicall"],
+      [
+        "pgo-instrumented-${{ inputs.target }}",
+        "target/${{ inputs.target }}/release/fallow-multicall",
+      ],
       ["pgo-profile-${{ inputs.target }}", "pgo-profile/fallow.profdata"],
     ],
   );
@@ -2668,7 +2675,9 @@ test("the PGO training action trains one target as the release build needs", () 
 
 /** Returns the `with` inputs of the one pgo-train call in a job. */
 const pgoTrainCall = (job) => {
-  const calls = workflowSteps(job).filter((step) => /uses: \.\/\.github\/actions\/pgo-train\n/u.test(step));
+  const calls = workflowSteps(job).filter((step) =>
+    /uses: \.\/\.github\/actions\/pgo-train\n/u.test(step),
+  );
   assert.equal(calls.length, 1, "the job calls the PGO training action once");
   return calls[0];
 };
@@ -2684,12 +2693,15 @@ test("release trains one PGO profile per PGO target and can build without it", (
   const combined = steps.find((step) => step.startsWith("name: Build Rust release binaries"));
 
   assert.match(dispatch, /pgo:\n(?:\s{8}.*\n)*?\s{8}default: true\n\s{8}type: boolean/u);
-  assert.match(profileJob, /needs: release-context/u);
-  assert.match(profileJob, /PGO_INPUT: \$\{\{ inputs\.pgo \}\}/u);
-  assert.doesNotMatch(profileJob, /^\s+id-token: write$|secrets\./mu);
+  assert.match(profileJob, /needs: \[release-context, pgo-plan\]\n/u);
+  assert.match(indentedBlock(workflow, "pgo-plan", 2), /PGO_INPUT: \$\{\{ inputs\.pgo \}\}/u);
+  assert.doesNotMatch(profileJob, /^\s+id-token: write$|^\s+\w+: write$|secrets\.|environment:/mu);
   const profileTrain = pgoTrainCall(profileJob);
   assert.match(profileTrain, /target: \$\{\{ matrix\.target \}\}\n/u);
-  assert.match(profileTrain, /stage: \$\{\{ matrix\.train_os && 'build' \|\| 'build-and-train' \}\}\n/u);
+  assert.match(
+    profileTrain,
+    /stage: \$\{\{ matrix\.train_os && 'build' \|\| 'build-and-train' \}\}\n/u,
+  );
 
   const trainLegs = matrixEntries(profileJob);
   const pgoBuildLegs = matrixEntries(build).filter((entry) => /pgo_profile: true/u.test(entry));
@@ -2729,10 +2741,10 @@ test("release trains one PGO profile per PGO target and can build without it", (
 
   assert.match(crossJob, /needs: pgo-profile\n/u);
   assert.match(pgoTrainCall(crossJob), /stage: train\n/u);
-  // With `pgo` false the job must do no work, or a missing artifact fails it
-  // and skips the build job.
+  // In `off` and `reuse` mode the job must do no work, or a missing artifact
+  // fails it and skips the build job.
   for (const step of workflowSteps(crossJob)) {
-    assert.match(step, /if: needs\.pgo-profile\.outputs\.enabled == 'true'\n/u);
+    assert.match(step, /if: needs\.pgo-profile\.outputs\.mode == 'train'\n/u);
   }
   assert.match(crossJob, /permissions:\n\s+contents: read\n/u);
   assert.doesNotMatch(crossJob, /^\s+\w+: write$|secrets\./mu);
@@ -2797,6 +2809,142 @@ test("release trains one PGO profile per PGO target and can build without it", (
   assert.match(build, /grep -qa LLVM_PROFILE_FILE/u);
 });
 
+test("release reuses the PGO profiles of the release pull request only through the plan", () => {
+  const workflow = readWorkflow(".github/workflows/release.yml");
+  const plan = indentedBlock(workflow, "pgo-plan", 2);
+  const profileJob = indentedBlock(workflow, "pgo-profile", 2);
+  const steps = workflowSteps(profileJob);
+  const step = (name) => steps.find((candidate) => candidate.startsWith(`name: ${name}\n`));
+
+  // The plan only reads runs, artifacts and commits.
+  assert.match(plan, /if: \$\{\{ !inputs\.auth_check \}\}\n/u);
+  assert.match(plan, /^ {4}needs: release-context$/mu);
+  assert.match(
+    plan,
+    /permissions:\n\s+contents: read\n(?:\s+#.*\n)*\s+actions: read\n\s+outputs:/u,
+  );
+  assert.doesNotMatch(plan, /^\s+\w+: write$|environment:/mu);
+  assert.match(plan, /sparse-checkout: scripts\/pgo-release-plan\.mjs\n/u);
+  assert.match(plan, /--sha "\$GITHUB_SHA"/u);
+  assert.match(plan, /--tag "\$TAG_NAME"/u);
+  assert.match(plan, /--wait-minutes 75\b/u);
+  const planCode = plan
+    .split("\n")
+    .filter((line) => !isIgnoredLine(line))
+    .join("\n");
+  const targetLists = Array.from(planCode.matchAll(/--targets (\S+)/gu), (m) => m[1]);
+  assert.equal(targetLists.length, 1, "the plan gets one target list");
+  assert.deepEqual(
+    targetLists[0].split(","),
+    PGO_LEGS.map((leg) => leg.target),
+    "the plan checks a profile for every PGO leg",
+  );
+  // The plan can wait 75 min. The job limit must leave room for it.
+  assert.ok(Number(plan.match(/timeout-minutes: (\d+)/u)?.[1]) > 75);
+
+  // Only `train` needs the runner and the container of the build leg.
+  assert.match(
+    profileJob,
+    /runs-on: \$\{\{ needs\.pgo-plan\.outputs\.mode == 'train' && matrix\.os \|\| 'ubuntu-26\.04' \}\}\n/u,
+  );
+  assert.match(
+    profileJob,
+    /container: \$\{\{ needs\.pgo-plan\.outputs\.mode == 'train' && matrix\.container \|\| '' \}\}\n/u,
+  );
+  assert.match(
+    profileJob,
+    /permissions:\n\s+contents: read\n(?:\s+#.*\n)*\s+actions: read\n\s+outputs:/u,
+  );
+  const resolve = step("Resolve PGO mode");
+  assert.match(resolve, /PGO_MODE: \$\{\{ needs\.pgo-plan\.outputs\.mode \}\}/u);
+  assert.match(resolve, /\*\)\n\s+echo "::error::Unknown PGO mode/u, "an unknown mode fails");
+  assert.match(resolve, /\[\[ ! "\$PGO_RUN_ID" =~ \^\[0-9\]\+\$ \]\]/u);
+  assert.match(pgoTrainCall(profileJob), /if: steps\.mode\.outputs\.mode == 'train'\n/u);
+
+  // Reuse reads exactly the profile of this leg from the planned run and
+  // stores it under the name that the build job downloads.
+  const download = step("Download PGO profile of the release pull request");
+  assert.match(download, /if: steps\.mode\.outputs\.mode == 'reuse'\n/u);
+  assert.match(download, /name: pgo-profile-\$\{\{ matrix\.target \}\}\n/u);
+  assert.match(download, /run-id: \$\{\{ needs\.pgo-plan\.outputs\.run-id \}\}\n/u);
+  assert.match(download, /github-token: \$\{\{ github\.token \}\}\n/u);
+  assert.doesNotMatch(download, /pattern:|merge-multiple:/u);
+  const upload = step("Upload reused PGO profile");
+  assert.match(upload, /if: steps\.mode\.outputs\.mode == 'reuse'\n/u);
+  assert.match(
+    upload,
+    /name: pgo-profile-\$\{\{ matrix\.target \}\}\n\s+path: pgo-profile\/fallow\.profdata\n/u,
+  );
+  // Only the reuse step reads another run.
+  for (const [job, source] of Object.entries(workflowJobs(workflow))) {
+    const reads = workflowSteps(source).filter(
+      (s) => /actions\/download-artifact@/u.test(s) && /^\s+run-id: /mu.test(s),
+    ).length;
+    assert.equal(reads, job === "pgo-profile" ? 1 : 0, `${job} reads artifacts of another run`);
+  }
+});
+
+test("pgo-release-profile trains the release legs on release branches only, without credentials", async () => {
+  const { WORKFLOW_FILE } = await import("./pgo-release-plan.mjs");
+  const training = readWorkflow(join(".github/workflows", WORKFLOW_FILE));
+  const release = readWorkflow(".github/workflows/release.yml");
+
+  // The same legs as release.yml, so a reused profile matches the build.
+  for (const job of ["pgo-profile", "pgo-profile-cross"]) {
+    assert.deepEqual(
+      matrixEntries(indentedBlock(training, job, 2)),
+      matrixEntries(indentedBlock(release, job, 2)),
+      `${job} legs must equal release.yml`,
+    );
+    const call = pgoTrainCall(indentedBlock(training, job, 2));
+    assert.equal(
+      call.replace(/^\s+(?:if|# ).*\n/gmu, "").replace(/\n\s+save-cache: 'false'\n?$/u, "\n"),
+      pgoTrainCall(indentedBlock(release, job, 2))
+        .replace(/^\s+(?:if|# ).*\n/gmu, "")
+        .replace(/\n+$/u, "\n"),
+      `${job} must train as release.yml does`,
+    );
+    // A pull request run must not save a cache that main restores.
+    assert.match(call, /save-cache: 'false'\n/u);
+  }
+  assert.match(indentedBlock(training, "pgo-profile-cross", 2), /needs: pgo-profile\n/u);
+
+  // No credentials: read access only, no environment, no OIDC, no secrets.
+  assert.match(training, /^permissions: \{\}$/mu);
+  assert.doesNotMatch(training, /secrets\.|github\.token|environment:|id-token|: write$/mu);
+  for (const job of Object.values(workflowJobs(training))) {
+    assert.match(job, /permissions:\n\s+contents: read\n\s+strategy:/u);
+  }
+  // Only release branches of this repository train. The head commit is
+  // checked out, because the release compares its tree.
+  const on = indentedBlock(training, "on", 0);
+  assert.deepEqual(
+    on.match(/^ {2}([a-z_]+):/gmu).map((line) => line.trim()),
+    ["pull_request:", "workflow_dispatch:"],
+  );
+  assert.deepEqual(listedPaths(indentedBlock(on, "pull_request", 2)), ["CHANGELOG.md"]);
+  const gate = indentedBlock(training, "pgo-profile", 2).match(/^ {4}if: (.+)$/mu)?.[1];
+  assert.ok(gate, "the training job is gated");
+  for (const part of [
+    "startsWith(github.head_ref, 'chore/release-v')",
+    "github.event.pull_request.head.repo.full_name == github.repository",
+    "startsWith(github.ref, 'refs/heads/chore/release-v')",
+  ]) {
+    assert.ok(gate.includes(part), `the gate needs ${part}`);
+  }
+  for (const job of ["pgo-profile", "pgo-profile-cross"]) {
+    assert.match(
+      indentedBlock(training, job, 2),
+      /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}\n\s+persist-credentials: false/u,
+    );
+  }
+  // The release gate reads only push runs and required workflows.
+  assert.doesNotMatch(
+    readFileSync("scripts/verify-release-ci.mjs", "utf8"),
+    new RegExp(WORKFLOW_FILE, "u"),
+  );
+});
+
 test("no PGO workflow sets a global RUSTFLAGS that drops the Windows stack flags", () => {
   const config = readFileSync(".cargo/config.toml", "utf8");
   for (const target of ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]) {
@@ -2808,8 +2956,13 @@ test("no PGO workflow sets a global RUSTFLAGS that drops the Windows stack flags
       ),
     );
   }
-  for (const file of ["release.yml", "pgo-validate.yml"]) {
-    const workflow = readWorkflow(join(".github/workflows", file));
+  for (const file of [
+    ".github/workflows/release.yml",
+    ".github/workflows/pgo-validate.yml",
+    ".github/workflows/pgo-release-profile.yml",
+    PGO_TRAIN_ACTION,
+  ]) {
+    const workflow = readWorkflow(file);
     // RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS replace the target rustflags from
     // .cargo/config.toml. Cargo ignores CARGO_BUILD_RUSTFLAGS when a target
     // has rustflags, so the PGO flag would be lost on Windows.
@@ -4530,6 +4683,7 @@ const PULL_REQUEST_WORKFLOWS = [
   "codeql.yml",
   "commitlint.yml",
   "dependabot-auto-merge.yml",
+  "pgo-release-profile.yml",
   "pgo-validate.yml",
   "protocol-parity.yml",
   "signing-migration.yml",
@@ -4546,8 +4700,9 @@ test("only reviewed workflows run on pull requests", () => {
   assert.deepEqual(
     triggered,
     PULL_REQUEST_WORKFLOWS,
-    "A workflow with a pull_request trigger must be a required check, or catch a bug " +
-      "that main cannot catch one commit later. Read the Rule for new workflows in " +
+    "A workflow with a pull_request trigger must be a required check, catch a bug " +
+      "that main cannot catch one commit later, or prepare the release pull request. " +
+      "Read the Rule for new workflows in " +
       "docs/development/ci-placement.md, then update PULL_REQUEST_WORKFLOWS.",
   );
 });

@@ -284,6 +284,9 @@ invariants in this file.
    `chore: release vX.Y.Z`. The release workflow checks this subject: the
    push workflows exempt it from cancellation, and the CI gate needs its runs.
    Push only the release branch and open a ready pull request against `main`.
+   The pull request starts `pgo-release-profile.yml`, which trains the PGO
+   profiles before the release starts. See "Profile from the release pull
+   request" under "Profile-guided optimization".
    Require review and every required pull request check. Do not create the
    version tag yet. The local signed commit is preparation evidence; the
    protected squash merge below creates the actual release SHA.
@@ -704,7 +707,12 @@ check or a binary comparison cannot find the problem.
 
 The release workflow does these steps:
 
-1. The `pgo-profile` job runs after `release-context`, with one leg for each
+1. The `pgo-plan` job runs after `release-context` and selects the mode:
+   `reuse`, `train`, or `off`. In `reuse` mode, each `pgo-profile` leg copies
+   the profile of the release pull request run and steps 2 to 4 do not
+   occur. See "Profile from the release pull request". The steps below
+   describe `train` mode.
+   The `pgo-profile` job runs after `pgo-plan`, with one leg for each
    PGO target. Each leg uses the runner and the container of its build leg.
    The `aarch64-unknown-linux-gnu` build leg cross-compiles on an x64 runner,
    so its training leg has `train_os`. That leg builds the instrumented
@@ -759,6 +767,56 @@ The release workflow does these steps:
 
 A failed `pgo-profile` job fails the release.
 
+### Profile from the release pull request
+
+Training takes up to an hour: the `x86_64-apple-darwin` leg took 59 minutes
+in v3.57.0. `pgo-release-profile.yml` takes this time off the release. It
+trains the same legs with the same steps (`.github/actions/pgo-train`) on the
+head commit of the release pull request. It runs only for a pull request
+from the `chore/release-v*` branch of this repository, or for a manual run on
+such a branch. It has no credentials and only reads the repository. A new
+push to the branch cancels the run of the previous head.
+
+A profile matches only a build of the same sources: Cargo hashes the crate
+version into each symbol name, so a profile from another version matches
+almost no function. Thus the release reuses a profile only when the run
+trained a commit with the same Git tree as the release commit. The tree of
+the release pull request head equals the tree of the squash merge when the
+branch contains the newest `main`. Branch protection does not require an
+up-to-date branch. When `main` moves, rebase the release branch before the
+merge, or the release trains its own profiles.
+
+`pgo-plan` runs `scripts/pgo-release-plan.mjs`. The script reads the runs of
+`pgo-release-profile.yml` on `chore/release-<tag>` and keeps a run only when
+all of these are true:
+
+- its event is `pull_request` or `workflow_dispatch`;
+- its head repository is this repository;
+- its head commit has the tree of the release commit.
+
+The newest successful run with a `pgo-profile-<target>` artifact for every
+PGO target gives `mode=reuse`. When no such run exists and a kept run is
+still running, the script waits for it, for at most 75 minutes. In all other
+cases, and after an API error, it gives `mode=train`, which is the training
+of the release itself. The `pgo` input `false` gives `mode=off`. The job
+summary names the mode, the reason, and the source run.
+
+In `reuse` mode, each `pgo-profile` leg runs on an Ubuntu runner. It
+downloads `pgo-profile-<target>` of the source run and uploads it under the
+same name. The `build` job does not change: it reads the profile of this run,
+and the profile match check of step 7 still fails a profile that does not
+match. `pgo-profile-cross` does no work.
+
+To train when the pull request run is missing, failed, or expired, start a
+run on the release branch before the release dispatch:
+
+```bash
+gh workflow run pgo-release-profile.yml --ref "chore/release-v${VERSION}"
+```
+
+The artifacts stay for 7 days. A release after that time trains its own
+profiles.
+
 ### macOS build time
 
 The macOS build legs run on the `macos-latest` runner: an M1 virtual machine
@@ -799,7 +857,8 @@ the probe runners.
 ### Release without PGO
 
 Set the `pgo` input to `false` only when the training job blocks a release and
-the cause is not in the release commit:
+the cause is not in the release commit. The `pgo-plan` job then gives
+`mode=off` and reads no runs:
 
 ```bash
 gh workflow run release.yml --ref main \
@@ -887,11 +946,12 @@ runs. The gate fails when these conditions occur:
   must never become a release asset.
 - Never apply a profile to a target, a host, or a package set that it was not
   trained on. It matches almost no function and gives no benefit. To add a
-  PGO target, add a leg to the `pgo-profile` job, set `pgo_profile: true` on
-  its build leg, and add the target to `PGO_LEGS` in
-  `scripts/workflow-policy.test.mjs`. A cross-compiled leg cannot run its
+  PGO target, add a leg to the `pgo-profile` job of `release.yml` and of
+  `pgo-release-profile.yml`, set `pgo_profile: true` on its build leg, add
+  the target to the `--targets` list of `pgo-plan`, and add the target to
+  `PGO_LEGS` in `scripts/workflow-policy.test.mjs`. A cross-compiled leg cannot run its
   instrumented binary on its runner: give it `train_os` and a leg in
-  `pgo-profile-cross`. Do not train on a native host instead, because the
+  `pgo-profile-cross` of both workflows. Do not train on a native host instead, because the
   host toolchain changes the crate hashes. `pgo-validate.yml` runs on pull
   requests, so it covers only the Linux x64 and macOS arm64 targets.
 - A profile does not transfer to another target of the same OS. The Linux

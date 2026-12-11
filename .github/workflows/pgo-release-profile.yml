@@ -1,0 +1,108 @@
+name: PGO Release Profile
+
+# Trains the PGO profiles of a release before the release workflow starts.
+# The training takes up to an hour, and the release pull request is open for
+# a while before the maintainer dispatches release.yml. These jobs train on
+# the head of the release pull request (branch `chore/release-vX.Y.Z`) with
+# the same legs and steps as the pgo-profile jobs of release.yml. The
+# release reuses the profiles only when this run trained a commit with the
+# same tree as the release commit. scripts/pgo-release-plan.mjs makes that
+# decision. In all other cases, release.yml trains its own profiles.
+#
+# The jobs run only for a release branch of this repository. Release pull
+# requests always change CHANGELOG.md, so the path filter keeps other pull
+# requests from starting a run. Start a run by hand with
+# `gh workflow run pgo-release-profile.yml --ref chore/release-vX.Y.Z`.
+#
+# The jobs have no credentials and only read the repository. They upload
+# only the `pgo-profile-<target>` artifacts, plus the instrumented binary of
+# a cross-compiled leg for the cross training job of the same run.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'CHANGELOG.md'
+  workflow_dispatch:
+
+concurrency:
+  group: pgo-release-profile-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  pgo-profile:
+    name: Train PGO profile (${{ matrix.target }})
+    if: ${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'chore/release-v') && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/chore/release-v')) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    container: ${{ matrix.container }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      # Keep each leg equal to the pgo-profile leg in release.yml.
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-26.04
+            container: rust:1.97.1-bullseye@sha256:33e0cd779c556a248ac05acabb695c1da0cffaccc1796da507451482ac94d277
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-26.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-26.04
+            container: rust:1.97.1-bullseye@sha256:33e0cd779c556a248ac05acabb695c1da0cffaccc1796da507451482ac94d277
+            train_os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      # Train on the head commit, not on the test merge commit. The release
+      # compares the tree of this commit with the tree of the release commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Train PGO profile
+        uses: ./.github/actions/pgo-train
+        with:
+          target: ${{ matrix.target }}
+          stage: ${{ matrix.train_os && 'build' || 'build-and-train' }}
+          cache-key: pgo-profile-instrumented-${{ matrix.target }}
+          # Only the release on main saves the caches.
+          save-cache: 'false'
+
+  pgo-profile-cross:
+    name: Train PGO profile on the target (${{ matrix.target }})
+    needs: pgo-profile
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      # Keep each leg equal to the pgo-profile-cross leg in release.yml.
+      matrix:
+        include:
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Train PGO profile
+        uses: ./.github/actions/pgo-train
+        with:
+          target: ${{ matrix.target }}
+          stage: train
+          cache-key: pgo-profile-cross-${{ matrix.target }}
+          save-cache: 'false'

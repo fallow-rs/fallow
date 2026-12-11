@@ -46,6 +46,12 @@ On pull requests:
   comparison when it cannot read the diff. It
   compares a PGO build with a base build of the same pull request. A weekly
   run on `main` covers dependency changes.
+- `PGO Release Profile` (`pgo-release-profile.yml`), only on the release pull
+  request. Its path filter is `CHANGELOG.md`, which other pull requests do
+  not change, and its jobs run only for a `chore/release-v*` branch of this
+  repository. It trains the PGO profiles of the release ahead of the release
+  dispatch. It is not a required check and has no push trigger, so it is not
+  in `REQUIRED_WORKFLOWS`. Rule 3 of "Rule for new workflows" allows it.
 - `Test GitHub Action`, when its own paths change.
 
 On push to `main` only (each one also has `workflow_dispatch`):
@@ -315,6 +321,10 @@ A job that runs on pull requests must meet one of these conditions:
 1. It is a required status check on `main`.
 2. It catches a bug class that `main` cannot catch one commit later. An example
    is a comparison of the pull request with its base.
+3. It runs only on the release pull request (branch `chore/release-v*` of
+   this repository) and makes an artifact that the release reuses. The
+   release must not depend on it: when the job fails or does not run, the
+   release does the work itself.
 
 Put every other job on push to `main`, on a schedule, or behind the `ci:perf`
 label. When you add a workflow that runs on push to `main`, or move a check

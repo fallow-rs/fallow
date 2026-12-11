@@ -284,9 +284,58 @@ jobs:
           sleep 30
           publish fallow --manifest-path packaging/crates-io/fallow/Cargo.toml || exit 1
 
-  # Profile-guided optimization (PGO). This job builds an instrumented
-  # fallow-multicall on the release commit, trains it on the pinned public
-  # fixtures, and uploads the merged profile. The steps are in
+  # Decides where the PGO profiles of this release come from.
+  # pgo-release-profile.yml trains them on the head of the release pull
+  # request before this workflow starts. scripts/pgo-release-plan.mjs finds
+  # the newest run of that workflow on `chore/release-<tag>` that trained a
+  # commit with the tree of the release commit. It waits for such a run while
+  # it runs. The output `mode` is `reuse` with `run-id` for a successful run
+  # with every profile, `off` when the `pgo` input is false, and `train` in
+  # all other cases, also after an API error. The job only reads workflow
+  # runs, artifacts and commits.
+  pgo-plan:
+    name: Plan PGO profile
+    if: ${{ !inputs.auth_check }}
+    needs: release-context
+    runs-on: ubuntu-26.04
+    # The plan waits up to 75 min for a running training run.
+    timeout-minutes: 85
+    permissions:
+      contents: read
+      # Read the runs and the artifacts of pgo-release-profile.yml.
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      run-id: ${{ steps.plan.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/pgo-release-plan.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+
+      # Keep --targets equal to the pgo-profile legs.
+      - name: Find the PGO profiles of the release pull request
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PGO_INPUT: ${{ inputs.pgo }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: >-
+          node scripts/pgo-release-plan.mjs
+          --tag "$TAG_NAME"
+          --sha "$GITHUB_SHA"
+          --pgo "$PGO_INPUT"
+          --targets x86_64-unknown-linux-gnu,aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-musl,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc
+          --wait-minutes 75
+
+  # Profile-guided optimization (PGO). In `train` mode, this job builds an
+  # instrumented fallow-multicall on the release commit, trains it on the
+  # pinned public fixtures, and uploads the merged profile. The steps are in
   # .github/actions/pgo-train. A profile matches only a build for the same
   # target on the same host toolchain, because Cargo hashes both into the
   # crate symbol names. So each leg here uses the runner and the container of
@@ -295,20 +344,27 @@ jobs:
   # binary. That leg uploads the binary as a `pgo-instrumented-<target>`
   # artifact, and only the pgo-profile-cross job downloads it and trains on a
   # runner of the target architecture. A failure here fails the release.
-  # With the `pgo` input set to false, this job does no work and the build
-  # job compiles without PGO. The job always runs, so a skipped job cannot
-  # skip the jobs after it.
+  # In `reuse` mode, each leg copies the `pgo-profile-<target>` artifact of
+  # the planned pgo-release-profile.yml run into this run under the same
+  # name, so the build job reads it as a trained profile. The build job still
+  # checks that the profile matches the build. In `off` mode, the job does no
+  # work and the build job compiles without PGO. Only `train` mode needs the
+  # runner and the container of the build leg. The job always runs, so a
+  # skipped job cannot skip the jobs after it.
   pgo-profile:
     name: Train PGO profile (${{ matrix.target }})
     if: ${{ !inputs.auth_check }}
-    needs: release-context
-    runs-on: ${{ matrix.os }}
+    needs: [release-context, pgo-plan]
+    runs-on: ${{ needs.pgo-plan.outputs.mode == 'train' && matrix.os || 'ubuntu-26.04' }}
     timeout-minutes: 90
-    container: ${{ matrix.container }}
+    container: ${{ needs.pgo-plan.outputs.mode == 'train' && matrix.container || '' }}
     permissions:
       contents: read
+      # Read the profile artifact of the planned pgo-release-profile.yml run.
+      actions: read
     outputs:
       enabled: ${{ steps.mode.outputs.enabled }}
+      mode: ${{ steps.mode.outputs.mode }}
     strategy:
       fail-fast: true
       # Keep each leg equal to the build leg with `pgo_profile: true`.
@@ -334,33 +390,72 @@ jobs:
         id: mode
         shell: bash
         env:
-          PGO_INPUT: ${{ inputs.pgo }}
+          PGO_MODE: ${{ needs.pgo-plan.outputs.mode }}
+          PGO_RUN_ID: ${{ needs.pgo-plan.outputs.run-id }}
+          FALLOW_TARGET: ${{ matrix.target }}
         run: |
-          if [ "$PGO_INPUT" = "false" ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "PGO is off for this release." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
+          case "$PGO_MODE" in
+            off)
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "PGO is off for this release." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            train)
+              echo "enabled=true" >> "$GITHUB_OUTPUT"
+              ;;
+            reuse)
+              if [[ ! "$PGO_RUN_ID" =~ ^[0-9]+$ ]]; then
+                echo "::error::The PGO plan gave no run ID for reuse"
+                exit 1
+              fi
+              echo "enabled=true" >> "$GITHUB_OUTPUT"
+              echo "PGO profile (${FALLOW_TARGET}) comes from run ${PGO_RUN_ID} of pgo-release-profile.yml." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              echo "::error::Unknown PGO mode '${PGO_MODE}'"
+              exit 1
+              ;;
+          esac
+          echo "mode=${PGO_MODE}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.mode.outputs.enabled == 'true'
+        if: steps.mode.outputs.mode == 'train'
         with:
           persist-credentials: false
 
       - name: Train PGO profile
-        if: steps.mode.outputs.enabled == 'true'
+        if: steps.mode.outputs.mode == 'train'
         uses: ./.github/actions/pgo-train
         with:
           target: ${{ matrix.target }}
           stage: ${{ matrix.train_os && 'build' || 'build-and-train' }}
           cache-key: pgo-profile-instrumented-${{ matrix.target }}
 
+      # The planned run trained a commit with the tree of the release commit
+      # on the same legs. It had no credentials. The token can only read.
+      - name: Download PGO profile of the release pull request
+        if: steps.mode.outputs.mode == 'reuse'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pgo-profile-${{ matrix.target }}
+          path: pgo-profile
+          run-id: ${{ needs.pgo-plan.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Upload reused PGO profile
+        if: steps.mode.outputs.mode == 'reuse'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pgo-profile-${{ matrix.target }}
+          path: pgo-profile/fallow.profdata
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
+
   # Trains the PGO profile of each cross-compiled pgo-profile leg on a runner
   # of the target architecture. It runs the instrumented binary of that leg
-  # and uploads only the merged profile. With the `pgo` input set to false,
-  # the job does no work and succeeds, so the build job still runs. It waits
-  # for every pgo-profile leg, so it adds its own minutes to the release.
+  # and uploads only the merged profile. In `off` and `reuse` mode, the job
+  # does no work and succeeds, so the build job still runs. It waits for
+  # every pgo-profile leg, so it adds its own minutes to the release.
   pgo-profile-cross:
     name: Train PGO profile on the target (${{ matrix.target }})
     if: ${{ !inputs.auth_check }}
@@ -378,12 +473,12 @@ jobs:
             os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.pgo-profile.outputs.enabled == 'true'
+        if: needs.pgo-profile.outputs.mode == 'train'
         with:
           persist-credentials: false
 
       - name: Train PGO profile
-        if: needs.pgo-profile.outputs.enabled == 'true'
+        if: needs.pgo-profile.outputs.mode == 'train'
         uses: ./.github/actions/pgo-train
         with:
           target: ${{ matrix.target }}
