@@ -540,6 +540,13 @@ pub struct AnalysisResults {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub signature_backed_types: Vec<crate::trace::SignatureBackedType>,
+    /// The dependency names that the analysis credits from source files
+    /// without an import of the package, such as Iconify icon sets and inline
+    /// webpack loaders. Internal: the trace reads it to give the same credit
+    /// as the unused-dependency report. Skipped in machine output.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub analysis_dependency_credits: Vec<(String, crate::trace::ToolingCredit)>,
     /// Summary of detected entry points, grouped by discovery source.
     /// Not included in issue counts -- this is informational metadata.
     /// Skipped during serialization: rendered separately in JSON output.
@@ -745,6 +752,7 @@ struct AnalysisResultsMetadataMergeParts {
     security_unresolved_callee_diagnostics: Vec<SecurityUnresolvedCalleeDiagnostic>,
     export_usages: Vec<ExportUsage>,
     signature_backed_types: Vec<crate::trace::SignatureBackedType>,
+    analysis_dependency_credits: Vec<(String, crate::trace::ToolingCredit)>,
     entry_point_summary: Option<EntryPointSummary>,
     render_fan_in: Option<RenderFanInMetric>,
     react_component_intel: Vec<ReactComponentIntel>,

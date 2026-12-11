@@ -19,6 +19,8 @@ impl AnalysisResults {
         self.export_usages.extend(parts.export_usages);
         self.signature_backed_types
             .extend(parts.signature_backed_types);
+        self.analysis_dependency_credits
+            .extend(parts.analysis_dependency_credits);
         self.active_suppressions.extend(parts.active_suppressions);
         self.suppression_count += parts.suppression_count;
         self.cascade_hidden += parts.cascade_hidden;

@@ -232,6 +232,18 @@ pub fn process_package_json_metadata(
         let package_referenced = plugin.package_json_referenced_dependencies(pkg, root);
         if !package_referenced.is_empty() {
             let pkg_path = root.join("package.json");
+            result
+                .dependency_references
+                .extend(
+                    package_referenced
+                        .iter()
+                        .map(|dep| super::super::DependencyReference {
+                            name: dep.clone(),
+                            plugin: plugin.name().to_owned(),
+                            config: Some(pkg_path.clone()),
+                            manifest: Some(pkg_path.clone()),
+                        }),
+                );
             result.package_referenced_dependencies.extend(
                 package_referenced
                     .into_iter()
@@ -808,8 +820,37 @@ pub fn process_config_result(
     if let Some(path) = config_path {
         result.resolved_config_files.insert(path.to_path_buf());
     }
+    push_dependency_references(plugin_name, &plugin_result, result, config_path);
     merge_plugin_result_fields(plugin_name, plugin_result, result);
     Ok(())
+}
+
+/// Record the plugin and the config behind each name that one config result
+/// credits, so the trace names them. A package-scoped name keeps its manifest.
+fn push_dependency_references(
+    plugin_name: &str,
+    plugin_result: &PluginResult,
+    result: &mut AggregatedPluginResult,
+    config_path: Option<&Path>,
+) {
+    let reference = |name: &String, manifest: Option<&PathBuf>| super::super::DependencyReference {
+        name: name.clone(),
+        plugin: plugin_name.to_owned(),
+        config: config_path.map(Path::to_path_buf),
+        manifest: manifest.cloned(),
+    };
+    result.dependency_references.extend(
+        plugin_result
+            .referenced_dependencies
+            .iter()
+            .map(|name| reference(name, None))
+            .chain(
+                plugin_result
+                    .package_referenced_dependencies
+                    .iter()
+                    .map(|(manifest, name)| reference(name, Some(manifest))),
+            ),
+    );
 }
 
 /// Merge the entry patterns of one config result, with the replace and

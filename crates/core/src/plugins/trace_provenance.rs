@@ -45,16 +45,18 @@ impl ExportCredits {
 /// peer-dependency closures.
 #[must_use]
 pub fn build_trace_provenance(
-    root: &Path,
+    config: &fallow_config::ResolvedConfig,
     files: &[DiscoveredFile],
     workspaces: &[fallow_config::WorkspaceInfo],
     modules: &[ModuleInfo],
     plugin_result: &AggregatedPluginResult,
     export_credits: ExportCredits,
 ) -> TraceProvenance {
+    let root = config.root.as_path();
     let mut provenance =
         federation_trace_provenance(root, files, &plugin_result.federation_sources, modules);
     push_tooling_trace_credits(&mut provenance, root, workspaces, plugin_result);
+    push_workspace_link_trace_credits(&mut provenance, config, workspaces);
     push_virtual_module_trace_credits(&mut provenance, root, files, modules, plugin_result);
     push_config_export_provenance(&mut provenance, root, files, modules, plugin_result);
     if let ExportCredits::Collect {
@@ -79,7 +81,7 @@ impl crate::DeadCodeBackendPrelude<'_> {
     #[must_use]
     pub fn trace_provenance(&self, modules: &[ModuleInfo], retain_graph: bool) -> TraceProvenance {
         build_trace_provenance(
-            &self.config.root,
+            self.config,
             self.discovery.files(),
             self.discovery.workspaces(),
             modules,
@@ -367,5 +369,143 @@ pub(super) fn push_plugin_evidence_trace_credits(
             }
             provenance.push_tooling_credit(dependency.clone(), credit.clone());
         }
+    }
+}
+
+/// Record the credit of each name that a config or a package.json of an
+/// active plugin names. The unused-dependency check credits these names
+/// through the plugin-referenced set and the per-manifest set, so the trace
+/// names the plugin and the file (issue #6228).
+///
+/// A name that a package-scoped reference credits gets the credit only when
+/// that manifest declares it, because the check credits it only there. A
+/// package that a config needs gives the same credit to each package that
+/// also provides the need, with the needed package as the reference.
+pub(super) fn push_config_reference_trace_credits(
+    provenance: &mut TraceProvenance,
+    root: &Path,
+    manifests: &[(PathBuf, serde_json::Value)],
+    plugin_result: &AggregatedPluginResult,
+) {
+    let relative = |path: &Path| path.strip_prefix(root).unwrap_or(path).to_path_buf();
+    let declares = |manifest: &Path, name: &str| {
+        manifests.iter().any(|(path, value)| {
+            path == manifest
+                && ["dependencies", "devDependencies", "optionalDependencies"]
+                    .iter()
+                    .any(|section| super::manifest_lists(value, section, name))
+        })
+    };
+    for reference in &plugin_result.dependency_references {
+        if reference
+            .manifest
+            .as_deref()
+            .is_some_and(|manifest| !declares(manifest, &reference.name))
+        {
+            continue;
+        }
+        provenance.push_tooling_credit(
+            reference.name.clone(),
+            ToolingCredit {
+                reason: "config-reference".to_owned(),
+                plugin: Some(reference.plugin.clone()),
+                config: reference.config.as_deref().map(relative),
+                reference: None,
+            },
+        );
+    }
+    for requirement in &plugin_result.required_dependencies {
+        let needed = std::iter::once((requirement.package_name.as_str(), None));
+        let providers = requirement
+            .provided_by
+            .iter()
+            .map(|provider| (*provider, Some(requirement.package_name.clone())));
+        for (name, reference) in needed.chain(providers) {
+            provenance.push_tooling_credit(
+                name.to_owned(),
+                ToolingCredit {
+                    reason: "config-reference".to_owned(),
+                    plugin: None,
+                    config: Some(relative(&requirement.config_path)),
+                    reference,
+                },
+            );
+        }
+    }
+    // A name that the analysis adds to the plugin-referenced set without a
+    // file keeps a credit without detail.
+    for name in &plugin_result.referenced_dependencies {
+        provenance.push_tooling_credit(
+            name.clone(),
+            ToolingCredit {
+                reason: "config-reference".to_owned(),
+                plugin: None,
+                config: None,
+                reference: None,
+            },
+        );
+    }
+}
+
+/// Record the credit of each platform binary package, such as
+/// `@esbuild/darwin-arm64`, that a manifest lists in `optionalDependencies`.
+/// The unused-dependency check never reports these names there, because the
+/// package manager installs only the binary that matches the host.
+pub(super) fn push_platform_binary_trace_credits(
+    provenance: &mut TraceProvenance,
+    root: &Path,
+    manifests: &[(PathBuf, serde_json::Value)],
+) {
+    for (path, manifest) in manifests {
+        let Some(names) = manifest
+            .get("optionalDependencies")
+            .and_then(serde_json::Value::as_object)
+        else {
+            continue;
+        };
+        for name in names.keys() {
+            if crate::analyze::unused_deps::platform::is_platform_binary_package(name) {
+                provenance.push_tooling_credit(
+                    name.clone(),
+                    ToolingCredit {
+                        reason: "platform-binary".to_owned(),
+                        plugin: None,
+                        config: Some(path.strip_prefix(root).unwrap_or(path).to_path_buf()),
+                        reference: None,
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// Record the credit of each root `link:` or `file:` dependency that is the
+/// only declaration of a workspace. The unused-dependency check never
+/// reports it, because the entry is how the repository declares the
+/// workspace.
+fn push_workspace_link_trace_credits(
+    provenance: &mut TraceProvenance,
+    config: &fallow_config::ResolvedConfig,
+    workspaces: &[fallow_config::WorkspaceInfo],
+) {
+    let mut names: Vec<String> = fallow_config::link_only_workspace_dependencies(
+        &config.root,
+        &config.ignore_patterns,
+        workspaces,
+        &config.workspace_patterns,
+    )
+    .into_iter()
+    .collect();
+    names.sort_unstable();
+    for name in names {
+        provenance.push_tooling_credit(
+            name,
+            ToolingCredit {
+                reason: "workspace-link".to_owned(),
+                plugin: None,
+                config: Some(PathBuf::from("package.json")),
+                reference: None,
+            },
+        );
     }
 }

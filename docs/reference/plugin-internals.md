@@ -52,6 +52,18 @@ than the unresolved-import filter. `--trace-dependency` reports the credit
 with the `virtual-module-import` reason, the first importing file in path
 order and the imported specifier.
 
+`--trace-dependency` gives a credit for each route by which the
+unused-dependency check keeps a declared name. A name that a config result
+credits keeps a `DependencyReference` with the plugin and the config path.
+The trace names it with the `config-reference` reason. A name that only one
+manifest credits gets the credit only when that manifest declares the name.
+The Iconify scan and the inline loader scan run after the plugin stage. The
+analysis hands their names to the trace through
+`AnalysisResults::analysis_dependency_credits`. When you add a route to
+`collect_unused_for_category` or to the plugin-referenced set, add its trace
+credit too. `the_trace_agrees_with_the_report_for_every_declared_dependency`
+checks one fixture for each route.
+
 Framework-specific AST interpretation belongs in a built-in plugin. Portable
 declarative behavior belongs in the external plugin contract.
 

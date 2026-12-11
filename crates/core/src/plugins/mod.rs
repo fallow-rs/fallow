@@ -325,6 +325,13 @@ fn push_tooling_trace_credits(
     push_types_trace_credits(provenance, plugin_result);
     push_catalogue_trace_credits(provenance, root, &manifests, plugin_result);
     push_implicit_trace_credits(provenance, root, &manifests);
+    trace_provenance::push_config_reference_trace_credits(
+        provenance,
+        root,
+        &manifests,
+        plugin_result,
+    );
+    trace_provenance::push_platform_binary_trace_credits(provenance, root, &manifests);
 }
 
 /// Record the credit of each implicit dependency, such as `react-dom` or an
@@ -1765,8 +1772,8 @@ pub(crate) use alias_replacement::clear_tsconfig_cache;
 #[cfg(test)]
 use compiled_path_rule::matches_segment_regex;
 pub(crate) use compiled_path_rule::{CompiledPathRule, ExcludeCache, RuleExcludes};
-pub use config_dependencies::RequiredDependency;
 use config_dependencies::add_import_referenced_dependencies;
+pub use config_dependencies::{DependencyReference, RequiredDependency};
 pub use federation_source::{FederationSource, FederationSourceTarget};
 pub(crate) use module_federation::runtime_remotes;
 pub(crate) use path_rule_index::PathRuleIndex;

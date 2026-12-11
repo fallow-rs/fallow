@@ -1,0 +1,25 @@
+{
+  "name": "config-reference-trace-credit",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "mocha",
+    "size": "size-limit"
+  },
+  "size-limit": [
+    {
+      "path": "src/index.ts"
+    }
+  ],
+  "devDependencies": {
+    "@size-limit/preset-small-lib": "11.0.0",
+    "left-pad": "1.3.0",
+    "mocha": "10.0.0",
+    "raw-loader": "4.0.0",
+    "size-limit": "11.0.0",
+    "tsx": "4.0.0"
+  },
+  "optionalDependencies": {
+    "@esbuild/darwin-arm64": "0.20.0",
+    "is-even": "1.0.0"
+  }
+}

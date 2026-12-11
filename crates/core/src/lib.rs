@@ -588,7 +588,7 @@ impl<'a> AnalysisSession<'a> {
         trace_pipeline_profile(&profile);
 
         let mut trace_provenance = plugins::trace_provenance::build_trace_provenance(
-            &self.config.root,
+            self.config,
             self.files(),
             self.workspaces(),
             &core.modules,
@@ -609,10 +609,9 @@ impl<'a> AnalysisSession<'a> {
             retain_modules,
         );
         output.trace_provenance = trace_provenance;
-        output.trace_provenance.push_signature_backed_types(
-            &self.config.root,
-            std::mem::take(&mut output.results.signature_backed_types),
-        );
+        output
+            .trace_provenance
+            .take_analysis_facts(&self.config.root, &mut output.results);
         Ok(output)
     }
 }

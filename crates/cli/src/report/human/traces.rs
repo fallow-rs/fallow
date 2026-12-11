@@ -792,7 +792,43 @@ fn describe_tooling_credit(credit: &fallow_types::trace::ToolingCredit) -> Strin
             "Credited as the automatic JSX runtime of {file}, selected by the {plugin} plugin in {}.",
             config.display()
         ),
+        ("config-reference", config, reference) => describe_config_reference(
+            credit.plugin.as_deref(),
+            config.as_deref(),
+            reference.as_deref(),
+        ),
+        ("platform-binary", Some(manifest), _) => format!(
+            "Credited as a platform binary: {} lists it in optionalDependencies, and the package manager installs only the binary for the host.",
+            manifest.display()
+        ),
+        ("workspace-link", _, _) => {
+            "Credited as a workspace link: the root package.json link: or file: entry is the only declaration of the workspace.".to_string()
+        }
+        ("iconify-icons", _, _) => {
+            "Credited as an Iconify icon set that a source file uses by icon name.".to_string()
+        }
+        ("inline-loader", _, _) => {
+            "Credited as a loader that an inline loader request in an import names.".to_string()
+        }
         (reason, _, _) => format!("Credited as tooling ({reason})."),
+    }
+}
+
+fn describe_config_reference(
+    plugin: Option<&str>,
+    config: Option<&Path>,
+    reference: Option<&str>,
+) -> String {
+    let by = plugin.map_or_else(String::new, |plugin| format!(" of the {plugin} plugin"));
+    let source = config.map_or_else(
+        || format!("a config{by}"),
+        |config| format!("{}{by}", config.display()),
+    );
+    match reference {
+        Some(needed) => {
+            format!("Credited because {source} needs {needed}, and this package also provides it.")
+        }
+        None => format!("Credited because {source} names it."),
     }
 }
 

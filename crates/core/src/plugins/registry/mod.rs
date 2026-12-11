@@ -479,6 +479,8 @@ pub struct AggregatedPluginResult {
     pub package_referenced_dependencies: Vec<(PathBuf, String)>,
     /// Packages that a config needs installed, with the config location.
     pub required_dependencies: Vec<super::RequiredDependency>,
+    /// The plugin and file behind each config-credited name, for the trace.
+    pub dependency_references: Vec<super::DependencyReference>,
     /// Additional always-used files discovered from config parsing: (pattern, plugin_name).
     pub discovered_always_used: Vec<(String, String)>,
     /// Setup files discovered from config parsing: (path, plugin_name).

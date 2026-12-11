@@ -65,7 +65,7 @@ mod unused_component_emit;
 mod unused_component_input;
 mod unused_component_output;
 mod unused_component_prop;
-mod unused_deps;
+pub(crate) mod unused_deps;
 mod unused_exports;
 mod unused_files;
 mod unused_load_data_key;

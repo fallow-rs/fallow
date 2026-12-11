@@ -16,7 +16,8 @@ impl AggregatedPluginResult {
     /// deduplicate the incoming values against the contents already in `self`,
     /// matching the pre-#444 `seen`-set behavior. `entry_point_roles` is
     /// first-writer-wins.
-    pub(crate) fn merge_into(&mut self, other: Self) {
+    pub(crate) fn merge_into(&mut self, mut other: Self) {
+        self.merge_dependency_credits(&mut other);
         let Self {
             entry_patterns,
             // Only the config pass of one plugin run reads this field.
@@ -31,9 +32,11 @@ impl AggregatedPluginResult {
             config_export_credits,
             used_class_members,
             framework_class_member_contracts,
-            referenced_dependencies,
-            package_referenced_dependencies,
-            required_dependencies,
+            // `merge_dependency_credits` moved these fields.
+            referenced_dependencies: _,
+            package_referenced_dependencies: _,
+            required_dependencies: _,
+            dependency_references: _,
             discovered_always_used,
             setup_files,
             tooling_dependencies,
@@ -79,10 +82,6 @@ impl AggregatedPluginResult {
             &mut self.framework_class_member_contracts,
             framework_class_member_contracts,
         );
-        self.referenced_dependencies.extend(referenced_dependencies);
-        self.package_referenced_dependencies
-            .extend(package_referenced_dependencies);
-        push_missing(&mut self.required_dependencies, required_dependencies);
         self.discovered_always_used.extend(discovered_always_used);
         self.setup_files.extend(setup_files);
         self.tooling_dependencies.extend(tooling_dependencies);
@@ -119,5 +118,20 @@ impl AggregatedPluginResult {
         push_missing(&mut self.web_server_app_dirs, web_server_app_dirs);
         push_missing(&mut self.config_diagnostics, config_diagnostics);
         self.resolved_config_files.extend(resolved_config_files);
+    }
+
+    /// Move the fields of `other` that credit a dependency name without an
+    /// import into `self`.
+    fn merge_dependency_credits(&mut self, other: &mut Self) {
+        self.referenced_dependencies
+            .append(&mut other.referenced_dependencies);
+        self.package_referenced_dependencies
+            .append(&mut other.package_referenced_dependencies);
+        push_missing(
+            &mut self.required_dependencies,
+            std::mem::take(&mut other.required_dependencies),
+        );
+        self.dependency_references
+            .append(&mut other.dependency_references);
     }
 }

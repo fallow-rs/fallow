@@ -17,7 +17,7 @@ pub(super) fn is_optional_platform_binary(location: &DependencyLocation, dep: &s
 /// suffixed packages with a non-empty stem (such as `@rollup/rollup-linux-x64-gnu`
 /// or `esbuild-darwin-arm64`).
 #[must_use]
-pub(super) fn is_platform_binary_package(name: &str) -> bool {
+pub fn is_platform_binary_package(name: &str) -> bool {
     let (is_scoped, basename) = if let Some(rest) = name.strip_prefix('@') {
         let Some((scope, pkg)) = rest.split_once('/') else {
             return false;

@@ -40,6 +40,23 @@ pub struct RequiredDependency {
     pub provided_by: &'static [&'static str],
 }
 
+/// A dependency name that an active plugin credits from a config or a
+/// package.json, with the plugin and the file. The trace reads it to name
+/// the config that makes the unused-dependency check credit the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyReference {
+    /// The credited package name.
+    pub name: String,
+    /// The plugin that read the file.
+    pub plugin: String,
+    /// The absolute path of the config or the package.json. `None` when the
+    /// plugin read package.json metadata without a file path.
+    pub config: Option<PathBuf>,
+    /// The absolute path of the one `package.json` that the credit applies
+    /// to. `None` when the credit applies to every manifest.
+    pub manifest: Option<PathBuf>,
+}
+
 impl RequiredDependency {
     /// Build a requirement at byte `offset` of the config `source`.
     #[must_use]
