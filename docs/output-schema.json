@@ -24283,14 +24283,14 @@
         },
         "stale": {
           "type": "integer",
-          "description": "Markers that also appear as stale-suppression findings this run. This\nis a join against the existing stale-suppression detector's output\n(matched by file and kind), not a new detection. The dead-code run\ndoes not check `code-duplication` markers, so this count leaves them\nout. `fallow dupes` reports a stale `code-duplication` marker."
+          "description": "Markers that also appear as stale-suppression findings in this run.\nJoins against the dead-code stale-suppression detector by file and kind.\nThe dead-code stale check skips non-core marker kinds (such as\n`code-duplication`, `complexity`, or dependency kinds), so this count\nleaves them out and `stale_unchecked_kinds` lists every present skipped\nkind. `fallow dupes` reports stale `code-duplication` markers."
         },
         "stale_unchecked_kinds": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Suppression kinds whose staleness could not be fully checked in this\nrun (for example when type-aware refinement degraded or hit query\ncapacity for suppressed candidates). Omitted when empty so healthy runs\nstay byte-identical."
+          "description": "Suppression kinds whose staleness could not be fully checked in this\nrun.\n\nIncludes marker kinds present in scope that the dead-code stale check\nskips (such as `code-duplication`, `complexity`, or dependency kinds),\nplus core kinds where type-aware refinement degraded or hit query\ncapacity for at least one suppressed group. A kind with a partial\ntype-aware gap can contribute verified stale markers to `stale` and\nstill appear here. Omitted when empty so runs where every marker in\nscope was checked stay byte-identical."
         },
         "by_kind": {
           "type": "array",

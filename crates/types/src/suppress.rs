@@ -338,6 +338,17 @@ impl IssueKind {
         Self::LowSignalTest,
     ];
 
+    /// Whether dead-code stale-suppression detection skips this kind.
+    ///
+    /// Non-core kinds are checked by other commands (`fallow dupes`,
+    /// `fallow health`, `fallow flags`, `fallow audit`) or are manifest-level
+    /// rules with no file-scoped core detector consuming them via
+    /// `SuppressionContext`.
+    #[must_use]
+    pub fn is_non_core_stale_kind(self) -> bool {
+        NON_CORE_KINDS.contains(&self)
+    }
+
     /// Parse an issue kind from the string tokens used in CLI output and suppression comments.
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
@@ -563,6 +574,46 @@ impl SuppressionTarget {
         }
     }
 }
+
+/// Issue kinds whose staleness dead-code analysis does not check.
+///
+/// Covers kinds checked outside dead-code detection (`fallow dupes`,
+/// `fallow health`, `fallow flags`, `fallow audit`) and manifest-level rules
+/// with no file-scoped core detector. Both core stale-suppression filtering
+/// and `fallow suppressions` inventory reporting read this list so they stay
+/// in sync.
+pub const NON_CORE_KINDS: &[IssueKind] = &[
+    IssueKind::SharedState,
+    IssueKind::Complexity,
+    IssueKind::CoverageGaps,
+    IssueKind::FeatureFlag,
+    IssueKind::CodeDuplication,
+    IssueKind::CssTokenDrift,
+    IssueKind::CssDuplicateBlock,
+    IssueKind::CssSelectorComplexity,
+    IssueKind::CssDeadSurface,
+    IssueKind::CssBrokenReference,
+    IssueKind::UnusedDependency,
+    IssueKind::UnusedDevDependency,
+    IssueKind::UnlistedDependency,
+    IssueKind::UnlistedBinary,
+    IssueKind::TypeOnlyDependency,
+    IssueKind::TestOnlyDependency,
+    IssueKind::DevDependencyInProduction,
+    IssueKind::PnpmCatalogEntry,
+    IssueKind::EmptyCatalogGroup,
+    IssueKind::UnresolvedCatalogReference,
+    IssueKind::UnusedDependencyOverride,
+    IssueKind::MisconfiguredDependencyOverride,
+    IssueKind::StaleSuppression,
+    // Diff-risk rules: `fallow audit` consumes these tokens from the head
+    // text of changed files, so no core detector checks them.
+    IssueKind::WeakenedTests,
+    IssueKind::AddedSuppression,
+    IssueKind::TestOnlyBranch,
+    IssueKind::DivergedCloneSibling,
+    IssueKind::AddedDependency,
+];
 
 /// Convert an [`IssueKind`] to its canonical suppression token.
 #[must_use]

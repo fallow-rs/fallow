@@ -20,44 +20,6 @@ use crate::results::{
     SuppressionOrigin,
 };
 
-/// Issue kinds whose suppression is not checked via `SuppressionContext`
-/// in `find_dead_code_full`. Excludes CLI-side kinds (checked in health/flags
-/// commands) and dependency-level kinds (not file-scoped, suppression never
-/// consumed by core detectors). Without this exclusion, these suppressions
-/// would always appear stale since no core detector checks them.
-const NON_CORE_KINDS: &[IssueKind] = &[
-    IssueKind::SharedState,
-    IssueKind::Complexity,
-    IssueKind::CoverageGaps,
-    IssueKind::FeatureFlag,
-    IssueKind::CodeDuplication,
-    IssueKind::CssTokenDrift,
-    IssueKind::CssDuplicateBlock,
-    IssueKind::CssSelectorComplexity,
-    IssueKind::CssDeadSurface,
-    IssueKind::CssBrokenReference,
-    IssueKind::UnusedDependency,
-    IssueKind::UnusedDevDependency,
-    IssueKind::UnlistedDependency,
-    IssueKind::UnlistedBinary,
-    IssueKind::TypeOnlyDependency,
-    IssueKind::TestOnlyDependency,
-    IssueKind::DevDependencyInProduction,
-    IssueKind::PnpmCatalogEntry,
-    IssueKind::EmptyCatalogGroup,
-    IssueKind::UnresolvedCatalogReference,
-    IssueKind::UnusedDependencyOverride,
-    IssueKind::MisconfiguredDependencyOverride,
-    IssueKind::StaleSuppression,
-    // The diff-risk rules: `fallow audit` consumes these tokens from the head
-    // text of changed files, so no core detector checks them.
-    IssueKind::WeakenedTests,
-    IssueKind::AddedSuppression,
-    IssueKind::TestOnlyBranch,
-    IssueKind::DivergedCloneSibling,
-    IssueKind::AddedDependency,
-];
-
 /// Suppression context that tracks which suppressions are consumed by detectors.
 ///
 /// Wraps the per-file suppression map and records, via `AtomicBool` flags,
@@ -804,7 +766,7 @@ fn stale_entry_for_suppression(
     warned: &mut FxHashSet<(String, String)>,
 ) -> Option<StaleSuppression> {
     if let Some(kind) = s.issue_kind_target()
-        && NON_CORE_KINDS.contains(&kind)
+        && kind.is_non_core_stale_kind()
     {
         return None;
     }
@@ -1120,7 +1082,7 @@ mod tests {
 
         for &kind in IssueKind::ALL {
             let in_core = core_kinds.contains(&kind);
-            let in_non_core = NON_CORE_KINDS.contains(&kind);
+            let in_non_core = kind.is_non_core_stale_kind();
             assert!(
                 in_core != in_non_core,
                 "IssueKind::{kind:?} must be in exactly one of core_kinds and NON_CORE_KINDS \

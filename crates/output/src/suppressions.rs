@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_types::results::{ActiveSuppression, StaleSuppression, SuppressionOrigin};
 use fallow_types::serde_path;
+use fallow_types::suppress::{IssueKind, issue_kind_to_kebab};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
@@ -65,16 +66,23 @@ pub struct SuppressionInventorySummary {
     pub files: usize,
     /// Markers without a human-authored `--` reason.
     pub without_reason: usize,
-    /// Markers that also appear as stale-suppression findings this run. This
-    /// is a join against the existing stale-suppression detector's output
-    /// (matched by file and kind), not a new detection. The dead-code run
-    /// does not check `code-duplication` markers, so this count leaves them
-    /// out. `fallow dupes` reports a stale `code-duplication` marker.
+    /// Markers that also appear as stale-suppression findings in this run.
+    /// Joins against the dead-code stale-suppression detector by file and kind.
+    /// The dead-code stale check skips non-core marker kinds (such as
+    /// `code-duplication`, `complexity`, or dependency kinds), so this count
+    /// leaves them out and `stale_unchecked_kinds` lists every present skipped
+    /// kind. `fallow dupes` reports stale `code-duplication` markers.
     pub stale: usize,
     /// Suppression kinds whose staleness could not be fully checked in this
-    /// run (for example when type-aware refinement degraded or hit query
-    /// capacity for suppressed candidates). Omitted when empty so healthy runs
-    /// stay byte-identical.
+    /// run.
+    ///
+    /// Includes marker kinds present in scope that the dead-code stale check
+    /// skips (such as `code-duplication`, `complexity`, or dependency kinds),
+    /// plus core kinds where type-aware refinement degraded or hit query
+    /// capacity for at least one suppressed group. A kind with a partial
+    /// type-aware gap can contribute verified stale markers to `stale` and
+    /// still appear here. Omitted when empty so runs where every marker in
+    /// scope was checked stay byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale_unchecked_kinds: Vec<String>,
     /// Marker counts per suppressed kind, sorted by count (descending) then
@@ -267,6 +275,7 @@ fn build_summary(
         })
         .collect();
     by_kind.sort_by(|a, b| b.count.cmp(&a.count).then(a.kind.cmp(&b.kind)));
+    extend_non_core_unchecked_kinds(sorted, &mut stale_unchecked_kinds);
     stale_unchecked_kinds.sort_unstable();
     stale_unchecked_kinds.dedup();
 
@@ -277,6 +286,33 @@ fn build_summary(
         stale: stale_join_count(sorted, stale),
         stale_unchecked_kinds,
         by_kind,
+    }
+}
+
+/// Append unique canonical kebab-case names of non-core issue kinds present
+/// among effective active suppressions in scope. Dead-code stale detection
+/// skips `NON_CORE_KINDS`, and malformed range markers
+/// (`range_problem.is_some()`) have no effect.
+fn extend_non_core_unchecked_kinds(
+    sorted: &[&ActiveSuppression],
+    stale_unchecked_kinds: &mut Vec<String>,
+) {
+    let mut seen: FxHashSet<&'static str> = FxHashSet::default();
+    for supp in sorted {
+        if supp.range_problem.is_some() {
+            continue;
+        }
+        let Some(token) = supp.kind.as_deref() else {
+            continue;
+        };
+        if let Some(kind) = IssueKind::parse(token)
+            && kind.is_non_core_stale_kind()
+        {
+            let canonical = issue_kind_to_kebab(kind);
+            if seen.insert(canonical) {
+                stale_unchecked_kinds.push(canonical.to_owned());
+            }
+        }
     }
 }
 
@@ -534,6 +570,58 @@ mod tests {
         assert_eq!(
             value["summary"]["stale_unchecked_kinds"],
             serde_json::json!(["unused-class-member", "unused-export"])
+        );
+    }
+
+    #[test]
+    fn non_core_active_kinds_populate_stale_unchecked_kinds_and_skip_range_problems() {
+        let mut malformed = active("/repo/b.ts", 1, Some("code-duplication"), None, false);
+        malformed.range_problem =
+            Some(fallow_types::suppress::RangeMarkerProblemKind::UnclosedStart);
+        let actives = vec![
+            active("/repo/a.ts", 2, Some("code-duplication"), None, false),
+            active("/repo/a.ts", 5, Some("complexity"), None, false),
+            active("/repo/a.ts", 8, Some("unused-export"), None, false),
+            malformed,
+        ];
+        let output = build_suppression_inventory_output(SuppressionInventoryOutputInput {
+            active: &actives,
+            stale: &[],
+            root: Path::new("/repo"),
+            request_outcomes: None,
+            stale_unchecked_kinds: vec!["unused-class-member".to_owned()],
+        });
+        let value = serialize_suppression_inventory_json_output(output, None)
+            .expect("suppression inventory output should serialize");
+        assert_eq!(
+            value["summary"]["stale_unchecked_kinds"],
+            serde_json::json!(["code-duplication", "complexity", "unused-class-member"])
+        );
+
+        let malformed_only = vec![ActiveSuppression {
+            path: PathBuf::from("/repo/b.ts"),
+            kind: Some("code-duplication".to_owned()),
+            is_file_level: false,
+            reason: None,
+            comment_line: 1,
+            range_end_line: None,
+            range_problem: Some(fallow_types::suppress::RangeMarkerProblemKind::UnclosedStart),
+        }];
+        let malformed_output =
+            build_suppression_inventory_output(SuppressionInventoryOutputInput {
+                active: &malformed_only,
+                stale: &[],
+                root: Path::new("/repo"),
+                request_outcomes: None,
+                stale_unchecked_kinds: Vec::new(),
+            });
+        let malformed_value = serialize_suppression_inventory_json_output(malformed_output, None)
+            .expect("suppression inventory output should serialize");
+        assert!(
+            malformed_value["summary"]
+                .get("stale_unchecked_kinds")
+                .is_none(),
+            "range-problem markers have no effect and must not populate stale_unchecked_kinds"
         );
     }
 }

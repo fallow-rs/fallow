@@ -1176,9 +1176,14 @@ pub enum Command {
 
     /// List active `fallow-ignore` suppression markers (read-only).
     ///
-    /// Lists every `fallow-ignore-next-line` and `fallow-ignore-file` marker in
-    /// analyzed files with line, kind, level, and reason, plus project totals
-    /// and stale-suppression cross-references. Exits 0 on normal inventory
+    /// Lists every `fallow-ignore-next-line`, `fallow-ignore-file`, and
+    /// `fallow-ignore-start`/`fallow-ignore-end` marker in analyzed files with
+    /// line, kind, level, and reason, plus project totals and a stale
+    /// cross-reference. `summary.stale` counts markers checked by the dead-code
+    /// stale pass; marker kinds that pass skips (such as `code-duplication`,
+    /// `complexity`, or dependency kinds, where `fallow dupes` checks
+    /// `code-duplication`) and core kinds with unverified type-aware groups
+    /// appear in `summary.stale_unchecked_kinds`. Exits 0 on normal inventory
     /// output; exits 2 on invalid input or when `--type-aware-require complete`
     /// fails. Supports `--root`, `--format` (`human` or `json`), `--workspace`,
     /// `--changed-workspaces`, `--changed-since`, `--type-aware`,

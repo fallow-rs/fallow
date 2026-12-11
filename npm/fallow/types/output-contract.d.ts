@@ -22350,18 +22350,25 @@ files: number
  */
 without_reason: number
 /**
- * Markers that also appear as stale-suppression findings this run. This
- * is a join against the existing stale-suppression detector's output
- * (matched by file and kind), not a new detection. The dead-code run
- * does not check `code-duplication` markers, so this count leaves them
- * out. `fallow dupes` reports a stale `code-duplication` marker.
+ * Markers that also appear as stale-suppression findings in this run.
+ * Joins against the dead-code stale-suppression detector by file and kind.
+ * The dead-code stale check skips non-core marker kinds (such as
+ * `code-duplication`, `complexity`, or dependency kinds), so this count
+ * leaves them out and `stale_unchecked_kinds` lists every present skipped
+ * kind. `fallow dupes` reports stale `code-duplication` markers.
  */
 stale: number
 /**
  * Suppression kinds whose staleness could not be fully checked in this
- * run (for example when type-aware refinement degraded or hit query
- * capacity for suppressed candidates). Omitted when empty so healthy runs
- * stay byte-identical.
+ * run.
+ *
+ * Includes marker kinds present in scope that the dead-code stale check
+ * skips (such as `code-duplication`, `complexity`, or dependency kinds),
+ * plus core kinds where type-aware refinement degraded or hit query
+ * capacity for at least one suppressed group. A kind with a partial
+ * type-aware gap can contribute verified stale markers to `stale` and
+ * still appear here. Omitted when empty so runs where every marker in
+ * scope was checked stay byte-identical.
  */
 stale_unchecked_kinds?: string[]
 /**
