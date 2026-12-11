@@ -1,0 +1,3 @@
+### Added
+
+- **Fallow now reads the grouped `overrides` and `catalog` forms of pnpm 12 in `pnpm-workspace.yaml`.** pnpm 12.24.0 and later read override entries from `overrides.rules` and default catalog entries from `catalog.entries` when that key holds a mapping. Before, Fallow read `rules`, `unused`, `mode`, and `defaultSaveTarget` as package names and reported them, and it did not check the nested entries. Now `unused-dependency-override`, `misconfigured-dependency-override`, `unused-catalog-entry`, `unresolved-catalog-reference`, and `fallow fix` use the nested entries. The flat forms do not change. (Closes [#6232](https://github.com/fallow-rs/fallow/issues/6232))

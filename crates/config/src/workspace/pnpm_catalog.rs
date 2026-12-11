@@ -19,6 +19,12 @@
 //!     react-dom: ^17.0.2
 //! ```
 //!
+//! pnpm 12.24.0 and later also accept a grouped form of the default
+//! catalog. The entries are in `catalog.entries`, and the keys `mode`,
+//! `defaultSaveTarget` and `unused` next to it are settings. pnpm uses this
+//! form only when `entries` holds a mapping. Named catalogs have no grouped
+//! form.
+//!
 //! Workspace packages reference catalog entries from their `dependencies`
 //! (and friends) with the `catalog:` protocol:
 //!
