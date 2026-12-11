@@ -13,8 +13,8 @@ use super::{
     Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepStatus,
 };
 use crate::setup_hooks::{
-    AGENTS_BLOCK_START, AgentsOutcome, remove_managed_block, strip_managed_block,
-    upsert_managed_block,
+    AGENTS_BLOCK_START, AgentsOutcome, agents_block_body, agents_block_strict,
+    remove_managed_block, strip_managed_block, upsert_managed_block,
 };
 use crate::state_file::read_optional_text;
 
@@ -74,6 +74,9 @@ fn install_agents_guide(ctx: &Ctx) -> StepReport {
         Ok(existing) => existing,
         Err(error) => return failed(ctx, &path, error),
     };
+    // The guide step runs before the hooks step, so an installed gate script
+    // still holds the strict mode that a plain reinstall keeps.
+    let body = agents_block_body(&ctx.root, agents_block_strict(&ctx.root, ctx.strict));
 
     if existing.is_none() {
         if ctx.dry_run {
@@ -84,7 +87,7 @@ fn install_agents_guide(ctx: &Ctx) -> StepReport {
         if let Err(error) = std::fs::write(&path, guide) {
             return failed(ctx, &path, error);
         }
-        if let Err(error) = upsert_managed_block(&path, false) {
+        if let Err(error) = upsert_managed_block(&path, &body, false) {
             return failed(ctx, &path, error);
         }
         return match stamp_authored(&path) {
@@ -93,7 +96,7 @@ fn install_agents_guide(ctx: &Ctx) -> StepReport {
         };
     }
 
-    match upsert_managed_block(&path, ctx.dry_run) {
+    match upsert_managed_block(&path, &body, ctx.dry_run) {
         Ok(AgentsOutcome::Inserted | AgentsOutcome::Replaced) => base.detail("fallow checks block"),
         Ok(AgentsOutcome::Unchanged) => base.with_status(StepStatus::Unchanged),
         Ok(AgentsOutcome::MalformedPreserved) => base

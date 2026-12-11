@@ -102,6 +102,66 @@ fn managed_agents_block_states_the_gate_and_points_to_the_skill() {
     }
 }
 
+/// The managed block states the runtime-error behavior of the gate that the
+/// same install writes, for every harness, and names the config file of the
+/// project (issue #6234).
+#[test]
+fn managed_agents_block_follows_strict_mode_and_config_format() {
+    for harness in [Harness::Claude, Harness::Codex, Harness::Cursor] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".fallowrc.json"), "{}\n").unwrap();
+        let mut install = ctx(dir.path(), Mode::Install);
+        install.strict = Some(true);
+        guide::install(&install, &[harness]);
+        let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+        assert!(
+            agents.contains(
+                "a runtime error, an unexpected exit code, or an unreadable report also blocks"
+            ),
+            "{harness:?}: strict block must say a runtime error blocks:\n{agents}"
+        );
+        assert!(
+            !agents.contains("does not block."),
+            "{harness:?}:\n{agents}"
+        );
+        assert!(
+            agents.contains("`\"audit\": { \"gate\": \"all\" }` in `.fallowrc.json`"),
+            "{harness:?}: block must name the JSON config:\n{agents}"
+        );
+        assert!(!agents.contains("fallow.toml"), "{harness:?}:\n{agents}");
+
+        install.strict = Some(false);
+        guide::install(&install, &[harness]);
+        let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+        assert!(
+            agents.contains(
+                "A JSON runtime error such as `{ \"error\": true, ... }` does not block."
+            ),
+            "{harness:?}: --no-strict block:\n{agents}"
+        );
+    }
+}
+
+/// Without `--strict` or `--no-strict`, the block keeps the strict mode of an
+/// installed gate, as the gate script does.
+#[test]
+fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let hooks = dir.path().join(".claude").join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(
+        hooks.join("fallow-gate.sh"),
+        crate::setup_hooks::render_gate_script(false, None, true),
+    )
+    .unwrap();
+    guide::install(&ctx(dir.path(), Mode::Install), &[Harness::Claude]);
+    let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+    assert!(
+        agents.contains("also blocks"),
+        "block must follow the strict gate:\n{agents}"
+    );
+}
+
 #[test]
 fn guide_uninstall_deletes_authored_files_but_keeps_edited_ones() {
     let dir = tempfile::tempdir().unwrap();
