@@ -1,0 +1,267 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+  approveNpmStage,
+  checkReleaseRun,
+  checkStages,
+  parseArguments,
+  parseStages,
+  tarballUrl,
+} from "./approve-npm-stage.mjs";
+
+const VERSION = "3.58.0";
+const STAGE_ID = "0b6f1c2e-1111-4222-8333-944455556666";
+const COMMIT = "c".repeat(40);
+const RUN_ID = "42";
+const PINNED = { "@fallow-cli/linux-x64-gnu": VERSION, "@fallow-cli/darwin-arm64": VERSION };
+
+const stage = (fields = {}) => ({
+  id: STAGE_ID,
+  packageName: "fallow",
+  version: VERSION,
+  tag: "latest",
+  actor: "GitHub Actions",
+  actorType: "trusted publisher",
+  ...fields,
+});
+
+const stageList = (...stages) => JSON.stringify(stages);
+
+const RUN_VIEW = {
+  workflowName: "Release",
+  event: "workflow_dispatch",
+  headBranch: "main",
+  headSha: COMMIT,
+  displayTitle: `Release v${VERSION} from ${COMMIT}`,
+};
+
+/**
+ * A fake `run` for npm, gh and tar. `stages` is a queue of `npm stage list`
+ * outputs; the last one repeats. Only the release run and its `npm-tarballs`
+ * artifact download a tarball; any other download target throws.
+ */
+const fakeRun = ({
+  stages,
+  built = "tarball",
+  staged = "tarball",
+  view = {},
+  loggedIn = true,
+  runView = {},
+}) => {
+  const calls = [];
+  const queue = [...stages];
+  const replies = new Map([
+    ["npm whoami", () => (loggedIn ? "maintainer\n" : fail("npm whoami exited with 1"))],
+    ["npm stage list fallow --json", () => (queue.length > 1 ? queue.shift() : queue[0])],
+    [
+      `gh run view ${RUN_ID} --json workflowName,event,headBranch,headSha,displayTitle`,
+      () => JSON.stringify({ ...RUN_VIEW, ...runView }),
+    ],
+    [`npm stage approve ${STAGE_ID}`, () => ""],
+    [`npm view fallow@${VERSION} version`, () => `${view.version ?? VERSION}\n`],
+    [
+      `npm view fallow@${VERSION} dist.attestations.provenance.predicateType`,
+      () => `${view.predicate ?? "https://slsa.dev/provenance/v1"}\n`,
+    ],
+  ]);
+  const run = (command, args, options = {}) => {
+    calls.push({ command, args, options });
+    const key = `${command} ${args.join(" ")}`;
+    if (replies.has(key)) return replies.get(key)();
+    if (key.startsWith(`gh run download ${RUN_ID} --name npm-tarballs --dir `)) {
+      const dir = args.at(-1);
+      mkdirSync(join(dir, "20-cli-root"), { recursive: true });
+      writeFileSync(join(dir, "20-cli-root", `fallow-${VERSION}.tgz`), built);
+      return "";
+    }
+    if (key === `npm stage download ${STAGE_ID}`) {
+      writeFileSync(join(options.cwd, `fallow-${VERSION}-${STAGE_ID}.tgz`), staged);
+      return "";
+    }
+    if (command === "tar" && args[0] === "-xzOf" && args[2] === "package/package.json") {
+      return JSON.stringify({ name: "fallow", version: VERSION, optionalDependencies: PINNED });
+    }
+    throw new Error(`unexpected command: ${key}`);
+  };
+  return { run, calls };
+};
+
+const fail = (message) => {
+  throw new Error(message);
+};
+
+const deps = (run, { missing = null, workDirs = [] } = {}) => {
+  let clock = 0;
+  return {
+    run,
+    status: async (url) => (missing && url.includes(missing) ? 404 : 200),
+    log: () => {},
+    now: () => clock,
+    wait: async (ms) => {
+      clock += ms;
+    },
+    tempDir: () => {
+      const dir = mkdtempSync(join(tmpdir(), "approve-stage-test-"));
+      workDirs.push(dir);
+      return dir;
+    },
+  };
+};
+
+const options = {
+  version: VERSION,
+  run: RUN_ID,
+  commit: COMMIT,
+  repo: null,
+  waitMinutes: 1,
+  pollSeconds: 30,
+};
+
+const approved = (calls) => calls.some((call) => call.args.join(" ").startsWith("stage approve"));
+
+test("parseStages reads the JSON stage list", () => {
+  assert.deepEqual(parseStages(stageList(stage())), [stage()]);
+  assert.deepEqual(parseStages("[]"), []);
+  assert.throws(() => parseStages("{}"), /list/u);
+});
+
+test("checkStages waits, fails on a foreign or second stage, and accepts one match", () => {
+  assert.equal(checkStages([], VERSION).state, "wait");
+  for (const fields of [
+    { version: "3.57.0" },
+    { packageName: "other" },
+    { tag: "next" },
+    { actor: "a-person" },
+    { actor: undefined },
+  ]) {
+    assert.equal(checkStages([stage(fields)], VERSION).state, "fail", JSON.stringify(fields));
+  }
+  assert.equal(checkStages([stage(), stage({ id: "x" })], VERSION).state, "fail");
+  assert.deepEqual(checkStages([stage()], VERSION), { state: "ready", id: STAGE_ID });
+});
+
+test("checkReleaseRun requires the release dispatch of the version and commit", () => {
+  assert.equal(checkReleaseRun(RUN_VIEW, VERSION, COMMIT), null);
+  for (const [field, value] of [
+    ["workflowName", "CI"],
+    ["event", "push"],
+    ["headBranch", "feature"],
+    ["headSha", "d".repeat(40)],
+    ["displayTitle", "Check registry identities from x"],
+  ]) {
+    assert.match(
+      checkReleaseRun({ ...RUN_VIEW, [field]: value }, VERSION, COMMIT),
+      new RegExp(field, "u"),
+    );
+  }
+});
+
+test("parseArguments requires the version, the run and the commit", () => {
+  const rest = ["--run", RUN_ID, "--commit", COMMIT];
+  assert.throws(() => parseArguments([]), /--version/u);
+  assert.throws(() => parseArguments(["--version", "3.58", ...rest]), /--version/u);
+  assert.throws(() => parseArguments(["--version", VERSION, "--commit", COMMIT]), /--run/u);
+  assert.throws(
+    () => parseArguments(["--version", VERSION, "--run", "abc", "--commit", COMMIT]),
+    /--run/u,
+  );
+  assert.throws(() => parseArguments(["--version", VERSION, "--run", RUN_ID]), /--commit/u);
+  assert.throws(
+    () => parseArguments(["--version", VERSION, "--run", RUN_ID, "--commit", "abc"]),
+    /--commit/u,
+  );
+  assert.equal(parseArguments(["--version", `v${VERSION}`, ...rest]).version, VERSION);
+});
+
+test("approves after the stage appears and the digests match, then removes the downloads", async () => {
+  const workDirs = [];
+  const { run, calls } = fakeRun({ stages: ["[]", stageList(stage())] });
+  const result = await approveNpmStage(options, deps(run, { workDirs }));
+  assert.equal(result.stageId, STAGE_ID);
+  const approve = calls.find((call) => call.args.join(" ") === `stage approve ${STAGE_ID}`);
+  assert.ok(approve, "the script must approve the stage");
+  assert.equal(approve.options.inherit, true, "npm 2FA needs the terminal");
+  assert.ok(workDirs.length > 0 && workDirs.every((dir) => !existsSync(dir)));
+});
+
+test("never reads artifacts of a run of another commit", async () => {
+  const { run, calls } = fakeRun({
+    stages: [stageList(stage())],
+    runView: { headSha: "d".repeat(40) },
+  });
+  await assert.rejects(approveNpmStage(options, deps(run)), /headSha/u);
+  assert.ok(!calls.some((call) => call.args[1] === "download") && !approved(calls));
+});
+
+test("never approves on a digest mismatch, and removes the downloads", async () => {
+  const workDirs = [];
+  const { run, calls } = fakeRun({ stages: [stageList(stage())], staged: "other bytes" });
+  await assert.rejects(
+    approveNpmStage(options, deps(run, { workDirs })),
+    new RegExp(`differs.*npm stage reject ${STAGE_ID}`, "u"),
+  );
+  assert.ok(!approved(calls));
+  assert.ok(workDirs.every((dir) => !existsSync(dir)));
+});
+
+test("never approves a stage at another version or tag, or a second stage", async () => {
+  for (const stages of [
+    stageList(stage({ version: "3.57.0" })),
+    stageList(stage({ tag: "next" })),
+    stageList(stage(), stage({ id: "x" })),
+  ]) {
+    const { run, calls } = fakeRun({ stages: [stages] });
+    await assert.rejects(approveNpmStage(options, deps(run)), /Do not approve/u);
+    assert.ok(!approved(calls));
+  }
+});
+
+test("never approves a stage that the workflow identity did not make", async () => {
+  const { run, calls } = fakeRun({ stages: [stageList(stage({ actor: "a-person" }))] });
+  await assert.rejects(approveNpmStage(options, deps(run)), /staged by 'a-person'/u);
+  assert.ok(!approved(calls));
+});
+
+test("never approves while a pinned platform package is not public", async () => {
+  const { run, calls } = fakeRun({ stages: [stageList(stage())] });
+  await assert.rejects(
+    approveNpmStage(options, deps(run, { missing: "darwin-arm64" })),
+    /@fallow-cli\/darwin-arm64@3\.58\.0 is not public \(HTTP 404\)/u,
+  );
+  assert.ok(!approved(calls));
+});
+
+test("stops after the wait limit when no stage appears", async () => {
+  const { run } = fakeRun({ stages: ["[]"] });
+  await assert.rejects(
+    approveNpmStage(options, deps(run)),
+    /no stage of fallow@3\.58\.0 after 1 min/u,
+  );
+});
+
+test("stops before any check when npm has no login", async () => {
+  const { run, calls } = fakeRun({ stages: [stageList(stage())], loggedIn: false });
+  await assert.rejects(approveNpmStage(options, deps(run)), /npm login/u);
+  assert.equal(calls.length, 1);
+});
+
+test("fails when npm does not show the version after the approval", async () => {
+  const { run } = fakeRun({ stages: [stageList(stage())], view: { version: "" } });
+  await assert.rejects(approveNpmStage(options, deps(run)), /after the approval/u);
+});
+
+test("fails when the public version has no SLSA provenance", async () => {
+  const { run } = fakeRun({ stages: [stageList(stage())], view: { predicate: "" } });
+  await assert.rejects(approveNpmStage(options, deps(run)), /provenance/u);
+});
+
+test("tarballUrl names the scoped tarball by its bare name", () => {
+  assert.equal(
+    tarballUrl("@fallow-cli/linux-x64-gnu", "1.2.3"),
+    "https://registry.npmjs.org/@fallow-cli/linux-x64-gnu/-/linux-x64-gnu-1.2.3.tgz",
+  );
+});

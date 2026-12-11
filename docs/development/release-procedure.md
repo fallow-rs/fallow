@@ -477,29 +477,34 @@ invariants in this file.
     VSIX publishers wait for that approval because the VS Code extension
     downloads its binary from the GitHub Release of its own version, and that
     release is created after the approval. Before approving, prove that the
-    staged bytes are the tarball this exact run built:
+    staged bytes are the tarball this exact run built. One command does the
+    check and the approval:
 
     ```bash
-    STAGE_LIST="$(npm stage list fallow)"
-    test "$(grep -c '^id: ' <<<"$STAGE_LIST")" -eq 1
-    grep -qx "version: ${VERSION}" <<<"$STAGE_LIST"
-    STAGE_ID="$(sed -n 's/^id: //p' <<<"$STAGE_LIST")"
-
-    NPM_DIR="$(mktemp -d)"
-    STAGE_DIR="$(mktemp -d)"
-    gh run download "$RUN_ID" --name npm-tarballs --dir "$NPM_DIR"
-    (cd "$STAGE_DIR" && npm stage download "$STAGE_ID")
-    BUILT="$(shasum -a 256 < "$NPM_DIR/20-cli-root/fallow-${VERSION}.tgz")"
-    STAGED="$(shasum -a 256 < "$STAGE_DIR/fallow-${VERSION}-${STAGE_ID}.tgz")"
-    test "$BUILT" = "$STAGED"
-
-    npm stage approve "$STAGE_ID"   # interactive npm 2FA
-    test "$(npm view "fallow@${VERSION}" version)" = "$VERSION"
-    test "$(npm view "fallow@${VERSION}" dist.attestations.provenance.predicateType)" \
-      = "https://slsa.dev/provenance/v1"
+    node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
+      --commit "$RELEASE_COMMIT"
     ```
 
-    A digest mismatch, a second stage, or a stage at another version means the
+    `$RUN_ID` is the run that the dispatch started. Run `npm login` first
+    when `npm whoami` fails. Start the script when the `Publish to npm` job
+    starts. The script waits until npm lists a stage of `fallow`, for 90
+    minutes at most. Then it does these steps:
+
+    1. It requires that `$RUN_ID` is a `Release` dispatch on `main` with
+       `$RELEASE_COMMIT` and `$VERSION`.
+    2. It requires exactly one stage of `fallow`, at `$VERSION` and the
+       `latest` tag, staged by GitHub Actions.
+    3. It downloads the `npm-tarballs` artifact of `$RUN_ID` and the staged
+       tarball, and requires equal sha256 digests. It requires each platform
+       package that the root pins to be public on npm.
+    4. It runs `npm stage approve` in the terminal. npm asks for 2FA.
+    5. It requires `fallow@$VERSION` on npm with SLSA provenance
+       (`https://slsa.dev/provenance/v1`).
+
+    The script stops before step 4 when a check fails, and it deletes its
+    downloads.
+
+    A digest mismatch, a second stage, or a stage at another version or tag means the
     stage did not come from this run: reject it with `npm stage reject` and
     investigate before anything else. A rejected version can be staged again, so
     recovery is a rerun of the `Publish to npm` job, which skips every package

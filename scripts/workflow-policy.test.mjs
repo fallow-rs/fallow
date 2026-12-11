@@ -1840,8 +1840,8 @@ test("release keeps the version tag last and requires curated public notes", () 
   const uploadStep = releaseAssets.indexOf("- name: Upload release asset bundle");
   const workflowDispatch = procedure.indexOf("gh workflow run release.yml");
   const downloadBundle = procedure.indexOf("--name release-assets");
-  const stageDigestCheck = procedure.indexOf('test "$BUILT" = "$STAGED"');
-  const stageApprove = procedure.indexOf('npm stage approve "$STAGE_ID"');
+  const stageDigestCheck = procedure.indexOf("node scripts/approve-npm-stage.mjs");
+  const stageApprove = procedure.indexOf("It runs `npm stage approve`");
   const signedTag = procedure.indexOf('git tag -s "$TAG"');
   const createRelease = procedure.indexOf('gh release create "$TAG"');
 
