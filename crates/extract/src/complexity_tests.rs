@@ -1242,3 +1242,16 @@ fn a_root_frame_does_not_move_any_per_function_number() {
     );
     assert_eq!(module.cognitive, 1);
 }
+
+#[test]
+fn template_literal_test_titles_name_their_callbacks() {
+    let results = analyze(
+        "const mode = 'fast';\n\
+         test(`scenario A ${mode}`, () => { if (mode) {} });\n\
+         test(`scenario B ${mode}`, () => { if (mode) {} });",
+    );
+    let all = names(&results);
+    assert!(!all.contains(&"<arrow>"), "{all:?}");
+    assert!(all.contains(&"test(\"scenario A ${mode}\")"), "{all:?}");
+    assert!(all.contains(&"test(\"scenario B ${mode}\")"), "{all:?}");
+}

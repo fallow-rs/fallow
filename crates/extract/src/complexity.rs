@@ -1094,17 +1094,17 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
             .map_or((NO_UNIT, 0), |frame| (frame.unit, frame.nesting_level));
         self.split.call(unit, nesting, call, self.source);
         if let Some(identity) = self.take_named_generator_call(call.span) {
-            let identity =
-                complexity_names::span_name(call).map_or(identity, FunctionIdentity::from_context);
+            let identity = complexity_names::span_name(call, self.source)
+                .map_or(identity, FunctionIdentity::from_context);
             self.visit_call_with_named_generators(call, &identity);
             return;
         }
-        if let Some(span) = complexity_names::span_name(call) {
+        if let Some(span) = complexity_names::span_name(call, self.source) {
             let identity = FunctionIdentity::from_context(span);
             self.visit_call_with_context_name(call, &SPAN_NAMED_ARGUMENTS, &identity);
             return;
         }
-        if let Some(name) = complexity_names::string_keyed_call_name(call) {
+        if let Some(name) = complexity_names::string_keyed_call_name(call, self.source) {
             let identity = FunctionIdentity::from_context(name);
             self.visit_call_with_context_name(call, &STRING_KEYED_ARGUMENTS, &identity);
             return;

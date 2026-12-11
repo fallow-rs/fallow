@@ -11,6 +11,7 @@
 //! that the visitor gives today never changes.
 
 use oxc_ast::ast::*;
+use oxc_span::GetSpan;
 
 use crate::js_text::JsText;
 
@@ -38,7 +39,7 @@ const SPAN_NAMED_CONSTRUCTOR: &str = "fn";
 ///
 /// Effect uses the string as the name of the function in traces, so the
 /// complexity unit uses it too. Returns `None` for any other call shape.
-pub fn span_name(call: &CallExpression<'_>) -> Option<String> {
+pub fn span_name(call: &CallExpression<'_>, source: &str) -> Option<String> {
     let Expression::CallExpression(constructor) = call.callee.without_parentheses() else {
         return None;
     };
@@ -55,22 +56,25 @@ pub fn span_name(call: &CallExpression<'_>) -> Option<String> {
     constructor
         .arguments
         .first()
-        .and_then(argument_literal)
+        .and_then(|argument| argument_literal(argument, source))
         .map(|literal| cut_literal(&literal))
 }
 
 /// Name for the function arguments after a string-literal first argument:
 /// `router.get("/users", (req) => ...)` gives `router.get("/users")`.
 ///
-/// Returns `None` when the first argument is not a string literal or when the
-/// callee has no readable name (a call result, a computed member).
-pub fn string_keyed_call_name(call: &CallExpression<'_>) -> Option<String> {
+/// Returns `None` when the first argument is not a string or template literal,
+/// or when the callee has no readable name (a call result, a computed member).
+pub fn string_keyed_call_name(call: &CallExpression<'_>, source: &str) -> Option<String> {
     // Most calls with a string first argument (`require("x")`, `t("key")`)
     // hold no function, so check the shape before any allocation.
     if !call.arguments.iter().skip(1).any(can_hold_named_function) {
         return None;
     }
-    let literal = call.arguments.first().and_then(argument_literal)?;
+    let literal = call
+        .arguments
+        .first()
+        .and_then(|argument| argument_literal(argument, source))?;
     let callee = callee_label(&call.callee)?;
     // A backslash and a double quote in the literal get a backslash, so the
     // quoted literal in the name stays one token.
@@ -131,25 +135,80 @@ fn has_generator_argument(call: &CallExpression<'_>) -> bool {
     call.arguments.iter().any(is_anonymous_generator)
 }
 
-/// The value of a string literal or of a template literal without
-/// substitutions. A character that breaks a one-line name becomes a space.
-fn argument_literal(argument: &Argument<'_>) -> Option<String> {
-    let raw = match argument {
-        Argument::StringLiteral(literal) => literal.value.text(),
-        Argument::TemplateLiteral(template) if template.expressions.is_empty() => template
-            .quasis
-            .first()
-            .and_then(|quasi| quasi.value.cooked)
-            .map(JsText::text)?,
-        _ => return None,
-    };
-    // `cut_literal` keeps the first characters only, so a longer copy is waste.
-    Some(
-        raw.chars()
-            .take(MAX_CONTEXT_LITERAL_CHARS + 1)
-            .map(|c| if breaks_one_line_name(c) { ' ' } else { c })
-            .collect(),
-    )
+/// The value of a string literal or of a template literal. A substitution of
+/// a template literal keeps its source text, so `` `case ${mode}` `` gives
+/// `case ${mode}`. A character that breaks a one-line name becomes a space.
+///
+/// `source` is the text that the AST spans index.
+fn argument_literal(argument: &Argument<'_>, source: &str) -> Option<String> {
+    match argument {
+        Argument::StringLiteral(literal) => {
+            let mut text = LiteralText::default();
+            text.push(&literal.value.text());
+            Some(text.0)
+        }
+        Argument::TemplateLiteral(template) => template_text(template, source),
+        _ => None,
+    }
+}
+
+/// The cooked text of each quasi, with the source of each substitution
+/// between `${` and `}`. A run of whitespace in a substitution becomes one
+/// space, so a substitution on many lines gives a one-line name.
+fn template_text(template: &TemplateLiteral<'_>, source: &str) -> Option<String> {
+    let mut text = LiteralText::default();
+    for (index, quasi) in template.quasis.iter().enumerate() {
+        text.push(&quasi.value.cooked.map(JsText::text)?);
+        let Some(expression) = template.expressions.get(index) else {
+            break;
+        };
+        let span = expression.span();
+        let code = source.get(span.start as usize..span.end as usize)?;
+        text.push("${");
+        text.push_collapsed(code);
+        text.push("}");
+        if text.is_full() {
+            break;
+        }
+    }
+    Some(text.0)
+}
+
+/// Text of a context literal. It keeps one character more than
+/// [`MAX_CONTEXT_LITERAL_CHARS`], so that [`cut_literal`] sees that the
+/// literal is too long, and it stops there: a longer copy is waste.
+#[derive(Default)]
+struct LiteralText(String);
+
+impl LiteralText {
+    const LIMIT: usize = MAX_CONTEXT_LITERAL_CHARS + 1;
+
+    fn is_full(&self) -> bool {
+        self.0.chars().count() >= Self::LIMIT
+    }
+
+    fn push(&mut self, part: &str) {
+        let room = Self::LIMIT.saturating_sub(self.0.chars().count());
+        self.0.extend(
+            part.chars()
+                .take(room)
+                .map(|c| if breaks_one_line_name(c) { ' ' } else { c }),
+        );
+    }
+
+    /// Push `code` with each run of whitespace as one space and no
+    /// whitespace at the start or the end.
+    fn push_collapsed(&mut self, code: &str) {
+        for (index, word) in code.split_whitespace().enumerate() {
+            if self.is_full() {
+                return;
+            }
+            if index > 0 {
+                self.push(" ");
+            }
+            self.push(word);
+        }
+    }
 }
 
 /// A control character breaks the line. A `|` or a backtick breaks a
@@ -231,9 +290,12 @@ mod tests {
         read(&stmt.expression)
     }
 
-    fn call_name(source: &str, name: fn(&CallExpression<'_>) -> Option<String>) -> Option<String> {
+    fn call_name(
+        source: &str,
+        name: fn(&CallExpression<'_>, &str) -> Option<String>,
+    ) -> Option<String> {
         with_expression(source, |expr| match expr {
-            Expression::CallExpression(call) => name(call),
+            Expression::CallExpression(call) => name(call, source),
             _ => panic!("expected a call in {source}"),
         })
     }
@@ -306,12 +368,35 @@ mod tests {
             None
         );
         assert_eq!(
-            call_name("on(`a${b}`, () => 1)", string_keyed_call_name),
-            None
-        );
-        assert_eq!(
             call_name("f()(\"a\", () => 1)", string_keyed_call_name),
             None
+        );
+    }
+
+    #[test]
+    fn template_literals_keep_the_source_of_each_substitution() {
+        assert_eq!(
+            call_name(
+                "test(`scenario A ${mode}`, () => 1)",
+                string_keyed_call_name
+            ),
+            Some("test(\"scenario A ${mode}\")".to_owned())
+        );
+        assert_eq!(
+            call_name("it(`${a.b} then ${f(x)}`, () => 1)", string_keyed_call_name),
+            Some("it(\"${a.b} then ${f(x)}\")".to_owned())
+        );
+        assert_eq!(
+            call_name("Effect.fn(`Users.${op}`)(function* () {})", span_name),
+            Some("Users.${op}".to_owned())
+        );
+    }
+
+    #[test]
+    fn template_substitutions_on_many_lines_stay_on_one_line() {
+        assert_eq!(
+            call_name("it(`a ${x &&\n    y} c`, () => 1)", string_keyed_call_name),
+            Some("it(\"a ${x && y} c\")".to_owned())
         );
     }
 
