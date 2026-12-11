@@ -70,9 +70,9 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use fallow_config::{
-    CompiledIgnoreCatalogReferenceRule, KeyLocation, ManifestPatternMatcher, PackageJson,
-    PnpmCatalogData, PnpmOverrideData, ResolvedConfig, WorkspaceDiagnostic,
-    WorkspaceDiagnosticKind, WorkspaceInfo, is_independent_pnpm_project,
+    CompiledIgnoreCatalogReferenceRule, KeyLocation, ManifestPatternMatcher,
+    OverrideDependencyGroup, PackageJson, PnpmCatalogData, PnpmOverrideData, ResolvedConfig,
+    WorkspaceDiagnostic, WorkspaceDiagnosticKind, WorkspaceInfo, is_independent_pnpm_project,
     nested_member_dirs_missing, parse_bun_package_json_resolutions, parse_override_key,
     parse_package_json_catalog_data, parse_pnpm_catalog_data, parse_pnpm_package_json_overrides,
     parse_pnpm_workspace_overrides, record_workspace_diagnostics,
@@ -84,7 +84,8 @@ use super::package_json_utils::{
     DEPENDENCIES, DEV_DEPENDENCIES, OPTIONAL_DEPENDENCIES, PEER_DEPENDENCIES, visit_section_keys,
 };
 use super::package_manager::{
-    PackageJsonOverrideReads, declared_pnpm_major, pnpm_workspace_overrides_ignored,
+    DeclaredPackageManager, PackageJsonOverrideReads, PnpmOverrideSyntax, declared_pnpm_major,
+    pnpm_workspace_overrides_ignored,
 };
 
 mod suppressions;
@@ -527,10 +528,39 @@ struct CatalogConsumers {
     /// (non-`catalog:`) version range. Used to surface "this catalog entry
     /// is unreferenced, but these consumers declare a hardcoded version."
     hardcoded: Vec<(String, PathBuf)>,
-    /// `(parent, target)` pairs of the override keys that pnpm applies before
-    /// it resolves a `catalog:` reference to `target`. `parent` is `None` for
-    /// a plain key (`vite`) and the parent name for a `parent>vite` key.
-    overridden: FxHashSet<(Option<String>, String)>,
+    /// The override keys that pnpm applies before it resolves a `catalog:`
+    /// reference to their target.
+    overridden: Vec<OverriddenTarget>,
+}
+
+/// An override key that replaces a matching `catalog:` reference.
+#[derive(Debug)]
+struct OverriddenTarget {
+    /// The parent name pattern, `None` for a key without a parent.
+    parent: Option<String>,
+    target: String,
+    /// The only dependency group that a typed key (`vite:prod`) covers.
+    group: Option<OverrideDependencyGroup>,
+    syntax: PnpmOverrideSyntax,
+}
+
+impl OverriddenTarget {
+    fn covers(&self, reference: &ConsumerReference) -> bool {
+        let group_matches = self.group.is_none_or(|group| {
+            reference.section.and_then(DepSection::override_group) == Some(group)
+        });
+        let parent_matches = self.parent.as_deref().is_none_or(|parent| {
+            reference
+                .consumer_package
+                .as_deref()
+                .is_some_and(|consumer| self.syntax.name_matches(parent, consumer))
+        });
+        group_matches
+            && parent_matches
+            && self
+                .syntax
+                .name_matches(&self.target, &reference.package_name)
+    }
 }
 
 impl CatalogConsumers {
@@ -541,12 +571,9 @@ impl CatalogConsumers {
         if reference.from_override {
             return false;
         }
-        let target = &reference.package_name;
-        self.overridden.contains(&(None, target.clone()))
-            || reference.consumer_package.as_ref().is_some_and(|consumer| {
-                self.overridden
-                    .contains(&(Some(consumer.clone()), target.clone()))
-            })
+        self.overridden
+            .iter()
+            .any(|overridden| overridden.covers(reference))
     }
 }
 
@@ -558,6 +585,8 @@ struct ConsumerReference {
     line: u32,
     /// The `name` of the consumer `package.json`, `None` for an override.
     consumer_package: Option<String>,
+    /// The dependency section of the reference, `None` for an override.
+    section: Option<DepSection>,
     /// Whether the reference is an override value, not a `package.json`
     /// dependency.
     from_override: bool,
@@ -659,6 +688,7 @@ fn collect_catalog_consumer_dependency(
             consumer_path: ctx.absolute_path.to_path_buf(),
             line,
             consumer_package: ctx.package_name.map(str::to_owned),
+            section: Some(section),
             from_override: false,
         });
     } else if is_hardcoded_version(version) {
@@ -682,9 +712,16 @@ fn collect_catalog_consumer_dependency(
 ///
 /// The same sources also fill `CatalogConsumers::overridden`.
 fn collect_pnpm_override_consumers(root: &Path, consumers: &mut CatalogConsumers) {
+    let syntax = PnpmOverrideSyntax::for_declared(
+        PackageJson::read_source(&root.join(PACKAGE_JSON_FILE))
+            .ok()
+            .and_then(|source| serde_json::from_str::<serde_json::Value>(&source).ok())
+            .as_ref()
+            .and_then(DeclaredPackageManager::from_manifest),
+    );
     for (data, source_path) in pnpm_override_sources(root) {
         collect_override_entries(&data, &source_path, consumers);
-        collect_overridden_targets(&data, consumers);
+        collect_overridden_targets(&data, syntax, consumers);
     }
 }
 
@@ -727,10 +764,15 @@ fn pnpm_override_sources(root: &Path) -> Vec<(PnpmOverrideData, PathBuf)> {
 
 /// Record the override keys that replace a `catalog:` reference before pnpm
 /// resolves it: a key with no version selector, whose value is not a `$`
-/// reference to a direct dependency and not a `catalog:` value. A `catalog:`
+/// reference to a direct dependency and not a `catalog:` value. pnpm before
+/// 12.17.0 cannot parse a key with a dependency-group suffix. A `catalog:`
 /// value fails on its own when the entry is missing, and the override
 /// reference reports it.
-fn collect_overridden_targets(data: &PnpmOverrideData, consumers: &mut CatalogConsumers) {
+fn collect_overridden_targets(
+    data: &PnpmOverrideData,
+    syntax: PnpmOverrideSyntax,
+    consumers: &mut CatalogConsumers,
+) {
     for entry in &data.entries {
         let Some(parsed_key) = entry.parsed_key.as_ref() else {
             continue;
@@ -740,15 +782,19 @@ fn collect_overridden_targets(data: &PnpmOverrideData, consumers: &mut CatalogCo
         };
         if parsed_key.target_version_selector.is_some()
             || parsed_key.parent_version_selector.is_some()
+            || (syntax == PnpmOverrideSyntax::Literal
+                && parsed_key.target_dependency_group.is_some())
             || value.starts_with('$')
             || parse_catalog_reference(value).is_some()
         {
             continue;
         }
-        consumers.overridden.insert((
-            parsed_key.parent_package.clone(),
-            parsed_key.target_package.clone(),
-        ));
+        consumers.overridden.push(OverriddenTarget {
+            parent: parsed_key.parent_package.clone(),
+            target: parsed_key.target_package.clone(),
+            group: parsed_key.target_dependency_group,
+            syntax,
+        });
     }
 }
 
@@ -793,6 +839,7 @@ fn collect_override_entries(
             consumer_path: source_path.to_path_buf(),
             line: entry.line,
             consumer_package: None,
+            section: None,
             from_override: true,
         });
     }
@@ -831,6 +878,19 @@ enum DepSection {
     DevDependencies,
     PeerDependencies,
     OptionalDependencies,
+}
+
+impl DepSection {
+    /// The dependency group of a typed override key that covers this
+    /// section. No typed key covers `devDependencies`.
+    const fn override_group(self) -> Option<OverrideDependencyGroup> {
+        match self {
+            Self::Dependencies => Some(OverrideDependencyGroup::Prod),
+            Self::OptionalDependencies => Some(OverrideDependencyGroup::Optional),
+            Self::PeerDependencies => Some(OverrideDependencyGroup::Peer),
+            Self::DevDependencies => None,
+        }
+    }
 }
 
 const DEP_SECTIONS: &[DepSection] = &[

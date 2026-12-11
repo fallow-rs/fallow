@@ -81,7 +81,7 @@ use fallow_types::results::{
 use rustc_hash::FxHashSet;
 
 use super::package_manager::{
-    DeclaredPackageManager, PackageJsonOverrideReads, PackageManagerKind,
+    DeclaredPackageManager, PackageJsonOverrideReads, PackageManagerKind, PnpmOverrideSyntax,
     pnpm_workspace_overrides_ignored,
 };
 
@@ -143,6 +143,8 @@ pub struct PnpmOverrideState {
     /// manifest has no `overrides` key (bun ignores `resolutions` otherwise);
     /// empty for every other package manager (issue #2367).
     bun_resolutions_data: PnpmOverrideData,
+    /// How the declared pnpm version reads the keys of the two pnpm sources.
+    pnpm_syntax: PnpmOverrideSyntax,
     /// Every package name that appears in `dependencies` / `devDependencies` /
     /// `peerDependencies` / `optionalDependencies` of any workspace
     /// `package.json` (root + members).
@@ -532,6 +534,7 @@ pub fn find_unused_dependency_overrides(
         declared: &state.declared_packages,
         resolved: &state.lockfile_packages,
         hint: state.transitive_hint,
+        pnpm_syntax: Some(state.pnpm_syntax),
         ignore_rules: &config.compiled_ignore_dependency_overrides,
         findings: &mut findings,
     });
@@ -542,6 +545,7 @@ pub fn find_unused_dependency_overrides(
         declared: &state.declared_packages,
         resolved: &state.lockfile_packages,
         hint: state.transitive_hint,
+        pnpm_syntax: Some(state.pnpm_syntax),
         ignore_rules: &config.compiled_ignore_dependency_overrides,
         findings: &mut findings,
     });
@@ -552,6 +556,7 @@ pub fn find_unused_dependency_overrides(
         declared: &state.declared_packages,
         resolved: &state.lockfile_packages,
         hint: state.transitive_hint,
+        pnpm_syntax: None,
         ignore_rules: &config.compiled_ignore_dependency_overrides,
         findings: &mut findings,
     });
@@ -562,6 +567,7 @@ pub fn find_unused_dependency_overrides(
         declared: &state.declared_packages,
         resolved: &state.lockfile_packages,
         hint: HINT_MAY_BE_TRANSITIVE_BUN_RESOLUTIONS,
+        pnpm_syntax: None,
         ignore_rules: &config.compiled_ignore_dependency_overrides,
         findings: &mut findings,
     });
@@ -575,6 +581,8 @@ struct UnusedOverrideSourceInput<'a> {
     declared: &'a FxHashSet<String>,
     resolved: &'a FxHashSet<String>,
     hint: &'static str,
+    /// The key syntax of a pnpm source, `None` for an npm or bun source.
+    pnpm_syntax: Option<PnpmOverrideSyntax>,
     ignore_rules: &'a [CompiledIgnoreDependencyOverrideRule],
     findings: &'a mut Vec<UnusedDependencyOverride>,
 }
@@ -595,18 +603,18 @@ fn collect_unused_from_source(input: &mut UnusedOverrideSourceInput<'_>) {
         if value.starts_with('$') {
             continue;
         }
+        // A pnpm `-` value removes the matched dependency, so the lockfile
+        // has no entry for it after the install, and pnpm itself does not
+        // report an unmatched removal. Only the parent of a scoped key can
+        // show that the removal matches nothing.
+        if input.pnpm_syntax.is_some() && value.trim() == "-" && parsed.parent_package.is_none() {
+            continue;
+        }
 
-        let target_declared = input.declared.contains(&parsed.target_package);
-        let target_resolved = input.resolved.contains(&parsed.target_package);
-        let parent_declared = parsed
-            .parent_package
-            .as_ref()
-            .is_some_and(|p| input.declared.contains(p));
-        let parent_resolved = parsed
-            .parent_package
-            .as_ref()
-            .is_some_and(|p| input.resolved.contains(p));
-        if target_declared || target_resolved || parent_declared || parent_resolved {
+        let syntax = input.pnpm_syntax.unwrap_or(PnpmOverrideSyntax::Literal);
+        let known = |name: &str| package_is_known(syntax, name, input.declared, input.resolved);
+        let parent_known = parsed.parent_package.as_deref().is_some_and(known);
+        if known(&parsed.target_package) || parent_known {
             continue;
         }
 
@@ -633,6 +641,23 @@ fn collect_unused_from_source(input: &mut UnusedOverrideSourceInput<'_>) {
             hint,
         });
     }
+}
+
+/// Whether a declared or a resolved package matches the name `pattern`.
+fn package_is_known(
+    syntax: PnpmOverrideSyntax,
+    pattern: &str,
+    declared: &FxHashSet<String>,
+    resolved: &FxHashSet<String>,
+) -> bool {
+    if declared.contains(pattern) || resolved.contains(pattern) {
+        return true;
+    }
+    pattern.contains('*')
+        && declared
+            .iter()
+            .chain(resolved)
+            .any(|name| syntax.name_matches(pattern, name))
 }
 
 /// Emit one `MisconfiguredDependencyOverride` for every entry whose key cannot

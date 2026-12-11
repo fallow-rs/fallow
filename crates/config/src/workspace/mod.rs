@@ -41,9 +41,9 @@ pub use pnpm_catalog::{
     parse_package_json_catalog_data, parse_pnpm_catalog_data,
 };
 pub use pnpm_overrides::{
-    MisconfigReason, OverrideSource, ParsedOverrideKey, PnpmOverrideData, PnpmOverrideEntry,
-    is_valid_override_value, override_misconfig_reason, override_source_label, parse_override_key,
-    parse_pnpm_package_json_overrides, parse_pnpm_workspace_overrides,
+    MisconfigReason, OverrideDependencyGroup, OverrideSource, ParsedOverrideKey, PnpmOverrideData,
+    PnpmOverrideEntry, is_valid_override_value, override_misconfig_reason, override_source_label,
+    parse_override_key, parse_pnpm_package_json_overrides, parse_pnpm_workspace_overrides,
 };
 pub use pnpm_workspace::*;
 pub use tsconfig::*;

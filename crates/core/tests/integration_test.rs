@@ -354,6 +354,8 @@ mod nextjs_route_tree;
 mod node_test_bare_default_patterns;
 #[path = "integration_test/non_loading_edges.rs"]
 mod non_loading_edges;
+#[path = "integration_test/pnpm_override_selectors.rs"]
+mod pnpm_override_selectors;
 #[path = "integration_test/pnpm_package_json_overrides_version.rs"]
 mod pnpm_package_json_overrides_version;
 #[path = "integration_test/pnpm_workspace_layout_diagnostics.rs"]
