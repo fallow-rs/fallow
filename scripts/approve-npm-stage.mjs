@@ -5,9 +5,11 @@
 // script proves that the staged bytes are the tarball that the release run
 // built:
 //
-// 1. It waits until npm lists exactly one stage of `fallow`, at the version.
+// 1. It waits until npm lists exactly one stage of `fallow`, at the version,
+//    staged by GitHub Actions.
 // 2. It downloads the `npm-tarballs` artifact of the release run and the
-//    staged tarball, and requires equal sha256 digests.
+//    staged tarball, and requires equal sha256 digests. It requires each
+//    platform package that the root pins to be public.
 // 3. It runs `npm stage approve` with the terminal attached, for the 2FA.
 // 4. It requires the public version and its SLSA provenance on npm.
 //
@@ -32,6 +34,22 @@ import { parseArgs } from "node:util";
 const PACKAGE = "fallow";
 const PROVENANCE = "https://slsa.dev/provenance/v1";
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
+// The trusted publisher of the release workflow stages the root. A stage of
+// another identity did not come from a release run.
+const STAGER = "GitHub Actions";
+
+/** Returns the HTTP status of a HEAD request, or 0 on a network error. */
+const headStatus = async (url) => {
+  try {
+    return (await fetch(url, { method: "HEAD", cache: "no-store" })).status;
+  } catch {
+    return 0;
+  }
+};
+
+/** The public tarball URL of an npm package version, for scoped names too. */
+export const tarballUrl = (name, version) =>
+  `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`;
 
 /** Runs a command and captures its output. Throws when the command fails. */
 const runCommand = (command, args, { cwd, inherit = false } = {}) => {
@@ -48,17 +66,21 @@ const runCommand = (command, args, { cwd, inherit = false } = {}) => {
   return inherit ? "" : result.stdout;
 };
 
-/** Reads the `id:` and `version:` lines of `npm stage list` into stage records. */
+/** Reads the `id:`, `version:` and `staged by:` lines of `npm stage list`. */
 export const parseStageList = (output) => {
   const stages = [];
-  for (const line of output.split("\n")) {
-    const id = /^id: (\S+)$/u.exec(line.trim());
+  for (const line of output.split("\n").map((text) => text.trim())) {
+    const id = /^id: (\S+)$/u.exec(line);
     if (id) {
-      stages.push({ id: id[1], version: null });
+      stages.push({ id: id[1], version: null, stagedBy: null });
       continue;
     }
-    const version = /^version: (\S+)$/u.exec(line.trim());
-    if (version && stages.length > 0) stages.at(-1).version = version[1];
+    const stage = stages.at(-1);
+    if (!stage) continue;
+    const version = /^version: (\S+)$/u.exec(line);
+    if (version) stage.version = version[1];
+    const stagedBy = /^staged by: (.+)$/u.exec(line);
+    if (stagedBy) stage.stagedBy = stagedBy[1];
   }
   return stages;
 };
@@ -80,6 +102,12 @@ export const checkStages = (stages, version) => {
     return {
       state: "fail",
       reason: `the stage ${stage.id} has version ${stage.version}; expected ${version}`,
+    };
+  }
+  if (!stage.stagedBy?.startsWith(STAGER)) {
+    return {
+      state: "fail",
+      reason: `the stage ${stage.id} was staged by '${stage.stagedBy ?? "nobody"}'; expected ${STAGER}`,
     };
   }
   return { state: "ready", id: stage.id };
@@ -123,46 +151,31 @@ export const parseArguments = (argv) => {
   return { version, run: values.run ?? null, repo: values.repo ?? null, waitMinutes, pollSeconds };
 };
 
-/**
- * Runs the full check and approval. `run` and `wait` are injectable so the
- * tests do not call npm, gh, or a real timer.
- */
-export const approveNpmStage = async (
-  { version, run: runId, repo, waitMinutes, pollSeconds },
-  {
-    run = runCommand,
-    wait = sleep,
-    log = console.log,
-    now = Date.now,
-    tempDir = () => mkdtempSync(join(tmpdir(), "fallow-stage-")),
-  } = {},
-) => {
-  const repoArgs = repo ? ["--repo", repo] : [];
-  let releaseRun = runId;
-  if (!releaseRun) {
-    const runs = JSON.parse(
-      run("gh", [
-        "run",
-        "list",
-        ...repoArgs,
-        "--workflow",
-        "release.yml",
-        "--limit",
-        "20",
-        "--json",
-        "databaseId,displayTitle,createdAt",
-      ]),
-    );
-    releaseRun = selectReleaseRun(runs, version);
-    if (!releaseRun) throw new Error(`no release.yml run found for v${version}; pass --run`);
-  }
-  log(`Release run: ${releaseRun}`);
+/** Finds the newest `release.yml` run of the version. */
+const findReleaseRun = (run, repoArgs, version) => {
+  const runs = JSON.parse(
+    run("gh", [
+      "run",
+      "list",
+      ...repoArgs,
+      "--workflow",
+      "release.yml",
+      "--limit",
+      "20",
+      "--json",
+      "databaseId,displayTitle,createdAt",
+    ]),
+  );
+  const releaseRun = selectReleaseRun(runs, version);
+  if (!releaseRun) throw new Error(`no release.yml run found for v${version}; pass --run`);
+  return releaseRun;
+};
 
+/** Polls `npm stage list` until a stage exists, then returns the checked stage ID. */
+const waitForStage = async ({ version, waitMinutes, pollSeconds }, { run, wait, log, now }) => {
   const deadline = now() + waitMinutes * 60_000;
-  let decision;
-  for (;;) {
-    decision = checkStages(parseStageList(run("npm", ["stage", "list", PACKAGE])), version);
-    if (decision.state !== "wait") break;
+  let decision = checkStages(parseStageList(run("npm", ["stage", "list", PACKAGE])), version);
+  while (decision.state === "wait") {
     if (now() >= deadline) {
       throw new Error(
         `no stage of ${PACKAGE}@${version} after ${waitMinutes} min; check the "Publish to npm" job`,
@@ -170,15 +183,24 @@ export const approveNpmStage = async (
     }
     log(`No stage of ${PACKAGE} yet; checking again in ${pollSeconds} s`);
     await wait(pollSeconds * 1000);
+    decision = checkStages(parseStageList(run("npm", ["stage", "list", PACKAGE])), version);
   }
   if (decision.state === "fail") {
     throw new Error(
       `${decision.reason}. Do not approve. Reject a foreign stage with \`npm stage reject <id>\` and investigate.`,
     );
   }
-  const stageId = decision.id;
-  log(`Stage: ${stageId} (${PACKAGE}@${version})`);
+  return decision.id;
+};
 
+/**
+ * Requires that the staged tarball has the bytes that the release run built,
+ * and that each platform package that the root pins is public.
+ */
+const verifyStagedBytes = async (
+  { version, releaseRun, stageId, repoArgs },
+  { run, status, log, tempDir },
+) => {
   const builtDir = tempDir();
   const stagedDir = tempDir();
   run("gh", [
@@ -192,7 +214,8 @@ export const approveNpmStage = async (
     builtDir,
   ]);
   run("npm", ["stage", "download", stageId], { cwd: stagedDir });
-  const built = sha256(join(builtDir, "20-cli-root", `${PACKAGE}-${version}.tgz`));
+  const builtTarball = join(builtDir, "20-cli-root", `${PACKAGE}-${version}.tgz`);
+  const built = sha256(builtTarball);
   const staged = sha256(join(stagedDir, `${PACKAGE}-${version}-${stageId}.tgz`));
   if (built !== staged) {
     throw new Error(
@@ -201,9 +224,20 @@ export const approveNpmStage = async (
   }
   log(`Digest match: sha256 ${built}`);
 
-  log("Approving the stage. npm asks for 2FA.");
-  run("npm", ["stage", "approve", stageId], { inherit: true });
+  const manifest = JSON.parse(run("tar", ["-xzOf", builtTarball, "package/package.json"]));
+  const pinned = Object.entries(manifest.optionalDependencies ?? {});
+  for (const [name, pinnedVersion] of pinned) {
+    const code = await status(tarballUrl(name, pinnedVersion));
+    if (code !== 200) {
+      throw new Error(`${name}@${pinnedVersion} is not public (HTTP ${code}). Do not approve yet.`);
+    }
+  }
+  log(`Pinned packages public: ${pinned.length}`);
+  return built;
+};
 
+/** Requires the public version and its SLSA provenance on npm. */
+const verifyPublic = (run, version) => {
   const publicVersion = run("npm", ["view", `${PACKAGE}@${version}`, "version"]).trim();
   if (publicVersion !== version) {
     throw new Error(`npm shows ${PACKAGE}@${version} as '${publicVersion}' after the approval`);
@@ -216,10 +250,47 @@ export const approveNpmStage = async (
   if (predicate !== PROVENANCE) {
     throw new Error(`${PACKAGE}@${version} has provenance '${predicate}'; expected ${PROVENANCE}`);
   }
+};
+
+/**
+ * Runs the full check and approval. The commands, the timer and the HTTP
+ * check are injectable, so the tests do not call npm, gh, or the registry.
+ */
+export const approveNpmStage = async (
+  options,
+  {
+    run = runCommand,
+    wait = sleep,
+    status = headStatus,
+    log = console.log,
+    now = Date.now,
+    tempDir = () => mkdtempSync(join(tmpdir(), "fallow-stage-")),
+  } = {},
+) => {
+  const { version, repo } = options;
+  const repoArgs = repo ? ["--repo", repo] : [];
+  try {
+    run("npm", ["whoami"]);
+  } catch {
+    throw new Error("not logged in to npm; run `npm login` first");
+  }
+  const releaseRun = options.run ?? findReleaseRun(run, repoArgs, version);
+  log(`Release run: ${releaseRun}`);
+
+  const stageId = await waitForStage(options, { run, wait, log, now });
+  log(`Stage: ${stageId} (${PACKAGE}@${version})`);
+  const digest = await verifyStagedBytes(
+    { version, releaseRun, stageId, repoArgs },
+    { run, status, log, tempDir },
+  );
+
+  log("Approving the stage. npm asks for 2FA.");
+  run("npm", ["stage", "approve", stageId], { inherit: true });
+  verifyPublic(run, version);
   log(
     `${PACKAGE}@${version} is public with SLSA provenance. Monitor release run ${releaseRun} until it completes.`,
   );
-  return { stageId, releaseRun, digest: built };
+  return { stageId, releaseRun, digest };
 };
 
 const isMain = () => {

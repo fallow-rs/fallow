@@ -10,25 +10,40 @@ import {
   parseArguments,
   parseStageList,
   selectReleaseRun,
+  tarballUrl,
 } from "./approve-npm-stage.mjs";
 
 const VERSION = "3.58.0";
 const STAGE_ID = "stg_abc123";
 
 const stageList = (...stages) =>
-  stages.map(([id, version]) => `id: ${id}\nversion: ${version}\ncreated: 2026-12-11`).join("\n\n");
+  stages
+    .map(
+      ([id, version, stager = "GitHub Actions"]) =>
+        `id: ${id}\nversion: ${version}\nstaged by: ${stager}\ncreated: 2026-12-11`,
+    )
+    .join("\n\n");
+
+const PINNED = { "@fallow-cli/linux-x64-gnu": VERSION, "@fallow-cli/darwin-arm64": VERSION };
 
 /**
  * A fake `run` for npm and gh. `stages` is a queue of `npm stage list`
  * outputs; the last one repeats. The downloads write tarballs with the given
  * bytes into the directory the script passes.
  */
-const fakeRun = ({ stages, built = "tarball", staged = "tarball", view = {} }) => {
+const fakeRun = ({ stages, built = "tarball", staged = "tarball", view = {}, loggedIn = true }) => {
   const calls = [];
   const queue = [...stages];
   const run = (command, args, options = {}) => {
     calls.push({ command, args, options });
     const key = `${command} ${args.join(" ")}`;
+    if (key === "npm whoami") {
+      if (!loggedIn) throw new Error("npm whoami exited with 1");
+      return "maintainer\n";
+    }
+    if (command === "tar" && args[0] === "-xzOf" && args[2] === "package/package.json") {
+      return JSON.stringify({ name: "fallow", version: VERSION, optionalDependencies: PINNED });
+    }
     if (key === "npm stage list fallow") {
       return queue.length > 1 ? queue.shift() : queue[0];
     }
@@ -71,10 +86,11 @@ const fakeRun = ({ stages, built = "tarball", staged = "tarball", view = {} }) =
   return { run, calls };
 };
 
-const deps = (run) => {
+const deps = (run, { missing = null } = {}) => {
   let clock = 0;
   return {
     run,
+    status: async (url) => (missing && url.includes(missing) ? 404 : 200),
     log: () => {},
     now: () => clock,
     wait: async (ms) => {
@@ -86,10 +102,10 @@ const deps = (run) => {
 
 const options = { version: VERSION, run: "42", repo: null, waitMinutes: 1, pollSeconds: 30 };
 
-test("parseStageList reads id and version pairs", () => {
-  assert.deepEqual(parseStageList(stageList(["a", "1.0.0"], ["b", "2.0.0"])), [
-    { id: "a", version: "1.0.0" },
-    { id: "b", version: "2.0.0" },
+test("parseStageList reads id, version and stager", () => {
+  assert.deepEqual(parseStageList(stageList(["a", "1.0.0"], ["b", "2.0.0", "someone"])), [
+    { id: "a", version: "1.0.0", stagedBy: "GitHub Actions" },
+    { id: "b", version: "2.0.0", stagedBy: "someone" },
   ]);
   assert.deepEqual(parseStageList('No staged versions of package name "fallow".'), []);
 });
@@ -107,10 +123,17 @@ test("checkStages waits, fails on a foreign or second stage, and accepts one mat
     ).state,
     "fail",
   );
-  assert.deepEqual(checkStages([{ id: "a", version: VERSION }], VERSION), {
-    state: "ready",
-    id: "a",
-  });
+  assert.equal(
+    checkStages([{ id: "a", version: VERSION, stagedBy: "someone" }], VERSION).state,
+    "fail",
+  );
+  assert.deepEqual(
+    checkStages([{ id: "a", version: VERSION, stagedBy: "GitHub Actions" }], VERSION),
+    {
+      state: "ready",
+      id: "a",
+    },
+  );
 });
 
 test("selectReleaseRun picks the newest release run of the version", () => {
@@ -190,4 +213,32 @@ test("stops after the wait limit when no stage appears", async () => {
 test("fails when the public version has no SLSA provenance", async () => {
   const { run } = fakeRun({ stages: [stageList([STAGE_ID, VERSION])], view: { predicate: "" } });
   await assert.rejects(approveNpmStage(options, deps(run)), /provenance/u);
+});
+
+test("never approves a stage that the workflow identity did not make", async () => {
+  const { run, calls } = fakeRun({ stages: [stageList([STAGE_ID, VERSION, "a-person"])] });
+  await assert.rejects(approveNpmStage(options, deps(run)), /staged by 'a-person'/u);
+  assert.ok(!calls.some((call) => call.args[1] === "approve"));
+});
+
+test("never approves while a pinned platform package is not public", async () => {
+  const { run, calls } = fakeRun({ stages: [stageList([STAGE_ID, VERSION])] });
+  await assert.rejects(
+    approveNpmStage(options, deps(run, { missing: "darwin-arm64" })),
+    /@fallow-cli\/darwin-arm64@3\.58\.0 is not public \(HTTP 404\)/u,
+  );
+  assert.ok(!calls.some((call) => call.args[1] === "approve"));
+});
+
+test("stops before any check when npm has no login", async () => {
+  const { run, calls } = fakeRun({ stages: [stageList([STAGE_ID, VERSION])], loggedIn: false });
+  await assert.rejects(approveNpmStage(options, deps(run)), /npm login/u);
+  assert.equal(calls.length, 1);
+});
+
+test("tarballUrl names the scoped tarball by its bare name", () => {
+  assert.equal(
+    tarballUrl("@fallow-cli/linux-x64-gnu", "1.2.3"),
+    "https://registry.npmjs.org/@fallow-cli/linux-x64-gnu/-/linux-x64-gnu-1.2.3.tgz",
+  );
 });
