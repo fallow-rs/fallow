@@ -236,6 +236,14 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   is pending. A rejected review fails the approval job, and no credential job
   starts. The npm stage approval with 2FA stays a second, separate gate
   before the `fallow` root is public.
+- A run that started before the approval job existed has no approval job.
+  GitHub reruns such a run for 30 days with its original workflow file, so
+  its credential jobs then start without a review. Remove the reviewers of
+  `release` and `windows-signing` only when no run of `release.yml`,
+  `signing-migration.yml` or `verify-marketplace-identity.yml` waits or runs.
+  A later rerun of an older run runs the reviewed `main` code of a version
+  that is already public. crates.io, npm and the MCP Registry refuse a
+  version that exists, and the VSIX publishers skip a duplicate.
 - A workflow file on `main` that names `release` or `windows-signing` in a
   job without the approval job gets the credentials without a review. Only a
   reviewed pull request can add such a file, and the policy test fails it.

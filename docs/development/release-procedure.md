@@ -52,11 +52,15 @@ invariants in this file.
      --jq '[.branch_policies[].name] | join(",")')"
    [ "$signing_branches" = "main" ] || { echo "windows-signing environment admits: ${signing_branches:-nothing}" >&2; exit 1; }
    approval_branches="$(gh api repos/fallow-rs/fallow/environments/release-approval/deployment-branch-policies \
-     --jq '[.branch_policies[].name] | join(",")')"
-   [ "$approval_branches" = "main" ] || { echo "release-approval environment admits: ${approval_branches:-nothing}" >&2; exit 1; }
+     --jq '[.branch_policies[] | "\(.name):\(.type)"] | join(",")')"
+   [ "$approval_branches" = "main:branch" ] || { echo "release-approval environment admits: ${approval_branches:-nothing}" >&2; exit 1; }
    approval_reviewers="$(gh api repos/fallow-rs/fallow/environments/release-approval \
      --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')"
    [ "$approval_reviewers" -gt 0 ] || { echo "release-approval environment has no required reviewer" >&2; exit 1; }
+   approval_bypass="$(gh api repos/fallow-rs/fallow/environments/release-approval --jq '.can_admins_bypass')"
+   [ "$approval_bypass" = "false" ] || { echo "release-approval environment lets administrators bypass the review" >&2; exit 1; }
+   approval_values="$(gh secret list --repo fallow-rs/fallow --env release-approval --json name --jq '.[].name')$(gh variable list --repo fallow-rs/fallow --env release-approval --json name --jq '.[].name')"
+   [ -z "$approval_values" ] || { echo "release-approval environment holds a secret or variable: $approval_values" >&2; exit 1; }
    signing_vars="$(gh variable list --repo fallow-rs/fallow --env windows-signing --json name,value)"
    signing_mode="$(jq -r '.[] | select(.name == "WINDOWS_SIGNING_MODE") | .value' <<<"$signing_vars")"
    case "${signing_mode:-off}" in

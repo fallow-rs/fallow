@@ -1781,21 +1781,73 @@ test("release procedure dispatches the identity checks only when an input change
   assert.match(flat, /approve or cancel it before the publication dispatch/u);
 });
 
+// Reads the environment name of a job block, in the inline form
+// (`environment: release`) or the mapping form (`environment:` + `name:`).
+// Returns `undefined` when the job names no environment, and `null` when it
+// names one in a form that this reader cannot prove, so the caller fails.
+const jobEnvironment = (job) => {
+  const lines = job.split("\n");
+  const index = lines.findIndex((line) => /^ {4}environment:/u.test(line));
+  if (index === -1) return undefined;
+  const inline = /^ {4}environment:\s*(.*?)\s*$/u.exec(lines[index])[1];
+  const value =
+    inline === ""
+      ? lines
+          .slice(index + 1)
+          .find((line) => /^ {6}name:/u.test(line))
+          ?.replace(/^ {6}name:\s*/u, "")
+      : inline;
+  if (!value || /\$\{\{|[{}[\]]/u.test(value)) return null;
+  return value.replaceAll(/^["']|["']$/gu, "");
+};
+
+// Reads the `needs` of a job block, in the inline, flow-list or block-list form.
+const jobNeeds = (job) => {
+  const lines = job.split("\n");
+  const index = lines.findIndex((line) => /^ {4}needs:/u.test(line));
+  if (index === -1) return [];
+  const inline = /^ {4}needs:\s*(.*?)\s*$/u.exec(lines[index])[1];
+  if (inline !== "") {
+    return inline
+      .replaceAll(/[[\]"']/gu, "")
+      .split(/\s*,\s*/u)
+      .filter(Boolean);
+  }
+  const items = [];
+  for (const line of lines.slice(index + 1)) {
+    const item = /^ {6}- *["']?([\w-]+)["']?\s*$/u.exec(line);
+    if (!item) break;
+    items.push(item[1]);
+  }
+  return items;
+};
+
 // The `release` and `windows-signing` environments have no required
 // reviewers. One review of the `release-approval` environment approves a run,
-// so every job in a credential environment must need that approval job.
+// so every job in a credential environment must need that approval job, and
+// must not run when the approval job failed or was skipped.
 test("every credential environment job needs the release-approval job", () => {
   const procedure = readFileSync("docs/development/release-procedure.md", "utf8");
   const security = readFileSync("docs/development/release-security.md", "utf8");
+  const credentialEnvironments = new Set(["release", "windows-signing"]);
   let credentialJobCount = 0;
-  for (const file of readdirSync(".github/workflows").filter((name) => name.endsWith(".yml"))) {
+  const files = readdirSync(".github/workflows").filter((name) => /\.ya?ml$/u.test(name));
+  for (const file of files) {
     const workflow = readWorkflow(`.github/workflows/${file}`);
-    if (!/^ {4}environment: /mu.test(workflow)) continue;
+    if (!/^\s+environment:/mu.test(workflow)) continue;
     const jobs = indentedBlock(workflow, "jobs", 0);
-    const names = Array.from(jobs.matchAll(/^ {2}([a-z][a-z0-9-]*):$/gmu), (match) => match[1]);
+    const names = Array.from(jobs.matchAll(/^ {2}([\w-]+):\s*$/gmu), (match) => match[1]);
+    const environments = new Map(
+      names.map((name) => [name, jobEnvironment(indentedBlock(workflow, name, 2))]),
+    );
     for (const name of names) {
       const job = indentedBlock(workflow, name, 2);
-      const environment = job.match(/^ {4}environment: (\S+)$/mu)?.[1];
+      const environment = environments.get(name);
+      assert.notEqual(
+        environment,
+        null,
+        `${file}: ${name} names an environment in an unchecked form`,
+      );
       if (environment === "release-approval") {
         assert.equal(
           name,
@@ -1810,20 +1862,50 @@ test("every credential environment job needs the release-approval job", () => {
         );
         continue;
       }
-      if (environment !== "release" && environment !== "windows-signing") continue;
+      if (!credentialEnvironments.has(environment)) continue;
       credentialJobCount += 1;
-      const needs = job.match(/^ {4}needs: (.+)$/mu)?.[1] ?? "";
       assert.ok(
-        needs.replaceAll(/[[\]]/gu, "").split(/,\s*/u).includes("release-approval"),
+        jobNeeds(job).includes("release-approval"),
         `${file}: ${name} runs in ${environment} without the release-approval job`,
       );
-      assert.ok(names.includes("release-approval"), `${file} has no release-approval job`);
+      assert.equal(
+        environments.get("release-approval"),
+        "release-approval",
+        `${file}: the release-approval job must run in the release-approval environment`,
+      );
+      // A status function lets a job run after a failed or skipped need. A
+      // block scalar hides the condition from this line check.
+      assert.doesNotMatch(
+        job.match(/^ {4}if:.*$/mu)?.[0] ?? "",
+        /^ {4}if:\s*[|>]/u,
+        `${file}: ${name} must keep its condition on one line`,
+      );
+      assert.doesNotMatch(
+        job.match(/^ {4}if:.*$/mu)?.[0] ?? "",
+        /always\(|failure\(|cancelled\(|success\(/u,
+        `${file}: ${name} must not run when the approval job did not succeed`,
+      );
     }
   }
   assert.ok(credentialJobCount >= 10, "the scan must find the credential jobs");
   assert.match(procedure, /environments\/release-approval\/deployment-branch-policies/u);
   assert.match(procedure, /release-approval environment has no required reviewer/u);
   assert.match(security, /`release-approval` environment/u);
+});
+
+test("the workflow job readers accept each YAML form and refuse an unchecked one", () => {
+  assert.equal(jobEnvironment("  a:\n    environment: release\n"), "release");
+  assert.equal(jobEnvironment("  a:\n    environment:\n      name: release\n"), "release");
+  assert.equal(jobEnvironment("  a:\n    environment: 'release'\n"), "release");
+  assert.equal(jobEnvironment("  a:\n    environment: ${{ inputs.env }}\n"), null);
+  assert.equal(jobEnvironment("  a:\n    environment: { name: release }\n"), null);
+  assert.equal(jobEnvironment("  a:\n    runs-on: x\n"), undefined);
+  assert.deepEqual(jobNeeds("  a:\n    needs: b\n"), ["b"]);
+  assert.deepEqual(jobNeeds("  a:\n    needs: [b, release-approval]\n"), ["b", "release-approval"]);
+  assert.deepEqual(jobNeeds("  a:\n    needs:\n      - b\n      - release-approval\n    if: x\n"), [
+    "b",
+    "release-approval",
+  ]);
 });
 
 test("release credential jobs run in the main-only release environment", () => {
@@ -4237,12 +4319,17 @@ test("release preflight checks secrets for the active publisher modes", () => {
     client = "18767c00-8be6-4496-8b73-e2cccd03a87a",
     windowsSigningMode = "authenticode",
     approvalReviewers = "1",
+    approval = {},
   ) => {
     const shell = `gh() {
       case "$*" in
         *custom_branch_policies*) echo true ;;
         *required_reviewers*) echo "$TEST_APPROVAL_REVIEWERS" ;;
+        *can_admins_bypass*) echo "$TEST_APPROVAL_BYPASS" ;;
+        *release-approval/deployment-branch-policies*) echo "$TEST_APPROVAL_POLICY" ;;
         *deployment-branch-policies*) echo main ;;
+        *"secret list"*"--env release-approval"*) printf '%s' "$TEST_APPROVAL_SECRETS" ;;
+        *"variable list"*"--env release-approval"*) printf '%s' "$TEST_APPROVAL_SECRETS" ;;
         *"variable list"*"--env windows-signing"*) printf '%s' "$TEST_SIGNING_VARIABLES" ;;
         *"variable list"*) printf '%s' "$TEST_VARIABLES" ;;
         *"secret list"*"--env release"*) printf '%s' "$TEST_ENV_SECRETS" ;;
@@ -4265,6 +4352,9 @@ ${block}`;
           { name: "WINDOWS_SIGNING_MODE", value: windowsSigningMode },
         ]),
         TEST_APPROVAL_REVIEWERS: approvalReviewers,
+        TEST_APPROVAL_BYPASS: approval.bypass ?? "false",
+        TEST_APPROVAL_POLICY: approval.policy ?? "main:branch",
+        TEST_APPROVAL_SECRETS: approval.secrets ?? "",
         TEST_REPO_SECRETS: repoSecrets.join("\n"),
         TEST_ENV_SECRETS: envSecrets.join("\n"),
       },
@@ -4279,6 +4369,15 @@ ${block}`;
   const unreviewed = run("azure", "oidc", [], [...signingKeys], client, "authenticode", "0");
   assert.notEqual(unreviewed.status, 0);
   assert.match(unreviewed.stderr, /release-approval environment has no required reviewer/u);
+  for (const [approval, message] of [
+    [{ bypass: "true" }, /lets administrators bypass/u],
+    [{ policy: "main:tag" }, /release-approval environment admits/u],
+    [{ secrets: "TOKEN" }, /holds a secret or variable/u],
+  ]) {
+    const drift = run("azure", "oidc", [], [...signingKeys], client, "authenticode", "1", approval);
+    assert.notEqual(drift.status, 0, JSON.stringify(approval));
+    assert.match(drift.stderr, message);
+  }
   assert.equal(run("oidc", "oidc", [], [...signingKeys]).status, 0);
   assert.notEqual(run("azure", "oidc", [], [...signingKeys], "invalid").status, 0);
   assert.notEqual(run("invalid", "oidc", [], [...signingKeys]).status, 0);
