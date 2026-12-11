@@ -1,0 +1,3 @@
+### Fixed
+
+- **Narrow Playwright entry points for computed `projects` and `testMatch` configs.** The Playwright plugin now reads array branches of conditional, `||`, `??`, and `&&` spreads in `projects` and `testMatch`. An unreadable spread no longer hides the entries of other projects. When `testDir` holds the config directory (for example `testDir: '.'`), an unreadable project or `testMatch` now keeps only `*.spec.*` and `*.test.*` files. A `testMatch` glob with a directory part now produces a narrow pattern below `testDir` when no directory name matches `testDir` or a parent directory. Thanks [@puckey](https://github.com/puckey) for the report.
