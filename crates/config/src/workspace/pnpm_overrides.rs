@@ -33,7 +33,11 @@
 //! - `canvg:optional`, `foo@^1:prod`, `react>react-dom:peer` (pnpm 12: a
 //!   `:prod`, `:optional` or `:peer` suffix restricts the target to one
 //!   dependency group; a suffix on the parent is invalid)
-//! - `@babel/*`, `@mui/*>react` (pnpm 12: `*` and `?` wildcards in names)
+//! - `@babel/*`, `@mui/*>react` (pnpm 12: a `*` wildcard in a name)
+//!
+//! pnpm rejects a key with more than one parent, a range that contains `:`,
+//! and a name that npm does not accept for an old package. Such a key does
+//! not parse here either.
 //!
 //! Special values that are valid pnpm syntax and must NOT be flagged as
 //! misconfigured: `-` (removal), `$ref` (self-reference to a workspace dep),
@@ -184,8 +188,9 @@ pub fn parse_pnpm_package_json_overrides(source: &str) -> PnpmOverrideData {
 }
 
 /// Parse an override key into `parent`, `target`, and optional version
-/// selectors. Returns `None` when the key cannot be split into a recognised
-/// shape (empty key, parent or target missing).
+/// selectors. Returns `None` for a key that pnpm rejects: an empty part,
+/// more than one parent, a dependency-group suffix on the parent, a range
+/// with `:`, or an invalid package name.
 #[must_use]
 pub fn parse_override_key(key: &str) -> Option<ParsedOverrideKey> {
     let trimmed = key.trim();
@@ -193,34 +198,25 @@ pub fn parse_override_key(key: &str) -> Option<ParsedOverrideKey> {
         return None;
     }
 
-    let delimiter = trimmed
-        .as_bytes()
-        .iter()
-        .enumerate()
-        .skip(1)
-        .find_map(|(index, byte)| {
-            (*byte == b'>' && !matches!(trimmed.as_bytes()[index - 1], b' ' | b'|' | b'@'))
-                .then_some(index)
-        });
-    let (parent_part, target_part) = if let Some(idx) = delimiter {
-        (Some(trimmed[..idx].trim()), trimmed[idx + 1..].trim())
-    } else {
-        (None, trimmed)
+    let (parent_part, target_part) = match parent_delimiter(trimmed) {
+        Some(idx) => (Some(trimmed[..idx].trim()), trimmed[idx + 1..].trim()),
+        None => (None, trimmed),
     };
+    if parent_delimiter(target_part).is_some() {
+        return None;
+    }
 
     let (target_part, target_dependency_group) = strip_dependency_group(target_part);
-    let (target_package, target_version_selector) = split_pkg_and_selector(target_part)?;
+    let (target_package, target_version_selector) = split_selector_segment(target_part)?;
 
     let (parent_package, parent_version_selector) = match parent_part {
-        Some(parent) if !parent.is_empty() => {
-            // pnpm rejects a dependency-group suffix on the parent.
+        Some(parent) => {
             if strip_dependency_group(parent).1.is_some() {
                 return None;
             }
-            let (pkg, selector) = split_pkg_and_selector(parent)?;
+            let (pkg, selector) = split_selector_segment(parent)?;
             (Some(pkg), selector)
         }
-        Some(_) => return None,
         None => (None, None),
     };
 
@@ -231,6 +227,60 @@ pub fn parse_override_key(key: &str) -> Option<ParsedOverrideKey> {
         target_version_selector,
         target_dependency_group,
     })
+}
+
+/// The index of the `>` that separates the parent from the target: the
+/// first `>` after a byte that is not ` `, `|` or `@`. A `>` after one of
+/// these bytes belongs to a version range, as in `parent@>=1>child`.
+fn parent_delimiter(selector: &str) -> Option<usize> {
+    let bytes = selector.as_bytes();
+    (1..bytes.len())
+        .find(|&index| bytes[index] == b'>' && !matches!(bytes[index - 1], b' ' | b'|' | b'@'))
+}
+
+/// Split one side of an override key and check it as pnpm does: the
+/// package name must be valid and the range must not contain `:`.
+fn split_selector_segment(segment: &str) -> Option<(String, Option<String>)> {
+    let (package, selector) = split_pkg_and_selector(segment)?;
+    if !is_valid_override_package_name(&package)
+        || selector.as_deref().is_some_and(|range| range.contains(':'))
+    {
+        return None;
+    }
+    Some((package, selector))
+}
+
+/// Whether npm accepts `name` for an old package, which is the check pnpm
+/// applies to the names of an override key. A `*` is valid, so pnpm 12 can
+/// read it as a wildcard.
+fn is_valid_override_package_name(name: &str) -> bool {
+    let url_friendly = |part: &str| {
+        part.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
+                )
+        })
+    };
+    if name.starts_with(['.', '-', '_'])
+        || name.eq_ignore_ascii_case("node_modules")
+        || name.eq_ignore_ascii_case("favicon.ico")
+    {
+        return false;
+    }
+    if url_friendly(name) {
+        return true;
+    }
+    name.strip_prefix('@')
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(scope, package)| {
+            !scope.is_empty()
+                && !package.is_empty()
+                && !package.starts_with('.')
+                && url_friendly(scope)
+                && url_friendly(package)
+        })
 }
 
 /// Split a `pkg@selector` segment into `(package_name, Option<selector>)`.

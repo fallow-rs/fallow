@@ -129,7 +129,8 @@ fn parse_resolution_key(key: &str) -> Option<ParsedOverrideKey> {
         if pnpm_delimiter(&trimmed[delimiter + 1..]).is_some() {
             return None;
         }
-        return parse_override_key(trimmed);
+        // bun has no dependency-group suffix.
+        return parse_override_key(trimmed).filter(|key| key.target_dependency_group.is_none());
     }
 
     let mut segments: Vec<String> = Vec::with_capacity(2);

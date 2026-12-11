@@ -120,6 +120,60 @@ impl DeclaredPackageManager {
     }
 }
 
+/// How pnpm reads the names of an override key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PnpmOverrideSyntax {
+    /// pnpm 12.17.0 and later: a `:prod`, `:optional` or `:peer` suffix on
+    /// the target, and `*` as a wildcard in a name.
+    Selectors,
+    /// Before pnpm 12.17.0: a dependency-group suffix is an invalid key and
+    /// `*` is a plain character of the name.
+    Literal,
+}
+
+impl PnpmOverrideSyntax {
+    /// The syntax of the declared pnpm version. A missing or partial
+    /// version reads as the newest syntax.
+    pub fn for_declared(declared: Option<DeclaredPackageManager>) -> Self {
+        let before_selectors = declared
+            .and_then(DeclaredPackageManager::pnpm_version)
+            .and_then(|version| version.is_before(12, 17, 0));
+        if before_selectors == Some(true) {
+            Self::Literal
+        } else {
+            Self::Selectors
+        }
+    }
+
+    /// Whether the package `name` matches the name `pattern` of a key.
+    pub fn name_matches(self, pattern: &str, name: &str) -> bool {
+        match self {
+            Self::Selectors => wildcard_name_matches(pattern, name),
+            Self::Literal => pattern == name,
+        }
+    }
+}
+
+/// Whether the package `name` matches the name `pattern` of a pnpm 12
+/// override key, where `*` matches any run of characters, `/` included.
+fn wildcard_name_matches(pattern: &str, name: &str) -> bool {
+    let Some((first, rest)) = pattern.split_once('*') else {
+        return pattern == name;
+    };
+    let Some(mut remaining) = name.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = rest.split('*').collect();
+    let last = parts.pop().unwrap_or_default();
+    for part in parts {
+        match remaining.find(part) {
+            Some(index) => remaining = &remaining[index + part.len()..],
+            None => return false,
+        }
+    }
+    remaining.len() >= last.len() && remaining.ends_with(last)
+}
+
 /// Major version from a `packageManager` field that names pnpm, read from the
 /// root `package.json` source. Returns `None` for another package manager, a
 /// missing field, invalid JSON, or a version without a numeric major. The

@@ -81,7 +81,7 @@ use fallow_types::results::{
 use rustc_hash::FxHashSet;
 
 use super::package_manager::{
-    DeclaredPackageManager, PackageJsonOverrideReads, PackageManagerKind,
+    DeclaredPackageManager, PackageJsonOverrideReads, PackageManagerKind, PnpmOverrideSyntax,
     pnpm_workspace_overrides_ignored,
 };
 
@@ -143,6 +143,8 @@ pub struct PnpmOverrideState {
     /// manifest has no `overrides` key (bun ignores `resolutions` otherwise);
     /// empty for every other package manager (issue #2367).
     bun_resolutions_data: PnpmOverrideData,
+    /// How the declared pnpm version reads the keys of the two pnpm sources.
+    pnpm_syntax: PnpmOverrideSyntax,
     /// Every package name that appears in `dependencies` / `devDependencies` /
     /// `peerDependencies` / `optionalDependencies` of any workspace
     /// `package.json` (root + members).
@@ -532,6 +534,7 @@ pub fn find_unused_dependency_overrides(
         declared: &state.declared_packages,
         resolved: &state.lockfile_packages,
         hint: state.transitive_hint,
+        pnpm_syntax: Some(state.pnpm_syntax),
         ignore_rules: &config.compiled_ignore_dependency_overrides,
         findings: &mut findings,
     });
@@ -542,6 +545,7 @@ pub fn find_unused_dependency_overrides(
         declared: &state.declared_packages,
         resolved: &state.lockfile_packages,
         hint: state.transitive_hint,
+        pnpm_syntax: Some(state.pnpm_syntax),
         ignore_rules: &config.compiled_ignore_dependency_overrides,
         findings: &mut findings,
     });
@@ -552,6 +556,7 @@ pub fn find_unused_dependency_overrides(
         declared: &state.declared_packages,
         resolved: &state.lockfile_packages,
         hint: state.transitive_hint,
+        pnpm_syntax: None,
         ignore_rules: &config.compiled_ignore_dependency_overrides,
         findings: &mut findings,
     });
@@ -562,6 +567,7 @@ pub fn find_unused_dependency_overrides(
         declared: &state.declared_packages,
         resolved: &state.lockfile_packages,
         hint: HINT_MAY_BE_TRANSITIVE_BUN_RESOLUTIONS,
+        pnpm_syntax: None,
         ignore_rules: &config.compiled_ignore_dependency_overrides,
         findings: &mut findings,
     });
@@ -575,6 +581,8 @@ struct UnusedOverrideSourceInput<'a> {
     declared: &'a FxHashSet<String>,
     resolved: &'a FxHashSet<String>,
     hint: &'static str,
+    /// The key syntax of a pnpm source, `None` for an npm or bun source.
+    pnpm_syntax: Option<PnpmOverrideSyntax>,
     ignore_rules: &'a [CompiledIgnoreDependencyOverrideRule],
     findings: &'a mut Vec<UnusedDependencyOverride>,
 }
@@ -595,15 +603,16 @@ fn collect_unused_from_source(input: &mut UnusedOverrideSourceInput<'_>) {
         if value.starts_with('$') {
             continue;
         }
-        // A `-` value removes the matched dependency, so the lockfile has
-        // no entry for it after the install. pnpm itself does not report an
-        // unmatched removal. Neither source can tell a removal that matched
-        // from one that did not.
-        if value.trim() == "-" {
+        // A pnpm `-` value removes the matched dependency, so the lockfile
+        // has no entry for it after the install, and pnpm itself does not
+        // report an unmatched removal. Only the parent of a scoped key can
+        // show that the removal matches nothing.
+        if input.pnpm_syntax.is_some() && value.trim() == "-" && parsed.parent_package.is_none() {
             continue;
         }
 
-        let known = |name: &str| package_is_known(name, input.declared, input.resolved);
+        let syntax = input.pnpm_syntax.unwrap_or(PnpmOverrideSyntax::Literal);
+        let known = |name: &str| package_is_known(syntax, name, input.declared, input.resolved);
         let parent_known = parsed.parent_package.as_deref().is_some_and(known);
         if known(&parsed.target_package) || parent_known {
             continue;
@@ -634,48 +643,21 @@ fn collect_unused_from_source(input: &mut UnusedOverrideSourceInput<'_>) {
     }
 }
 
-/// Whether `name` is a declared or a resolved package. A pnpm 12 name with a
-/// `*` or `?` wildcard is known when one such package matches it.
+/// Whether a declared or a resolved package matches the name `pattern`.
 fn package_is_known(
-    name: &str,
+    syntax: PnpmOverrideSyntax,
+    pattern: &str,
     declared: &FxHashSet<String>,
     resolved: &FxHashSet<String>,
 ) -> bool {
-    if !name.contains(['*', '?']) {
-        return declared.contains(name) || resolved.contains(name);
+    if declared.contains(pattern) || resolved.contains(pattern) {
+        return true;
     }
-    declared
-        .iter()
-        .chain(resolved)
-        .any(|candidate| wildcard_matches(name.as_bytes(), candidate.as_bytes()))
-}
-
-/// Match `input` against a pnpm wildcard `pattern`: `*` matches any run of
-/// bytes, `/` included, and `?` matches one byte. Package names are ASCII.
-fn wildcard_matches(pattern: &[u8], input: &[u8]) -> bool {
-    let (mut p, mut i) = (0, 0);
-    let mut backtrack: Option<(usize, usize)> = None;
-    while i < input.len() {
-        match pattern.get(p) {
-            Some(b'*') => {
-                backtrack = Some((p, i));
-                p += 1;
-            }
-            Some(&byte) if byte == b'?' || byte == input[i] => {
-                p += 1;
-                i += 1;
-            }
-            _ => match backtrack {
-                Some((star, matched)) => {
-                    p = star + 1;
-                    i = matched + 1;
-                    backtrack = Some((star, matched + 1));
-                }
-                None => return false,
-            },
-        }
-    }
-    pattern[p..].iter().all(|&byte| byte == b'*')
+    pattern.contains('*')
+        && declared
+            .iter()
+            .chain(resolved)
+            .any(|name| syntax.name_matches(pattern, name))
 }
 
 /// Emit one `MisconfiguredDependencyOverride` for every entry whose key cannot

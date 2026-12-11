@@ -118,11 +118,16 @@ fn read_override_sources(
         declared.and_then(DeclaredPackageManager::pnpm_major),
     )
     .pnpm_overrides;
-    let package_json_data = root_pkg_source
+    let mut package_json_data = root_pkg_source
         .as_deref()
         .filter(|_| reads_pnpm_overrides)
         .map(parse_pnpm_package_json_overrides)
         .unwrap_or_default();
+    let pnpm_syntax = PnpmOverrideSyntax::for_declared(declared);
+    if pnpm_syntax == PnpmOverrideSyntax::Literal {
+        reject_dependency_group_keys(&mut workspace_yaml_data);
+        reject_dependency_group_keys(&mut package_json_data);
+    }
     let npm_package_json_data = root_pkg_source
         .as_deref()
         .map(parse_npm_package_json_overrides)
@@ -176,7 +181,22 @@ fn read_override_sources(
         lockfile_packages: lockfile_resolution.packages,
         unreadable_lockfiles: lockfile_resolution.unreadable_lockfiles,
         transitive_hint: lockfile_resolution.transitive_hint,
+        pnpm_syntax,
     })
+}
+
+/// pnpm before 12.17.0 cannot parse a key with a dependency-group suffix,
+/// so such an entry is a misconfiguration, not a usage question.
+fn reject_dependency_group_keys(data: &mut PnpmOverrideData) {
+    for entry in &mut data.entries {
+        if entry
+            .parsed_key
+            .as_ref()
+            .is_some_and(|key| key.target_dependency_group.is_some())
+        {
+            entry.parsed_key = None;
+        }
+    }
 }
 
 #[cfg(test)]
