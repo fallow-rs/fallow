@@ -31,6 +31,32 @@ env:
   RELEASE_TAG: ${{ inputs.tag }}
 
 jobs:
+  # One maintainer review approves the whole run. Every job in the `release`
+  # or `windows-signing` environment needs this job, and those environments
+  # have no required reviewers of their own. They keep their main-only
+  # branch policy, their secrets, and the OIDC subjects that the registries
+  # trust. The job holds no credential and runs no code from the repository,
+  # so the build and training jobs run while the review is pending. A
+  # rejected review fails this job, and no credential job starts.
+  release-approval:
+    name: Approve release run
+    environment: release-approval
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the approved commit
+        shell: bash
+        env:
+          RELEASE_INPUT_TAG: ${{ inputs.tag }}
+          AUTH_CHECK: ${{ inputs.auth_check }}
+        run: |
+          {
+            echo "Approved commit: ${GITHUB_SHA}"
+            echo "Tag input: ${RELEASE_INPUT_TAG}"
+            echo "Identity check only: ${AUTH_CHECK}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   release-context:
     name: Verify tag-last release context
     if: ${{ !inputs.auth_check }}
@@ -184,7 +210,7 @@ jobs:
   publish-crates:
     name: Publish Rust crates
     if: ${{ !inputs.auth_check }}
-    needs: [release-verified, release-assets]
+    needs: [release-verified, release-assets, release-approval]
     # Every credential-bearing job runs in the `release` environment. Its
     # deployment branch policy admits `main` only, so a copy of this workflow
     # dispatched from another ref gets neither the environment secrets nor an
@@ -1059,7 +1085,7 @@ jobs:
   authenticode:
     name: Authenticode (${{ matrix.npm_dir }})
     if: ${{ !inputs.auth_check }}
-    needs: build
+    needs: [build, release-approval]
     environment: windows-signing
     runs-on: windows-latest
     timeout-minutes: 20
@@ -1335,7 +1361,7 @@ jobs:
   sign:
     name: Sign (${{ matrix.npm_dir }})
     if: ${{ !inputs.auth_check }}
-    needs: [build, authenticode]
+    needs: [build, authenticode, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -1556,7 +1582,7 @@ jobs:
   type-aware-bundle-sign:
     name: Sign type-aware bundles
     if: ${{ !inputs.auth_check }}
-    needs: type-aware-bundle
+    needs: [type-aware-bundle, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -2247,7 +2273,7 @@ jobs:
     #   stage publish only, and it becomes installable when the maintainer
     #   approves the stage on npm with 2FA.
     # Anything that needs `npm ci` or runs dependency code belongs in npm-prep.
-    needs: [npm-prep, release-assets]
+    needs: [npm-prep, release-assets, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -2816,7 +2842,7 @@ jobs:
   vscode-publish-marketplace:
     name: Publish VS Code Marketplace targets
     if: ${{ !inputs.auth_check }}
-    needs: [vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved]
+    needs: [vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -3056,7 +3082,7 @@ jobs:
   vscode-publish-open-vsx:
     name: Publish Open VSX targets
     if: ${{ !inputs.auth_check }}
-    needs: [vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved]
+    needs: [vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -3284,7 +3310,7 @@ jobs:
   mcp-registry-publish:
     name: Publish to the MCP Registry
     if: ${{ !inputs.auth_check }}
-    needs: npm-root-approved
+    needs: [npm-root-approved, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -3436,6 +3462,7 @@ jobs:
   publisher-auth-check:
     name: Check registry publishing identities
     if: inputs.auth_check && github.ref == 'refs/heads/main'
+    needs: release-approval
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 5

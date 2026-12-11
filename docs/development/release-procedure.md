@@ -24,7 +24,10 @@ invariants in this file.
    [ "$enabled" = "true" ] || { echo "Release immutability is not enabled" >&2; exit 1; }
    ```
 
-   Require the `release` environment to admit `main` only, and check where each
+   Require the `release`, `windows-signing` and `release-approval`
+   environments to admit `main` only. Require a reviewer on
+   `release-approval`. The other two environments have no reviewer: every job
+   in them needs the `release-approval` job of its workflow. Check where each
    publication secret lives. GitHub's API never returns a secret value. A
    secret can be entered again at rotation. The existing signing key can also
    move through a reviewed, one-time ciphertext-only transfer. Require an
@@ -48,6 +51,12 @@ invariants in this file.
    signing_branches="$(gh api repos/fallow-rs/fallow/environments/windows-signing/deployment-branch-policies \
      --jq '[.branch_policies[].name] | join(",")')"
    [ "$signing_branches" = "main" ] || { echo "windows-signing environment admits: ${signing_branches:-nothing}" >&2; exit 1; }
+   approval_branches="$(gh api repos/fallow-rs/fallow/environments/release-approval/deployment-branch-policies \
+     --jq '[.branch_policies[].name] | join(",")')"
+   [ "$approval_branches" = "main" ] || { echo "release-approval environment admits: ${approval_branches:-nothing}" >&2; exit 1; }
+   approval_reviewers="$(gh api repos/fallow-rs/fallow/environments/release-approval \
+     --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')"
+   [ "$approval_reviewers" -gt 0 ] || { echo "release-approval environment has no required reviewer" >&2; exit 1; }
    signing_vars="$(gh variable list --repo fallow-rs/fallow --env windows-signing --json name,value)"
    signing_mode="$(jq -r '.[] | select(.name == "WINDOWS_SIGNING_MODE") | .value' <<<"$signing_vars")"
    case "${signing_mode:-off}" in
@@ -391,9 +400,15 @@ invariants in this file.
     ```
 
     Read back the dispatched run and require its `headSha` to equal
-    `$RELEASE_COMMIT` before approving any protected publication job. A
-    concurrent merge can race the final branch check; stop if the run points
-    elsewhere. Do not dispatch from a feature branch or substitute a local SHA.
+    `$RELEASE_COMMIT`. A concurrent merge can race the final branch check;
+    stop if the run points elsewhere. Do not dispatch from a feature branch
+    or substitute a local SHA.
+
+    Then approve the `release-approval` review of the run. This is the only
+    environment review of the release. It starts no job by itself, but every
+    signing and publication job needs it. The build jobs run while the review
+    waits, so approve it soon after the dispatch. Reject it when the run
+    points to another commit: no credential job then starts.
 
     The first job, `release-context`, has a CI gate. It runs
     `scripts/verify-release-ci.mjs` against the release commit, and nothing
@@ -455,8 +470,8 @@ invariants in this file.
     A separate job publishes `server.json` to the MCP Registry after the
     approved `fallow` root is public.
 11. The run pauses for the npm approval, and the maintainer approval is
-    what lets it continue. One review of the `release` environment starts
-    `Publish to npm` and `Publish Rust crates` together. Monitor the run until
+    what lets it continue. `Publish to npm` and `Publish Rust crates` start
+    together after the release checks pass. Monitor the run until
     the `Publish to npm` job has completed successfully; the crates publish in
     parallel. The job `Wait for the approved fallow root` is then running. It
     is the only job that waits for the npm approval. If `Publish to npm`
@@ -507,9 +522,7 @@ invariants in this file.
 
     After the approval the wait job downloads the public tarball and requires
     its sha256 to equal the digest of the staged tarball. Then both VSIX
-    publishers and `Publish to the MCP Registry` become ready, and the
-    `release` environment asks for a second review. One review starts all
-    three jobs. Approve it right after the npm approval. The MCP Registry job
+    publishers and `Publish to the MCP Registry` start. The MCP Registry job
     publishes `server.json` with GitHub OIDC. The registry requires the public
     `fallow` package of the version, so this job cannot start earlier. A rerun
     of the job passes at once when the registry already lists the version. Each VSIX publisher checks

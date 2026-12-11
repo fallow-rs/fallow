@@ -1443,11 +1443,11 @@ test("release publication waits for the aggregate verification gate", () => {
     /needs: \[build, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
   );
   assert.match(gate, /permissions: \{\}/);
-  assert.match(publishCrates, /needs: \[release-verified, release-assets\]/);
+  assert.match(publishCrates, /needs: \[release-verified, release-assets, release-approval\]/);
   assert.match(releaseAssets, /needs: \[release-verified, vscode-prep, vscode-host-smoke, sbom\]/);
   assert.match(releaseAssets, /permissions:\n\s+contents: read/);
   assert.match(releaseAssets, /pattern: fallow-\*/);
-  assert.match(npmPublish, /needs: \[npm-prep, release-assets\]/);
+  assert.match(npmPublish, /needs: \[npm-prep, release-assets, release-approval\]/);
   assert.match(vscodePrep, /package:variants --/);
   assert.match(vscodePrep, /fallow-vscode-targets/);
   assert.match(vscodePrep, /targets=\(\s+universal/su);
@@ -1482,7 +1482,7 @@ test("release publication waits for the aggregate verification gate", () => {
   ]) {
     assert.match(
       job,
-      /needs: \[vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved\]/,
+      /needs: \[vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/,
       registry,
     );
     assert.match(job, /permissions:\n\s+contents: read/, registry);
@@ -1676,7 +1676,7 @@ test("release publishes no VSIX before the approved fallow root is public", () =
     // uploads anything, with a short bound instead of a long poll.
     assert.match(
       publisher,
-      /needs: \[vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved\]/u,
+      /needs: \[vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval\]/u,
     );
     assert.doesNotMatch(publisher, /needs: \[[^\]]*\bnpm-publish\b/u);
     assert.match(publisher, /^ {4}timeout-minutes: 60$/mu);
@@ -1714,7 +1714,7 @@ test("release publishes server.json to the MCP Registry after the approved root"
 
   // The registry reads the public npm package and requires its mcpName, so
   // the job must start only after the approved fallow root is public.
-  assert.match(job, /^ {4}needs: npm-root-approved$/mu);
+  assert.match(job, /^ {4}needs: \[npm-root-approved, release-approval\]$/mu);
   assert.match(job, /^ {4}environment: release$/mu);
   assert.match(
     job,
@@ -1781,6 +1781,51 @@ test("release procedure dispatches the identity checks only when an input change
   assert.match(flat, /approve or cancel it before the publication dispatch/u);
 });
 
+// The `release` and `windows-signing` environments have no required
+// reviewers. One review of the `release-approval` environment approves a run,
+// so every job in a credential environment must need that approval job.
+test("every credential environment job needs the release-approval job", () => {
+  const procedure = readFileSync("docs/development/release-procedure.md", "utf8");
+  const security = readFileSync("docs/development/release-security.md", "utf8");
+  let credentialJobCount = 0;
+  for (const file of readdirSync(".github/workflows").filter((name) => name.endsWith(".yml"))) {
+    const workflow = readWorkflow(`.github/workflows/${file}`);
+    if (!/^ {4}environment: /mu.test(workflow)) continue;
+    const jobs = indentedBlock(workflow, "jobs", 0);
+    const names = Array.from(jobs.matchAll(/^ {2}([a-z][a-z0-9-]*):$/gmu), (match) => match[1]);
+    for (const name of names) {
+      const job = indentedBlock(workflow, name, 2);
+      const environment = job.match(/^ {4}environment: (\S+)$/mu)?.[1];
+      if (environment === "release-approval") {
+        assert.equal(
+          name,
+          "release-approval",
+          `${file}: ${name} must not use the approval environment`,
+        );
+        assert.match(job, /^ {4}permissions: \{\}$/mu, `${file}: the approval job holds no token`);
+        assert.doesNotMatch(
+          job,
+          /secrets\.|vars\.|uses:|needs:/u,
+          `${file}: the approval job runs no code`,
+        );
+        continue;
+      }
+      if (environment !== "release" && environment !== "windows-signing") continue;
+      credentialJobCount += 1;
+      const needs = job.match(/^ {4}needs: (.+)$/mu)?.[1] ?? "";
+      assert.ok(
+        needs.replaceAll(/[[\]]/gu, "").split(/,\s*/u).includes("release-approval"),
+        `${file}: ${name} runs in ${environment} without the release-approval job`,
+      );
+      assert.ok(names.includes("release-approval"), `${file} has no release-approval job`);
+    }
+  }
+  assert.ok(credentialJobCount >= 10, "the scan must find the credential jobs");
+  assert.match(procedure, /environments\/release-approval\/deployment-branch-policies/u);
+  assert.match(procedure, /release-approval environment has no required reviewer/u);
+  assert.match(security, /`release-approval` environment/u);
+});
+
 test("release credential jobs run in the main-only release environment", () => {
   const workflow = readWorkflow(".github/workflows/release.yml");
   const procedure = readFileSync("docs/development/release-procedure.md", "utf8");
@@ -1816,7 +1861,7 @@ test("release credential jobs run in the main-only release environment", () => {
       !holdsCredentials || inEnvironment || inSigningEnvironment,
       `${name} holds publication credentials outside the release environment`,
     );
-    if (!inSigningEnvironment) {
+    if (!inSigningEnvironment && name !== "release-approval") {
       assert.doesNotMatch(job, /^ {4}environment:(?! release$)/mu);
     }
   }
@@ -3862,7 +3907,7 @@ test("release build dependencies never receive the binary signing credential", (
     "dependency execution must run outside the signing environment",
   );
   const signing = indentedBlock(workflow, "sign", 2);
-  assert.match(signing, /needs: \[build, authenticode\]/u);
+  assert.match(signing, /needs: \[build, authenticode, release-approval\]/u);
   assert.match(signing, /environment: release/u);
   assert.doesNotMatch(
     signing,
@@ -3894,7 +3939,7 @@ test("Windows binaries get an Authenticode signature before packaging", () => {
   const workflow = readWorkflow(".github/workflows/release.yml");
   const build = indentedBlock(workflow, "build", 2);
   const authenticode = indentedBlock(workflow, "authenticode", 2);
-  assert.match(authenticode, /needs: build/u);
+  assert.match(authenticode, /needs: \[build, release-approval\]/u);
   assert.match(authenticode, /^ {4}environment: windows-signing$/mu);
   assert.equal(
     workflow.match(/environment: windows-signing/gu)?.length,
@@ -4191,10 +4236,12 @@ test("release preflight checks secrets for the active publisher modes", () => {
     envSecrets,
     client = "18767c00-8be6-4496-8b73-e2cccd03a87a",
     windowsSigningMode = "authenticode",
+    approvalReviewers = "1",
   ) => {
     const shell = `gh() {
       case "$*" in
         *custom_branch_policies*) echo true ;;
+        *required_reviewers*) echo "$TEST_APPROVAL_REVIEWERS" ;;
         *deployment-branch-policies*) echo main ;;
         *"variable list"*"--env windows-signing"*) printf '%s' "$TEST_SIGNING_VARIABLES" ;;
         *"variable list"*) printf '%s' "$TEST_VARIABLES" ;;
@@ -4217,6 +4264,7 @@ ${block}`;
         TEST_SIGNING_VARIABLES: JSON.stringify([
           { name: "WINDOWS_SIGNING_MODE", value: windowsSigningMode },
         ]),
+        TEST_APPROVAL_REVIEWERS: approvalReviewers,
         TEST_REPO_SECRETS: repoSecrets.join("\n"),
         TEST_ENV_SECRETS: envSecrets.join("\n"),
       },
@@ -4228,6 +4276,9 @@ ${block}`;
   const client = "18767c00-8be6-4496-8b73-e2cccd03a87a";
   assert.equal(run("azure", "oidc", [], [...signingKeys], client, "off").status, 0);
   assert.notEqual(run("azure", "oidc", [], [...signingKeys], client, "invalid").status, 0);
+  const unreviewed = run("azure", "oidc", [], [...signingKeys], client, "authenticode", "0");
+  assert.notEqual(unreviewed.status, 0);
+  assert.match(unreviewed.stderr, /release-approval environment has no required reviewer/u);
   assert.equal(run("oidc", "oidc", [], [...signingKeys]).status, 0);
   assert.notEqual(run("azure", "oidc", [], [...signingKeys], "invalid").status, 0);
   assert.notEqual(run("invalid", "oidc", [], [...signingKeys]).status, 0);
@@ -4442,10 +4493,10 @@ test("release auth check cannot start any release build or publication job", () 
     indentedBlock(workflow, "jobs", 0).matchAll(/^ {2}([a-z][a-z0-9-]*):$/gmu),
     (match) => match[1],
   );
-  const reachable = new Set(["release-context"]);
+  const reachable = new Set(["release-context", "release-approval"]);
   for (let pass = 0; pass < names.length; pass++) {
     for (const name of names) {
-      if (name === "publisher-auth-check") continue;
+      if (name === "publisher-auth-check" || name === "release-approval") continue;
       const job = indentedBlock(workflow, name, 2);
       assert.match(job, /^    if: \$\{\{ !inputs.auth_check \}\}$/mu, name);
       assert.doesNotMatch(job, /always\(\)|!cancelled\(\)/u);
@@ -4466,10 +4517,11 @@ test("release auth check cannot start any release build or publication job", () 
   const auth = indentedBlock(workflow, "publisher-auth-check", 2);
   assert.match(auth, /if: inputs.auth_check && github.ref == 'refs\/heads\/main'/u);
   assert.match(auth, /environment: release/u);
+  assert.match(auth, /^ {4}needs: release-approval$/mu);
   assert.match(auth, /id-token: write/u);
   assert.doesNotMatch(
     auth,
-    /needs:|secrets\.|npm|npx|cargo|upload-artifact|download-artifact|packagePath/u,
+    /secrets\.|npm|npx|cargo|upload-artifact|download-artifact|packagePath/u,
   );
   assert.match(auth, /node .github\/scripts\/publisher-auth-check.mjs/u);
 });
