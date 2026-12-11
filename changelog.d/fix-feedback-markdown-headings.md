@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow feedback` formats a Markdown message correctly.** The issue title no longer holds the `#` marker of a heading or the marker of a list item or a quote. A long title is cut at a word boundary. When the first line is a heading and the title holds all of its text, the summary does not show it again. The headings of the message move down below the `###` sections of the report, and keep their order. Only the `#` marker changes: lists, quotes, tables, HTML blocks and code blocks keep their text. A code block that the message leaves open now closes before the next section, so the rest of the report does not show as code. (Closes [#6242](https://github.com/fallow-rs/fallow/issues/6242))
