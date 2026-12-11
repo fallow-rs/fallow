@@ -280,16 +280,41 @@ pub fn test_case_count(src: &str) -> usize {
 /// file, comments excluded.
 #[must_use]
 pub fn assertion_count(src: &str) -> usize {
-    src.lines()
-        .map(|line| {
-            let code = code_part(line);
+    let codes: Vec<&str> = src.lines().map(code_part).collect();
+    codes
+        .iter()
+        .enumerate()
+        .map(|(index, code)| {
             let chains = call_chains(code)
                 .into_iter()
                 .filter(|chain| is_assertion(chain))
                 .count();
-            chains + member_should_count(code)
+            let split = codes
+                .get(index + 1)
+                .is_some_and(|next| is_split_expect_member(code, next));
+            chains + usize::from(split) + member_should_count(code)
         })
         .sum()
+}
+
+/// A formatter can break `expect.element(x)` after `expect`, so `code` ends
+/// with `expect` and `next` starts with `.element(`.
+fn is_split_expect_member(code: &str, next: &str) -> bool {
+    let Some(before) = code.trim_end().strip_suffix("expect") else {
+        return false;
+    };
+    if before
+        .bytes()
+        .last()
+        .is_some_and(|byte| is_ident_byte(byte) || byte == b'.')
+    {
+        return false;
+    }
+    let Some(rest) = next.trim_start().strip_prefix('.') else {
+        return false;
+    };
+    let end = rest.bytes().take_while(|byte| is_ident_byte(*byte)).count();
+    EXPECT_ASSERTION_MEMBERS.contains(&&rest[..end]) && rest[end..].trim_start().starts_with('(')
 }
 
 /// The code lines that the change removed from a file, as `(assertion lines,
@@ -576,7 +601,7 @@ fn is_test_case(chain: &[&str]) -> bool {
 
 fn is_assertion(chain: &[&str]) -> bool {
     match chain {
-        ["expect"] | ["should" | "assert", ..] => true,
+        ["expect"] | ["chai", "expect"] | ["should" | "assert", ..] => true,
         ["expect", member] => EXPECT_ASSERTION_MEMBERS.contains(member),
         _ => false,
     }
@@ -852,6 +877,16 @@ mod tests {
     fn assertion_count_counts_expect_assert_and_should() {
         let src = "expect(a).toBe(1);\nexpect.soft(b).toBe(2);\nassert.equal(c, 3);\nassert(d);\nx.should.equal(4);\nexpect.assertions(2);\n// expect(e)\nawait expect.element(f).toBeVisible();\n";
         assert_eq!(assertion_count(src), 6);
+    }
+
+    #[test]
+    fn assertion_count_counts_a_split_expect_member_and_chai_expect() {
+        let one_line = "await expect.element(nav).toHaveRole('tablist');\n";
+        let split = "await expect\n  .element(nav)\n  .toHaveRole('tablist');\n";
+        assert_eq!(assertion_count(one_line), 1);
+        assert_eq!(assertion_count(split), 1);
+        assert_eq!(assertion_count("const expect\n  .element = 1;\n"), 0);
+        assert_eq!(assertion_count("chai.expect(a).to.equal(1);\n"), 1);
     }
 
     #[test]
