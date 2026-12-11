@@ -125,7 +125,7 @@ fn barrel_import_reports_the_declaration_only() {
 }
 
 /// A tool config that the build runs, such as `vite.config.ts`, is not a
-/// test-side importer (issue #6233).
+/// test-side importer (issue #6233). A test runner config is.
 #[test]
 fn tool_config_import_counts_as_production_use() {
     let dir = copy_fixture(FIXTURE);
@@ -153,12 +153,26 @@ fn tool_config_import_counts_as_production_use() {
         "import { banner } from \"./banner\";\nbanner();\n",
     )
     .expect("write test");
+    std::fs::write(
+        root.join("vitest.config.ts"),
+        "import { runnerOptions } from \"./src/runner\";\nexport default { test: runnerOptions };\n",
+    )
+    .expect("write vitest config");
+    std::fs::write(
+        root.join("src/runner.ts"),
+        "export const runnerOptions = { globals: true };\n",
+    )
+    .expect("write runner options");
 
     let json = dead_code(root, &[]);
     let reported = names(&json, "test_only_exports");
     assert!(
         !reported.contains(&"banner".to_owned()),
         "an export that vite.config.ts imports is used by the build: {reported:?}"
+    );
+    assert!(
+        reported.contains(&"runnerOptions".to_owned()),
+        "a test runner config stays test-side: {reported:?}"
     );
     assert!(
         reported.contains(&"testOnly".to_owned()),

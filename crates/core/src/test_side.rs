@@ -32,7 +32,8 @@ use crate::graph::{ModuleGraph, ModuleNode};
 /// file that a bundler config names, so the `test-only-export` rule treats
 /// them as production code. The first rule leaves out the tooling-config
 /// patterns (`*.config.*` and dot-prefixed files): a tool config such as
-/// `vite.config.ts` runs in the production build, so it is not a test.
+/// `vite.config.ts` runs in the production build, so it is not a test. The
+/// config of a test runner, such as `vitest.config.ts`, stays test-side.
 pub struct TestSideMatcher {
     root: PathBuf,
     excludes: Option<GlobSet>,
@@ -86,11 +87,29 @@ impl TestSideMatcher {
     }
 }
 
-/// The test, story, fixture and benchmark patterns plus the
-/// `production.ignore` globs. A pattern that does not compile is left out.
+/// The config files of test runners. Only a test run reads them, so an
+/// import from one is a test-side use, unlike an import from a build config.
+const TEST_RUNNER_CONFIG_PATTERNS: &[&str] = &[
+    "**/vitest.*",
+    "**/jest.config.*",
+    "**/jest.setup.*",
+    "**/playwright.config.*",
+    "**/playwright-ct.config.*",
+    "**/cypress.config.*",
+    "**/.mocharc.*",
+    "**/karma.conf.*",
+    "**/ava.config.*",
+    "**/wdio.conf.*",
+];
+
+/// The test, story, fixture and benchmark patterns, the test runner config
+/// patterns and the `production.ignore` globs. A pattern that does not
+/// compile is left out.
 fn test_side_globs(config: &ResolvedConfig) -> Option<GlobSet> {
     let mut builder = globset::GlobSetBuilder::new();
-    let built_in = test_file_patterns().map(str::to_owned);
+    let built_in = test_file_patterns()
+        .chain(TEST_RUNNER_CONFIG_PATTERNS.iter().copied())
+        .map(str::to_owned);
     for pattern in built_in.chain(config.production_ignore.iter().cloned()) {
         if let Ok(glob) = globset::GlobBuilder::new(&pattern)
             .literal_separator(true)
