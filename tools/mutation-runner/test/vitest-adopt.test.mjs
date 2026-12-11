@@ -145,5 +145,96 @@ for (const { packageName, version } of VITEST_MAJORS) {
       });
       assert.deepEqual([wrongTypes.type, wrongTypes.error?.code], ["error", "bad-request"]);
     });
+
+    test("an overlay bail run honors requested file order and stops after the first failing file", async () => {
+      const first = await startOn(fixture, "vitest.shared.config.mjs");
+      const second = await startOn(fixture, "vitest.shared.config.mjs");
+      companions.push(first.companion, second.companion);
+      const dryRun = await first.request({ type: "dry_run", test_files: [] });
+      assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
+
+      // Overwrite the mapped source copy in runDir with a whole-file overlay
+      // that breaks both shared/first.test.ts and shared/second.test.ts.
+      const mappedPath = join(fixture.runDir, fixture.pathMap["src/math.ts"]);
+      const original = readFileSync(mappedPath, "utf8");
+      try {
+        writeFileSync(mappedPath, "export const add = (a, b) => a - b;\n");
+        const adopted = await second.request(adoptBody(dryRun));
+        assert.equal(adopted.type, "adopted", JSON.stringify(adopted));
+
+        const secondFirst = await second.run(null, [SECOND, FIRST], { bail: true });
+        assert.equal(secondFirst.type, "run_result", JSON.stringify(secondFirst));
+        assert.equal(secondFirst.status, "killed", JSON.stringify(secondFirst));
+        assert.equal(secondFirst.killed_by, SECOND, JSON.stringify(secondFirst));
+        assert.equal(secondFirst.tests_executed, 1, JSON.stringify(secondFirst));
+
+        const firstFirst = await second.run(null, [FIRST, SECOND], { bail: true });
+        assert.equal(firstFirst.type, "run_result", JSON.stringify(firstFirst));
+        assert.equal(firstFirst.status, "killed", JSON.stringify(firstFirst));
+        assert.equal(firstFirst.killed_by, FIRST, JSON.stringify(firstFirst));
+        assert.equal(firstFirst.tests_executed, 1, JSON.stringify(firstFirst));
+      } finally {
+        writeFileSync(mappedPath, original);
+      }
+    });
+
+    test("an overlay that shifts positional task ids in test.each is flagged as runtime_error, never a false survivor", async () => {
+      const casesFile = join(fixture.root, "src/cases.ts");
+      const eachTest = join(fixture.root, "shared/each.test.ts");
+      writeFileSync(casesFile, "export const CASES = [{ name: 'orig', value: 1 }];\n");
+      writeFileSync(
+        eachTest,
+        [
+          "import { expect, test } from 'vitest';",
+          "import { CASES } from '../src/cases';",
+          "test.each(CASES)('case $name', ({ value }) => { expect(value).toBe(1); });",
+          "",
+        ].join("\n"),
+      );
+      const overlayCopy = join(fixture.runDir, "each-overlay.ts");
+      writeFileSync(
+        overlayCopy,
+        "export const CASES = [{ name: 'inserted', value: 1 }, { name: 'orig', value: 2 }];\n",
+      );
+      const base = await startOn(fixture, "vitest.shared.config.mjs");
+      companions.push(base.companion);
+      const dryRun = await base.request({ type: "dry_run", test_files: ["shared/each.test.ts"] });
+      assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
+      assert.equal(dryRun.tests.length, 1, JSON.stringify(dryRun.tests));
+      assert.equal(dryRun.tests[0].status, "pass");
+
+      const overlayCompanion = startCompanion();
+      companions.push(overlayCompanion);
+      let nextId = 1;
+      const req = (message) => overlayCompanion.request({ v: 1, id: nextId++, ...message });
+      const ready = await req({
+        type: "init",
+        root: fixture.root,
+        runner: "vitest",
+        config_path: "vitest.shared.config.mjs",
+        run_dir: fixture.runDir,
+        path_map: { ...fixture.pathMap, "src/cases.ts": "each-overlay.ts" },
+        options: {},
+      });
+      assert.equal(ready.type, "ready", JSON.stringify(ready));
+      const adopted = await req(adoptBody(dryRun));
+      assert.equal(adopted.type, "adopted", JSON.stringify(adopted));
+
+      const shifted = await req({
+        type: "run",
+        mutant_id: null,
+        test_ids: [dryRun.tests[0].test_id],
+        timeout_ms: 10_000,
+        bail: true,
+      });
+      assert.equal(shifted.type, "run_result", JSON.stringify(shifted));
+      assert.equal(shifted.status, "runtime_error", JSON.stringify(shifted));
+      assert.deepEqual(shifted.unhandled_errors, [], JSON.stringify(shifted));
+
+      const fallback = await req({ type: "dry_run", test_files: ["shared/each.test.ts"] });
+      assert.equal(fallback.type, "dry_run_result", JSON.stringify(fallback));
+      const orig = fallback.tests.find((entry) => entry.test_id === dryRun.tests[0].test_id);
+      assert.equal(orig?.status, "fail", JSON.stringify(fallback.tests));
+    });
   });
 }

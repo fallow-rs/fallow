@@ -51,6 +51,11 @@ impl TestIndex {
         }
         Some(Self { by_file })
     }
+
+    /// All adopted test entries in the index.
+    pub(super) fn all_entries(&self) -> impl Iterator<Item = &AdoptedTest> {
+        self.by_file.values().flatten()
+    }
 }
 
 /// The outcome of the control run that a kill by a taken test needs.

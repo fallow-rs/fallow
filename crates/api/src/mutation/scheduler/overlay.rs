@@ -17,11 +17,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fallow_output::MutantStatus;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::overlay_file::OverlayFile;
-use super::super::protocol::{DryRunResult, LinkFault, Ready, Request, Response, TestStatus};
-use super::super::transport::{CompanionSpawner, SpawnFailure};
+use super::super::protocol::{
+    AdoptRequest, AdoptedTest, DryRunResult, LinkFault, Ready, Request, Response, RunRequest,
+    RunResult, RunStatus, TestStatus,
+};
+use super::super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
 use super::stored::{CachedResult, overlay_entry_id};
 use super::{
     DryRunFacts, PhaseRunner, ScheduleConfig, ScheduleError, ScheduleIssue, ScheduleOutcome,
@@ -109,12 +112,22 @@ impl OverlayOutcome {
     }
 }
 
+/// Adopted test plan for an overlay run when the runner supports `adopt` and
+/// `bail`. Tests are ordered fastest first so `bail: true` stops on the first
+/// failure.
+struct AdoptedOverlayPlan {
+    adopt_tests: Vec<AdoptedTest>,
+    ordered_test_ids: Vec<String>,
+}
+
 struct OverlayJob<'a> {
     overlay: &'a ScheduledOverlay,
     covering_tests: Vec<String>,
     test_files: Vec<String>,
+    adopted: Option<AdoptedOverlayPlan>,
     cache_key: Option<String>,
     estimate_ms: u64,
+    timeout_ms: u64,
     watchdog_ms: u64,
 }
 
@@ -138,6 +151,9 @@ struct ExtraBaseline {
     passing: BTreeMap<String, (String, f64)>,
     file_setup: BTreeMap<String, f64>,
     ran_files: FxHashSet<String>,
+    /// Index entries from the extra baseline dry run when the runner supports
+    /// `adopt`.
+    index: FxHashMap<String, AdoptedTest>,
     /// Set when the extra baseline stopped on a signal or time budget.
     pending_files: FxHashSet<String>,
     /// Set when the extra baseline failed with a non-fatal companion error.
@@ -150,6 +166,7 @@ impl ExtraBaseline {
             passing: BTreeMap::new(),
             file_setup: BTreeMap::new(),
             ran_files: FxHashSet::default(),
+            index: FxHashMap::default(),
             pending_files: FxHashSet::default(),
             failed_files: FxHashSet::default(),
         }
@@ -171,8 +188,15 @@ pub(super) fn run_overlay_pass(
         return Ok(());
     }
     let started = config.clock.now();
-    let extra = collect_extra_baseline(spawner, plan, config, ready, dry_files)?;
-    let jobs = prepare_jobs(plan, config, ready, dry_files, (facts, &extra), outcome);
+    let extra = collect_extra_baseline(
+        spawner,
+        plan,
+        config,
+        ready,
+        dry_files,
+        runner.caps.adopt && runner.caps.bail,
+    )?;
+    let jobs = prepare_jobs(runner, plan, ready, dry_files, (facts, &extra), outcome);
     if jobs.is_empty() {
         outcome.timings.overlay = config.clock.now().saturating_duration_since(started);
         return Ok(());
@@ -214,6 +238,46 @@ fn static_test_files_for<'a>(plan: &'a SchedulePlan, file: &str) -> &'a [String]
         .map_or(&[], Vec::as_slice)
 }
 
+fn record_extra_baseline_dry(
+    extra: &mut ExtraBaseline,
+    missing: Vec<String>,
+    dry: DryRunResult,
+    can_adopt: bool,
+) {
+    let excluded: FxHashSet<&str> = dry
+        .unhandled_errors
+        .iter()
+        .filter_map(|error| error.file.as_deref())
+        .collect();
+    if dry
+        .unhandled_errors
+        .iter()
+        .any(|error| error.file.is_none())
+    {
+        extra.failed_files = missing.into_iter().collect();
+        return;
+    }
+    for test in &dry.tests {
+        if test.status == TestStatus::Pass && !excluded.contains(test.file.as_str()) {
+            extra.passing.insert(
+                test.test_id.clone(),
+                (test.file.clone(), test.duration_ms.unwrap_or(0.0)),
+            );
+            if can_adopt && let Some(index) = &test.index {
+                extra.index.insert(
+                    test.test_id.clone(),
+                    AdoptedTest {
+                        test_id: test.test_id.clone(),
+                        index: index.clone(),
+                    },
+                );
+            }
+        }
+    }
+    extra.file_setup = dry.file_setup_ms;
+    extra.ran_files = missing.into_iter().collect();
+}
+
 /// Collects baseline test results for overlay static test files that the
 /// switch dry run did not execute (overlay-only files or files skipped by warm
 /// reach selection). Never mutates switch `baseline_failures` or `completion`.
@@ -223,6 +287,7 @@ fn collect_extra_baseline(
     config: &ScheduleConfig,
     ready: &Ready,
     dry_files: &[String],
+    can_adopt: bool,
 ) -> Result<ExtraBaseline, ScheduleError> {
     let dry_set: FxHashSet<&str> = dry_files.iter().map(String::as_str).collect();
     let runner_files: FxHashSet<&str> = ready.test_files.iter().map(String::as_str).collect();
@@ -284,31 +349,7 @@ fn collect_extra_baseline(
     );
     link.shutdown();
     match dry_resp {
-        Ok(Response::DryRun(dry)) => {
-            let excluded: FxHashSet<&str> = dry
-                .unhandled_errors
-                .iter()
-                .filter_map(|error| error.file.as_deref())
-                .collect();
-            let global_error = dry
-                .unhandled_errors
-                .iter()
-                .any(|error| error.file.is_none());
-            if global_error {
-                extra.failed_files = missing.into_iter().collect();
-            } else {
-                for test in &dry.tests {
-                    if test.status == TestStatus::Pass && !excluded.contains(test.file.as_str()) {
-                        extra.passing.insert(
-                            test.test_id.clone(),
-                            (test.file.clone(), test.duration_ms.unwrap_or(0.0)),
-                        );
-                    }
-                }
-                extra.file_setup = dry.file_setup_ms;
-                extra.ran_files = missing.into_iter().collect();
-            }
-        }
+        Ok(Response::DryRun(dry)) => record_extra_baseline_dry(&mut extra, missing, dry, can_adopt),
         Err(fault) if interrupted_or_expired(config, &fault) => {
             extra.pending_files = missing.into_iter().collect();
         }
@@ -363,19 +404,109 @@ fn handle_extra_baseline_status(
     false
 }
 
+/// Collects adopted test index entries by test id when the runner supports
+/// both `adopt` and `bail`.
+fn overlay_test_index<'a>(
+    runner: PhaseRunner<'a>,
+    extra: &'a ExtraBaseline,
+) -> FxHashMap<&'a str, &'a AdoptedTest> {
+    let mut index_by_id = FxHashMap::default();
+    if !(runner.caps.adopt && runner.caps.bail) {
+        return index_by_id;
+    }
+    if let Some(index) = runner.index {
+        for entry in index.all_entries() {
+            index_by_id.insert(entry.test_id.as_str(), entry);
+        }
+    }
+    for (test_id, entry) in &extra.index {
+        index_by_id.entry(test_id.as_str()).or_insert(entry);
+    }
+    index_by_id
+}
+
+/// Builds an adopted test plan for `covering_tests` when every covering test
+/// has an index entry. Orders test files fastest-file-first (baseline setup
+/// plus covering test durations, tie-broken by file path), and tests within
+/// each file fastest-first, so Vitest executes the fastest covering test file
+/// first and stops at the first failure under `bail: true`.
+fn build_adopted_plan(
+    covering_tests: &[String],
+    index_by_id: &FxHashMap<&str, &AdoptedTest>,
+    facts: &DryRunFacts,
+    extra: &ExtraBaseline,
+) -> Option<AdoptedOverlayPlan> {
+    if index_by_id.is_empty() {
+        return None;
+    }
+    let mut by_file: BTreeMap<&str, Vec<(f64, &str)>> = BTreeMap::new();
+    let mut adopt_tests = Vec::with_capacity(covering_tests.len());
+    for test_id in covering_tests {
+        let entry = *index_by_id.get(test_id.as_str())?;
+        let (file, ms) = facts
+            .passing
+            .get(test_id)
+            .or_else(|| extra.passing.get(test_id))
+            .map_or(("", f64::INFINITY), |(file, duration)| {
+                let finite = if duration.is_finite() {
+                    *duration
+                } else {
+                    f64::INFINITY
+                };
+                (file.as_str(), finite)
+            });
+        by_file
+            .entry(file)
+            .or_default()
+            .push((ms, test_id.as_str()));
+        adopt_tests.push(entry.clone());
+    }
+    let mut file_groups: Vec<_> = by_file
+        .into_iter()
+        .map(|(file, mut tests)| {
+            tests.sort_by(|(lm, lid), (rm, rid)| lm.total_cmp(rm).then_with(|| lid.cmp(rid)));
+            let setup = facts
+                .file_setup
+                .get(file)
+                .or_else(|| extra.file_setup.get(file))
+                .copied()
+                .unwrap_or(0.0);
+            let test_sum: f64 = tests.iter().map(|(ms, _)| *ms).sum();
+            let total = setup + test_sum;
+            let rank = if total.is_finite() {
+                total
+            } else {
+                f64::INFINITY
+            };
+            (rank, file, tests)
+        })
+        .collect();
+    file_groups.sort_by(|(la, lf, _), (ra, rf, _)| la.total_cmp(ra).then_with(|| lf.cmp(rf)));
+    let ordered_test_ids = file_groups
+        .into_iter()
+        .flat_map(|(_, _, tests)| tests.into_iter().map(|(_, id)| id.to_owned()))
+        .collect();
+    Some(AdoptedOverlayPlan {
+        adopt_tests,
+        ordered_test_ids,
+    })
+}
+
 /// Resolves covering tests, stored cache/journal hits, and `--mutant-time-cap`
 /// before spawning overlay workers.
 fn prepare_jobs<'a>(
+    runner: PhaseRunner<'_>,
     plan: &'a SchedulePlan,
-    config: &ScheduleConfig,
     ready: &Ready,
     dry_files: &[String],
     (facts, extra): (&DryRunFacts, &ExtraBaseline),
     outcome: &mut ScheduleOutcome,
 ) -> Vec<OverlayJob<'a>> {
+    let config = runner.config;
     let dry_set: FxHashSet<&str> = dry_files.iter().map(String::as_str).collect();
     let unloaded: FxHashSet<String> = outcome.unloaded_paths.iter().cloned().collect();
     let first_setup_ms = u64::try_from(outcome.timings.setup.as_millis()).unwrap_or(u64::MAX);
+    let index_by_id = overlay_test_index(runner, extra);
     let mut jobs = Vec::new();
     for overlay in &plan.overlays {
         let static_files = static_test_files_for(plan, &overlay.file);
@@ -433,16 +564,20 @@ fn prepare_jobs<'a>(
             );
             continue;
         }
+        let timeout_ms = window::timeout_ms(tests_ms);
         let watchdog_ms = estimate_ms
             .saturating_add(window::TIMEOUT_BASE_MS)
             .saturating_add(WATCHDOG_GRACE_MS)
             .saturating_add(first_setup_ms.saturating_mul(2));
+        let adopted = build_adopted_plan(&covering_tests, &index_by_id, facts, extra);
         jobs.push(OverlayJob {
             overlay,
             covering_tests,
             test_files,
+            adopted,
             cache_key,
             estimate_ms,
+            timeout_ms,
             watchdog_ms,
         });
     }
@@ -664,7 +799,7 @@ impl<'a> OverlayPhase<'a> {
         job: OverlayJob<'a>,
     ) -> Result<(String, OverlayOutcome, Option<ScheduleIssue>), ScheduleError> {
         let watchdog = Duration::from_millis(job.watchdog_ms);
-        let first = run_attempt(self.spawner, self.config, &job, watchdog)?;
+        let first = run_attempt(self.spawner, self.config, &job, watchdog, job.timeout_ms)?;
         match first {
             AttemptOutcome::Killed { killed_by } => {
                 self.journal_final(&job, MutantStatus::Killed, killed_by.as_deref(), false);
@@ -684,7 +819,10 @@ impl<'a> OverlayPhase<'a> {
                 ))
             }
             AttemptOutcome::Survived => self.retry_survivor(job, watchdog),
-            AttemptOutcome::Timeout => self.retry_timeout(job, watchdog.saturating_mul(2)),
+            AttemptOutcome::Timeout => {
+                let doubled_timeout = job.timeout_ms.saturating_mul(2);
+                self.retry_timeout(job, watchdog.saturating_mul(2), doubled_timeout)
+            }
             AttemptOutcome::Interrupted | AttemptOutcome::BudgetExpired => Ok((
                 job.overlay.key.clone(),
                 OverlayOutcome::pending(&job.overlay.patch_sha256, job.covering_tests),
@@ -719,7 +857,7 @@ impl<'a> OverlayPhase<'a> {
                 None,
             ));
         }
-        let second = run_attempt(self.spawner, self.config, &job, watchdog)?;
+        let second = run_attempt(self.spawner, self.config, &job, watchdog, job.timeout_ms)?;
         let (status, retried, issue, cache_key) = match second {
             AttemptOutcome::Survived => {
                 self.journal_final(&job, MutantStatus::Survived, None, true);
@@ -755,6 +893,7 @@ impl<'a> OverlayPhase<'a> {
         &self,
         job: OverlayJob<'a>,
         doubled: Duration,
+        doubled_timeout_ms: u64,
     ) -> Result<(String, OverlayOutcome, Option<ScheduleIssue>), ScheduleError> {
         if fallow_process::stop_requested() || !fits_deadline(self.config, job.estimate_ms) {
             return Ok((
@@ -763,7 +902,7 @@ impl<'a> OverlayPhase<'a> {
                 None,
             ));
         }
-        let second = run_attempt(self.spawner, self.config, &job, doubled)?;
+        let second = run_attempt(self.spawner, self.config, &job, doubled, doubled_timeout_ms)?;
         let (status, killed_by, retried, issue, cache_key) = match second {
             AttemptOutcome::Timeout => (MutantStatus::Timeout, None, true, None, None),
             AttemptOutcome::Killed { killed_by } => {
@@ -839,6 +978,11 @@ fn sanitized_fault_message(stage: &str, fault: &LinkFault) -> &'static str {
         ("init", LinkFault::Protocol(_)) => "overlay companion init protocol error",
         ("init", LinkFault::Remote(_)) => "overlay companion init returned an error",
         ("init", LinkFault::Io(_)) => "overlay companion init IO error",
+        ("adopt", LinkFault::Timeout) => "overlay companion adopt timed out",
+        ("adopt", LinkFault::Exited { .. }) => "overlay companion exited during adopt",
+        ("adopt", LinkFault::Protocol(_)) => "overlay companion adopt protocol error",
+        ("adopt", LinkFault::Remote(_)) => "overlay companion adopt returned an error",
+        ("adopt", LinkFault::Io(_)) => "overlay companion adopt IO error",
         (_, LinkFault::Timeout) => "overlay companion timed out",
         (_, LinkFault::Exited { .. }) => "overlay companion exited before answering",
         (_, LinkFault::Protocol(_)) => "overlay companion protocol error",
@@ -872,7 +1016,7 @@ fn fault_outcome(
         if budget_expired(config) {
             return AttemptOutcome::BudgetExpired;
         }
-        if stage == "dry_run" {
+        if stage == "dry_run" || stage == "run" {
             return AttemptOutcome::Timeout;
         }
     }
@@ -882,6 +1026,84 @@ fn fault_outcome(
     ))
 }
 
+fn execute_dry_run_attempt(
+    link: &mut dyn CompanionLink,
+    config: &ScheduleConfig,
+    job: &OverlayJob<'_>,
+    watchdog: Duration,
+) -> AttemptOutcome {
+    let request = Request::DryRun {
+        test_files: job.test_files.clone(),
+    };
+    let dry_deadline = Instant::now().checked_add(remaining_cap(config, watchdog));
+    match link.request_until(&request, watchdog, dry_deadline) {
+        Ok(Response::DryRun(dry)) => classify_dry_run(job, &dry),
+        Ok(_) => AttemptOutcome::RuntimeError(overlay_issue(
+            &job.overlay.mutant_id,
+            "overlay dry_run gave no dry_run_result",
+        )),
+        Err(fault) => fault_outcome(config, &job.overlay.mutant_id, "dry_run", &fault),
+    }
+}
+
+/// Runs an overlay attempt using `adopt` + `run` with `bail: true` when the
+/// runner adopted the test index. Falls back to `dry_run` if `adopt` returns a
+/// remote rejection while the companion stays alive.
+fn execute_adopted_attempt(
+    link: &mut dyn CompanionLink,
+    config: &ScheduleConfig,
+    job: &OverlayJob<'_>,
+    adopted: &AdoptedOverlayPlan,
+    watchdog: Duration,
+    timeout_ms: u64,
+) -> AttemptOutcome {
+    let adopt_req = Request::Adopt(AdoptRequest {
+        tests: adopted.adopt_tests.clone(),
+    });
+    let adopt_deadline = Instant::now().checked_add(remaining_cap(config, config.runner_timeout));
+    match link.request_until(&adopt_req, config.runner_timeout, adopt_deadline) {
+        Ok(Response::Adopted(_)) => {}
+        Err(LinkFault::Remote(_)) => {
+            return execute_dry_run_attempt(link, config, job, watchdog);
+        }
+        Ok(_) => {
+            return AttemptOutcome::RuntimeError(overlay_issue(
+                &job.overlay.mutant_id,
+                "overlay adopt gave no adopted response",
+            ));
+        }
+        Err(fault) => {
+            return fault_outcome(config, &job.overlay.mutant_id, "adopt", &fault);
+        }
+    }
+    let run_req = Request::Run(RunRequest {
+        mutant_id: None,
+        test_ids: adopted.ordered_test_ids.clone(),
+        timeout_ms,
+        loop_budget_ms: None,
+        bail: true,
+        worker_mode: None,
+    });
+    let run_deadline = Instant::now().checked_add(remaining_cap(config, watchdog));
+    match link.request_until(&run_req, watchdog, run_deadline) {
+        // When an overlay shifts positional task ids (for example `test.each`
+        // over an imported array), the adapter flags `runtime_error` with no
+        // unhandled runner error. Fall back to `dry_run` on the same companion
+        // so tests match by fresh collected names rather than positional ids.
+        Ok(Response::Run(run))
+            if run.status == RunStatus::RuntimeError && run.unhandled_errors.is_empty() =>
+        {
+            execute_dry_run_attempt(link, config, job, watchdog)
+        }
+        Ok(Response::Run(run)) => classify_adopted_run(job, &run),
+        Ok(_) => AttemptOutcome::RuntimeError(overlay_issue(
+            &job.overlay.mutant_id,
+            "overlay run gave no run_result",
+        )),
+        Err(fault) => fault_outcome(config, &job.overlay.mutant_id, "run", &fault),
+    }
+}
+
 /// Writes the overlay file, runs one companion process, shuts it down, and
 /// removes the overlay file before returning.
 fn run_attempt(
@@ -889,6 +1111,7 @@ fn run_attempt(
     config: &ScheduleConfig,
     job: &OverlayJob<'_>,
     watchdog: Duration,
+    timeout_ms: u64,
 ) -> Result<AttemptOutcome, ScheduleError> {
     let Some(patched_code) = job.overlay.render_patched() else {
         return Ok(AttemptOutcome::RuntimeError(overlay_issue(
@@ -955,21 +1178,101 @@ fn run_attempt(
         drop(overlay_file);
         return Err(version_error(&config.runner, &ready.runner_version));
     }
-    let request = Request::DryRun {
-        test_files: job.test_files.clone(),
-    };
-    let dry_deadline = Instant::now().checked_add(remaining_cap(config, watchdog));
-    let outcome = match link.request_until(&request, watchdog, dry_deadline) {
-        Ok(Response::DryRun(dry)) => classify_dry_run(job, &dry),
-        Ok(_) => AttemptOutcome::RuntimeError(overlay_issue(
-            &job.overlay.mutant_id,
-            "overlay dry_run gave no dry_run_result",
-        )),
-        Err(fault) => fault_outcome(config, &job.overlay.mutant_id, "dry_run", &fault),
+    let outcome = match &job.adopted {
+        Some(adopted) => {
+            execute_adopted_attempt(link.as_mut(), config, job, adopted, watchdog, timeout_ms)
+        }
+        None => execute_dry_run_attempt(link.as_mut(), config, job, watchdog),
     };
     link.shutdown();
     drop(overlay_file);
     Ok(outcome)
+}
+
+/// True when any `unhandled_errors` entry indicates a runner/worker fault
+/// rather than a file-attributed module-load failure.
+fn has_runner_fault(errors: &[super::super::protocol::UnhandledError]) -> bool {
+    errors
+        .iter()
+        .any(|error| error.file.is_none() || is_runner_signal_error(&error.message))
+}
+
+/// Classifies an adopted `run` result (with `mutant_id: None`, `bail: true`)
+/// against the expected covering tests. Runner faults take precedence over
+/// test failures so an unattributed worker crash never becomes a cached kill.
+fn classify_adopted_run(job: &OverlayJob<'_>, run: &RunResult) -> AttemptOutcome {
+    if has_runner_fault(&run.unhandled_errors) {
+        return AttemptOutcome::RuntimeError(overlay_issue(
+            &job.overlay.mutant_id,
+            "overlay test worker failed outside a test",
+        ));
+    }
+    if run.status == RunStatus::RuntimeError {
+        return AttemptOutcome::RuntimeError(overlay_issue(
+            &job.overlay.mutant_id,
+            "overlay test run reported a runtime error",
+        ));
+    }
+    let expected: FxHashSet<&str> = job.covering_tests.iter().map(String::as_str).collect();
+    let mut smallest_killer: Option<&str> = None;
+    let mut saw_timeout = false;
+    let mut passed: FxHashSet<&str> = FxHashSet::default();
+    for test in &run.tests {
+        if !expected.contains(test.test_id.as_str()) {
+            continue;
+        }
+        match test.status {
+            TestStatus::Fail => {
+                if test.failure_kind.as_deref() == Some("timeout") {
+                    saw_timeout = true;
+                } else {
+                    smallest_killer = Some(match smallest_killer {
+                        Some(current) if current <= test.test_id.as_str() => current,
+                        _ => test.test_id.as_str(),
+                    });
+                }
+            }
+            TestStatus::Pass => {
+                passed.insert(test.test_id.as_str());
+            }
+            TestStatus::Skip | TestStatus::Todo => {}
+        }
+    }
+    if let Some(killer) = smallest_killer {
+        return AttemptOutcome::Killed {
+            killed_by: Some(killer.to_owned()),
+        };
+    }
+    if !run.unhandled_errors.is_empty() {
+        return AttemptOutcome::Killed { killed_by: None };
+    }
+    if saw_timeout || run.status == RunStatus::Timeout {
+        return AttemptOutcome::Timeout;
+    }
+    if run.status == RunStatus::Killed {
+        return match run.killed_by.as_deref() {
+            Some(killer) if expected.contains(killer) => AttemptOutcome::Killed {
+                killed_by: Some(killer.to_owned()),
+            },
+            _ => AttemptOutcome::RuntimeError(overlay_issue(
+                &job.overlay.mutant_id,
+                "overlay test run reported a kill without a covering test",
+            )),
+        };
+    }
+    if run.status == RunStatus::Survived
+        && job
+            .covering_tests
+            .iter()
+            .all(|test| passed.contains(test.as_str()))
+    {
+        AttemptOutcome::Survived
+    } else {
+        AttemptOutcome::RuntimeError(overlay_issue(
+            &job.overlay.mutant_id,
+            "the overlay run did not pass every covering test",
+        ))
+    }
 }
 
 /// True when an `unhandled_errors` entry reports a test-file worker killed by
@@ -980,6 +1283,12 @@ fn is_runner_signal_error(message: &str) -> bool {
 
 /// Compares the overlay `dry_run` result against the passing baseline tests.
 fn classify_dry_run(job: &OverlayJob<'_>, dry: &DryRunResult) -> AttemptOutcome {
+    if has_runner_fault(&dry.unhandled_errors) {
+        return AttemptOutcome::RuntimeError(overlay_issue(
+            &job.overlay.mutant_id,
+            "overlay test worker failed outside a test",
+        ));
+    }
     let expected: FxHashSet<&str> = job.covering_tests.iter().map(String::as_str).collect();
     let mut smallest_killer: Option<&str> = None;
     let mut saw_timeout = false;
@@ -1011,16 +1320,6 @@ fn classify_dry_run(job: &OverlayJob<'_>, dry: &DryRunResult) -> AttemptOutcome 
         };
     }
     if !dry.unhandled_errors.is_empty() {
-        let runner_failure = dry
-            .unhandled_errors
-            .iter()
-            .any(|error| error.file.is_none() || is_runner_signal_error(&error.message));
-        if runner_failure {
-            return AttemptOutcome::RuntimeError(overlay_issue(
-                &job.overlay.mutant_id,
-                "overlay test worker failed outside a test",
-            ));
-        }
         return AttemptOutcome::Killed { killed_by: None };
     }
     if saw_timeout {
