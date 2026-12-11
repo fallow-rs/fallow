@@ -5338,7 +5338,7 @@
           "name": "--walkthrough-guide",
           "type": "bool",
           "required": false,
-          "description": "Emit a review walkthrough guide for a coding agent: the current digest, review instructions, expected JSON schema, and a graph-snapshot hash. Built strictly from the code graph (never PR text) to resist prompt injection. Implies `--brief` and always exits 0; pass the resulting judgment JSON back via `--walkthrough-file`",
+          "description": "Emit a review walkthrough guide for a coding agent: the current digest, review instructions, expected JSON schema, and a graph-snapshot hash. Built strictly from the code graph (never PR text) to resist prompt injection. Implies `--brief` and exits 0, unless a `--type-aware-require complete` gate fails; pass the resulting judgment JSON back via `--walkthrough-file`",
           "possible_values": [
             "true",
             "false"
@@ -5348,13 +5348,13 @@
           "name": "--walkthrough-file",
           "type": "string",
           "required": false,
-          "description": "Verify a coding agent's judgment JSON against the current code graph. Rejects unknown `signal_id` values, stale graph-snapshot hashes, and actions outside `block`, `address`, `consider`, or `fyi`. Implies `--brief` and always exits 0; agent text and action labels are advisory and never gate or auto-post"
+          "description": "Verify a coding agent's judgment JSON against the current code graph. Rejects unknown `signal_id` values, stale graph-snapshot hashes, and actions outside `block`, `address`, `consider`, or `fyi`. Implies `--brief` and exits 0, unless a `--type-aware-require complete` gate fails; agent text and action labels are advisory and never gate or auto-post"
         },
         {
           "name": "--walkthrough",
           "type": "bool",
           "required": false,
-          "description": "Render a staged review walkthrough in the terminal (Stage 1 key changes, Stage 2 mechanical changes), or as Markdown with `--format markdown`. Implies `--brief` and always exits 0. With `--format json`, emits the same guide JSON as `--walkthrough-guide`",
+          "description": "Render a staged review walkthrough in the terminal (Stage 1 key changes, Stage 2 mechanical changes), or as Markdown with `--format markdown`. Implies `--brief` and exits 0, unless a `--type-aware-require complete` gate fails. With `--format json`, emits the same guide JSON as `--walkthrough-guide`",
           "possible_values": [
             "true",
             "false"
