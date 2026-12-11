@@ -265,3 +265,128 @@ fn changed_since_scope_limits_inventory_to_changed_files() {
     assert_eq!(files[0]["path"], "src/added.ts");
     assert_eq!(json["summary"]["total"], 1);
 }
+
+#[test]
+fn non_core_markers_report_stale_unchecked_kinds_in_json_and_human() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"unchecked-suppressions","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        "import './core-only.ts';\n\
+         // fallow-ignore-next-line code-duplication -- intentional template\n\
+         export function dup(): number { return 1; }\n\
+         // fallow-ignore-next-line complexity -- state machine\n\
+         export function complex(): number { return 2; }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/core-only.ts"),
+        "// fallow-ignore-next-line unused-export -- public api\n\
+         export const kept = 1;\n",
+    )
+    .unwrap();
+
+    let json_out = run_fallow_in_root(
+        "suppressions",
+        root,
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    assert_eq!(json_out.code, 0, "stderr: {}", json_out.stderr);
+    let json = parse_json(&json_out);
+    assert_eq!(json["summary"]["stale"], 0, "{json}");
+    assert_eq!(
+        json["summary"]["stale_unchecked_kinds"],
+        serde_json::json!(["code-duplication", "complexity"]),
+        "non-core markers in scope must appear in stale_unchecked_kinds: {json}"
+    );
+
+    // Narrowing to a file with only core markers omits stale_unchecked_kinds.
+    let scoped_out = run_fallow_in_root(
+        "suppressions",
+        root,
+        &[
+            "--no-cache",
+            "--format",
+            "json",
+            "--quiet",
+            "--file",
+            "src/core-only.ts",
+        ],
+    );
+    assert_eq!(scoped_out.code, 0, "stderr: {}", scoped_out.stderr);
+    let scoped_json = parse_json(&scoped_out);
+    assert!(
+        scoped_json["summary"]
+            .get("stale_unchecked_kinds")
+            .is_none(),
+        "core-only scope must omit empty stale_unchecked_kinds: {scoped_json}"
+    );
+
+    // Human output names all unchecked non-core kinds without claiming a
+    // type-aware verification failure.
+    let human_out = run_fallow_in_root("suppressions", root, &["--no-cache"]);
+    assert_eq!(human_out.code, 0, "stderr: {}", human_out.stderr);
+    assert!(
+        human_out.stderr.contains("code-duplication, complexity")
+            && human_out.stderr.contains("`fallow dupes`"),
+        "human stderr should list unchecked non-core kinds: {}",
+        human_out.stderr
+    );
+    assert!(
+        !human_out.stderr.contains("type-aware staleness"),
+        "non-core kinds must not emit a type-aware staleness warning: {}",
+        human_out.stderr
+    );
+}
+
+#[test]
+fn code_duplication_range_marker_populates_stale_unchecked_kinds_and_human_note() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"range-unchecked","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        "// fallow-ignore-start code-duplication -- generated boilerplate\n\
+         export const a = 1;\n\
+         // fallow-ignore-end code-duplication\n",
+    )
+    .unwrap();
+
+    let json_out = run_fallow_in_root(
+        "suppressions",
+        root,
+        &["--no-cache", "--format", "json", "--quiet"],
+    );
+    assert_eq!(json_out.code, 0, "stderr: {}", json_out.stderr);
+    let json = parse_json(&json_out);
+    assert_eq!(
+        json["summary"]["stale_unchecked_kinds"],
+        serde_json::json!(["code-duplication"]),
+        "valid code-duplication range marker must populate stale_unchecked_kinds: {json}"
+    );
+
+    let human_out = run_fallow_in_root("suppressions", root, &["--no-cache"]);
+    assert_eq!(human_out.code, 0, "stderr: {}", human_out.stderr);
+    assert!(
+        human_out.stderr.contains("code-duplication")
+            && human_out.stderr.contains("`fallow dupes`"),
+        "human stderr should explain code-duplication omission: {}",
+        human_out.stderr
+    );
+    assert!(
+        !human_out.stderr.contains("type-aware staleness"),
+        "code-duplication marker must not emit a type-aware staleness warning: {}",
+        human_out.stderr
+    );
+}

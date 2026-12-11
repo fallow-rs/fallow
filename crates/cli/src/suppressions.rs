@@ -342,28 +342,52 @@ fn print_suppressions_human(
             output.summary.stale,
             elapsed_str.dimmed(),
         );
-        let has_duplication_markers = output
+        let (non_core_unchecked, type_aware_unchecked): (Vec<&str>, Vec<&str>) = output
             .summary
-            .by_kind
+            .stale_unchecked_kinds
             .iter()
-            .any(|row| row.kind.as_deref() == Some("code-duplication"));
-        if has_duplication_markers {
-            eprintln!(
-                "  {}",
-                "The stale count leaves out code-duplication markers: `fallow dupes` checks them."
-                    .dimmed()
-            );
+            .map(String::as_str)
+            .partition(|kind| {
+                fallow_types::suppress::IssueKind::parse(kind)
+                    .is_some_and(fallow_types::suppress::IssueKind::is_non_core_stale_kind)
+            });
+        if let Some(note) = format_non_core_unchecked_note(&non_core_unchecked) {
+            eprintln!("  {}", note.dimmed());
         }
-        if !output.summary.stale_unchecked_kinds.is_empty() {
+        if !type_aware_unchecked.is_empty() {
             eprintln!(
                 "  {}",
                 format!(
                     "The stale count could not verify type-aware staleness for: {}.",
-                    output.summary.stale_unchecked_kinds.join(", ")
+                    type_aware_unchecked.join(", ")
                 )
                 .dimmed()
             );
         }
+    }
+}
+
+/// Build the stderr note explaining which marker kinds the dead-code stale
+/// check skips, or `None` when none are present in scope.
+fn format_non_core_unchecked_note(kinds: &[&str]) -> Option<String> {
+    if kinds.is_empty() {
+        return None;
+    }
+    if kinds == ["code-duplication"] {
+        return Some(
+            "The stale count leaves out code-duplication markers: `fallow dupes` checks them."
+                .to_owned(),
+        );
+    }
+    let list = kinds.join(", ");
+    if kinds.contains(&"code-duplication") {
+        Some(format!(
+            "The stale count leaves out unchecked marker kinds: {list} (`fallow dupes` checks code-duplication markers)."
+        ))
+    } else {
+        Some(format!(
+            "The stale count leaves out unchecked marker kinds: {list}."
+        ))
     }
 }
 
@@ -511,6 +535,26 @@ mod tests {
     fn kind_label_renders_blanket_for_none() {
         assert_eq!(kind_label(None), "blanket");
         assert_eq!(kind_label(Some("unused-export")), "unused-export");
+    }
+
+    #[test]
+    fn format_non_core_unchecked_note_covers_duplication_mixed_and_other_kinds() {
+        assert_eq!(format_non_core_unchecked_note(&[]), None);
+
+        let dupes_only = format_non_core_unchecked_note(&["code-duplication"])
+            .expect("duplication-only note should be emitted");
+        assert!(dupes_only.contains("code-duplication"));
+        assert!(dupes_only.contains("`fallow dupes`"));
+
+        let mixed = format_non_core_unchecked_note(&["code-duplication", "unused-dependency"])
+            .expect("mixed note should be emitted");
+        assert!(mixed.contains("code-duplication, unused-dependency"));
+        assert!(mixed.contains("`fallow dupes`"));
+
+        let other_only = format_non_core_unchecked_note(&["complexity", "unused-dependency"])
+            .expect("other-only note should be emitted");
+        assert!(other_only.contains("complexity, unused-dependency"));
+        assert!(!other_only.contains("`fallow dupes`"));
     }
 
     fn supp(path: &str) -> ActiveSuppression {
