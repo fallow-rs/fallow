@@ -728,11 +728,14 @@ mod tests {
             skipped_tests: Vec::new(),
             changed_test_files: Vec::new(),
             authored: Vec::new(),
+            overlay_sources: BTreeMap::new(),
+            overlay_file_test_files: BTreeMap::new(),
         }
     }
 
     fn outcome(results: &[(&str, MutantStatus)]) -> ScheduleOutcome {
         ScheduleOutcome {
+            overlay_results: FxHashMap::default(),
             test_files: FxHashMap::default(),
             duplicate_test_ids: Vec::new(),
             dry_run_reused: 0,

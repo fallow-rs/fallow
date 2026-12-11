@@ -30,6 +30,13 @@ pub struct CachedResult {
     pub timeout_cause: Option<MutantTimeoutCause>,
 }
 
+/// The cache and journal entry id of one overlay edit, keyed by its patch
+/// digest so renaming a document entry reuses its stored result.
+#[must_use]
+pub fn overlay_entry_id(patch_sha256: &str) -> String {
+    format!("overlay:{patch_sha256}")
+}
+
 /// Looks up the result of a mutant from an earlier run.
 pub trait ResultLookup: std::fmt::Debug + Send + Sync {
     /// The cache key of `mutant` with these covering tests and their test
@@ -41,6 +48,20 @@ pub trait ResultLookup: std::fmt::Debug + Send + Sync {
         tests: &[String],
         test_files: &[String],
     ) -> String;
+
+    /// The cache key of one whole-file overlay edit for `file` and
+    /// `patch_sha256` with these covering tests and their test files.
+    fn overlay_key(
+        &self,
+        ready: &Ready,
+        file: &str,
+        patch_sha256: &str,
+        tests: &[String],
+        test_files: &[String],
+    ) -> String {
+        let _ = (ready, tests, test_files);
+        format!("overlay:{file}:{patch_sha256}")
+    }
 
     /// The stored result of `mutant_id` under `key`.
     fn get(&self, mutant_id: &str, key: &str) -> Option<CachedResult>;
@@ -58,6 +79,20 @@ pub trait OutcomeJournal: std::fmt::Debug + Send + Sync {
         tests: &[String],
         test_files: &[String],
     ) -> String;
+
+    /// The key of one whole-file overlay edit: the same key as
+    /// [`ResultLookup::overlay_key`].
+    fn overlay_key(
+        &self,
+        ready: &Ready,
+        file: &str,
+        patch_sha256: &str,
+        tests: &[String],
+        test_files: &[String],
+    ) -> String {
+        let _ = (ready, tests, test_files);
+        format!("overlay:{file}:{patch_sha256}")
+    }
 
     /// The result of `mutant_id` from the journal of an interrupted run, when
     /// its key is `key`. `None` when the run does not resume.

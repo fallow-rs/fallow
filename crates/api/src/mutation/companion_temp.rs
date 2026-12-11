@@ -184,7 +184,7 @@ pub(super) fn private_options() -> OpenOptions {
 }
 
 /// Creates `dir`, on Unix with access for its owner only.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+pub(super) fn create_private_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

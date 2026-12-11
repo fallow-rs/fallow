@@ -580,6 +580,16 @@ pub struct MutationPlan {
     /// The outcome of each authored edit of the request, sorted by key.
     #[serde(skip)]
     pub authored: Vec<AuthoredOutcome>,
+    /// The BOM-stripped source text of each file that holds at least one
+    /// [`AuthoredBinding::Overlay`] edit, keyed by root-relative path. Empty
+    /// when no edit bound as an overlay.
+    #[serde(skip)]
+    pub overlay_sources: BTreeMap<String, std::sync::Arc<str>>,
+    /// Static test files reaching each file with at least one selected
+    /// [`AuthoredBinding::Overlay`] edit, kept separate from `files` and
+    /// `test_files` so overlay-only files never alter the switch baseline.
+    #[serde(skip)]
+    pub overlay_file_test_files: BTreeMap<String, Vec<String>>,
 }
 
 #[cfg(test)]

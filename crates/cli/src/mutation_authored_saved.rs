@@ -218,6 +218,7 @@ mod tests {
                 column: 36,
                 span,
                 function: None,
+                mode: None,
                 killed_by: None,
                 covering_tests: Vec::new(),
             }),

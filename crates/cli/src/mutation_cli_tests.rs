@@ -2947,6 +2947,7 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
             column: 29,
             span: Some((29, 34)),
             function: None,
+            mode: None,
             killed_by: None,
             covering_tests: Vec::new(),
         }),
@@ -3125,4 +3126,54 @@ fn human_output_reports_ignored_static_count_only_when_nonzero() {
         "{text}"
     );
     assert!(text.contains("Pruned: 1 ignored-static"), "{text}");
+}
+
+#[test]
+fn authored_human_output_marks_whole_file_overlays() {
+    use fallow_output::{
+        AuthoredMutantMode, AuthoredMutantResult, AuthoredMutantRun, AuthoredMutantStatus,
+        MutationAuthoredOutput,
+    };
+
+    let make = |id: &str, mode: Option<AuthoredMutantMode>| AuthoredMutantResult {
+        id: id.to_owned(),
+        author: "reviewer".to_owned(),
+        intent: format!("intent of {id}"),
+        file: "src/retry.ts".to_owned(),
+        patch_sha256: "a".repeat(64),
+        source_sha256: Some("b".repeat(64)),
+        status: AuthoredMutantStatus::Killed,
+        reason: None,
+        result: Some(AuthoredMutantRun {
+            mutant_id: format!("mid-{id}"),
+            line: 3,
+            column: 0,
+            span: Some((10, 20)),
+            function: None,
+            mode,
+            killed_by: Some("test/retry.test.ts::t1".to_owned()),
+            covering_tests: vec!["test/retry.test.ts::t1".to_owned()],
+        }),
+    };
+    let section = MutationAuthoredOutput::new(vec![
+        make("ov", Some(AuthoredMutantMode::Overlay)),
+        make("sw", None),
+    ]);
+    let rendered = super::authored_human::render(&section);
+    let ov_line = rendered
+        .lines()
+        .find(|line| line.contains("ov"))
+        .expect("overlay line");
+    let sw_line = rendered
+        .lines()
+        .find(|line| line.contains("sw"))
+        .expect("switch line");
+    assert!(
+        ov_line.contains("whole file"),
+        "overlay line must mention whole file: {ov_line}"
+    );
+    assert!(
+        !sw_line.contains("whole file"),
+        "switch line must not mention whole file: {sw_line}"
+    );
 }

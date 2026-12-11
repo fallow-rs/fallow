@@ -7,21 +7,72 @@
 //! properties, `export =`, and value `import =`) stays in both outputs, so any
 //! edit to runtime code compares unequal.
 
+use std::collections::BTreeSet;
+
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    AccessorProperty, AccessorPropertyType, Class, ClassElement, Declaration,
+    AccessorProperty, AccessorPropertyType, Class, ClassElement, Declaration, ExportAllDeclaration,
     ExportDefaultDeclarationKind, ExportFromDeclaration, ExportNamedDeclaration, Expression,
     FormalParameter, FormalParameterRest, Function, ImportDeclaration, ImportDeclarationSpecifier,
     JSXExpressionContainer, JSXText, MethodDefinition, MethodDefinitionType, Program,
     PropertyDefinition, PropertyDefinitionType, RegExpLiteral, Statement, StringLiteral,
-    TSAccessibility, TSTypeAnnotation, TSTypeParameterDeclaration, TSTypeParameterInstantiation,
-    TemplateElement, VariableDeclarator,
+    TSAccessibility, TSImportEqualsDeclaration, TSModuleReference, TSTypeAnnotation,
+    TSTypeParameterDeclaration, TSTypeParameterInstantiation, TemplateElement, VariableDeclarator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 
 use crate::{SourceKind, parse_text};
+
+/// Outcome of comparing two versions of a file after erasing comments and
+/// erasable TypeScript syntax.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuntimeComparison {
+    /// True when both versions have the same external-module status, runtime
+    /// AST skeleton, and runtime tokens.
+    pub same_runtime: bool,
+    /// True when `patched` introduces a runtime module specifier (`import`,
+    /// `export ... from`, `import = require(...)`, or dynamic `import()` /
+    /// `require()`) that was not present in `original`, so the original static
+    /// import graph may not cover the patched file's dependencies.
+    pub adds_module_specifier: bool,
+}
+
+/// Compares `original` and `patched` as `kind` after erasing non-pragma
+/// comments and erasable TypeScript syntax.
+#[must_use]
+pub fn compare_runtime(original: &str, patched: &str, kind: SourceKind) -> RuntimeComparison {
+    let alloc_a = oxc_allocator::Allocator::default();
+    let parsed_a = parse_text(&alloc_a, original, kind);
+    if parsed_a.fatal_error || parsed_a.diagnostics.has_errors() {
+        return RuntimeComparison {
+            same_runtime: false,
+            adds_module_specifier: true,
+        };
+    }
+    let alloc_b = oxc_allocator::Allocator::default();
+    let parsed_b = parse_text(&alloc_b, patched, kind);
+    if parsed_b.fatal_error || parsed_b.diagnostics.has_errors() {
+        return RuntimeComparison {
+            same_runtime: false,
+            adds_module_specifier: true,
+        };
+    }
+    let fp_a = fingerprint(original, &parsed_a.program);
+    let fp_b = fingerprint(patched, &parsed_b.program);
+    let adds_module_specifier = fp_b.dynamic_imports > fp_a.dynamic_imports
+        || fp_b
+            .specifiers
+            .iter()
+            .any(|spec| !fp_a.specifiers.contains(spec));
+    RuntimeComparison {
+        same_runtime: fp_a.is_module == fp_b.is_module
+            && fp_a.skeleton == fp_b.skeleton
+            && fp_a.tokens == fp_b.tokens,
+        adds_module_specifier,
+    }
+}
 
 /// True when `original` and `patched` both parse as `kind` and have the same
 /// external-module status, runtime AST skeleton, and runtime tokens after
@@ -36,26 +87,15 @@ use crate::{SourceKind, parse_text};
 /// differs.
 #[must_use]
 pub fn same_runtime(original: &str, patched: &str, kind: SourceKind) -> bool {
-    let alloc_a = oxc_allocator::Allocator::default();
-    let parsed_a = parse_text(&alloc_a, original, kind);
-    if parsed_a.fatal_error || parsed_a.diagnostics.has_errors() {
-        return false;
-    }
-    let alloc_b = oxc_allocator::Allocator::default();
-    let parsed_b = parse_text(&alloc_b, patched, kind);
-    if parsed_b.fatal_error || parsed_b.diagnostics.has_errors() {
-        return false;
-    }
-    let fp_a = fingerprint(original, &parsed_a.program);
-    let fp_b = fingerprint(patched, &parsed_b.program);
-    fp_a == fp_b
+    compare_runtime(original, patched, kind).same_runtime
 }
 
-#[derive(PartialEq, Eq)]
 struct RuntimeFingerprint<'s> {
     is_module: bool,
     skeleton: Vec<u16>,
     tokens: Vec<Token<'s>>,
+    specifiers: BTreeSet<String>,
+    dynamic_imports: usize,
 }
 
 #[derive(PartialEq, Eq)]
@@ -100,6 +140,8 @@ fn fingerprint<'s>(source: &'s str, program: &Program<'_>) -> RuntimeFingerprint
         literals: pragma_literals,
         skeleton: Vec::new(),
         preserve_types_depth: 0,
+        specifiers: BTreeSet::new(),
+        dynamic_imports: 0,
     };
     collector.visit_program(program);
     let erased = merge_ranges(collector.erased);
@@ -110,6 +152,8 @@ fn fingerprint<'s>(source: &'s str, program: &Program<'_>) -> RuntimeFingerprint
         is_module: is_external_module(program),
         skeleton: collector.skeleton,
         tokens,
+        specifiers: collector.specifiers,
+        dynamic_imports: collector.dynamic_imports,
     }
 }
 
@@ -122,9 +166,19 @@ struct RuntimeCollector<'s> {
     /// Non-zero inside a decorated class, member, or parameter where
     /// `emitDecoratorMetadata` reads type annotations at runtime.
     preserve_types_depth: u32,
+    specifiers: BTreeSet<String>,
+    dynamic_imports: usize,
 }
 
 impl RuntimeCollector<'_> {
+    fn record_specifier(&mut self, lit: &StringLiteral<'_>) {
+        if let Some(text) = lit.value.as_str() {
+            self.specifiers.insert(text.to_owned());
+        } else {
+            self.dynamic_imports += 1;
+        }
+    }
+
     fn erase(&mut self, span: Span) {
         self.erase_range(span.start, span.end);
     }
@@ -434,6 +488,25 @@ impl<'a> Visit<'a> for RuntimeCollector<'_> {
                 self.erase_range(inner.expression.span().end, inner.span.end);
                 self.visit_expression(&inner.expression);
             }
+            Expression::ImportExpression(imp) => {
+                if let Expression::StringLiteral(lit) = &imp.source {
+                    self.record_specifier(lit);
+                } else {
+                    self.dynamic_imports += 1;
+                }
+                oxc_ast_visit::walk::walk_expression(self, it);
+            }
+            Expression::CallExpression(call) => {
+                if let Expression::Identifier(id) = &call.callee
+                    && id.name == "require"
+                {
+                    match call.arguments.first().and_then(|arg| arg.as_expression()) {
+                        Some(Expression::StringLiteral(lit)) => self.record_specifier(lit),
+                        _ => self.dynamic_imports += 1,
+                    }
+                }
+                oxc_ast_visit::walk::walk_expression(self, it);
+            }
             _ => oxc_ast_visit::walk::walk_expression(self, it),
         }
     }
@@ -455,6 +528,7 @@ impl<'a> Visit<'a> for RuntimeCollector<'_> {
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        self.record_specifier(&it.source);
         self.skeleton
             .push(u16::from(oxc_ast::AstType::ImportDeclaration as u8));
         if let Some(specs) = &it.specifiers {
@@ -503,6 +577,7 @@ impl<'a> Visit<'a> for RuntimeCollector<'_> {
     }
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        self.record_specifier(&it.source);
         self.skeleton
             .push(u16::from(oxc_ast::AstType::ExportFromDeclaration as u8));
         let items: Vec<(Span, bool)> = it
@@ -522,6 +597,18 @@ impl<'a> Visit<'a> for RuntimeCollector<'_> {
         }
         self.skeleton
             .push(LEAVE_BIT | u16::from(oxc_ast::AstType::ExportFromDeclaration as u8));
+    }
+
+    fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
+        self.record_specifier(&it.source);
+        oxc_ast_visit::walk::walk_export_all_declaration(self, it);
+    }
+
+    fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
+        if let TSModuleReference::ExternalModuleReference(ext) = &it.module_reference {
+            self.record_specifier(&ext.expression);
+        }
+        oxc_ast_visit::walk::walk_ts_import_equals_declaration(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, _flags: ScopeFlags) {

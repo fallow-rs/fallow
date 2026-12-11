@@ -52,8 +52,15 @@ pub fn remove_finished_mutation_journal(
     analysis: &AnalysisOptions,
     report: &fallow_output::MutationReport,
 ) -> Result<bool, ProgrammaticError> {
+    let has_pending_authored = report.authored.as_ref().is_some_and(|section| {
+        section
+            .mutants
+            .iter()
+            .any(|mutant| mutant.status == fallow_output::AuthoredMutantStatus::Pending)
+    });
     if report.completion.status != fallow_output::MutationCompletionStatus::Complete
         || report.runner.is_none()
+        || has_pending_authored
     {
         return Ok(false);
     }

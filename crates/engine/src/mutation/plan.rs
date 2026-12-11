@@ -136,6 +136,8 @@ struct FileOutcome {
     file: Option<PlannedFile>,
     /// The input of the probe step, when the request asked for probes.
     probe: Option<ProbeInput>,
+    /// The BOM-stripped source text, kept only for files with an overlay edit.
+    overlay_source: Option<std::sync::Arc<str>>,
     mutants: Vec<RankEntry>,
     skipped: Option<SkippedFile>,
     reverts_skipped: Vec<super::RevertSkip>,
@@ -273,10 +275,20 @@ pub(super) fn build_staged(
         .map(|candidate| plan_file(&context, candidate))
         .collect();
 
-    let (mut files, mutants, skipped_files, mut probe_inputs, reverts_skipped, authored) =
-        join_outcomes(outcomes);
+    let (
+        mut files,
+        mutants,
+        skipped_files,
+        mut probe_inputs,
+        reverts_skipped,
+        authored,
+        overlay_sources,
+    ) = join_outcomes(outcomes);
     let authored = super::authored::complete(&request.authored, authored, &skipped_files);
     let mutants = select_mutants(request, mutants);
+
+    let (overlay_sources, overlay_file_test_files) =
+        collect_overlay_inputs(&authored, request, &files, overlay_sources);
 
     let runnable: FxHashSet<&str> = mutants
         .iter()
@@ -296,6 +308,13 @@ pub(super) fn build_staged(
         imports_root_manifest(inputs, [&reach.files, &test_files, &support.all.files]);
     probe_inputs.retain(|path, _| runnable.contains(path.as_str()));
     let (config_support_files, workers) = probe_files(request, inputs, &reach, &support.all);
+    let (reach_files, test_file_reach) = merge_overlay_reach(
+        graph,
+        inputs.root,
+        reach,
+        &test_files,
+        &overlay_file_test_files,
+    );
     let plan = MutationPlan {
         probes: None,
         config_support_files,
@@ -304,8 +323,8 @@ pub(super) fn build_staged(
         files,
         counts: count(&mutants),
         mutants,
-        reach_files: reach.files,
-        test_file_reach: reach.reach,
+        reach_files,
+        test_file_reach,
         support_files: support.all.files,
         test_files,
         no_test_files: context.runner_entries.is_empty(),
@@ -316,6 +335,8 @@ pub(super) fn build_staged(
         changed_test_files: changed_test_files(&context),
         reverts_skipped,
         authored,
+        overlay_sources,
+        overlay_file_test_files,
     };
     StagedPlan {
         plan,
@@ -323,6 +344,94 @@ pub(super) fn build_staged(
         workers,
         requested: request.probes,
     }
+}
+
+type OverlayInputs = (
+    std::collections::BTreeMap<String, std::sync::Arc<str>>,
+    std::collections::BTreeMap<String, Vec<String>>,
+);
+
+/// Retains source texts and static test files for files with a selected
+/// overlay edit, keeping them separate from switch `plan.files`.
+fn collect_overlay_inputs(
+    authored: &[super::AuthoredOutcome],
+    request: &MutationPlanRequest,
+    files: &[PlannedFile],
+    mut overlay_sources: std::collections::BTreeMap<String, std::sync::Arc<str>>,
+) -> OverlayInputs {
+    let overlay_files: FxHashSet<&str> = authored
+        .iter()
+        .filter_map(|outcome| match &outcome.binding {
+            super::AuthoredBinding::Overlay(overlay)
+                if request
+                    .mutant_ids
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(overlay.id.as_str())) =>
+            {
+                Some(outcome.file.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    overlay_sources.retain(|path, _| overlay_files.contains(path.as_str()));
+    let overlay_file_test_files = files
+        .iter()
+        .filter(|file| overlay_files.contains(file.path.as_str()))
+        .map(|file| (file.path.clone(), file.static_test_files.clone()))
+        .collect();
+    (overlay_sources, overlay_file_test_files)
+}
+
+/// Adds static reach entries for test files that only overlay edits use, so
+/// the result cache can hash their reach without altering switch `test_files`
+/// or probes.
+fn merge_overlay_reach(
+    graph: &ModuleGraph,
+    root: &Path,
+    mut reach: TestReach,
+    switch_test_files: &[String],
+    overlay_file_test_files: &std::collections::BTreeMap<String, Vec<String>>,
+) -> (Vec<String>, std::collections::BTreeMap<String, Vec<u32>>) {
+    let switch_set: FxHashSet<&str> = switch_test_files.iter().map(String::as_str).collect();
+    let extra_tests: Vec<String> = overlay_file_test_files
+        .values()
+        .flatten()
+        .filter(|file| !switch_set.contains(file.as_str()))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if extra_tests.is_empty() {
+        return (reach.files, reach.reach);
+    }
+    let extra = super::reach::test_reach(graph, root, &extra_tests);
+    let mut index_of: FxHashMap<String, u32> = reach
+        .files
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, path)| u32::try_from(idx).ok().map(|idx| (path.clone(), idx)))
+        .collect();
+    for (test_file, indices) in extra.reach {
+        let mut mapped = Vec::with_capacity(indices.len());
+        for idx in indices {
+            let Some(path) = extra.files.get(idx as usize) else {
+                continue;
+            };
+            let target = if let Some(&existing) = index_of.get(path) {
+                existing
+            } else {
+                let Ok(next) = u32::try_from(reach.files.len()) else {
+                    continue;
+                };
+                reach.files.push(path.clone());
+                index_of.insert(path.clone(), next);
+                next
+            };
+            mapped.push(target);
+        }
+        reach.reach.insert(test_file, mapped);
+    }
+    (reach.files, reach.reach)
 }
 
 /// The authored edits of a request, by file.
@@ -388,16 +497,23 @@ type JoinedOutcomes = (
     std::collections::BTreeMap<String, ProbeInput>,
     Vec<super::RevertSkip>,
     Vec<super::AuthoredOutcome>,
+    std::collections::BTreeMap<String, std::sync::Arc<str>>,
 );
 
 /// Joins the outcomes of the files: the planned files, the mutants, the
 /// skipped files, the probe input of each planned file, the skipped
-/// reverts sorted by file and line, and the authored outcomes.
+/// reverts sorted by file and line, the authored outcomes, and the overlay
+/// source texts.
 fn join_outcomes(outcomes: Vec<FileOutcome>) -> JoinedOutcomes {
     let mut joined: JoinedOutcomes = Default::default();
     for outcome in outcomes {
-        if let (Some(file), Some(probe)) = (&outcome.file, outcome.probe) {
-            joined.3.insert(file.path.clone(), probe);
+        if let Some(file) = &outcome.file {
+            if let Some(probe) = outcome.probe {
+                joined.3.insert(file.path.clone(), probe);
+            }
+            if let Some(source) = outcome.overlay_source {
+                joined.6.insert(file.path.clone(), source);
+            }
         }
         joined.0.extend(outcome.file);
         joined.1.extend(outcome.mutants);
@@ -676,6 +792,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
     let skipped = |reason| FileOutcome {
         file: None,
         probe: None,
+        overlay_source: None,
         mutants: Vec::new(),
         skipped: Some(SkippedFile {
             path: candidate.rel.clone(),
@@ -758,6 +875,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
     };
     FileOutcome {
         probe,
+        overlay_source: overlay_source_for(&authored.outcomes, source),
         file: Some(planned_file(
             candidate,
             &bytes,
@@ -769,6 +887,16 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         reverts_skipped,
         authored: authored.outcomes,
     }
+}
+
+fn overlay_source_for(
+    outcomes: &[super::AuthoredOutcome],
+    source: &str,
+) -> Option<std::sync::Arc<str>> {
+    outcomes
+        .iter()
+        .any(|outcome| matches!(outcome.binding, super::AuthoredBinding::Overlay(_)))
+        .then(|| std::sync::Arc::<str>::from(source))
 }
 
 /// Prunes each `reverted-change` mutant whose base body calls a side-effect

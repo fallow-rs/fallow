@@ -997,6 +997,10 @@ pub struct MutationTimings {
     /// worker runs retries. A retry that ran as parts on more workers
     /// counts its wall time. Zero when no such retry ran.
     pub retry_wide_worker_ms: u64,
+    /// The overlay pass for authored edits without a switch host. Zero when
+    /// no overlay run happened.
+    #[serde(default)]
+    pub overlay_ms: u64,
     /// The type check of the survivors. Zero when the run did not check
     /// them.
     pub typecheck_ms: u64,

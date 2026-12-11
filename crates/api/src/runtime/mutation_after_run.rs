@@ -88,8 +88,17 @@ pub(super) fn scored_results<'p>(
     let mut results =
         crate::mutation::report::mutant_results(&planned.plan, execution.outcome.as_ref());
     let mut after = after_run_passes(options, planned, execution, &mut results);
-    let (plan, results, authored) =
-        crate::mutation::authored::split(&planned.plan, &options.authored, results);
+    let (plan, results, authored) = crate::mutation::authored::split(
+        &planned.plan,
+        &options.authored,
+        results,
+        execution
+            .outcome
+            .as_ref()
+            .map(|outcome| &outcome.overlay_results),
+        &options.mutant_ids,
+        !options.kill_matrix_targets.is_empty(),
+    );
     if authored.is_some() {
         after.survivor_causes = after.survivor_causes.map(|causes| {
             fallow_output::MutationSurvivorCausesOutput::count(&results, causes.error)

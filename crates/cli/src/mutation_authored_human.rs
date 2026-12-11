@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use fallow_output::{AuthoredMutantStatus, MutationAuthoredOutput};
+use fallow_output::{AuthoredMutantMode, AuthoredMutantStatus, MutationAuthoredOutput};
 
 use crate::mutation_authored_saved::printable;
 
@@ -42,9 +42,17 @@ pub fn render(section: &MutationAuthoredOutput) -> String {
             .and_then(|reason| serde_json::to_value(reason).ok())
             .and_then(|value| value.as_str().map(|reason| format!(" ({reason})")))
             .unwrap_or_default();
+        let mode = mutant
+            .result
+            .as_ref()
+            .and_then(|result| result.mode)
+            .map(|mode| match mode {
+                AuthoredMutantMode::Overlay => "  whole file",
+            })
+            .unwrap_or_default();
         let _ = writeln!(
             text,
-            "  {}  {location}  {}{reason}  {}",
+            "  {}  {location}  {}{reason}{mode}  {}",
             printable(&mutant.id),
             status_label(mutant.status),
             printable(&mutant.intent)

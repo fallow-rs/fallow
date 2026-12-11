@@ -3986,9 +3986,28 @@ A verdict document replaces an inline suppression comment:
   and erasable TypeScript syntax (`crates/mutation/src/runtime_eq.rs`).
   Equal runtime trees give `does_not_apply` with the reason
   `no-runtime-change`. A runtime edit without a switch host binds as an
-  overlay edit in the plan (`AuthoredBinding::Overlay`) and currently
-  reports `not-switchable` until whole-file overlay execution lands
-  ([#6084](https://github.com/fallow-rs/fallow/issues/6084)).
+  overlay edit in the plan (`AuthoredBinding::Overlay`) and runs in the
+  whole-file overlay pass after the switch run and its retries finish
+  ([#6084](https://github.com/fallow-rs/fallow/issues/6084)):
+  - The scheduler stops every switch companion first, then runs up to
+    `concurrency` overlay processes in entry `id` order.
+  - Each overlay process writes `<run dir>/overlays/<n>/<source path>` with
+    the patched file immediately before starting, maps that file in
+    `init.path_map`, runs the covering test files (`file_test_files`), shuts
+    down the companion, and removes the overlay file.
+  - Covering tests follow the static-mutant rule: each passing dry-run test of
+    the test files that reach the source file. No covering test or an unloaded
+    source file gives `no_coverage` without starting a process.
+  - A survivor and a timeout each get one retry in a new process (doubled
+    watchdog limit for a timeout). A confirmed survivor and a kill store
+    under `overlay:<patch_sha256>` in `results.json` and the outcome journal.
+  - Overlay runs use the remaining `--time-budget` and respect
+    `--mutant-time-cap`; an edit that does not start is `pending` and does
+    not mark the scored `completion` as `partial`.
+  - In `--kill-matrix-for` mode the overlay pass does not run, so an overlay
+    edit reports `does_not_apply` with `not-switchable`.
+  - Report entries of overlay runs carry `result.mode: "overlay"`, and
+    `timings.overlay_ms` records the wall time of the overlay pass.
 - The instrumented copy in the run directory holds the authored text while
   the tests run. No authored text stays after the run ends or after a
   signal stops the run. After a `SIGKILL` or a power loss, the text stays

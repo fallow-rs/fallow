@@ -18,6 +18,7 @@ pub(crate) mod last_report;
 pub(crate) mod laws;
 pub(crate) mod manifest;
 pub(crate) mod node_args;
+pub(crate) mod overlay_file;
 pub(crate) mod protocol;
 pub(crate) mod recorded_args;
 pub(crate) mod replay;
