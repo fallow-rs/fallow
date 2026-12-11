@@ -1,0 +1,3 @@
+### Fixed
+
+- **`test-only-exports` no longer treats tool config files as test-side importers.** Previously, Fallow matched `*.config.*` and dot-prefixed files as test-side importers. Because of that match, exports that `vite.config.ts` or `pwa-assets.config.ts` imported triggered false findings. Fallow now matches test-side files for `test-only-exports` and `low-signal-tests` with only test, spec, story, fixture, benchmark, and `production.ignore` patterns. A tool config file that an entry or support entry reaches now counts as production code, while `--production` mode still excludes config files. Thanks [@viclafouch](https://github.com/viclafouch) for the report. (Closes [#6233](https://github.com/fallow-rs/fallow/issues/6233))
