@@ -122,7 +122,10 @@ version from npm. Wire protocol 17 adds the `edit_blockers` field on
 `symbol-use` data so leading comments withhold auto-fixes without downgrading
 semantic completeness. Wire protocol 18 adds the `scope_files` request field so
 production runs scope scan-time uncertainty recorders to reachable production
-files and demote out-of-scope hits to `edit_blockers`. `fallow type-aware cleanup` removes every install except
+files and demote out-of-scope hits to `edit_blockers`. Wire protocol 19 adds
+`projects` on every `symbol-use` query result and drops raw decision counters
+from wire `projects[]` entries so Fallow computes all global and per-project
+counts from final reconciled decisions. `fallow type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.

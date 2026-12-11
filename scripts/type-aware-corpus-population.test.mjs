@@ -126,8 +126,8 @@ test("global metadata includes hidden semantic queries and omitted capacity with
     contract_preserved_count: 0,
     no_static_references_count: 0,
     fix_eligible_count: 0,
-    unresolved_count: 1,
-    abstained_count: 1,
+    unresolved_count: 2,
+    abstained_count: 0,
     abstention_reasons: {
       no_project: 0,
       ambiguous_project: 0,
@@ -147,8 +147,11 @@ test("global metadata includes hidden semantic queries and omitted capacity with
     { candidate_count: 4 },
     { confirmed_used_count: 2 },
     { candidate_count: -1 },
+    { abstention_reasons: undefined },
+    { abstention_reasons: { ...metadata.abstention_reasons, no_project: undefined } },
     { abstention_reasons: { ...metadata.abstention_reasons, capacity: 0 } },
-    { abstained_count: 0 },
+    { unresolved_count: 1 },
+    { abstained_count: 1 },
     { candidate_count: undefined },
   ]) {
     assert.throws(

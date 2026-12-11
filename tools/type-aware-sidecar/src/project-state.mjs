@@ -410,13 +410,6 @@ export const projectState = (root, project, source) => {
     blocking_diagnostic_count: reasonCode === "blocking-diagnostics" ? diagnostics.length : 0,
     source_file_count: project.program.getSourceFileNames().length,
     program_reused: false,
-    candidate_count: 0,
-    confirmed_used_count: 0,
-    contract_preserved_count: 0,
-    no_static_references_count: 0,
-    fix_eligible_count: 0,
-    unresolved_count: 0,
-    abstained_count: 0,
   };
 };
 

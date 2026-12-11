@@ -275,8 +275,9 @@ test("out-of-scope string dispatch, computed access, unresolved shorthand, and v
       assert.equal(scoped.results[0].reason_code, null, item.name);
       assert.deepEqual(scoped.results[0].omissions, [], item.name);
       assert.deepEqual(scoped.results[0].data.edit_blockers, [item.expectedBlocker], item.name);
+      assert.deepEqual(scoped.results[0].projects, ["tsconfig.json"], item.name);
       assert.equal(scoped.projects[0].status, "complete", item.name);
-      assert.equal(scoped.projects[0].fix_eligible_count, 0, item.name);
+      assert.equal("fix_eligible_count" in scoped.projects[0], false, item.name);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

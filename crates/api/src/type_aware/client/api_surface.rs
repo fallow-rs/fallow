@@ -675,6 +675,8 @@ mod tests {
                 reason_code: SemanticGapReason::BlockingDiagnostics,
                 count: 1,
             }],
+            projects: None,
+            failed_projects: Vec::new(),
             data: json!({
                 "entry_points": [],
                 "exports": [],

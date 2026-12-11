@@ -136,15 +136,13 @@ test("root-file owner takes precedence over transitive node_modules symlink impo
 
       assert.equal(primary.status, "complete");
       assert.equal(primary.reason_code, null);
-      assert.equal(primary.abstained_count, 0);
-      assert.equal(primary.candidate_count, 2);
-      assert.equal(primary.confirmed_used_count, 1);
-      assert.equal(primary.no_static_references_count, 1);
+      assert.equal("abstained_count" in primary, false);
+      assert.equal("candidate_count" in primary, false);
 
       assert.equal(tools.status, "complete");
       assert.equal(tools.reason_code, null);
-      assert.equal(tools.abstained_count, 0);
-      assert.equal(tools.candidate_count, 0);
+      assert.equal("abstained_count" in tools, false);
+      assert.equal("candidate_count" in tools, false);
 
       const deadResult = response.results.find((result) => result.query_id === 1);
       assert.equal(deadResult.status, "complete");
@@ -152,6 +150,7 @@ test("root-file owner takes precedence over transitive node_modules symlink impo
       assert.equal(deadResult.assertion, "confirmed-no-static-references");
       assert.equal(deadResult.data.closed_world_eligible, true);
       assert.deepEqual(deadResult.data.owning_projects, ["tsconfig.json"]);
+      assert.deepEqual(deadResult.projects, ["tsconfig.json"]);
       assert.deepEqual(deadResult.omissions, []);
 
       const liveResult = response.results.find((result) => result.query_id === 2);
@@ -159,6 +158,7 @@ test("root-file owner takes precedence over transitive node_modules symlink impo
       assert.equal(liveResult.reason_code, null);
       assert.equal(liveResult.assertion, "confirmed-used");
       assert.deepEqual(liveResult.data.owning_projects, ["tsconfig.json"]);
+      assert.deepEqual(liveResult.projects, ["tsconfig.json"]);
       assert.deepEqual(liveResult.evidence.map((item) => item.path).toSorted(), [
         "packages/pkg-b/src/main.ts",
         "tools/check.ts",
@@ -213,15 +213,14 @@ test("loaded project-source owner takes precedence over transitive node_modules 
 
       assert.equal(primary.status, "complete");
       assert.equal(primary.reason_code, null);
-      assert.equal(primary.abstained_count, 0);
       assert.equal(tools.status, "complete");
       assert.equal(tools.reason_code, null);
-      assert.equal(tools.abstained_count, 0);
 
       const deadResult = response.results[0];
       assert.equal(deadResult.status, "complete");
       assert.equal(deadResult.assertion, "confirmed-no-static-references");
       assert.deepEqual(deadResult.data.owning_projects, ["tsconfig.json"]);
+      assert.deepEqual(deadResult.projects, ["tsconfig.json"]);
     },
   );
 });
@@ -318,15 +317,9 @@ test("partial unknown-symbol resolution failure blames the failing owner project
 
       assert.equal(healthy.status, "complete");
       assert.equal(healthy.reason_code, null);
-      assert.equal(healthy.abstained_count, 0);
-      assert.equal(healthy.candidate_count, 2);
-      assert.equal(healthy.confirmed_used_count, 1);
-      assert.equal(healthy.unresolved_count, 1);
 
       assert.equal(broken.status, "unavailable");
       assert.equal(broken.reason_code, "unknown-symbol");
-      assert.equal(broken.abstained_count, 2);
-      assert.equal(broken.candidate_count, 2);
 
       const deadResult = analysis.results.find((result) => result.queryId === 1);
       assert.equal(deadResult.status, "partial");
@@ -336,11 +329,15 @@ test("partial unknown-symbol resolution failure blames the failing owner project
         "tsconfig.broken.json",
         "tsconfig.healthy.json",
       ]);
+      assert.deepEqual(deadResult.projects, ["tsconfig.broken.json", "tsconfig.healthy.json"]);
+      assert.deepEqual(deadResult.failedProjects, ["tsconfig.broken.json"]);
 
       const liveResult = analysis.results.find((result) => result.queryId === 2);
       assert.equal(liveResult.assertion, "confirmed-used");
       assert.equal(liveResult.status, "partial");
       assert.equal(liveResult.reasonCode, "unknown-symbol");
+      assert.deepEqual(liveResult.projects, ["tsconfig.broken.json", "tsconfig.healthy.json"]);
+      assert.deepEqual(liveResult.failedProjects, ["tsconfig.broken.json"]);
     },
   );
 });
@@ -374,18 +371,14 @@ test("incomplete-project-coverage from a sibling owner with diagnostics does not
 
       assert.equal(healthy.status, "complete");
       assert.equal(healthy.reason_code, null);
-      assert.equal(healthy.abstained_count, 0);
-      assert.equal(healthy.candidate_count, 1);
-      assert.equal(healthy.unresolved_count, 1);
 
       assert.equal(broken.status, "unavailable");
       assert.equal(broken.reason_code, "blocking-diagnostics");
-      assert.equal(broken.abstained_count, 1);
-      assert.equal(broken.candidate_count, 1);
 
       const result = response.results[0];
       assert.equal(result.status, "partial");
       assert.equal(result.reason_code, "incomplete-project-coverage");
+      assert.deepEqual(result.projects, ["tsconfig.broken.json", "tsconfig.healthy.json"]);
       assert.deepEqual(result.omissions, [
         { reason_code: "incomplete-project-coverage", count: 1 },
       ]);
@@ -452,9 +445,11 @@ test("computed member call in a healthy non-owner consumer keeps dynamic-member-
       assert.equal(result.reason_code, "dynamic-member-access");
       assert.equal(result.data.closed_world_eligible, false);
       assert.deepEqual(result.data.owning_projects, ["tsconfig.json"]);
+      assert.deepEqual(result.projects, ["tsconfig.json"]);
 
       const primary = response.projects.find((project) => project.config === "tsconfig.json");
-      assert.equal(primary.fix_eligible_count, 0);
+      assert.equal(primary.status, "complete");
+      assert.equal(primary.reason_code, null);
     },
   );
 });
@@ -507,11 +502,9 @@ test("unavailable non-owner consumer reports incomplete-project-coverage and blo
       const tools = response.projects.find((project) => project.config === "tsconfig.tools.json");
       assert.equal(primary.status, "complete");
       assert.equal(primary.reason_code, null);
-      assert.equal(primary.abstained_count, 0);
-      assert.equal(primary.fix_eligible_count, 0);
-      assert.equal(primary.unresolved_count, 1);
       assert.equal(tools.status, "unavailable");
       assert.equal(tools.reason_code, "blocking-diagnostics");
+      assert.deepEqual(result.projects, ["tsconfig.json"]);
     },
   );
 });
@@ -542,6 +535,120 @@ test("class-method query addressed through a symlink preserves requested symbol 
       assert.equal(result.assertion, "confirmed-no-static-references");
       assert.equal(result.data.symbol.path, "alias/src.ts");
       assert.deepEqual(result.data.owning_projects, ["tsconfig.json"]);
+      assert.deepEqual(result.projects, ["tsconfig.json"]);
+    },
+  );
+});
+
+test("abstained semantic query does not mark a healthy project unavailable and unavailable results carry projects", () => {
+  withRoot(
+    {
+      "src/decorated.ts": [
+        "function dec(_target: unknown, _key: string) {}",
+        "export class Service {",
+        "  @dec",
+        "  run(): void {}",
+        "}",
+        "",
+      ].join("\n"),
+      "src/broken.ts": "export const broken = ;\nexport function unusedBroken() { return 1; }\n",
+      "src/orphan.ts": "export function orphanFn() { return 1; }\n",
+      "tsconfig.healthy.json": JSON.stringify({
+        compilerOptions: { ...TS_COMPILER_OPTIONS, experimentalDecorators: true },
+        files: ["src/decorated.ts"],
+      }),
+      "tsconfig.broken.json": JSON.stringify({
+        compilerOptions: TS_COMPILER_OPTIONS,
+        files: ["src/broken.ts"],
+      }),
+    },
+    (root) => {
+      const response = runSidecar(
+        symbolRequest(
+          root,
+          ["tsconfig.healthy.json", "tsconfig.broken.json"],
+          [
+            classMethodQuery(1, "src/decorated.ts", "Service", "run", 4, 2),
+            exportQuery(2, "src/broken.ts", "unusedBroken", 2, 16),
+            exportQuery(3, "src/orphan.ts", "orphanFn", 1, 16),
+          ],
+        ),
+      );
+
+      const healthy = response.projects.find((p) => p.config === "tsconfig.healthy.json");
+      const broken = response.projects.find((p) => p.config === "tsconfig.broken.json");
+      assert.equal(healthy.status, "complete");
+      assert.equal(healthy.reason_code, null);
+      assert.equal(broken.status, "unavailable");
+      assert.equal(broken.reason_code, "blocking-diagnostics");
+      for (const project of response.projects) {
+        for (const removed of [
+          "candidate_count",
+          "confirmed_used_count",
+          "contract_preserved_count",
+          "no_static_references_count",
+          "fix_eligible_count",
+          "unresolved_count",
+          "abstained_count",
+        ]) {
+          assert.equal(removed in project, false, `${project.config} must not emit ${removed}`);
+        }
+      }
+
+      const decorated = response.results.find((r) => r.query_id === 1);
+      assert.equal(decorated.status, "partial");
+      assert.equal(decorated.reason_code, "decorated-declaration");
+      assert.deepEqual(decorated.projects, ["tsconfig.healthy.json"]);
+
+      const brokenResult = response.results.find((r) => r.query_id === 2);
+      assert.equal(brokenResult.status, "unavailable");
+      assert.equal(brokenResult.reason_code, "blocking-diagnostics");
+      assert.deepEqual(brokenResult.projects, ["tsconfig.broken.json"]);
+
+      const orphanResult = response.results.find((r) => r.query_id === 3);
+      assert.equal(orphanResult.status, "unavailable");
+      assert.equal(orphanResult.reason_code, "no-project");
+      assert.deepEqual(orphanResult.projects, []);
+    },
+  );
+});
+
+test("unsupported-syntax symbol-use result still carries its owning project", () => {
+  withRoot(
+    {
+      "src/lib.ts": "export const value = 1;\n",
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: TS_COMPILER_OPTIONS,
+        files: ["src/lib.ts"],
+      }),
+    },
+    (root) => {
+      const response = runSidecar(
+        symbolRequest(
+          root,
+          ["tsconfig.json"],
+          [
+            {
+              id: 1,
+              operation: "symbol-use",
+              symbol: {
+                path: "src/lib.ts",
+                namespace: "value",
+                declaration_kind: "enum_member",
+                exported_name: "value",
+                local_name: "value",
+                line: 1,
+                col: 13,
+              },
+            },
+          ],
+        ),
+      );
+
+      assert.equal(response.results[0].status, "unavailable");
+      assert.equal(response.results[0].reason_code, "unsupported-syntax");
+      assert.deepEqual(response.results[0].projects, ["tsconfig.json"]);
+      assert.equal(response.projects[0].status, "complete");
     },
   );
 });

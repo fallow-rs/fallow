@@ -6,6 +6,7 @@ mod contract_decision;
 mod empty;
 mod gap_reason;
 mod meta_merge;
+mod project_metadata;
 mod public_signatures;
 mod queries;
 mod reconcile;
@@ -198,13 +199,6 @@ struct SemanticProjectResponse {
     effective_config_hash: String,
     source: TypeAwareProjectSource,
     status: TypeAwareProjectStatus,
-    candidate_count: usize,
-    confirmed_used_count: usize,
-    contract_preserved_count: usize,
-    no_static_references_count: usize,
-    fix_eligible_count: usize,
-    unresolved_count: usize,
-    abstained_count: usize,
     reason_code: Option<SemanticGapReason>,
     blocking_diagnostic_count: usize,
     source_file_count: usize,
@@ -230,6 +224,10 @@ struct SemanticQueryResponse {
     total_evidence_count: usize,
     truncated: bool,
     omissions: Vec<SemanticOmission>,
+    #[serde(default)]
+    projects: Option<Vec<String>>,
+    #[serde(default)]
+    failed_projects: Vec<String>,
     data: serde_json::Value,
 }
 
@@ -1395,6 +1393,11 @@ fn validate_response(
         .iter()
         .map(|query| (query.id(), query.operation()))
         .collect::<BTreeMap<_, _>>();
+    let known_projects: BTreeSet<&str> = response
+        .projects
+        .iter()
+        .map(|project| project.config.as_str())
+        .collect();
     let mut seen = BTreeSet::new();
     for result in &response.results {
         let Some(operation) = expected.get(&result.query_id) else {
@@ -1415,6 +1418,7 @@ fn validate_response(
                 result.operation.wire_name()
             )));
         }
+        project_metadata::validate_result_projects(result, &known_projects)?;
         if result.total_evidence_count < result.evidence.len() {
             return Err(TypeAwareError::from(format!(
                 "type-aware query {} reported fewer total evidence items than it returned",
@@ -1466,6 +1470,12 @@ fn decode_candidate_decision(
             "failed to decode type-aware symbol-use decision: {error}"
         ))
     })?;
+    if result.projects.as_deref() != Some(data.owning_projects.as_slice()) {
+        return Err(TypeAwareError::from(format!(
+            "type-aware query {} returned an inconsistent symbol or project identity",
+            result.query_id
+        )));
+    }
     if !contract_paths_in_scope(&data, scope) {
         // A contract relation decides the result, so the query has no
         // decision without it. The candidate keeps its static result.
@@ -1544,12 +1554,13 @@ fn unavailable_candidate_decision(
     subject: SemanticSymbol,
     result: &SemanticQueryResponse,
 ) -> SemanticCandidateDecision {
+    let owning_projects = result.projects.clone().unwrap_or_default();
     let explanation = candidate_explanation(CandidateExplanationInput {
         subject: &subject,
         decision: SemanticCandidateDecisionKind::RetainedUnresolved,
         fix_eligible: false,
         edit_blockers: &[],
-        owning_projects: &[],
+        owning_projects: &owning_projects,
         evidence: &[],
         contract: None,
         framework_contract: None,
@@ -1562,7 +1573,7 @@ fn unavailable_candidate_decision(
         subject,
         decision: SemanticCandidateDecisionKind::RetainedUnresolved,
         status: result.status,
-        owning_projects: Vec::new(),
+        owning_projects,
         evidence: Vec::new(),
         contract: None,
         framework_contract: None,
@@ -1613,6 +1624,7 @@ fn validate_symbol_use_data(
             .owning_projects
             .windows(2)
             .all(|items| items[0] < items[1])
+        || result.projects.as_deref() != Some(data.owning_projects.as_slice())
     {
         return Err(TypeAwareError::from(format!(
             "type-aware query {} returned an inconsistent symbol or project identity",
@@ -1882,47 +1894,11 @@ fn record_candidate_decision(
         }
         SemanticCandidateDecisionKind::RetainedUnresolved => {
             stats.unresolved += 1;
-            match decision.reason_code {
-                Some(SemanticGapReason::NoProject) => stats.abstention_reasons.no_project += 1,
-                Some(SemanticGapReason::BlockingDiagnostics) => {
-                    stats.abstention_reasons.blocking_diagnostics += 1;
-                }
-                Some(SemanticGapReason::SvelteVirtualModuleExports) => {
-                    stats.abstention_reasons.svelte_virtual_module_exports += 1;
-                }
-                Some(SemanticGapReason::UnknownSymbol) => {
-                    stats.abstention_reasons.unknown_symbol += 1;
-                }
-                Some(SemanticGapReason::Capacity) => {
-                    stats.abstention_reasons.capacity += 1;
-                }
-                Some(SemanticGapReason::UnsupportedSyntax) => {
-                    stats.abstention_reasons.unsupported_syntax += 1;
-                }
-                _ => {}
-            }
+            project_metadata::record_abstention_reason(&mut stats.abstention_reasons, decision);
         }
         SemanticCandidateDecisionKind::RetainedAbstained => {
             stats.abstained += 1;
-            match decision.reason_code {
-                Some(SemanticGapReason::NoProject) => stats.abstention_reasons.no_project += 1,
-                Some(SemanticGapReason::BlockingDiagnostics) => {
-                    stats.abstention_reasons.blocking_diagnostics += 1;
-                }
-                Some(SemanticGapReason::SvelteVirtualModuleExports) => {
-                    stats.abstention_reasons.svelte_virtual_module_exports += 1;
-                }
-                Some(SemanticGapReason::UnknownSymbol) => {
-                    stats.abstention_reasons.unknown_symbol += 1;
-                }
-                Some(SemanticGapReason::Capacity) => {
-                    stats.abstention_reasons.capacity += 1;
-                }
-                Some(SemanticGapReason::UnsupportedSyntax) => {
-                    stats.abstention_reasons.unsupported_syntax += 1;
-                }
-                _ => {}
-            }
+            project_metadata::record_abstention_reason(&mut stats.abstention_reasons, decision);
         }
     }
 }
@@ -2116,6 +2092,8 @@ mod tests {
             total_evidence_count: 1,
             truncated: false,
             omissions: Vec::new(),
+            projects: (operation == SemanticOperation::SymbolUse).then(Vec::new),
+            failed_projects: Vec::new(),
             data: json!({}),
         }
     }
@@ -2733,6 +2711,8 @@ mod tests {
             total_evidence_count: 1,
             truncated: false,
             omissions: Vec::new(),
+            projects: None,
+            failed_projects: Vec::new(),
             data: json!({
                 "entry_points": [],
                 "exports": [],
@@ -2834,6 +2814,8 @@ mod tests {
                 reason_code: SemanticGapReason::EvidenceLimit,
                 count: 1,
             }],
+            projects: None,
+            failed_projects: Vec::new(),
             data: json!({
                 "entry_points": [],
                 "exports": [],
@@ -2895,6 +2877,8 @@ mod tests {
             total_evidence_count: 0,
             truncated: false,
             omissions: Vec::new(),
+            projects: None,
+            failed_projects: Vec::new(),
             data: json!({
                 "entry_points": [],
                 "exports": [],
@@ -3141,6 +3125,8 @@ mod tests {
                 reason_code: SemanticGapReason::BlockingDiagnostics,
                 count: 1,
             }],
+            projects: None,
+            failed_projects: Vec::new(),
             data: json!({}),
         };
 
@@ -3444,6 +3430,8 @@ mod tests {
             total_evidence_count: 0,
             truncated: false,
             omissions: Vec::new(),
+            projects: Some(vec!["tsconfig.json".to_string()]),
+            failed_projects: Vec::new(),
             data: json!({}),
         };
 

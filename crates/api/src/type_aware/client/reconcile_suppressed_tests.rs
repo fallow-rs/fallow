@@ -135,6 +135,11 @@ fn build_suppressed_query_response(
             }
         })
     };
+    let projects = if reply.status == SemanticCompleteness::Unavailable {
+        Vec::new()
+    } else {
+        vec!["tsconfig.json".to_string()]
+    };
     SemanticQueryResponse {
         query_id: reply.query_id,
         operation: SemanticOperation::SymbolUse,
@@ -146,6 +151,8 @@ fn build_suppressed_query_response(
         evidence,
         omissions: Vec::new(),
         actions: Vec::new(),
+        projects: Some(projects),
+        failed_projects: Vec::new(),
         data,
     }
 }
@@ -323,14 +330,7 @@ fn project_metadata_isolates_suppressed_queries_while_preserving_real_failures()
             effective_config_hash: "sha256:aaa".to_string(),
             source: TypeAwareProjectSource::Auto,
             status: TypeAwareProjectStatus::Unavailable,
-            candidate_count: 8,
-            confirmed_used_count: 3,
-            contract_preserved_count: 1,
-            no_static_references_count: 2,
-            fix_eligible_count: 2,
-            unresolved_count: 1,
-            abstained_count: 1,
-            reason_code: None,
+            reason_code: Some(SemanticGapReason::UnknownSymbol),
             blocking_diagnostic_count: 0,
             source_file_count: 20,
             program_reused: true,
@@ -344,13 +344,6 @@ fn project_metadata_isolates_suppressed_queries_while_preserving_real_failures()
             effective_config_hash: "sha256:bbb".to_string(),
             source: TypeAwareProjectSource::Auto,
             status: TypeAwareProjectStatus::Unavailable,
-            candidate_count: 3,
-            confirmed_used_count: 0,
-            contract_preserved_count: 0,
-            no_static_references_count: 0,
-            fix_eligible_count: 0,
-            unresolved_count: 0,
-            abstained_count: 3,
             reason_code: Some(SemanticGapReason::BlockingDiagnostics),
             blocking_diagnostic_count: 2,
             source_file_count: 5,
@@ -519,13 +512,6 @@ fn edit_blocked_replay_response(
             effective_config_hash: "sha256:aaa".to_string(),
             source: TypeAwareProjectSource::Auto,
             status: TypeAwareProjectStatus::Complete,
-            candidate_count: 2,
-            confirmed_used_count: 1,
-            contract_preserved_count: 0,
-            no_static_references_count: 1,
-            fix_eligible_count: 0,
-            unresolved_count: 0,
-            abstained_count: 0,
             reason_code: None,
             blocking_diagnostic_count: 0,
             source_file_count: 2,

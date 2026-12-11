@@ -4,9 +4,6 @@ use super::*;
 use crate::type_aware::manifest::supports_guarded_fix;
 use fallow_types::results::{StaleSuppression, SuppressedSemanticCandidate};
 
-#[path = "project_metadata.rs"]
-mod project_metadata;
-
 pub(super) fn apply_dead_code_response(
     root: &Path,
     results: &mut AnalysisResults,
@@ -163,29 +160,16 @@ impl CandidateResponsePlan {
     /// Records the checker decision of a `test-only-export` finding. The
     /// finding goes away only when the checker found a read in production
     /// code: a use in a test-side file is what the finding reports.
-    ///
-    /// A `confirmed-used` or `contract-preserved` decision without such a read
-    /// is not recorded: in the metadata, these decisions mean that the pass
-    /// removed the finding.
     fn record_test_only(
         &mut self,
         results: &AnalysisResults,
         index: usize,
         decision: SemanticCandidateDecision,
-        production_files: &BTreeSet<PathBuf>,
     ) -> Result<(), TypeAwareError> {
         results.test_only_exports.get(index).ok_or_else(|| {
             TypeAwareError::from("type-aware test-only export target no longer exists".to_string())
         })?;
-        let removes = production_use_found(&decision, production_files);
-        let retained_kind = matches!(
-            decision.decision,
-            SemanticCandidateDecisionKind::ConfirmedUsed
-                | SemanticCandidateDecisionKind::ContractPreserved
-        );
-        if retained_kind && !removes {
-            return Ok(());
-        }
+        let removes = decision.decision == SemanticCandidateDecisionKind::ConfirmedUsed;
         let mut removed = BTreeSet::new();
         record_candidate_decision(&decision, index, &mut removed, &mut self.decision_stats);
         if removes {
@@ -398,12 +382,15 @@ fn plan_single_result(
                 .record_type(ctx.results, *index, decision)?;
         }
         QueryTarget::TestOnlyExport(index) => {
-            planned.candidates.record_test_only(
-                ctx.results,
-                *index,
+            let decision = reconcile_test_only_decision(
                 decode(false)?,
+                bounds,
                 &ctx.scope_files.production,
-            )?;
+                &mut summary,
+            );
+            planned
+                .candidates
+                .record_test_only(ctx.results, *index, decision)?;
         }
         QueryTarget::SuppressedCandidate {
             group_index,
@@ -631,26 +618,14 @@ fn build_type_aware_outcome(
     completeness: SemanticCompleteness,
     planned: &mut PlannedResponse,
 ) -> TypeAwareOutcome {
-    let request = reconciliation.request;
     let local_capacity = reconciliation.capacity;
     let query_summaries = std::mem::take(&mut planned.query_summaries);
     let candidate_decisions = std::mem::take(&mut planned.candidates.candidate_decisions);
     let mut decision_stats = std::mem::take(&mut planned.candidates.decision_stats);
     let api_surface = planned.api_surface.take();
     let capabilities = dead_code_identity_capabilities(requested_capabilities);
-    let candidate_count = request
-        .queries
-        .iter()
-        .filter(|query| {
-            matches!(query, SemanticQuery::SymbolUse { .. })
-                && !matches!(
-                    reconciliation.targets.get(&query.id()),
-                    Some(QueryTarget::SuppressedCandidate { .. })
-                )
-        })
-        .count()
-        + local_capacity.unrequested_symbol_count;
-    decision_stats.abstained += local_capacity.unrequested_symbol_count;
+    let candidate_count = candidate_decisions.len() + local_capacity.unrequested_symbol_count;
+    decision_stats.unresolved += local_capacity.unrequested_symbol_count;
     decision_stats.abstention_reasons.capacity += local_capacity.unrequested_symbol_count;
     let warning_count = response.warnings.len();
     let warnings = response.warnings.clone();
@@ -664,9 +639,9 @@ fn build_type_aware_outcome(
     });
     let projects = project_metadata::build(
         response.projects,
-        request,
-        reconciliation.targets,
         &response.results,
+        reconciliation.targets,
+        &candidate_decisions,
     );
     TypeAwareOutcome {
         meta: TypeAwareMeta {
@@ -800,6 +775,45 @@ fn retain_non_crediting_evidence(
         // The sidecar keeps one item per referencing file up to evidence_limit.
         // An omitted file can exist only when raw wire evidence reaches the
         // limit before scope filtering.
+        record_evidence_limit_gap(&mut decision, summary, omitted);
+    }
+    decision
+}
+
+fn reconcile_test_only_decision(
+    mut decision: SemanticCandidateDecision,
+    bounds: EvidenceBounds,
+    production_files: &BTreeSet<PathBuf>,
+    summary: &mut SemanticQuerySummary,
+) -> SemanticCandidateDecision {
+    const ACTION: &str = "Confirm that a reachable production consumer reads this export before removing the test-only finding.";
+    let removes = production_use_found(&decision, production_files);
+    let retained_kind = matches!(
+        decision.decision,
+        SemanticCandidateDecisionKind::ConfirmedUsed
+            | SemanticCandidateDecisionKind::ContractPreserved
+    );
+    if !retained_kind || removes {
+        return decision;
+    }
+    decision.decision = SemanticCandidateDecisionKind::RetainedAbstained;
+    decision.status = SemanticCompleteness::Partial;
+    decision.closed_world_eligible = false;
+    decision.edit_guard = None;
+    decision.reason_code = None;
+    decision.explanation = format!(
+        "Type-aware evidence for '{}' did not include a proven consumer read in production files, so the test-only-export finding stays.",
+        decision.subject.exported_name,
+    );
+    decision.actions = vec![ACTION.to_string()];
+    summary.assertion = "retained-non-crediting-evidence".to_string();
+    summary.status = SemanticCompleteness::Partial;
+    summary.reason_code = None;
+    summary.actions = vec![ACTION.to_string()];
+    let omitted = decision
+        .total_evidence_count
+        .saturating_sub(bounds.raw_count);
+    if decision.truncated && bounds.raw_count >= bounds.limit && omitted > 0 {
         record_evidence_limit_gap(&mut decision, summary, omitted);
     }
     decision
@@ -988,21 +1002,56 @@ mod tests {
     fn test_only_decision_counts_only_when_it_removes_the_finding() {
         let results = results_with_test_only_export(&["src/api.test.ts"]);
         let production = BTreeSet::from([PathBuf::from("src/main.ts")]);
+        let bounds = EvidenceBounds {
+            raw_count: 1,
+            limit: EVIDENCE_LIMIT,
+        };
 
         let mut kept = CandidateResponsePlan::default();
-        kept.record_test_only(&results, 0, confirmed_used("src/api.test.ts"), &production)
+        let mut kept_summary = summary();
+        let kept_decision = reconcile_test_only_decision(
+            confirmed_used("src/api.test.ts"),
+            bounds,
+            &production,
+            &mut kept_summary,
+        );
+        kept.record_test_only(&results, 0, kept_decision)
             .expect("target exists");
         assert!(kept.confirmed_test_only.is_empty());
         assert_eq!(kept.decision_stats.confirmed_used, 0);
-        assert!(kept.candidate_decisions.is_empty());
+        assert_eq!(kept.decision_stats.abstained, 1);
+        assert_eq!(
+            kept.decision_stats
+                .abstention_reasons
+                .non_crediting_evidence,
+            1
+        );
+        assert_eq!(kept.candidate_decisions.len(), 1);
+        assert_eq!(
+            kept.candidate_decisions[0].decision,
+            SemanticCandidateDecisionKind::RetainedAbstained
+        );
+        assert_eq!(kept_summary.assertion, "retained-non-crediting-evidence");
+        assert_eq!(kept_summary.status, SemanticCompleteness::Partial);
 
         let mut removed = CandidateResponsePlan::default();
+        let mut removed_summary = summary();
+        let removed_decision = reconcile_test_only_decision(
+            confirmed_used("src/main.ts"),
+            bounds,
+            &production,
+            &mut removed_summary,
+        );
         removed
-            .record_test_only(&results, 0, confirmed_used("src/main.ts"), &production)
+            .record_test_only(&results, 0, removed_decision)
             .expect("target exists");
         assert_eq!(removed.confirmed_test_only, BTreeSet::from([0]));
         assert_eq!(removed.decision_stats.confirmed_used, 1);
         assert_eq!(removed.candidate_decisions.len(), 1);
+        assert_eq!(
+            removed.candidate_decisions[0].decision,
+            SemanticCandidateDecisionKind::ConfirmedUsed
+        );
     }
 
     fn summary() -> SemanticQuerySummary {
@@ -1200,6 +1249,8 @@ mod tests {
                 total_evidence_count,
                 truncated,
                 omissions: Vec::new(),
+                projects: Some(vec!["tsconfig.json".to_string()]),
+                failed_projects: Vec::new(),
                 data: serde_json::json!({
                     "symbol": symbol,
                     "selected_project": "tsconfig.json",
@@ -1632,26 +1683,33 @@ mod tests {
         assert_eq!(query_summary.assertion, "confirmed-used");
     }
 
+    fn unused_export_finding(
+        path: PathBuf,
+        name: &str,
+    ) -> fallow_types::output_dead_code::UnusedExportFinding {
+        fallow_types::output_dead_code::UnusedExportFinding::with_actions(
+            fallow_types::results::UnusedExport {
+                path,
+                export_name: name.to_string(),
+                is_type_only: false,
+                line: 1,
+                col: 0,
+                span_start: 0,
+                is_re_export: false,
+                deprecated: false,
+                deprecated_reason: None,
+            },
+        )
+    }
+
     #[test]
     fn type_coupling_does_not_affect_dead_code_identity() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let root = directory.path();
         let mut results = AnalysisResults::default();
-        results.unused_exports.push(
-            fallow_types::output_dead_code::UnusedExportFinding::with_actions(
-                fallow_types::results::UnusedExport {
-                    path: root.join("src/exports.ts"),
-                    export_name: "unused".to_string(),
-                    is_type_only: false,
-                    line: 1,
-                    col: 0,
-                    span_start: 0,
-                    is_re_export: false,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
-            ),
-        );
+        results
+            .unused_exports
+            .push(unused_export_finding(root.join("src/exports.ts"), "unused"));
         let batch = build_dead_code_queries(
             root,
             &results,
@@ -1671,22 +1729,23 @@ mod tests {
             queries: batch.queries,
         };
         let mut response = super::super::tests::complete_response(&request);
-        let first_symbol = match &request.queries[0] {
-            SemanticQuery::SymbolUse { symbol, .. } => symbol.clone(),
-            _ => panic!("expected symbol-use query"),
+        let SemanticQuery::SymbolUse {
+            symbol: first_symbol,
+            ..
+        } = &request.queries[0]
+        else {
+            panic!("expected symbol-use query");
         };
-        response.results[0].assertion = "confirmed-no-static-references".to_string();
-        response.results[0].evidence = Vec::new();
-        response.results[0].total_evidence_count = 0;
-        response.results[0].data = serde_json::json!({
-            "symbol": first_symbol,
-            "selected_project": "tsconfig.json",
-            "owning_projects": ["tsconfig.json"],
-            "total_reference_count": 0,
-            "contract_relations": [],
-            "framework_contract_relations": [],
-            "closed_world_eligible": true,
-            "edit_blockers": [],
+        let first = &mut response.results[0];
+        first.assertion = "confirmed-no-static-references".to_string();
+        first.evidence.clear();
+        first.total_evidence_count = 0;
+        first.projects = Some(vec!["tsconfig.json".to_string()]);
+        first.data = serde_json::json!({
+            "symbol": first_symbol, "selected_project": "tsconfig.json",
+            "owning_projects": ["tsconfig.json"], "total_reference_count": 0,
+            "contract_relations": [], "framework_contract_relations": [],
+            "closed_world_eligible": true, "edit_blockers": [],
             "edit_guard": { "start": 0, "end": 1, "declaration_sha256": "unused" }
         });
         let coupling_result = response
@@ -1778,3 +1837,7 @@ mod tests {
 #[cfg(test)]
 #[path = "reconcile_suppressed_tests.rs"]
 mod suppressed_tests;
+
+#[cfg(test)]
+#[path = "accounting_tests.rs"]
+mod accounting_tests;

@@ -49,6 +49,8 @@ pub fn merge_type_aware_meta(base: &mut TypeAwareMeta, overlay: TypeAwareMeta) {
     base.fix_eligible_count += overlay.fix_eligible_count;
     base.unresolved_count += overlay.unresolved_count;
     base.abstained_count += overlay.abstained_count;
+    base.abstention_reasons
+        .merge_from(&overlay.abstention_reasons);
     base.warnings.extend(overlay.warnings);
     base.elapsed_ms += overlay.elapsed_ms;
     base.phase_timings_ms.project_setup += overlay.phase_timings_ms.project_setup;

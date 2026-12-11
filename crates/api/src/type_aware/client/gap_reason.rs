@@ -264,6 +264,8 @@ mod tests {
             total_evidence_count: 0,
             truncated: false,
             omissions: Vec::new(),
+            projects: Some(vec!["tsconfig.json".to_string()]),
+            failed_projects: Vec::new(),
             data: json!({
                 "symbol": method_symbol(),
                 "selected_project": "tsconfig.json",
@@ -355,6 +357,8 @@ mod tests {
                 total_evidence_count: 0,
                 truncated: false,
                 omissions: Vec::new(),
+                projects: Some(vec!["tsconfig.json".to_string()]),
+                failed_projects: Vec::new(),
                 data: json!({
                     "symbol": SemanticSymbol { line: 2, ..method_symbol() },
                     "selected_project": "tsconfig.json",
@@ -453,6 +457,8 @@ mod tests {
                 total_evidence_count: 0,
                 truncated: false,
                 omissions: Vec::new(),
+                projects: Some(vec!["tsconfig.json".to_string()]),
+                failed_projects: Vec::new(),
                 data: bad_data,
             };
             assert!(

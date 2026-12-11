@@ -259,13 +259,6 @@ mod tests {
             effective_config_hash: "hash".to_string(),
             source: TypeAwareProjectSource::Auto,
             status,
-            candidate_count: 0,
-            confirmed_used_count: 0,
-            contract_preserved_count: 0,
-            no_static_references_count: 0,
-            fix_eligible_count: 0,
-            unresolved_count: 0,
-            abstained_count: 0,
             reason_code: (status == TypeAwareProjectStatus::Unavailable)
                 .then_some(SemanticGapReason::BlockingDiagnostics),
             blocking_diagnostic_count: usize::from(status == TypeAwareProjectStatus::Unavailable),
@@ -328,6 +321,8 @@ mod tests {
             truncated: entries.len() < total_entry_count,
             omissions,
             actions: Vec::new(),
+            projects: None,
+            failed_projects: Vec::new(),
             data,
         }
     }
