@@ -259,7 +259,15 @@ pub fn process_package_json_metadata(
             deps = plugin_result.referenced_dependencies.len(),
             "resolved package.json metadata"
         );
-        if let Err(mut errors) = process_config_result(plugin.name(), plugin_result, result, None) {
+        let known = result.dependency_references.len();
+        let process = process_config_result(plugin.name(), plugin_result, result, None);
+        // The metadata config is the package.json, so the trace names it.
+        for reference in &mut result.dependency_references[known..] {
+            reference
+                .config
+                .get_or_insert_with(|| root.join("package.json"));
+        }
+        if let Err(mut errors) = process {
             regex_errors.append(&mut errors);
         }
     }

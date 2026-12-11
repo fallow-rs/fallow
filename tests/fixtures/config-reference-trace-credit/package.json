@@ -13,6 +13,7 @@
   "devDependencies": {
     "@size-limit/preset-small-lib": "11.0.0",
     "left-pad": "1.3.0",
+    "loader-peer": "1.0.0",
     "mocha": "10.0.0",
     "raw-loader": "4.0.0",
     "size-limit": "11.0.0",

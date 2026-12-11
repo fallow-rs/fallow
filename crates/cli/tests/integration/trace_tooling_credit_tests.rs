@@ -27,6 +27,8 @@ const JSX_RUNTIME_WORKSPACE_ISOLATION_FIXTURE: &str = "jsx-runtime-workspace-iso
 const CONFIG_REFERENCE_FIXTURE: &str = "config-reference-trace-credit";
 const CONFIG_PROVIDER_FIXTURE: &str = "config-provider-trace-credit";
 const WORKSPACE_LINK_FIXTURE: &str = "workspace-link-trace-credit";
+const CONFIG_REQUIREMENT_FIXTURE: &str = "config-requirement-trace-credit";
+const IGNORED_WORKSPACE_FIXTURE: &str = "ignored-workspace-trace-credit";
 const ICONIFY_FIXTURE: &str = "issue-608-iconify-credits";
 
 fn trace(package: &str) -> Value {
@@ -298,6 +300,8 @@ fn the_trace_agrees_with_the_report_for_every_declared_dependency() {
     assert_trace_agrees_with_report(CONFIG_REFERENCE_FIXTURE);
     assert_trace_agrees_with_report(CONFIG_PROVIDER_FIXTURE);
     assert_trace_agrees_with_report(WORKSPACE_LINK_FIXTURE);
+    assert_trace_agrees_with_report(CONFIG_REQUIREMENT_FIXTURE);
+    assert_trace_agrees_with_report(IGNORED_WORKSPACE_FIXTURE);
     assert_trace_agrees_with_report(ICONIFY_FIXTURE);
 }
 

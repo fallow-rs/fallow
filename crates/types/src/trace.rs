@@ -297,7 +297,7 @@ pub struct TraceProvenance {
     dependencies: Vec<(String, TraceSource)>,
     /// Dependency name and why the unused devDependency check credits it as
     /// tooling.
-    tooling_credits: Vec<(String, ToolingCredit)>,
+    tooling_credits: FxHashMap<String, ToolingCredit>,
     /// Dependency name and an active plugin that lists it as tooling, for
     /// each plugin that found no evidence that the project uses its tool.
     uncredited_tooling: Vec<(String, String)>,
@@ -504,9 +504,7 @@ impl TraceProvenance {
     /// Record why the dependency `name` is credited as tooling. The first
     /// credit recorded for a name wins.
     pub fn push_tooling_credit(&mut self, name: String, credit: ToolingCredit) {
-        if !self.tooling_credits.iter().any(|(known, _)| *known == name) {
-            self.tooling_credits.push((name, credit));
-        }
+        self.tooling_credits.entry(name).or_insert(credit);
     }
 
     /// Move the trace facts that the analysis records on `results` into the
@@ -518,7 +516,10 @@ impl TraceProvenance {
         results: &mut crate::results::AnalysisResults,
     ) {
         self.push_signature_backed_types(root, std::mem::take(&mut results.signature_backed_types));
+        // The unused-dependency check also seeds the peer-dependency closure
+        // with these names, as with every plugin-referenced name.
         for (name, credit) in std::mem::take(&mut results.analysis_dependency_credits) {
+            self.peer_seeds.shared.insert(name.clone());
             self.push_tooling_credit(name, credit);
         }
     }
@@ -549,10 +550,7 @@ impl TraceProvenance {
     /// Why the dependency `name` is credited as tooling, if it is.
     #[must_use]
     pub fn tooling_credit(&self, name: &str) -> Option<ToolingCredit> {
-        self.tooling_credits
-            .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, credit)| credit.clone())
+        self.tooling_credits.get(name).cloned()
     }
 
     /// Set the packages that start the peer-dependency closure in addition to

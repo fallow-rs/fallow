@@ -55,7 +55,7 @@ pub fn build_trace_provenance(
     let root = config.root.as_path();
     let mut provenance =
         federation_trace_provenance(root, files, &plugin_result.federation_sources, modules);
-    push_tooling_trace_credits(&mut provenance, root, workspaces, plugin_result);
+    push_tooling_trace_credits(&mut provenance, config, workspaces, plugin_result);
     push_workspace_link_trace_credits(&mut provenance, config, workspaces);
     push_virtual_module_trace_credits(&mut provenance, root, files, modules, plugin_result);
     push_config_export_provenance(&mut provenance, root, files, modules, plugin_result);

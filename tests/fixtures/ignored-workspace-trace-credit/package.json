@@ -1,0 +1,8 @@
+{
+  "name": "ignored-workspace-trace-credit",
+  "main": "src/index.ts",
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "@esbuild/darwin-arm64": "0.20.0"
+  }
+}

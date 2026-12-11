@@ -57,6 +57,8 @@ unused-dependency check keeps a declared name. A name that a config result
 credits keeps a `DependencyReference` with the plugin and the config path.
 The trace names it with the `config-reference` reason. A name that only one
 manifest credits gets the credit only when that manifest declares the name.
+The trace reads the same manifests as the check: it skips a workspace
+manifest that `ignorePatterns` excludes, and it ignores a byte order mark.
 The Iconify scan and the inline loader scan run after the plugin stage. The
 analysis hands their names to the trace through
 `AnalysisResults::analysis_dependency_credits`. When you add a route to

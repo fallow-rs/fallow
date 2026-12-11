@@ -1,0 +1,9 @@
+{
+  "name": "config-requirement-trace-credit",
+  "main": "src/index.ts",
+  "dependencies": {
+    "expo": "52.0.0",
+    "expo-system-ui": "4.0.0",
+    "left-pad": "1.3.0"
+  }
+}
