@@ -177,13 +177,11 @@ const isIdentifierReassignedInBody = (callable, paramName) => {
   let reassigned = false;
   visitAst(callable.body, (node) => {
     if (reassigned) return;
-    if (
-      isBinaryExpression(node) &&
-      isAssignmentOp(node.operatorToken?.kind) &&
-      isIdentifier(unwrapExpression(node.left)) &&
-      unwrapExpression(node.left).text === paramName
-    ) {
-      reassigned = true;
+    if (isBinaryExpression(node) && isAssignmentOp(node.operatorToken?.kind)) {
+      const lhs = unwrapExpression(node.left);
+      if (lhs && isIdentifier(lhs) && lhs.text === paramName) {
+        reassigned = true;
+      }
     }
   });
   return reassigned;
@@ -214,12 +212,14 @@ const findTypeParamIndex = (project, callable, typeParamId, context) => {
 
 const destructuredSourceExpr = (pattern) => {
   const parent = pattern?.parent;
+  if (!parent) return undefined;
   if (isVariableDeclaration(parent) && parent.name === pattern) return parent.initializer;
   if (isParameterDeclaration(parent) && parent.name === pattern) return parent;
   if (isBinaryExpression(parent) && parent.left === pattern) return parent.right;
   if (
     isBindingElement(parent) &&
     parent.name === pattern &&
+    parent.parent &&
     isObjectBindingPattern(parent.parent)
   ) {
     return destructuredSourceExpr(parent.parent);
@@ -230,7 +230,8 @@ const destructuredSourceExpr = (pattern) => {
 const makeParamBinding = (project, paramDecl, typeParamId, propertyPath, context) => {
   const info = enclosingCallableOfParameter(paramDecl);
   if (!info) return null;
-  const paramName = isIdentifier(paramDecl.name) ? paramDecl.name.text : undefined;
+  const paramName =
+    paramDecl.name && isIdentifier(paramDecl.name) ? paramDecl.name.text : undefined;
   if (paramName && isIdentifierReassignedInBody(info.callable, paramName)) return null;
   const typeParamIndex = findTypeParamIndex(project, info.callable, typeParamId, context);
   if (typeParamIndex === CHECKER_FAILED) return CHECKER_FAILED;
@@ -315,7 +316,9 @@ const traceExpressionBinding = (project, expr, typeParamId, propertyPath, contex
     const cbParent = info.callable.parent;
     if (
       (isArrowFunction(info.callable) || isFunctionExpression(info.callable)) &&
+      cbParent &&
       isCallExpression(cbParent) &&
+      cbParent.expression &&
       isPropertyAccessExpression(cbParent.expression) &&
       cbParent.arguments?.includes(info.callable)
     ) {
@@ -359,14 +362,16 @@ const traceExpressionBinding = (project, expr, typeParamId, propertyPath, contex
       propertyPath,
     };
   }
-  if (isBindingElement(decl) && isObjectBindingPattern(decl.parent)) {
-    const keyName = isIdentifier(decl.propertyName)
-      ? decl.propertyName.text
-      : isIdentifier(decl.name)
-        ? decl.name.text
-        : undefined;
+  if (isBindingElement(decl) && decl.parent && isObjectBindingPattern(decl.parent)) {
+    const keyName =
+      decl.propertyName && isIdentifier(decl.propertyName)
+        ? decl.propertyName.text
+        : decl.name && isIdentifier(decl.name)
+          ? decl.name.text
+          : undefined;
     const nextPath = keyName ? [keyName, ...propertyPath] : propertyPath;
     const source = destructuredSourceExpr(decl.parent);
+    if (!source) return null;
     if (isParameterDeclaration(source)) {
       return makeParamBinding(project, source, typeParamId, nextPath, context);
     }
@@ -396,7 +401,7 @@ const resolveCallableDeclarations = (project, expr, context) => {
   const unwrapped = unwrapExpression(expr);
   if (!unwrapped) return [];
   const targetNode = isPropertyAccessExpression(unwrapped) ? unwrapped.name : unwrapped;
-  if (!isIdentifier(targetNode)) return [];
+  if (!targetNode || !isIdentifier(targetNode)) return [];
   const rawSym = checkedCall(context, () => project.checker.getSymbolAtLocation(targetNode));
   if (rawSym === CHECKER_FAILED) return CHECKER_FAILED;
   const sym = checkedResolveAlias(project, rawSym, context);
@@ -427,7 +432,7 @@ const callableFlowsParamToMember = (callable, memberName, paramIndex) => {
   const params = callable?.parameters ?? [];
   if (paramIndex >= params.length) return false;
   const param = params[paramIndex];
-  if (!isIdentifier(param.name)) return false;
+  if (!param?.name || !isIdentifier(param.name)) return false;
   const paramName = param.name.text;
   if (
     isConstructorDeclaration(callable) &&
@@ -449,13 +454,11 @@ const callableFlowsParamToMember = (callable, memberName, paramIndex) => {
   };
   visitAst(callable.body, (node) => {
     if (flows) return;
-    if (
-      isBinaryExpression(node) &&
-      node.operatorToken?.kind === SyntaxKind.EqualsToken &&
-      isPropertyAccessExpression(unwrapExpression(node.left))
-    ) {
+    if (isBinaryExpression(node) && node.operatorToken?.kind === SyntaxKind.EqualsToken) {
       const lhs = unwrapExpression(node.left);
       if (
+        lhs &&
+        isPropertyAccessExpression(lhs) &&
         lhs.expression.kind === SyntaxKind.ThisKeyword &&
         lhs.name.text === memberName &&
         exprUsesParam(node.right)
@@ -464,11 +467,12 @@ const callableFlowsParamToMember = (callable, memberName, paramIndex) => {
       }
       return;
     }
-    if (isCallExpression(node) && isPropertyAccessExpression(node.expression)) {
+    if (isCallExpression(node) && node.expression && isPropertyAccessExpression(node.expression)) {
       const methodName = node.expression.name.text;
       const recv = unwrapExpression(node.expression.expression);
       if (
         MUTATION_METHOD_NAMES.has(methodName) &&
+        recv &&
         isPropertyAccessExpression(recv) &&
         recv.expression.kind === SyntaxKind.ThisKeyword &&
         recv.name.text === memberName &&
@@ -914,16 +918,17 @@ const buildForwardingMap = (project, paramBindingsByCallable, context) => {
       if (calleeKeys === CHECKER_FAILED || calleeKeys.length === 0) return;
       for (let i = 0; i < node.arguments.length; i += 1) {
         const arg = unwrapExpression(node.arguments[i]);
-        if (!isIdentifier(arg)) continue;
+        if (!arg || !isIdentifier(arg)) continue;
         const rawSym = checkedCall(context, () => project.checker.getSymbolAtLocation(arg));
         if (rawSym === CHECKER_FAILED || !rawSym) continue;
         const sym = checkedResolveAlias(project, rawSym, context);
         if (sym === CHECKER_FAILED || !sym) continue;
         const decl = declarationsForSymbol(project, sym)[0];
-        if (!isParameterDeclaration(decl)) continue;
+        if (!decl || !isParameterDeclaration(decl)) continue;
         const outer = enclosingCallableOfParameter(decl);
         if (!outer) continue;
         if (
+          decl.name &&
           isIdentifier(decl.name) &&
           isIdentifierReassignedInBody(outer.callable, decl.name.text)
         ) {
@@ -1096,7 +1101,8 @@ const scanDirectCallableCall = (project, node, items, witnesses, context) => {
 const scanCallbackArguments = (project, node, byCallable, witnesses, context) => {
   for (const argNode of node.arguments ?? []) {
     const unwrappedArg = unwrapExpression(argNode);
-    if (!isIdentifier(unwrappedArg) && !isPropertyAccessExpression(unwrappedArg)) continue;
+    if (!unwrappedArg || (!isIdentifier(unwrappedArg) && !isPropertyAccessExpression(unwrappedArg)))
+      continue;
     const argKeys = resolveCallableKeys(project, unwrappedArg, context);
     if (argKeys === CHECKER_FAILED) return;
     for (const key of argKeys) {
@@ -1129,7 +1135,7 @@ const scanCallbackArguments = (project, node, byCallable, witnesses, context) =>
 };
 
 const scanMutationCall = (project, node, byClassKey, byVarKey, witnesses, context) => {
-  if (!isPropertyAccessExpression(node.expression)) return;
+  if (!node.expression || !isPropertyAccessExpression(node.expression)) return;
   const recv = unwrapExpression(node.expression.expression);
   if (!recv) return;
   const args = node.arguments ?? [];
@@ -1207,7 +1213,7 @@ const scanNewContainer = (project, node, byClassKey, witnesses, context) => {
   if (sigs === CHECKER_FAILED) return;
   const ctorDecls = sigs
     .map((sig) => sig.declaration?.resolve?.(project) ?? sig.declaration)
-    .filter(isConstructorDeclaration);
+    .filter((decl) => Boolean(decl && isConstructorDeclaration(decl)));
   if (ctorDecls.length === 0) return;
 
   for (const classKey of calleeInfo.ownerKeys) {
