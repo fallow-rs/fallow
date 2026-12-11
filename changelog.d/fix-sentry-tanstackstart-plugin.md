@@ -1,3 +1,3 @@
 ### Fixed
 
-- **The built-in Sentry plugin now activates on `@sentry/tanstackstart-react`.** Fallow treats `instrument.server.{ts,mts,js,mjs}` and `src/instrument.server.{ts,mts,js,mjs}` as runtime entry points and follows their imports. Fallow also counts `@sentry/tanstackstart-react` as a tooling dependency. Thanks [@viclafouch](https://github.com/viclafouch) for the report. (Closes [#6220](https://github.com/fallow-rs/fallow/issues/6220))
+- **The built-in Sentry plugin now activates on `@sentry/tanstackstart-react`.** Fallow treats the server instrumentation file that the SDK loads as a runtime entry point and follows its imports. Like the SDK, Fallow takes the first `instrument.server.{ts,mts,js,mjs}` in the project root, else in `src/`. Thanks [@viclafouch](https://github.com/viclafouch) for the report. (Closes [#6220](https://github.com/fallow-rs/fallow/issues/6220))

@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/tanstackstart-react";
 import { sentryOptions } from "./src/sentry-options";
 
-export const options = sentryOptions;
+Sentry.init(sentryOptions);
