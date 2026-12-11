@@ -228,6 +228,82 @@ pub struct DiffRiskSuppression {
 pub struct DiffRiskReport {
     /// Findings, ordered by path, line, rule and kind.
     pub findings: Vec<DiffRiskFinding>,
+    /// Changes of the gate settings and seals in the config chain. They are
+    /// not findings: the audit JSON carries them in the top-level
+    /// `policy_changes` array, not in this section.
+    #[serde(skip)]
+    pub policy_changes: Vec<PolicyChange>,
+}
+
+/// How a change of a gate setting or a seal affects the gates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum PolicyChangeClassification {
+    /// The head value checks less than the base value, for example a kind
+    /// removed from `audit.failOnWeakening`. Gives a `policy-relaxed`
+    /// weakening signal.
+    Relaxed,
+    /// The value changed and checks at least as much as before.
+    Edited,
+    /// Fallow cannot compare the values: a config source that Fallow cannot
+    /// read, such as an `npm:` extends target, can set one of them, or the
+    /// base config does not resolve.
+    Unknown,
+}
+
+impl PolicyChangeClassification {
+    /// The stable wire value, the same as the serialized form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Relaxed => "relaxed",
+            Self::Edited => "edited",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// One change of a gate setting or of the seal of a config source between
+/// the base and the head config chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PolicyChange {
+    /// `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings` or
+    /// `sealed`.
+    pub key: String,
+    /// The base config file that sets the value, relative to the analysis
+    /// root with forward slashes. A file in a parent directory of the root
+    /// starts with `../`. `null` when no readable source sets the value.
+    pub base_path: Option<String>,
+    /// The head config file that sets the value, in the same form as
+    /// `base_path`.
+    pub head_path: Option<String>,
+    /// The base value as the config file spells it. `null` when no source
+    /// sets the value, or when `base_known` is `false`.
+    pub before: serde_json::Value,
+    /// The head value as the config file spells it. `null` when no source
+    /// sets the value, or when `head_known` is `false`.
+    pub after: serde_json::Value,
+    /// `false` when Fallow cannot read the base value.
+    pub base_known: bool,
+    /// `false` when Fallow cannot read the head value.
+    pub head_known: bool,
+    /// How the change affects the gates.
+    pub classification: PolicyChangeClassification,
+    /// The change in short form, for example
+    /// `audit.failOnWeakening: - test-weakened, + suppression-added`.
+    pub evidence: String,
+}
+
+impl From<Vec<DiffRiskFinding>> for DiffRiskReport {
+    /// A report of these findings, with no policy change.
+    fn from(findings: Vec<DiffRiskFinding>) -> Self {
+        Self {
+            findings,
+            policy_changes: Vec::new(),
+        }
+    }
 }
 
 impl DiffRiskReport {

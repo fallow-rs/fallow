@@ -237,6 +237,13 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// the change has no diff-risk finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_risk: Option<crate::DiffRiskReport>,
+    /// Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,
+    /// `audit.failOnWarnings`) and of the `sealed` flag of each config source
+    /// between the base and the head config chain. A `relaxed` record gives a
+    /// `policy-relaxed` weakening signal. Absent when the change touches no
+    /// config file, or changes none of these values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_changes: Option<Vec<crate::PolicyChange>>,
     /// Facts about each complexity finding that the change cleared: the
     /// cognitive total of the function with its single-use helpers read
     /// inline, on base and on head, and the data coupling of each new helper.
@@ -708,6 +715,7 @@ mod tests {
                 duplication: None::<serde_json::Value>,
                 complexity: None::<serde_json::Value>,
                 diff_risk: None,
+                policy_changes: None,
                 cleared_complexity: None,
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),

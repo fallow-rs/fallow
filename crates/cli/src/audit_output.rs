@@ -1705,16 +1705,12 @@ mod tests {
             actions: Vec::new(),
             suppression: None,
         };
-        let one = fallow_output::DiffRiskReport {
-            findings: vec![finding.clone()],
-        };
+        let one = fallow_output::DiffRiskReport::from(vec![finding.clone()]);
         assert_eq!(
             build_status_parts(&empty, &one),
             vec!["diff risk: 1 finding".to_string()]
         );
-        let two = fallow_output::DiffRiskReport {
-            findings: vec![finding.clone(), finding],
-        };
+        let two = fallow_output::DiffRiskReport::from(vec![finding.clone(), finding]);
         assert_eq!(
             build_status_parts(&empty, &two),
             vec!["diff risk: 2 findings".to_string()]
@@ -1987,6 +1983,7 @@ mod tests {
                     suppression: None,
                 },
             ],
+            ..Default::default()
         };
         assert_eq!(
             diff_risk_lines(&report),

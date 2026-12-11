@@ -1529,6 +1529,10 @@ export type DiffRiskSeverity = ("error" | "warn")
  */
 export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-in-config")
 /**
+ * How a change of a gate setting or a seal affects the gates.
+ */
+export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
+/**
  * `target` block of [`InspectOutput`], tagged by `type`.
  */
 export type InspectTargetDescriptor = ({
@@ -1904,7 +1908,7 @@ export type VendorFlagState = ("on" | "off" | "rolled_out" | "archived" | "exper
  * Independently-versioned wire-version newtype for the brief envelope.
  * Serializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`.
  */
-export type ReviewBriefSchemaVersion = 18
+export type ReviewBriefSchemaVersion = 19
 /**
  * The exactly-three shippable decision categories (the SOLID-3). No cut category
  * (abstraction / deletion / convention / irreversibility) is representable: this
@@ -1939,7 +1943,7 @@ export type ConfidenceFlag = ("dynamic-dispatch" | "re-export-indirection")
 /**
  * The kind of guardrail that a change weakened.
  */
-export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed" | "trusted-file-edited")
+export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed" | "trusted-file-edited" | "policy-relaxed")
 /**
  * Where a cognitive-complexity improvement came from.
  */
@@ -2383,6 +2387,14 @@ complexity?: (HealthReportSection | null)
  * the change has no diff-risk finding.
  */
 diff_risk?: (DiffRiskReport | null)
+/**
+ * Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,
+ * `audit.failOnWarnings`) and of the `sealed` flag of each config source
+ * between the base and the head config chain. A `relaxed` record gives a
+ * `policy-relaxed` weakening signal. Absent when the change touches no
+ * config file, or changes none of these values.
+ */
+policy_changes?: (PolicyChange[] | null)
 /**
  * Facts about each complexity finding that the change cleared: the
  * cognitive total of the function with its single-use helpers read
@@ -14159,6 +14171,56 @@ reason?: (string | null)
  * only: it does not change the severity of the finding.
  */
 security_without_reason: boolean
+}
+/**
+ * One change of a gate setting or of the seal of a config source between
+ * the base and the head config chain.
+ */
+export interface PolicyChange {
+/**
+ * `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings` or
+ * `sealed`.
+ */
+key: string
+/**
+ * The base config file that sets the value, relative to the analysis
+ * root with forward slashes. A file in a parent directory of the root
+ * starts with `../`. `null` when no readable source sets the value.
+ */
+base_path?: (string | null)
+/**
+ * The head config file that sets the value, in the same form as
+ * `base_path`.
+ */
+head_path?: (string | null)
+/**
+ * The base value as the config file spells it. `null` when no source
+ * sets the value, or when `base_known` is `false`.
+ */
+before: {
+[k: string]: unknown
+}
+/**
+ * The head value as the config file spells it. `null` when no source
+ * sets the value, or when `head_known` is `false`.
+ */
+after: {
+[k: string]: unknown
+}
+/**
+ * `false` when Fallow cannot read the base value.
+ */
+base_known: boolean
+/**
+ * `false` when Fallow cannot read the head value.
+ */
+head_known: boolean
+classification: PolicyChangeClassification
+/**
+ * The change in short form, for example
+ * `audit.failOnWeakening: - test-weakened, + suppression-added`.
+ */
+evidence: string
 }
 /**
  * The cleared complexity findings of a change.

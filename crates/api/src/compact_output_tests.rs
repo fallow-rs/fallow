@@ -58,6 +58,7 @@ fn diff_risk_compact_lines_follow_the_tag_path_line_subject_grammar() {
                 fallow_output::DiffRiskSeverity::Warn,
             ),
         ],
+        ..Default::default()
     };
     assert_eq!(
         build_diff_risk_compact_lines(&report),

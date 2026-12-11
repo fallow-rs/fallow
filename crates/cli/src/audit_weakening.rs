@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{PathMatcher, PlannedAnalysis, ResolvedConfig, Severity};
 use fallow_engine::resolved_run::ResolvedRun;
-use fallow_output::{DiffRiskFinding, DiffRiskReport, DiffRiskRule, WeakenedTestsKind};
+use fallow_output::{
+    DiffRiskFinding, DiffRiskReport, DiffRiskRule, PolicyChangeClassification, WeakenedTestsKind,
+};
 pub use fallow_output::{WeakeningKind, WeakeningSignal};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -29,10 +31,24 @@ use rustc_hash::{FxHashMap, FxHashSet};
 ///   `threshold-lowered`, and a new ignore entry in the Fallow config, which
 ///   maps to `suppression-added`.
 /// - `added-suppression` maps to `suppression-added`.
+/// - A `relaxed` policy change maps to `policy-relaxed`.
 ///
 /// The other diff-risk rules are not weakening signals.
 #[must_use]
 pub fn signals_from_diff_risk(report: &DiffRiskReport) -> Vec<WeakeningSignal> {
+    let policy = report
+        .policy_changes
+        .iter()
+        .filter(|change| change.classification == PolicyChangeClassification::Relaxed)
+        .map(|change| WeakeningSignal {
+            kind: WeakeningKind::PolicyRelaxed,
+            file: change
+                .head_path
+                .clone()
+                .or_else(|| change.base_path.clone())
+                .unwrap_or_default(),
+            evidence: change.evidence.clone(),
+        });
     report
         .findings
         .iter()
@@ -69,6 +85,7 @@ pub fn signals_from_diff_risk(report: &DiffRiskReport) -> Vec<WeakeningSignal> {
                 evidence,
             })
         })
+        .chain(policy)
         .collect()
 }
 
@@ -442,6 +459,7 @@ pub const fn human_label(kind: WeakeningKind) -> &'static str {
         WeakeningKind::SuppressionAdded => "suppression added",
         WeakeningKind::SecurityCheckRemoved => "security check removed",
         WeakeningKind::TrustedFileEdited => "trusted file edited",
+        WeakeningKind::PolicyRelaxed => "policy relaxed",
     }
 }
 
@@ -530,7 +548,7 @@ mod tests {
     }
 
     fn project(findings: Vec<DiffRiskFinding>) -> Vec<(WeakeningKind, String, String)> {
-        signals_from_diff_risk(&DiffRiskReport { findings })
+        signals_from_diff_risk(&DiffRiskReport::from(findings))
             .into_iter()
             .map(|signal| (signal.kind, signal.file, signal.evidence))
             .collect()

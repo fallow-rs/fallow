@@ -263,6 +263,16 @@
           ],
           "description": "Diff-risk findings: facts about the change itself, such as weakened\ntests or added suppressions. Every finding is introduced. Absent when\nthe change has no diff-risk finding."
         },
+        "policy_changes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/PolicyChange"
+          },
+          "description": "Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,\n`audit.failOnWarnings`) and of the `sealed` flag of each config source\nbetween the base and the head config chain. A `relaxed` record gives a\n`policy-relaxed` weakening signal. Absent when the change touches no\nconfig file, or changes none of these values."
+        },
         "cleared_complexity": {
           "anyOf": [
             {
@@ -21756,7 +21766,7 @@
     },
     "ReviewBriefSchemaVersion": {
       "type": "integer",
-      "const": 18,
+      "const": 19,
       "description": "Independently-versioned wire-version newtype for the brief envelope.\nSerializes as the integer `REVIEW_BRIEF_SCHEMA_VERSION`."
     },
     "RiskClass": {
@@ -22097,6 +22107,11 @@
           "type": "string",
           "const": "trusted-file-edited",
           "description": "A file that a proof producer rule names in `allowedFiles` changed.\nSuch a file holds a trusted proof or brand factory, so each edit\nneeds a review."
+        },
+        {
+          "type": "string",
+          "const": "policy-relaxed",
+          "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnWarnings`, or removed the `sealed` flag of a\nconfig source."
         }
       ],
       "description": "The kind of guardrail that a change weakened."
@@ -45063,6 +45078,81 @@
         }
       ],
       "description": "How an authored mutant ran. Absent for a switch run."
+    },
+    "PolicyChange": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "`audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings` or\n`sealed`."
+        },
+        "base_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The base config file that sets the value, relative to the analysis\nroot with forward slashes. A file in a parent directory of the root\nstarts with `../`. `null` when no readable source sets the value."
+        },
+        "head_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The head config file that sets the value, in the same form as\n`base_path`."
+        },
+        "before": {
+          "description": "The base value as the config file spells it. `null` when no source\nsets the value, or when `base_known` is `false`."
+        },
+        "after": {
+          "description": "The head value as the config file spells it. `null` when no source\nsets the value, or when `head_known` is `false`."
+        },
+        "base_known": {
+          "type": "boolean",
+          "description": "`false` when Fallow cannot read the base value."
+        },
+        "head_known": {
+          "type": "boolean",
+          "description": "`false` when Fallow cannot read the head value."
+        },
+        "classification": {
+          "description": "How the change affects the gates.",
+          "$ref": "#/definitions/PolicyChangeClassification"
+        },
+        "evidence": {
+          "type": "string",
+          "description": "The change in short form, for example\n`audit.failOnWeakening: - test-weakened, + suppression-added`."
+        }
+      },
+      "required": [
+        "key",
+        "before",
+        "after",
+        "base_known",
+        "head_known",
+        "classification",
+        "evidence"
+      ],
+      "description": "One change of a gate setting or of the seal of a config source between\nthe base and the head config chain."
+    },
+    "PolicyChangeClassification": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "relaxed",
+          "description": "The head value checks less than the base value, for example a kind\nremoved from `audit.failOnWeakening`. Gives a `policy-relaxed`\nweakening signal."
+        },
+        {
+          "type": "string",
+          "const": "edited",
+          "description": "The value changed and checks at least as much as before."
+        },
+        {
+          "type": "string",
+          "const": "unknown",
+          "description": "Fallow cannot compare the values: a config source that Fallow cannot\nread, such as an `npm:` extends target, can set one of them, or the\nbase config does not resolve."
+        }
+      ],
+      "description": "How a change of a gate setting or a seal affects the gates."
     }
   }
 }

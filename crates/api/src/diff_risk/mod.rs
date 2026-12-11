@@ -20,6 +20,7 @@
 pub mod clones;
 mod config_chain;
 mod config_change;
+mod policy_change;
 pub mod rule_severity;
 pub mod text;
 mod thresholds;
@@ -187,14 +188,17 @@ pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
         }
         detect_file(input.root, file, &rules, workspaces.as_ref(), &mut raw);
     }
-    detect_config_changes(input, &mut base, &mut raw);
+    let policy_changes = detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
     if let Some(base_groups) = input.base_clone_groups {
         detect_diverged_clones(input, &mut base, base_groups, &files, &mut raw);
     }
 
     let findings = finalize(input, &files, raw);
-    DiffRiskReport { findings }
+    DiffRiskReport {
+        findings,
+        policy_changes,
+    }
 }
 
 /// Base-side text access: one `git cat-file --batch` reader at the merge
@@ -388,11 +392,15 @@ fn is_tool_config(rel: &str) -> bool {
 /// Changes of the Fallow config chain that make the analysis less strict.
 /// The finding keeps the base `weakened-tests` severity as its lowest
 /// severity, so a change that turns off `weakened-tests` still reports.
+///
+/// Returns the changes of the gate settings and seals. They do not depend on
+/// a rule severity, so a protected CI job can gate on them whatever the head
+/// config says.
 fn detect_config_changes(
     input: &DiffRiskInput<'_>,
     source: &mut BaseSource,
     raw: &mut Vec<RawFinding>,
-) {
+) -> Vec<fallow_output::PolicyChange> {
     // The config chain can reach above the analysis root, up to the git root.
     let git_root = source.git_root.clone();
     let mut read_head = |abs: &Path| match read_head(&git_root, abs) {
@@ -405,7 +413,7 @@ fn detect_config_changes(
     let root = dunce::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf());
     let stop = source.git_root.clone();
     let Some(head) = ConfigChain::resolve(&root, &stop, &mut read_head) else {
-        return;
+        return Vec::new();
     };
     let mut read_base = |abs: &Path| match source.read(abs) {
         BaseRead::Content(text) => ConfigRead::Content(text),
@@ -413,12 +421,18 @@ fn detect_config_changes(
         BaseRead::Error => ConfigRead::Unreadable,
     };
     let Some(base) = ConfigChain::resolve(&root, &stop, &mut read_base) else {
-        return;
+        let touched = head.files().any(|file| input.changed_files.contains(file));
+        return if touched {
+            policy_change::unresolved_base(&head, &root)
+        } else {
+            Vec::new()
+        };
     };
     let sides = ConfigSides { base, head };
     if !sides.touched_by(input.changed_files) {
-        return;
+        return Vec::new();
     }
+    let policy_changes = policy_change::policy_changes(&sides.base, &sides.head, &root);
     // An opaque base source can set `weakened-tests`. `Off` keeps the head
     // severity and still marks the finding as one that no head comment hides.
     let min_severity = rule_severity::weakened_tests_severity(&sides.base).unwrap_or(Severity::Off);
@@ -438,6 +452,7 @@ fn detect_config_changes(
             min_severity: Some(min_severity),
         });
     }
+    policy_changes
 }
 
 fn detect_file(

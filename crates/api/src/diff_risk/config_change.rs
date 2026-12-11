@@ -165,7 +165,7 @@ impl ConfigSides {
 
 /// The path of `file` relative to `root`. The loader also reads a config
 /// file in a parent directory of the root, which gets a `../` path.
-fn rel_path(file: &Path, root: &Path) -> String {
+pub(super) fn rel_path(file: &Path, root: &Path) -> String {
     if file.starts_with(root) {
         return fallow_engine::module_graph::relative_key_path(file, root);
     }
@@ -367,7 +367,7 @@ static NOT_AN_OBJECT: Value = Value::Null;
 
 /// The value of a nested key in one source, `None` when the source does not
 /// set it.
-fn nested<'a>(map: &'a Map<String, Value>, path: &[&str]) -> Option<&'a Value> {
+pub(super) fn nested<'a>(map: &'a Map<String, Value>, path: &[&str]) -> Option<&'a Value> {
     let (last, parents) = path.split_last()?;
     let mut current = map;
     for parent in parents {

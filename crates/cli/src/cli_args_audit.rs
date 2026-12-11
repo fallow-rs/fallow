@@ -35,6 +35,8 @@ pub enum WeakeningKindArg {
     SecurityCheckRemoved,
     /// A file in the `allowedFiles` of a proof producer rule changed.
     TrustedFileEdited,
+    /// A config change relaxed a gate setting or removed a seal.
+    PolicyRelaxed,
 }
 
 impl WeakeningKindArg {
@@ -49,6 +51,7 @@ impl WeakeningKindArg {
             Self::SuppressionAdded => &[WeakeningKind::SuppressionAdded],
             Self::SecurityCheckRemoved => &[WeakeningKind::SecurityCheckRemoved],
             Self::TrustedFileEdited => &[WeakeningKind::TrustedFileEdited],
+            Self::PolicyRelaxed => &[WeakeningKind::PolicyRelaxed],
         }
     }
 }

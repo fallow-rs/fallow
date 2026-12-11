@@ -5248,7 +5248,8 @@
             "threshold-lowered",
             "suppression-added",
             "security-check-removed",
-            "trusted-file-edited"
+            "trusted-file-edited",
+            "policy-relaxed"
           ]
         },
         {

@@ -52,6 +52,9 @@ pub struct ConfigChain {
     texts: FxHashMap<PathBuf, String>,
     /// The root config file, `None` when the side has no config file.
     root: Option<PathBuf>,
+    /// A label of each opaque source, sorted and without duplicates: the
+    /// `extends` entry of a package or a URL, else the absolute path.
+    opaque: Vec<String>,
 }
 
 /// The value of one key across the chain.
@@ -79,6 +82,7 @@ impl ConfigChain {
             active: FxHashSet::default(),
             texts: FxHashMap::default(),
             root: None,
+            opaque: Vec::new(),
         }
     }
 
@@ -102,6 +106,8 @@ impl ConfigChain {
                         chain.texts.insert(abs.clone(), text);
                         chain.root = Some(abs.clone());
                         chain.order = chain.file_order(abs, value, read, 0)?;
+                        chain.opaque.sort_unstable();
+                        chain.opaque.dedup();
                         return Some(chain);
                     }
                     ConfigRead::Missing => {}
@@ -123,6 +129,9 @@ impl ConfigChain {
         let mut chain = Self::empty();
         if !extends.is_empty() {
             chain.order.push(None);
+            chain.opaque = extends;
+            chain.opaque.sort_unstable();
+            chain.opaque.dedup();
         }
         chain.order.push(Some(0));
         chain.values.push((abs.to_path_buf(), value));
@@ -169,33 +178,43 @@ impl ConfigChain {
         read: &mut dyn FnMut(&Path) -> ConfigRead,
         depth: usize,
     ) -> Vec<Option<usize>> {
-        let opaque = vec![None];
         let local = is_relative_entry(entry)
             .then(|| normalize(&dir.join(entry)))
             .filter(|_| depth < MAX_EXTENDS_DEPTH);
         let Some(abs) = local else {
-            return opaque;
+            return self.opaque(entry.to_owned());
         };
         if let Some(id) = self.index.get(&abs).copied() {
             if self.active.contains(&id) {
-                return opaque;
+                return self.opaque(abs.display().to_string());
             }
-            return self.resolved.get(&id).cloned().unwrap_or(opaque);
+            if let Some(order) = self.resolved.get(&id) {
+                return order.clone();
+            }
+            return self.opaque(abs.display().to_string());
         }
         let text = match read(&abs) {
             ConfigRead::Content(text) => text,
-            ConfigRead::Missing | ConfigRead::Unreadable => return opaque,
+            ConfigRead::Missing | ConfigRead::Unreadable => {
+                return self.opaque(abs.display().to_string());
+            }
         };
         let Some(value) = parse_object(&text) else {
-            return opaque;
+            return self.opaque(abs.display().to_string());
         };
         match self.file_order(abs.clone(), value, read, depth) {
             Some(order) => {
                 self.texts.insert(abs, text);
                 order
             }
-            None => opaque,
+            None => self.opaque(abs.display().to_string()),
         }
+    }
+
+    /// The merge order of an opaque source, with its label recorded.
+    fn opaque(&mut self, label: String) -> Vec<Option<usize>> {
+        self.opaque.push(label);
+        vec![None]
     }
 
     /// The value of the key that `get` reads from one source object.
@@ -227,6 +246,21 @@ impl ConfigChain {
     /// The root config file of the side.
     pub fn root(&self) -> Option<&Path> {
         self.root.as_deref()
+    }
+
+    /// The labels of the opaque sources, sorted and without duplicates.
+    pub fn opaque_entries(&self) -> &[String] {
+        &self.opaque
+    }
+
+    /// The path and the value, without `extends`, of each readable source,
+    /// in merge order.
+    pub fn local_sources(&self) -> impl DoubleEndedIterator<Item = (&Path, &Map<String, Value>)> {
+        self.order
+            .iter()
+            .flatten()
+            .filter_map(|id| self.values.get(*id))
+            .map(|(abs, value)| (abs.as_path(), value))
     }
 }
 

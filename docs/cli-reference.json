@@ -11990,6 +11990,12 @@
               "aliases": [],
               "help": "A file in the `allowedFiles` of a proof producer rule changed",
               "hidden": false
+            },
+            {
+              "name": "policy-relaxed",
+              "aliases": [],
+              "help": "A config change relaxed a gate setting or removed a seal",
+              "hidden": false
             }
           ],
           "default": null,

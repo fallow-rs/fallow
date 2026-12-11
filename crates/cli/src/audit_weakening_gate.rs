@@ -6,11 +6,15 @@
 //! findings for tests, thresholds and suppressions, and the security scan of
 //! the changed CI and source files. The scan runs only when the gate arms
 //! `security-check-removed`. The gate is independent of the audit verdict.
+//!
+//! A check that cannot compare everything fails the gate: the security scan
+//! that stops early, and an `unknown` policy change when the gate arms
+//! `policy-relaxed`.
 
 use std::path::{Path, PathBuf};
 
 use fallow_config::WeakeningKind;
-use fallow_output::{GateOutcome, GateStatus, WeakeningSignal};
+use fallow_output::{GateOutcome, GateStatus, PolicyChangeClassification, WeakeningSignal};
 use rustc_hash::FxHashSet;
 
 /// The weakening kinds that fail the run. Empty when the gate is off.
@@ -64,9 +68,19 @@ pub struct WeakeningGateResult {
     pub gate: WeakeningGate,
     /// The weakening signals of the armed kinds, ordered by file.
     pub signals: Vec<WeakeningSignal>,
+    /// The checks that could not compare everything. Each one fails the
+    /// gate: an unread file or value can hide a weakening.
+    pub incomplete: Vec<Incomplete>,
+}
+
+/// A check of the gate that could not compare everything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Incomplete {
     /// The security scan stopped before it compared every selected file.
-    /// The gate then fails: an unread file can hold a removed check.
-    pub scan_incomplete: bool,
+    SecurityScan,
+    /// Fallow cannot compare a gate setting or a seal. Holds the file and
+    /// the evidence of the `unknown` policy change.
+    Policy { file: String, evidence: String },
 }
 
 impl WeakeningGateResult {
@@ -97,7 +111,7 @@ impl WeakeningGateResult {
     /// Whether the gate fails the run.
     #[must_use]
     pub fn fails(&self, skipped: bool) -> bool {
-        !skipped && (!self.signals.is_empty() || self.scan_incomplete)
+        !skipped && (!self.signals.is_empty() || !self.incomplete.is_empty())
     }
 }
 
@@ -111,17 +125,34 @@ pub(super) fn evaluate(
         return None;
     }
     let mut signals = super::weakening::signals_from_diff_risk(diff_risk);
-    let scan_incomplete = if gate.arms(WeakeningKind::SecurityCheckRemoved) {
+    let mut incomplete = Vec::new();
+    if gate.arms(WeakeningKind::SecurityCheckRemoved) {
         let result = super::security_scan::compute_security_step_signals(
             scan.root,
             scan.base_ref,
             scan.changed_files,
         );
         signals.extend(result.signals);
-        !result.complete
-    } else {
-        false
-    };
+        if !result.complete {
+            incomplete.push(Incomplete::SecurityScan);
+        }
+    }
+    if gate.arms(WeakeningKind::PolicyRelaxed) {
+        incomplete.extend(
+            diff_risk
+                .policy_changes
+                .iter()
+                .filter(|change| change.classification == PolicyChangeClassification::Unknown)
+                .map(|change| Incomplete::Policy {
+                    file: change
+                        .head_path
+                        .clone()
+                        .or_else(|| change.base_path.clone())
+                        .unwrap_or_default(),
+                    evidence: change.evidence.clone(),
+                }),
+        );
+    }
     if gate.arms(WeakeningKind::TrustedFileEdited) {
         signals.extend(super::weakening::trusted_file_signals(
             super::weakening::TrustedScan {
@@ -137,7 +168,7 @@ pub(super) fn evaluate(
     Some(WeakeningGateResult {
         gate,
         signals,
-        scan_incomplete,
+        incomplete,
     })
 }
 
@@ -173,11 +204,18 @@ pub fn print_failure(result: &WeakeningGateResult) {
             fallow_output::display_text(&signal.evidence)
         );
     }
-    if result.scan_incomplete {
-        eprintln!(
-            "  The security scan stopped before it compared every changed CI and source file, \
-             so the gate fails."
-        );
+    for incomplete in &result.incomplete {
+        match incomplete {
+            Incomplete::SecurityScan => eprintln!(
+                "  The security scan stopped before it compared every changed CI and source file, \
+                 so the gate fails."
+            ),
+            Incomplete::Policy { file, evidence } => eprintln!(
+                "  {}: policy-relaxed: {} (Fallow cannot compare the value, so the gate fails)",
+                fallow_output::display_text(file),
+                fallow_output::display_text(evidence)
+            ),
+        }
     }
 }
 
@@ -212,7 +250,7 @@ mod tests {
         let result = WeakeningGateResult {
             gate: WeakeningGate::new([WeakeningKind::TestWeakened]),
             signals: vec![signal(WeakeningKind::TestWeakened, "a.test.ts")],
-            scan_incomplete: false,
+            incomplete: Vec::new(),
         };
         assert!(result.fails(false));
         assert_eq!(result.outcome(false).status, GateStatus::Fail);
@@ -225,7 +263,7 @@ mod tests {
         let result = WeakeningGateResult {
             gate: WeakeningGate::new([WeakeningKind::SecurityCheckRemoved]),
             signals: Vec::new(),
-            scan_incomplete: true,
+            incomplete: vec![Incomplete::SecurityScan],
         };
         assert!(result.fails(false));
         let outcome = result.outcome(false);

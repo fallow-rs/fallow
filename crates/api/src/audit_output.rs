@@ -336,6 +336,8 @@ where
         dead_code: input.dead_code,
         duplication,
         complexity,
+        policy_changes: (!input.diff_risk.policy_changes.is_empty())
+            .then(|| input.diff_risk.policy_changes.clone()),
         diff_risk: (!input.diff_risk.is_empty()).then_some(input.diff_risk),
         cleared_complexity: input.cleared_complexity,
         workspace_changes: input.workspace_changes.filter(|report| !report.is_empty()),
