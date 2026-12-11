@@ -66,6 +66,32 @@ pub fn changed_keys(json: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// The decisions of a brief or a decision surface whose `signal_key` starts
+/// with `changed:`.
+fn changed_decisions(json: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let decisions = json["decisions"]
+        .get("decisions")
+        .unwrap_or_else(|| &json["decisions"]);
+    decisions
+        .as_array()
+        .unwrap_or_else(|| panic!("output must carry a decision list: {json}"))
+        .iter()
+        .filter(|decision| {
+            decision["signal_key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("changed:"))
+        })
+        .collect()
+}
+
+/// The lowercase text of a string field of a decision.
+fn text_field(decision: &serde_json::Value, field: &str) -> String {
+    decision[field]
+        .as_str()
+        .unwrap_or_else(|| panic!("decision must carry `{field}`: {decision}"))
+        .to_ascii_lowercase()
+}
+
 fn commit_base_and_change(root: &Path, base: &str, head: &str) {
     write_package(root, base);
     git(root, &["init", "-b", "main"]);
@@ -103,41 +129,31 @@ fn audit_brief_reports_a_changed_public_signature() {
             serde_json::json!(["src/index.ts::h"]),
             "{run}: an added export stays in public_api_added: {json}"
         );
-        let changed_decision = json["decisions"]["decisions"]
-            .as_array()
-            .and_then(|decisions| {
-                decisions.iter().find(|decision| {
-                    decision["signal_key"]
-                        .as_str()
-                        .is_some_and(|key| key.starts_with("changed:"))
-                })
-            })
-            .unwrap_or_else(|| {
-                panic!("{run}: a changed signature must raise one decision: {json}")
-            });
+        let decisions = changed_decisions(&json);
         assert_eq!(
-            changed_decision["category"], "public-api-contract",
+            decisions.len(),
+            1,
+            "{run}: a changed signature raises one decision: {json}"
+        );
+        let decision = decisions[0];
+        assert_eq!(decision["category"], "public-api-contract", "{run}: {json}");
+        assert_eq!(
+            decision["signal_key"], "changed:src/index.ts::f",
             "{run}: {json}"
         );
         assert_eq!(
-            changed_decision["signal_key"], "changed:src/index.ts::f",
-            "{run}: {json}"
+            decision["anchor_line"], 1,
+            "{run}: the decision anchors to the declaration of f: {json}"
         );
-        let question = changed_decision["question"]
-            .as_str()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let tradeoff = changed_decision["tradeoff"]
-            .as_str()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let question = text_field(decision, "question");
+        let tradeoff = text_field(decision, "tradeoff");
         assert!(
             question.contains("signature differs"),
             "{run}: neutral wording expected: {question}"
         );
         assert!(
             !question.contains("breaking") && !tradeoff.contains("breaking"),
-            "{run}: compatible widening must not claim breaking change: {changed_decision}"
+            "{run}: compatible widening must not claim breaking change: {decision}"
         );
     }
 }
@@ -192,17 +208,8 @@ fn audit_brief_omits_changed_signatures_without_type_aware_analysis() {
         json["deltas"].get("public_api_changed").is_none(),
         "a syntactic run has no signatures to compare: {json}"
     );
-    let has_changed_decision = json["decisions"]["decisions"]
-        .as_array()
-        .is_some_and(|decisions| {
-            decisions.iter().any(|decision| {
-                decision["signal_key"]
-                    .as_str()
-                    .is_some_and(|key| key.starts_with("changed:"))
-            })
-        });
     assert!(
-        !has_changed_decision,
+        changed_decisions(&json).is_empty(),
         "a syntactic run must not emit a changed-signature decision: {json}"
     );
 }
@@ -227,25 +234,19 @@ fn audit_brief_reports_a_changed_public_type_declaration() {
         ],
         "a widened union and a new interface member change the signature: {json}"
     );
-    let changed_decisions: Vec<_> = json["decisions"]["decisions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|decision| {
-            decision["signal_key"]
-                .as_str()
-                .is_some_and(|key| key.starts_with("changed:"))
-        })
-        .collect();
+    let decisions = changed_decisions(&json);
     assert_eq!(
-        changed_decisions.len(),
+        decisions.len(),
         1,
         "multiple changed signatures collapse into one grouped decision: {json}"
     );
     assert_eq!(
-        changed_decisions[0]["signal_key"],
-        "changed:src/index.ts::Box:type|src/index.ts::Status:type",
+        decisions[0]["signal_key"], "changed:src/index.ts::Box:type|src/index.ts::Status:type",
         "{json}"
+    );
+    assert_eq!(
+        decisions[0]["anchor_line"], 2,
+        "a type-namespace key anchors to the declaration of `Box`: {json}"
     );
 }
 
@@ -612,5 +613,155 @@ fn audit_brief_reads_the_ignored_build_types_of_a_workspace_package() {
         changed_keys(&json),
         vec!["packages/app/src/index.ts::g".to_string()],
         "the type of h comes from the unchanged build output: {json}"
+    );
+}
+
+/// A package whose public export `make` lives in `src/make.ts`. The head
+/// changes only `src/defaults.ts`, so the inferred return type of `make`
+/// changes while its declaration file stays the same. `src/index.ts` and
+/// `src/consumer.ts` import `src/make.ts` and are outside the diff.
+/// `make_prefix` goes above the declaration of `make` on both sides.
+fn commit_transitive_signature_change(root: &Path, make_prefix: &str) {
+    write_package(
+        root,
+        "export { make } from \"./make\";\nexport { run } from \"./consumer\";\n",
+    );
+    write_files(
+        root,
+        &[
+            ("src/defaults.ts", "export const defaults = { a: \"x\" };\n"),
+            (
+                "src/make.ts",
+                &format!(
+                    "import {{ defaults }} from \"./defaults\";\n\n{make_prefix}export function make() {{\n  return {{ ...defaults }};\n}}\n"
+                ),
+            ),
+            (
+                "src/consumer.ts",
+                "import { make } from \"./make\";\n\nexport function run(): void {\n  make();\n}\n",
+            ),
+        ],
+    );
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    write_files(
+        root,
+        &[(
+            "src/defaults.ts",
+            "export const defaults = { a: \"x\", b: 1 };\n",
+        )],
+    );
+    commit_all(root, "change");
+}
+
+#[test]
+fn audit_brief_anchors_a_changed_signature_in_an_unchanged_declaration_file() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_transitive_signature_change(root, "");
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/make.ts::make".to_string()],
+        "the inferred return type of make changed: {json}"
+    );
+    let decisions = changed_decisions(&json);
+    assert_eq!(decisions.len(), 1, "{json}");
+    let decision = decisions[0];
+    assert_eq!(decision["anchor_file"], "src/make.ts", "{json}");
+    assert_eq!(
+        decision["anchor_line"], 3,
+        "the decision anchors to the declaration of make: {json}"
+    );
+    assert_eq!(
+        decision["internal_consumer_count"], 2,
+        "src/index.ts and src/consumer.ts import the unchanged anchor file: {json}"
+    );
+    assert!(
+        text_field(decision, "tradeoff").contains("2 in-repo modules consume this anchor"),
+        "the tradeoff names the importers: {decision}"
+    );
+}
+
+#[test]
+fn audit_brief_honors_a_next_line_suppression_of_a_changed_signature() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_transitive_signature_change(
+        root,
+        "// fallow-ignore-next-line decision-surface public-api-contract\n",
+    );
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/make.ts::make".to_string()],
+        "the signature change stays in the deltas: {json}"
+    );
+    assert!(
+        changed_decisions(&json).is_empty(),
+        "the comment above the declaration suppresses the decision: {json}"
+    );
+}
+
+fn decision_surface(root: &Path, extra: &[&str]) -> serde_json::Value {
+    let mut args = vec![
+        "decision-surface",
+        "--root",
+        root.to_str().expect("root should be utf-8"),
+        "--base",
+        "main",
+        "--format",
+        "json",
+        "--quiet",
+    ];
+    args.extend_from_slice(extra);
+    let output = run_fallow_raw_with_type_aware_sidecar(&args);
+    assert_eq!(
+        output.code, 0,
+        "decision-surface failed: stdout: {}\nstderr: {}",
+        output.stdout, output.stderr
+    );
+    parse_json(&output)
+}
+
+#[test]
+fn decision_surface_follows_the_type_aware_flags() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export function f(a: string): string { return a; }\n",
+        "export function f(a: string | number): string { return String(a); }\n",
+    );
+
+    let config_on = decision_surface(root, &[]);
+    assert_eq!(changed_decisions(&config_on).len(), 1, "{config_on}");
+    let flag_off = decision_surface(root, &["--no-type-aware"]);
+    assert!(
+        changed_decisions(&flag_off).is_empty(),
+        "--no-type-aware turns the signature comparison off: {flag_off}"
+    );
+
+    fs::remove_file(root.join(".fallowrc.json")).unwrap();
+    let config_off = decision_surface(root, &[]);
+    assert!(
+        changed_decisions(&config_off).is_empty(),
+        "without type-aware analysis no signature is compared: {config_off}"
+    );
+    let flag_on = decision_surface(root, &["--type-aware"]);
+    let decisions = changed_decisions(&flag_on);
+    assert_eq!(
+        decisions.len(),
+        1,
+        "--type-aware compares signatures: {flag_on}"
+    );
+    assert_eq!(
+        decisions[0]["signal_key"], "changed:src/index.ts::f",
+        "{flag_on}"
     );
 }

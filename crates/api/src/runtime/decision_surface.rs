@@ -489,12 +489,14 @@ fn build_surface(
     for anchor in &mut coordination {
         anchor.line = resolve_line(&anchor.changed_file, &anchor.consumed_symbols);
     }
-    let public_api_anchor_line = deltas.public_api_added.first().map_or(0, |key| {
-        let mut parts = key.splitn(2, "::");
-        let path = parts.next().unwrap_or_default();
-        let name = parts.next().unwrap_or_default();
-        resolve_line(path, &[name.to_string()])
-    });
+    let first_key_line = |keys: &[String]| {
+        keys.first().map_or(0, |key| {
+            let (path, name) = crate::review_deltas::public_export_key_parts(key);
+            resolve_line(path, &[name.to_string()])
+        })
+    };
+    let public_api_anchor_line = first_key_line(&deltas.public_api_added);
+    let public_api_changed_anchor_line = first_key_line(&deltas.public_api_changed);
     let affected_not_shown = head
         .impact_closure
         .as_ref()
@@ -520,6 +522,7 @@ fn build_surface(
         coordination: &coordination,
         dependency_anchors,
         public_api_anchor_line,
+        public_api_changed_anchor_line,
         affected_not_shown,
         routing: &head.routing,
         head_source: &head_source,

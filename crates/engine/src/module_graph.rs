@@ -1044,7 +1044,20 @@ pub fn internal_consumers_for_changed_paths(
     root: &Path,
     changed_files: &FxHashSet<PathBuf>,
 ) -> Option<FxHashMap<String, u64>> {
+    internal_consumers_for_paths(graph, root, changed_files, changed_files)
+}
+
+/// Compute direct internal consumer counts for the absolute `anchors` paths.
+/// An importer that is one of the absolute `changed_files` does not count.
+#[must_use]
+pub fn internal_consumers_for_paths(
+    graph: &RetainedModuleGraph,
+    root: &Path,
+    anchors: &FxHashSet<PathBuf>,
+    changed_files: &FxHashSet<PathBuf>,
+) -> Option<FxHashMap<String, u64>> {
     let graph = graph.as_graph();
+    let anchor_norm = normalized_changed_paths(anchors);
     let changed_norm = normalized_changed_paths(changed_files);
     let id_to_norm: FxHashMap<FileId, String> = graph
         .modules()
@@ -1055,7 +1068,7 @@ pub fn internal_consumers_for_changed_paths(
     let mut map: FxHashMap<String, u64> = FxHashMap::default();
     for module in graph.modules() {
         let abs = normalize_path(&module.path);
-        if !changed_norm.contains(&abs) {
+        if !anchor_norm.contains(&abs) {
             continue;
         }
         let count = graph

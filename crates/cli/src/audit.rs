@@ -899,14 +899,14 @@ fn compute_brief_partition_order(
     fallow_engine::module_graph::partition_order_for_changed_paths(graph, root, changed_files)
 }
 
-/// Precompute the per-changed-file `rel_path -> [(export-name, 1-based line)]` map
+/// Precompute the per-anchor-file `rel_path -> [(export-name, 1-based line)]` map
 /// for the decision surface, from the retained graph's export spans + each file's
 /// line offsets, BEFORE health drops the graph. Lets a coordination / public-API
 /// decision anchor to the exact export line. `None` when the graph is not retained.
 fn compute_brief_export_lines(
     root: &std::path::Path,
     check: &CheckResult,
-    changed_files: &FxHashSet<PathBuf>,
+    anchors: &FxHashSet<PathBuf>,
 ) -> Option<FxHashMap<String, Vec<(String, u32)>>> {
     let graph = check
         .shared_parse
@@ -914,7 +914,7 @@ fn compute_brief_export_lines(
         .and_then(|sp| sp.analysis_output.as_ref())
         .and_then(|out| out.graph.as_ref())?;
 
-    fallow_engine::module_graph::export_lines_for_changed_paths(graph, root, changed_files)
+    fallow_engine::module_graph::export_lines_for_changed_paths(graph, root, anchors)
 }
 
 /// Keep the changed exports whose declaration statement overlaps an added
@@ -1035,10 +1035,12 @@ fn compute_brief_test_reach_base_exports(
 /// per-decision DISPLAY number ("N in-repo modules already depend on this"),
 /// distinct from the project-wide `affected_not_shown` ranking proxy. Importers
 /// that are themselves part of the diff are excluded (they are the change, not a
-/// pre-existing dependent). `None` when the graph is not retained.
+/// pre-existing dependent). The map has one entry for each of the `anchors`
+/// that the graph holds. `None` when the graph is not retained.
 fn compute_brief_internal_consumers(
     root: &std::path::Path,
     check: &CheckResult,
+    anchors: &FxHashSet<PathBuf>,
     changed_files: &FxHashSet<PathBuf>,
 ) -> Option<FxHashMap<String, u64>> {
     let graph = check
@@ -1046,8 +1048,7 @@ fn compute_brief_internal_consumers(
         .as_ref()
         .and_then(|sp| sp.analysis_output.as_ref())
         .and_then(|out| out.graph.as_ref())?;
-
-    fallow_engine::module_graph::internal_consumers_for_changed_paths(graph, root, changed_files)
+    fallow_engine::module_graph::internal_consumers_for_paths(graph, root, anchors, changed_files)
 }
 
 /// Precompute the per-changed-source-file direct test adjacency for the review
@@ -1827,12 +1828,11 @@ fn compute_decision_surface_with_lookups(
             &anchor.consumed_symbols,
         );
     }
-    let public_api_anchor_line = deltas.public_api_added.first().map_or(0, |key| {
-        let mut parts = key.splitn(2, "::");
-        let path = parts.next().unwrap_or_default();
-        let name = parts.next().unwrap_or_default();
-        review_deltas::resolve_export_line(check.export_lines.as_ref(), path, &[name.to_string()])
-    });
+    let export_lines = check.export_lines.as_ref();
+    let public_api_anchor_line =
+        review_deltas::first_export_key_line(export_lines, &deltas.public_api_added);
+    let public_api_changed_anchor_line =
+        review_deltas::first_export_key_line(export_lines, &deltas.public_api_changed);
 
     // Honest per-anchor consumer count, looked up from the map precomputed before
     // the graph drop. `0` for an anchor with no recorded importers (a new file).
@@ -1850,6 +1850,7 @@ fn compute_decision_surface_with_lookups(
         coordination: &coordination,
         dependency_anchors: lookups.dependency_anchors,
         public_api_anchor_line,
+        public_api_changed_anchor_line,
         affected_not_shown,
         routing,
         head_source: lookups.head_source,
@@ -2035,18 +2036,17 @@ fn print_audit_command_result(
 /// apex. Executes the SAME changed-code analysis the review brief runs (it is
 /// the brief path, NOT the full project pipeline), then emits ONLY the decision
 /// surface envelope. Always exit 0 (the surface is advisory, never a gate).
-///
-/// The MCP `decision_surface` tool wraps this command. It is callable without the
-/// full pipeline because it reuses `execute_audit` in brief mode (changed-code
-/// scope), not bare `fallow`.
-pub fn run_decision_surface(opts: &AuditOptions<'_>, head: &ResolvedRun) -> ExitCode {
+pub fn run_decision_surface(
+    opts: &AuditOptions<'_>,
+    head: &ResolvedRun,
+    type_aware: AuditTypeAwareOptions<'_>,
+) -> ExitCode {
     // Force brief mode: the decision surface is only computed on the brief path.
     let brief_opts = AuditOptions {
         brief: true,
         scope: opts.scope.clone(),
         ..*opts
     };
-    let type_aware = AuditTypeAwareOptions::default();
     match execute_audit_for_host(&brief_opts, type_aware, opts.root, head) {
         Ok(result) => {
             crate::audit_brief::print_decision_surface_result(&result, opts.quiet, opts.json_style)

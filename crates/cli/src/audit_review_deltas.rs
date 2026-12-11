@@ -215,3 +215,15 @@ pub(super) fn resolve_export_line(
         .or_else(|| exports.first())
         .map_or(0, |(_, line)| *line)
 }
+
+/// The 1-based declaration line of the first public export key of `keys`,
+/// resolved as [`resolve_export_line`] does. `0` when `keys` is empty.
+pub(super) fn first_export_key_line(
+    export_lines: Option<&FxHashMap<String, Vec<(String, u32)>>>,
+    keys: &[String],
+) -> u32 {
+    keys.first().map_or(0, |key| {
+        let (path, name) = public_export_key_parts(key);
+        resolve_export_line(export_lines, path, &[name.to_string()])
+    })
+}

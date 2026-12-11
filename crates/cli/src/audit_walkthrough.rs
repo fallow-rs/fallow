@@ -572,6 +572,7 @@ mod tests {
             coordination: &[],
             dependency_anchors: &[],
             public_api_anchor_line: 0,
+            public_api_changed_anchor_line: 0,
             affected_not_shown: 3,
             routing: &routing,
             head_source: &no_source,

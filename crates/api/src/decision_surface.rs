@@ -159,6 +159,9 @@ pub struct DecisionInputs<'a> {
     /// 1-based line of the first widened public-API export's declaration, so the
     /// public-API-surface decision anchors to a real line. `0` when unresolved.
     pub public_api_anchor_line: u32,
+    /// 1-based line of the first changed public export's declaration, so the
+    /// signature-change decision anchors to a real line. `0` when unresolved.
+    pub public_api_changed_anchor_line: u32,
     /// Project-wide fan-in beyond the diff (impact-closure `affected_not_shown`).
     /// Used as the blast magnitude for boundary + public-API-surface decisions.
     pub affected_not_shown: u64,
@@ -764,7 +767,7 @@ fn append_public_api_changed_decision(decisions: &mut Vec<Decision>, inputs: &De
             question: public_api_changed_question(changed.len()),
             tradeoff: public_api_changed_tradeoff(changed.len(), internal_consumer_count),
             anchor_file,
-            anchor_line: 0,
+            anchor_line: inputs.public_api_changed_anchor_line,
             blast: inputs.affected_not_shown,
             internal_consumer_count,
             reversibility_weight: None,
@@ -904,6 +907,7 @@ mod tests {
             coordination,
             dependency_anchors: &[],
             public_api_anchor_line: 0,
+            public_api_changed_anchor_line: 0,
             affected_not_shown: 3,
             routing,
             head_source,
@@ -966,6 +970,7 @@ mod tests {
             coordination: &[],
             dependency_anchors: &anchors,
             public_api_anchor_line: 0,
+            public_api_changed_anchor_line: 0,
             affected_not_shown: 0,
             routing: &routing,
             head_source: &no_source,
@@ -1240,6 +1245,7 @@ mod tests {
             coordination: &[],
             dependency_anchors: &[],
             public_api_anchor_line: 0,
+            public_api_changed_anchor_line: 0,
             // The project-wide proxy must NOT become the display number.
             affected_not_shown: 99,
             routing: &routing,
@@ -1316,6 +1322,7 @@ mod tests {
             coordination: &coordination,
             dependency_anchors: &[],
             public_api_anchor_line: 0,
+            public_api_changed_anchor_line: 0,
             affected_not_shown: 2,
             routing: &routing,
             head_source: &no_source,
@@ -1360,6 +1367,7 @@ mod tests {
             coordination: &[],
             dependency_anchors: &[],
             public_api_anchor_line: 0,
+            public_api_changed_anchor_line: 0,
             affected_not_shown: 0,
             routing: &routing,
             head_source: &no_source,
@@ -1413,8 +1421,8 @@ mod tests {
     fn changed_public_api_emits_one_grouped_decision_with_neutral_wording() {
         let d = changed_deltas(
             &[
-                "packages/lib/src/index.ts::f",
                 "packages/lib/src/index.ts::Handler:type",
+                "packages/lib/src/index.ts::f",
             ],
             Some(&["packages/lib/src/index.ts"]),
         );
@@ -1426,6 +1434,7 @@ mod tests {
             coordination: &[],
             dependency_anchors: &[],
             public_api_anchor_line: 0,
+            public_api_changed_anchor_line: 7,
             affected_not_shown: 5,
             routing: &routing,
             head_source: &no_source,
@@ -1443,7 +1452,11 @@ mod tests {
         assert_eq!(decision.category, DecisionCategory::PublicApiContract);
         assert_eq!(
             decision.signal_key,
-            "changed:packages/lib/src/index.ts::f|packages/lib/src/index.ts::Handler:type"
+            "changed:packages/lib/src/index.ts::Handler:type|packages/lib/src/index.ts::f"
+        );
+        assert_eq!(
+            decision.anchor_line, 7,
+            "the decision keeps the resolved line"
         );
         assert_eq!(decision.anchor_file, "packages/lib/src/index.ts");
         assert_eq!(decision.internal_consumer_count, 2);
