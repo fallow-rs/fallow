@@ -449,7 +449,7 @@ fn catalogs_match(
     let kept: Vec<(YamlNode<'_>, YamlNode<'_>)> = groups
         .iter()
         .filter(|(key, _)| {
-            !key.as_str()
+            !key.scalar_text()
                 .is_some_and(|name| removed_groups.contains(&name))
         })
         .collect();
@@ -469,7 +469,7 @@ fn catalogs_match(
                 return false;
             }
             let removed = key
-                .as_str()
+                .scalar_text()
                 .map(|name| removed_in(removed_entries, name))
                 .unwrap_or_default();
             catalog_matches(*value, after_value, &removed)
@@ -482,7 +482,10 @@ fn pairs_match(before: YamlMapping<'_>, after: YamlNode<'_>, removed: &[&str]) -
     };
     let kept: Vec<(YamlNode<'_>, YamlNode<'_>)> = before
         .iter()
-        .filter(|(key, _)| !key.as_str().is_some_and(|name| removed.contains(&name)))
+        .filter(|(key, _)| {
+            !key.scalar_text()
+                .is_some_and(|name| removed.contains(&name))
+        })
         .collect();
     kept.len() == after.len() && kept.into_iter().eq(after.iter())
 }
@@ -694,6 +697,17 @@ mod tests {
         assert_eq!(
             apply(source, &plan),
             "catalog:\n  entries:\n    react: ^18\n  mode: strict\n"
+        );
+    }
+
+    #[test]
+    fn numeric_entry_key_is_removed() {
+        let source = "catalog:\n  entries:\n    123: 0.0.1\n    vue: ^3\ncatalogs:\n  2024:\n    456: 1.0.0\n    react: ^18\n";
+        let removals = [entry("default", "123"), entry("2024", "456")];
+        let plan = plan_catalog_edits(source, &removals, Never).unwrap();
+        assert_eq!(
+            apply(source, &plan),
+            "catalog:\n  entries:\n    vue: ^3\ncatalogs:\n  2024:\n    react: ^18\n"
         );
     }
 
