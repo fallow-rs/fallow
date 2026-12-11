@@ -1918,6 +1918,7 @@ mod opentelemetry;
 mod oxfmt;
 mod oxlint;
 mod pandacss;
+mod paraglide;
 mod parcel;
 mod pinia;
 mod pkg_utils;

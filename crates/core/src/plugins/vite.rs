@@ -146,7 +146,7 @@ fn add_vuetify_config_file(
 
 /// The root-relative directory that the Vite `root` option names, if the
 /// config sets it.
-fn vite_root(
+pub(super) fn vite_root(
     source: &str,
     config_path: &std::path::Path,
     root: &std::path::Path,

@@ -363,6 +363,7 @@ fn plugins_with_resolve_config_have_config_patterns() {
         &nx::NxPlugin,
         &stryker::StrykerPlugin,
         &wuchale::WuchalePlugin,
+        &paraglide::ParaglidePlugin,
         &rollup::RollupPlugin,
         &sveltekit::SvelteKitPlugin,
         &prettier::PrettierPlugin,
@@ -389,6 +390,7 @@ fn plugin_tooling_deps_include_enabler_package() {
         &danger::DangerPlugin,
         &stryker::StrykerPlugin,
         &wuchale::WuchalePlugin,
+        &paraglide::ParaglidePlugin,
         &contentlayer::ContentlayerPlugin,
     ];
     for plugin in plugins {
