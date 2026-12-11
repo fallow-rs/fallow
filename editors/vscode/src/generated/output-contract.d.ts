@@ -2182,7 +2182,7 @@ export type AuthoredMutantStatus = ("does_not_apply" | "killed" | "timeout" | "s
 /**
  * Why an authored edit does not apply.
  */
-export type AuthoredNotAppliedReason = ("out-of-scope" | "file-skipped" | "unsupported-file" | "source-changed" | "no-match" | "multiple-matches" | "parse-error" | "type-error" | "not-switchable")
+export type AuthoredNotAppliedReason = ("out-of-scope" | "file-skipped" | "unsupported-file" | "source-changed" | "no-match" | "multiple-matches" | "parse-error" | "type-error" | "no-runtime-change" | "not-switchable")
 /**
  * Version singleton for a mutation plan.
  */

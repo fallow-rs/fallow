@@ -255,6 +255,22 @@ fn a_challenge_that_gives_no_mutant_or_a_missing_target_is_refused_before_any_ca
         "{}",
         error.message
     );
+    let unswitched = format!(
+        r#","challenge":[{}]"#,
+        challenge(
+            "top-level",
+            "export const ratio = (a, b) => Math.max(a, b) / Math.min(a, b);",
+            "export const ratio = (a, b) => a / b;"
+        )
+    );
+    let error = run(&root, &[symmetry("fixed", "src/fixed.mjs", &unswitched)])
+        .expect_err("a challenge without a switch host");
+    assert_eq!(error.code.as_deref(), Some("FALLOW_MUTATION_LAWS_INVALID"));
+    assert!(
+        error.message.contains("not-switchable"),
+        "{}",
+        error.message
+    );
     let error = run(&root, &[symmetry("gone", "src/gone.mjs", "")])
         .expect_err("a target that does not exist");
     assert_eq!(error.code.as_deref(), Some("FALLOW_MUTATION_LAWS_INVALID"));

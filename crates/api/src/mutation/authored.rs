@@ -11,7 +11,9 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use fallow_engine::mutation::{AuthoredRejection, AuthoredRequest, MutationPlan, Operator};
+use fallow_engine::mutation::{
+    AuthoredBinding, AuthoredRejection, AuthoredRequest, MutationPlan, Operator,
+};
 use fallow_output::{
     AuthoredMutantResult, AuthoredMutantRun, AuthoredMutantStatus, AuthoredNotAppliedReason,
     MutantResult, MutantStatus, MutationAuthoredOutput,
@@ -198,6 +200,7 @@ const fn not_applied(rejection: AuthoredRejection) -> AuthoredNotAppliedReason {
         AuthoredRejection::NoMatch => AuthoredNotAppliedReason::NoMatch,
         AuthoredRejection::MultipleMatches => AuthoredNotAppliedReason::MultipleMatches,
         AuthoredRejection::ParseError => AuthoredNotAppliedReason::ParseError,
+        AuthoredRejection::NoRuntimeChange => AuthoredNotAppliedReason::NoRuntimeChange,
         AuthoredRejection::NotSwitchable => AuthoredNotAppliedReason::NotSwitchable,
     }
 }
@@ -272,16 +275,14 @@ pub fn split<'p>(
         .iter()
         .map(|spec| {
             let outcome = outcomes.get(spec.id.as_str());
-            let run = outcome
-                .map_or(Err(AuthoredRejection::OutOfScope), |outcome| {
-                    outcome.result.clone()
-                })
-                .map_err(not_applied)
-                .and_then(|id| {
-                    authored_results
-                        .remove(id.as_str())
-                        .ok_or(AuthoredNotAppliedReason::NotSwitchable)
-                });
+            let run = match outcome.map(|outcome| &outcome.binding) {
+                Some(AuthoredBinding::Switch(id)) => authored_results
+                    .remove(id.as_str())
+                    .ok_or(AuthoredNotAppliedReason::NotSwitchable),
+                Some(AuthoredBinding::Overlay(_)) => Err(AuthoredNotAppliedReason::NotSwitchable),
+                Some(AuthoredBinding::Rejected(rejection)) => Err(not_applied(*rejection)),
+                None => Err(AuthoredNotAppliedReason::OutOfScope),
+            };
             let (status, reason, result) = match run {
                 Ok(result) => match run_status(result.status) {
                     Ok(status) => (status, None, Some(run_facts(result))),
