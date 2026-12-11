@@ -1,7 +1,9 @@
 //! The parsed model of `pnpm-workspace.yaml`.
 //!
 //! One YAML parse gives the `packages` patterns, the catalogs and the
-//! overrides, with the source position of each key.
+//! overrides, with the source position of each key. The default catalog
+//! and the overrides can use the flat form or the grouped form of pnpm 12
+//! (`catalog.entries`, `overrides.rules`).
 
 use super::pnpm_catalog::{PnpmCatalog, PnpmCatalogData, PnpmCatalogEntry, PnpmCatalogGroup};
 use super::pnpm_overrides::{PnpmOverrideData, PnpmOverrideEntry, parse_override_key};
@@ -204,6 +206,53 @@ fn top_level_entry<'a>(root: YamlNode<'a>, name: &str) -> Option<(YamlNode<'a>, 
         .find(|(key, _)| key.as_str() == Some(name))
 }
 
+/// The key under `overrides` that holds the entries of the grouped form.
+const GROUPED_OVERRIDES_KEY: &str = "rules";
+
+/// The key under `catalog` that holds the entries of the grouped form.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "workspace glob re-exports this module, so `pub` would leak the item into the public API; pnpm_catalog_edit shares it"
+)]
+pub(crate) const GROUPED_CATALOG_KEY: &str = "entries";
+
+/// The key node and the mapping node of `nested_key` when `section` uses
+/// the grouped form.
+///
+/// pnpm 12.24.0 and later accept a grouped form of `overrides` and
+/// `catalog`: the entries are in the nested mapping `nested_key`, and the
+/// other keys are settings such as `unused`. pnpm uses the grouped form only
+/// when `nested_key` holds a mapping. Otherwise the section itself holds the
+/// entries, and `nested_key` is an ordinary package name.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "workspace glob re-exports this module, so `pub` would leak the item into the public API; pnpm_catalog_edit shares it"
+)]
+pub(crate) fn grouped_entries<'a>(
+    section: YamlNode<'a>,
+    nested_key: &str,
+) -> Option<(YamlNode<'a>, YamlNode<'a>)> {
+    section
+        .as_mapping()?
+        .iter()
+        .find(|(key, value)| key.as_str() == Some(nested_key) && value.as_mapping().is_some())
+}
+
+/// The node that holds the entries of a section, in the grouped form or in
+/// the flat form, and whether an alias gives that node. The lines of an
+/// aliased node belong to the anchored node.
+fn section_entries<'a>(
+    section_key: YamlNode<'a>,
+    section: YamlNode<'a>,
+    nested_key: &str,
+) -> (YamlNode<'a>, bool) {
+    let section_aliased = is_alias(section_key, section);
+    match grouped_entries(section, nested_key) {
+        Some((key, entries)) => (entries, section_aliased || is_alias(key, entries)),
+        None => (section, section_aliased),
+    }
+}
+
 /// Whether `value` is an alias. An alias has the position of the
 /// anchored node, which is before `key`.
 fn is_alias(key: YamlNode<'_>, value: YamlNode<'_>) -> bool {
@@ -213,23 +262,22 @@ fn is_alias(key: YamlNode<'_>, value: YamlNode<'_>) -> bool {
     }
 }
 
-/// The entries of one catalog mapping. `owner_key` is the key that holds
-/// the mapping (`catalog`, or the name of a group).
+/// The entries of one catalog mapping. `aliased` is true when an alias
+/// gives the mapping.
 fn catalog_entries(
     source: &str,
     lines: &LineStarts,
-    owner_key: YamlNode<'_>,
     mapping_node: YamlNode<'_>,
+    aliased: bool,
 ) -> Vec<PnpmCatalogEntry> {
     let Some(mapping) = mapping_node.as_mapping() else {
         return Vec::new();
     };
-    // The lines of an aliased catalog belong to the anchored catalog.
-    let aliased = is_alias(owner_key, mapping_node);
     mapping
         .iter()
         .filter_map(|(key, value)| {
-            let package_name = key.as_str()?.to_string();
+            // pnpm reads a plain scalar key such as `123` as a package name.
+            let package_name = key.scalar_text()?.to_string();
             let (line, location) = locate_key(source, lines, mapping_node, key, value);
             Some(PnpmCatalogEntry {
                 package_name,
@@ -247,8 +295,9 @@ fn catalog_entries(
 
 fn catalogs_of(source: &str, lines: &LineStarts, root: YamlNode<'_>) -> PnpmCatalogData {
     let mut data = PnpmCatalogData::default();
-    if let Some((key, value)) = top_level_entry(root, "catalog") {
-        let entries = catalog_entries(source, lines, key, value);
+    if let Some((section_key, section)) = top_level_entry(root, "catalog") {
+        let (value, aliased) = section_entries(section_key, section, GROUPED_CATALOG_KEY);
+        let entries = catalog_entries(source, lines, value, aliased);
         if !entries.is_empty() {
             data.catalogs.push(PnpmCatalog {
                 name: "default".to_string(),
@@ -263,7 +312,7 @@ fn catalogs_of(source: &str, lines: &LineStarts, root: YamlNode<'_>) -> PnpmCata
         return data;
     };
     for (name_key, value) in named_map.iter() {
-        let Some(name) = name_key.as_str() else {
+        let Some(name) = name_key.scalar_text() else {
             continue;
         };
         if value.is_null() || value.as_mapping().is_some_and(YamlMapping::is_empty) {
@@ -275,7 +324,7 @@ fn catalogs_of(source: &str, lines: &LineStarts, root: YamlNode<'_>) -> PnpmCata
             });
             continue;
         }
-        let entries = catalog_entries(source, lines, name_key, value);
+        let entries = catalog_entries(source, lines, value, is_alias(name_key, value));
         if !entries.is_empty() {
             data.catalogs.push(PnpmCatalog {
                 name: name.to_string(),
@@ -287,17 +336,17 @@ fn catalogs_of(source: &str, lines: &LineStarts, root: YamlNode<'_>) -> PnpmCata
 }
 
 fn overrides_of(source: &str, lines: &LineStarts, root: YamlNode<'_>) -> PnpmOverrideData {
-    let Some((owner_key, node)) = top_level_entry(root, "overrides") else {
+    let Some((section_key, section)) = top_level_entry(root, "overrides") else {
         return PnpmOverrideData::default();
     };
+    let (node, aliased) = section_entries(section_key, section, GROUPED_OVERRIDES_KEY);
     let Some(mapping) = node.as_mapping() else {
         return PnpmOverrideData::default();
     };
-    let aliased = is_alias(owner_key, node);
     let entries = mapping
         .iter()
         .filter_map(|(key, value)| {
-            let raw_key = key.as_str()?.to_string();
+            let raw_key = key.scalar_text()?.to_string();
             let (line, location) = locate_key(source, lines, node, key, value);
             Some(PnpmOverrideEntry {
                 parsed_key: parse_override_key(&raw_key),
@@ -667,6 +716,98 @@ mod tests {
                 }
             ))
         );
+    }
+
+    fn override_keys(doc: &PnpmWorkspaceDoc) -> Vec<(&str, u32, KeyLocation)> {
+        doc.overrides()
+            .entries
+            .iter()
+            .map(|entry| (entry.raw_key.as_str(), entry.line, entry.location))
+            .collect()
+    }
+
+    fn block(line: u32) -> KeyLocation {
+        KeyLocation::Block {
+            line,
+            end_line: line,
+        }
+    }
+
+    #[test]
+    fn grouped_overrides_read_the_rules_map() {
+        let doc = doc(
+            "overrides:\n  rules:\n    \"canvg:optional\": \"-\"\n    \"stale-pkg\": \"1.0.0\"\n  unused: warn\n",
+        );
+        assert_eq!(
+            override_keys(&doc),
+            [("canvg:optional", 3, block(3)), ("stale-pkg", 4, block(4))]
+        );
+    }
+
+    #[test]
+    fn overrides_without_a_rules_map_are_flat() {
+        let scalar_rules = doc("overrides:\n  rules: \"1.0.0\"\n  unused: warn\n");
+        assert_eq!(
+            override_keys(&scalar_rules),
+            [("rules", 2, block(2)), ("unused", 3, block(3))]
+        );
+        let lone_setting = doc("overrides:\n  unused: warn\n");
+        assert_eq!(override_keys(&lone_setting), [("unused", 2, block(2))]);
+    }
+
+    #[test]
+    fn grouped_default_catalog_reads_the_entries_map() {
+        let doc = doc(
+            "catalog:\n  entries:\n    react: ^18\n  mode: strict\n  defaultSaveTarget: catalog\n  unused: prune\n",
+        );
+        let entries: Vec<_> = catalog(&doc, "default")
+            .entries
+            .iter()
+            .map(|entry| (entry.package_name.as_str(), entry.line, entry.location))
+            .collect();
+        assert_eq!(entries, [("react", 3, block(3))]);
+        assert_eq!(
+            doc.catalogs().resolve_reference("react", "catalog:"),
+            Some("^18")
+        );
+    }
+
+    #[test]
+    fn default_catalog_without_an_entries_map_is_flat() {
+        let doc = doc("catalog:\n  entries: 1.0.0\n  mode: 0.0.1\n");
+        let names: Vec<_> = catalog(&doc, "default")
+            .entries
+            .iter()
+            .map(|entry| entry.package_name.as_str())
+            .collect();
+        assert_eq!(names, ["entries", "mode"]);
+    }
+
+    #[test]
+    fn grouped_section_behind_an_alias_has_no_editable_location() {
+        let doc = doc(
+            "catalogs: &preset\n  entries:\n    is-odd: 1.0.0\ncatalog: *preset\nshared: &rules\n  rules:\n    is-even: 1.0.0\noverrides: *rules\n",
+        );
+        let default = &catalog(&doc, "default").entries;
+        assert_eq!(default[0].package_name, "is-odd");
+        assert_eq!(default[0].location, KeyLocation::Unknown);
+        assert_eq!(override_keys(&doc), [("is-even", 7, KeyLocation::Unknown)]);
+    }
+
+    #[test]
+    fn numeric_keys_are_package_names() {
+        let doc = doc(
+            "overrides:\n  rules:\n    123: \"catalog:\"\ncatalog:\n  entries:\n    456: 0.0.1\ncatalogs:\n  2024:\n    789: 1.0.0\n",
+        );
+        assert_eq!(override_keys(&doc), [("123", 3, block(3))]);
+        assert_eq!(catalog(&doc, "default").entries[0].package_name, "456");
+        assert_eq!(catalog(&doc, "2024").entries[0].package_name, "789");
+    }
+
+    #[test]
+    fn grouped_default_catalog_with_no_entries_is_absent() {
+        let doc = doc("catalog:\n  entries: {}\n  mode: strict\n");
+        assert!(doc.catalogs().catalogs.is_empty());
     }
 
     #[test]

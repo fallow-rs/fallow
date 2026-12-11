@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use crate::workspace::{GROUPED_CATALOG_KEY, grouped_entries};
 use crate::yaml::{self, YamlMapping, YamlNode};
 use crate::{CatalogPrecedingCommentPolicy, KeyLocation, PnpmCatalogData, PnpmWorkspaceDoc};
 
@@ -306,7 +307,7 @@ fn header_rewrites(
         if key_lines.len() != catalog.entries.len() {
             continue;
         }
-        let default_keys = ["catalog", "default"];
+        let default_keys = ["catalog", "default", GROUPED_CATALOG_KEY];
         let named_key = [catalog.name.as_str()];
         let expected: &[&str] = if catalog.name == "default" {
             &default_keys
@@ -328,8 +329,9 @@ fn header_rewrites(
 }
 
 /// The `{}` rewrite of the header above `first_key_idx`. The default
-/// catalog is the top-level `catalog` key or the `default` group under
-/// `catalogs`, so its header can have either key.
+/// catalog is the top-level `catalog` key, its grouped `catalog.entries`
+/// key, or the `default` group under `catalogs`, so its header can have
+/// any of these keys.
 fn header_rewrite(lines: &[&str], first_key_idx: usize, expected: &[&str]) -> Option<LineEdit> {
     let idx = find_parent_header(lines, first_key_idx)?;
     let (key, colon_end) = split_header(lines[idx])?;
@@ -383,9 +385,11 @@ fn delta_matches(
                 return false;
             }
             match key.as_str() {
-                Some("catalog") => {
-                    catalog_matches(value, after_value, &removed_in(removed_entries, "default"))
-                }
+                Some("catalog") => default_catalog_matches(
+                    value,
+                    after_value,
+                    &removed_in(removed_entries, "default"),
+                ),
                 Some("catalogs") => {
                     catalogs_match(value, after_value, removed_entries, removed_groups)
                 }
@@ -400,6 +404,30 @@ fn removed_in<'a>(removed_entries: &[(&str, &'a str)], catalog: &str) -> Vec<&'a
         .filter(|(name, _)| *name == catalog)
         .map(|(_, entry)| *entry)
         .collect()
+}
+
+/// Whether the top-level `catalog` value `after` equals `before` without the
+/// removed entries. In the grouped form, the removed entries are in
+/// `catalog.entries`, and the settings next to it must not change.
+fn default_catalog_matches(before: YamlNode<'_>, after: YamlNode<'_>, removed: &[&str]) -> bool {
+    if grouped_entries(before, GROUPED_CATALOG_KEY).is_none() {
+        return catalog_matches(before, after, removed);
+    }
+    let (Some(before), Some(after)) = (before.as_mapping(), after.as_mapping()) else {
+        return false;
+    };
+    before.len() == after.len()
+        && before
+            .iter()
+            .zip(after.iter())
+            .all(|((key, value), (after_key, after_value))| {
+                key == after_key
+                    && if key.as_str() == Some(GROUPED_CATALOG_KEY) {
+                        catalog_matches(value, after_value, removed)
+                    } else {
+                        value == after_value
+                    }
+            })
 }
 
 fn catalog_matches(before: YamlNode<'_>, after: YamlNode<'_>, removed: &[&str]) -> bool {
@@ -421,7 +449,7 @@ fn catalogs_match(
     let kept: Vec<(YamlNode<'_>, YamlNode<'_>)> = groups
         .iter()
         .filter(|(key, _)| {
-            !key.as_str()
+            !key.scalar_text()
                 .is_some_and(|name| removed_groups.contains(&name))
         })
         .collect();
@@ -441,7 +469,7 @@ fn catalogs_match(
                 return false;
             }
             let removed = key
-                .as_str()
+                .scalar_text()
                 .map(|name| removed_in(removed_entries, name))
                 .unwrap_or_default();
             catalog_matches(*value, after_value, &removed)
@@ -454,7 +482,10 @@ fn pairs_match(before: YamlMapping<'_>, after: YamlNode<'_>, removed: &[&str]) -
     };
     let kept: Vec<(YamlNode<'_>, YamlNode<'_>)> = before
         .iter()
-        .filter(|(key, _)| !key.as_str().is_some_and(|name| removed.contains(&name)))
+        .filter(|(key, _)| {
+            !key.scalar_text()
+                .is_some_and(|name| removed.contains(&name))
+        })
         .collect();
     kept.len() == after.len() && kept.into_iter().eq(after.iter())
 }
@@ -657,6 +688,37 @@ mod tests {
         let source = "catalogs:\n  default:\n    react: ^18\n";
         let plan = plan_catalog_edits(source, &[entry("default", "react")], Never).unwrap();
         assert_eq!(apply(source, &plan), "catalogs:\n  default: {}\n");
+    }
+
+    #[test]
+    fn grouped_default_catalog_entry_is_removed() {
+        let source = "catalog:\n  entries:\n    react: ^18\n    vue: ^3\n  mode: strict\n";
+        let plan = plan_catalog_edits(source, &[entry("default", "vue")], Never).unwrap();
+        assert_eq!(
+            apply(source, &plan),
+            "catalog:\n  entries:\n    react: ^18\n  mode: strict\n"
+        );
+    }
+
+    #[test]
+    fn numeric_entry_key_is_removed() {
+        let source = "catalog:\n  entries:\n    123: 0.0.1\n    vue: ^3\ncatalogs:\n  2024:\n    456: 1.0.0\n    react: ^18\n";
+        let removals = [entry("default", "123"), entry("2024", "456")];
+        let plan = plan_catalog_edits(source, &removals, Never).unwrap();
+        assert_eq!(
+            apply(source, &plan),
+            "catalog:\n  entries:\n    vue: ^3\ncatalogs:\n  2024:\n    react: ^18\n"
+        );
+    }
+
+    #[test]
+    fn last_grouped_default_entry_rewrites_the_entries_header() {
+        let source = "catalog:\n  entries:\n    react: ^18\n  unused: prune\n";
+        let plan = plan_catalog_edits(source, &[entry("default", "react")], Never).unwrap();
+        assert_eq!(
+            apply(source, &plan),
+            "catalog:\n  entries: {}\n  unused: prune\n"
+        );
     }
 
     #[test]

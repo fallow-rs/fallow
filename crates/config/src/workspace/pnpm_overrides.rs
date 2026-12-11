@@ -12,6 +12,17 @@
 //!   "react>react-dom": ^17
 //! ```
 //!
+//! ```yaml
+//! # pnpm-workspace.yaml (pnpm 12.24.0+, grouped form)
+//! overrides:
+//!   rules:
+//!     axios: ^1.6.0
+//!   unused: warn
+//! ```
+//!
+//! In the grouped form, the entries are in `overrides.rules` and `unused` is
+//! a setting. pnpm uses this form only when `rules` holds a mapping.
+//!
 //! ```json
 //! // package.json (legacy form, still supported)
 //! { "pnpm": { "overrides": { "axios": "^1.6.0" } } }
