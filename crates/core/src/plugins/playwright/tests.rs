@@ -619,7 +619,7 @@ fn simple_regex_test_match_and_test_ignore_select_only_the_matched_files() {
                 { name: 'setup', testMatch: /auth\.setup\.ts/u },
                 {
                     name: 'chromium',
-                    testMatch: /.*\.spec\.ts/u,
+                    testMatch: /.*\.(spec|e2e)\.ts/u,
                     testIgnore: [/.*\.mobile\.spec\.ts/u, '**/skip/**'],
                 },
                 { name: 'mobile', testMatch: /\.mobile\.(spec|test)\.ts$/ },
@@ -635,7 +635,8 @@ fn simple_regex_test_match_and_test_ignore_select_only_the_matched_files() {
     );
     assert!(!matches("e2e/hydration.ts"));
     assert!(!matches("e2e/video/seg1.ts"));
-    assert!(!matches("e2e/skip/old.ts"));
+    assert!(matches("e2e/old.e2e.ts"));
+    assert!(!matches("e2e/skip/old.e2e.ts"), "testIgnore removes it");
     assert!(result.config_diagnostics.is_empty());
 }
 
@@ -683,6 +684,91 @@ fn conditional_project_elements_read_each_branch() {
 }
 
 #[test]
+fn review_cases_keep_every_file_that_playwright_runs() {
+    let mut failures = Vec::new();
+    for (source, selected, rejected) in [
+        // A spread of a conditional `testIgnore` does not apply on every run.
+        (
+            "export default { testDir: 'qa', testMatch: '**/*.pw.ts', testIgnore: [...(ci ? ['**/remote/**'] : [])] };",
+            &["qa/remote/login.pw.ts"][..],
+            &[][..],
+        ),
+        // A `.` can match the `/` after `testDir`.
+        (
+            r"export default { testDir: 'qa', testMatch: /qa.login\.ts$/ };",
+            &["qa/login.ts"][..],
+            &[][..],
+        ),
+        // A `.` can match a character of more than one byte.
+        (
+            r"export default { testDir: 'e2e', testMatch: /a.b\.ts$/ };",
+            &["e2e/a\u{e9}b.ts"][..],
+            &["e2e/helper.ts"][..],
+        ),
+        (
+            r"export default { testDir: 'qa', testMatch: /\.pw\.ts$/, testIgnore: /a..b\.pw\.ts$/ };",
+            &["qa/a\u{e9}b.pw.ts"][..],
+            &[][..],
+        ),
+        // Flags: a sticky `testIgnore` matches only at the start of the
+        // absolute path, and `iu` folds `s` to `ſ`.
+        (
+            r"export default { testDir: 'qa', testMatch: '**/*.pw.ts', testIgnore: /legacy/y };",
+            &["qa/legacy.pw.ts"][..],
+            &[][..],
+        ),
+        (
+            r"export default { testDir: 'qa', testMatch: /skip/iu };",
+            &["qa/\u{17f}kip.ts"][..],
+            &["qa/helper.ts"][..],
+        ),
+        // An untranslated regular expression without `testDir`.
+        (
+            r"export default { testMatch: /[ab]uth\.ts$/ };",
+            &["src/auth.ts"][..],
+            &[][..],
+        ),
+        // A known branch of a conditional project stays.
+        (
+            "export default { projects: [ci ? { testDir: 'qa', testMatch: '**/*.pw.ts' } : localProject] };",
+            &["qa/login.pw.ts"][..],
+            &[][..],
+        ),
+        // `testIgnore` strings: braces without a comma are literal text, and a
+        // call result is not a literal.
+        (
+            "export default { testDir: 'qa', testMatch: '**/*.pw.ts', testIgnore: 'skip{ped}.pw.ts' };",
+            &["qa/skipped.pw.ts"][..],
+            &[][..],
+        ),
+        (
+            "export default { testDir: 'qa', testMatch: '**/*.pw.ts', testIgnore: path.join(__dirname, 'legacy/**') };",
+            &["qa/legacy/login.pw.ts"][..],
+            &[][..],
+        ),
+        // Playwright collects only script files.
+        (
+            r"export default { testDir: 'qa', testMatch: /checkout/ };",
+            &["qa/checkout.ts"][..],
+            &["qa/checkout.vue", "qa/checkout/styles.css"][..],
+        ),
+    ] {
+        let result = resolve(source);
+        for path in selected {
+            if !super::super::entry_rules_match(&result, path) {
+                failures.push(format!("the config selects {path}: {source}"));
+            }
+        }
+        for path in rejected {
+            if super::super::entry_rules_match(&result, path) {
+                failures.push(format!("the config does not select {path}: {source}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
 fn untranslated_regex_test_match_keeps_every_script_and_records_a_diagnostic() {
     let result = resolve(
         r"export default {
@@ -726,6 +812,15 @@ fn regex_that_names_a_parent_of_test_dir_keeps_every_script() {
     let matches = |path: &str| super::super::entry_rules_match(&result, path);
     assert!(matches("e2e/helpers.ts"));
     assert!(result.config_diagnostics.is_empty());
+    let narrow = resolve_at(
+        "/project/e2e/playwright.config.ts",
+        r"export default { testDir: '.', testMatch: /flows/ };",
+    );
+    assert!(!super::super::entry_rules_match(&narrow, "e2e/helpers.ts"));
+    assert!(super::super::entry_rules_match(
+        &narrow,
+        "e2e/flows/login.ts"
+    ));
 }
 
 #[test]

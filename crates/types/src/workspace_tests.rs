@@ -1715,7 +1715,7 @@ fn an_untranslated_playwright_test_match_names_the_effect_and_the_remedy() {
     assert!(
         diagnostic
             .message
-            .contains("every script file below `testDir` is an entry point"),
+            .contains("every script file below `testDir` that `testIgnore` does not exclude"),
         "{}",
         diagnostic.message
     );

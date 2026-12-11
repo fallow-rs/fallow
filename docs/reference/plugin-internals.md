@@ -541,15 +541,27 @@ because Playwright matches the glob against the absolute path.
 A regular-expression `testMatch` or `testIgnore` becomes globs when it
 matches inside one path segment: literal characters, escaped punctuation,
 `.`, groups of literal alternatives, `?`, top-level alternatives, a leading
-`.*` and a trailing `$` (see `playwright/test_regex.rs`). An expression
-without a `$` can also match a directory name, so it also selects the files
-below such a directory. When it can match the name of `testDir` or a parent
-directory, the scope keeps every script file. A `testMatch` expression
-without a translation keeps every script file below `testDir` and records a
-`plugin-config-unreadable` advisory with the key `testMatch` and the reason
-`regex-not-translated`. A `testIgnore` item without a translation is left
-out, so the plugin keeps more entries, never fewer. A `testIgnore` regular
-expression keeps its case unless it has the `i` flag.
+`.*` and a trailing `$` (see `playwright/test_regex.rs`). The `testMatch`
+globs select every file that the expression selects and can select more: a
+`.` becomes `*` or `/`, case is ignored (also the Unicode folds of `s` and
+`k`), and an `m` flag removes the end anchor. They select only script files,
+as Playwright does. An expression without a `$` can also match a directory
+name, so it also selects the files below such a directory. When a name can
+match at or above `testDir`, the scope keeps every script file. A `testMatch`
+expression without a translation keeps every script file below `testDir`
+(or the config directory) and records a `plugin-config-unreadable` advisory
+with the key `testMatch` and the reason `regex-not-translated`.
+
+The `testIgnore` globs select only files that Playwright ignores, because a
+broader exclusion makes a test file look unused. The plugin reads only
+string literals and regular expressions without a spread in the array. It
+leaves out a glob with braces, an expression with a `.`, and an expression
+with the `y` or `g` flag. A regular expression keeps its case unless it has
+the `i` flag.
+
+A project element `a ? {...} : {...}` gives one project for each branch. A
+branch that is not an object literal adds the fallback scopes, and the other
+branch keeps its entries.
 
 A Playwright `webServer` can start an app that exists only for the tests,
 such as `app/` for `pnpm start` with a `start` script

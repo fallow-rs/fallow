@@ -70,8 +70,8 @@ pub(super) fn unreadable_key_consequence(key: &str, reason: &str) -> (&'static s
              literal.",
         ),
         ("testMatch", _) => (
-            "every script file below `testDir` is an entry point, and no unused file there is \
-             reported",
+            "every script file below `testDir` that `testIgnore` does not exclude is an entry \
+             point, and is not reported as unused",
             "Write `testMatch` as globs, or as a regular expression of literal file-name parts \
              such as `/\\.spec\\.ts$/`.",
         ),

@@ -14,6 +14,8 @@ use oxc_ast::ast::{
 use super::config_parser;
 use super::{PathRule, Plugin, PluginResult, web_server_app};
 use crate::scripts;
+use fallow_extract::JsText;
+use oxc_span::GetSpan;
 
 mod test_regex;
 
@@ -332,7 +334,16 @@ struct TestScope {
     dir: ScopeValue<String>,
     matcher: ScopeValue<TestMatch>,
     /// The `testIgnore` globs, relative to `testDir`.
-    ignore: ScopeValue<Vec<String>>,
+    ignore: ScopeValue<IgnoreGlobs>,
+}
+
+/// The `testIgnore` globs of a scope.
+#[derive(Clone)]
+struct IgnoreGlobs {
+    /// Globs relative to `testDir`.
+    globs: Vec<String>,
+    /// The span of the `testIgnore` value in the config source.
+    span: oxc_span::Span,
 }
 
 /// The test entry patterns of a config.
@@ -392,10 +403,18 @@ fn test_entry_patterns(
             (ScopeValue::Static(test_dir), _) => test_dir,
             // Playwright uses the config directory when `testDir` is not set.
             // Only `testMatch` globs narrow that directory enough to give
-            // entries; the conventional directories stay as a fallback.
+            // entries; the conventional directories stay as a fallback. A
+            // regular expression without a translation can select any script
+            // file there, and records an advisory.
             (
                 ScopeValue::Absent,
-                ScopeValue::Static(TestMatch::Known(_) | TestMatch::Partial(_)),
+                ScopeValue::Static(
+                    TestMatch::Known(_)
+                    | TestMatch::Partial(_)
+                    | TestMatch::AnyScript {
+                        untranslated_regex: true,
+                    },
+                ),
             ) => {
                 patterns.extend(conventional_test_dir_patterns());
                 ".".to_string()
@@ -423,11 +442,10 @@ fn test_entry_patterns(
                 .globs
                 .iter()
                 .all(|glob| matches_only_below_test_dir(glob, &test_dir_names))
-                && !matchers.names.iter().any(|name| {
-                    test_dir_names
-                        .iter()
-                        .any(|dir_name| name.matches_in_name(dir_name))
-                });
+                && !matchers
+                    .names
+                    .iter()
+                    .any(|name| name.can_match_above(&test_dir_names));
             fits.then(|| test_match_rules(matchers, &prefix))
         };
         let rules = match &scope.matcher {
@@ -453,11 +471,22 @@ fn test_entry_patterns(
                 "{prefix}**/*.{TEST_FILE_EXTENSIONS}"
             ))]
         });
+        // The config reader puts the elements of a spread array into the
+        // array, also each branch of a conditional spread. A branch applies
+        // only in some runs, so a `testIgnore` with a spread excludes nothing.
         let ignored: Vec<String> = match &scope.ignore {
-            ScopeValue::Static(globs) => {
-                globs.iter().map(|glob| format!("{prefix}{glob}")).collect()
+            ScopeValue::Static(ignore)
+                if !source
+                    .get(ignore.span.start as usize..ignore.span.end as usize)
+                    .is_none_or(|text| text.contains("...")) =>
+            {
+                ignore
+                    .globs
+                    .iter()
+                    .map(|glob| format!("{prefix}{glob}"))
+                    .collect()
             }
-            ScopeValue::Absent | ScopeValue::Dynamic => Vec::new(),
+            ScopeValue::Static(_) | ScopeValue::Absent | ScopeValue::Dynamic => Vec::new(),
         };
         patterns.extend(
             rules
@@ -484,16 +513,24 @@ fn test_match_rules(matchers: &Matchers, prefix: &str) -> Vec<PathRule> {
                 .map(|exclude| below_test_dir(exclude)),
         )
     });
-    // Playwright matches a regular expression with the case that it
-    // gives, unless it has the `i` flag. A case-insensitive entry glob
-    // keeps more files, never fewer.
+    // Playwright collects only script files, and then applies `testMatch`.
+    // A name glob can also select another source file, such as a `.vue`
+    // file, so the rule leaves out the other source extensions.
+    let other_sources = format!("{prefix}**/*.{{{}}}", OTHER_SOURCE_EXTENSIONS.join(","));
     let names = matchers.names.iter().flat_map(|name| {
-        name.relative_globs(true)
-            .into_iter()
-            .map(|glob| PathRule::new(format!("{prefix}{glob}")))
+        name.match_globs().into_iter().map(|glob| {
+            PathRule::new(format!("{prefix}{glob}")).with_excluded_globs([other_sources.clone()])
+        })
     });
     globs.chain(names).collect()
 }
+
+/// The source extensions that fallow reads and Playwright does not collect
+/// as test files.
+const OTHER_SOURCE_EXTENSIONS: &[&str] = &[
+    "gts", "gjs", "vue", "svelte", "astro", "mdx", "css", "scss", "sass", "less", "html",
+    "graphql", "gql",
+];
 
 /// The lowercase directory names of the absolute `testDir` and of each
 /// parent directory. A Windows UNC prefix such as `\\server\share` gives
@@ -625,10 +662,10 @@ fn config_test_scopes<'a>(
         scopes.extend(unknown.iter().cloned());
     }
     for element in projects.items {
-        let Some(branches) = branch_objects(element) else {
+        let mut branches = Vec::new();
+        if !branch_objects(element, &mut branches) {
             scopes.extend(unknown.iter().cloned());
-            continue;
-        };
+        }
         for project in branches {
             scopes.extend(project_scopes(&top, project));
         }
@@ -638,25 +675,29 @@ fn config_test_scopes<'a>(
 
 /// The objects of a project element: the object itself, or each object
 /// branch of `a ? x : y`, `a || x`, `a ?? x` and `a && x`, because a config
-/// can pick a project by environment. Returns `None` when a branch is not an
-/// object literal.
-fn branch_objects<'a>(expr: &'a Expression<'a>) -> Option<Vec<&'a ObjectExpression<'a>>> {
+/// can pick a project by environment. Returns false when a branch is not an
+/// object literal; the other branches still give their objects.
+fn branch_objects<'a>(
+    expr: &'a Expression<'a>,
+    objects: &mut Vec<&'a ObjectExpression<'a>>,
+) -> bool {
     match expr.get_inner_expression() {
         Expression::ConditionalExpression(conditional) => {
-            let mut objects = branch_objects(&conditional.consequent)?;
-            objects.extend(branch_objects(&conditional.alternate)?);
-            Some(objects)
+            let consequent = branch_objects(&conditional.consequent, objects);
+            branch_objects(&conditional.alternate, objects) && consequent
         }
         // A falsy `a && x` is no project, so only `x` can be one.
         Expression::LogicalExpression(logical) if logical.operator == LogicalOperator::And => {
-            branch_objects(&logical.right)
+            branch_objects(&logical.right, objects)
         }
         Expression::LogicalExpression(logical) => {
-            let mut objects = branch_objects(&logical.left)?;
-            objects.extend(branch_objects(&logical.right)?);
-            Some(objects)
+            let left = branch_objects(&logical.left, objects);
+            branch_objects(&logical.right, objects) && left
         }
-        inner => config_parser::object_expression(inner).map(|object| vec![object]),
+        inner => config_parser::object_expression(inner).is_some_and(|object| {
+            objects.push(object);
+            true
+        }),
     }
 }
 
@@ -820,7 +861,15 @@ fn read_test_match(expr: &Expression<'_>) -> ScopeValue<TestMatch> {
                     untranslated_regex: true,
                 });
             };
-            matchers.names.extend(names);
+            // With the `m` flag, `$` also matches before a line break inside
+            // the path, so a name can end before the end of the file name.
+            let multiline = regex.regex.flags.contains(RegExpFlags::M);
+            matchers
+                .names
+                .extend(names.into_iter().map(|name| test_regex::RegexName {
+                    at_end: name.at_end && !multiline,
+                    ..name
+                }));
         } else if let Some(glob) = config_parser::expression_to_path_string(item) {
             if !is_usable_glob(&glob) {
                 return ScopeValue::Static(TestMatch::AnyScript {
@@ -843,24 +892,53 @@ fn read_test_match(expr: &Expression<'_>) -> ScopeValue<TestMatch> {
 /// a translation is left out, so the plugin keeps more files as entry
 /// points, never fewer. Playwright matches a glob without case sensitivity,
 /// and a regular expression with its own case unless it has the `i` flag.
-fn read_test_ignore(expr: &Expression<'_>) -> Vec<String> {
+///
+/// Only an item that applies on every run counts: a direct array item, not
+/// the item of a spread, because a spread can pick its items by environment.
+/// A string counts only as a literal, not as the result of a call such as
+/// `path.join`. A glob with braces, and a regular expression with the `y` or
+/// `g` flag, are left out: minimatch reads a brace group without a comma as
+/// literal text, and those flags make the match depend on state.
+fn read_test_ignore(expr: &Expression<'_>) -> IgnoreGlobs {
+    let items: Vec<&Expression<'_>> = match config_parser::array_expression(expr) {
+        Some(array) => array
+            .elements
+            .iter()
+            .filter(|element| !matches!(element, ArrayExpressionElement::SpreadElement(_)))
+            .filter_map(ArrayExpressionElement::as_expression)
+            .collect(),
+        None => vec![expr],
+    };
     let mut globs = Vec::new();
-    for item in matcher_items(expr).0 {
-        if let Expression::RegExpLiteral(regex) = item.get_inner_expression() {
-            let case_insensitive = regex.regex.flags.contains(RegExpFlags::I);
-            for name in test_regex::translate(regex.regex.pattern.text.as_str()).unwrap_or_default()
-            {
-                globs.extend(name.relative_globs(case_insensitive));
+    for item in items {
+        match item.get_inner_expression() {
+            Expression::RegExpLiteral(regex) => {
+                let flags = regex.regex.flags;
+                if flags.intersects(RegExpFlags::Y | RegExpFlags::G) {
+                    continue;
+                }
+                let case_insensitive = flags.contains(RegExpFlags::I);
+                for name in
+                    test_regex::translate(regex.regex.pattern.text.as_str()).unwrap_or_default()
+                {
+                    globs.extend(name.ignore_globs(case_insensitive).unwrap_or_default());
+                }
             }
-        } else if let Some(glob) = config_parser::expression_to_path_string(item)
-            && is_usable_glob(&glob)
-            && !glob.contains(['(', '!', '@', '+'])
-        {
-            let glob = glob.strip_prefix("**/").unwrap_or(&glob);
-            globs.push(format!("**/{}", case_insensitive_glob(glob)));
+            Expression::StringLiteral(literal) => {
+                let text = literal.value.text();
+                let glob: &str = &text;
+                if is_usable_glob(glob) && !glob.contains(['(', '!', '@', '+', '{', '}']) {
+                    let glob = glob.strip_prefix("**/").unwrap_or(glob);
+                    globs.push(format!("**/{}", case_insensitive_glob(glob)));
+                }
+            }
+            _ => {}
         }
     }
-    globs
+    IgnoreGlobs {
+        globs,
+        span: expr.span(),
+    }
 }
 
 /// Whether a `testMatch` glob can become an entry glob below `testDir`. A
@@ -875,6 +953,11 @@ fn is_usable_glob(glob: &str) -> bool {
         && !glob.contains("..")
         && glob.is_ascii()
         && !glob.contains(['[', '\\'])
+        && glob.split('{').skip(1).all(|group| {
+            group
+                .split_once('}')
+                .is_some_and(|(inner, _)| inner.contains(','))
+        })
 }
 
 /// Playwright matches filenames without case sensitivity. Globset has no

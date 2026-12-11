@@ -7,16 +7,26 @@
 //! character or a group, alternatives at the top level, an optional leading
 //! `.*`, and an optional trailing `$`. Any other regular expression has no
 //! translation.
+//!
+//! The globs of a `testMatch` name select every file that the expression
+//! selects, and can select more. The globs of a `testIgnore` name select
+//! only files that the expression selects, because a broader exclusion would
+//! make a test file look unused.
 
 /// The most file names that one regular expression can expand to. A larger
 /// expansion has no translation.
 const MAX_NAMES: usize = 64;
 
+/// The glob fragment for a `.` of the regular expression. A `.` matches one
+/// UTF-16 unit, which can be a part of a character, and also a `/`. A glob
+/// `?` matches one byte, so the fragment is `*` or `/`, which selects more.
+const ANY_CHARACTER: &str = "{*,/}";
+
 /// One literal name that a regular expression matches in a path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RegexName {
-    /// The name as a glob fragment without a `/`. A `.` of the regular
-    /// expression becomes `{?,/}`, because it also matches a `/`.
+    /// The name as a glob fragment. A `.` of the regular expression becomes
+    /// [`ANY_CHARACTER`].
     pub(super) glob: String,
     /// Whether the regular expression ends with `$`. The name is then the
     /// end of the file name.
@@ -24,15 +34,34 @@ pub(super) struct RegexName {
 }
 
 impl RegexName {
-    /// The globs, relative to a directory, of the files that the name
-    /// matches. A name at the end matches the end of the file name. Any
-    /// other name matches a part of the file name or of a directory name.
-    pub(super) fn relative_globs(&self, case_insensitive: bool) -> Vec<String> {
+    /// The globs, relative to a directory, of the files that a `testMatch`
+    /// name can match. A name at the end matches the end of the file name.
+    /// Any other name matches a part of the file name or of a directory name.
+    /// The globs ignore case, and also accept the Unicode case folds `ſ` of
+    /// `s` and `K` (Kelvin sign) of `k` that an `iu` expression accepts.
+    pub(super) fn match_globs(&self) -> Vec<String> {
+        let glob = super::case_insensitive_glob(&self.glob)
+            .replace("[sS]", "[sS\u{17f}]")
+            .replace("[kK]", "[kK\u{212a}]");
+        self.globs(&glob)
+    }
+
+    /// The globs, relative to a directory, of the files that a `testIgnore`
+    /// name matches, or `None` when the name has a `.`: a glob cannot match
+    /// exactly one UTF-16 unit.
+    pub(super) fn ignore_globs(&self, case_insensitive: bool) -> Option<Vec<String>> {
+        if self.glob.contains(ANY_CHARACTER) {
+            return None;
+        }
         let glob = if case_insensitive {
             super::case_insensitive_glob(&self.glob)
         } else {
             self.glob.clone()
         };
+        Some(self.globs(&glob))
+    }
+
+    fn globs(&self, glob: &str) -> Vec<String> {
         if self.at_end {
             vec![format!("**/*{glob}")]
         } else {
@@ -40,14 +69,29 @@ impl RegexName {
         }
     }
 
-    /// Whether the name can match inside a directory name, such as the name
-    /// of `testDir` or of a parent directory.
-    pub(super) fn matches_in_name(&self, name: &str) -> bool {
-        !self.at_end
-            && globset::GlobBuilder::new(&format!("*{}*", self.glob))
+    /// Whether the name can match a part of the absolute path at or above
+    /// `testDir`, whose lowercase directory names are `dir_names`. A name
+    /// without an end anchor can match inside one of the names. A `.` can
+    /// match the `/` after one of them, so a name with a `.` counts when a
+    /// name holds the part before the first `.`.
+    pub(super) fn can_match_above(&self, dir_names: &[String]) -> bool {
+        let inside_name = |name: &String| {
+            globset::GlobBuilder::new(&format!("*{}*", self.glob))
                 .case_insensitive(true)
                 .build()
                 .is_ok_and(|glob| glob.compile_matcher().is_match(name))
+        };
+        if !self.at_end && dir_names.iter().any(inside_name) {
+            return true;
+        }
+        match self.glob.split_once(ANY_CHARACTER) {
+            Some(("", _)) => true,
+            Some((head, _)) => {
+                let head = head.to_lowercase();
+                dir_names.iter().any(|name| name.contains(&head))
+            }
+            None => false,
+        }
     }
 }
 
@@ -135,10 +179,9 @@ fn token(chars: &[char], index: usize) -> Option<(Vec<String>, usize)> {
             let escaped = *chars.get(index + 1)?;
             matches!(escaped, '.' | '-' | '_' | '@').then(|| (vec![escaped.to_string()], index + 2))
         }
-        // `.` matches any character, also the `/` of a path. `.*` or `.+`
-        // inside the expression can match across path segments.
+        // `.*` or `.+` inside the expression can match across path segments.
         '.' => (!matches!(chars.get(index + 1), Some('*' | '+')))
-            .then(|| (vec!["{?,/}".to_string()], index + 1)),
+            .then(|| (vec![ANY_CHARACTER.to_string()], index + 1)),
         '(' => group(chars, index),
         ch if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '@') => {
             Some((vec![ch.to_string()], index + 1))
@@ -191,7 +234,7 @@ mod tests {
         assert_eq!(names(r"\.spec\.ts$"), owned(&[(".spec.ts", true)]));
         assert_eq!(
             names(r"global.setup\.ts"),
-            owned(&[("global{?,/}setup.ts", false)])
+            owned(&[("global{*,/}setup.ts", false)])
         );
     }
 
@@ -231,17 +274,22 @@ mod tests {
         }
     }
 
+    fn glob_matches(globs: &[String], path: &str) -> bool {
+        globs.iter().any(|glob| {
+            crate::plugins::entry_rule_glob(glob)
+                .unwrap()
+                .compile_matcher()
+                .is_match(path)
+        })
+    }
+
     #[test]
-    fn relative_globs_match_the_files_that_the_expression_matches() {
+    fn match_globs_select_every_file_that_the_expression_selects() {
         let matches = |pattern: &str, path: &str| {
-            translate(pattern).unwrap().iter().any(|name| {
-                name.relative_globs(false).iter().any(|glob| {
-                    crate::plugins::entry_rule_glob(glob)
-                        .unwrap()
-                        .compile_matcher()
-                        .is_match(path)
-                })
-            })
+            translate(pattern)
+                .unwrap()
+                .iter()
+                .any(|name| glob_matches(&name.match_globs(), path))
         };
         assert!(matches(r".*\.spec\.ts", "e2e/home.spec.ts"));
         assert!(matches(r".*\.spec\.ts", "e2e/home.spec.tsx"));
@@ -252,15 +300,52 @@ mod tests {
         assert!(matches(r"setup", "setup/helpers.ts"));
         assert!(matches(r"global.setup\.ts$", "global/setup.ts"));
         assert!(matches(r"global.setup\.ts$", "global-setup.ts"));
-        assert!(!matches(r"global.setup\.ts$", "globalsetup.ts"));
+        assert!(matches(r"a.b\.ts$", "a\u{e9}b.ts"));
+        assert!(matches(r"skip", "\u{17f}kip.ts"));
+        assert!(matches(r"kit", "\u{212a}it.ts"));
     }
 
     #[test]
-    fn a_name_without_end_anchor_can_match_a_directory_name() {
-        let name = &translate("e2e").unwrap()[0];
-        assert!(name.matches_in_name("my-e2e-tests"));
-        assert!(!name.matches_in_name("src"));
-        let at_end = &translate(r"\.ts$").unwrap()[0];
-        assert!(!at_end.matches_in_name("x.ts"));
+    fn ignore_globs_select_only_files_that_the_expression_selects() {
+        let ignored = |pattern: &str, case_insensitive: bool, path: &str| {
+            translate(pattern).unwrap().iter().any(|name| {
+                name.ignore_globs(case_insensitive)
+                    .is_some_and(|globs| glob_matches(&globs, path))
+            })
+        };
+        assert!(ignored(
+            r"\.mobile\.spec\.ts$",
+            false,
+            "e2e/a.mobile.spec.ts"
+        ));
+        assert!(!ignored(
+            r"\.mobile\.spec\.ts$",
+            false,
+            "e2e/a.MOBILE.spec.ts"
+        ));
+        assert!(ignored(
+            r"\.mobile\.spec\.ts$",
+            true,
+            "e2e/a.MOBILE.spec.ts"
+        ));
+        assert!(ignored(r"legacy", false, "e2e/legacy/a.ts"));
+        assert!(
+            !ignored(r"a..b\.ts$", false, "a\u{e9}b.ts"),
+            "a `.` has no ignore glob"
+        );
+    }
+
+    #[test]
+    fn a_name_can_match_a_directory_at_or_above_test_dir() {
+        let can = |pattern: &str, names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|name| (*name).to_string()).collect();
+            translate(pattern).unwrap()[0].can_match_above(&names)
+        };
+        assert!(can("e2e", &["home", "my-e2e-tests"]));
+        assert!(!can("e2e", &["home", "src"]));
+        assert!(!can(r"\.ts$", &["x.ts"]));
+        assert!(can(r"qa.login\.ts$", &["project", "qa"]));
+        assert!(!can(r"qa.login\.ts$", &["project", "e2e"]));
+        assert!(can(r".login\.ts$", &["project"]));
     }
 }
