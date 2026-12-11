@@ -791,7 +791,7 @@ impl PluginImportBindings {
     }
 }
 
-pub(super) fn collect_plugin_import_bindings(
+fn collect_plugin_import_bindings(
     program: &Program<'_>,
     package: &str,
     export: &'static str,
