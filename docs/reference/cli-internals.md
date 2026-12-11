@@ -853,14 +853,20 @@ line states exit code 0.
   `audit.failOnWeakening` as a set of armed kinds, `audit.gate`,
   `audit.failOnWarnings`, and the `sealed` flag of each source. The loader
   reads `sealed` per source and does not merge it, so the detector pairs
-  sources by path, and the head root with the base root. The records go to
-  the top-level `policy_changes` array of the audit JSON, not to
-  `diff_risk`, and they do not depend on a rule severity. A `relaxed` record
-  gives a `policy-relaxed` signal. A key that an opaque `extends` source can
-  set gives an `unknown` record, unless the opaque labels and the readable
-  values are the same on both sides, the base value is the default, or the
-  head value is the most strict value. An armed `policy-relaxed` gate fails
-  on an `unknown` record. Two scans are local to
+  sources by path. The head root pairs with the base root only when the
+  base root left the head chain. The records go to the top-level
+  `policy_changes` array of the audit JSON, not to `diff_risk`, and they do
+  not depend on a rule severity. The comparison runs on every audit, also
+  when `--scope` drops the config file from the changed files, and it reads
+  the file of an explicit `--config`. A `relaxed` record gives a
+  `policy-relaxed` signal. A key that an opaque `extends` source can set
+  gives an `unknown` record, unless the opaque labels (in resolution order)
+  and the readable values are the same on both sides, the base value is the
+  default, or the head value is the most strict value. An `npm:` source
+  counts as changed when a changed `package.json` or lockfile line names its
+  package. An opaque base source that leaves the chain or changes gives an
+  `unknown` seal record, because it can hold a seal. An armed
+  `policy-relaxed` gate fails on an `unknown` record. Two scans are local to
   the brief
   (`crates/cli/src/audit_security_scan.rs`), and both give
   `security-check-removed` signals: the removed-security-step scan of CI

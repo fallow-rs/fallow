@@ -45101,9 +45101,25 @@
           "description": "The head config file that sets the value, in the same form as\n`base_path`."
         },
         "before": {
+          "type": [
+            "null",
+            "boolean",
+            "number",
+            "string",
+            "array",
+            "object"
+          ],
           "description": "The base value as the config file spells it. `null` when no source\nsets the value, or when `base_known` is `false`."
         },
         "after": {
+          "type": [
+            "null",
+            "boolean",
+            "number",
+            "string",
+            "array",
+            "object"
+          ],
           "description": "The head value as the config file spells it. `null` when no source\nsets the value, or when `head_known` is `false`."
         },
         "base_known": {

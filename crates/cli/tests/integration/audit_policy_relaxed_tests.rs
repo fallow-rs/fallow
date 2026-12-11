@@ -136,3 +136,98 @@ fn removing_a_seal_relaxes_the_source() {
     assert_eq!(change["key"], "sealed", "{json}");
     assert_eq!(change["classification"], "relaxed");
 }
+
+#[test]
+fn a_relaxed_root_config_outside_the_scope_still_fails() {
+    let tmp = fixture(r#"{"audit": {"failOnWarnings": true}}"#);
+    fs::write(tmp.path().join(".fallowrc.json"), "{}").unwrap();
+    fs::write(tmp.path().join("src/index.ts"), "export const a = 2;\n").unwrap();
+    let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=policy-relaxed", "src"]);
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(json["policy_changes"][0]["key"], "audit.failOnWarnings");
+    assert_eq!(json["policy_changes"][0]["classification"], "relaxed");
+}
+
+#[test]
+fn a_changed_npm_config_package_fails_the_gate_as_unknown() {
+    let tmp = TempDir::new().expect("temp dir");
+    let dir = tmp.path();
+    let package = dir.join("node_modules/@acme/config");
+    fs::create_dir_all(&package).unwrap();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name": "@acme/config", "version": "1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join(".fallowrc.json"),
+        r#"{"audit": {"failOnWarnings": true}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join(".gitignore"), "node_modules\n").unwrap();
+    let manifest = |spec: &str| {
+        format!(
+            "{{\n  \"name\": \"app\",\n  \"main\": \"src/index.ts\",\n  \"devDependencies\": {{\n    \"@acme/config\": \"{spec}\"\n  }}\n}}\n"
+        )
+    };
+    fs::write(dir.join("package.json"), manifest("1.0.0")).unwrap();
+    fs::write(dir.join("src/index.ts"), "export const a = 1;\n").unwrap();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{"extends": "npm:@acme/config"}"#,
+    )
+    .unwrap();
+    git(dir, &["init", "-b", "main"]);
+    commit_all(dir, "base");
+
+    fs::write(dir.join("package.json"), manifest("file:./vendor/config")).unwrap();
+    fs::write(
+        package.join(".fallowrc.json"),
+        r#"{"audit": {"failOnWarnings": false}}"#,
+    )
+    .unwrap();
+    let (code, json) = audit_json(dir, &["--fail-on-weakening=policy-relaxed"]);
+    assert_eq!(code, 1, "{json}");
+    let gate = &json["gate_outcomes"]["guardrail-weakening"];
+    assert_eq!(gate["observed"], 0.0, "{json}");
+    let changes = json["policy_changes"].as_array().expect("policy_changes");
+    assert!(
+        changes
+            .iter()
+            .all(|change| change["classification"] == "unknown" && change["base_known"] == false),
+        "{json}"
+    );
+
+    // A change that does not touch the package gives no record.
+    fs::write(dir.join("package.json"), manifest("1.0.0")).unwrap();
+    fs::write(dir.join("src/index.ts"), "export const a = 2;\n").unwrap();
+    let (code, json) = audit_json(dir, &["--fail-on-weakening=policy-relaxed"]);
+    assert_eq!(code, 0, "{json}");
+    assert!(json.get("policy_changes").is_none(), "{json}");
+}
+
+#[test]
+fn an_explicit_config_file_is_the_one_that_compares() {
+    let tmp = fixture("{}");
+    fs::write(tmp.path().join("ci.json"), r#"{"audit": {"gate": "all"}}"#).unwrap();
+    commit_all(tmp.path(), "ci config");
+    fs::write(
+        tmp.path().join("ci.json"),
+        r#"{"audit": {"gate": "new-only"}}"#,
+    )
+    .unwrap();
+    let config = tmp.path().join("ci.json");
+    let (code, json) = audit_json(
+        tmp.path(),
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "--fail-on-weakening=policy-relaxed",
+        ],
+    );
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(json["policy_changes"][0]["key"], "audit.gate", "{json}");
+    assert_eq!(json["policy_changes"][0]["classification"], "relaxed");
+    assert_eq!(json["policy_changes"][0]["head_path"], "ci.json");
+}

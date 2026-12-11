@@ -235,6 +235,14 @@ pub struct DiffRiskReport {
     pub policy_changes: Vec<PolicyChange>,
 }
 
+/// A JSON value of any type.
+#[cfg(feature = "schema")]
+fn any_json_value(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": ["null", "boolean", "number", "string", "array", "object"]
+    })
+}
+
 /// How a change of a gate setting or a seal affects the gates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -281,9 +289,11 @@ pub struct PolicyChange {
     pub head_path: Option<String>,
     /// The base value as the config file spells it. `null` when no source
     /// sets the value, or when `base_known` is `false`.
+    #[cfg_attr(feature = "schema", schemars(schema_with = "any_json_value"))]
     pub before: serde_json::Value,
     /// The head value as the config file spells it. `null` when no source
     /// sets the value, or when `head_known` is `false`.
+    #[cfg_attr(feature = "schema", schemars(schema_with = "any_json_value"))]
     pub after: serde_json::Value,
     /// `false` when Fallow cannot read the base value.
     pub base_known: bool,

@@ -19,7 +19,9 @@
 //! cannot read can set a key, the value of the key is unknown. The record is
 //! then `unknown`. No record comes when the unreadable sources and the
 //! readable values are the same on both sides, or when the known base value
-//! is the default: a change cannot make that value less strict.
+//! is the default: a change cannot make that value less strict. An `npm:`
+//! source counts as changed when a changed `package.json` or lockfile names
+//! its package, because the change can install other content.
 
 use std::path::{Path, PathBuf};
 
@@ -244,20 +246,51 @@ impl Records<'_> {
     }
 }
 
+/// The package name of an `npm:` extends entry, as the loader reads it:
+/// `npm:@acme/config/strict.json` names `@acme/config`.
+pub fn npm_package(entry: &str) -> Option<&str> {
+    let specifier = entry
+        .get(..4)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("npm:"))
+        .and_then(|_| entry.get(4..))?;
+    let end = if specifier.starts_with('@') {
+        specifier
+            .match_indices('/')
+            .nth(1)
+            .map_or(specifier.len(), |(index, _)| index)
+    } else {
+        specifier.find('/').unwrap_or(specifier.len())
+    };
+    Some(&specifier[..end]).filter(|name| !name.is_empty())
+}
+
 /// Every change of a policy key between the base and the head chain.
-pub fn policy_changes(base: &ConfigChain, head: &ConfigChain, root: &Path) -> Vec<PolicyChange> {
+/// `packages_changed` tells that the change can install other content for
+/// an `npm:` source of either chain.
+pub fn policy_changes(
+    base: &ConfigChain,
+    head: &ConfigChain,
+    root: &Path,
+    packages_changed: bool,
+) -> Vec<PolicyChange> {
     let mut records = Records {
         root,
         out: Vec::new(),
     };
     for key in POLICY_KEYS {
-        compare_key(key, base, head, &mut records);
+        compare_key(key, base, head, packages_changed, &mut records);
     }
-    compare_seals(base, head, &mut records);
+    compare_seals(base, head, packages_changed, &mut records);
     records.out
 }
 
-fn compare_key(key: &PolicyKey, base: &ConfigChain, head: &ConfigChain, records: &mut Records<'_>) {
+fn compare_key(
+    key: &PolicyKey,
+    base: &ConfigChain,
+    head: &ConfigChain,
+    packages_changed: bool,
+    records: &mut Records<'_>,
+) {
     let sides = (Side::of(base, key.path), Side::of(head, key.path));
     let (base_side, head_side) = sides;
     let before = base_side
@@ -272,7 +305,8 @@ fn compare_key(key: &PolicyKey, base: &ConfigChain, head: &ConfigChain, records:
         .then(|| (key.normalize)(head_side.raw))
         .flatten();
     if !base_side.known || !head_side.known {
-        let same_sources = base.opaque_entries() == head.opaque_entries()
+        let same_sources = !packages_changed
+            && base.opaque_entries() == head.opaque_entries()
             && local_value(base, key.path) == local_value(head, key.path);
         if same_sources || base_is_default {
             return;
@@ -333,20 +367,24 @@ fn is_sealed(map: &Map<String, Value>) -> bool {
     map.get(SEALED).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// Compare the seal of each source. The head root config pairs with the base
-/// root config, so a rename of the root file keeps its seal.
-fn compare_seals(base: &ConfigChain, head: &ConfigChain, records: &mut Records<'_>) {
+/// Compare the seal of each source. A head source pairs with the base
+/// source of the same path. When the base root config left the head chain,
+/// it pairs with the head root config, so a rename of the root file keeps
+/// its seal.
+fn compare_seals(
+    base: &ConfigChain,
+    head: &ConfigChain,
+    packages_changed: bool,
+    records: &mut Records<'_>,
+) {
     let head_sources: Vec<(&Path, &Map<String, Value>)> = head.local_sources().collect();
+    let in_head = |file: &Path| head_sources.iter().find(|(path, _)| *path == file).copied();
     let head_of = |file: &Path| {
-        let target = if Some(file) == base.root() {
-            head.root().unwrap_or(file)
-        } else {
-            file
-        };
-        head_sources
-            .iter()
-            .find(|(path, _)| *path == target)
-            .copied()
+        in_head(file).or_else(|| {
+            (Some(file) == base.root())
+                .then(|| head.root().and_then(&in_head))
+                .flatten()
+        })
     };
     let mut paired: FxHashSet<PathBuf> = FxHashSet::default();
     for (file, map) in base.local_sources() {
@@ -373,9 +411,9 @@ fn compare_seals(base: &ConfigChain, head: &ConfigChain, records: &mut Records<'
                 "sealed: false -> true".to_owned(),
             ),
         };
-        let head_side = head_source.map_or(Side::UNSET, |(path, _)| Side {
+        let head_side = head_source.map_or(Side::UNSET, |(path, map)| Side {
             known: true,
-            raw: Some(seal_value(after)),
+            raw: map.get(SEALED),
             file: Some(path),
         });
         records.push(
@@ -383,7 +421,7 @@ fn compare_seals(base: &ConfigChain, head: &ConfigChain, records: &mut Records<'
             (
                 Side {
                     known: true,
-                    raw: Some(seal_value(before)),
+                    raw: map.get(SEALED),
                     file: Some(file),
                 },
                 head_side,
@@ -392,15 +430,15 @@ fn compare_seals(base: &ConfigChain, head: &ConfigChain, records: &mut Records<'
             evidence,
         );
     }
-    for (file, map) in head_sources {
-        if is_sealed(map) && !paired.contains(file) {
+    for (file, map) in &head_sources {
+        if is_sealed(map) && !paired.contains(*file) {
             records.push(
                 SEALED,
                 (
                     Side::UNSET,
                     Side {
                         known: true,
-                        raw: Some(seal_value(true)),
+                        raw: map.get(SEALED),
                         file: Some(file),
                     },
                 ),
@@ -409,16 +447,23 @@ fn compare_seals(base: &ConfigChain, head: &ConfigChain, records: &mut Records<'
             );
         }
     }
-}
-
-static SEALED_VALUE: Value = Value::Bool(true);
-static UNSEALED_VALUE: Value = Value::Bool(false);
-
-fn seal_value(sealed: bool) -> &'static Value {
-    if sealed {
-        &SEALED_VALUE
-    } else {
-        &UNSEALED_VALUE
+    // A source that Fallow cannot read can hold a seal. When such a source
+    // leaves the chain, or a package change can replace it, its seal can be
+    // gone.
+    let lost = base.opaque_entries().iter().find(|entry| {
+        !head.opaque_entries().contains(entry) || (packages_changed && npm_package(entry).is_some())
+    });
+    if let Some(entry) = lost {
+        let unknown = Side {
+            known: false,
+            ..Side::UNSET
+        };
+        records.push(
+            SEALED,
+            (unknown, unknown),
+            PolicyChangeClassification::Unknown,
+            format!("sealed: the `extends` source `{entry}` that Fallow cannot read changed"),
+        );
     }
 }
 
@@ -446,7 +491,7 @@ pub fn unresolved_base(head: &ConfigChain, root: &Path) -> Vec<PolicyChange> {
         .find(|(path, _)| Some(*path) == head.root())
         .map_or(Side::UNSET, |(path, map)| Side {
             known: true,
-            raw: Some(seal_value(is_sealed(map))),
+            raw: map.get(SEALED),
             file: Some(path),
         });
     records.push(
@@ -478,7 +523,7 @@ mod tests {
 
     /// `(key, classification, evidence)` of each record.
     fn changes(base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<(String, String, String)> {
-        policy_changes(&chain(base), &chain(head), Path::new("/r"))
+        policy_changes(&chain(base), &chain(head), Path::new("/r"), false)
             .into_iter()
             .map(|change| {
                 (
@@ -601,7 +646,7 @@ mod tests {
             ),
             shared,
         ];
-        let records = policy_changes(&chain(&base), &chain(&head), Path::new("/r"));
+        let records = policy_changes(&chain(&base), &chain(&head), Path::new("/r"), false);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].base_path.as_deref(), Some("shared.json"));
         assert_eq!(records[0].head_path.as_deref(), Some(".fallowrc.json"));
@@ -670,7 +715,7 @@ mod tests {
         assert!(changes(&root(npm), &root(npm)).is_empty());
         let other = r#"{"extends": "npm:@acme/other"}"#;
         let records = changes(&root(npm), &root(other));
-        assert_eq!(records.len(), 3, "{records:?}");
+        assert_eq!(records.len(), 4, "{records:?}");
         assert!(records.iter().all(|(_, class, _)| class == "unknown"));
         // A head value that is the most strict value cannot relax the gate.
         assert_eq!(
@@ -691,6 +736,80 @@ mod tests {
             .1,
             "unknown"
         );
+    }
+
+    #[test]
+    fn a_changed_package_makes_an_npm_source_unknown() {
+        let npm = chain(&root(r#"{"extends": "npm:@acme/config"}"#));
+        assert!(policy_changes(&npm, &npm, Path::new("/r"), false).is_empty());
+        let records = policy_changes(&npm, &npm, Path::new("/r"), true);
+        assert_eq!(records.len(), 4);
+        assert!(
+            records
+                .iter()
+                .all(|change| change.classification == PolicyChangeClassification::Unknown)
+        );
+    }
+
+    #[test]
+    fn a_reversed_order_of_opaque_parents_is_unknown() {
+        let base = root(r#"{"extends": ["npm:@acme/a", "npm:@acme/b"]}"#);
+        let head = root(r#"{"extends": ["npm:@acme/b", "npm:@acme/a"]}"#);
+        let records = changes(&base, &head);
+        assert_eq!(records.len(), 3, "{records:?}");
+        assert!(records.iter().all(|(_, class, _)| class == "unknown"));
+    }
+
+    #[test]
+    fn a_removed_opaque_parent_can_take_its_seal_along() {
+        let explicit =
+            r#""audit": {"gate": "all", "failOnWarnings": false, "failOnWeakening": false}"#;
+        let base = format!(r#"{{"extends": ["npm:@acme/sealed"], {explicit}}}"#);
+        let head = format!("{{{explicit}}}");
+        assert_eq!(
+            changes(&root(&base), &root(&head)),
+            one(
+                "sealed",
+                "unknown",
+                "sealed: the `extends` source `npm:@acme/sealed` that Fallow cannot read changed"
+            )
+        );
+    }
+
+    #[test]
+    fn a_new_root_that_extends_the_former_root_keeps_its_seal() {
+        let sealed = ("/r/.fallowrc.jsonc", r#"{"sealed": true}"#);
+        let head = [
+            ("/r/.fallowrc.json", r#"{"extends": "./.fallowrc.jsonc"}"#),
+            sealed,
+        ];
+        assert!(changes(&[sealed], &head).is_empty());
+    }
+
+    #[test]
+    fn a_removed_seal_has_a_null_head_value() {
+        let records = policy_changes(
+            &chain(&root(r#"{"sealed": true}"#)),
+            &chain(&root("{}")),
+            Path::new("/r"),
+            false,
+        );
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].before, Value::Bool(true));
+        assert_eq!(records[0].after, Value::Null);
+        assert!(records[0].head_known);
+    }
+
+    #[test]
+    fn an_npm_entry_names_its_package() {
+        assert_eq!(npm_package("npm:@acme/config"), Some("@acme/config"));
+        assert_eq!(
+            npm_package("NPM:@acme/config/strict.json"),
+            Some("@acme/config")
+        );
+        assert_eq!(npm_package("npm:shared/base.json"), Some("shared"));
+        assert_eq!(npm_package("npm:"), None);
+        assert_eq!(npm_package("./local.json"), None);
     }
 
     #[test]

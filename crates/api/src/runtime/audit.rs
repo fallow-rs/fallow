@@ -174,6 +174,10 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
     type CacheKey = ();
     type Error = ProgrammaticError;
 
+    fn explicit_config_file(&self) -> Option<&Path> {
+        self.options.analysis.config_path.as_deref()
+    }
+
     fn run_head(
         &self,
         changed_files: &FxHashSet<PathBuf>,

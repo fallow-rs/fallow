@@ -88,6 +88,9 @@ pub struct DiffRiskInput<'a> {
     pub base_clone_groups: Option<&'a [BaseCloneGroup]>,
     /// Instance locations of every head clone group.
     pub head_clone_groups: Vec<Vec<CloneSpan>>,
+    /// The config file that the run names explicitly (`--config`). `None`
+    /// compares the config file that the loader finds from the root.
+    pub config_file: Option<&'a Path>,
 }
 
 /// The instance locations of a clone group, relative to `root`.
@@ -395,7 +398,9 @@ fn is_tool_config(rel: &str) -> bool {
 ///
 /// Returns the changes of the gate settings and seals. They do not depend on
 /// a rule severity, so a protected CI job can gate on them whatever the head
-/// config says.
+/// config says. The comparison runs also when no changed file is a config
+/// file: `--scope` can drop the config file from the changed files, and a
+/// `package.json` edit can change the content of an `npm:` extends source.
 fn detect_config_changes(
     input: &DiffRiskInput<'_>,
     source: &mut BaseSource,
@@ -412,7 +417,15 @@ fn detect_config_changes(
     // must start at the canonical analysis root to match them.
     let root = dunce::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf());
     let stop = source.git_root.clone();
-    let Some(head) = ConfigChain::resolve(&root, &stop, &mut read_head) else {
+    // The CLI reads a relative `--config` path from the working directory.
+    let config_file = input
+        .config_file
+        .map(|file| dunce::canonicalize(file).unwrap_or_else(|_| root.join(file)));
+    let resolve = |read: &mut dyn FnMut(&Path) -> ConfigRead| match &config_file {
+        Some(file) => ConfigChain::resolve_file(file, read),
+        None => ConfigChain::resolve(&root, &stop, read),
+    };
+    let Some(head) = resolve(&mut read_head) else {
         return Vec::new();
     };
     let mut read_base = |abs: &Path| match source.read(abs) {
@@ -420,19 +433,21 @@ fn detect_config_changes(
         BaseRead::Missing => ConfigRead::Missing,
         BaseRead::Error => ConfigRead::Unreadable,
     };
-    let Some(base) = ConfigChain::resolve(&root, &stop, &mut read_base) else {
-        let touched = head.files().any(|file| input.changed_files.contains(file));
-        return if touched {
-            policy_change::unresolved_base(&head, &root)
-        } else {
-            Vec::new()
-        };
+    let Some(base) = resolve(&mut read_base) else {
+        return policy_change::unresolved_base(&head, &root);
     };
+    let packages: Vec<&str> = base
+        .opaque_entries()
+        .iter()
+        .chain(head.opaque_entries())
+        .filter_map(|entry| policy_change::npm_package(entry))
+        .collect();
+    let packages_changed = manifests_name_a_package(input, source, &packages);
+    let policy_changes = policy_change::policy_changes(&base, &head, &root, packages_changed);
     let sides = ConfigSides { base, head };
     if !sides.touched_by(input.changed_files) {
-        return Vec::new();
+        return policy_changes;
     }
-    let policy_changes = policy_change::policy_changes(&sides.base, &sides.head, &root);
     // An opaque base source can set `weakened-tests`. `Off` keeps the head
     // severity and still marks the finding as one that no head comment hides.
     let min_severity = rule_severity::weakened_tests_severity(&sides.base).unwrap_or(Severity::Off);
@@ -453,6 +468,57 @@ fn detect_config_changes(
         });
     }
     policy_changes
+}
+
+/// Lockfile names. A changed line that names a package can change the
+/// installed version of the package.
+const LOCKFILE_NAMES: &[&str] = &[
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+];
+
+/// Whether a changed `package.json` or lockfile adds or removes a line that
+/// names one of `packages`. A file that cannot be read counts as a change.
+fn manifests_name_a_package(
+    input: &DiffRiskInput<'_>,
+    source: &mut BaseSource,
+    packages: &[&str],
+) -> bool {
+    if packages.is_empty() {
+        return false;
+    }
+    input.changed_files.iter().any(|abs| {
+        let name = abs.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let manifest = name == "package.json";
+        if !manifest && !LOCKFILE_NAMES.contains(&name) {
+            return false;
+        }
+        let Ok(head) = read_head(&source.git_root.clone(), abs) else {
+            return true;
+        };
+        let base = match source.read(abs) {
+            BaseRead::Content(text) => Some(text),
+            BaseRead::Missing => None,
+            BaseRead::Error => return true,
+        };
+        let (base, head) = (base.unwrap_or_default(), head.unwrap_or_default());
+        let names = |line: &str| {
+            packages.iter().any(|package| {
+                if manifest {
+                    line.contains(&format!("\"{package}\""))
+                } else {
+                    line.contains(package)
+                }
+            })
+        };
+        text::added_lines(&base, &head)
+            .iter()
+            .chain(&text::added_lines(&head, &base))
+            .any(|(_, line)| names(line))
+    })
 }
 
 fn detect_file(

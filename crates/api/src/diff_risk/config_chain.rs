@@ -52,8 +52,9 @@ pub struct ConfigChain {
     texts: FxHashMap<PathBuf, String>,
     /// The root config file, `None` when the side has no config file.
     root: Option<PathBuf>,
-    /// A label of each opaque source, sorted and without duplicates: the
-    /// `extends` entry of a package or a URL, else the absolute path.
+    /// A label of each opaque source in the order of resolution: the
+    /// `extends` entry of a package or a URL, else the absolute path. The
+    /// order is kept, because a later source wins the merge.
     opaque: Vec<String>,
 }
 
@@ -95,21 +96,12 @@ impl ConfigChain {
         stop: &Path,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
     ) -> Option<Self> {
-        let mut chain = Self::empty();
         let mut dir = Some(root);
         while let Some(current) = dir {
             for name in fallow_config::CONFIG_FILE_NAMES {
                 let abs = current.join(name);
                 match read(&abs) {
-                    ConfigRead::Content(text) => {
-                        let value = parse_object(&text)?;
-                        chain.texts.insert(abs.clone(), text);
-                        chain.root = Some(abs.clone());
-                        chain.order = chain.file_order(abs, value, read, 0)?;
-                        chain.opaque.sort_unstable();
-                        chain.opaque.dedup();
-                        return Some(chain);
-                    }
+                    ConfigRead::Content(text) => return Self::from_root(abs, text, read),
                     ConfigRead::Missing => {}
                     ConfigRead::Unreadable => return None,
                 }
@@ -118,6 +110,29 @@ impl ConfigChain {
                 .then(|| current.parent())
                 .flatten();
         }
+        Some(Self::empty())
+    }
+
+    /// Resolve the chain of a config file that the run names explicitly
+    /// (`--config`). A side without the file has no config file.
+    pub fn resolve_file(abs: &Path, read: &mut dyn FnMut(&Path) -> ConfigRead) -> Option<Self> {
+        match read(abs) {
+            ConfigRead::Content(text) => Self::from_root(abs.to_path_buf(), text, read),
+            ConfigRead::Missing => Some(Self::empty()),
+            ConfigRead::Unreadable => None,
+        }
+    }
+
+    fn from_root(
+        abs: PathBuf,
+        text: String,
+        read: &mut dyn FnMut(&Path) -> ConfigRead,
+    ) -> Option<Self> {
+        let mut chain = Self::empty();
+        let value = parse_object(&text)?;
+        chain.texts.insert(abs.clone(), text);
+        chain.root = Some(abs.clone());
+        chain.order = chain.file_order(abs, value, read, 0)?;
         Some(chain)
     }
 
@@ -130,8 +145,6 @@ impl ConfigChain {
         if !extends.is_empty() {
             chain.order.push(None);
             chain.opaque = extends;
-            chain.opaque.sort_unstable();
-            chain.opaque.dedup();
         }
         chain.order.push(Some(0));
         chain.values.push((abs.to_path_buf(), value));
@@ -248,7 +261,7 @@ impl ConfigChain {
         self.root.as_deref()
     }
 
-    /// The labels of the opaque sources, sorted and without duplicates.
+    /// The labels of the opaque sources, in the order of resolution.
     pub fn opaque_entries(&self) -> &[String] {
         &self.opaque
     }

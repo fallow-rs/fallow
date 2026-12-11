@@ -14197,16 +14197,16 @@ head_path?: (string | null)
  * The base value as the config file spells it. `null` when no source
  * sets the value, or when `base_known` is `false`.
  */
-before: {
-[k: string]: unknown
-}
+before: (null | boolean | number | string | unknown[] | {
+
+})
 /**
  * The head value as the config file spells it. `null` when no source
  * sets the value, or when `head_known` is `false`.
  */
-after: {
-[k: string]: unknown
-}
+after: (null | boolean | number | string | unknown[] | {
+
+})
 /**
  * `false` when Fallow cannot read the base value.
  */
