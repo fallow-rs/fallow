@@ -513,8 +513,12 @@ fn item_body(task: &MutationTask) -> ItemBody {
         _ => body.notes.push(stale_note(task)),
     }
     if let Some(authored) = &task.authored {
+        let mode = match authored.mode {
+            Some(fallow_output::AuthoredMutantMode::Overlay) => " (whole file)",
+            None => "",
+        };
         body.notes.push(format!(
-            "authored `{}` by {}: {}",
+            "authored `{}` by {}{mode}: {}",
             printable(&authored.id),
             printable(&authored.author),
             printable(&authored.intent)

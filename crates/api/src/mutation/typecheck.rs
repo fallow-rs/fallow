@@ -15,12 +15,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use fallow_engine::mutation::{MutationPlan, is_component_file};
+use fallow_engine::mutation::{AuthoredBinding, MutationPlan, is_component_file};
 use fallow_output::{
     MutantResult, MutantStatus, MutationRunIssue, MutationTypecheckOutput, MutationTypecheckSkip,
     MutationTypecheckSkipReason,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::type_aware::{TypecheckFile, TypecheckMutant, TypecheckOutcome};
 
@@ -51,6 +51,25 @@ impl SurvivorRequest {
 /// the tests.
 fn is_checked(result: &MutantResult) -> bool {
     result.status == MutantStatus::Survived || result.location.operator == "authored"
+}
+
+fn push_mutant<'a>(
+    files: &mut Vec<TypecheckFile>,
+    index_of: &mut FxHashMap<&'a str, usize>,
+    file: &'a str,
+    digest: &str,
+    mutant: TypecheckMutant,
+) {
+    if let Some(&index) = index_of.get(file) {
+        files[index].mutants.push(mutant);
+        return;
+    }
+    index_of.insert(file, files.len());
+    files.push(TypecheckFile {
+        path: file.to_owned(),
+        source_sha256: digest.to_owned(),
+        mutants: vec![mutant],
+    });
 }
 
 /// Splits the survivors of `results` into the request files and the
@@ -86,24 +105,66 @@ pub fn survivor_request(plan: &MutationPlan, results: &[MutantResult]) -> Surviv
             end: planned.mutant.span.1,
             replacement: planned.mutant.replacement.clone(),
         };
-        if let Some(&index) = index_of.get(planned.file.as_str()) {
-            request.files[index].mutants.push(mutant);
-            continue;
-        }
-        index_of.insert(planned.file.as_str(), request.files.len());
-        request.files.push(TypecheckFile {
-            path: planned.file.clone(),
-            source_sha256: (*digest).to_owned(),
-            mutants: vec![mutant],
-        });
+        push_mutant(
+            &mut request.files,
+            &mut index_of,
+            planned.file.as_str(),
+            digest,
+            mutant,
+        );
     }
     request
 }
 
+/// Builds a separate type-check request for the selected whole-file overlay
+/// edits of `plan`. Isolating overlay edits from [`survivor_request`] keeps
+/// scored survivor results, `typecheck` counts, and run `completion` unchanged
+/// if an overlay type-check fails.
+pub fn overlay_request(
+    plan: &MutationPlan,
+    selected_ids: &[String],
+    kill_matrix_targets: bool,
+) -> Vec<TypecheckFile> {
+    if kill_matrix_targets {
+        return Vec::new();
+    }
+    let selected: FxHashSet<&str> = selected_ids.iter().map(String::as_str).collect();
+    let mut files = Vec::new();
+    let mut index_of: FxHashMap<&str, usize> = FxHashMap::default();
+    for outcome in &plan.authored {
+        let AuthoredBinding::Overlay(overlay) = &outcome.binding else {
+            continue;
+        };
+        if !selected.is_empty() && !selected.contains(overlay.id.as_str()) {
+            continue;
+        }
+        let Some(digest) = outcome.source_sha256.as_deref() else {
+            continue;
+        };
+        if is_component_file(&outcome.file) {
+            continue;
+        }
+        let mutant = TypecheckMutant {
+            id: overlay.id.as_str().to_owned(),
+            start: overlay.region.0,
+            end: overlay.region.1,
+            replacement: overlay.replacement.clone(),
+        };
+        push_mutant(
+            &mut files,
+            &mut index_of,
+            outcome.file.as_str(),
+            digest,
+            mutant,
+        );
+    }
+    files
+}
+
 /// Applies the checker outcomes to `results` and returns the summary. Only a
-/// `survived` mutant can change: a compile error sets `compile_error` and
-/// the diagnostic codes, and a type hint sets `equivalence_hint` without a
-/// change of the status.
+/// `survived` or switch-authored mutant can change: a compile error sets
+/// `compile_error` and the diagnostic codes, and a type hint sets
+/// `equivalence_hint` without a change of the status.
 pub fn apply_outcomes(
     results: &mut [MutantResult],
     outcomes: Vec<(String, TypecheckOutcome)>,
@@ -195,6 +256,17 @@ pub struct TypecheckStep {
     pub elapsed: Duration,
 }
 
+/// The result of the isolated type check of whole-file overlay edits.
+pub struct OverlayTypecheckStep {
+    /// The mutant ids of the whole-file overlay edits that failed the check.
+    pub compile_errors: FxHashSet<String>,
+    /// The issue when the overlay type check failed. Recorded in `errors`
+    /// without changing scored `typecheck` counts or `completion`.
+    pub issue: Option<MutationRunIssue>,
+    /// The wall time of the check.
+    pub elapsed: Duration,
+}
+
 /// Type-checks the survivors of `results` when `enabled`, and applies the
 /// outcomes. After a failed check, `results` is unchanged and the step has
 /// an issue.
@@ -227,6 +299,62 @@ pub fn typecheck_survivors(
     };
     TypecheckStep {
         output: Some(output),
+        issue,
+        elapsed: started.elapsed(),
+    }
+}
+
+/// Collects the mutant ids of the overlay edits whose checker outcome is
+/// `CompileError`.
+pub fn overlay_compile_errors(outcomes: Vec<(String, TypecheckOutcome)>) -> FxHashSet<String> {
+    outcomes
+        .into_iter()
+        .filter_map(|(id, outcome)| {
+            matches!(outcome, TypecheckOutcome::CompileError(_)).then_some(id)
+        })
+        .collect()
+}
+
+/// Type-checks the selected whole-file overlay edits of `plan` in a separate
+/// sidecar call so a failure never discards scored survivor checks or marks
+/// `completion` as `partial`.
+pub fn typecheck_overlays(
+    enabled: bool,
+    root: &Path,
+    plan: &MutationPlan,
+    selected_ids: &[String],
+    kill_matrix_targets: bool,
+) -> OverlayTypecheckStep {
+    let started = Instant::now();
+    if !enabled {
+        return OverlayTypecheckStep {
+            compile_errors: FxHashSet::default(),
+            issue: None,
+            elapsed: Duration::ZERO,
+        };
+    }
+    let files = overlay_request(plan, selected_ids, kill_matrix_targets);
+    if files.is_empty() {
+        return OverlayTypecheckStep {
+            compile_errors: FxHashSet::default(),
+            issue: None,
+            elapsed: Duration::ZERO,
+        };
+    }
+    let (compile_errors, issue) = match crate::type_aware::typecheck_mutants(root, &files) {
+        Ok(outcomes) => (overlay_compile_errors(outcomes), None),
+        Err(_) => (
+            FxHashSet::default(),
+            Some(MutationRunIssue {
+                code: "overlay-typecheck-failed".to_owned(),
+                message: "the type check of the whole-file overlay edits failed, so the overlay edits keep their test status".to_owned(),
+                mutant_id: None,
+                stderr_tail: None,
+            }),
+        ),
+    };
+    OverlayTypecheckStep {
+        compile_errors,
         issue,
         elapsed: started.elapsed(),
     }
@@ -564,5 +692,93 @@ mod tests {
         );
         assert_eq!(issue.code, "typecheck-failed");
         assert!(issue.message.ends_with("the companion exited with code 1"));
+    }
+
+    #[test]
+    fn overlay_typecheck_is_isolated_from_scored_survivor_requests() {
+        use fallow_engine::mutation::{AuthoredOutcome, AuthoredOverlay};
+        let mut plan = plan_with(&["src/a.ts"]);
+        let overlay = |key: &str, file: &str, id: &str| AuthoredOutcome {
+            key: key.to_owned(),
+            file: file.to_owned(),
+            source_sha256: Some("cd".repeat(32)),
+            binding: AuthoredBinding::Overlay(AuthoredOverlay {
+                id: MutantId(id.to_owned()),
+                region: (0, 5),
+                replacement: "wrong".to_owned(),
+                line: 1,
+                column: 0,
+                changes_imports: false,
+            }),
+        };
+        plan.authored = vec![
+            overlay("same-file", "src/a.ts", "ov-same"),
+            overlay("overlay-only", "src/limit.ts", "ov-only"),
+        ];
+        let results = vec![result("m0", MutantStatus::Survived)];
+
+        let scored = survivor_request(&plan, &results);
+        assert_eq!(scored.files.len(), 1);
+        assert_eq!(scored.files[0].mutants.len(), 1);
+        assert_eq!(scored.files[0].mutants[0].id, "m0");
+
+        let overlays = overlay_request(&plan, &[], false);
+        assert_eq!(overlays.len(), 2);
+        assert_eq!(overlays[0].path, "src/a.ts");
+        assert_eq!(overlays[0].mutants[0].id, "ov-same");
+        assert_eq!(overlays[1].path, "src/limit.ts");
+        assert_eq!(overlays[1].mutants[0].id, "ov-only");
+
+        let filtered = overlay_request(&plan, &["ov-only".to_owned()], false);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].mutants[0].id, "ov-only");
+        assert!(overlay_request(&plan, &[], true).is_empty());
+
+        let errors = overlay_compile_errors(vec![
+            (
+                "ov-same".to_owned(),
+                TypecheckOutcome::CompileError(vec![2322]),
+            ),
+            (
+                "ov-only".to_owned(),
+                TypecheckOutcome::Hinted(MutantEquivalenceHint::TypeNonNullish),
+            ),
+        ]);
+        assert!(errors.contains("ov-same"));
+        assert!(!errors.contains("ov-only"));
+    }
+
+    #[test]
+    fn overlay_typecheck_failure_does_not_fail_scored_typecheck() {
+        use fallow_engine::mutation::{AuthoredOutcome, AuthoredOverlay};
+        let mut plan = plan_with(&["src/Button.vue"]);
+        plan.authored = vec![AuthoredOutcome {
+            key: "ov".to_owned(),
+            file: "src/limit.ts".to_owned(),
+            source_sha256: Some("cd".repeat(32)),
+            binding: AuthoredBinding::Overlay(AuthoredOverlay {
+                id: MutantId("ov-1".to_owned()),
+                region: (0, 5),
+                replacement: "wrong".to_owned(),
+                line: 1,
+                column: 0,
+                changes_imports: false,
+            }),
+        }];
+        let mut results = vec![result("m0", MutantStatus::Survived)];
+        results[0].location.file = "src/Button.vue".to_owned();
+
+        let scored = typecheck_survivors(true, Path::new("/nonexistent"), &plan, &mut results);
+        assert!(scored.issue.is_none());
+        let output = scored.output.expect("a summary");
+        assert!(output.completed);
+        assert_eq!(output.survivors, 1);
+
+        let overlay = typecheck_overlays(true, Path::new("/nonexistent"), &plan, &[], false);
+        assert!(overlay.compile_errors.is_empty());
+        assert_eq!(
+            overlay.issue.as_ref().map(|issue| issue.code.as_str()),
+            Some("overlay-typecheck-failed")
+        );
     }
 }

@@ -768,3 +768,121 @@ fn stale_tasks_preserve_saved_logger_classification_behind_regular_strings() {
     assert_eq!(ids, ["relational", "regular-string", "logger-removed"]);
     assert_eq!(batch.summary.stale, 3);
 }
+
+fn overlay_and_356_report(
+    source: &str,
+    overlay_spec: &fallow_api::AuthoredMutantSpec,
+    switch_spec: &fallow_api::AuthoredMutantSpec,
+) -> SavedReport {
+    let sha = sha256_hex(source.as_bytes());
+    serde_json::from_value(serde_json::json!({
+        "kind": "mutation",
+        "mutants": [],
+        "authored": {
+            "counts": { "total": 2, "detected": 0, "survived": 2, "does_not_apply": 0, "other": 0 },
+            "mutants": [
+                {
+                    "id": "limit-raised",
+                    "author": "reviewer",
+                    "intent": "the retry admits a fourth attempt",
+                    "file": "src/math.ts",
+                    "patch_sha256": fallow_api::authored_patch_sha256(overlay_spec),
+                    "source_sha256": sha,
+                    "status": "survived",
+                    "result": {
+                        "mutant_id": "9c1f0a2b7d3e4f56",
+                        "line": 1,
+                        "column": 0,
+                        "span": [0, 23],
+                        "mode": "overlay",
+                        "covering_tests": ["test/retry.test.ts::retries"]
+                    }
+                },
+                {
+                    "id": "positive-zero",
+                    "author": "reviewer",
+                    "intent": "zero counts as positive",
+                    "file": "src/math.ts",
+                    "patch_sha256": fallow_api::authored_patch_sha256(switch_spec),
+                    "source_sha256": sha,
+                    "status": "survived",
+                    "result": {
+                        "mutant_id": "00000000000000aa",
+                        "line": 3,
+                        "column": 9,
+                        "function": "isPositive",
+                        "covering_tests": ["test/math.test.ts::positive"]
+                    }
+                }
+            ]
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn an_overlay_authored_survivor_carries_mode_while_a_356_report_omits_it() {
+    let source =
+        "export const LIMIT = 3;\nexport function isPositive(n: number) {\n  return n > 0;\n}\n";
+    let dir = project(source);
+    let overlay_spec = fallow_api::AuthoredMutantSpec {
+        id: "limit-raised".to_owned(),
+        source: "src/math.ts".to_owned(),
+        find: "export const LIMIT = 3;".to_owned(),
+        replace: "export const LIMIT = 4;".to_owned(),
+        intent: "the retry admits a fourth attempt".to_owned(),
+        author: "reviewer".to_owned(),
+        source_sha256: None,
+    };
+    let switch_spec = authored_spec("n >= 0");
+    let report = overlay_and_356_report(source, &overlay_spec, &switch_spec);
+    let document: AuthoredDocument = [
+        ("limit-raised".to_owned(), overlay_spec),
+        ("positive-zero".to_owned(), switch_spec),
+    ]
+    .into_iter()
+    .collect();
+
+    let batch = tasks(&report, dir.path(), &document, &|_, _| None).unwrap();
+    assert_eq!(batch.tasks.len(), 2);
+    let overlay_task = batch
+        .tasks
+        .iter()
+        .find(|task| task.mutant_id == "9c1f0a2b7d3e4f56")
+        .unwrap();
+    assert_eq!(
+        overlay_task.authored.as_ref().unwrap().mode,
+        Some(fallow_output::AuthoredMutantMode::Overlay)
+    );
+    assert_eq!(
+        overlay_task.original_lines.as_deref(),
+        Some("export const LIMIT = 3;")
+    );
+    assert_eq!(
+        overlay_task.mutated_lines.as_deref(),
+        Some("export const LIMIT = 4;")
+    );
+    assert_eq!(overlay_task.covering_test_files, ["test/retry.test.ts"]);
+
+    let switch_task = batch
+        .tasks
+        .iter()
+        .find(|task| task.mutant_id == "00000000000000aa")
+        .unwrap();
+    assert_eq!(switch_task.authored.as_ref().unwrap().mode, None);
+    let serialized = serde_json::to_value(&batch).unwrap();
+    assert_eq!(serialized["tasks"][0]["authored"]["mode"], "overlay");
+    assert!(serialized["tasks"][1]["authored"].get("mode").is_none());
+
+    let text = render_text(&batch);
+    assert!(
+        text.contains(
+            "authored `limit-raised` by reviewer (whole file): the retry admits a fourth attempt"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("authored `positive-zero` by reviewer: zero counts as positive"),
+        "{text}"
+    );
+}

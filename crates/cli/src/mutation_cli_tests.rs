@@ -3008,6 +3008,88 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
 }
 
 #[test]
+fn recheck_merge_preserves_overlay_mode_on_new_and_carried_entries() {
+    use fallow_output::{
+        AuthoredMutantMode, AuthoredMutantResult, AuthoredMutantRun, AuthoredMutantStatus,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = "export const LIMIT = 3;\n";
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/limit.ts"), source).unwrap();
+    let sha = crate::mutation_inspect::sha256_hex(source.as_bytes());
+    let spec = |id: &str| fallow_api::AuthoredMutantSpec {
+        id: id.to_owned(),
+        source: "src/limit.ts".to_owned(),
+        find: "LIMIT = 3".to_owned(),
+        replace: "LIMIT = 4".to_owned(),
+        intent: "raise limit".to_owned(),
+        author: "reviewer".to_owned(),
+        source_sha256: None,
+    };
+    let overlay_entry = |id: &str, status: AuthoredMutantStatus| AuthoredMutantResult {
+        id: id.to_owned(),
+        author: "reviewer".to_owned(),
+        intent: "raise limit".to_owned(),
+        file: "src/limit.ts".to_owned(),
+        patch_sha256: fallow_api::authored_patch_sha256(&spec(id)),
+        source_sha256: Some(sha.clone()),
+        status,
+        reason: None,
+        result: Some(AuthoredMutantRun {
+            mutant_id: format!("{id}-mutant"),
+            line: 1,
+            column: 13,
+            span: Some((13, 22)),
+            function: None,
+            mode: Some(AuthoredMutantMode::Overlay),
+            killed_by: None,
+            covering_tests: vec!["test/limit.test.ts::checks".to_owned()],
+        }),
+    };
+    let saved = serde_json::json!({
+        "kind": "mutation",
+        "mutants": [],
+        "authored": { "mutants": [
+            overlay_entry("ov-carried", AuthoredMutantStatus::Survived),
+            overlay_entry("ov-rerun", AuthoredMutantStatus::Survived),
+        ] },
+    });
+    let path = dir.path().join("report.json");
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let document = [spec("ov-carried"), spec("ov-rerun")]
+        .into_iter()
+        .map(|spec| (spec.id.clone(), spec))
+        .collect();
+    let selection =
+        recheck::select(&path, dir.path(), &["ov-rerun".to_owned()], Some(&document)).unwrap();
+    let mut run = report(Vec::new(), Vec::new());
+    run.authored = Some(fallow_output::MutationAuthoredOutput::new(vec![
+        overlay_entry("ov-rerun", AuthoredMutantStatus::Killed),
+    ]));
+
+    let recheck = selection.merge_into(&mut run);
+
+    let authored = run.authored.as_ref().unwrap();
+    assert_eq!(authored.mutants.len(), 2);
+    assert_eq!(authored.mutants[0].id, "ov-carried");
+    assert_eq!(authored.mutants[0].status, AuthoredMutantStatus::Survived);
+    assert_eq!(
+        authored.mutants[0].result.as_ref().and_then(|r| r.mode),
+        Some(AuthoredMutantMode::Overlay)
+    );
+    assert_eq!(authored.mutants[1].id, "ov-rerun");
+    assert_eq!(authored.mutants[1].status, AuthoredMutantStatus::Killed);
+    assert_eq!(
+        authored.mutants[1].result.as_ref().and_then(|r| r.mode),
+        Some(AuthoredMutantMode::Overlay)
+    );
+    assert_eq!(recheck.carried, 1);
+    assert_eq!(recheck.killed, 1);
+    assert_eq!(recheck.mutants[0].authored_id.as_deref(), Some("ov-rerun"));
+    assert_eq!(recheck.mutants[0].mutant_id, "ov-rerun-mutant");
+}
+
+#[test]
 fn unranked_human_survivors_order_behavioral_before_string_and_logger_noise() {
     let mut logger_removed = mutant("m-logger", "src/a.ts", 1, MutantStatus::Survived);
     logger_removed.location.rank = None;

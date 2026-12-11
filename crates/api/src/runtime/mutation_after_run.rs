@@ -8,11 +8,14 @@ use super::mutation_observe::apply_causes;
 use super::mutation_record::settle_recording;
 use super::mutation_witness::search_witnesses;
 use crate::mutation::MutationRunOptions;
-use crate::mutation::typecheck::{TypecheckStep, typecheck_survivors};
+use crate::mutation::typecheck::{
+    OverlayTypecheckStep, TypecheckStep, typecheck_overlays, typecheck_survivors,
+};
 
 /// The steps after the mutant runs that add facts to the results.
 pub(super) struct AfterRun {
     pub(super) typecheck: TypecheckStep,
+    pub(super) overlay_typecheck: OverlayTypecheckStep,
     pub(super) recording: Option<fallow_output::MutationRecordingOutput>,
     pub(super) survivor_causes: Option<fallow_output::MutationSurvivorCausesOutput>,
     /// The base and head replay of each `reverted-change` mutant, by mutant
@@ -36,6 +39,13 @@ pub(super) fn after_run_passes(
         planned.resolved.root(),
         &planned.plan,
         results,
+    );
+    let overlay_typecheck = typecheck_overlays(
+        options.typecheck,
+        planned.resolved.root(),
+        &planned.plan,
+        &options.mutant_ids,
+        !options.kill_matrix_targets.is_empty(),
     );
     let survivor_causes = apply_causes(execution.observe.as_ref(), results);
     let recording = settle_recording(options, &planned.cache_dir, execution.record.as_ref());
@@ -65,6 +75,7 @@ pub(super) fn after_run_passes(
     };
     AfterRun {
         typecheck,
+        overlay_typecheck,
         recording,
         survivor_causes,
         divergences,
@@ -88,17 +99,17 @@ pub(super) fn scored_results<'p>(
     let mut results =
         crate::mutation::report::mutant_results(&planned.plan, execution.outcome.as_ref());
     let mut after = after_run_passes(options, planned, execution, &mut results);
-    let (plan, results, authored) = crate::mutation::authored::split(
-        &planned.plan,
-        &options.authored,
-        results,
-        execution
+    let overlays = crate::mutation::authored::OverlaySplit {
+        results: execution
             .outcome
             .as_ref()
             .map(|outcome| &outcome.overlay_results),
-        &options.mutant_ids,
-        !options.kill_matrix_targets.is_empty(),
-    );
+        compile_errors: &after.overlay_typecheck.compile_errors,
+        selected_ids: &options.mutant_ids,
+        kill_matrix_targets: !options.kill_matrix_targets.is_empty(),
+    };
+    let (plan, results, authored) =
+        crate::mutation::authored::split(&planned.plan, &options.authored, results, &overlays);
     if authored.is_some() {
         after.survivor_causes = after.survivor_causes.map(|causes| {
             fallow_output::MutationSurvivorCausesOutput::count(&results, causes.error)

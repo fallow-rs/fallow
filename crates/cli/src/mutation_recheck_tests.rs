@@ -383,3 +383,56 @@ fn an_authored_recheck_needs_the_document_patch_and_the_report_source() {
         Some("FALLOW_MUTATION_SOURCE_CHANGED")
     );
 }
+
+#[test]
+fn recheck_selects_open_overlay_entries_and_skips_earlier_not_switchable() {
+    let mut overlay = authored_entry("ov-open", "survived", &current_sha());
+    overlay["result"]["mode"] = serde_json::json!("overlay");
+    let not_switchable = serde_json::json!({
+        "id": "old-not-switchable",
+        "author": "reviewer",
+        "intent": "old entry",
+        "file": "src/a.ts",
+        "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec("old-not-switchable", "a - b")),
+        "source_sha256": current_sha(),
+        "status": "does_not_apply",
+        "reason": "not-switchable",
+    });
+    let no_runtime = serde_json::json!({
+        "id": "type-only",
+        "author": "reviewer",
+        "intent": "type only",
+        "file": "src/a.ts",
+        "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec("type-only", "a - b")),
+        "source_sha256": current_sha(),
+        "status": "does_not_apply",
+        "reason": "no-runtime-change",
+    });
+    let value = authored_report(&[], &[overlay, not_switchable, no_runtime]);
+    let (dir, path) = project(&value);
+    let doc = document(&[
+        authored_spec("ov-open", "a - b"),
+        authored_spec("old-not-switchable", "a - b"),
+        authored_spec("type-only", "a - b"),
+    ]);
+
+    let selection = select(&path, dir.path(), &[], Some(&doc)).unwrap();
+    assert_eq!(selection.mutant_ids(), ["ov-open-mutant"]);
+    assert_eq!(selection.authored_specs().len(), 1);
+    assert_eq!(selection.authored_specs()[0].id, "ov-open");
+
+    let by_id = select(&path, dir.path(), &["ov-open".to_owned()], Some(&doc)).unwrap();
+    assert_eq!(by_id.mutant_ids(), ["ov-open-mutant"]);
+
+    let error = select(
+        &path,
+        dir.path(),
+        &["old-not-switchable".to_owned()],
+        Some(&doc),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.code.as_deref(),
+        Some("FALLOW_MUTATION_UNKNOWN_MUTANT")
+    );
+}

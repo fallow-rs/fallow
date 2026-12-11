@@ -6,7 +6,7 @@ use std::path::Path;
 use fallow_engine::mutation::{AuthoredBinding, MutantDisposition, MutationPlan, Operator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::mutation::{ProgrammaticResult, run_files};
+use super::mutation::{ProgrammaticResult, mutation_error, run_files};
 use crate::mutation::authored_run_dir::{AuthoredRunDir, write_authored_run_dir};
 use crate::mutation::run_dir::{RunDir, RunFile, write_run_dir};
 use crate::mutation::scheduler::{
@@ -118,6 +118,53 @@ pub fn validated_authored(
     let mut copy = options.clone();
     crate::mutation::validate_authored_mutants(&mut copy.authored)?;
     Ok(Some(copy))
+}
+
+/// Refuses a requested mutant id that the plan does not have. The id of a
+/// mutant changes when its source changes.
+pub(super) fn guard_mutant_ids(
+    options: &MutationRunOptions,
+    plan: &MutationPlan,
+) -> ProgrammaticResult<()> {
+    if options.mutant_ids.is_empty() {
+        return Ok(());
+    }
+    let planned: FxHashSet<&str> = plan
+        .mutants
+        .iter()
+        .map(|mutant| mutant.mutant.id.as_str())
+        .chain(
+            plan.authored
+                .iter()
+                .filter_map(|outcome| match &outcome.binding {
+                    AuthoredBinding::Overlay(overlay) => Some(overlay.id.as_str()),
+                    _ => None,
+                }),
+        )
+        .collect();
+    let mut missing: Vec<&str> = options
+        .mutant_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !planned.contains(id))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    missing.sort_unstable();
+    missing.dedup();
+    Err(mutation_error(
+        "FALLOW_MUTATION_UNKNOWN_MUTANT",
+        format!(
+            "the plan has no mutant with the {} {}",
+            if missing.len() == 1 { "id" } else { "ids" },
+            missing.join(", ")
+        ),
+    )
+    .with_context("mutation.mutantId")
+    .with_help(
+        "a mutant id changes when its source changes; run `fallow mutation` again for new ids",
+    ))
 }
 
 /// True when a mutant of `plan` kept its first status without a retry. The

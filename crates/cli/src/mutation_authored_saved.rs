@@ -92,6 +92,7 @@ pub fn authored_ref(entry: &AuthoredMutantResult) -> MutationAuthoredRef {
         id: entry.id.clone(),
         author: entry.author.clone(),
         intent: entry.intent.clone(),
+        mode: entry.result.as_ref().and_then(|result| result.mode),
     }
 }
 
