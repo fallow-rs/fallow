@@ -20,6 +20,7 @@
 pub mod clones;
 mod config_chain;
 mod config_change;
+mod npm_source;
 mod policy_change;
 pub mod rule_severity;
 pub mod text;
@@ -418,9 +419,17 @@ fn detect_config_changes(
     let root = dunce::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf());
     let stop = source.git_root.clone();
     // The CLI reads a relative `--config` path from the working directory.
-    let config_file = input
-        .config_file
-        .map(|file| dunce::canonicalize(file).unwrap_or_else(|_| root.join(file)));
+    // Only the parent directory is canonical: a symlink at the named path
+    // must not move the base read to another file.
+    let config_file = input.config_file.map(|file| {
+        let abs = std::env::current_dir().map_or_else(|_| root.join(file), |cwd| cwd.join(file));
+        match (abs.parent(), abs.file_name()) {
+            (Some(parent), Some(name)) => {
+                dunce::canonicalize(parent).map_or_else(|_| abs.clone(), |parent| parent.join(name))
+            }
+            _ => abs.clone(),
+        }
+    });
     let resolve = |read: &mut dyn FnMut(&Path) -> ConfigRead| match &config_file {
         Some(file) => ConfigChain::resolve_file(file, read),
         None => ConfigChain::resolve(&root, &stop, read),
@@ -470,54 +479,24 @@ fn detect_config_changes(
     policy_changes
 }
 
-/// Lockfile names. A changed line that names a package can change the
-/// installed version of the package.
-const LOCKFILE_NAMES: &[&str] = &[
-    "package-lock.json",
-    "npm-shrinkwrap.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lock",
-];
-
-/// Whether a changed `package.json` or lockfile adds or removes a line that
-/// names one of `packages`. A file that cannot be read counts as a change.
+/// Whether a changed file can install other content for one of `packages`
+/// (see [`npm_source`]).
 fn manifests_name_a_package(
     input: &DiffRiskInput<'_>,
     source: &mut BaseSource,
     packages: &[&str],
 ) -> bool {
-    if packages.is_empty() {
-        return false;
-    }
-    input.changed_files.iter().any(|abs| {
-        let name = abs.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        let manifest = name == "package.json";
-        if !manifest && !LOCKFILE_NAMES.contains(&name) {
-            return false;
-        }
-        let Ok(head) = read_head(&source.git_root.clone(), abs) else {
-            return true;
-        };
+    let git_root = source.git_root.clone();
+    let mut paths: Vec<&Path> = input.changed_files.iter().map(PathBuf::as_path).collect();
+    paths.sort_unstable();
+    npm_source::packages_changed(paths, packages, &mut |abs| {
+        let head = read_head(&git_root, abs).ok()?.unwrap_or_default();
         let base = match source.read(abs) {
-            BaseRead::Content(text) => Some(text),
-            BaseRead::Missing => None,
-            BaseRead::Error => return true,
+            BaseRead::Content(text) => text,
+            BaseRead::Missing => String::new(),
+            BaseRead::Error => return None,
         };
-        let (base, head) = (base.unwrap_or_default(), head.unwrap_or_default());
-        let names = |line: &str| {
-            packages.iter().any(|package| {
-                if manifest {
-                    line.contains(&format!("\"{package}\""))
-                } else {
-                    line.contains(package)
-                }
-            })
-        };
-        text::added_lines(&base, &head)
-            .iter()
-            .chain(&text::added_lines(&head, &base))
-            .any(|(_, line)| names(line))
+        Some((base, head))
     })
 }
 

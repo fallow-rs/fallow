@@ -380,7 +380,7 @@ pub(crate) fn shared_diff_raw() -> Option<&'static str> {
 /// `--diff-file pr.diff` or `--diff-stdin`). `None` when no shared diff was
 /// loaded.
 #[must_use]
-pub(crate) fn shared_diff_source_label() -> Option<&'static str> {
+fn shared_diff_source_label() -> Option<&'static str> {
     SHARED_DIFF
         .get()
         .and_then(|v| v.as_ref())

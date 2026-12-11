@@ -863,8 +863,11 @@ line states exit code 0.
   gives an `unknown` record, unless the opaque labels (in resolution order)
   and the readable values are the same on both sides, the base value is the
   default, or the head value is the most strict value. An `npm:` source
-  counts as changed when a changed `package.json` or lockfile line names its
-  package. An opaque base source that leaves the chain or changes gives an
+  counts as changed when a changed install file can give it other content
+  (`crates/api/src/diff_risk/npm_source.rs`): a `package.json` or lockfile
+  entry of the package, or any change of a file that changes every install,
+  such as `.npmrc`, `pnpm-workspace.yaml` or a patch. The detector reads a
+  `--config` path without following a symlink at that path. An opaque base source that leaves the chain or changes gives an
   `unknown` seal record, because it can hold a seal. An armed
   `policy-relaxed` gate fails on an `unknown` record. Two scans are local to
   the brief
