@@ -1,0 +1,3 @@
+### Fixed
+
+- **Fallow now names anonymous callbacks from template literals with substitutions.** Before, Fallow gave those callbacks `<arrow>` or `<anonymous>`, so two tests in one file collided under `--baseline-mode identity`. Now Fallow builds names such as `test("scenario A ${mode}")` from the literal text and each substitution source. Fallow applies the same rule to `Effect.fn` span names. Save any `--baseline-mode identity` baseline again if it holds an `<arrow>` entry for such a callback. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6165](https://github.com/fallow-rs/fallow/issues/6165))

@@ -1242,3 +1242,31 @@ fn a_root_frame_does_not_move_any_per_function_number() {
     );
     assert_eq!(module.cognitive, 1);
 }
+
+#[test]
+fn template_literal_test_titles_name_their_callbacks() {
+    let results = analyze(
+        "const mode = 'fast';\n\
+         test(`scenario A ${mode}`, () => { if (mode) {} });\n\
+         test(`scenario B ${mode}`, () => { if (mode) {} });",
+    );
+    let all = names(&results);
+    assert!(!all.contains(&"<arrow>"), "{all:?}");
+    assert!(all.contains(&"test(\"scenario A ${mode}\")"), "{all:?}");
+    assert!(all.contains(&"test(\"scenario B ${mode}\")"), "{all:?}");
+}
+
+#[test]
+fn template_titles_do_not_rename_named_generators() {
+    let results = analyze(
+        "function load() { return Effect.fn(`Users.${op}`)(function* () { if (op) {} }); }\n\
+         on(`event ${id}`, wrap(\"old\", function* () { if (id) {} }));\n\
+         Effect.fn(`a.${b}`)(wrap(\"inner\", function* () { if (b) {} }));",
+    );
+    let all = names(&results);
+    assert_eq!(all.iter().filter(|n| **n == "load").count(), 2, "{all:?}");
+    assert!(all.contains(&"wrap(\"old\")"), "{all:?}");
+    assert!(all.contains(&"wrap(\"inner\")"), "{all:?}");
+    assert!(!all.contains(&"Users.${op}"), "{all:?}");
+    assert!(!all.contains(&"on(\"event ${id}\")"), "{all:?}");
+}

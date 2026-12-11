@@ -44,6 +44,7 @@ use fallow_types::extract::{
     ComplexityContributionKind, ComplexityMetric, FunctionComplexity,
 };
 
+use crate::complexity_names::NameReach;
 use crate::split_facts::{NO_UNIT, SplitRecorder};
 use crate::{complexity_names, js_text::JsText};
 
@@ -597,12 +598,13 @@ impl<'a> ComplexityVisitor<'a> {
         call: &CallExpression<'_>,
         named: &impl std::ops::RangeBounds<usize>,
         identity: &FunctionIdentity,
+        reach: NameReach,
     ) {
         self.visit_expression(&call.callee);
         for (index, argument) in call.arguments.iter().enumerate() {
             let offered = named.contains(&index)
                 && self.pending_identity.is_none()
-                && self.offer_context_name(argument, identity);
+                && self.offer_context_name(argument, identity, reach);
             self.visit_argument(argument);
             if offered {
                 self.pending_identity = None;
@@ -612,14 +614,23 @@ impl<'a> ComplexityVisitor<'a> {
     }
 
     /// Offer `identity` to one argument. Returns whether the argument can take
-    /// it.
-    fn offer_context_name(&mut self, argument: &Argument<'_>, identity: &FunctionIdentity) -> bool {
+    /// it. A name with [`NameReach::DirectFunctions`] reaches no call
+    /// argument, because the call can name its own generator.
+    fn offer_context_name(
+        &mut self,
+        argument: &Argument<'_>,
+        identity: &FunctionIdentity,
+        reach: NameReach,
+    ) -> bool {
         if matches!(
             argument,
             Argument::FunctionExpression(_) | Argument::ArrowFunctionExpression(_)
         ) {
             self.pending_identity = Some(identity.clone());
             return true;
+        }
+        if reach == NameReach::DirectFunctions {
+            return false;
         }
         let Some(call) = argument
             .as_expression()
@@ -1094,19 +1105,23 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
             .map_or((NO_UNIT, 0), |frame| (frame.unit, frame.nesting_level));
         self.split.call(unit, nesting, call, self.source);
         if let Some(identity) = self.take_named_generator_call(call.span) {
-            let identity =
-                complexity_names::span_name(call).map_or(identity, FunctionIdentity::from_context);
+            let identity = match complexity_names::span_name(call, self.source) {
+                Some(span) if span.reach == NameReach::Calls => {
+                    FunctionIdentity::from_context(span.name)
+                }
+                _ => identity,
+            };
             self.visit_call_with_named_generators(call, &identity);
             return;
         }
-        if let Some(span) = complexity_names::span_name(call) {
-            let identity = FunctionIdentity::from_context(span);
-            self.visit_call_with_context_name(call, &SPAN_NAMED_ARGUMENTS, &identity);
+        if let Some(span) = complexity_names::span_name(call, self.source) {
+            let identity = FunctionIdentity::from_context(span.name);
+            self.visit_call_with_context_name(call, &SPAN_NAMED_ARGUMENTS, &identity, span.reach);
             return;
         }
-        if let Some(name) = complexity_names::string_keyed_call_name(call) {
-            let identity = FunctionIdentity::from_context(name);
-            self.visit_call_with_context_name(call, &STRING_KEYED_ARGUMENTS, &identity);
+        if let Some(name) = complexity_names::string_keyed_call_name(call, self.source) {
+            let identity = FunctionIdentity::from_context(name.name);
+            self.visit_call_with_context_name(call, &STRING_KEYED_ARGUMENTS, &identity, name.reach);
             return;
         }
         walk::walk_call_expression(self, call);
