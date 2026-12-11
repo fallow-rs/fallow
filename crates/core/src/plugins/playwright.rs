@@ -292,8 +292,11 @@ impl<T: Clone> ScopeValue<T> {
 /// A `testMatch` value that the plugin can read.
 #[derive(Clone)]
 enum TestMatch {
-    /// Globs relative to `testDir`.
+    /// Globs relative to `testDir`. An empty array selects no file.
     Globs(Vec<String>),
+    /// The globs of an array that also has items that the plugin cannot
+    /// read, such as a call or a spread of a variable.
+    Partial(Vec<String>),
     /// A regular expression or a glob that a `testDir`-relative glob cannot
     /// show. Any script file below `testDir` can match it.
     AnyScript,
@@ -349,9 +352,12 @@ fn test_entry_patterns(
         let test_dir = match (scope.test_dir, &scope.test_match) {
             (ScopeValue::Static(test_dir), _) => test_dir,
             // Playwright uses the config directory when `testDir` is not set.
-            // Only a static `testMatch` narrows that directory enough to give
+            // Only `testMatch` globs narrow that directory enough to give
             // entries; the conventional directories stay as a fallback.
-            (ScopeValue::Absent, ScopeValue::Static(_)) => {
+            (
+                ScopeValue::Absent,
+                ScopeValue::Static(TestMatch::Globs(_) | TestMatch::Partial(_)),
+            ) => {
                 patterns.extend(conventional_test_dir_patterns());
                 ".".to_string()
             }
@@ -373,30 +379,26 @@ fn test_entry_patterns(
             let glob = case_insensitive_glob(DEFAULT_TEST_MATCH_GLOB);
             PathRule::new(format!("{prefix}**/{glob}"))
         };
-        match scope.test_match {
-            ScopeValue::Absent => patterns.push(default_test_files()),
-            ScopeValue::Dynamic if holds_config => patterns.push(default_test_files()),
-            ScopeValue::Static(TestMatch::Globs(globs))
-                if globs
-                    .iter()
-                    .all(|glob| matches_only_below_test_dir(glob, &test_dir_names)) =>
-            {
-                for glob in globs {
-                    let glob = glob.strip_prefix("**/").unwrap_or(&glob);
-                    let rewritten = fallow_config::extglob::rewrite_include(glob);
-                    let below_test_dir =
-                        |glob: &str| format!("{prefix}**/{}", case_insensitive_glob(glob));
-                    patterns.push(
-                        PathRule::new(below_test_dir(&rewritten.include)).with_excluded_globs(
-                            rewritten
-                                .excludes
-                                .iter()
-                                .map(|exclude| below_test_dir(exclude)),
-                        ),
-                    );
-                }
-            }
-            ScopeValue::Static(_) | ScopeValue::Dynamic => {
+        let below_test_dir = |globs: &[String]| {
+            globs
+                .iter()
+                .all(|glob| matches_only_below_test_dir(glob, &test_dir_names))
+                .then(|| test_match_rules(globs, &prefix))
+        };
+        let rules = match &scope.test_match {
+            ScopeValue::Absent => Some(vec![default_test_files()]),
+            ScopeValue::Dynamic if holds_config => Some(vec![default_test_files()]),
+            ScopeValue::Static(TestMatch::Globs(globs)) => below_test_dir(globs),
+            ScopeValue::Static(TestMatch::Partial(globs)) if holds_config => below_test_dir(globs)
+                .map(|mut rules| {
+                    rules.push(default_test_files());
+                    rules
+                }),
+            ScopeValue::Static(_) | ScopeValue::Dynamic => None,
+        };
+        match rules {
+            Some(rules) => patterns.extend(rules),
+            None => {
                 patterns.push(PathRule::new(format!(
                     "{prefix}**/*.{TEST_FILE_EXTENSIONS}"
                 )));
@@ -406,16 +408,46 @@ fn test_entry_patterns(
     Some(patterns)
 }
 
-/// The lowercase directory names of the absolute `testDir` and of each
-/// parent directory.
-fn path_names(test_dir: &Path) -> Vec<String> {
-    test_dir
-        .components()
-        .filter_map(|component| match component {
-            std::path::Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
-            _ => None,
+/// The entry rules of `testMatch` globs below the `testDir` prefix.
+fn test_match_rules(globs: &[String], prefix: &str) -> Vec<PathRule> {
+    globs
+        .iter()
+        .map(|glob| {
+            let glob = glob.strip_prefix("**/").unwrap_or(glob);
+            let rewritten = fallow_config::extglob::rewrite_include(glob);
+            let below_test_dir = |glob: &str| format!("{prefix}**/{}", case_insensitive_glob(glob));
+            PathRule::new(below_test_dir(&rewritten.include)).with_excluded_globs(
+                rewritten
+                    .excludes
+                    .iter()
+                    .map(|exclude| below_test_dir(exclude)),
+            )
         })
         .collect()
+}
+
+/// The lowercase directory names of the absolute `testDir` and of each
+/// parent directory. A Windows UNC prefix such as `\\server\share` gives
+/// its server and share names, because a glob can match them too.
+fn path_names(test_dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for component in test_dir.components() {
+        match component {
+            std::path::Component::Normal(name) => {
+                names.push(name.to_string_lossy().to_lowercase());
+            }
+            std::path::Component::Prefix(prefix) => names.extend(
+                prefix
+                    .as_os_str()
+                    .to_string_lossy()
+                    .split(['\\', '/'])
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_lowercase),
+            ),
+            _ => {}
+        }
+    }
+    names
 }
 
 /// Whether a `testMatch` glob selects only files that a glob below `testDir`
@@ -644,54 +676,56 @@ fn push_spread_items<'a>(expr: &'a Expression<'a>, items: &mut ArrayItems<'a>) {
     }
 }
 
-/// The Playwright default `testMatch` as a glob that [`static_globs`] keeps.
+/// The Playwright default `testMatch`, `**/*.@(spec|test).?(c|m)[jt]s?(x)`, as a glob.
 const DEFAULT_TEST_MATCH_GLOB: &str = "*.{spec,test}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}";
 
 /// Read a `testMatch` value. A string, a string array, a regular expression,
-/// or an array with a regular expression is static. An array with a spread
-/// that the plugin cannot read keeps its own globs and the default test
-/// files. Any other value is dynamic.
+/// or an array with a regular expression is static. An array with an item
+/// that the plugin cannot read, such as a call or a spread of a variable,
+/// keeps its string globs as [`TestMatch::Partial`]. Any other value is
+/// dynamic.
 fn read_test_match(expr: &Expression<'_>) -> ScopeValue<TestMatch> {
     let is_regex =
         |item: &Expression<'_>| matches!(item.get_inner_expression(), Expression::RegExpLiteral(_));
     if is_regex(expr) {
         return ScopeValue::Static(TestMatch::AnyScript);
     }
-    let (items, complete) = match array_items(expr) {
-        Some(array) => (array.items, array.complete),
-        None => (vec![expr], true),
+    let Some(array) = array_items(expr) else {
+        return config_parser::expression_to_path_string(expr)
+            .map_or(ScopeValue::Dynamic, |glob| {
+                ScopeValue::Static(static_globs(vec![glob], true))
+            });
     };
-    if items.iter().any(|item| is_regex(item)) {
+    if array.items.iter().any(|item| is_regex(item)) {
         return ScopeValue::Static(TestMatch::AnyScript);
     }
-    let Some(mut globs) = items
+    let globs: Vec<String> = array
+        .items
         .iter()
-        .map(|item| config_parser::expression_to_path_string(item))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return ScopeValue::Dynamic;
-    };
-    if !complete {
-        globs.push(DEFAULT_TEST_MATCH_GLOB.to_string());
-    }
-    ScopeValue::Static(static_globs(globs))
+        .filter_map(|item| config_parser::expression_to_path_string(item))
+        .collect();
+    let complete = array.complete && globs.len() == array.items.len();
+    ScopeValue::Static(static_globs(globs, complete))
 }
 
 /// The globs of a string or string-array `testMatch`. Gives
-/// [`TestMatch::AnyScript`] for an empty array, a glob that names a path
-/// outside `testDir`, or a glob with a character class or an escape. A glob
-/// can have extglob groups, such as `*.@(spec|test).ts`.
+/// [`TestMatch::AnyScript`] for a glob that names a path outside `testDir`,
+/// a glob with a character class or an escape, or a glob with `..` (such as
+/// the numeric range `{1..2}`, which globset does not expand). A glob can
+/// have extglob groups, such as `*.@(spec|test).ts`.
 /// [`matches_only_below_test_dir`] checks a directory part of a glob.
-fn static_globs(globs: Vec<String>) -> TestMatch {
-    let in_test_dir = |glob: &String| {
-        !glob.is_empty() && !glob.starts_with('/') && !glob.split('/').any(|part| part == "..")
+fn static_globs(globs: Vec<String>, complete: bool) -> TestMatch {
+    let usable = |glob: &String| {
+        !glob.is_empty()
+            && !glob.starts_with('/')
+            && !glob.contains("..")
+            && glob.is_ascii()
+            && !glob.contains(['[', '\\'])
     };
-    let usable =
-        |glob: &String| in_test_dir(glob) && glob.is_ascii() && !glob.contains(['[', '\\']);
-    if !globs.is_empty() && globs.iter().all(usable) {
-        TestMatch::Globs(globs)
-    } else {
-        TestMatch::AnyScript
+    match (globs.iter().all(usable), complete) {
+        (false, _) => TestMatch::AnyScript,
+        (true, true) => TestMatch::Globs(globs),
+        (true, false) => TestMatch::Partial(globs),
     }
 }
 
@@ -1564,6 +1598,7 @@ mod tests {
 
     #[test]
     fn spread_branches_and_computed_values_keep_only_the_selected_files() {
+        let mut failures = Vec::new();
         for (source, selected, rejected) in [
             // Each branch of a spread conditional is a project.
             (
@@ -1576,12 +1611,42 @@ mod tests {
                 &["ui/a.pw.ts", "ui/a.x.ts", "ui/a.y.ts"][..],
                 &["ui/helper.ts"][..],
             ),
-            // A spread that the plugin cannot read keeps the read globs and
-            // the default test files.
+            // A spread that the plugin cannot read can name any file below a
+            // dedicated `testDir`.
             (
                 "export default { testDir: './ui', testMatch: ['*.pw.ts', ...extraGlobs] };",
-                &["ui/a.pw.ts", "ui/a.spec.ts"][..],
-                &["ui/helper.ts"][..],
+                &["ui/a.pw.ts", "ui/login.flow.ts"][..],
+                &["util/orphan.ts"][..],
+            ),
+            // Below a `testDir` that holds the config, it keeps the read globs
+            // and the default test files.
+            (
+                "export default { testDir: '.', testMatch: ['*.pw.ts', ...extraGlobs] };",
+                &["src/a.pw.ts", "src/a.spec.ts"][..],
+                &["util/orphan.ts"][..],
+            ),
+            (
+                "export default { testDir: '.', testMatch: ['*.smoke.ts', chooseGlob()] };",
+                &["src/login.smoke.ts", "src/a.spec.ts"][..],
+                &["util/orphan.ts"][..],
+            ),
+            // An empty `testMatch` selects no file, and a regular expression
+            // without `testDir` keeps the conventional directories.
+            (
+                "export default { testMatch: [] };",
+                &["tests/a.ts"][..],
+                &["src/orphan.ts"][..],
+            ),
+            (
+                r"export default { testMatch: /\.smoke\.ts$/ };",
+                &["e2e/a.ts"][..],
+                &["src/orphan.ts"][..],
+            ),
+            // Globset does not expand a numeric brace range.
+            (
+                "export default { testDir: './ui', testMatch: 'cases/login{1..2}.ts' };",
+                &["ui/cases/login1.ts", "ui/cases/login2.ts"][..],
+                &["util/orphan.ts"][..],
             ),
             // Computed projects below the project root keep the default test
             // files, not every script file.
@@ -1624,18 +1689,17 @@ mod tests {
         ] {
             let result = resolve(source);
             for path in selected {
-                assert!(
-                    super::super::entry_rules_match(&result, path),
-                    "the config selects {path}: {source}"
-                );
+                if !super::super::entry_rules_match(&result, path) {
+                    failures.push(format!("the config selects {path}: {source}"));
+                }
             }
             for path in rejected {
-                assert!(
-                    !super::super::entry_rules_match(&result, path),
-                    "the config does not select {path}: {source}"
-                );
+                if super::super::entry_rules_match(&result, path) {
+                    failures.push(format!("the config does not select {path}: {source}"));
+                }
             }
         }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]
@@ -1647,6 +1711,13 @@ mod tests {
         let matches = |path: &str| super::super::entry_rules_match(&result, path);
         assert!(matches("integration/login.spec.ts"));
         assert!(!matches("integration/helpers/orphan.ts"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn path_names_keep_the_share_of_a_unc_path() {
+        let names = path_names(Path::new(r"\\server\qa\repo"));
+        assert!(names.contains(&"qa".to_string()), "{names:?}");
     }
 
     #[test]

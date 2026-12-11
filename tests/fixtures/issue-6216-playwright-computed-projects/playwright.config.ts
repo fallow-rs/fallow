@@ -1,5 +1,9 @@
 import { defineConfig } from "@playwright/test";
 
+function shard<T>(projects: T[]): T[] {
+  return projects;
+}
+
 export default defineConfig({
   testDir: ".",
   projects: [
@@ -7,5 +11,3 @@ export default defineConfig({
     ...shard([{ name: "chromium" }]),
   ],
 });
-
-declare function shard<T>(projects: T[]): T[];
