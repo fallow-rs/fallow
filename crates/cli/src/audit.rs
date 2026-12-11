@@ -264,8 +264,11 @@ pub mod base_ref;
 mod cache;
 #[path = "audit_cleared_complexity.rs"]
 pub mod cleared_complexity;
+#[path = "audit_decision_surface_run.rs"]
+mod decision_surface_run;
 #[path = "audit_notes.rs"]
 mod notes;
+pub use decision_surface_run::run_decision_surface;
 #[path = "audit_snapshot_hash.rs"]
 mod snapshot_hash;
 #[cfg(test)]
@@ -899,14 +902,14 @@ fn compute_brief_partition_order(
     fallow_engine::module_graph::partition_order_for_changed_paths(graph, root, changed_files)
 }
 
-/// Precompute the per-anchor-file `rel_path -> [(export-name, 1-based line)]` map
+/// Precompute the per-changed-file `rel_path -> [(export-name, 1-based line)]` map
 /// for the decision surface, from the retained graph's export spans + each file's
 /// line offsets, BEFORE health drops the graph. Lets a coordination / public-API
 /// decision anchor to the exact export line. `None` when the graph is not retained.
 fn compute_brief_export_lines(
     root: &std::path::Path,
     check: &CheckResult,
-    anchors: &FxHashSet<PathBuf>,
+    changed_files: &FxHashSet<PathBuf>,
 ) -> Option<FxHashMap<String, Vec<(String, u32)>>> {
     let graph = check
         .shared_parse
@@ -914,7 +917,7 @@ fn compute_brief_export_lines(
         .and_then(|sp| sp.analysis_output.as_ref())
         .and_then(|out| out.graph.as_ref())?;
 
-    fallow_engine::module_graph::export_lines_for_changed_paths(graph, root, anchors)
+    fallow_engine::module_graph::export_lines_for_changed_paths(graph, root, changed_files)
 }
 
 /// Keep the changed exports whose declaration statement overlaps an added
@@ -1035,20 +1038,25 @@ fn compute_brief_test_reach_base_exports(
 /// per-decision DISPLAY number ("N in-repo modules already depend on this"),
 /// distinct from the project-wide `affected_not_shown` ranking proxy. Importers
 /// that are themselves part of the diff are excluded (they are the change, not a
-/// pre-existing dependent). The map has one entry for each of the `anchors`
-/// that the graph holds. `None` when the graph is not retained.
+/// pre-existing dependent). The map also has an entry for each of the
+/// `declarations` that the graph holds. `None` when the graph is not retained.
 fn compute_brief_internal_consumers(
     root: &std::path::Path,
     check: &CheckResult,
-    anchors: &FxHashSet<PathBuf>,
     changed_files: &FxHashSet<PathBuf>,
+    declarations: &FxHashSet<PathBuf>,
 ) -> Option<FxHashMap<String, u64>> {
     let graph = check
         .shared_parse
         .as_ref()
         .and_then(|sp| sp.analysis_output.as_ref())
         .and_then(|out| out.graph.as_ref())?;
-    fallow_engine::module_graph::internal_consumers_for_paths(graph, root, anchors, changed_files)
+    fallow_engine::module_graph::internal_consumers_for_changed_paths(
+        graph,
+        root,
+        changed_files,
+        declarations,
+    )
 }
 
 /// Precompute the per-changed-source-file direct test adjacency for the review
@@ -1831,8 +1839,10 @@ fn compute_decision_surface_with_lookups(
     let export_lines = check.export_lines.as_ref();
     let public_api_anchor_line =
         review_deltas::first_export_key_line(export_lines, &deltas.public_api_added);
-    let public_api_changed_anchor_line =
-        review_deltas::first_export_key_line(export_lines, &deltas.public_api_changed);
+    let public_api_changed_anchor_line = review_deltas::first_changed_signature_line(
+        check.public_api_signatures.side(),
+        &deltas.public_api_changed,
+    );
 
     // Honest per-anchor consumer count, looked up from the map precomputed before
     // the graph drop. `0` for an anchor with no recorded importers (a new file).
@@ -1973,13 +1983,19 @@ pub fn run_audit_with_type_aware(
             if report_exit != ExitCode::SUCCESS {
                 return report_exit;
             }
-            ExitCode::from(crate::exit_codes::gate_failed_exit_code(
-                fallow_output::GateName::TypeAwareRequire,
-                audit_type_aware_completeness_failed(&result),
-            ))
+            type_aware_require_exit(&result)
         }
         Err(code) => code,
     }
+}
+
+/// The exit code of the `--type-aware-require` gate: the gate failure code
+/// when the type-aware analysis is less complete than the run requires.
+fn type_aware_require_exit(result: &AuditResult) -> ExitCode {
+    ExitCode::from(crate::exit_codes::gate_failed_exit_code(
+        fallow_output::GateName::TypeAwareRequire,
+        audit_type_aware_completeness_failed(result),
+    ))
 }
 
 fn audit_type_aware_completeness_failed(result: &AuditResult) -> bool {
@@ -2030,29 +2046,6 @@ fn print_audit_command_result(
         );
     }
     output::print_audit_report(opts, result, json_style)
-}
-
-/// Run the standalone `fallow decision-surface` command: the separable, cheap
-/// apex. Executes the SAME changed-code analysis the review brief runs (it is
-/// the brief path, NOT the full project pipeline), then emits ONLY the decision
-/// surface envelope. Always exit 0 (the surface is advisory, never a gate).
-pub fn run_decision_surface(
-    opts: &AuditOptions<'_>,
-    head: &ResolvedRun,
-    type_aware: AuditTypeAwareOptions<'_>,
-) -> ExitCode {
-    // Force brief mode: the decision surface is only computed on the brief path.
-    let brief_opts = AuditOptions {
-        brief: true,
-        scope: opts.scope.clone(),
-        ..*opts
-    };
-    match execute_audit_for_host(&brief_opts, type_aware, opts.root, head) {
-        Ok(result) => {
-            crate::audit_brief::print_decision_surface_result(&result, opts.quiet, opts.json_style)
-        }
-        Err(code) => code,
-    }
 }
 
 #[cfg(test)]

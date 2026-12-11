@@ -129,10 +129,14 @@ pub(super) fn decode(
         ),
     };
     let mut signatures = vec![Vec::new(); rows.len()];
+    let mut lines = vec![std::collections::BTreeMap::new(); rows.len()];
     for entry in &entries {
         let key = signature_key(entry);
         for index in &entry.entry_point_indexes {
             signatures[*index].push((key.clone(), entry.signature_fingerprint.clone()));
+            lines[*index]
+                .entry(key.clone())
+                .or_insert(entry.exposed.line);
         }
     }
     let not_ready = projects
@@ -148,7 +152,8 @@ pub(super) fn decode(
     Some(
         rows.iter()
             .zip(signatures)
-            .map(|(row, mut signatures)| {
+            .zip(lines)
+            .map(|((row, mut signatures), declaration_lines)| {
                 let returned = signatures.len();
                 signatures.sort_unstable();
                 signatures.dedup();
@@ -156,6 +161,7 @@ pub(super) fn decode(
                     gap: row_gap(row, returned, &not_ready),
                     bin_script: false,
                     signatures,
+                    declaration_lines,
                 }
             })
             .collect(),
@@ -546,6 +552,13 @@ mod tests {
                 "packages/vite/src/node/utils.ts::normalizePath".to_string(),
                 "sha256:same".to_string()
             )]
+        );
+        assert_eq!(
+            decoded[0]
+                .declaration_lines
+                .get("packages/vite/src/node/utils.ts::normalizePath"),
+            Some(&1),
+            "the checker line of each key stays with the evidence"
         );
     }
 

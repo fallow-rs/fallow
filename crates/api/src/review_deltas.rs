@@ -159,15 +159,6 @@ pub fn public_api_signature_changes(
     changed
 }
 
-/// The path and the export name of a public export key
-/// `<path>::<name>`. The name of a type-namespace key (`<name>:type`) is the
-/// plain name, as the export-line map records it.
-#[must_use]
-pub fn public_export_key_parts(key: &str) -> (&str, &str) {
-    let (path, name) = key.split_once("::").unwrap_or((key, ""));
-    (path, name.strip_suffix(":type").unwrap_or(name))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

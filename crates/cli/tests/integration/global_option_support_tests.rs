@@ -166,15 +166,14 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
                 path(&verdicts),
             ]
         }
-        "audit" => {
+        "audit" | "decision-surface" => {
             // A changed file, so the audit runs its analyses.
             let index = project.join("src/index.ts");
             let mut text = std::fs::read_to_string(&index).expect("read index");
             text.push_str("\nexport const auditChange = 1;\n");
             std::fs::write(&index, text).expect("write index");
-            vec!["audit".into(), "--base".into(), "HEAD".into()]
+            vec![command.into(), "--base".into(), "HEAD".into()]
         }
-        "decision-surface" => vec![command.into(), "--base".into(), "HEAD".into()],
         "type-aware" => vec!["type-aware".into(), "status".into()],
         "trace-error" => vec!["trace-error".into(), "src/index.ts".into()],
         "guard" => vec!["guard".into(), "src/index.ts".into()],

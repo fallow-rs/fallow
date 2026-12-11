@@ -142,8 +142,7 @@ fn populate_head_brief_facts(
     ));
     check.partition_order = compute_brief_partition_order(opts.root, check, changed_files);
     check.focus_facts = compute_brief_focus_facts(opts.root, check, changed_files);
-    let anchors = brief_anchor_files(opts.root, check, changed_files);
-    check.export_lines = compute_brief_export_lines(opts.root, check, &anchors);
+    check.export_lines = compute_brief_export_lines(opts.root, check, changed_files);
     let diff_evidence = changed_since
         .map(|base_ref| compute_brief_diff_evidence(opts.root, base_ref, opts.walkthrough_file));
     let changed_exports =
@@ -172,34 +171,31 @@ fn populate_head_brief_facts(
                 .and_then(|evidence| evidence.diff_index.as_ref())?,
         )
     });
+    let declarations = signature_declaration_files(opts.root, check);
     check.internal_consumers =
-        compute_brief_internal_consumers(opts.root, check, &anchors, changed_files);
+        compute_brief_internal_consumers(opts.root, check, changed_files, &declarations);
     check.test_adjacency = compute_brief_test_adjacency(opts.root, check, changed_files);
     check.package_importers = compute_brief_package_importers(check, changed_files);
     diff_evidence
 }
 
-/// The files that a decision of the brief can anchor to: the changed files
-/// and the declaration files of the head public signatures. A change of a
+/// The declaration files of the head public signatures. A change of a
 /// dependency can change a signature while its declaration file stays the
-/// same. The decision of that signature still needs the export lines and the
-/// importers of the declaration file.
-fn brief_anchor_files(
+/// same. The decision of that signature still needs the importers of the
+/// declaration file. Empty when the run collected no signatures.
+fn signature_declaration_files(
     root: &Path,
     check: &crate::check::CheckResult,
-    changed_files: &FxHashSet<PathBuf>,
 ) -> FxHashSet<PathBuf> {
-    let mut anchors = changed_files.clone();
-    if let Some(side) = check.public_api_signatures.side() {
-        let declarations = side
-            .entry_points
-            .values()
-            .flat_map(|entry| &entry.signatures)
-            .filter_map(|(key, _)| key.split_once("::"))
-            .map(|(path, _)| root.join(path));
-        anchors.extend(declarations);
-    }
-    anchors
+    check
+        .public_api_signatures
+        .side()
+        .into_iter()
+        .flat_map(|side| side.entry_points.values())
+        .flat_map(|entry| &entry.signatures)
+        .filter_map(|(key, _)| key.split_once("::"))
+        .map(|(path, _)| root.join(path))
+        .collect()
 }
 
 struct PreparedCachedBase {

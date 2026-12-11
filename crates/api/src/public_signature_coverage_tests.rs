@@ -12,6 +12,7 @@ fn complete_entry(pairs: &[(&str, &str)]) -> EntryPointSignatures {
         gap: None,
         bin_script: false,
         signatures,
+        declaration_lines: BTreeMap::new(),
     }
 }
 
@@ -23,6 +24,7 @@ fn gap_entry(reason: &str, project: Option<&str>, bin_script: bool) -> EntryPoin
         }),
         bin_script,
         signatures: Vec::new(),
+        declaration_lines: BTreeMap::new(),
     }
 }
 

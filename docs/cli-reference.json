@@ -4437,6 +4437,10 @@
           },
           {
             "status": "supported",
+            "command": "decision-surface"
+          },
+          {
+            "status": "supported",
             "command": "fix"
           },
           {
@@ -11357,7 +11361,7 @@
       ],
       "help_group": "Analysis",
       "about": "Audit changed files for dead code, complexity, duplication, and styling",
-      "long_about": "Audit changed files for dead code, complexity, duplication, and styling.\n\nRuns dead-code, complexity, duplication, and styling checks on changed files and returns a verdict (`pass`, `warn`, or `fail`).\n\n`fallow audit` gates CI by exiting with code 1 on a `fail` verdict. `fallow review` (or `--brief`) runs the same analysis as a deterministic review brief and always exits 0. `--format` works with both modes. If `--changed-since` (or `--base`) is unset, the base ref is the git merge-base against the branch's upstream or remote default (`origin/HEAD`, `origin/main`, or `origin/master`), or `FALLOW_AUDIT_BASE` if set. By default, only findings introduced by the changeset affect the verdict; inherited findings are still shown and marked `introduced: false` in JSON output. The default gate also reports unused files and exports outside the changed files if the change removed their last use. Pass `--gate all` (or `audit.gate = \"all\"`) to gate on every finding in changed files without running a base snapshot.\n\nGlobal `--baseline` and `--save-baseline` are rejected on `audit`; use `--dead-code-baseline`, `--health-baseline`, and `--dupes-baseline` instead because each analysis uses its own baseline format.",
+      "long_about": "Audit changed files for dead code, complexity, duplication, and styling.\n\nRuns dead-code, complexity, duplication, and styling checks on changed files and returns a verdict (`pass`, `warn`, or `fail`).\n\n`fallow audit` gates CI by exiting with code 1 on a `fail` verdict. `fallow review` (or `--brief`) runs the same analysis as a deterministic review brief and exits 0, unless a `--type-aware-require complete` gate fails. `--format` works with both modes. If `--changed-since` (or `--base`) is unset, the base ref is the git merge-base against the branch's upstream or remote default (`origin/HEAD`, `origin/main`, or `origin/master`), or `FALLOW_AUDIT_BASE` if set. By default, only findings introduced by the changeset affect the verdict; inherited findings are still shown and marked `introduced: false` in JSON output. The default gate also reports unused files and exports outside the changed files if the change removed their last use. Pass `--gate all` (or `audit.gate = \"all\"`) to gate on every finding in changed files without running a base snapshot.\n\nGlobal `--baseline` and `--save-baseline` are rejected on `audit`; use `--dead-code-baseline`, `--health-baseline`, and `--dupes-baseline` instead because each analysis uses its own baseline format.",
       "hidden": false,
       "usage": "fallow audit [OPTIONS] [PATH]",
       "always_json": false,
@@ -12227,7 +12231,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Render the deterministic review brief instead of the gating audit report, always exiting 0 while reporting the verdict informationally. Implied by `fallow review` and compatible with any `--format`",
+          "help": "Render the deterministic review brief instead of the gating audit report. The brief reports the verdict informationally and exits 0, unless a `--type-aware-require complete` gate fails. Implied by `fallow review` and compatible with any `--format`",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -13270,7 +13274,7 @@
       "aliases": [],
       "help_group": "Project inspection",
       "about": "List the top structural decisions introduced by a change, each framed as a review question with a suggested reviewer domain",
-      "long_about": "List the top structural decisions introduced by a change, each framed as a review question with a suggested reviewer domain.\n\nReports 3 to 5 ranked decisions across coupling and boundaries, public API contracts, and dependencies. Runs the same changed-code analysis as `fallow review` and outputs only the decisions. Coupling and public API decisions can be suppressed with `// fallow-ignore`; dependency decisions anchor on `package.json` and cannot be suppressed. Always exits 0 on success (exit 2 on invalid input such as `--baseline`). Use `--base` or `--changed-since` to pick the base ref.",
+      "long_about": "List the top structural decisions introduced by a change, each framed as a review question with a suggested reviewer domain.\n\nReports 3 to 5 ranked decisions across coupling and boundaries, public API contracts, and dependencies. Runs the same changed-code analysis as `fallow review` and outputs only the decisions. Coupling and public API decisions can be suppressed with `// fallow-ignore`; dependency decisions anchor on `package.json` and cannot be suppressed. Exits 0 on success, 1 when `--type-aware-require complete` finds an incomplete type-aware analysis, and 2 on invalid input such as `--baseline`. Use `--base` or `--changed-since` to pick the base ref.",
       "hidden": false,
       "usage": "fallow decision-surface [OPTIONS]",
       "always_json": false,

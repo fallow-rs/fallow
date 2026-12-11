@@ -48,6 +48,10 @@ pub struct EntryPointSignatures {
     /// The `(<declaration path>::<exported name>, fingerprint)` pairs of the
     /// entries of this entry point, sorted, without duplicates.
     pub signatures: Vec<(String, String)>,
+    /// The 1-based declaration line of each key of `signatures`, from the
+    /// type checker. Only the head side reads it, so the base snapshot cache
+    /// does not store it.
+    pub declaration_lines: BTreeMap<String, u32>,
 }
 
 /// The signature evidence of one side, keyed by the root-relative path of
@@ -63,6 +67,16 @@ pub struct PublicSignatureSide {
 }
 
 impl PublicSignatureSide {
+    /// The 1-based declaration line of the signature `key`. `0` when no
+    /// entry point of this side records the line.
+    #[must_use]
+    pub fn declaration_line(&self, key: &str) -> u32 {
+        self.entry_points
+            .values()
+            .find_map(|entry| entry.declaration_lines.get(key).copied())
+            .unwrap_or(0)
+    }
+
     /// Move the base paths of renamed files onto their head paths: the entry
     /// point paths and the declaration paths of the signature keys.
     pub fn remap_for_renames(&mut self, rename_map: &FxHashMap<String, String>) {

@@ -216,14 +216,28 @@ pub(super) fn resolve_export_line(
         .map_or(0, |(_, line)| *line)
 }
 
-/// The 1-based declaration line of the first public export key of `keys`,
-/// resolved as [`resolve_export_line`] does. `0` when `keys` is empty.
+/// The 1-based declaration line of the first public export key
+/// `<path>::<name>` of `keys`, resolved as [`resolve_export_line`] does. `0`
+/// when `keys` is empty.
 pub(super) fn first_export_key_line(
     export_lines: Option<&FxHashMap<String, Vec<(String, u32)>>>,
     keys: &[String],
 ) -> u32 {
     keys.first().map_or(0, |key| {
-        let (path, name) = public_export_key_parts(key);
+        let (path, name) = key.split_once("::").unwrap_or((key, ""));
         resolve_export_line(export_lines, path, &[name.to_string()])
     })
+}
+
+/// The 1-based declaration line of the first changed signature key of
+/// `keys`, as the type checker reported it on the head side. A key names the
+/// public export name, which can differ from the local name, so a lookup by
+/// name in the export lines of the file can find the wrong declaration.
+pub(super) fn first_changed_signature_line(
+    head: Option<&fallow_api::public_signature_coverage::PublicSignatureSide>,
+    keys: &[String],
+) -> u32 {
+    keys.first()
+        .zip(head)
+        .map_or(0, |(key, side)| side.declaration_line(key))
 }

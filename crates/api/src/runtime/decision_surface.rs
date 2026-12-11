@@ -293,7 +293,12 @@ fn decision_graph_signals(
     });
     let internal_consumers = graph.and_then(|graph| {
         changed_files.and_then(|files| {
-            fallow_engine::module_graph::internal_consumers_for_changed_paths(graph, root, files)
+            fallow_engine::module_graph::internal_consumers_for_changed_paths(
+                graph,
+                root,
+                files,
+                &FxHashSet::default(),
+            )
         })
     });
     let package_importers = graph.and_then(|graph| {
@@ -489,14 +494,12 @@ fn build_surface(
     for anchor in &mut coordination {
         anchor.line = resolve_line(&anchor.changed_file, &anchor.consumed_symbols);
     }
-    let first_key_line = |keys: &[String]| {
-        keys.first().map_or(0, |key| {
-            let (path, name) = crate::review_deltas::public_export_key_parts(key);
-            resolve_line(path, &[name.to_string()])
-        })
-    };
-    let public_api_anchor_line = first_key_line(&deltas.public_api_added);
-    let public_api_changed_anchor_line = first_key_line(&deltas.public_api_changed);
+    let public_api_anchor_line = deltas.public_api_added.first().map_or(0, |key| {
+        let mut parts = key.splitn(2, "::");
+        let path = parts.next().unwrap_or_default();
+        let name = parts.next().unwrap_or_default();
+        resolve_line(path, &[name.to_string()])
+    });
     let affected_not_shown = head
         .impact_closure
         .as_ref()
@@ -522,7 +525,8 @@ fn build_surface(
         coordination: &coordination,
         dependency_anchors,
         public_api_anchor_line,
-        public_api_changed_anchor_line,
+        // The typed API compares no signatures, so no changed export exists.
+        public_api_changed_anchor_line: 0,
         affected_not_shown,
         routing: &head.routing,
         head_source: &head_source,

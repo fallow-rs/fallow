@@ -1213,7 +1213,8 @@ pub enum Command {
     ///
     /// `fallow audit` gates CI by exiting with code 1 on a `fail` verdict.
     /// `fallow review` (or `--brief`) runs the same analysis as a deterministic
-    /// review brief and always exits 0. `--format` works with both modes. If
+    /// review brief and exits 0, unless a `--type-aware-require complete` gate
+    /// fails. `--format` works with both modes. If
     /// `--changed-since` (or `--base`) is unset, the base ref is the git
     /// merge-base against the branch's upstream or remote default
     /// (`origin/HEAD`, `origin/main`, or `origin/master`), or
@@ -1419,9 +1420,9 @@ pub enum Command {
         gate_run: AuditGateRunArgs,
 
         /// Render the deterministic review brief instead of the gating audit
-        /// report, always exiting 0 while reporting the verdict
-        /// informationally. Implied by `fallow review` and compatible with any
-        /// `--format`.
+        /// report. The brief reports the verdict informationally and exits 0,
+        /// unless a `--type-aware-require complete` gate fails. Implied by
+        /// `fallow review` and compatible with any `--format`.
         #[arg(long, help_heading = "Review")]
         brief: bool,
 
@@ -1503,8 +1504,9 @@ pub enum Command {
     /// API contracts, and dependencies. Runs the same changed-code analysis as
     /// `fallow review` and outputs only the decisions. Coupling and public API
     /// decisions can be suppressed with `// fallow-ignore`; dependency
-    /// decisions anchor on `package.json` and cannot be suppressed. Always
-    /// exits 0 on success (exit 2 on invalid input such as `--baseline`). Use
+    /// decisions anchor on `package.json` and cannot be suppressed. Exits 0
+    /// on success, 1 when `--type-aware-require complete` finds an incomplete
+    /// type-aware analysis, and 2 on invalid input such as `--baseline`. Use
     /// `--base` or `--changed-since` to pick the base ref.
     DecisionSurface {
         /// Maximum number of decisions to report (default: 4; clamped to 3..=5).
