@@ -42,8 +42,10 @@ pub(crate) use visitors::{
 };
 #[path = "config_parser_vite_plugin_call.rs"]
 pub(crate) mod vite_plugin_call;
-pub(crate) use vite_plugin_call::extract_vite_plugin_call_option_path;
-use vite_plugin_call::is_plugin_binding_call;
+use vite_plugin_call::{PluginImportBindings, is_plugin_binding_call};
+pub(crate) use vite_plugin_call::{
+    extract_vite_plugin_call_option_path, extract_vite_plugin_named_call_option_path,
+};
 #[path = "config_parser_wrapped_config.rs"]
 mod wrapped_config;
 use wrapped_config::{
@@ -1216,54 +1218,6 @@ pub(crate) fn extract_from_source<T: Send>(
 /// hide the closing parenthesis.
 pub(crate) fn wrap_json_as_expression(source: &str) -> String {
     format!("({source}\n)")
-}
-
-/// The local names that `import` declarations bind to the default export of
-/// one plugin package.
-#[derive(Default)]
-struct PluginImportBindings {
-    callables: Vec<String>,
-    namespaces: Vec<String>,
-}
-
-impl PluginImportBindings {
-    fn is_empty(&self) -> bool {
-        self.callables.is_empty() && self.namespaces.is_empty()
-    }
-}
-
-fn collect_plugin_import_bindings(program: &Program<'_>, package: &str) -> PluginImportBindings {
-    let mut imports = PluginImportBindings::default();
-
-    for stmt in &program.body {
-        let Statement::ImportDeclaration(decl) = stmt else {
-            continue;
-        };
-        if decl.source.value != package {
-            continue;
-        }
-        let Some(specifiers) = &decl.specifiers else {
-            continue;
-        };
-        for specifier in specifiers {
-            match specifier {
-                ImportDeclarationSpecifier::ImportDefaultSpecifier(specifier) => {
-                    push_unique_string(&mut imports.callables, specifier.local.name.to_string());
-                }
-                ImportDeclarationSpecifier::ImportSpecifier(specifier)
-                    if specifier.imported.name().as_ref() == "default" =>
-                {
-                    push_unique_string(&mut imports.callables, specifier.local.name.to_string());
-                }
-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(specifier) => {
-                    push_unique_string(&mut imports.namespaces, specifier.local.name.to_string());
-                }
-                ImportDeclarationSpecifier::ImportSpecifier(_) => {}
-            }
-        }
-    }
-
-    imports
 }
 
 fn collect_vite_react_babel_dependencies(options: &ObjectExpression<'_>, deps: &mut Vec<String>) {

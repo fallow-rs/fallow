@@ -7,9 +7,8 @@ use fallow_extract::JsText;
 use oxc_ast::ast::*;
 
 use super::{
-    MAX_VITE_PLUGIN_WRAPPER_DEPTH, PluginImportBindings, collect_plugin_import_bindings,
-    expression_to_path_string, expression_to_string, extract_from_source, find_property,
-    get_nested_expression, push_unique_string,
+    MAX_VITE_PLUGIN_WRAPPER_DEPTH, expression_to_path_string, expression_to_string,
+    extract_from_source, find_property, get_nested_expression, push_unique_string,
 };
 
 const VITE_PLUS_PACKAGE: &str = "vite-plus";
@@ -531,6 +530,7 @@ fn merge_scoped_plugin_import_bindings(
     package: &str,
 ) -> PluginImportBindings {
     let mut merged = PluginImportBindings {
+        export: top.export,
         callables: top.callables.clone(),
         namespaces: top.namespaces.clone(),
     };
@@ -544,7 +544,7 @@ fn merge_scoped_plugin_import_bindings(
                 body,
                 package,
                 |imported, local| {
-                    if imported == "default" {
+                    if imported == top.export {
                         push_unique_string(&mut merged.callables, local.to_string());
                     }
                 },
@@ -572,7 +572,13 @@ pub(super) fn extract_vite_plugin_option_deps<R: Copy + Sync>(
         let top_bindings: Vec<(PluginImportBindings, R, &str)> = readers
             .iter()
             .filter(|(_, pkg)| source.contains(*pkg))
-            .map(|(reader, pkg)| (collect_plugin_import_bindings(program, pkg), *reader, *pkg))
+            .map(|(reader, pkg)| {
+                (
+                    collect_plugin_import_bindings(program, pkg, "default"),
+                    *reader,
+                    *pkg,
+                )
+            })
             .collect();
         let top_active: Vec<(PluginImportBindings, R)> = top_bindings
             .iter()
@@ -580,6 +586,7 @@ pub(super) fn extract_vite_plugin_option_deps<R: Copy + Sync>(
             .map(|(imports, reader, _)| {
                 (
                     PluginImportBindings {
+                        export: imports.export,
                         callables: imports.callables.clone(),
                         namespaces: imports.namespaces.clone(),
                     },
@@ -636,7 +643,24 @@ pub fn extract_vite_plugin_call_option_path(
     package: &str,
     option_path: &[&str],
 ) -> Option<String> {
-    read_vite_plugin_call_options(source, path, package, |options| {
+    extract_vite_plugin_named_call_option_path(source, path, package, "default", option_path)
+}
+
+/// Extract a path string at `option_path` in the options object of a call to
+/// the export `export` of `package` in a Vite-style `plugins` array, such as
+/// `paraglideVitePlugin({ project: "./project.inlang" })`.
+///
+/// The call must use a binding that an `import` of `package` declares for
+/// that export, or a namespace import followed by `.export`.
+#[must_use]
+pub fn extract_vite_plugin_named_call_option_path(
+    source: &str,
+    path: &Path,
+    package: &str,
+    export: &'static str,
+    option_path: &[&str],
+) -> Option<String> {
+    read_vite_plugin_call_options(source, path, package, export, |options| {
         expression_to_path_string(get_nested_expression(options?, option_path)?)
     })
 }
@@ -669,7 +693,7 @@ pub fn extract_vite_plugin_call_string_lists(
     keys: &[&str],
     object_key: &str,
 ) -> Option<Vec<StringListOption>> {
-    read_vite_plugin_call_options(source, path, package, |options| {
+    read_vite_plugin_call_options(source, path, package, "default", |options| {
         Some(
             keys.iter()
                 .map(|key| {
@@ -712,13 +736,14 @@ fn read_vite_plugin_call_options<T: Send>(
     source: &str,
     path: &Path,
     package: &str,
+    export: &'static str,
     read: impl Fn(Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
 ) -> Option<T> {
     if !source.contains(package) {
         return None;
     }
     extract_from_source(source, path, |program| {
-        let top_imports = collect_plugin_import_bindings(program, package);
+        let top_imports = collect_plugin_import_bindings(program, package, export);
         let lazy_bindings = collect_lazy_plugins_bindings(program);
         super::read_last_match(program, |obj| {
             let plugins = get_nested_expression(obj, &["plugins"])?;
@@ -752,6 +777,65 @@ fn read_vite_plugin_call_options<T: Send>(
     })
 }
 
+/// The local names that `import` declarations bind to one export of one
+/// plugin package. `export` is `"default"` for the default export.
+pub(super) struct PluginImportBindings {
+    export: &'static str,
+    callables: Vec<String>,
+    namespaces: Vec<String>,
+}
+
+impl PluginImportBindings {
+    pub(super) fn is_empty(&self) -> bool {
+        self.callables.is_empty() && self.namespaces.is_empty()
+    }
+}
+
+pub(super) fn collect_plugin_import_bindings(
+    program: &Program<'_>,
+    package: &str,
+    export: &'static str,
+) -> PluginImportBindings {
+    let mut imports = PluginImportBindings {
+        export,
+        callables: Vec::new(),
+        namespaces: Vec::new(),
+    };
+
+    for stmt in &program.body {
+        let Statement::ImportDeclaration(decl) = stmt else {
+            continue;
+        };
+        if decl.source.value != package {
+            continue;
+        }
+        let Some(specifiers) = &decl.specifiers else {
+            continue;
+        };
+        for specifier in specifiers {
+            match specifier {
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(specifier)
+                    if export == "default" =>
+                {
+                    push_unique_string(&mut imports.callables, specifier.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportSpecifier(specifier)
+                    if specifier.imported.name().as_ref() == export =>
+                {
+                    push_unique_string(&mut imports.callables, specifier.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(specifier) => {
+                    push_unique_string(&mut imports.namespaces, specifier.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportSpecifier(_)
+                | ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => {}
+            }
+        }
+    }
+
+    imports
+}
+
 /// Find the call to a plugin binding, looking through wrapper calls such as
 /// `profile(plugin({ ... }))`.
 fn find_plugin_binding_call<'a>(
@@ -775,8 +859,8 @@ fn find_plugin_binding_call<'a>(
         })
 }
 
-/// Whether `call` calls the default export of the plugin package, through a
-/// default import or a namespace import.
+/// Whether `call` calls the bound export of the plugin package, through a
+/// direct import binding or a namespace import.
 pub(super) fn is_plugin_binding_call(
     call: &CallExpression<'_>,
     imports: &PluginImportBindings,
@@ -787,7 +871,7 @@ pub(super) fn is_plugin_binding_call(
             .iter()
             .any(|name| name == identifier.name.as_str()),
         Expression::StaticMemberExpression(member) if matches!(&member.object, Expression::Identifier(object) if imports.namespaces.iter().any(|name| name == object.name.as_str())) => {
-            member.property.name == "default"
+            member.property.name == imports.export
         }
         _ => false,
     }
