@@ -3993,8 +3993,18 @@ A verdict document replaces an inline suppression comment:
     `concurrency` overlay processes in entry `id` order.
   - Each overlay process writes `<run dir>/overlays/<n>/<source path>` with
     the patched file immediately before starting, maps that file in
-    `init.path_map`, runs the covering test files (`file_test_files`), shuts
-    down the companion, and removes the overlay file.
+    `init.path_map`, runs the covering tests, shuts down the companion, and
+    removes the overlay file. On a runner with `adopt` and `bail` (Vitest),
+    the companion adopts the baseline test index and runs covering test files
+    fastest-file-first with `mutant_id: null` and `bail: true`, stopping at
+    the first failed test (within a single test file, Vitest preserves
+    declaration order; `killed_by` is the first failing test observed before
+    bail). When an overlay shifts positional task identities (for example
+    `test.each` over an imported array), the adapter flags a mismatch and the
+    scheduler falls back to `dry_run` on the same companion so tests match by
+    fresh collected names. Runners without `adopt` run `dry_run` over the
+    covering test files and pick the lexicographically smallest failing test
+    id.
   - Covering tests follow the static-mutant rule: each passing dry-run test of
     the test files that reach the source file. No covering test or an unloaded
     source file gives `no_coverage` without starting a process.

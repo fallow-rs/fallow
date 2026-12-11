@@ -737,7 +737,7 @@ const canInvalidateOnReload = (vitest) => {
  * baseline file order for `shuffle: { files: false, tests: true }`.
  */
 const fileOrderSwitch = async (vitest, allSpecifications, preserveBaseline) => {
-  const order = { fixed: false };
+  const order = { fixed: false, requested: null };
   const sequence = vitest.config.sequence;
   const Sequencer = sequence?.sequencer;
   if (!Sequencer || Sequencer.name !== "BaseSequencer") return order;
@@ -757,6 +757,16 @@ const fileOrderSwitch = async (vitest, allSpecifications, preserveBaseline) => {
   }
   sequence.sequencer = class FixedOrderSequencer extends Sequencer {
     async sort(files) {
+      if (order.requested !== null) {
+        return files.toSorted((a, b) => {
+          const rankA = order.requested.get(moduleKey(a.project, a.moduleId));
+          const rankB = order.requested.get(moduleKey(b.project, b.moduleId));
+          if (rankA !== undefined && rankB !== undefined && rankA !== rankB) return rankA - rankB;
+          if (rankA !== undefined && rankB === undefined) return -1;
+          if (rankA === undefined && rankB !== undefined) return 1;
+          return compareSpecifications(a, b);
+        });
+      }
       if (order.fixed) return files.toSorted(compareSpecifications);
       if (baselineRank !== null) {
         return files.toSorted((a, b) => {
@@ -1122,12 +1132,26 @@ const runTestEntry = (testCase, testId, directories) => {
     : [{ test_id: testId, status }];
 };
 
-const collectRunTests = (testModules, testIdByTask, directories) =>
-  testModules.flatMap((testModule) =>
-    [...testModule.children.allTests()].flatMap((testCase) =>
-      runTestEntry(testCase, testIdByTask.get(testCase.id), directories),
-    ),
-  );
+const collectRunTests = (testModules, testIdByTask, directories, root, testIdPrefix) => {
+  let identityMismatch = false;
+  const tests = testModules.flatMap((testModule) => {
+    const testCases = [...testModule.children.allTests()];
+    const names = uniqueNames(testCases.map((testCase) => testCase.fullName));
+    const file = toPosix(relative(realPath(root), realPath(testModule.moduleId)));
+    const prefix = testIdPrefix(testModule.project);
+    return testCases.flatMap((testCase, index) => {
+      const adoptedId = testIdByTask.get(testCase.id);
+      if (adoptedId === undefined || !hasRun(testStatus(testCase))) return [];
+      const collectedId = `${prefix}${file}${TEST_ID_SEPARATOR}${names[index]}`;
+      if (collectedId !== adoptedId) {
+        identityMismatch = true;
+        return [];
+      }
+      return runTestEntry(testCase, adoptedId, directories);
+    });
+  });
+  return { tests, identityMismatch };
+};
 
 /**
  * Sets the variables that the Vitest CLI sets before it calls `createVitest`.
@@ -1275,10 +1299,21 @@ export const createAdapter = async (init) => {
     // Vitest copies the pool of the project into a specification when it
     // creates it, so a caller can create them only after the pool is set.
     const specs = typeof specifications === "function" ? specifications() : specifications;
+    // Preserve the requested file order on overlay bail runs so the fastest
+    // covering test file runs first before slower files are loaded.
+    fileOrder.requested =
+      mutantId === null && bail && !shared
+        ? new Map(specs.map((spec, index) => [moduleKey(spec.project, spec.moduleId), index]))
+        : null;
     const at = Date.now();
-    const result = await withOverlayCheck(workDir.overlayPath, () =>
-      vitest.runTestSpecifications(specs),
-    );
+    let result;
+    try {
+      result = await withOverlayCheck(workDir.overlayPath, () =>
+        vitest.runTestSpecifications(specs),
+      );
+    } finally {
+      fileOrder.requested = null;
+    }
     return {
       testModules: modulesOfRun(result.testModules, specs, at),
       unhandledErrors: result.unhandledErrors ?? [],
@@ -1445,17 +1480,25 @@ export const createAdapter = async (init) => {
     const firstFailure = result.testModules
       .flatMap((testModule) => [...testModule.children.allTests()])
       .find((testCase) => testIdByTask.has(testCase.id) && testStatus(testCase) === "fail");
+    const { tests, identityMismatch } = collectRunTests(
+      result.testModules,
+      testIdByTask,
+      directories,
+      root,
+      testIdPrefix,
+    );
     return {
       firstFailure,
       body: runResult({
         mutantId: request.mutant_id,
-        tests: collectRunTests(result.testModules, testIdByTask, directories),
+        tests,
         errors: runErrors(result, root),
         requestedCount: requested.length,
         durationMs: performance.now() - started,
         // Only the thread CPU clock makes a loop timeout final. Host load can
         // use wall time, so a wall-clock loop timeout gets the normal retry.
         loopTimeout: firstFailure !== undefined && hasErrorNamed(firstFailure, [LOOP_TIMEOUT_NAME]),
+        runtimeError: identityMismatch,
       }),
     };
   };

@@ -3847,6 +3847,9 @@ mod load_window_tests;
 mod matrix_tests;
 #[path = "overlay_tests.rs"]
 mod overlay_tests;
+
+#[path = "overlay_bail_tests.rs"]
+mod overlay_bail_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
 #[path = "repeat_dry_tests.rs"]
