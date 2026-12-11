@@ -310,30 +310,127 @@ jobs:
           sleep 30
           publish fallow --manifest-path packaging/crates-io/fallow/Cargo.toml || exit 1
 
-  # Profile-guided optimization (PGO). This job builds an instrumented
-  # fallow-multicall on the release commit, runs scripts/pgo-train.sh on the
-  # pinned training fixtures, and uploads the merged profile. A profile
-  # matches only a build for the same target on the same host toolchain,
-  # because Cargo hashes both into the crate symbol names. So each leg here
-  # uses the runner and the container of one build leg, and only these build
-  # legs get a profile. A leg with `train_os` cross-compiles, so its runner
-  # cannot run the instrumented binary. That leg uploads the binary as a
-  # `pgo-instrumented-<target>` artifact, and only the pgo-profile-cross job
-  # downloads it and trains on a runner of the target architecture. A
-  # failure here fails the release. With the `pgo` input set to false, this
-  # job does no work and the build job compiles without PGO. The job always
-  # runs, so a skipped job cannot skip the jobs after it.
+  # Decides where the PGO profiles of this release come from.
+  # pgo-release-profile.yml trains them on the head of the release pull
+  # request before this workflow starts. scripts/pgo-release-plan.mjs finds
+  # the newest first-attempt run of that workflow on `chore/release-<tag>`
+  # that trained a commit with the tree of the release commit. It waits for
+  # such a run while it runs. The run must have exactly one profile artifact
+  # per target. The script downloads each artifact by its ID, checks it, and
+  # stages the full set. This job then uploads the set as the
+  # `pgo-staged-profiles` artifact of this run. The output `mode` is `reuse`
+  # only after the upload succeeds, `off` when the `pgo` input is false, and
+  # `train` in all other cases, also after an API, download or upload error.
+  # The job token only reads workflow runs, artifacts and commits.
+  pgo-plan:
+    name: Plan PGO profile
+    if: ${{ !inputs.auth_check }}
+    needs: release-context
+    runs-on: ubuntu-26.04
+    # The plan waits up to 75 min for a running training run.
+    timeout-minutes: 85
+    permissions:
+      contents: read
+      # Read the runs and the artifacts of pgo-release-profile.yml.
+      actions: read
+    outputs:
+      mode: ${{ steps.result.outputs.mode }}
+      run-id: ${{ steps.plan.outputs.run-id }}
+      staged-artifact-id: ${{ steps.result.outputs.staged-artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/pgo-release-plan.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+
+      # Keep --targets equal to the pgo-profile legs.
+      - name: Find the PGO profiles of the release pull request
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PGO_INPUT: ${{ inputs.pgo }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: >-
+          node scripts/pgo-release-plan.mjs
+          --tag "$TAG_NAME"
+          --sha "$GITHUB_SHA"
+          --pgo "$PGO_INPUT"
+          --targets x86_64-unknown-linux-gnu,aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-musl,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc
+          --stage-dir "$RUNNER_TEMP/pgo-staged"
+          --wait-minutes 75
+
+      # The name must not start with `fallow-`, `npm-`, `unsigned-binaries-`
+      # or `pgo-profile-`, because later jobs download those names.
+      - name: Upload staged PGO profiles
+        id: stage
+        if: steps.plan.outputs.mode == 'reuse'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pgo-staged-profiles
+          path: ${{ runner.temp }}/pgo-staged
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
+
+      # A failed upload falls back to training, so the build still runs.
+      - name: Decide the PGO mode
+        id: result
+        shell: bash
+        env:
+          PLAN_MODE: ${{ steps.plan.outputs.mode }}
+          UPLOAD_OUTCOME: ${{ steps.stage.outcome }}
+          STAGED_ID: ${{ steps.stage.outputs.artifact-id }}
+        run: |
+          mode="$PLAN_MODE"
+          staged=""
+          if [ "$mode" = reuse ]; then
+            if [ "$UPLOAD_OUTCOME" = success ] && [[ "$STAGED_ID" =~ ^[0-9]+$ ]]; then
+              staged="$STAGED_ID"
+            else
+              echo "::warning::The staged PGO profiles failed to upload. The release trains its own profiles."
+              mode=train
+            fi
+          fi
+          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
+          echo "staged-artifact-id=${staged}" >> "$GITHUB_OUTPUT"
+
+  # Profile-guided optimization (PGO). In `train` mode, this job builds an
+  # instrumented fallow-multicall on the release commit, trains it on the
+  # pinned public fixtures, and uploads the merged profile. The steps are in
+  # .github/actions/pgo-train. A profile matches only a build for the same
+  # target on the same host toolchain, because Cargo hashes both into the
+  # crate symbol names. So each leg here uses the runner and the container of
+  # one build leg, and only these build legs get a profile. A leg with
+  # `train_os` cross-compiles, so its runner cannot run the instrumented
+  # binary. That leg uploads the binary as a `pgo-instrumented-<target>`
+  # artifact, and only the pgo-profile-cross job downloads it and trains on a
+  # runner of the target architecture. A failure here fails the release.
+  # In `reuse` mode, each leg reads its profile from the
+  # `pgo-staged-profiles` artifact that pgo-plan uploaded to this run. The
+  # leg uploads it as `pgo-profile-<target>`, so the build job reads it as a
+  # trained profile. The build job still checks that the profile matches the
+  # build. In `off` mode, the job does no work and the build job compiles
+  # without PGO. Only `train` mode needs the runner and the container of the
+  # build leg. The job always runs, so a skipped job cannot skip the jobs
+  # after it.
   pgo-profile:
     name: Train PGO profile (${{ matrix.target }})
     if: ${{ !inputs.auth_check }}
-    needs: release-context
-    runs-on: ${{ matrix.os }}
+    needs: [release-context, pgo-plan]
+    runs-on: ${{ needs.pgo-plan.outputs.mode == 'train' && matrix.os || 'ubuntu-26.04' }}
     timeout-minutes: 90
-    container: ${{ matrix.container }}
+    container: ${{ needs.pgo-plan.outputs.mode == 'train' && matrix.container || '' }}
     permissions:
       contents: read
     outputs:
       enabled: ${{ steps.mode.outputs.enabled }}
+      mode: ${{ steps.mode.outputs.mode }}
     strategy:
       fail-fast: true
       # Keep each leg equal to the build leg with `pgo_profile: true`.
@@ -359,145 +456,73 @@ jobs:
         id: mode
         shell: bash
         env:
-          PGO_INPUT: ${{ inputs.pgo }}
+          PGO_MODE: ${{ needs.pgo-plan.outputs.mode }}
+          PGO_RUN_ID: ${{ needs.pgo-plan.outputs.run-id }}
+          PGO_STAGED_ID: ${{ needs.pgo-plan.outputs.staged-artifact-id }}
+          FALLOW_TARGET: ${{ matrix.target }}
         run: |
-          if [ "$PGO_INPUT" = "false" ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "PGO is off for this release." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
+          case "$PGO_MODE" in
+            off)
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "PGO is off for this release." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            train)
+              echo "enabled=true" >> "$GITHUB_OUTPUT"
+              ;;
+            reuse)
+              if [[ ! "$PGO_STAGED_ID" =~ ^[0-9]+$ ]]; then
+                echo "::error::The PGO plan gave no staged artifact for reuse"
+                exit 1
+              fi
+              echo "enabled=true" >> "$GITHUB_OUTPUT"
+              echo "PGO profile (${FALLOW_TARGET}) comes from run ${PGO_RUN_ID} of pgo-release-profile.yml." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              echo "::error::Unknown PGO mode '${PGO_MODE}'"
+              exit 1
+              ;;
+          esac
+          echo "mode=${PGO_MODE}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.mode.outputs.enabled == 'true'
+        if: steps.mode.outputs.mode == 'train'
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-rust
-        if: steps.mode.outputs.enabled == 'true'
+      - name: Train PGO profile
+        if: steps.mode.outputs.mode == 'train'
+        uses: ./.github/actions/pgo-train
         with:
-          targets: ${{ matrix.target }}
-          components: llvm-tools
+          target: ${{ matrix.target }}
+          stage: ${{ matrix.train_os && 'build' || 'build-and-train' }}
           cache-key: pgo-profile-instrumented-${{ matrix.target }}
 
-      # The same packages as the musl and aarch64 steps of the build job. Read
-      # those steps for the reason of each apt workaround.
-      - name: Install target tools
-        if: steps.mode.outputs.enabled == 'true' && (contains(matrix.target, 'musl') || matrix.target == 'aarch64-unknown-linux-gnu')
+      # pgo-plan staged the profiles of the planned run in this run. The
+      # artifact ID binds the leg to the exact upload of pgo-plan.
+      - name: Download staged PGO profiles
+        if: steps.mode.outputs.mode == 'reuse'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.pgo-plan.outputs.staged-artifact-id }}
+          path: pgo-staged
+
+      - name: Select the staged PGO profile
+        if: steps.mode.outputs.mode == 'reuse'
         shell: bash
         env:
           FALLOW_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          apt_get="apt-get"
-          sed_i="sed -i"
-          if command -v sudo >/dev/null 2>&1; then
-            apt_get="sudo apt-get"
-            sed_i="sudo sed -i"
+          profile="pgo-staged/${FALLOW_TARGET}/fallow.profdata"
+          if [ ! -s "$profile" ]; then
+            echo "::error::The staged PGO profiles have no profile for ${FALLOW_TARGET}"
+            exit 1
           fi
-          if [ -f /etc/apt/sources.list ] && grep -q 'deb.debian.org/debian-security' /etc/apt/sources.list; then
-            $sed_i 's|^deb http://deb.debian.org/debian-security|deb [check-valid-until=no] http://deb.debian.org/debian-security|' /etc/apt/sources.list
-            grep -q 'check-valid-until=no' /etc/apt/sources.list \
-              || { echo "could not scope the freshness exemption to bullseye-security"; exit 1; }
-          fi
-          $apt_get update || echo "apt-get update reported errors on at least one source"
-          case "$FALLOW_TARGET" in
-            *musl) $apt_get install -y musl-tools ;;
-            aarch64-unknown-linux-gnu) $apt_get install -y gcc-aarch64-linux-gnu ;;
-          esac
+          mkdir -p pgo-profile
+          cp "$profile" pgo-profile/fallow.profdata
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.mode.outputs.enabled == 'true' && !matrix.train_os
-        with:
-          node-version: '26'
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: steps.mode.outputs.enabled == 'true' && !matrix.train_os
-        with:
-          # pnpm 10 and later switch to the packageManager version of each project.
-          version: 12.6.0
-
-      - name: Cache training fixtures
-        if: steps.mode.outputs.enabled == 'true' && !matrix.train_os
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: benchmarks/fixtures/real-world
-          key: pgo-train-fixtures-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('benchmarks/download-fixtures.mjs') }}
-
-      - name: Fetch training fixtures
-        if: steps.mode.outputs.enabled == 'true' && !matrix.train_os
-        shell: bash
-        run: node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte
-
-      # A per-target rustflags value in a `--config` file merges with
-      # .cargo/config.toml. Never set a global RUSTFLAGS in this workflow.
-      # Build only fallow-multicall: it gives the same crate hashes as the
-      # combined build in the build job.
-      # The instrumented build skips LTO through rustflags. Cargo hashes the
-      # profile LTO value into the crate symbol names, so a profile change
-      # makes the profile match almost no function. Rustflags do not change
-      # the hash. `-Clinker-plugin-lto=no` makes the crates emit object code,
-      # because a build without LTO cannot link bitcode-only crates. The
-      # aarch64 gnu leg uses the cross linker and the job limit of its build leg.
-      - name: Build instrumented multicall binary
-        if: steps.mode.outputs.enabled == 'true'
-        shell: bash
-        env:
-          FALLOW_TARGET: ${{ matrix.target }}
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: |
-          set -euo pipefail
-          if [ "$FALLOW_TARGET" = aarch64-unknown-linux-gnu ]; then
-            export CARGO_BUILD_JOBS=1
-          fi
-          mkdir -p target
-          printf "[target.%s]\nrustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no']\n" "$FALLOW_TARGET" > target/pgo-generate.toml
-          cargo build --release --locked --target "$FALLOW_TARGET" -p fallow-multicall --config target/pgo-generate.toml
-
-      # The x86_64 macOS leg builds on the arm64 runner of its build leg and
-      # runs the instrumented binary through Rosetta.
-      - name: Install Rosetta
-        if: steps.mode.outputs.enabled == 'true' && matrix.target == 'x86_64-apple-darwin'
-        shell: bash
-        run: |
-          /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null \
-            || sudo softwareupdate --install-rosetta --agree-to-license
-          /usr/bin/arch -x86_64 /usr/bin/true
-
-      - name: Train PGO profile
-        if: steps.mode.outputs.enabled == 'true' && !matrix.train_os
-        shell: bash
-        env:
-          FALLOW_TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          bin="target/${FALLOW_TARGET}/release/fallow-multicall"
-          if [ -f "${bin}.exe" ]; then
-            bin="${bin}.exe"
-          fi
-          scripts/pgo-train.sh \
-            "$bin" \
-            benchmarks/fixtures/real-world \
-            pgo-profile/fallow.profdata
-          echo "PGO profile (${FALLOW_TARGET}): $(wc -c < pgo-profile/fallow.profdata) bytes" >> "$GITHUB_STEP_SUMMARY"
-
-      # Only pgo-profile-cross downloads this artifact. The name must not
-      # start with `fallow-`, `npm-` or `unsigned-binaries-`, because later
-      # jobs download those patterns as release content.
-      - name: Upload instrumented binary for cross training
-        if: steps.mode.outputs.enabled == 'true' && matrix.train_os
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pgo-instrumented-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/fallow-multicall
-          if-no-files-found: error
-          retention-days: 1
-          include-hidden-files: false
-
-      # Upload only the profile. The artifact name must not start with
-      # `fallow-`: release-assets downloads that pattern as release assets.
-      - name: Upload PGO profile
-        if: steps.mode.outputs.enabled == 'true' && !matrix.train_os
+      - name: Upload reused PGO profile
+        if: steps.mode.outputs.mode == 'reuse'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pgo-profile-${{ matrix.target }}
@@ -508,9 +533,9 @@ jobs:
 
   # Trains the PGO profile of each cross-compiled pgo-profile leg on a runner
   # of the target architecture. It runs the instrumented binary of that leg
-  # and uploads only the merged profile. With the `pgo` input set to false,
-  # the job does no work and succeeds, so the build job still runs. It waits
-  # for every pgo-profile leg, so it adds its own minutes to the release.
+  # and uploads only the merged profile. In `off` and `reuse` mode, the job
+  # does no work and succeeds, so the build job still runs. It waits for
+  # every pgo-profile leg, so it adds its own minutes to the release.
   pgo-profile-cross:
     name: Train PGO profile on the target (${{ matrix.target }})
     if: ${{ !inputs.auth_check }}
@@ -528,70 +553,17 @@ jobs:
             os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.pgo-profile.outputs.enabled == 'true'
+        if: needs.pgo-profile.outputs.mode == 'train'
         with:
           persist-credentials: false
 
-      # llvm-profdata of the same toolchain merges the raw profiles.
-      - uses: ./.github/actions/setup-rust
-        if: needs.pgo-profile.outputs.enabled == 'true'
-        with:
-          components: llvm-tools
-          cache-key: pgo-profile-cross-${{ matrix.target }}
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: needs.pgo-profile.outputs.enabled == 'true'
-        with:
-          node-version: '26'
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: needs.pgo-profile.outputs.enabled == 'true'
-        with:
-          # pnpm 10 and later switch to the packageManager version of each project.
-          version: 12.6.0
-
-      - name: Cache training fixtures
-        if: needs.pgo-profile.outputs.enabled == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: benchmarks/fixtures/real-world
-          key: pgo-train-fixtures-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('benchmarks/download-fixtures.mjs') }}
-
-      - name: Fetch training fixtures
-        if: needs.pgo-profile.outputs.enabled == 'true'
-        shell: bash
-        run: node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte
-
-      - name: Download instrumented binary
-        if: needs.pgo-profile.outputs.enabled == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: pgo-instrumented-${{ matrix.target }}
-          path: target/pgo-instrumented
-
       - name: Train PGO profile
-        if: needs.pgo-profile.outputs.enabled == 'true'
-        shell: bash
-        env:
-          FALLOW_TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          chmod +x target/pgo-instrumented/fallow-multicall
-          scripts/pgo-train.sh \
-            target/pgo-instrumented/fallow-multicall \
-            benchmarks/fixtures/real-world \
-            pgo-profile/fallow.profdata
-          echo "PGO profile (${FALLOW_TARGET}): $(wc -c < pgo-profile/fallow.profdata) bytes" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload PGO profile
-        if: needs.pgo-profile.outputs.enabled == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: needs.pgo-profile.outputs.mode == 'train'
+        uses: ./.github/actions/pgo-train
         with:
-          name: pgo-profile-${{ matrix.target }}
-          path: pgo-profile/fallow.profdata
-          if-no-files-found: error
-          retention-days: 7
-          include-hidden-files: false
+          target: ${{ matrix.target }}
+          stage: train
+          cache-key: pgo-profile-cross-${{ matrix.target }}
 
   build:
     name: Build (${{ matrix.target }})

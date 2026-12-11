@@ -11,7 +11,8 @@ creates, moves, or publishes Git tags or GitHub Releases.
 |---|---|---|
 | `release-approval` | Hold the one maintainer review of the run in the `release-approval` environment. Every job in `release` or `windows-signing` needs it | None |
 | `release-context` | Bind the dispatch to `main`, the release version, and an absent tag | Read only |
-| `pgo-profile` | Build an instrumented binary, train the PGO profile on pinned public fixtures, and upload only the profile | Read only |
+| `pgo-plan` | Select the PGO mode: reuse the profiles of the release pull request run, train, or off | Read only, plus `actions: read` |
+| `pgo-profile` | Build an instrumented binary, train the PGO profile on pinned public fixtures, and upload only the profile. In `reuse` mode, copy the profile from the `pgo-staged-profiles` artifact of this run | Read only |
 | `build` | Build unsigned binaries, archives, and NAPI addons | Read only |
 | `authenticode` | Add an Authenticode signature to the Windows executables and NAPI addons, then replace their build artifacts | Artifact Signing OIDC in `windows-signing` |
 | `sign` | Sign downloaded raw binaries and stage npm binary payloads on fresh runners | Artifact signing only |
@@ -285,6 +286,44 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   these jobs may start with `fallow-`, `npm-` or `unsigned-binaries-`,
   because later jobs download those patterns as release content. The `build` job fails when a
   release binary contains the LLVM profiler runtime.
+- Keep `.github/actions/pgo-train` free of credentials. A composite action
+  cannot read secrets, and the action gets no token input. `release.yml` and
+  `pgo-release-profile.yml` both train with it, so the two workflows produce
+  the same profile for the same tree.
+- Keep `pgo-release-profile.yml` without credentials: top-level
+  `permissions: {}`, `contents: read` per job, no environment, no OIDC, and
+  no secrets. It runs for a pull request event, not `pull_request_target`, so
+  it never gets a write token. Its jobs run only for a `chore/release-v*`
+  branch of this repository: a fork pull request with the same branch name
+  does not train. It checks out the head commit of the pull request and
+  never saves a cache, so it cannot change a cache that the release restores.
+- Read an artifact of another run only in `pgo-plan`, and only the
+  `pgo-profile-<target>` artifacts of the run that it selected. No
+  `download-artifact` step reads another run. `scripts/workflow-policy.test.mjs`
+  checks this. The read is safe for these reasons:
+  - A profile only steers the optimization of code that the release commit
+    holds. It adds no code and no dependency.
+  - The producing run had no credentials, so a compromised fixture could not
+    write anywhere but its own artifacts.
+  - `pgo-plan` accepts only the first attempt of a run on
+    `chore/release-<tag>` of this repository whose head commit has the Git
+    tree of the release commit. So the run trained the same sources,
+    scripts, and workflow steps as a `train` mode release would.
+  - `pgo-plan` requires exactly one artifact per target name, with the
+    `workflow_run.id` of that run. It downloads each artifact by its
+    immutable ID and checks the `sha256` digest that GitHub stores. A rerun
+    or a later upload cannot change the content that the release uses.
+  - The `build` job keeps its profile match check. A profile for other
+    sources fails the leg.
+
+  A person with write access can push a branch with that name, but that
+  person can also change the release commit itself. The job token of
+  `pgo-plan` gets `actions: read` for the REST download. That scope reads
+  workflow runs and artifacts only, and gives no write access. `pgo-plan`
+  uploads the checked profiles as `pgo-staged-profiles` of the release run.
+  The `pgo-profile` legs read only that artifact, by the ID that `pgo-plan`
+  gives, and need no `actions: read`. The name `pgo-staged-profiles` must not
+  match a download pattern of a later job.
 - Keep `build` outside the `release` environment, with no signing credential.
   Upload raw binary data only as `unsigned-binaries-<platform>`, separately from
   the existing release archives and NAPI addons. Each `sign` matrix runner is

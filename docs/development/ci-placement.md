@@ -35,7 +35,8 @@ On pull requests:
 - `Protocol parity`, when `crates/cli/Cargo.toml` or `Cargo.lock` changes.
 - `PGO Validate`, when `scripts/pgo-train.sh`,
   `.github/scripts/pgo-compare.mjs`, `.github/scripts/pgo-profile-match.mjs`,
-  `benchmarks/download-fixtures.mjs`, `.github/actions/setup-rust/**`,
+  `.github/scripts/pgo-build-log.mjs`, `benchmarks/download-fixtures.mjs`,
+  `.github/actions/setup-rust/**`, `.github/actions/pgo-train/**`,
   `.cargo/config.toml`, `release.yml`, `pgo-validate.yml`, `Cargo.toml`, or
   `rust-toolchain.toml` changes. It skips Dependabot Cargo branches. For
   `Cargo.toml`, it runs only when a `[profile.release]` or
@@ -45,6 +46,12 @@ On pull requests:
   comparison when it cannot read the diff. It
   compares a PGO build with a base build of the same pull request. A weekly
   run on `main` covers dependency changes.
+- `PGO Release Profile` (`pgo-release-profile.yml`), only on the release pull
+  request. Its path filter is `CHANGELOG.md`, which other pull requests do
+  not change, and its jobs run only for a `chore/release-v*` branch of this
+  repository. It trains the PGO profiles of the release ahead of the release
+  dispatch. It is not a required check and has no push trigger, so it is not
+  in `REQUIRED_WORKFLOWS`. Rule 3 of "Rule for new workflows" allows it.
 - `Test GitHub Action`, when its own paths change.
 
 On push to `main` only (each one also has `workflow_dispatch`):
@@ -257,8 +264,9 @@ without a push trigger therefore passes `save-if: 'false'`. `release.yml` keeps
 its caches, because a re-run of a failed release job reuses them.
 `release-validation.yml`
 saves only for a release or a manual run on `main`, not for its weekly run.
-`PGO Validate` does not cache its fixtures. `scripts/workflow-policy.test.mjs`
-checks this rule.
+`PGO Validate` and `PGO Release Profile` call `.github/actions/pgo-train`
+with `save-cache: 'false'`: they restore the caches of the release but never
+save one. `scripts/workflow-policy.test.mjs` checks this rule.
 
 The `Check` jobs used the target cache of mr-boxington (mbx) 2.0 from
 2026-12-04 to 2026-12-07. Each save on `main` made the entry larger: it grew
@@ -314,6 +322,10 @@ A job that runs on pull requests must meet one of these conditions:
 1. It is a required status check on `main`.
 2. It catches a bug class that `main` cannot catch one commit later. An example
    is a comparison of the pull request with its base.
+3. It runs only on the release pull request (branch `chore/release-v*` of
+   this repository) and makes an artifact that the release reuses. The
+   release must not depend on it: when the job fails or does not run, the
+   release does the work itself.
 
 Put every other job on push to `main`, on a schedule, or behind the `ci:perf`
 label. When you add a workflow that runs on push to `main`, or move a check
