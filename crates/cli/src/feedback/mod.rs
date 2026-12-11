@@ -309,8 +309,8 @@ fn merge(args: &FeedbackArgs, json: JsonReport) -> Result<Report, String> {
         Some(JsonAgent::Detail(detail)) => (detail.name, detail.commands),
         None => (None, Vec::new()),
     };
-    let message = non_empty(args.message.clone())
-        .or_else(|| non_empty(json.message))
+    let message = non_empty_message(args.message.as_deref())
+        .or_else(|| non_empty_message(json.message.as_deref()))
         .ok_or_else(|| {
             "give a feedback message: `fallow feedback \"<note>\"`, or `message` in --input-json"
                 .to_owned()
@@ -329,6 +329,26 @@ fn merge(args: &FeedbackArgs, json: JsonReport) -> Result<Report, String> {
             .filter(|command| !command.trim().is_empty())
             .collect(),
     })
+}
+
+/// The message keeps the indentation of its first line, because an indented
+/// first line is a code block in Markdown, not a heading.
+fn non_empty_message(value: Option<&str>) -> Option<String> {
+    value
+        .map(trim_blank_lines)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+/// `text` without its leading blank lines and its trailing whitespace.
+fn trim_blank_lines(text: &str) -> &str {
+    let text = text.trim_end();
+    let start = text
+        .find(|ch: char| !ch.is_whitespace())
+        .map_or(text.len(), |first| {
+            text[..first].rfind('\n').map_or(0, |newline| newline + 1)
+        });
+    &text[start..]
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {
@@ -367,7 +387,10 @@ fn home_text(host: &fallow_process::HostPaths) -> Option<String> {
 
 fn build_issue(report: &Report, diagnostics: bool, home: Option<&str>) -> Issue {
     let clean = |text: &str| clean_text(text, home);
-    let message = markdown::split_message(&clean(&report.message));
+    let message = markdown::split_message(
+        &clean_trimmed(trim_blank_lines(&report.message), home),
+        MAX_TITLE_SUMMARY_CHARS,
+    );
     let title = build_title(report, &message.title);
     let body = build_body(report, &message.summary, diagnostics, &clean);
     let (url, url_truncated) = new_issue_url(&title, &body);
@@ -399,7 +422,6 @@ fn digest(title: &str, body: &str) -> String {
 }
 
 fn build_title(report: &Report, summary: &str) -> String {
-    let summary = markdown::truncate_words(summary, MAX_TITLE_SUMMARY_CHARS);
     let source = if report.agent.is_some() {
         "Agent feedback"
     } else {
@@ -472,6 +494,10 @@ fn push_section(body: &mut String, heading: &str, text: &str, code: bool) {
     } else {
         body.push_str(text);
         body.push('\n');
+        // An open fence would hide the rest of the report in its code block.
+        if let Some(fence) = markdown::open_fence(text) {
+            let _ = writeln!(body, "{fence}");
+        }
     }
 }
 
@@ -485,7 +511,11 @@ fn code_block(text: &str) -> String {
 
 /// Redact before the cut, so the cut cannot leave a token too short to find.
 fn clean_text(text: &str, home: Option<&str>) -> String {
-    truncate_chars(&redact::redact(text.trim(), home), MAX_FIELD_CHARS)
+    clean_trimmed(text.trim(), home)
+}
+
+fn clean_trimmed(text: &str, home: Option<&str>) -> String {
+    truncate_chars(&redact::redact(text, home), MAX_FIELD_CHARS)
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {
@@ -514,26 +544,9 @@ fn new_issue_url(title: &str, body: &str) -> (String, bool) {
         encoded.push_str(&piece);
         kept.push(ch);
     }
-    let close =
-        open_fence(&kept).map_or_else(String::new, |fence| percent_encode(&format!("\n{fence}")));
+    let close = markdown::open_fence(&kept)
+        .map_or_else(String::new, |fence| percent_encode(&format!("\n{fence}")));
     (format!("{prefix}{encoded}{close}{note}"), true)
-}
-
-/// The fence of a code block that `text` opens and does not close.
-fn open_fence(text: &str) -> Option<String> {
-    let mut open: Option<String> = None;
-    for line in text.lines() {
-        let ticks = line.len() - line.trim_start_matches('`').len();
-        if ticks < 3 {
-            continue;
-        }
-        match &open {
-            Some(fence) if ticks >= fence.len() && line[ticks..].trim().is_empty() => open = None,
-            Some(_) => {}
-            None => open = Some("`".repeat(ticks)),
-        }
-    }
-    open
 }
 
 fn percent_encode(text: &str) -> String {
@@ -672,14 +685,14 @@ mod tests {
 
     #[test]
     fn a_markdown_message_gives_a_plain_title_and_demoted_headings() {
-        let message = "# low-signal-tests: Vitest Browser expect.element assertion reported as mock-call-mirror\n\n\
+        let message = "# low-signal-tests: expect.element reported as mock-call-mirror\n\n\
                        Fallow reports a finding.\n\n## Reproduce\n\n```sh\n# install\nnpm test\n```";
         let mut report = report(message);
         report.kind = Some(FeedbackKind::Bug);
         let issue = build_issue(&report, false, None);
         assert_eq!(
             issue.title,
-            "Feedback (bug): low-signal-tests: Vitest Browser expect.element assertion reported as..."
+            "Feedback (bug): low-signal-tests: expect.element reported as mock-call-mirror"
         );
         assert!(
             issue.body.contains(
@@ -688,7 +701,53 @@ mod tests {
             "{}",
             issue.body
         );
-        assert!(!issue.body.contains("\n# low-signal"), "{}", issue.body);
+    }
+
+    #[test]
+    fn a_long_heading_is_cut_in_the_title_and_kept_in_the_summary() {
+        let heading = "low-signal-tests: Vitest Browser expect.element assertion reported as mock-call-mirror";
+        let issue = build_issue(
+            &report(&format!("# {heading}\n\nText.\n\n## Reproduce")),
+            false,
+            None,
+        );
+        assert_eq!(
+            issue.title,
+            "Feedback (friction): low-signal-tests: Vitest Browser expect.element assertion reported as..."
+        );
+        assert!(
+            issue.body.contains(&format!(
+                "### Summary\n\n#### {heading}\n\nText.\n\n##### Reproduce\n"
+            )),
+            "{}",
+            issue.body
+        );
+    }
+
+    #[test]
+    fn an_open_fence_in_the_message_does_not_hide_the_next_section() {
+        let mut report = report("~~~sh\n# comment");
+        report.task = Some("Run tests".to_owned());
+        let body = build_issue(&report, false, None).body;
+        assert!(
+            body.contains("~~~sh\n# comment\n~~~\n\n### Task\n\nRun tests\n"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn the_message_keeps_the_indentation_of_its_first_line() {
+        let args = FeedbackArgs {
+            message: Some("\n  \n    # shell comment\n    exit 1  \n".to_owned()),
+            ..FeedbackArgs::default()
+        };
+        let merged = merge(&args, JsonReport::default()).unwrap();
+        assert_eq!(merged.message, "    # shell comment\n    exit 1");
+        let body = build_issue(&merged, false, None).body;
+        assert!(
+            body.contains("### Summary\n\n    # shell comment\n    exit 1\n"),
+            "{body}"
+        );
     }
 
     #[test]
@@ -766,13 +825,6 @@ mod tests {
             "{}",
             &issue.url[issue.url.len() - 200..]
         );
-    }
-
-    #[test]
-    fn open_fence_tracks_the_fence_length() {
-        assert_eq!(open_fence("a\n```text\nb"), Some("```".to_owned()));
-        assert_eq!(open_fence("````text\n```\nb"), Some("````".to_owned()));
-        assert_eq!(open_fence("```text\nb\n```\n"), None);
     }
 
     #[test]
