@@ -74,7 +74,7 @@ Available on all commands:
 | `--dupes-baseline` | `string` | - | Compare clone groups against a saved baseline in combined mode (created by `fallow dupes --save-baseline`) |
 | `--health-baseline` | `string` | - | Compare health findings against a saved baseline in combined mode (created by `fallow health --save-baseline`) |
 | `--include-entry-exports` | `bool` | `false` | Report unused exports in entry points instead of marking them as used |
-| `--show-cascade` | `bool` | `false` | Include unused exports, types, class members, and enum members inside unused files. Hidden by default (since deleting the file removes them) and counted in `cascade_hidden` |
+| `--show-cascade` | `bool` | `false` | Include unused exports, types, class members, enum members, and namespace escapes inside unused files. Hidden by default (since deleting the file removes them) and counted in `cascade_hidden` |
 | `--type-aware` | `bool` | `false` | Enable opt-in TypeScript type-aware analysis for project-wide symbol resolution. Does not emit compiler diagnostics or typed lint findings |
 | `--no-type-aware` | `bool` | `false` | Disable type-aware analysis even if `typeAware.enabled` or `FALLOW_TYPE_AWARE` is set, keeping this run purely syntactic |
 | `--type-aware-project` | `string` | - | Path to a TypeScript `tsconfig.json` file for type-aware analysis (repeatable) |

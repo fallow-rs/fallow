@@ -147,9 +147,8 @@ pub struct AnalyzeParams {
     /// Report unused exports in entry files instead of auto-marking them as used.
     pub include_entry_exports: Option<bool>,
 
-    /// Keep the unused exports, types, class members and enum members of
-    /// unused files. By default the report hides them and counts them in
-    /// `cascade_hidden`. Passed through to the CLI's `--show-cascade` flag.
+    /// Keep unused exports, types, members, and namespace escapes of unused
+    /// files (hidden by default in `cascade_hidden`; CLI `--show-cascade`).
     pub show_cascade: Option<bool>,
 
     /// Disable the incremental parse cache.
@@ -195,9 +194,8 @@ pub struct CombinedParams {
     /// Report unused exports in entry files instead of auto-marking them as used.
     pub include_entry_exports: Option<bool>,
 
-    /// Keep the unused exports, types, class members and enum members of
-    /// unused files. By default the report hides them and counts them in
-    /// `cascade_hidden`. Passed through to the CLI's `--show-cascade` flag.
+    /// Keep unused exports, types, members, and namespace escapes of unused
+    /// files (hidden by default in `cascade_hidden`; CLI `--show-cascade`).
     pub show_cascade: Option<bool>,
 
     /// Ignore the `baselines` config section, which hides findings by
@@ -401,9 +399,8 @@ pub struct CheckChangedParams {
     /// Report unused exports in entry files instead of auto-marking them as used.
     pub include_entry_exports: Option<bool>,
 
-    /// Keep the unused exports, types, class members and enum members of
-    /// unused files. By default the report hides them and counts them in
-    /// `cascade_hidden`. Passed through to the CLI's `--show-cascade` flag.
+    /// Keep unused exports, types, members, and namespace escapes of unused
+    /// files (hidden by default in `cascade_hidden`; CLI `--show-cascade`).
     pub show_cascade: Option<bool>,
 
     /// Disable the incremental parse cache.
@@ -1736,9 +1733,8 @@ pub struct AuditParams {
     /// `--include-entry-exports` flag.
     pub include_entry_exports: Option<bool>,
 
-    /// Keep the unused exports, types, class members and enum members of
-    /// unused files. By default the report hides them and counts them in
-    /// `cascade_hidden`. Passed through to the CLI's `--show-cascade` flag.
+    /// Keep unused exports, types, members, and namespace escapes of unused
+    /// files (hidden by default in `cascade_hidden`; CLI `--show-cascade`).
     pub show_cascade: Option<bool>,
 
     /// Runtime coverage input (V8 directory, V8 JSON, or Istanbul coverage

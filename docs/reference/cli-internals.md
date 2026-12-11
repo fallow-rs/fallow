@@ -332,12 +332,13 @@ line states exit code 0.
   `fallow_engine::dead_code::hide_cascade_findings`. It runs inside
   `apply_rule_severities`, so the CLI, `fix`, the programmatic API, MCP, the
   Node bindings and the editor diagnostics hide the same set. The filter removes
-  `unused_exports`, `unused_types`, `unused_class_members` and
-  `unused_enum_members` findings only when the report lists their file in
-  `unused_files`. Other finding kinds in an unused file stay.
+  `unused_exports`, `unused_types`, `unused_class_members`,
+  `unused_enum_members` and `namespace_escapes` findings only when the report
+  lists their file in `unused_files`. Other finding kinds in an unused file
+  stay.
   - An inline `fallow-ignore-file unused-file` comment removes the file from
-    the report, and the filter still hides the export and member findings of
-    that file. The detector records such files in
+    the report, and the filter still hides the export, member and
+    namespace-escape findings of that file. The detector records such files in
     `CascadeState::suppressed_unused_files`. A suppression comment therefore
     never adds a finding (drift invariant I6).
   - An issue-type selection without unused files, a scope, an
@@ -352,8 +353,7 @@ line states exit code 0.
   - SARIF writes the count as `cascadeHidden` in the run `properties`
     (`fallow_output::dead_code_sarif`), and markdown adds one note line
     (`fallow_api::build_markdown`). Both are absent when the count is zero.
-    CodeClimate, compact, GitHub annotations and grouped markdown do not
-    carry the count.
+    CodeClimate, compact and GitHub annotations do not carry the count.
   - The grouped envelope copies `cascade_hidden` to its root, as it does
     with `unused_load_data_keys_global_abstain`. The groups are new result
     sets, so no group carries the count.

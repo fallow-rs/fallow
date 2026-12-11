@@ -786,9 +786,9 @@ pub struct Cli {
     #[arg(hide_short_help = true, long, global = true, help_heading = "Scope")]
     pub include_entry_exports: bool,
 
-    /// Include unused exports, types, class members, and enum members inside
-    /// unused files. Hidden by default (since deleting the file removes them)
-    /// and counted in `cascade_hidden`.
+    /// Include unused exports, types, class members, enum members, and
+    /// namespace escapes inside unused files. Hidden by default (since
+    /// deleting the file removes them) and counted in `cascade_hidden`.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
     pub show_cascade: bool,
 

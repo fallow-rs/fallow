@@ -763,12 +763,12 @@ pub fn apply_rule_severities(results: &mut AnalysisResults, config: &ResolvedCon
     crate::dead_code_export_hints::add_unused_export_config_actions(results, config);
 }
 
-/// Hide the export and member findings of unused files.
+/// Hide the export, member and namespace-escape findings of unused files.
 ///
 /// Deleting an unused file removes every unused export, unused type, unused
-/// class member and unused enum member in it, so these findings add no
-/// information to the report. The pass runs inside the rule pass, so every
-/// surface that reports findings hides the same set.
+/// class member, unused enum member and namespace escape in it, so these
+/// findings add no information to the report. The pass runs inside the rule
+/// pass, so every surface that reports findings hides the same set.
 ///
 /// A finding is hidden only when the report lists its file in
 /// `unused_files`, or when an inline `fallow-ignore-file unused-file` comment

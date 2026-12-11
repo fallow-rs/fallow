@@ -281,10 +281,10 @@ pub struct CheckGroupedOutput {
     /// only when `true`, like the flat `CheckOutput` field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unused_load_data_keys_global_abstain: bool,
-    /// Number of export and member findings that the run hid because their
-    /// file is an unused file. The count covers the whole run, so it is on
-    /// the root and not in a group. Serialized only when not zero, like the
-    /// flat `CheckOutput` field.
+    /// Number of export, member and namespace-escape findings that the run
+    /// hid because their file is an unused file. The count covers the whole
+    /// run, so it is on the root and not in a group. Serialized only when not
+    /// zero, like the flat `CheckOutput` field.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cascade_hidden: usize,
     /// This run's view of the loaded baseline, present only in baseline runs.

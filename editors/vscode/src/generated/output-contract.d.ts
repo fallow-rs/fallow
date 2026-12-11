@@ -3991,13 +3991,14 @@ thin_wrappers?: ThinWrapperFinding[]
  */
 duplicate_prop_shapes?: DuplicatePropShapeFinding[]
 /**
- * Number of `unused_exports`, `unused_types`, `unused_class_members` and
- * `unused_enum_members` findings that this run did not report because
- * their file is an unused file. Deleting the file removes them, so they
- * add no information. `--show-cascade` or the `showCascade` config key
- * keeps them in the report, and then this count is zero. The count is
- * taken after the scope and the rules and before a baseline. Serialized
- * only when not zero, so a run without such findings keeps its JSON.
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
  */
 cascade_hidden?: number
 /**
@@ -17232,10 +17233,10 @@ groups: CheckGroupedEntry[]
  */
 unused_load_data_keys_global_abstain?: boolean
 /**
- * Number of export and member findings that the run hid because their
- * file is an unused file. The count covers the whole run, so it is on
- * the root and not in a group. Serialized only when not zero, like the
- * flat `CheckOutput` field.
+ * Number of export, member and namespace-escape findings that the run
+ * hid because their file is an unused file. The count covers the whole
+ * run, so it is on the root and not in a group. Serialized only when not
+ * zero, like the flat `CheckOutput` field.
  */
 cascade_hidden?: number
 /**
@@ -17733,13 +17734,14 @@ thin_wrappers?: ThinWrapperFinding[]
  */
 duplicate_prop_shapes?: DuplicatePropShapeFinding[]
 /**
- * Number of `unused_exports`, `unused_types`, `unused_class_members` and
- * `unused_enum_members` findings that this run did not report because
- * their file is an unused file. Deleting the file removes them, so they
- * add no information. `--show-cascade` or the `showCascade` config key
- * keeps them in the report, and then this count is zero. The count is
- * taken after the scope and the rules and before a baseline. Serialized
- * only when not zero, so a run without such findings keeps its JSON.
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
  */
 cascade_hidden?: number
 }
@@ -17770,10 +17772,10 @@ groups: CheckGroupedEntry[]
  */
 unused_load_data_keys_global_abstain?: boolean
 /**
- * Number of export and member findings that the run hid because their
- * file is an unused file. The count covers the whole run, so it is on
- * the root and not in a group. Serialized only when not zero, like the
- * flat `CheckOutput` field.
+ * Number of export, member and namespace-escape findings that the run
+ * hid because their file is an unused file. The count covers the whole
+ * run, so it is on the root and not in a group. Serialized only when not
+ * zero, like the flat `CheckOutput` field.
  */
 cascade_hidden?: number
 /**
@@ -19587,13 +19589,14 @@ thin_wrappers?: ThinWrapperFinding[]
  */
 duplicate_prop_shapes?: DuplicatePropShapeFinding[]
 /**
- * Number of `unused_exports`, `unused_types`, `unused_class_members` and
- * `unused_enum_members` findings that this run did not report because
- * their file is an unused file. Deleting the file removes them, so they
- * add no information. `--show-cascade` or the `showCascade` config key
- * keeps them in the report, and then this count is zero. The count is
- * taken after the scope and the rules and before a baseline. Serialized
- * only when not zero, so a run without such findings keeps its JSON.
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
  */
 cascade_hidden?: number
 /**

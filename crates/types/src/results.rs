@@ -462,13 +462,14 @@ pub struct AnalysisResults {
     /// enables it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub duplicate_prop_shapes: Vec<DuplicatePropShapeFinding>,
-    /// Number of `unused_exports`, `unused_types`, `unused_class_members` and
-    /// `unused_enum_members` findings that this run did not report because
-    /// their file is an unused file. Deleting the file removes them, so they
-    /// add no information. `--show-cascade` or the `showCascade` config key
-    /// keeps them in the report, and then this count is zero. The count is
-    /// taken after the scope and the rules and before a baseline. Serialized
-    /// only when not zero, so a run without such findings keeps its JSON.
+    /// Number of `unused_exports`, `unused_types`, `unused_class_members`,
+    /// `unused_enum_members` and `namespace_escapes` findings that this run
+    /// did not report because their file is an unused file. Deleting the file
+    /// removes them, so they add no information. `--show-cascade` or the
+    /// `showCascade` config key keeps them in the report, and then this count
+    /// is zero. The count is taken after the scope and the rules and before a
+    /// baseline. Serialized only when not zero, so a run without such findings
+    /// keeps its JSON.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cascade_hidden: usize,
     /// In-process state of the unused-file cascade filter: the unused-file
@@ -582,8 +583,8 @@ const fn is_zero(count: &usize) -> bool {
 
 /// In-process state of the unused-file cascade filter.
 ///
-/// An unused file in the report makes every export and member finding in it
-/// redundant: deleting the file removes them. The filter needs the files that
+/// An unused file in the report makes every export, member and
+/// namespace-escape finding in it redundant: deleting the file removes them. The filter needs the files that
 /// a suppression comment removed from the report, and it keeps the findings
 /// that it removed, because a baseline entry for such a finding still
 /// describes the project and must not count as stale.
@@ -609,6 +610,8 @@ pub struct CascadeHiddenFindings {
     pub unused_enum_members: Vec<UnusedEnumMemberFinding>,
     /// Hidden `unused_class_members` findings.
     pub unused_class_members: Vec<UnusedClassMemberFinding>,
+    /// Hidden `namespace_escapes` findings.
+    pub namespace_escapes: Vec<NamespaceEscapeFinding>,
 }
 
 impl CascadeHiddenFindings {
@@ -619,6 +622,7 @@ impl CascadeHiddenFindings {
             + self.unused_types.len()
             + self.unused_enum_members.len()
             + self.unused_class_members.len()
+            + self.namespace_escapes.len()
     }
 
     /// Whether the filter removed no finding.
@@ -635,6 +639,7 @@ impl CascadeHiddenFindings {
             unused_types: self.unused_types.clone(),
             unused_enum_members: self.unused_enum_members.clone(),
             unused_class_members: self.unused_class_members.clone(),
+            namespace_escapes: self.namespace_escapes.clone(),
             ..AnalysisResults::default()
         }
     }
@@ -644,6 +649,7 @@ impl CascadeHiddenFindings {
         self.unused_types.extend(other.unused_types);
         self.unused_enum_members.extend(other.unused_enum_members);
         self.unused_class_members.extend(other.unused_class_members);
+        self.namespace_escapes.extend(other.namespace_escapes);
     }
 }
 
@@ -992,13 +998,14 @@ pub const TOTAL_ISSUE_RESULT_KEYS: &[&str] =
     counted_analysis_result_fields!(counted_result_key_slice);
 
 impl AnalysisResults {
-    /// Remove the export and member findings whose file `covered` selects.
+    /// Remove the export, member and namespace-escape findings whose file
+    /// `covered` selects.
     ///
-    /// Only `unused_exports`, `unused_types`, `unused_enum_members` and
-    /// `unused_class_members` change. A removed finding moves to
-    /// [`CascadeState::hidden`] and [`Self::cascade_hidden`] counts it. A second
-    /// call removes only findings that a later stage added, so the pass is
-    /// idempotent.
+    /// Only `unused_exports`, `unused_types`, `unused_enum_members`,
+    /// `unused_class_members` and `namespace_escapes` change. A removed
+    /// finding moves to [`CascadeState::hidden`] and [`Self::cascade_hidden`]
+    /// counts it. A second call removes only findings that a later stage
+    /// added, so the pass is idempotent.
     pub fn hide_cascade_findings(&mut self, covered: &dyn Fn(&Path) -> bool) {
         let mut hidden = CascadeHiddenFindings::default();
         move_covered(
@@ -1025,6 +1032,12 @@ impl AnalysisResults {
             |finding| finding.member.path.as_path(),
             covered,
         );
+        move_covered(
+            &mut self.namespace_escapes,
+            &mut hidden.namespace_escapes,
+            |finding| finding.escape.path.as_path(),
+            covered,
+        );
         self.cascade_hidden += hidden.len();
         self.cascade.hidden.extend(hidden);
     }
@@ -1042,6 +1055,7 @@ impl AnalysisResults {
         self.unused_enum_members.extend(hidden.unused_enum_members);
         self.unused_class_members
             .extend(hidden.unused_class_members);
+        self.namespace_escapes.extend(hidden.namespace_escapes);
         self.cascade_hidden = 0;
     }
 
