@@ -240,6 +240,27 @@ npm run verify:fast
 npm run verify:full
 ```
 
+While you build a change, run the Rust tests that the change can affect:
+
+```bash
+npm run test:affected
+```
+
+The script compares the branch with the merge base of `origin/main`. It
+includes the working tree and the untracked files. The selection follows
+these rules:
+
+- A change only in workspace packages tests those packages. It also tests
+  each package that depends on them.
+- A change to a file outside the packages tests the whole workspace. Rust
+  tests read fixtures, docs, schemas and scripts from the repository root.
+- The nextest `local` profile in `.config/nextest.toml` leaves out the
+  slowest tests. They take about 42% of the test time in CI.
+
+Use `--slow` to include the slow tests and `--all` to test the whole
+workspace. Use `--dry-run` to see the selection. The selection is an
+estimate, so CI still runs every test on each pull request.
+
 The underlying repository checks include:
 
 ```bash
