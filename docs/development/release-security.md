@@ -9,6 +9,7 @@ creates, moves, or publishes Git tags or GitHub Releases.
 
 | Job | Responsibility | Credentials |
 |---|---|---|
+| `release-approval` | Hold the one maintainer review of the run in the `release-approval` environment. Every job in `release` or `windows-signing` needs it | None |
 | `release-context` | Bind the dispatch to `main`, the release version, and an absent tag | Read only |
 | `pgo-profile` | Build an instrumented binary, train the PGO profile on pinned public fixtures, and upload only the profile | Read only |
 | `build` | Build unsigned binaries, archives, and NAPI addons | Read only |
@@ -137,8 +138,9 @@ object IDs and service-principal object IDs are not that profile ID. Configure
 the app's federation issuer as `https://token.actions.githubusercontent.com`,
 subject as `repo:fallow-rs/fallow:environment:release`, and audience as
 `api://AzureADTokenExchange`. The default subject identifies the repository and
-environment, not the workflow filename, so keep environment review, main-only
-branch policy and disabled administrator bypass. No project, organization
+environment, not the workflow filename, so keep the `release-approval` review
+of each job in the environment, the main-only branch policy and disabled
+administrator bypass. No project, organization
 connection, Azure resource role or subscription ID is part of this workflow.
 
 The manual-only `verify-marketplace-identity.yml` workflow provides the profile
@@ -222,6 +224,30 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
 
 ## Invariants
 
+- Approve each run that uses a credential environment with one review of the
+  `release-approval` environment. That environment has a required reviewer,
+  admits `main` only, and holds no secret or variable. The `release` and
+  `windows-signing` environments have no required reviewer. Thus every job
+  in them must need the `release-approval` job of its workflow, in
+  `release.yml`, `signing-migration.yml` and `verify-marketplace-identity.yml`.
+  A policy test checks this for each workflow file. The approval job has
+  `permissions: {}`, uses no action and runs no repository code.
+  The build and training jobs do not need it, so they run while the review
+  is pending. A rejected review fails the approval job, and no credential job
+  starts. The npm stage approval with 2FA stays a second, separate gate
+  before the `fallow` root is public.
+- A run that started before the approval job existed has no approval job.
+  GitHub reruns such a run for 30 days with its original workflow file, so
+  its credential jobs then start without a review. Remove the reviewers of
+  `release` and `windows-signing` only when no run of `release.yml`,
+  `signing-migration.yml` or `verify-marketplace-identity.yml` waits or runs.
+  A later rerun of an older run runs the reviewed `main` code of a version
+  that is already public. crates.io, npm and the MCP Registry refuse a
+  version that exists, and the VSIX publishers skip a duplicate.
+- A workflow file on `main` that names `release` or `windows-signing` in a
+  job without the approval job gets the credentials without a review. Only a
+  reviewed pull request can add such a file, and the policy test fails it.
+  The main-only branch policy stops a copy of a workflow on another ref.
 - Run every credential-bearing job in the `release` environment: `sign` and
   `type-aware-bundle-sign` (binary signing keys), `publish-crates`, `npm-publish`, both VSIX
   publisher jobs, and `mcp-registry-publish`. Its deployment branch policy admits `main` only. The ref
@@ -363,9 +389,8 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   sha256 to equal that digest. Its wait is bounded below GitHub's job limit and
   names its recovery: approve, then rerun the failed jobs of the same run.
 - Both VSIX publishers and `release-ready` need `npm-root-approved`. Thus a
-  publisher holds no runner while the approval is pending. Because a publisher
-  starts after the approval, the `release` environment asks for a second
-  review at that time. When `npm-publish` fails, the publishers do not start.
+  publisher holds no runner while the approval is pending. When
+  `npm-publish` fails, the publishers do not start.
 - Each VSIX publisher checks the public bytes again before any upload. Its
   first steps use no credential. They download the `npm-tarballs` artifact and
   record the sha256 of the `20-cli-root` tarball, the file that `npm-publish`

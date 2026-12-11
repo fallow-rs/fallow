@@ -385,7 +385,8 @@ const triggerBlock = (source) => {
 const jobBlocks = (source) => {
   const jobs = new Map();
   const body = source.slice(source.indexOf("\njobs:\n") + "\njobs:\n".length);
-  const parts = body.split(/^ {2}(?=[\w-]+:\s*$)/mu).filter((part) => part.trim() !== "");
+  // A comment above the first job is a part without a job key. Skip it.
+  const parts = body.split(/^ {2}(?=[\w-]+:\s*$)/mu).filter((part) => /^[\w-]+:\s*\n/u.test(part));
   for (const part of parts) jobs.set(part.slice(0, part.indexOf(":")), part);
   return jobs;
 };
@@ -418,21 +419,32 @@ test("each required workflow exists, runs on push to main, and has the right dis
 
 const assertReleaseJobsGated = (jobs) => {
   // A job is safe when it is release-context, or when it needs at least one
-  // job and every needed job is safe. The path set stops a cycle.
+  // job and every needed job is safe. The path set stops a cycle. The
+  // release-approval job only holds the maintainer review: it runs no code
+  // and holds no token, so it is safe without release-context. A job that
+  // needs only release-approval is not safe, because the review can come
+  // before the CI gate passes.
   const reachesContext = (name, path = new Set()) => {
     if (name === "release-context") return true;
     if (path.has(name)) return false;
     const job = jobs.get(name);
     assert.ok(job, `release.yml needs an unknown job: ${name}`);
-    const needs = needsOf(job);
+    const needs = needsOf(job).filter((need) => need !== "release-approval");
     const next = new Set(path).add(name);
     return needs.length > 0 && needs.every((need) => reachesContext(need, next));
   };
   for (const [name, job] of jobs) {
+    if (name === "release-approval") {
+      assert.match(job, /^ {4}environment: release-approval$/mu);
+      assert.match(job, /^ {4}permissions: \{\}$/mu);
+      assert.deepEqual(needsOf(job), []);
+      assert.doesNotMatch(job, /uses:|secrets\./u);
+      continue;
+    }
     if (name === "publisher-auth-check") {
       assert.match(job, /^ {4}if: inputs.auth_check && github.ref == 'refs\/heads\/main'$/mu);
       assert.match(job, /^ {4}environment: release$/mu);
-      assert.deepEqual(needsOf(job), []);
+      assert.deepEqual(needsOf(job), ["release-approval"]);
       const permissions = /^ {4}permissions:\n((?: {6}.*\n)*)/mu.exec(job)?.[1];
       assert.deepEqual(
         permissions

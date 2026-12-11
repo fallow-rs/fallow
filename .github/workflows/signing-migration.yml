@@ -43,7 +43,21 @@ jobs:
       - name: Exercise synthetic byte preservation and negative controls
         run: python3 -I -S scripts/signing_migration_test.py
 
+  # The `release` environment has no required reviewers. This job is the
+  # maintainer review for the jobs of this workflow that use it.
+  release-approval:
+    name: Approve run
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'fallow-rs/fallow' && inputs.operation != 'preflight'
+    environment: release-approval
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the approved commit
+        run: echo "Approved commit ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
+
   transfer:
+    needs: release-approval
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'fallow-rs/fallow' && inputs.operation == 'export'
     runs-on: ubuntu-24.04
     environment: release
@@ -70,6 +84,7 @@ jobs:
           retention-days: 1
 
   verify-environment:
+    needs: release-approval
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'fallow-rs/fallow' && inputs.operation == 'verify'
     runs-on: ubuntu-24.04
     environment: release

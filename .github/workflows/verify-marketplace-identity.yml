@@ -12,8 +12,22 @@ on:
 permissions: {}
 
 jobs:
+  # The `release` environment has no required reviewers. This job is the
+  # maintainer review for the jobs of this workflow that use it.
+  release-approval:
+    name: Approve run
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: release-approval
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Record the approved commit
+        run: echo "Approved commit ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
+
   profile:
     name: Read Marketplace app profile
+    needs: release-approval
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: release
     runs-on: ubuntu-26.04
