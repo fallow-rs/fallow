@@ -9,6 +9,7 @@ mod output_entry_source;
 mod parse_scripts;
 mod production_excludes;
 pub(crate) mod project_read;
+mod source_partition;
 mod source_probe;
 
 mod walk;
