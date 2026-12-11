@@ -1,0 +1,3 @@
+### Fixed
+
+- **`AGENTS.md` block matches strict gate mode and project config syntax.** With a strict gate, the managed block states that a JSON runtime error blocks `git commit` and `git push`. A reinstall without `--strict` or `--no-strict` keeps the strict text when an earlier strict gate exists, and a Claude Code gate install updates an existing block. The `audit.gate` hint names the config file of the project and uses its TOML or JSON syntax. A Cursor install writes no gate, so `--strict` does not change the block for Cursor. Run `fallow agent install` again to get the new block. Thanks [@viclafouch](https://github.com/viclafouch) for the report. (Closes [#6234](https://github.com/fallow-rs/fallow/issues/6234))

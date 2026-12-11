@@ -102,6 +102,77 @@ fn managed_agents_block_states_the_gate_and_points_to_the_skill() {
     }
 }
 
+/// The managed block states the runtime-error behavior of the gates that the
+/// same install writes, and names the config file of the project (issue
+/// #6234). Cursor gets no gate, so `--strict` does not change its block.
+#[test]
+fn managed_agents_block_follows_strict_mode_and_config_format() {
+    for (harness, gate) in [
+        (Harness::Claude, true),
+        (Harness::Codex, true),
+        (Harness::Cursor, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".fallowrc.json"), "{}\n").unwrap();
+        let mut install = ctx(dir.path(), Mode::Install);
+        install.strict = Some(true);
+        guide::install(&install, &[harness]);
+        let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+        assert_eq!(
+            agents.contains("runs in strict mode"),
+            gate,
+            "{harness:?}: strict sentence only with a gate:\n{agents}"
+        );
+        assert_eq!(
+            agents.contains("does not block"),
+            !gate,
+            "{harness:?}:\n{agents}"
+        );
+        assert!(
+            agents.contains("`\"audit\": { \"gate\": \"all\" }` in `.fallowrc.json`"),
+            "{harness:?}: block must name the JSON config:\n{agents}"
+        );
+        assert!(!agents.contains("fallow.toml"), "{harness:?}:\n{agents}");
+
+        install.strict = Some(false);
+        guide::install(&install, &[harness]);
+        let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+        assert!(
+            agents.contains("does not block, unless `FALLOW_GATE_STRICT=1` is set."),
+            "{harness:?}: --no-strict block:\n{agents}"
+        );
+    }
+}
+
+/// Without `--strict` or `--no-strict`, the block keeps the strict mode of an
+/// installed gate, as the gate script does. A Cursor install with `--strict`
+/// keeps a non-strict gate of another harness non-strict in the block.
+#[test]
+fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
+    for strict in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = dir.path().join(".claude").join("hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(
+            hooks.join("fallow-gate.sh"),
+            crate::setup_hooks::render_gate_script(false, None, strict),
+        )
+        .unwrap();
+        guide::install(&ctx(dir.path(), Mode::Install), &[Harness::Claude]);
+        let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+        assert_eq!(agents.contains("runs in strict mode"), strict, "{agents}");
+
+        let mut cursor = ctx(dir.path(), Mode::Install);
+        cursor.strict = Some(true);
+        guide::install(&cursor, &[Harness::Cursor]);
+        let after = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+        assert_eq!(
+            after, agents,
+            "a Cursor install must not change the gate facts"
+        );
+    }
+}
+
 #[test]
 fn guide_uninstall_deletes_authored_files_but_keeps_edited_ones() {
     let dir = tempfile::tempdir().unwrap();

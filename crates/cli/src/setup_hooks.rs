@@ -107,13 +107,16 @@ pub const AGENTS_BLOCK_START: &str = "<!-- fallow:setup-hooks:start -->";
 /// Managed-block end marker for the AGENTS.md routing block.
 pub const AGENTS_BLOCK_END: &str = "<!-- fallow:setup-hooks:end -->";
 
-/// Body of the managed block that `fallow setup-hooks` maintains in
-/// `AGENTS.md`. The block states the gate and points to the `fallow` skill;
-/// the PreToolUse hooks do the enforcement. `AGENTS.md` loads in every
-/// session, so the task map stays in the skill, which loads only on demand.
-/// The `start` and `end` markers bracket the body so that a re-run replaces
-/// it in place and does not append a duplicate.
-pub const AGENTS_BLOCK_BODY: &str = include_str!("setup_hooks/agents_block.md");
+// The managed block that `fallow setup-hooks` maintains in `AGENTS.md`
+// states the gate and points to the `fallow` skill; the PreToolUse hooks do
+// the enforcement. `AGENTS.md` loads in every session, so the task map stays
+// in the skill, which loads only on demand. The `start` and `end` markers
+// bracket the body so that a re-run replaces it in place and does not append
+// a duplicate.
+#[path = "setup_hooks_agents_block.rs"]
+mod agents_block;
+use agents_block::refresh_claude_agents_block;
+pub use agents_block::{CLAUDE_GATE_DIR, CODEX_GATE_DIR, agents_block_body, agents_block_strict};
 
 /// Marker embedded in generated hook scripts so uninstall (and upgrades)
 /// can recognize a previously-generated file and remove it without `--force`.
@@ -481,8 +484,21 @@ impl Plan {
         if let Some(claude) = &self.claude {
             report.claude = Some(claude.execute(opts, mode)?);
         }
+        // A dry run writes no gate script, so the block takes the strict
+        // choice of this run for each gate of the plan.
+        let mut rewritten = Vec::new();
+        if opts.dry_run {
+            if self.claude.is_some() {
+                rewritten.push(CLAUDE_GATE_DIR);
+            }
+            if self.codex.is_some() {
+                rewritten.push(CODEX_GATE_DIR);
+            }
+        }
         if let Some(codex) = &self.codex {
-            report.codex = Some(codex.execute(opts, mode)?);
+            report.codex = Some(codex.execute(opts, mode, &rewritten)?);
+        } else if self.claude.is_some() && mode == Mode::Install && !opts.user {
+            report.agents_block = refresh_claude_agents_block(opts, &rewritten)?;
         }
         if mode == Mode::Install && self.claude.is_some() && opts.gitignore_claude {
             let added = if opts.dry_run {
@@ -555,7 +571,12 @@ impl CodexTargets {
         })
     }
 
-    fn execute(&self, opts: &SetupHooksOptions<'_>, mode: Mode) -> Result<CodexReport, String> {
+    fn execute(
+        &self,
+        opts: &SetupHooksOptions<'_>,
+        mode: Mode,
+        rewritten: &[&str],
+    ) -> Result<CodexReport, String> {
         let files = GateFiles {
             settings_path: &self.hooks_path,
             script_path: &self.script_path,
@@ -570,7 +591,13 @@ impl CodexTargets {
         let agents_block = match &self.agents_path {
             Some(path) => {
                 let outcome = match mode {
-                    Mode::Install => upsert_managed_block(path, opts.dry_run),
+                    Mode::Install => {
+                        // The gate scripts are written, so the block reads
+                        // their strict mode.
+                        let strict = agents_block_strict(opts.root, opts.strict, rewritten);
+                        let body = agents_block_body(opts.root, strict);
+                        upsert_managed_block(path, &body, opts.dry_run)
+                    }
                     Mode::Uninstall => remove_managed_block(path, opts.dry_run),
                 }
                 .map_err(|e| format!("Failed to update {}: {e}", path.display()))?;
@@ -679,6 +706,9 @@ pub struct Report {
     /// entry was already there, `None` when the install did not use
     /// `.gitignore`.
     pub gitignore_claude_added: Option<bool>,
+    /// The existing `AGENTS.md` block that a Claude Code gate install keeps
+    /// in line with the gate. A Codex install reports its block in `codex`.
+    pub agents_block: Option<AgentsBlockReport>,
 }
 
 /// Outcome for the hook config handler and the gate script of one harness.
@@ -1274,9 +1304,13 @@ pub fn find_managed_block_bounds(text: &str) -> Option<(usize, usize)> {
 /// Development`, or `## Local development` heading (if present); failing
 /// that it is appended at the end with a horizontal-rule separator so the
 /// block reads as deliberate rather than orphaned prose.
-pub fn upsert_managed_block(path: &Path, dry_run: bool) -> std::io::Result<AgentsOutcome> {
+pub fn upsert_managed_block(
+    path: &Path,
+    body: &str,
+    dry_run: bool,
+) -> std::io::Result<AgentsOutcome> {
     let existing = read_optional_text(path)?.unwrap_or_default();
-    let new_block = format!("{AGENTS_BLOCK_START}\n{AGENTS_BLOCK_BODY}{AGENTS_BLOCK_END}\n");
+    let new_block = format!("{AGENTS_BLOCK_START}\n{body}{AGENTS_BLOCK_END}\n");
 
     let (next, outcome) = if let Some((start, end)) = find_managed_block_bounds(&existing) {
         let end_line_end = existing[end..]
@@ -1434,6 +1468,14 @@ fn print_summary(report: &Report, opts: &SetupHooksOptions<'_>, mode: Mode, comm
         }
     }
 
+    if let Some(block) = &report.agents_block {
+        eprintln!(
+            "  {:<42}  {}",
+            display_rel(opts.root, &block.path),
+            describe_agents(&block.outcome, opts.dry_run, mode)
+        );
+    }
+
     if let Some(added) = report.gitignore_claude_added {
         let outcome = match (added, opts.dry_run) {
             (true, false) => ".claude/ added",
@@ -1514,7 +1556,7 @@ pub fn describe_agents(outcome: &AgentsOutcome, dry_run: bool, _mode: Mode) -> S
         (AgentsOutcome::Replaced, true) => "would replace managed block".to_string(),
         (AgentsOutcome::Removed, false) => "managed block removed".to_string(),
         (AgentsOutcome::Removed, true) => "would remove managed block".to_string(),
-        (AgentsOutcome::Unchanged, _) => "unchanged (no managed block)".to_string(),
+        (AgentsOutcome::Unchanged, _) => "managed block unchanged".to_string(),
         (AgentsOutcome::MalformedPreserved, _) => {
             "preserved (managed block markers are out of order; repair AGENTS.md manually)"
                 .to_string()
@@ -1555,7 +1597,7 @@ mod tests {
         );
     }
 
-    fn opts(root: &Path) -> SetupHooksOptions<'_> {
+    pub(super) fn opts(root: &Path) -> SetupHooksOptions<'_> {
         SetupHooksOptions {
             root,
             agent: None,
@@ -1629,8 +1671,8 @@ mod tests {
     #[test]
     fn uninstall_finds_a_legacy_agents_md_block_without_a_codex_dir() {
         let tmp = tempdir().unwrap();
-        let block =
-            format!("# agents\n\n{AGENTS_BLOCK_START}\n{AGENTS_BLOCK_BODY}{AGENTS_BLOCK_END}\n");
+        let body = agents_block_body(tmp.path(), false);
+        let block = format!("# agents\n\n{AGENTS_BLOCK_START}\n{body}{AGENTS_BLOCK_END}\n");
         std::fs::write(tmp.path().join("AGENTS.md"), block).unwrap();
         let (_, codex) = auto_detect(tmp.path(), Mode::Uninstall);
         assert!(codex);
@@ -2082,96 +2124,6 @@ mod tests {
     }
 
     #[test]
-    fn agents_block_replaces_managed_section_in_place() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        let seeded =
-            format!("# agents\n\n{AGENTS_BLOCK_START}\nstale body\n{AGENTS_BLOCK_END}\n\nbelow\n");
-        std::fs::write(&agents_path, seeded).unwrap();
-
-        let mut o = opts(tmp.path());
-        o.agent = Some(HookAgentArg::Codex);
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-
-        let contents = std::fs::read_to_string(&agents_path).unwrap();
-        assert!(contents.contains("## Fallow checks"));
-        assert!(!contents.contains("stale body"));
-        assert!(contents.contains("below"));
-    }
-
-    #[test]
-    fn agents_block_upsert_preserves_file_when_end_marker_precedes_start() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        let seeded =
-            format!("# agents\n\n{AGENTS_BLOCK_END}\n\nbetween\n\n{AGENTS_BLOCK_START}\ntail\n");
-        std::fs::write(&agents_path, &seeded).unwrap();
-
-        let outcome = upsert_managed_block(&agents_path, false).unwrap();
-        assert!(matches!(outcome, AgentsOutcome::MalformedPreserved));
-        assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), seeded);
-    }
-
-    #[test]
-    fn agents_block_upsert_ignores_stray_end_marker_before_valid_block() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        let seeded = format!(
-            "# agents\n\n{AGENTS_BLOCK_END}\n\nbetween\n\n{AGENTS_BLOCK_START}\nstale body\n{AGENTS_BLOCK_END}\n\nbelow\n"
-        );
-        std::fs::write(&agents_path, seeded).unwrap();
-
-        let outcome = upsert_managed_block(&agents_path, false).unwrap();
-        assert!(matches!(outcome, AgentsOutcome::Replaced));
-        let after_first = std::fs::read_to_string(&agents_path).unwrap();
-        assert!(after_first.contains("between"));
-        assert!(!after_first.contains("stale body"));
-        assert!(after_first.contains("below"));
-        assert_eq!(after_first.matches(AGENTS_BLOCK_START).count(), 1);
-
-        let outcome = upsert_managed_block(&agents_path, false).unwrap();
-        assert!(matches!(outcome, AgentsOutcome::Unchanged));
-        let after_second = std::fs::read_to_string(&agents_path).unwrap();
-        assert_eq!(after_second, after_first);
-    }
-
-    #[test]
-    fn agents_block_remove_preserves_file_when_end_marker_precedes_start() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        let seeded =
-            format!("# agents\n\n{AGENTS_BLOCK_END}\n\nbetween\n\n{AGENTS_BLOCK_START}\ntail\n");
-        std::fs::write(&agents_path, &seeded).unwrap();
-
-        let outcome = remove_managed_block(&agents_path, false).unwrap();
-        assert!(matches!(outcome, AgentsOutcome::MalformedPreserved));
-        assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), seeded);
-    }
-
-    #[test]
-    fn agents_block_points_to_the_skill_and_is_idempotent() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        std::fs::write(&agents_path, "# Project agents\n").unwrap();
-
-        let mut o = opts(tmp.path());
-        o.agent = Some(HookAgentArg::Codex);
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-        let after_first = std::fs::read_to_string(&agents_path).unwrap();
-
-        // The task map lives in the skill, which loads on demand.
-        assert!(after_first.contains("The `fallow` skill has the task map"));
-        assert!(after_first.contains("`fallow schema` (`task_matrix`)"));
-        assert!(!after_first.contains("When the agent is about to"));
-
-        // A second reinstall is byte-identical (replace-in-place idempotency).
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-        let after_second = std::fs::read_to_string(&agents_path).unwrap();
-        assert_eq!(after_second, after_first);
-        assert_eq!(after_second.matches(AGENTS_BLOCK_START).count(), 1);
-    }
-
-    #[test]
     fn gitignore_unchanged_by_default() {
         let tmp = tempdir().unwrap();
         let mut o = opts(tmp.path());
@@ -2370,46 +2322,6 @@ mod tests {
     }
 
     #[test]
-    fn agents_block_inserts_under_tooling_heading() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        let seeded = "# agents\n\n## Tooling\n\nUse bun.\n\n## Other\n\nmore.\n";
-        std::fs::write(&agents_path, seeded).unwrap();
-
-        let mut o = opts(tmp.path());
-        o.agent = Some(HookAgentArg::Codex);
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-
-        let contents = std::fs::read_to_string(&agents_path).unwrap();
-        let tooling_idx = contents.find("## Tooling").unwrap();
-        let block_idx = contents.find(AGENTS_BLOCK_START).unwrap();
-        let other_idx = contents.find("## Other").unwrap();
-        assert!(
-            tooling_idx < block_idx && block_idx < other_idx,
-            "managed block should land between `## Tooling` and `## Other`"
-        );
-    }
-
-    #[test]
-    fn agents_block_appended_uses_hr_separator_when_no_heading() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        std::fs::write(&agents_path, "# agents\n\nsome prose.\n").unwrap();
-
-        let mut o = opts(tmp.path());
-        o.agent = Some(HookAgentArg::Codex);
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-
-        let contents = std::fs::read_to_string(&agents_path).unwrap();
-        let hr_idx = contents.find("\n---\n").unwrap();
-        let block_idx = contents.find(AGENTS_BLOCK_START).unwrap();
-        assert!(
-            hr_idx < block_idx,
-            "expected `---` separator before managed block"
-        );
-    }
-
-    #[test]
     fn is_fallow_handler_matches_canonical_and_legacy_paths() {
         let unix = serde_json::json!({ "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/fallow-gate.sh" });
         let windows = serde_json::json!({ "type": "command", "command": "$CLAUDE_PROJECT_DIR\\.claude\\hooks\\fallow-gate.sh" });
@@ -2474,16 +2386,6 @@ mod tests {
             .as_str()
             .unwrap();
         assert_eq!(command, USER_FALLOW_HANDLER_COMMAND);
-    }
-
-    #[test]
-    fn agents_block_errors_on_invalid_utf8() {
-        let tmp = tempdir().unwrap();
-        let path = tmp.path().join("AGENTS.md");
-        std::fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
-
-        let err = upsert_managed_block(&path, false).expect_err("invalid UTF-8 should error");
-        assert_eq!(err.kind(), ErrorKind::InvalidData);
     }
 
     #[test]
@@ -2612,26 +2514,6 @@ mod tests {
         o.force = true;
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         assert!(!script_path.exists());
-    }
-
-    #[test]
-    fn uninstall_removes_managed_block_from_agents() {
-        let tmp = tempdir().unwrap();
-        let agents_path = tmp.path().join("AGENTS.md");
-        let seeded = format!(
-            "# agents\n\nprose before.\n\n---\n\n{AGENTS_BLOCK_START}\n{AGENTS_BLOCK_BODY}{AGENTS_BLOCK_END}\n"
-        );
-        std::fs::write(&agents_path, seeded).unwrap();
-
-        let mut o = opts(tmp.path());
-        o.agent = Some(HookAgentArg::Codex);
-        o.uninstall = true;
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-
-        let contents = std::fs::read_to_string(&agents_path).unwrap();
-        assert!(!contents.contains(AGENTS_BLOCK_START));
-        assert!(!contents.contains("Fallow local gate"));
-        assert!(contents.contains("prose before."));
     }
 
     #[test]
@@ -2918,17 +2800,6 @@ mod tests {
         );
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["codex_gate"]["installed"], true);
-    }
-
-    #[test]
-    fn agents_block_is_routing_guidance_not_the_gate() {
-        let body = AGENTS_BLOCK_BODY;
-        assert!(!body.contains("Fallow local gate"));
-        assert!(body.contains("PreToolUse hook"));
-        assert!(body.contains(
-            "When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent`"
-        ));
-        assert!(body.contains("`gate=new-only`"));
     }
 }
 
