@@ -294,7 +294,11 @@ fn schema_status(mutant: &SavedMutant, status: MutantStatus) -> (&'static str, O
         ),
         MutantStatus::Pruned => (
             "Ignored",
-            Some(match &mutant.prune_reason {
+            Some(match mutant.prune_reason.as_deref() {
+                Some(fallow_output::IGNORED_STATIC_REASON) => {
+                    "Ignored: static mutant skipped by `--ignore-static` / `mutation.ignoreStatic`."
+                        .to_owned()
+                }
                 Some(rule) => format!("Pruned: the static rule `{rule}` removed the mutant."),
                 None => "Pruned: a static rule removed the mutant.".to_owned(),
             }),

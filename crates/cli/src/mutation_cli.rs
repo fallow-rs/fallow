@@ -262,6 +262,15 @@ pub struct MutationArgs {
     /// effect. This is a flag only, never a config key.
     #[arg(long, help_heading = "Scope")]
     pub allow_side_effects: bool,
+    /// Skip static mutants (module-level code that executes during module
+    /// load) without running tests and exclude them from the mutation score.
+    /// Overrides `mutation.ignoreStatic`.
+    #[arg(long, help_heading = "Scope")]
+    pub ignore_static: bool,
+    /// Run static mutants, overriding `mutation.ignoreStatic: true` in the
+    /// config file.
+    #[arg(long, conflicts_with = "ignore_static", help_heading = "Scope")]
+    pub no_ignore_static: bool,
     /// Record the arguments of the changed exported functions in a record pass
     /// (off by default). `shapes` keeps their types, `values` keeps the
     /// values for `fallow mutation inspect --replay`. The values stay in the
@@ -413,7 +422,7 @@ pub struct MutationArgs {
     /// are still open.
     #[arg(
         long,
-        conflicts_with_all = ["all", "paths", "plan", "resume", "allow_dirty", "max_mutants", "mutants_per_line", "function_scope", "min_score", "min_coverage"],
+        conflicts_with_all = ["all", "paths", "plan", "resume", "allow_dirty", "max_mutants", "mutants_per_line", "function_scope", "min_score", "min_coverage", "ignore_static", "no_ignore_static"],
         help_heading = "Reruns",
     )]
     pub recheck: bool,
@@ -721,6 +730,10 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
         mutant_time_cap,
         repeat_dry_run: input.args.repeat_dry_run,
         authored: authored_mutants(input)?,
+        ignore_static: crate::dispatch::resolve_negatable_flag(
+            input.args.ignore_static,
+            input.args.no_ignore_static,
+        ),
     })
 }
 
@@ -1006,6 +1019,11 @@ fn refuse_run_flags_in_plan(args: &MutationArgs) -> Result<(), ProgrammaticError
             "--resume continues a run; a plan runs no mutant",
             "mutation.resume",
         ))
+    } else if args.ignore_static || args.no_ignore_static {
+        Some((
+            "--ignore-static and --no-ignore-static need a dry run to detect static mutants; a plan runs no code",
+            "mutation.ignoreStatic",
+        ))
     } else {
         None
     };
@@ -1222,6 +1240,7 @@ fn apply_recheck(
     options.test_changes_only = true;
     options.mutants_per_line = None;
     options.function_scope = false;
+    options.ignore_static = Some(false);
     Ok(MutationThresholds::default())
 }
 

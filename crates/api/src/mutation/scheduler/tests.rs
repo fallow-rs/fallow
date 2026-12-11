@@ -356,6 +356,7 @@ fn config(concurrency: usize) -> ScheduleConfig {
         retry_scope: RetryScope::File,
         mutant_time_cap: None,
         repeat_dry_run: false,
+        ignore_static: false,
     }
 }
 
@@ -3832,6 +3833,8 @@ mod adopt_tests;
 mod concurrency_tests;
 #[path = "dry_store_tests.rs"]
 mod dry_store_tests;
+#[path = "ignore_static_tests.rs"]
+mod ignore_static_tests;
 #[path = "kill_order_tests.rs"]
 mod kill_order_tests;
 #[path = "load_resilience_tests.rs"]

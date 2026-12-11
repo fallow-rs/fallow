@@ -919,8 +919,9 @@ from project code, so keep the report local when the inputs are private.
   describes the 200 tested mutants.
 - `pending`, `equivalent`, `flaky`, `runtime_error`, `pruned`,
   `compile_error` and `not_killed_by_target` mutants never count in the
-  score. `equivalent` and `pruned`
-  mutants never count in the coverage.
+  score. `equivalent` mutants and `pruned` mutants other than `ignored-static`
+  never count in the coverage; `ignored-static` mutants stay counted as covered
+  because the dry run proved test reach.
 - Both values are fractions from 0 to 1 in JSON. `--min-score`,
   `mutation.minScore`, `--min-coverage`, and `mutation.minCoverage` use
   percent.
@@ -4829,7 +4830,7 @@ that a mutant counts as killed or survived only when the run showed it:
 | `runtime_error` | `RuntimeError` | the runner failed outside the tests |
 | `compile_error` | `CompileError` | the mutated file does not type-check, with the TypeScript codes |
 | `flaky` | `Ignored` | `Flaky:` a second run changed the result |
-| `pruned` | `Ignored` | `Pruned:` the static rule |
+| `pruned` | `Ignored` | `Pruned:` the static rule, or `Ignored:` for `ignored-static` |
 | `equivalent` | `Ignored` | `Equivalent:` a verdict marks the mutant |
 | `pending` | `Pending` | the mutant did not run |
 | `not_killed_by_target` | `Ignored` | `Not killed by a target:` the other covering tests did not run |
@@ -5166,6 +5167,12 @@ reads files only. It runs no test.
   See [Setup timeout](#setup-timeout).
 - `typecheck: true` turns on the survivor type check for each run.
   `--typecheck` turns it on for one run. No flag turns it off.
+- `ignoreStatic: true` skips covered static mutants (module-load code) without
+  running tests, marks them `pruned` with `prune_reason: "ignored-static"`,
+  excludes them from the mutation score, keeps them counted as covered in
+  `summary.coverage`, and reports their count in `summary.ignored_static`.
+  Defaults to `false`. `--ignore-static` and `--no-ignore-static` override it.
+  `--recheck` ignores it, and `--plan` refuses both flags.
 - `include` and `ignore` are project-root-relative glob lists that narrow
   mutation runs without changing `check`, `health`, or `dupes`. `include`
   filters `--all` and changed-code runs when non-empty; explicit positional

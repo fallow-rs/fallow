@@ -3812,6 +3812,26 @@
           ]
         },
         {
+          "name": "--ignore-static",
+          "type": "bool",
+          "required": false,
+          "description": "Skip static mutants (module-level code that executes during module load) without running tests and exclude them from the mutation score. Overrides `mutation.ignoreStatic`",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "--no-ignore-static",
+          "type": "bool",
+          "required": false,
+          "description": "Run static mutants, overriding `mutation.ignoreStatic: true` in the config file",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--record-args",
           "type": "string",
           "required": false,

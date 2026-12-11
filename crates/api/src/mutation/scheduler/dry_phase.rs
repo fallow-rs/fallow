@@ -737,7 +737,7 @@ pub(super) fn checked_jobs(
         (jobs, links)
     };
     outcome.baseline_failures.clone_from(&facts.baseline);
-    mark_unreached_pending(plan, facts, context.dry_files, outcome);
+    mark_unreached_pending(plan, facts, context, runner.caps, outcome);
     let files = phase_files(&jobs);
     Ok((jobs, files, links))
 }

@@ -186,12 +186,18 @@ pub struct ScheduleConfig {
     /// Dry-run the test files a second time and make each test that does
     /// not repeat its result or its hits a baseline failure (issue #5994).
     pub repeat_dry_run: bool,
+    /// Skip covered static mutants without running tests, marking them
+    /// `pruned` with `prune_reason` `ignored-static`.
+    pub ignore_static: bool,
 }
 
 /// The result of one mutant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutantOutcome {
     pub status: MutantStatus,
+    /// The `prune_reason` when `status` is `Pruned` (`no-target-coverage` or
+    /// `ignored-static`). `None` for other statuses.
+    pub prune_reason: Option<&'static str>,
     pub killed_by: Option<String>,
     /// All observed failing tests, sorted. Timeouts do not count.
     pub killing_tests: Vec<String>,
@@ -223,6 +229,7 @@ impl MutantOutcome {
     fn no_coverage() -> Self {
         Self {
             status: MutantStatus::NoCoverage,
+            prune_reason: None,
             killed_by: None,
             killing_tests: Vec::new(),
             kill_matrix_complete: false,
@@ -1114,6 +1121,7 @@ struct JobContext<'a> {
     cache: Option<&'a dyn ResultLookup>,
     journal: Option<&'a dyn OutcomeJournal>,
     retry_scope: RetryScope,
+    ignore_static: bool,
 }
 
 impl JobContext<'_> {
@@ -1420,6 +1428,7 @@ fn record(
                 .failure_kind
                 .filter(|_| attempt.status == MutantStatus::Killed),
             status: attempt.status,
+            prune_reason: None,
             killing_tests: attempt.killing_tests,
             kill_matrix_complete: attempt.kill_matrix_complete,
             killed_by: attempt.killed_by,
@@ -1497,18 +1506,38 @@ fn start_link(
     Ok((link, ready))
 }
 
-/// Gives `no_coverage` to each pending mutant that has no passing dry-run
-/// covering test. The test is the same as for a planned mutant, so a run
-/// that `--max-mutants` limits reports the coverage of the full run.
+/// Applies unrun rules (`no_coverage`, `no-target-coverage`, and
+/// `ignored-static`) to each pending mutant past `--max-mutants`, and marks
+/// uncovered `sampled_out` mutants `no_coverage`. Using the same rule order as
+/// planned mutants keeps `summary.coverage` independent of `--max-mutants` and
+/// avoids leaving a run `partial (mutant-limit)` for pruned mutants alone.
 fn mark_unreached_pending(
     plan: &SchedulePlan,
     facts: &DryRunFacts,
-    dry_files: &[String],
+    context: &JobContext<'_>,
+    caps: Capabilities,
     outcome: &mut ScheduleOutcome,
 ) {
-    for mutant in plan.pending.iter().chain(&plan.sampled_out) {
+    for mutant in &plan.pending {
+        if outcome.results.contains_key(&mutant.id) {
+            continue;
+        }
         let static_mutant = facts.static_ids.contains(&mutant.id);
-        if covering_tests(plan, facts, dry_files, mutant, static_mutant, false).is_empty() {
+        let mut tests =
+            covering_tests(plan, facts, context.dry_files, mutant, static_mutant, false);
+        if !caps.test_filter {
+            tests = retry_set::whole_files(facts, &tests);
+        }
+        let flags = jobs::UnrunFlags {
+            static_mutant,
+            map_miss: false,
+            limit_exempt: plan.limit_exempt.contains(&mutant.id),
+        };
+        let _ = jobs::record_unrun(context, mutant, &tests, flags, outcome);
+    }
+    for mutant in &plan.sampled_out {
+        let static_mutant = facts.static_ids.contains(&mutant.id);
+        if covering_tests(plan, facts, context.dry_files, mutant, static_mutant, false).is_empty() {
             outcome.results.insert(
                 mutant.id.clone(),
                 MutantOutcome {
@@ -1720,6 +1749,7 @@ pub fn run_schedule_with_progress(
         cache: config.cache.as_deref(),
         journal: config.journal.as_deref(),
         retry_scope: config.retry_scope,
+        ignore_static: config.ignore_static,
     };
     // From here, a signal leaves the finished mutants as evidence, so the
     // signal handler waits for the report of the run before the exit.

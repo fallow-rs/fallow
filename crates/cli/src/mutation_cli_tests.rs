@@ -3034,3 +3034,95 @@ fn unranked_human_survivors_order_behavioral_before_string_and_logger_noise() {
         "expected relational < string < logger in human output:\n{text}"
     );
 }
+
+#[test]
+fn ignore_static_flag_overrides_config_and_plan_refuses_it() {
+    let root = Path::new("/project");
+    let unset = run_options(&input(
+        root,
+        MutationArgs::default(),
+        MutationConfig::default(),
+    ))
+    .unwrap();
+    assert_eq!(unset.ignore_static, None);
+
+    let enabled = run_options(&input(
+        root,
+        MutationArgs {
+            ignore_static: true,
+            ..MutationArgs::default()
+        },
+        MutationConfig {
+            ignore_static: Some(false),
+            ..MutationConfig::default()
+        },
+    ))
+    .unwrap();
+    assert_eq!(enabled.ignore_static, Some(true));
+
+    let disabled = run_options(&input(
+        root,
+        MutationArgs {
+            no_ignore_static: true,
+            ..MutationArgs::default()
+        },
+        MutationConfig {
+            ignore_static: Some(true),
+            ..MutationConfig::default()
+        },
+    ))
+    .unwrap();
+    assert_eq!(disabled.ignore_static, Some(false));
+
+    for args in [
+        MutationArgs {
+            plan: true,
+            ignore_static: true,
+            ..MutationArgs::default()
+        },
+        MutationArgs {
+            plan: true,
+            no_ignore_static: true,
+            ..MutationArgs::default()
+        },
+    ] {
+        let error = run_inner(&input(root, args, MutationConfig::default()))
+            .expect_err("plan cannot detect static mutants");
+        assert_eq!(error.exit_code, 2);
+        assert!(
+            error.message.contains("--ignore-static"),
+            "{}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn human_output_reports_ignored_static_count_only_when_nonzero() {
+    let base = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed)],
+        Vec::new(),
+    );
+    let base_text = run_text(&base, &OPTIONS);
+    assert!(
+        !base_text.contains("ignored static") && !base_text.contains("Ignored static"),
+        "default output stays clean:\n{base_text}"
+    );
+
+    let mut ignored = mutant("m2", "src/a.ts", 2, MutantStatus::Pruned);
+    ignored.static_mutant = true;
+    ignored.prune_reason = Some(fallow_output::IGNORED_STATIC_REASON.to_owned());
+    let with_ignored = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed), ignored],
+        Vec::new(),
+    );
+    let text = run_text(&with_ignored, &OPTIONS);
+    assert!(text.contains("ignored static 1"), "{text}");
+    assert!(
+        text.contains(
+            "Ignored static: 1 mutant in module-level code did not run (--ignore-static); excluded from the score."
+        ),
+        "{text}"
+    );
+    assert!(text.contains("Pruned: 1 ignored-static"), "{text}");
+}

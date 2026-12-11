@@ -249,9 +249,10 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             cached: result.cached,
             resumed: result.resumed,
             timeout_cause: result.timeout_cause,
-            // Only target mode prunes a mutant after the dry run.
+            // Target mode (`no-target-coverage`) and `--ignore-static`
+            // (`ignored-static`) prune mutants after the dry run.
             prune_reason: (result.status == MutantStatus::Pruned)
-                .then(|| NO_TARGET_COVERAGE.to_owned()),
+                .then(|| result.prune_reason.unwrap_or(NO_TARGET_COVERAGE).to_owned()),
             ..base
         },
         (MutantDisposition::NoCoverage, None) => MutantResult {
@@ -507,10 +508,19 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
     // The summary leaves out the `reverted-change` mutants, and their test
     // results count here too.
     let mut counts = MutationStatusCounts::default();
+    let mut has_ignored_static = false;
     for mutant in &report.mutants {
         counts.add(mutant.status);
+        if mutant.status == MutantStatus::Pruned
+            && mutant.prune_reason.as_deref() == Some(fallow_output::IGNORED_STATIC_REASON)
+        {
+            has_ignored_static = true;
+        }
     }
-    if has_test_result(&counts) || counts.pending > 0 {
+    if has_test_result(&counts)
+        || counts.pending > 0
+        || (has_ignored_static && counts.no_coverage == 0 && counts.runtime_error == 0)
+    {
         return None;
     }
     let first = report.baseline_failures.first()?;
@@ -739,6 +749,7 @@ mod tests {
                         (*id).to_owned(),
                         MutantOutcome {
                             status: *status,
+                            prune_reason: None,
                             killing_tests: Vec::new(),
                             kill_matrix_complete: false,
                             killed_by: (*status == MutantStatus::Killed)
@@ -1604,5 +1615,145 @@ mod tests {
             serde_json::json!({"from": "<string>", "to": "\"\""})
         );
         assert!(!value.to_string().contains("SECRET SOURCE"), "{value}");
+    }
+
+    #[test]
+    fn ignored_static_keeps_its_own_prune_reason_and_leaves_the_run_complete() {
+        let plan = plan(
+            vec![
+                planned("m1", Some(1), MutantDisposition::Planned, None),
+                planned("m2", Some(2), MutantDisposition::Planned, None),
+                planned("m3", Some(3), MutantDisposition::Planned, None),
+            ],
+            0,
+        );
+        let mut sched = outcome(&[
+            ("m1", MutantStatus::Killed),
+            ("m2", MutantStatus::Pruned),
+            ("m3", MutantStatus::Pruned),
+        ]);
+        let m2 = sched.results.get_mut("m2").expect("m2");
+        m2.static_mutant = true;
+        m2.prune_reason = Some(fallow_output::IGNORED_STATIC_REASON);
+        let m3 = sched.results.get_mut("m3").expect("m3");
+        m3.prune_reason = Some(NO_TARGET_COVERAGE);
+
+        let results = mutant_results(&plan, Some(&sched));
+        assert_eq!(results[1].status, MutantStatus::Pruned);
+        assert_eq!(
+            results[1].prune_reason.as_deref(),
+            Some(fallow_output::IGNORED_STATIC_REASON)
+        );
+        assert!(results[1].static_mutant);
+        assert_eq!(results[2].prune_reason.as_deref(), Some(NO_TARGET_COVERAGE));
+
+        let summary = fallow_output::MutationSummary::from_results(&results);
+        assert_eq!(summary.ignored_static, 1);
+        assert_eq!(summary.counts.pruned, 2);
+        assert_eq!(summary.score, Some(1.0));
+        assert_eq!(summary.coverage, Some(1.0));
+
+        let done = completion(&CompletionFacts {
+            plan: &plan,
+            results: &results,
+            baseline_failures: &[],
+            worktree_changed: false,
+            worktree_unchecked: false,
+            unretried: false,
+            interrupted: false,
+            unloaded_paths: &[],
+            undiscovered_test_files: &[],
+            typecheck_failed: false,
+            promoted: &[],
+        });
+        assert_eq!(done.status, MutationCompletionStatus::Complete);
+        assert!(done.reasons.is_empty());
+    }
+
+    #[test]
+    fn baseline_blocked_run_allows_all_ignored_static_but_still_blocks_uncovered_mutants() {
+        let make_report = |mutants: Vec<MutantResult>| MutationReport {
+            schema_version: fallow_output::MutationSchemaVersion::V2,
+            version: tool_version(),
+            elapsed_ms: fallow_types::envelope::ElapsedMs(1),
+            completion: MutationCompletion::from_reasons(vec![
+                MutationIncompleteReason::BaselineFailure,
+            ]),
+            kill_matrix: fallow_output::MutationKillMatrix::default(),
+            scope: fallow_output::MutationScopeOutput {
+                kind: fallow_output::MutationScopeKind::All,
+                base_ref: None,
+            },
+            runner: None,
+            cache: None,
+            resume: None,
+            retry_scope: None,
+            summary: fallow_output::MutationSummary::from_results(&mutants),
+            functions: Vec::new(),
+            mutants,
+            no_test_files: false,
+            baseline_failures: vec![MutationBaselineFailure {
+                file: Some("test/unrelated.test.ts".to_owned()),
+                test_id: Some("test/unrelated.test.ts::breaks".to_owned()),
+                message: Some("boom".to_owned()),
+                mutant_ids: Vec::new(),
+            }],
+            skipped_files: Vec::new(),
+            unmatched_paths: Vec::new(),
+            unmatched_path_reasons: Vec::new(),
+            unloaded_paths: Vec::new(),
+            worktree: fallow_output::MutationWorktreeCheck {
+                checked: true,
+                allow_dirty: false,
+                dirty_at_start: Vec::new(),
+                changed_paths: Vec::new(),
+            },
+            errors: Vec::new(),
+            timings: fallow_output::MutationTimings::default(),
+            files: Vec::new(),
+            verdicts: None,
+            typecheck: None,
+            recheck: None,
+            compare: None,
+            gate_outcomes: None,
+            recording: None,
+            reverted_changes: None,
+            survivor_causes: None,
+            authored: None,
+            journal_run_id: None,
+        };
+
+        let one = plan(
+            vec![planned("m1", Some(1), MutantDisposition::Planned, None)],
+            0,
+        );
+        let mut sched = outcome(&[("m1", MutantStatus::Pruned)]);
+        let m1 = sched.results.get_mut("m1").expect("m1");
+        m1.static_mutant = true;
+        m1.prune_reason = Some(fallow_output::IGNORED_STATIC_REASON);
+        let only_ignored = make_report(mutant_results(&one, Some(&sched)));
+        assert!(
+            baseline_blocked_run_error(&only_ignored).is_none(),
+            "intentional ignored-static skips preserve the partial report instead of failing exit 2"
+        );
+
+        let two = plan(
+            vec![
+                planned("m1", Some(1), MutantDisposition::Planned, None),
+                planned("m2", Some(2), MutantDisposition::Planned, None),
+            ],
+            0,
+        );
+        let mut sched_two = outcome(&[
+            ("m1", MutantStatus::Pruned),
+            ("m2", MutantStatus::NoCoverage),
+        ]);
+        let m1 = sched_two.results.get_mut("m1").expect("m1");
+        m1.static_mutant = true;
+        m1.prune_reason = Some(fallow_output::IGNORED_STATIC_REASON);
+        let with_blocked = make_report(mutant_results(&two, Some(&sched_two)));
+        let err = baseline_blocked_run_error(&with_blocked)
+            .expect("a non-ignored uncovered mutant with baseline failures still triggers exit 2");
+        assert_eq!(err.code.as_deref(), Some("FALLOW_MUTATION_BASELINE_FAILED"));
     }
 }

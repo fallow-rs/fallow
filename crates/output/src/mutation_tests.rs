@@ -404,3 +404,40 @@ fn a_reverted_change_outcome_reads_the_status_and_the_witness() {
     assert_eq!(section.counts.survived, 3);
     assert_eq!(section.counts.inconclusive, 1);
 }
+
+#[test]
+fn ignored_static_mutants_count_in_pruned_and_coverage_not_in_score() {
+    let mut ignored = result(MutantStatus::Pruned, &["test/a.test.ts::loads"]);
+    ignored.prune_reason = Some(IGNORED_STATIC_REASON.to_owned());
+    ignored.static_mutant = true;
+
+    let mut static_rule_pruned = result(MutantStatus::Pruned, &[]);
+    static_rule_pruned.prune_reason = Some("side-effect-sink".to_owned());
+
+    let summary = MutationSummary::from_results(&[
+        result(MutantStatus::Killed, &["t"]),
+        result(MutantStatus::Survived, &["t"]),
+        result(MutantStatus::NoCoverage, &[]),
+        ignored,
+        static_rule_pruned,
+    ]);
+    assert_eq!(summary.counts.total, 5);
+    assert_eq!(summary.counts.pruned, 2);
+    assert_eq!(summary.ignored_static, 1);
+    assert_eq!(summary.score, Some(0.5));
+    // Covered: 1 killed + 1 survived + 1 ignored-static = 3; uncovered = 1 -> 0.75.
+    assert_eq!(summary.coverage, Some(0.75));
+
+    let with_ignored = serde_json::to_value(summary).expect("serializes");
+    assert_eq!(with_ignored["ignored_static"], serde_json::json!(1));
+
+    let without_ignored = serde_json::to_value(MutationSummary::from_results(&[result(
+        MutantStatus::Killed,
+        &["t"],
+    )]))
+    .expect("serializes");
+    assert!(
+        without_ignored.get("ignored_static").is_none(),
+        "default summary omits zero ignored_static: {without_ignored}"
+    );
+}

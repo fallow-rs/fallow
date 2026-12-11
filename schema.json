@@ -207,7 +207,7 @@
       }
     },
     "mutation": {
-      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `dupes`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
+      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `dupes`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
       "$ref": "#/$defs/MutationConfig"
     },
     "health": {
@@ -1370,6 +1370,13 @@
         },
         "typecheck": {
           "description": "Type-check each surviving mutant with type-aware analysis (the same\nchecker used by `--type-aware`).\n\nSurvivors that fail type-checking are marked `compile_error` and\nexcluded from the mutation score. A survivor that removes an optional\nchaining link or nullish fallback from a receiver whose type excludes\n`null` and `undefined` gets an `equivalence_hint` note without changing\nits status or score.\n\nWhen omitted or `false`, survivors are not type-checked. Pass\n`--typecheck` on the CLI to enable.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ignoreStatic": {
+          "description": "Skip covered static mutants (module-level code that executes during\nmodule load) without running tests and exclude them from the mutation\nscore.\n\nSkipped static mutants get status `pruned` with `prune_reason`\n`ignored-static`, keep `static_mutant: true`, stay counted as covered\nin mutant coverage, and are counted in `summary.ignored_static`.\n\nDefaults to `false`. Pass `--ignore-static` or `--no-ignore-static` on\nthe CLI to override.",
           "type": [
             "boolean",
             "null"

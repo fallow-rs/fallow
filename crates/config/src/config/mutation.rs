@@ -317,6 +317,19 @@ pub struct MutationConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typecheck: Option<bool>,
 
+    /// Skip covered static mutants (module-level code that executes during
+    /// module load) without running tests and exclude them from the mutation
+    /// score.
+    ///
+    /// Skipped static mutants get status `pruned` with `prune_reason`
+    /// `ignored-static`, keep `static_mutant: true`, stay counted as covered
+    /// in mutant coverage, and are counted in `summary.ignored_static`.
+    ///
+    /// Defaults to `false`. Pass `--ignore-static` or `--no-ignore-static` on
+    /// the CLI to override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_static: Option<bool>,
+
     /// Path to the test runner config file, relative to the project root (for
     /// example `vitest.integration.config.mjs`). The file must exist inside
     /// the project root.
@@ -409,6 +422,7 @@ mod tests {
             r#"{"runner":"vitest","include":["src/**"],"ignore":["scripts/**"],
                 "operators":["arithmetic-operator","removed-call"],
                 "minScore":80,"minCoverage":70,"concurrency":4,"mutantsPerLine":2,"functionScope":true,"typecheck":true,
+                "ignoreStatic":true,
                 "runnerConfig":"vitest.integration.config.mjs","runnerProjects":["unit"],
                 "reachSelection":"check","setupTimeout":"5m"}"#,
         )
@@ -429,6 +443,7 @@ mod tests {
         assert_eq!(config.mutants_per_line, Some(2));
         assert_eq!(config.function_scope, Some(true));
         assert_eq!(config.typecheck, Some(true));
+        assert_eq!(config.ignore_static, Some(true));
         assert_eq!(config.reach_selection, Some(MutationReachSelection::Check));
         assert_eq!(
             config.runner_config.as_deref(),
@@ -466,6 +481,18 @@ mod tests {
                 .expect("ignore set")
                 .is_default()
         );
+        assert_eq!(
+            parse(r#"{"ignoreStatic":false}"#)
+                .expect("ignoreStatic false")
+                .ignore_static,
+            Some(false)
+        );
+        assert!(
+            !parse(r#"{"ignoreStatic":true}"#)
+                .expect("ignoreStatic true")
+                .is_default()
+        );
+        assert!(parse(r#"{"ignoreStatic":"yes"}"#).is_err());
     }
 
     #[test]
