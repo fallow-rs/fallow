@@ -33,6 +33,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const PACKAGE = "fallow";
+const PINNED_WAIT_MINUTES = 15;
 const PROVENANCE = "https://slsa.dev/provenance/v1";
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
 // The trusted publisher of the release workflow stages the root. A stage of
@@ -104,6 +105,14 @@ export const checkStages = (stages, version) => {
     return {
       state: "fail",
       reason: `the stage ${stage.id} was staged by '${stage.actor}'; expected ${STAGER}`,
+    };
+  }
+  // npm checks a new stage before it accepts an approval.
+  if (stage.status === "validating") return { state: "wait", reason: "npm still checks the stage" };
+  if (stage.status !== "staged") {
+    return {
+      state: "fail",
+      reason: `the stage ${stage.id} has status '${stage.status}'; expected 'staged'`,
     };
   }
   return { state: "ready", id: stage.id };
@@ -193,10 +202,10 @@ const waitForStage = async ({ version, waitMinutes, pollSeconds }, { run, wait, 
   while (decision.state === "wait") {
     if (now() >= deadline) {
       throw new Error(
-        `no stage of ${PACKAGE}@${version} after ${waitMinutes} min; check the "Publish to npm" job`,
+        `no approvable stage of ${PACKAGE}@${version} after ${waitMinutes} min; check the "Publish to npm" job`,
       );
     }
-    log(`No stage of ${PACKAGE} yet; checking again in ${pollSeconds} s`);
+    log(`${decision.reason ?? `No stage of ${PACKAGE} yet`}; checking again in ${pollSeconds} s`);
     await wait(pollSeconds * 1000);
     decision = checkStages(parseStages(run("npm", ["stage", "list", PACKAGE, "--json"])), version);
   }
@@ -209,12 +218,12 @@ const waitForStage = async ({ version, waitMinutes, pollSeconds }, { run, wait, 
 };
 
 /**
- * Requires that the staged tarball has the bytes that the release run built,
- * and that each platform package that the root pins is public.
+ * Requires that the staged tarball has the bytes that the release run built.
+ * Returns the digest and the platform packages that the root pins.
  */
 const verifyStagedBytes = async (
   { version, releaseRun, stageId, repoArgs, workDir },
-  { run, status, log },
+  { run, log },
 ) => {
   const builtDir = join(workDir, "built");
   const stagedDir = join(workDir, "staged");
@@ -241,15 +250,30 @@ const verifyStagedBytes = async (
   log(`Digest match: sha256 ${built}`);
 
   const manifest = JSON.parse(run("tar", ["-xzOf", builtTarball, "package/package.json"]));
-  const pinned = Object.entries(manifest.optionalDependencies ?? {});
-  for (const [name, pinnedVersion] of pinned) {
-    const code = await status(tarballUrl(name, pinnedVersion));
-    if (code !== 200) {
-      throw new Error(`${name}@${pinnedVersion} is not public (HTTP ${code}). Do not approve yet.`);
+  return { digest: built, pinned: Object.entries(manifest.optionalDependencies ?? {}) };
+};
+
+/**
+ * Waits until each platform package that the root pins is public. A tarball
+ * of a just-published package can answer 404 for some minutes.
+ */
+const waitForPinnedPackages = async (pinned, { status, wait, log, now }, pollSeconds) => {
+  const deadline = now() + PINNED_WAIT_MINUTES * 60_000;
+  let absent = pinned;
+  for (;;) {
+    const codes = await Promise.all(absent.map(([name, v]) => status(tarballUrl(name, v))));
+    absent = absent.filter((_, index) => codes[index] !== 200);
+    if (absent.length === 0) break;
+    const listed = absent.map(([name, v]) => `${name}@${v}`).join(", ");
+    if (now() >= deadline) {
+      throw new Error(
+        `${listed} not public after ${PINNED_WAIT_MINUTES} min. Do not approve yet. Check the "Publish to npm" job log.`,
+      );
     }
+    log(`Not public yet: ${listed}; checking again in ${pollSeconds} s`);
+    await wait(pollSeconds * 1000);
   }
   log(`Pinned packages public: ${pinned.length}`);
-  return built;
 };
 
 /** Requires the public version and its SLSA provenance on npm. */
@@ -275,7 +299,7 @@ const verifyPublic = (run, version) => {
 export const approveNpmStage = async (
   options,
   {
-    run = runCommand,
+    run: runner = runCommand,
     wait = sleep,
     status = headStatus,
     log = console.log,
@@ -284,6 +308,10 @@ export const approveNpmStage = async (
   } = {},
 ) => {
   const { version, repo } = options;
+  // A tool version manager can pin an npm without `npm stage` inside the
+  // repository, so every npm command runs in the temporary folder.
+  const run = (command, args, runOptions = {}) =>
+    runner(command, args, command === "npm" ? { cwd: tmpdir(), ...runOptions } : runOptions);
   const repoArgs = repo ? ["--repo", repo] : [];
   try {
     run("npm", ["whoami"]);
@@ -297,15 +325,17 @@ export const approveNpmStage = async (
   const stageId = await waitForStage(options, { run, wait, log, now });
   log(`Stage: ${stageId} (${PACKAGE}@${version})`);
   const workDir = tempDir();
-  let digest;
+  let verified;
   try {
-    digest = await verifyStagedBytes(
+    verified = await verifyStagedBytes(
       { version, releaseRun, stageId, repoArgs, workDir },
-      { run, status, log },
+      { run, log },
     );
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
+  await waitForPinnedPackages(verified.pinned, { status, wait, log, now }, options.pollSeconds);
+  const { digest } = verified;
 
   log("Approving the stage. npm asks for 2FA.");
   run("npm", ["stage", "approve", stageId], { inherit: true });

@@ -26,6 +26,7 @@ const stage = (fields = {}) => ({
   tag: "latest",
   actor: "GitHub Actions",
   actorType: "trusted publisher",
+  status: "staged",
   ...fields,
 });
 
@@ -94,11 +95,16 @@ const fail = (message) => {
   throw new Error(message);
 };
 
-const deps = (run, { missing = null, workDirs = [] } = {}) => {
+const deps = (run, { missing = null, missingChecks = Infinity, workDirs = [] } = {}) => {
   let clock = 0;
+  let checks = 0;
   return {
     run,
-    status: async (url) => (missing && url.includes(missing) ? 404 : 200),
+    status: async (url) => {
+      if (!missing || !url.includes(missing)) return 200;
+      checks += 1;
+      return checks <= missingChecks ? 404 : 200;
+    },
     log: () => {},
     now: () => clock,
     wait: async (ms) => {
@@ -141,6 +147,8 @@ test("checkStages waits, fails on a foreign or second stage, and accepts one mat
     assert.equal(checkStages([stage(fields)], VERSION).state, "fail", JSON.stringify(fields));
   }
   assert.equal(checkStages([stage(), stage({ id: "x" })], VERSION).state, "fail");
+  assert.equal(checkStages([stage({ status: "validating" })], VERSION).state, "wait");
+  assert.equal(checkStages([stage({ status: "rejected" })], VERSION).state, "fail");
   assert.deepEqual(checkStages([stage()], VERSION), { state: "ready", id: STAGE_ID });
 });
 
@@ -230,7 +238,7 @@ test("never approves while a pinned platform package is not public", async () =>
   const { run, calls } = fakeRun({ stages: [stageList(stage())] });
   await assert.rejects(
     approveNpmStage(options, deps(run, { missing: "darwin-arm64" })),
-    /@fallow-cli\/darwin-arm64@3\.58\.0 is not public \(HTTP 404\)/u,
+    /@fallow-cli\/darwin-arm64@3\.58\.0 not public after 15 min/u,
   );
   assert.ok(!approved(calls));
 });
@@ -239,7 +247,7 @@ test("stops after the wait limit when no stage appears", async () => {
   const { run } = fakeRun({ stages: ["[]"] });
   await assert.rejects(
     approveNpmStage(options, deps(run)),
-    /no stage of fallow@3\.58\.0 after 1 min/u,
+    /no approvable stage of fallow@3\.58\.0 after 1 min/u,
   );
 });
 
@@ -264,4 +272,31 @@ test("tarballUrl names the scoped tarball by its bare name", () => {
     tarballUrl("@fallow-cli/linux-x64-gnu", "1.2.3"),
     "https://registry.npmjs.org/@fallow-cli/linux-x64-gnu/-/linux-x64-gnu-1.2.3.tgz",
   );
+});
+
+test("waits while npm validates the stage, then approves", async () => {
+  const { run, calls } = fakeRun({
+    stages: [stageList(stage({ status: "validating" })), stageList(stage())],
+  });
+  await approveNpmStage(options, deps(run));
+  assert.ok(approved(calls));
+});
+
+test("waits while a pinned platform package answers 404, then approves", async () => {
+  const { run, calls } = fakeRun({ stages: [stageList(stage())] });
+  await approveNpmStage(options, deps(run, { missing: "darwin-arm64", missingChecks: 3 }));
+  assert.ok(approved(calls));
+});
+
+test("runs every npm command outside the repository", async () => {
+  const { run, calls } = fakeRun({ stages: [stageList(stage())] });
+  await approveNpmStage(options, deps(run));
+  const repository = process.cwd();
+  for (const call of calls.filter((entry) => entry.command === "npm")) {
+    assert.ok(call.options.cwd, `npm ${call.args.join(" ")} has no cwd`);
+    assert.ok(
+      !call.options.cwd.startsWith(repository),
+      `npm ${call.args.join(" ")} runs in the repository`,
+    );
+  }
 });

@@ -512,16 +512,18 @@ invariants in this file.
     1. It requires that `$RUN_ID` is a `Release` dispatch on `main` with
        `$RELEASE_COMMIT` and `$VERSION`.
     2. It requires exactly one stage of `fallow`, at `$VERSION` and the
-       `latest` tag, staged by GitHub Actions.
+       `latest` tag, staged by GitHub Actions. It waits while npm shows the
+       stage as `validating`, and it requires the status `staged`.
     3. It downloads the `npm-tarballs` artifact of `$RUN_ID` and the staged
-       tarball, and requires equal sha256 digests. It requires each platform
-       package that the root pins to be public on npm.
+       tarball, and requires equal sha256 digests. It waits up to 15 minutes
+       until each platform package that the root pins is public on npm.
     4. It runs `npm stage approve` in the terminal. npm asks for 2FA.
     5. It requires `fallow@$VERSION` on npm with SLSA provenance
        (`https://slsa.dev/provenance/v1`).
 
     The script stops before step 4 when a check fails, and it deletes its
-    downloads.
+    downloads. It runs each npm command outside the repository, so a tool
+    version manager cannot select an npm without `npm stage`.
 
     A digest mismatch, a second stage, or a stage at another version or tag means the
     stage did not come from this run: reject it with `npm stage reject` and
