@@ -203,21 +203,13 @@ mod tests {
             symbol: symbol(),
             framework_contracts: vec![requested],
         };
-        let mut declaration = symbol();
-        declaration.path = PathBuf::from("../../node_modules/@angular/core/index.d.ts");
-        declaration.exported_name = "OnInit".to_string();
-        declaration.local_name = "OnInit".to_string();
-        let reference = |path: &str| {
-            json!({
-                "path": path,
-                "line": 1,
-                "col": 0,
-                "role": "import",
-                "source": "checker",
-                "namespace": "value",
-                "via": []
-            })
+        let declaration = SemanticSymbol {
+            path: PathBuf::from("../../node_modules/@angular/core/index.d.ts"),
+            exported_name: "OnInit".to_string(),
+            local_name: "OnInit".to_string(),
+            ..symbol()
         };
+        let reference = |path: &str| json!({ "path": path, "line": 1, "col": 0, "role": "import", "source": "checker", "namespace": "value", "via": [] });
         let result = SemanticQueryResponse {
             query_id: 0,
             operation: SemanticOperation::SymbolUse,
@@ -232,6 +224,8 @@ mod tests {
             total_evidence_count: 2,
             truncated: false,
             omissions: Vec::new(),
+            projects: Some(vec!["tsconfig.json".to_string()]),
+            failed_projects: Vec::new(),
             data: json!({
                 "symbol": symbol(),
                 "selected_project": "tsconfig.json",
@@ -316,6 +310,8 @@ mod tests {
                 reason_code: SemanticGapReason::DynamicBehavior,
                 count: 1,
             }],
+            projects: None,
+            failed_projects: Vec::new(),
             data: json!({
                 "symbol": target,
                 "selected_project": "tsconfig.json",

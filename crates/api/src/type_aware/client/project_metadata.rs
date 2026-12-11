@@ -1,86 +1,142 @@
-//! Per-project type-aware metadata reconciliation, isolating suppressed
-//! candidate queries from project counters and status transitions.
+//! Per-project type-aware metadata reconciliation and exhaustive abstention
+//! reason accounting.
 
 use super::*;
 
-#[derive(Default, Deserialize)]
-struct SymbolUseProjectData {
-    #[serde(default)]
-    owning_projects: Vec<String>,
-    #[serde(default)]
-    closed_world_eligible: bool,
-    #[serde(default)]
-    edit_blockers: Vec<SemanticEditBlocker>,
-}
-
-const fn is_project_failure_reason(reason: SemanticGapReason) -> bool {
-    matches!(
-        reason,
-        SemanticGapReason::NoProject
-            | SemanticGapReason::AmbiguousProject
-            | SemanticGapReason::BlockingDiagnostics
-            | SemanticGapReason::SvelteVirtualModuleExports
-            | SemanticGapReason::UnknownSymbol
-            | SemanticGapReason::IncompleteProjectCoverage
-    )
-}
-
-const fn is_cross_project_omission(reason: SemanticGapReason) -> bool {
-    matches!(
-        reason,
-        SemanticGapReason::UnknownSymbol | SemanticGapReason::IncompleteProjectCoverage
-    )
-}
-
-const fn is_unsuppressed_symbol_use_target(target: &QueryTarget) -> bool {
-    matches!(
-        target,
-        QueryTarget::ClassMember(_)
-            | QueryTarget::UnusedExport(_)
-            | QueryTarget::UnusedType(_)
-            | QueryTarget::TestOnlyExport(_)
-    )
-}
-
-fn raw_project_meta(project: SemanticProjectResponse) -> TypeAwareProjectMeta {
-    TypeAwareProjectMeta {
-        config: project.config,
-        source: project.source,
-        status: project.status,
-        candidate_count: project.candidate_count,
-        confirmed_used_count: project.confirmed_used_count,
-        contract_preserved_count: project.contract_preserved_count,
-        no_static_references_count: project.no_static_references_count,
-        fix_eligible_count: project.fix_eligible_count,
-        unresolved_count: project.unresolved_count,
-        abstained_count: project.abstained_count,
-        blocking_diagnostic_count: project.blocking_diagnostic_count,
-        source_file_count: project.source_file_count,
-        program_reused: Some(project.program_reused),
-        program_shared_across_queries: Some(project.program_reused),
-        program_reused_from_previous_snapshot: project.program_reused_from_previous_snapshot,
-        snapshot_revision: project.snapshot_revision,
-        invalidation_kind: project.invalidation_kind,
-        reason_code: project.reason_code,
-        abstain_reason: None,
+pub(super) fn record_abstention_reason(
+    counts: &mut TypeAwareAbstentionCounts,
+    decision: &SemanticCandidateDecision,
+) {
+    let Some(reason) = decision.reason_code else {
+        if decision.decision == SemanticCandidateDecisionKind::RetainedAbstained
+            && decision.total_evidence_count > 0
+        {
+            counts.non_crediting_evidence += 1;
+        } else {
+            counts.other += 1;
+        }
+        return;
+    };
+    match reason {
+        SemanticGapReason::NoProject => counts.no_project += 1,
+        SemanticGapReason::AmbiguousProject => counts.ambiguous_project += 1,
+        SemanticGapReason::BlockingDiagnostics => counts.blocking_diagnostics += 1,
+        SemanticGapReason::SvelteVirtualModuleExports => {
+            counts.svelte_virtual_module_exports += 1;
+        }
+        SemanticGapReason::UnknownSymbol => counts.unknown_symbol += 1,
+        SemanticGapReason::UnsupportedSyntax => counts.unsupported_syntax += 1,
+        SemanticGapReason::Capacity => counts.capacity += 1,
+        SemanticGapReason::IncompleteProjectCoverage => {
+            counts.incomplete_project_coverage += 1;
+        }
+        SemanticGapReason::FrameworkContractProvenance => {
+            counts.framework_contract_provenance += 1;
+        }
+        SemanticGapReason::EvidenceLimit => counts.evidence_limit += 1,
+        SemanticGapReason::DynamicBehavior => counts.dynamic_behavior += 1,
+        SemanticGapReason::VirtualDispatch => counts.virtual_dispatch += 1,
+        SemanticGapReason::DynamicMemberAccess => counts.dynamic_member_access += 1,
+        SemanticGapReason::DecoratedDeclaration => counts.decorated_declaration += 1,
+        SemanticGapReason::OptionalContract => counts.optional_contract += 1,
+        SemanticGapReason::AccessorPair => counts.accessor_pair += 1,
+        SemanticGapReason::OverloadSet => counts.overload_set += 1,
+        SemanticGapReason::AbstractDeclaration => counts.abstract_declaration += 1,
+        SemanticGapReason::UnknownEntryPoint
+        | SemanticGapReason::NoApiEntryPoint
+        | SemanticGapReason::AttachedComment => counts.other += 1,
     }
 }
 
-fn setup_baseline_project_meta(project: SemanticProjectResponse) -> TypeAwareProjectMeta {
-    let (status, reason_code) = if project.blocking_diagnostic_count > 0 {
+pub(super) fn validate_result_projects(
+    result: &SemanticQueryResponse,
+    known_projects: &BTreeSet<&str>,
+) -> Result<(), TypeAwareError> {
+    if result.operation != SemanticOperation::SymbolUse {
+        if result.projects.is_some() || !result.failed_projects.is_empty() {
+            return Err(TypeAwareError::from(format!(
+                "type-aware query {} returned unexpected symbol-use projects",
+                result.query_id
+            )));
+        }
+        return Ok(());
+    }
+    let Some(projects) = &result.projects else {
+        return Err(TypeAwareError::from(format!(
+            "type-aware symbol-use query {} omitted projects",
+            result.query_id
+        )));
+    };
+    if !projects.windows(2).all(|items| items[0] < items[1]) {
+        return Err(TypeAwareError::from(format!(
+            "type-aware symbol-use query {} returned unsorted or duplicate projects",
+            result.query_id
+        )));
+    }
+    if projects
+        .iter()
+        .any(|config| !known_projects.contains(config.as_str()))
+    {
+        return Err(TypeAwareError::from(format!(
+            "type-aware symbol-use query {} named an unknown project",
+            result.query_id
+        )));
+    }
+    if !result
+        .failed_projects
+        .windows(2)
+        .all(|items| items[0] < items[1])
+        || result
+            .failed_projects
+            .iter()
+            .any(|config| !projects.contains(config))
+    {
+        return Err(TypeAwareError::from(format!(
+            "type-aware symbol-use query {} returned invalid failed_projects",
+            result.query_id
+        )));
+    }
+    Ok(())
+}
+
+fn has_project_setup_failure(project: &SemanticProjectResponse) -> bool {
+    project.blocking_diagnostic_count > 0
+        || project.reason_code == Some(SemanticGapReason::SvelteVirtualModuleExports)
+}
+
+fn collect_unsuppressed_failed_projects<'a>(
+    results: &'a [SemanticQueryResponse],
+    targets: &BTreeMap<usize, QueryTarget>,
+) -> BTreeSet<&'a str> {
+    results
+        .iter()
+        .filter(|result| {
+            result.operation == SemanticOperation::SymbolUse
+                && !matches!(
+                    targets.get(&result.query_id),
+                    Some(QueryTarget::SuppressedCandidate { .. })
+                )
+        })
+        .flat_map(|result| result.failed_projects.iter().map(String::as_str))
+        .collect()
+}
+
+fn baseline_project_meta(
+    project: SemanticProjectResponse,
+    unsuppressed_failed_projects: &BTreeSet<&str>,
+    has_suppressed_queries: bool,
+) -> TypeAwareProjectMeta {
+    let (status, reason_code) = if has_project_setup_failure(&project) {
+        (project.status, project.reason_code)
+    } else if unsuppressed_failed_projects.contains(project.config.as_str()) {
         (
             TypeAwareProjectStatus::Unavailable,
-            project
-                .reason_code
-                .or(Some(SemanticGapReason::BlockingDiagnostics)),
+            Some(SemanticGapReason::UnknownSymbol),
         )
-    } else if project.reason_code == Some(SemanticGapReason::SvelteVirtualModuleExports) {
-        (
-            TypeAwareProjectStatus::Unavailable,
-            Some(SemanticGapReason::SvelteVirtualModuleExports),
-        )
-    } else {
+    } else if has_suppressed_queries {
         (TypeAwareProjectStatus::Complete, None)
+    } else {
+        (project.status, project.reason_code)
     };
     TypeAwareProjectMeta {
         config: project.config,
@@ -105,186 +161,69 @@ fn setup_baseline_project_meta(project: SemanticProjectResponse) -> TypeAwarePro
     }
 }
 
-fn record_project_abstention(
+fn record_project_decision(
     project: &mut TypeAwareProjectMeta,
-    reason_code: Option<SemanticGapReason>,
-) {
-    project.abstained_count += 1;
-    if let Some(reason) = reason_code
-        && is_project_failure_reason(reason)
-        && project.reason_code.is_none()
-    {
-        project.reason_code = Some(reason);
-    }
-}
-
-fn record_unsuppressed_owner_outcome(
-    project: &mut TypeAwareProjectMeta,
-    symbol: &SemanticSymbol,
-    result: &SemanticQueryResponse,
-    closed_world_eligible: bool,
-    has_edit_blockers: bool,
+    decision: &SemanticCandidateDecision,
 ) {
     project.candidate_count += 1;
-    match result.assertion.as_str() {
-        "confirmed-used" => {
+    match decision.decision {
+        SemanticCandidateDecisionKind::ConfirmedUsed => {
             project.confirmed_used_count += 1;
-            return;
         }
-        "contract-preserved" => {
+        SemanticCandidateDecisionKind::ContractPreserved => {
             project.contract_preserved_count += 1;
-            return;
         }
-        "confirmed-no-static-references" => {
+        SemanticCandidateDecisionKind::ConfirmedNoStaticReferences => {
             project.no_static_references_count += 1;
-            if closed_world_eligible
-                && !has_edit_blockers
-                && symbol.declaration_kind == "class_method"
-            {
-                project.fix_eligible_count += 1;
-            }
-            return;
+            project.fix_eligible_count += usize::from(decision.closed_world_eligible);
         }
-        _ => {}
-    }
-    let own_omission = result
-        .omissions
-        .iter()
-        .find(|omission| !is_cross_project_omission(omission.reason_code));
-    if result.status == SemanticCompleteness::Complete || own_omission.is_none() {
-        project.unresolved_count += 1;
-    } else {
-        record_project_abstention(project, own_omission.map(|omission| omission.reason_code));
-    }
-}
-
-fn record_unowned_unsuppressed_failure(
-    metas: &mut [TypeAwareProjectMeta],
-    original_abstained: &[(bool, Option<SemanticGapReason>)],
-    reason_code: Option<SemanticGapReason>,
-) {
-    if reason_code == Some(SemanticGapReason::NoProject) || metas.is_empty() {
-        return;
-    }
-    if metas.len() == 1 {
-        metas[0].candidate_count += 1;
-        record_project_abstention(&mut metas[0], reason_code);
-        return;
-    }
-    let mut matched = false;
-    for (idx, meta) in metas.iter_mut().enumerate() {
-        let (was_abstained, orig_reason) = original_abstained[idx];
-        let matches_project = if reason_code == Some(SemanticGapReason::BlockingDiagnostics) {
-            meta.blocking_diagnostic_count > 0
-        } else {
-            was_abstained && orig_reason == reason_code
-        };
-        if matches_project {
-            meta.candidate_count += 1;
-            record_project_abstention(meta, reason_code);
-            matched = true;
+        SemanticCandidateDecisionKind::RetainedUnresolved => {
+            project.unresolved_count += 1;
         }
-    }
-    if !matched {
-        for (idx, meta) in metas.iter_mut().enumerate() {
-            if original_abstained[idx].0 {
-                meta.candidate_count += 1;
-                record_project_abstention(meta, reason_code);
-            }
+        SemanticCandidateDecisionKind::RetainedAbstained => {
+            project.abstained_count += 1;
         }
     }
 }
 
-fn replay_unsuppressed_project_result(
-    metas: &mut [TypeAwareProjectMeta],
-    original_abstained: &[(bool, Option<SemanticGapReason>)],
-    symbol: &SemanticSymbol,
-    result: &SemanticQueryResponse,
-) {
-    let data: SymbolUseProjectData =
-        serde_json::from_value(result.data.clone()).unwrap_or_default();
-    if data.owning_projects.is_empty() {
-        record_unowned_unsuppressed_failure(metas, original_abstained, result.reason_code);
-        return;
-    }
-    let owners: BTreeSet<&str> = data.owning_projects.iter().map(String::as_str).collect();
-    let has_edit_blockers = !data.edit_blockers.is_empty();
-    for meta in metas.iter_mut() {
-        if owners.contains(meta.config.as_str()) {
-            record_unsuppressed_owner_outcome(
-                meta,
-                symbol,
-                result,
-                data.closed_world_eligible,
-                has_edit_blockers,
-            );
-        }
-    }
-    let has_unknown_symbol = result
-        .omissions
-        .iter()
-        .any(|omission| omission.reason_code == SemanticGapReason::UnknownSymbol);
-    if !has_unknown_symbol {
-        return;
-    }
-    for (idx, meta) in metas.iter_mut().enumerate() {
-        if !owners.contains(meta.config.as_str())
-            && original_abstained[idx].0
-            && original_abstained[idx].1 == Some(SemanticGapReason::UnknownSymbol)
-        {
-            meta.candidate_count += 1;
-            record_project_abstention(meta, Some(SemanticGapReason::UnknownSymbol));
-        }
-    }
-}
-
-pub fn build(
+/// Build per-project metadata from wire project provenance, unsuppressed
+/// query failures, and final reconciled decisions. Overlapping project owners
+/// each count their own queries, and symbol-level abstentions never mark a
+/// healthy project unavailable.
+pub(super) fn build(
     projects: Vec<SemanticProjectResponse>,
-    request: &SemanticRequest,
-    targets: &BTreeMap<usize, QueryTarget>,
     results: &[SemanticQueryResponse],
+    targets: &BTreeMap<usize, QueryTarget>,
+    decisions: &[SemanticCandidateDecision],
 ) -> Vec<TypeAwareProjectMeta> {
     let has_suppressed_queries = targets
         .values()
         .any(|target| matches!(target, QueryTarget::SuppressedCandidate { .. }));
-    if !has_suppressed_queries {
-        return projects.into_iter().map(raw_project_meta).collect();
-    }
-
-    // Sidecar project accounting counts every `symbol-use` query, including
-    // optional suppressed-candidate queries, and flips a healthy project to
-    // `unavailable` when any query abstains. Rebuild per-project counts from
-    // unsuppressed queries only while preserving genuine project setup
-    // failures (`blocking_diagnostic_count > 0` or `svelte-virtual-module-exports`).
-    let original_abstained: Vec<(bool, Option<SemanticGapReason>)> = projects
-        .iter()
-        .map(|project| (project.abstained_count > 0, project.reason_code))
-        .collect();
+    let unsuppressed_failed_projects = collect_unsuppressed_failed_projects(results, targets);
     let mut metas: Vec<TypeAwareProjectMeta> = projects
         .into_iter()
-        .map(setup_baseline_project_meta)
+        .map(|project| {
+            baseline_project_meta(
+                project,
+                &unsuppressed_failed_projects,
+                has_suppressed_queries,
+            )
+        })
         .collect();
-
-    for result in results {
-        let Some(target) = targets.get(&result.query_id) else {
-            continue;
-        };
-        if !is_unsuppressed_symbol_use_target(target) {
-            continue;
-        }
-        let Some(SemanticQuery::SymbolUse { symbol, .. }) = request
-            .queries
-            .iter()
-            .find(|query| query.id() == result.query_id)
-        else {
-            continue;
-        };
-        replay_unsuppressed_project_result(&mut metas, &original_abstained, symbol, result);
-    }
-
-    for meta in &mut metas {
-        if meta.status == TypeAwareProjectStatus::Complete && meta.abstained_count > 0 {
-            meta.status = TypeAwareProjectStatus::Unavailable;
+    let index_by_config: FxHashMap<String, usize> = metas
+        .iter()
+        .enumerate()
+        .map(|(index, meta)| (meta.config.clone(), index))
+        .collect();
+    for decision in decisions {
+        let mut seen = BTreeSet::new();
+        for owner in &decision.owning_projects {
+            if !seen.insert(owner.as_str()) {
+                continue;
+            }
+            if let Some(&index) = index_by_config.get(owner.as_str()) {
+                record_project_decision(&mut metas[index], decision);
+            }
         }
     }
     metas

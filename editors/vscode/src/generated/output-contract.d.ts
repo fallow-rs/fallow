@@ -2726,11 +2726,12 @@ no_static_references_count: number
  */
 fix_eligible_count: number
 /**
- * Number of candidates retained because semantic use was unresolved.
+ * Number of candidates retained because semantic resolution failed or hit
+ * capacity.
  */
 unresolved_count: number
 /**
- * Number of candidates retained because semantic analysis abstained.
+ * Number of candidates resolved and scanned, then retained without proof.
  */
 abstained_count: number
 abstention_reasons: TypeAwareAbstentionCounts
@@ -3432,6 +3433,69 @@ unsupported_syntax: number
  * Candidates retained because the bounded semantic request reached capacity.
  */
 capacity: number
+/**
+ * Candidates retained because not every owning project completed the query.
+ */
+incomplete_project_coverage?: number
+/**
+ * Candidates retained because external framework package provenance could
+ * not be verified.
+ */
+framework_contract_provenance?: number
+/**
+ * Candidates retained because semantic evidence reached the configured
+ * per-query limit.
+ */
+evidence_limit?: number
+/**
+ * Candidates retained because dynamic runtime behavior prevents a
+ * closed-world claim.
+ */
+dynamic_behavior?: number
+/**
+ * Candidates retained because interface, inherited, or virtual dispatch
+ * can reach the declaration without a direct reference.
+ */
+virtual_dispatch?: number
+/**
+ * Candidates retained because computed or reflective member access can
+ * address the declaration.
+ */
+dynamic_member_access?: number
+/**
+ * Candidates retained because a decorator can consume the declaration.
+ */
+decorated_declaration?: number
+/**
+ * Candidates retained because an optional inherited or interface contract
+ * makes deletion unsafe.
+ */
+optional_contract?: number
+/**
+ * Candidates retained because a paired getter or setter requires atomic
+ * editing.
+ */
+accessor_pair?: number
+/**
+ * Candidates retained because the declaration participates in a method
+ * overload set.
+ */
+overload_set?: number
+/**
+ * Candidates retained because the declaration itself defines an abstract
+ * contract.
+ */
+abstract_declaration?: number
+/**
+ * Candidates retained because checker references came only from
+ * unreachable files or re-export declarations.
+ */
+non_crediting_evidence?: number
+/**
+ * Candidates retained for another semantic gap not covered by a dedicated
+ * bucket.
+ */
+other?: number
 }
 /**
  * Bounded provenance for one TypeScript project handled by the sidecar.
@@ -3464,11 +3528,11 @@ no_static_references_count: number
  */
 fix_eligible_count: number
 /**
- * Candidates whose exact semantic outcome remained unresolved.
+ * Candidates whose declaration or owning project remained unresolved.
  */
 unresolved_count: number
 /**
- * Candidates retained without scanning because the project was unsafe.
+ * Candidates resolved and scanned, then retained without proof.
  */
 abstained_count: number
 /**

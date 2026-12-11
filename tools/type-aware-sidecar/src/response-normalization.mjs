@@ -23,6 +23,14 @@ export const normalizeSemanticResult = (result) => {
     total_evidence_count: evidenceCount(result, evidence),
     truncated: Boolean(result.truncated),
     omissions: copyArray(result.omissions),
+    ...(result.operation === "symbol-use"
+      ? {
+          projects: copyArray(result.projects),
+          ...(result.failedProjects?.length
+            ? { failed_projects: copyArray(result.failedProjects) }
+            : {}),
+        }
+      : {}),
     data: result.data ?? {},
   };
 };

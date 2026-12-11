@@ -70,7 +70,7 @@ const DECISION_COUNTERS = {
   "retained-unresolved": "unresolved_count",
   "retained-abstained": "abstained_count",
 };
-const REASON_FIELDS = [
+const REQUIRED_REASON_FIELDS = [
   "no_project",
   "ambiguous_project",
   "blocking_diagnostics",
@@ -79,6 +79,44 @@ const REASON_FIELDS = [
   "unsupported_syntax",
   "capacity",
 ];
+const ADDITIVE_REASON_FIELDS = [
+  "incomplete_project_coverage",
+  "framework_contract_provenance",
+  "evidence_limit",
+  "dynamic_behavior",
+  "virtual_dispatch",
+  "dynamic_member_access",
+  "decorated_declaration",
+  "optional_contract",
+  "accessor_pair",
+  "overload_set",
+  "abstract_declaration",
+  "non_crediting_evidence",
+  "other",
+];
+const REASON_FIELDS = [...REQUIRED_REASON_FIELDS, ...ADDITIVE_REASON_FIELDS];
+
+const abstentionReasonsMatch = (actual, expected) => {
+  if (typeof actual !== "object" || actual === null || Array.isArray(actual)) return false;
+  return (
+    REQUIRED_REASON_FIELDS.every(
+      (reason) => Object.hasOwn(actual, reason) && actual[reason] === expected[reason],
+    ) && ADDITIVE_REASON_FIELDS.every((reason) => (actual[reason] ?? 0) === expected[reason])
+  );
+};
+
+const reasonBucket = (decision) => {
+  const reason = decision.reason_code?.replaceAll("-", "_");
+  if (reason && REASON_FIELDS.includes(reason)) return reason;
+  if (
+    decision.reason_code == null &&
+    decision.decision === "retained-abstained" &&
+    (decision.total_evidence_count ?? 0) > 0
+  ) {
+    return "non_crediting_evidence";
+  }
+  return "other";
+};
 
 const decisionCounts = (decisions) => {
   const counts = {
@@ -95,10 +133,7 @@ const decisionCounts = (decisions) => {
       counts.fix_eligible_count += 1;
     }
     if (!["retained-unresolved", "retained-abstained"].includes(decision.decision)) continue;
-    const reason = decision.reason_code?.replaceAll("-", "_");
-    if (reason !== "ambiguous_project" && REASON_FIELDS.includes(reason)) {
-      counts.abstention_reasons[reason] += 1;
-    }
+    counts.abstention_reasons[reasonBucket(decision)] += 1;
   }
   return counts;
 };
@@ -110,12 +145,12 @@ export const validatePopulationMetadata = (projectId, metadata, decisions, basel
     fail(`${projectId} type-aware candidate metadata is inconsistent`);
   }
   const counts = decisionCounts(decisions.values());
-  counts.abstained_count += omitted;
+  counts.unresolved_count += omitted;
   counts.abstention_reasons.capacity += omitted;
   for (const [field, count] of Object.entries(counts)) {
     const matches =
       field === "abstention_reasons"
-        ? Object.entries(count).every(([reason, value]) => metadata[field]?.[reason] === value)
+        ? abstentionReasonsMatch(metadata[field], count)
         : metadata[field] === count;
     if (!matches) fail(`${projectId} type-aware metadata ${field} is inconsistent`);
   }

@@ -355,8 +355,12 @@ export class StringService extends BaseService<GenericClient<string>> {
       [1, 3],
     );
     assert.deepEqual(response.selected_tsconfigs, ["tsconfig.json"]);
-    assert.equal(response.projects[0].candidate_count, 4);
-    assert.equal(response.projects[0].confirmed_used_count, 2);
+    assert.deepEqual(
+      response.results.map((result) => result.projects),
+      [["tsconfig.json"], ["tsconfig.json"], ["tsconfig.json"], ["tsconfig.json"]],
+    );
+    assert.equal("candidate_count" in response.projects[0], false);
+    assert.equal("confirmed_used_count" in response.projects[0], false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1707,39 +1711,34 @@ test("protocol v7 reports symbol-use outcomes per selected project", () => {
     );
 
     assert.deepEqual(
-      response.projects.map(
-        ({
-          config,
-          candidate_count,
-          confirmed_used_count,
-          no_static_references_count,
-          unresolved_count,
-          abstained_count,
-        }) => ({
-          config,
-          candidate_count,
-          confirmed_used_count,
-          no_static_references_count,
-          unresolved_count,
-          abstained_count,
-        }),
-      ),
+      response.projects.map(({ config, status, reason_code }) => ({
+        config,
+        status,
+        reason_code,
+      })),
       [
         {
           config: "packages/unused/tsconfig.json",
-          candidate_count: 1,
-          confirmed_used_count: 0,
-          no_static_references_count: 1,
-          unresolved_count: 0,
-          abstained_count: 0,
+          status: "complete",
+          reason_code: null,
         },
         {
           config: "packages/used/tsconfig.json",
-          candidate_count: 1,
-          confirmed_used_count: 1,
-          no_static_references_count: 0,
-          unresolved_count: 0,
-          abstained_count: 0,
+          status: "complete",
+          reason_code: null,
+        },
+      ],
+    );
+    assert.deepEqual(
+      response.results.map(({ assertion, projects }) => ({ assertion, projects })),
+      [
+        {
+          assertion: "confirmed-used",
+          projects: ["packages/used/tsconfig.json"],
+        },
+        {
+          assertion: "confirmed-no-static-references",
+          projects: ["packages/unused/tsconfig.json"],
         },
       ],
     );
@@ -1776,10 +1775,11 @@ test("protocol v7 marks a project unavailable when an assigned symbol cannot be 
     );
 
     assert.equal(response.results[0].reason_code, "unknown-symbol");
+    assert.deepEqual(response.results[0].projects, ["tsconfig.json"]);
     assert.equal(response.projects[0].status, "unavailable");
     assert.equal(response.projects[0].reason_code, "unknown-symbol");
-    assert.equal(response.projects[0].candidate_count, 1);
-    assert.equal(response.projects[0].abstained_count, 1);
+    assert.equal("candidate_count" in response.projects[0], false);
+    assert.equal("abstained_count" in response.projects[0], false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -3077,8 +3077,9 @@ test("leading comments emit edit_blockers without downgrading semantic completen
       assert.deepEqual(result.omissions, []);
       assert.equal(result.data.closed_world_eligible, true);
       assert.deepEqual(result.data.edit_blockers, item.expectedBlockers);
+      assert.deepEqual(result.projects, ["tsconfig.json"]);
       assert.equal(response.projects[0].status, "complete");
-      assert.equal(response.projects[0].fix_eligible_count, item.expectedFixEligibleCount);
+      assert.equal("fix_eligible_count" in response.projects[0], false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -3235,6 +3236,8 @@ test("protocol v7 fails closed for an unknown exact symbol identity", () => {
       total_evidence_count: 0,
       truncated: false,
       omissions: [{ reason_code: "unknown-symbol", count: 1 }],
+      projects: ["tsconfig.json"],
+      failed_projects: ["tsconfig.json"],
       data: {},
     });
   } finally {
@@ -3761,8 +3764,10 @@ test("protocol v7 does not count same-module references as export use", () => {
 
     assert.equal(response.results[0].assertion, "confirmed-no-static-references");
     assert.equal(response.results[0].total_evidence_count, 0);
-    assert.equal(response.projects[0].no_static_references_count, 1);
-    assert.equal(response.projects[0].fix_eligible_count, 0);
+    assert.deepEqual(response.results[0].projects, ["tsconfig.json"]);
+    assert.equal(response.projects[0].status, "complete");
+    assert.equal("no_static_references_count" in response.projects[0], false);
+    assert.equal("fix_eligible_count" in response.projects[0], false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

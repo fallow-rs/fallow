@@ -464,11 +464,12 @@ pub struct TypeAwareMeta {
     pub no_static_references_count: usize,
     /// Number of retained class members eligible for a guarded type-aware fix.
     pub fix_eligible_count: usize,
-    /// Number of candidates retained because semantic use was unresolved.
+    /// Number of candidates retained because semantic resolution failed or hit
+    /// capacity.
     pub unresolved_count: usize,
-    /// Number of candidates retained because semantic analysis abstained.
+    /// Number of candidates resolved and scanned, then retained without proof.
     pub abstained_count: usize,
-    /// Stable abstention reason counts for automation and diagnostics.
+    /// Stable reason counts summing to `unresolved_count + abstained_count`.
     pub abstention_reasons: TypeAwareAbstentionCounts,
     /// Per-project semantic refinement status and evidence.
     pub projects: Vec<TypeAwareProjectMeta>,
@@ -517,7 +518,7 @@ pub enum TypeAwareAbstentionReason {
 }
 
 /// Closed abstention reason counts for stable machine consumption.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TypeAwareAbstentionCounts {
     /// Candidates not contained by a selected TypeScript project.
@@ -535,6 +536,151 @@ pub struct TypeAwareAbstentionCounts {
     pub unsupported_syntax: usize,
     /// Candidates retained because the bounded semantic request reached capacity.
     pub capacity: usize,
+    /// Candidates retained because not every owning project completed the query.
+    #[serde(default)]
+    pub incomplete_project_coverage: usize,
+    /// Candidates retained because external framework package provenance could
+    /// not be verified.
+    #[serde(default)]
+    pub framework_contract_provenance: usize,
+    /// Candidates retained because semantic evidence reached the configured
+    /// per-query limit.
+    #[serde(default)]
+    pub evidence_limit: usize,
+    /// Candidates retained because dynamic runtime behavior prevents a
+    /// closed-world claim.
+    #[serde(default)]
+    pub dynamic_behavior: usize,
+    /// Candidates retained because interface, inherited, or virtual dispatch
+    /// can reach the declaration without a direct reference.
+    #[serde(default)]
+    pub virtual_dispatch: usize,
+    /// Candidates retained because computed or reflective member access can
+    /// address the declaration.
+    #[serde(default)]
+    pub dynamic_member_access: usize,
+    /// Candidates retained because a decorator can consume the declaration.
+    #[serde(default)]
+    pub decorated_declaration: usize,
+    /// Candidates retained because an optional inherited or interface contract
+    /// makes deletion unsafe.
+    #[serde(default)]
+    pub optional_contract: usize,
+    /// Candidates retained because a paired getter or setter requires atomic
+    /// editing.
+    #[serde(default)]
+    pub accessor_pair: usize,
+    /// Candidates retained because the declaration participates in a method
+    /// overload set.
+    #[serde(default)]
+    pub overload_set: usize,
+    /// Candidates retained because the declaration itself defines an abstract
+    /// contract.
+    #[serde(default)]
+    pub abstract_declaration: usize,
+    /// Candidates retained because checker references came only from
+    /// unreachable files or re-export declarations.
+    #[serde(default)]
+    pub non_crediting_evidence: usize,
+    /// Candidates retained for another semantic gap not covered by a dedicated
+    /// bucket.
+    #[serde(default)]
+    pub other: usize,
+}
+
+impl TypeAwareAbstentionCounts {
+    /// Sum of every abstention and unresolved reason bucket.
+    #[must_use]
+    pub const fn total(&self) -> usize {
+        let Self {
+            no_project,
+            ambiguous_project,
+            blocking_diagnostics,
+            svelte_virtual_module_exports,
+            unknown_symbol,
+            unsupported_syntax,
+            capacity,
+            incomplete_project_coverage,
+            framework_contract_provenance,
+            evidence_limit,
+            dynamic_behavior,
+            virtual_dispatch,
+            dynamic_member_access,
+            decorated_declaration,
+            optional_contract,
+            accessor_pair,
+            overload_set,
+            abstract_declaration,
+            non_crediting_evidence,
+            other,
+        } = *self;
+        no_project
+            + ambiguous_project
+            + blocking_diagnostics
+            + svelte_virtual_module_exports
+            + unknown_symbol
+            + unsupported_syntax
+            + capacity
+            + incomplete_project_coverage
+            + framework_contract_provenance
+            + evidence_limit
+            + dynamic_behavior
+            + virtual_dispatch
+            + dynamic_member_access
+            + decorated_declaration
+            + optional_contract
+            + accessor_pair
+            + overload_set
+            + abstract_declaration
+            + non_crediting_evidence
+            + other
+    }
+
+    /// Add every reason bucket from `other` into `self`.
+    pub const fn merge_from(&mut self, other: &Self) {
+        let Self {
+            no_project,
+            ambiguous_project,
+            blocking_diagnostics,
+            svelte_virtual_module_exports,
+            unknown_symbol,
+            unsupported_syntax,
+            capacity,
+            incomplete_project_coverage,
+            framework_contract_provenance,
+            evidence_limit,
+            dynamic_behavior,
+            virtual_dispatch,
+            dynamic_member_access,
+            decorated_declaration,
+            optional_contract,
+            accessor_pair,
+            overload_set,
+            abstract_declaration,
+            non_crediting_evidence,
+            other: other_count,
+        } = *other;
+        self.no_project += no_project;
+        self.ambiguous_project += ambiguous_project;
+        self.blocking_diagnostics += blocking_diagnostics;
+        self.svelte_virtual_module_exports += svelte_virtual_module_exports;
+        self.unknown_symbol += unknown_symbol;
+        self.unsupported_syntax += unsupported_syntax;
+        self.capacity += capacity;
+        self.incomplete_project_coverage += incomplete_project_coverage;
+        self.framework_contract_provenance += framework_contract_provenance;
+        self.evidence_limit += evidence_limit;
+        self.dynamic_behavior += dynamic_behavior;
+        self.virtual_dispatch += virtual_dispatch;
+        self.dynamic_member_access += dynamic_member_access;
+        self.decorated_declaration += decorated_declaration;
+        self.optional_contract += optional_contract;
+        self.accessor_pair += accessor_pair;
+        self.overload_set += overload_set;
+        self.abstract_declaration += abstract_declaration;
+        self.non_crediting_evidence += non_crediting_evidence;
+        self.other += other_count;
+    }
 }
 
 /// How a TypeScript project was selected for semantic refinement.
@@ -610,9 +756,9 @@ pub struct TypeAwareProjectMeta {
     pub no_static_references_count: usize,
     /// Candidates eligible for a guarded class-member fix.
     pub fix_eligible_count: usize,
-    /// Candidates whose exact semantic outcome remained unresolved.
+    /// Candidates whose declaration or owning project remained unresolved.
     pub unresolved_count: usize,
-    /// Candidates retained without scanning because the project was unsafe.
+    /// Candidates resolved and scanned, then retained without proof.
     pub abstained_count: usize,
     /// Config, program, syntactic, and bind diagnostics that block scanning.
     pub blocking_diagnostic_count: usize,

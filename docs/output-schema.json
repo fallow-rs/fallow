@@ -24834,14 +24834,14 @@
         },
         "unresolved_count": {
           "type": "integer",
-          "description": "Number of candidates retained because semantic use was unresolved."
+          "description": "Number of candidates retained because semantic resolution failed or hit\ncapacity."
         },
         "abstained_count": {
           "type": "integer",
-          "description": "Number of candidates retained because semantic analysis abstained."
+          "description": "Number of candidates resolved and scanned, then retained without proof."
         },
         "abstention_reasons": {
-          "description": "Stable abstention reason counts for automation and diagnostics.",
+          "description": "Stable reason counts summing to `unresolved_count + abstained_count`.",
           "$ref": "#/definitions/TypeAwareAbstentionCounts"
         },
         "projects": {
@@ -24929,11 +24929,11 @@
         },
         "unresolved_count": {
           "type": "integer",
-          "description": "Candidates whose exact semantic outcome remained unresolved."
+          "description": "Candidates whose declaration or owning project remained unresolved."
         },
         "abstained_count": {
           "type": "integer",
-          "description": "Candidates retained without scanning because the project was unsafe."
+          "description": "Candidates resolved and scanned, then retained without proof."
         },
         "blocking_diagnostic_count": {
           "type": "integer",
@@ -25067,6 +25067,58 @@
         "capacity": {
           "type": "integer",
           "description": "Candidates retained because the bounded semantic request reached capacity."
+        },
+        "incomplete_project_coverage": {
+          "type": "integer",
+          "description": "Candidates retained because not every owning project completed the query."
+        },
+        "framework_contract_provenance": {
+          "type": "integer",
+          "description": "Candidates retained because external framework package provenance could\nnot be verified."
+        },
+        "evidence_limit": {
+          "type": "integer",
+          "description": "Candidates retained because semantic evidence reached the configured\nper-query limit."
+        },
+        "dynamic_behavior": {
+          "type": "integer",
+          "description": "Candidates retained because dynamic runtime behavior prevents a\nclosed-world claim."
+        },
+        "virtual_dispatch": {
+          "type": "integer",
+          "description": "Candidates retained because interface, inherited, or virtual dispatch\ncan reach the declaration without a direct reference."
+        },
+        "dynamic_member_access": {
+          "type": "integer",
+          "description": "Candidates retained because computed or reflective member access can\naddress the declaration."
+        },
+        "decorated_declaration": {
+          "type": "integer",
+          "description": "Candidates retained because a decorator can consume the declaration."
+        },
+        "optional_contract": {
+          "type": "integer",
+          "description": "Candidates retained because an optional inherited or interface contract\nmakes deletion unsafe."
+        },
+        "accessor_pair": {
+          "type": "integer",
+          "description": "Candidates retained because a paired getter or setter requires atomic\nediting."
+        },
+        "overload_set": {
+          "type": "integer",
+          "description": "Candidates retained because the declaration participates in a method\noverload set."
+        },
+        "abstract_declaration": {
+          "type": "integer",
+          "description": "Candidates retained because the declaration itself defines an abstract\ncontract."
+        },
+        "non_crediting_evidence": {
+          "type": "integer",
+          "description": "Candidates retained because checker references came only from\nunreachable files or re-export declarations."
+        },
+        "other": {
+          "type": "integer",
+          "description": "Candidates retained for another semantic gap not covered by a dedicated\nbucket."
         }
       },
       "required": [

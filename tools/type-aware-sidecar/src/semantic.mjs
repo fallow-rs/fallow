@@ -13,7 +13,16 @@ import {
 
 import { canonicalFileIdentity, resetFileIdentityCache } from "./file-identity.mjs";
 import { frameworkContractRelationsFor } from "./framework-contract-relations.mjs";
-import { recordProgramReuse, recordProjectOutcomes } from "./project-outcomes.mjs";
+import {
+  combineOmissions,
+  compareOmissions,
+  ownerConfigs,
+  projectStateReason,
+  recordProgramReuse,
+  recordProjectOutcomes,
+  unavailableProjectOmissions,
+  unavailableProjectReason,
+} from "./project-outcomes.mjs";
 import { loadedSources, loadingStates, ownerStates } from "./project-ownership.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
 import {
@@ -86,7 +95,7 @@ import {
   projectsNamed,
   graphProjects,
 } from "./semantic-input.mjs";
-import { REASON_PRIORITY, actionForReason } from "./gap-reasons.mjs";
+import { actionForReason } from "./gap-reasons.mjs";
 
 const { SignatureKind } = sync;
 const {
@@ -154,7 +163,7 @@ const conservativeAssertion = (operation) =>
     "type-coupling": "no-coupling-found",
   })[operation];
 
-const unavailable = (query, reasonCode, action) => ({
+const unavailable = (query, reasonCode, action, projects = [], failedProjects = []) => ({
   queryId: query.id,
   operation: query.operation,
   assertion: conservativeAssertion(query.operation),
@@ -165,6 +174,7 @@ const unavailable = (query, reasonCode, action) => ({
   totalEvidenceCount: 0,
   truncated: false,
   omissions: [{ reason_code: reasonCode, count: 1 }],
+  ...(query.operation === "symbol-use" ? { projects, failedProjects } : {}),
   data: {},
 });
 
@@ -176,38 +186,10 @@ const evidenceLimitOmission = (totalEvidence, returnedEvidenceCount) =>
     ? [{ reason_code: "evidence-limit", count: totalEvidence - returnedEvidenceCount }]
     : [];
 
-const combineOmissions = (omissions) => {
-  const counts = new Map();
-  for (const omission of omissions.filter((entry) => entry.count > 0)) {
-    counts.set(omission.reason_code, (counts.get(omission.reason_code) ?? 0) + omission.count);
-  }
-  return [...counts].map(([reason_code, count]) => ({ reason_code, count }));
-};
-
-const projectStateReason = (state) => state.reason_code ?? "blocking-diagnostics";
-
-const unavailableProjectOmissions = (states) =>
-  combineOmissions(
-    states
-      .filter((state) => state.status !== "complete")
-      .map((state) => ({ reason_code: projectStateReason(state), count: 1 })),
-  );
-
-const unavailableProjectReason = (states) => {
-  if (states.length === 0) return "no-project";
-  return (
-    unavailableProjectOmissions(states).toSorted(compareOmissions)[0]?.reason_code ?? "no-project"
-  );
-};
-
 const resultStatus = (partial) => (partial ? "partial" : "complete");
 const resultReason = (omissions) => (omissions.length > 0 ? omissions[0].reason_code : null);
 const resultActions = (omissions) =>
   omissions.map((omission) => actionForReason(omission.reason_code));
-
-const compareOmissions = (left, right) =>
-  (REASON_PRIORITY.get(left.reason_code) ?? 10) - (REASON_PRIORITY.get(right.reason_code) ?? 10) ||
-  compareText(left.reason_code, right.reason_code);
 
 const boundedResult = ({
   query,
@@ -218,6 +200,8 @@ const boundedResult = ({
   totalEvidenceCount,
   omissions: extraOmissions = [],
   evidenceLimitIsGap = true,
+  projects,
+  failedProjects,
 }) => {
   const ordered = orderedEvidence(evidence);
   const totalEvidence = totalEvidenceCount === undefined ? ordered.length : totalEvidenceCount;
@@ -239,6 +223,8 @@ const boundedResult = ({
     totalEvidenceCount: totalEvidence,
     truncated: truncated || totalEvidence > returnedEvidenceCount,
     omissions,
+    ...(projects === undefined ? {} : { projects }),
+    ...(failedProjects === undefined ? {} : { failedProjects }),
     data,
   };
 };
@@ -712,8 +698,8 @@ const selectProjectForSymbol = (snapshot, explicitProjects, absolutePath, allowD
   explicitProjects.find((project) => project.program.getSourceFile(absolutePath)) ??
   (allowDefaultFallback ? snapshot.getDefaultProjectForFile(absolutePath) : undefined);
 
-const symbolResolutionError = (query, reasonCode, action) => ({
-  error: unavailable(query, reasonCode, action),
+const symbolResolutionError = (query, reasonCode, action, projects = [], failedProjects = []) => ({
+  error: unavailable(query, reasonCode, action, projects, failedProjects),
 });
 
 const isCompleteProjectState = (state) => state?.status === "complete";
@@ -737,13 +723,6 @@ const selectSymbolContext = (
   query,
   allowDefaultFallback,
 ) => {
-  if (!isSupportedSemanticQuery(query) || !DECLARATION_KINDS.has(query.symbol.declarationKind)) {
-    return symbolResolutionError(
-      query,
-      "unsupported-syntax",
-      "Use a supported TypeScript or JavaScript declaration or retain the syntactic finding.",
-    );
-  }
   let owners = owningProjectContexts(statesByProject, query.symbol.absolutePath);
   let loaders = loadingProjectContexts(statesByProject, query.symbol.absolutePath);
   if (owners.length === 0) {
@@ -760,6 +739,14 @@ const selectSymbolContext = (
         loaders = [...loaders, { project: fallback, state: fallbackState }];
       }
     }
+  }
+  if (!isSupportedSemanticQuery(query) || !DECLARATION_KINDS.has(query.symbol.declarationKind)) {
+    return symbolResolutionError(
+      query,
+      "unsupported-syntax",
+      "Use a supported TypeScript or JavaScript declaration or retain the syntactic finding.",
+      ownerConfigs(owners),
+    );
   }
   if (owners.length === 0) {
     return symbolResolutionError(
@@ -787,7 +774,12 @@ const selectSymbolContext = (
     return {
       ...selectedOwner,
       incompleteOwners,
-      ...symbolResolutionError(query, reasonCode, actionForReason(reasonCode)),
+      ...symbolResolutionError(
+        query,
+        reasonCode,
+        actionForReason(reasonCode),
+        ownerConfigs(owners),
+      ),
     };
   }
   return {
@@ -986,6 +978,8 @@ const resolveSymbolQuery = (
         query,
         "unknown-symbol",
         "Refresh the syntactic result and retry with its exact declaration identity.",
+        ownerConfigs(context.owners),
+        ownerConfigs(failedOwners),
       ),
     };
   }
@@ -1043,9 +1037,8 @@ const resolveSymbolQuery = (
     failedOwners,
     incompleteOwners: context.incompleteOwners,
     completeLoadingProjects: context.completeLoadingProjects,
-    owningProjects: [...new Set(context.owners.map(({ state }) => state.config))].toSorted(
-      compareText,
-    ),
+    owningProjects: ownerConfigs(context.owners),
+    failedProjects: ownerConfigs(failedOwners),
     contractRelations,
     optionalContractDeclarations,
     frameworkContractRelations,
@@ -1111,6 +1104,8 @@ const analyzeSymbolUse = (
     omissions,
     // A capped use keeps one item per file. A negative assertion needs every reference.
     evidenceLimitIsGap: assertion !== "confirmed-used",
+    projects: resolved.owningProjects,
+    failedProjects: resolved.failedProjects,
     data: {
       symbol: semanticQueryIdentity(root, query, resolved),
       selected_project: resolved.state.config,
@@ -1877,7 +1872,7 @@ const executeSemanticAnalysis = ({
     semanticProjects,
   };
   const results = queries.map((query) => analyzeSemanticQuery(context, query));
-  recordProjectOutcomes(states, queries, resolvedByQuery, results);
+  recordProjectOutcomes(queries, resolvedByQuery);
   recordProgramReuse(states, graphStates, queries, resolvedByQuery);
   return {
     selectedTsconfigs: states.map((state) => state.config),
