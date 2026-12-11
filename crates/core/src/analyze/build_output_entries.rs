@@ -21,10 +21,11 @@ use fallow_config::{
     WorkspaceInfo,
 };
 use fallow_graph::resolve::OUTPUT_DIRS;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::discover::{
-    EntryPointSource, is_source_index_fallback, resolve_entry_path_with_tracking,
+    EntryPoint, EntryPointSource, LazyTsconfigOutputMap, is_source_index_fallback,
+    resolve_entry_path_with_discovered_and_output_map,
 };
 use crate::graph::{ModuleGraph, is_declaration_file_path};
 use crate::results::AnalysisResults;
@@ -66,59 +67,115 @@ fn diagnostics(
     workspaces: &[WorkspaceInfo],
     results: &AnalysisResults,
 ) -> Vec<WorkspaceDiagnostic> {
-    let canonical_root = dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
-    let mut graph_paths: Option<FxHashSet<&Path>> = None;
-    let mut diagnostics = Vec::new();
+    let mut package_dirs: Vec<&Path> = workspaces
+        .iter()
+        .map(|workspace| workspace.root.as_path())
+        .collect();
+    package_dirs.sort_unstable();
+    package_dirs.dedup();
+    package_dirs.insert(0, config.root.as_path());
 
-    let package_dirs = std::iter::once(config.root.as_path())
-        .chain(workspaces.iter().map(|workspace| workspace.root.as_path()));
-    // Only a package that holds an unused file gets the hint.
-    let has_unused_file = |base: &Path| {
-        results
-            .unused_files
-            .iter()
-            .any(|finding| finding.file.path.starts_with(base))
-    };
-    for base in package_dirs.filter(|base| has_unused_file(base)) {
+    // Only a package that owns a reported unused file gets the hint. A file
+    // belongs to the deepest package directory that holds it, so an orphan in
+    // a workspace does not make the root package look affected.
+    let owners: FxHashSet<&Path> = results
+        .unused_files
+        .iter()
+        .map(|finding| finding.file.path.as_path())
+        .filter(|path| !config.ignore_findings.is_ignored_path(&config.root, path))
+        .filter_map(|path| {
+            package_dirs
+                .iter()
+                .copied()
+                .filter(|dir| path.starts_with(dir))
+                .max_by_key(|dir| dir.components().count())
+        })
+        .collect();
+    if owners.is_empty() {
+        return Vec::new();
+    }
+
+    let graph_paths: FxHashSet<&Path> = graph
+        .modules()
+        .iter()
+        .map(|module| module.path.as_path())
+        .collect();
+    let is_discovered = |path: &Path| is_graph_file(&graph_paths, path);
+
+    let mut diagnostics = Vec::new();
+    for base in package_dirs.into_iter().filter(|dir| owners.contains(dir)) {
         let Some(pkg) = fallow_config::load_dir_package_json(base) else {
             continue;
         };
-        for (field, entry) in output_script_entries(&pkg) {
-            let resolved = resolve_entry_path_with_tracking(
+        let entries = output_script_entries(&pkg);
+        if entries.is_empty() {
+            continue;
+        }
+        // Entry discovery checks each package against its own canonical
+        // directory, so a file behind a link out of the package is no entry.
+        let canonical_base = dunce::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+        let output_map = LazyTsconfigOutputMap::new(base);
+        let resolve = |entry: &str, field: PackageEntryField| {
+            resolve_entry_path_with_discovered_and_output_map(
                 base,
-                &entry,
-                &canonical_root,
+                entry,
+                &canonical_base,
                 EntryPointSource::from(field),
-                Some(&mut FxHashMap::default()),
-                None,
-            );
-            let paths = graph_paths.get_or_insert_with(|| {
-                graph
-                    .modules()
-                    .iter()
-                    .map(|module| module.path.as_path())
-                    .collect()
-            });
-            if resolved.is_some_and(|entry_point| {
-                is_graph_file(paths, &entry_point.path)
-                    && !is_source_index_fallback(base, &entry, &canonical_root, &entry_point.path)
+                &is_discovered,
+                &output_map,
+            )
+        };
+        // The `source` field names the source of the package build.
+        let declared_source = pkg
+            .source
+            .as_deref()
+            .and_then(|source| resolve(source, PackageEntryField::Source))
+            .map(|entry_point| entry_point.path);
+        for (field, entry) in entries {
+            let resolved =
+                resolve(&entry, field).filter(|entry_point| is_discovered(&entry_point.path));
+            if is_mapped(resolved, declared_source.as_deref(), |path| {
+                is_source_index_fallback(base, &entry, &canonical_base, path)
             }) {
                 continue;
             }
             diagnostics.push(WorkspaceDiagnostic::new(
                 &config.root,
-                base.join("package.json"),
+                manifest_path(base),
                 WorkspaceDiagnosticKind::BuildOutputEntryUnmapped {
                     field: field_name(field).to_owned(),
                     entry,
                 },
             ));
+            if diagnostics.len() == REPORT_LIMIT {
+                return diagnostics;
+            }
         }
     }
-
-    diagnostics.sort_by(|a, b| a.path.cmp(&b.path));
-    diagnostics.truncate(REPORT_LIMIT);
     diagnostics
+}
+
+/// Whether an output entry resolved to an analyzed file that a name,
+/// a tsconfig output mapping or the `source` field of the package ties to
+/// it. The source index fallback alone is a guess and does not count.
+fn is_mapped(
+    resolved: Option<EntryPoint>,
+    declared_source: Option<&Path>,
+    is_index_fallback: impl Fn(&Path) -> bool,
+) -> bool {
+    resolved.is_some_and(|entry_point| {
+        declared_source == Some(entry_point.path.as_path()) || !is_index_fallback(&entry_point.path)
+    })
+}
+
+/// The manifest file that `load_dir_package_json` reads in `dir`:
+/// `package.json`, else `deno.json` or `deno.jsonc`.
+fn manifest_path(dir: &Path) -> PathBuf {
+    ["package.json", "deno.json", "deno.jsonc"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| dir.join("package.json"))
 }
 
 /// The script entries of `pkg` in a build output directory, once each.

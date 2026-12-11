@@ -119,9 +119,9 @@ pub fn is_source_index_fallback(
     else {
         return false;
     };
-    // `dist/index.cjs.js` is the build of `src/index.ts`: the base names
-    // agree before the first dot.
-    if base_name(Path::new(entry)) == base_name(&fallback) {
+    // `dist/index.cjs.js` is the build of `src/index.ts`: the module paths
+    // below the output directory and below `src/` agree.
+    if output_module_key(entry).is_some_and(|key| Some(key) == source_module_key(base, &fallback)) {
         return false;
     }
     if let TsconfigOutputResolution::Resolved(source_path) =
@@ -135,7 +135,40 @@ pub fn is_source_index_fallback(
         .is_some_and(|source_path| same(&source_path))
 }
 
-/// The file name of `path` before its first dot (`index` for `index.cjs.js`).
-fn base_name(path: &Path) -> Option<&str> {
-    path.file_name()?.to_str()?.split('.').next()
+/// The module path of an output entry below its last output directory, with
+/// every extension removed: `widget/index` for `./dist/widget/index.cjs.js`.
+fn output_module_key(entry: &str) -> Option<String> {
+    let names: Vec<&str> = Path::new(entry)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect();
+    let last_output = names.iter().rposition(|name| OUTPUT_DIRS.contains(name))?;
+    module_key(&names[last_output + 1..])
+}
+
+/// The module path of a source file below `base/src` (or `base`), with every
+/// extension removed: `index` for `src/index.ts`.
+fn source_module_key(base: &Path, source: &Path) -> Option<String> {
+    let relative = source.strip_prefix(base).ok()?;
+    let relative = relative.strip_prefix("src").unwrap_or(relative);
+    let names: Vec<&str> = relative
+        .components()
+        .map(|component| component.as_os_str().to_str())
+        .collect::<Option<_>>()?;
+    module_key(&names)
+}
+
+fn module_key(names: &[&str]) -> Option<String> {
+    let (file, dirs) = names.split_last()?;
+    let stem = file.split('.').next()?;
+    Some(
+        dirs.iter()
+            .copied()
+            .chain(std::iter::once(stem))
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
 }

@@ -407,12 +407,14 @@ pub enum WorkspaceDiagnosticKind {
     /// as unused files. The fix is an `entry` pattern for the source file.
     ///
     /// The dead-code pass records one entry for each such `package.json`
-    /// entry, at most five for each run. It records none when the run
-    /// reports no unused file or the config has an `entry` pattern. An entry
-    /// that maps only to the source index of its package (`src/index.ts`)
-    /// counts as unmapped. Type declaration targets
-    /// (`types`, `typings`, `.d.ts`) and targets that are not scripts (a
-    /// stylesheet) are not reported. `path` is the `package.json` file.
+    /// entry, at most five for each run. It checks only a package that owns
+    /// a reported unused file, and records none when the config has an
+    /// `entry` pattern. An entry that maps only to the source index of its
+    /// package (`src/index.ts`) counts as unmapped, unless the `source` field
+    /// names that file. Type declaration targets (`types`, `typings`,
+    /// `.d.ts`) and targets that are not scripts (a stylesheet) are not
+    /// reported. `path` is the manifest file: `package.json`, or `deno.json`
+    /// or `deno.jsonc` for a Deno package.
     BuildOutputEntryUnmapped {
         /// The `package.json` field that declares the entry (`main`,
         /// `module`, `source`, `browser`, `bin` or `exports`).

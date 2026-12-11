@@ -18,6 +18,7 @@ fn analysis_stage_diagnostics_are_recorded_only_from_the_dead_code_analyze_pass(
         "crates/cli/src/architecture_boundaries_analysis_stage.rs",
     ];
     let expected = [
+        "crates/core/src/analyze/build_output_entries.rs",
         "crates/core/src/analyze/mod.rs",
         "crates/core/src/analyze/public_packages.rs",
         "crates/core/src/analyze/setup_detect.rs",

@@ -1699,23 +1699,30 @@ a source file of the same stem only. Fallow does not run the build, so the
 source file and its imports can show as unused files.
 
 `analyze/build_output_entries.rs` runs after the detectors of the dead-code
-pass. For the root package and each workspace package that holds an unused
-file, it resolves each script entry in an `OUTPUT_DIRS` directory again. It
-records one `build-output-entry-unmapped` diagnostic for each entry that
+pass. It resolves each script entry in an `OUTPUT_DIRS` directory again, with
+the resolver and the canonical package directory that entry discovery uses.
+It records one `build-output-entry-unmapped` diagnostic for each entry that
 resolves to no graph file, or only to the source index fallback of the
 package.
 
 Preserve these properties:
 
-- The pass records nothing when the run has no unused file, when the config
-  has an `entry` pattern, or on a `Base` audit snapshot.
+- The pass records nothing when the config has an `entry` pattern, or on a
+  `Base` audit snapshot.
+- Only a package that owns a reported unused file is checked. A file belongs
+  to the deepest package directory that holds it. A file that
+  `ignoreFindings` hides does not count.
 - `types`, `typings`, `.d.ts` targets, globs and non-script targets (a
   stylesheet) are not checked.
 - The source index fallback (`src/index.ts` for any output entry) is a guess,
-  so `is_source_index_fallback` counts it as unmapped. A name mapping, a
-  tsconfig output mapping, or an equal base name (`dist/index.cjs.js` and
-  `src/index.ts`) counts as mapped.
-- A run reports at most five entries.
+  so `is_source_index_fallback` counts it as unmapped. These count as mapped:
+  a name mapping, a tsconfig output mapping, the `source` field of the
+  manifest, and an equal module path below the output directory and below
+  `src/` (`dist/index.cjs.js` and `src/index.ts`, but not
+  `dist/widget/index.js`).
+- `path` is the manifest that the loader read: `package.json`, else
+  `deno.json` or `deno.jsonc`.
+- A run reports at most five entries. The pass stops at the fifth.
 - The kind is analysis-stage. It warns on stderr and sets
   `degrades_analysis`. It is not a `source_never_analyzed` kind, so no
   finding gets a caveat.
