@@ -1,12 +1,13 @@
 //! Project-relative protocol paths and request-side scope-file bounding.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use fallow_types::results::AnalysisResults;
 
 use super::super::transport::{MAX_REQUEST_BYTES, TypeAwareError};
-use super::{SemanticRequest, SemanticRequestTransport};
+use super::queries::QueryTarget;
+use super::{SemanticQuery, SemanticRequest, SemanticRequestTransport};
 
 /// Maximum number of scope files accepted in one semantic request.
 /// Matches `MAX_PROJECT_FILES` in `tools/type-aware-sidecar/src/protocol.mjs`.
@@ -169,20 +170,108 @@ pub(super) fn build_scope_files(
 
 /// Guard `request.scope_files` against the transport's 8 MiB request limit.
 ///
-/// Never silently truncates `scope_files`: if including the complete scope list
-/// pushes the serialized payload over `MAX_REQUEST_BYTES`, clears `scope_files`
-/// to `None` (unscoped, conservative) and appends a warning.
+/// When optional suppressed-candidate queries push an otherwise fitting
+/// production-scoped request over `MAX_REQUEST_BYTES`, omits whole trailing
+/// suppressed groups first so production scoping stays active for required
+/// queries. Never silently truncates `scope_files`: if the request still
+/// exceeds `MAX_REQUEST_BYTES`, clears `scope_files` to `None` (unscoped,
+/// conservative) and appends a warning.
 pub(super) fn guard_scope_files_request_size(
     request: &mut SemanticRequest,
+    targets: &mut BTreeMap<usize, QueryTarget>,
     transport: &SemanticRequestTransport<'_>,
     warnings: &mut Vec<String>,
+) -> Result<(), TypeAwareError> {
+    guard_scope_files_request_size_with(request, targets, MAX_REQUEST_BYTES, warnings, |req| {
+        transport.serialized_byte_len(req)
+    })
+}
+
+fn guard_scope_files_request_size_with(
+    request: &mut SemanticRequest,
+    targets: &mut BTreeMap<usize, QueryTarget>,
+    max_bytes: usize,
+    warnings: &mut Vec<String>,
+    measure: impl Fn(&SemanticRequest) -> Result<usize, TypeAwareError>,
 ) -> Result<(), TypeAwareError> {
     if request.scope_files.is_none() {
         return Ok(());
     }
-    let byte_len = transport.serialized_byte_len(request)?;
-    guard_scope_files_within_limit(request, byte_len, MAX_REQUEST_BYTES, warnings);
+    let byte_len = measure(request)?;
+    if byte_len <= max_bytes {
+        return Ok(());
+    }
+    if trim_suppressed_groups_to_fit(request, targets, max_bytes, &measure)? {
+        return Ok(());
+    }
+    guard_scope_files_within_limit(request, byte_len, max_bytes, warnings);
     Ok(())
+}
+
+fn trim_suppressed_groups_to_fit(
+    request: &mut SemanticRequest,
+    targets: &mut BTreeMap<usize, QueryTarget>,
+    max_bytes: usize,
+    measure: &impl Fn(&SemanticRequest) -> Result<usize, TypeAwareError>,
+) -> Result<bool, TypeAwareError> {
+    let suppressed_groups: Vec<usize> = targets
+        .values()
+        .filter_map(|target| match target {
+            QueryTarget::SuppressedCandidate { group_index, .. } => Some(*group_index),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if suppressed_groups.is_empty() {
+        return Ok(false);
+    }
+    let has_required_queries = request.queries.iter().any(|query| {
+        !matches!(
+            targets.get(&query.id()),
+            Some(QueryTarget::SuppressedCandidate { .. })
+        )
+    });
+    let min_kept = usize::from(!has_required_queries);
+    if min_kept >= suppressed_groups.len() {
+        return Ok(false);
+    }
+    let all_queries = std::mem::take(&mut request.queries);
+    let filter_queries = |kept_count: usize| -> Vec<SemanticQuery> {
+        let max_kept_group = kept_count.checked_sub(1).map(|idx| suppressed_groups[idx]);
+        all_queries
+            .iter()
+            .filter(|query| match targets.get(&query.id()) {
+                Some(QueryTarget::SuppressedCandidate { group_index, .. }) => {
+                    max_kept_group.is_some_and(|limit| *group_index <= limit)
+                }
+                _ => true,
+            })
+            .cloned()
+            .collect()
+    };
+    let mut fits = |kept_count: usize| -> Result<bool, TypeAwareError> {
+        request.queries = filter_queries(kept_count);
+        Ok(measure(request)? <= max_bytes)
+    };
+    if !fits(min_kept)? {
+        request.queries = all_queries;
+        return Ok(false);
+    }
+    let mut lo = min_kept;
+    let mut hi = suppressed_groups.len() - 1;
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if fits(mid)? {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    request.queries = filter_queries(lo);
+    let kept_ids: BTreeSet<usize> = request.queries.iter().map(SemanticQuery::id).collect();
+    targets.retain(|id, _| kept_ids.contains(id));
+    Ok(true)
 }
 
 fn guard_scope_files_within_limit(
@@ -375,5 +464,122 @@ mod tests {
             estimated >= raw_request_len + 39,
             "session estimate ({estimated}) must include envelope and invalidate_all retry overhead over raw ({raw_request_len})"
         );
+    }
+
+    fn symbol_use_query(id: usize, name: &str) -> SemanticQuery {
+        SemanticQuery::SymbolUse {
+            id,
+            symbol: fallow_types::semantic::SemanticSymbol {
+                path: PathBuf::from("src/a.ts"),
+                namespace: fallow_types::semantic::SemanticNamespace::Value,
+                declaration_kind: "export".to_string(),
+                exported_name: name.to_string(),
+                local_name: name.to_string(),
+                owner: None,
+                line: (id + 1) as u32,
+                col: 0,
+            },
+            framework_contracts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn over_limit_request_omits_trailing_suppressed_groups_before_dropping_scope_files() {
+        let mut request = base_request(Some(vec!["src/a.ts".to_string()]));
+        request.queries = vec![
+            symbol_use_query(0, "requiredExport"),
+            symbol_use_query(1, "groupZeroA"),
+            symbol_use_query(2, "groupZeroB"),
+            symbol_use_query(3, "groupOneA"),
+            symbol_use_query(4, "groupOneB"),
+        ];
+        let mut targets = BTreeMap::from([
+            (0, QueryTarget::UnusedExport(0)),
+            (
+                1,
+                QueryTarget::SuppressedCandidate {
+                    group_index: 0,
+                    candidate_index: 0,
+                },
+            ),
+            (
+                2,
+                QueryTarget::SuppressedCandidate {
+                    group_index: 0,
+                    candidate_index: 1,
+                },
+            ),
+            (
+                3,
+                QueryTarget::SuppressedCandidate {
+                    group_index: 1,
+                    candidate_index: 0,
+                },
+            ),
+            (
+                4,
+                QueryTarget::SuppressedCandidate {
+                    group_index: 1,
+                    candidate_index: 1,
+                },
+            ),
+        ]);
+        let measure = |req: &SemanticRequest| {
+            serde_json::to_vec(req)
+                .map(|bytes| bytes.len())
+                .map_err(|err| TypeAwareError::from(err.to_string()))
+        };
+        let mut one_group_req = base_request(Some(vec!["src/a.ts".to_string()]));
+        one_group_req.queries = request.queries[..3].to_vec();
+        let limit = measure(&one_group_req).expect("measure one group");
+
+        let mut warnings = Vec::new();
+        guard_scope_files_request_size_with(
+            &mut request,
+            &mut targets,
+            limit,
+            &mut warnings,
+            measure,
+        )
+        .expect("guard");
+
+        assert_eq!(request.scope_files, Some(vec!["src/a.ts".to_string()]));
+        assert!(warnings.is_empty());
+        let kept_ids: Vec<usize> = request.queries.iter().map(SemanticQuery::id).collect();
+        assert_eq!(kept_ids, vec![0, 1, 2]);
+        assert_eq!(targets.keys().copied().collect::<Vec<_>>(), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn over_limit_required_queries_still_fall_back_to_unscoped_without_dropping_suppressed() {
+        let mut request = base_request(Some(vec!["src/a.ts".to_string()]));
+        request.queries = vec![
+            symbol_use_query(0, "requiredExport"),
+            symbol_use_query(1, "suppressedExport"),
+        ];
+        let mut targets = BTreeMap::from([
+            (0, QueryTarget::UnusedExport(0)),
+            (
+                1,
+                QueryTarget::SuppressedCandidate {
+                    group_index: 0,
+                    candidate_index: 0,
+                },
+            ),
+        ]);
+        let measure = |req: &SemanticRequest| {
+            serde_json::to_vec(req)
+                .map(|bytes| bytes.len())
+                .map_err(|err| TypeAwareError::from(err.to_string()))
+        };
+        let mut warnings = Vec::new();
+        guard_scope_files_request_size_with(&mut request, &mut targets, 10, &mut warnings, measure)
+            .expect("guard");
+
+        assert!(request.scope_files.is_none());
+        assert_eq!(request.queries.len(), 2);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("exceeded the"));
     }
 }

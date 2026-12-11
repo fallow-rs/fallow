@@ -74,6 +74,7 @@ pub(super) fn build_dead_code_queries_for_scope(
         include_private_type_leaks,
         type_coupling,
         public_signature_entry_points,
+        production: _,
     } = scope;
     let mut queries = Vec::new();
     let mut targets = BTreeMap::new();
@@ -177,6 +178,7 @@ pub(super) fn build_dead_code_queries(
             include_private_type_leaks,
             type_coupling,
             public_signature_entry_points: None,
+            production: false,
         },
     )
 }
@@ -600,6 +602,7 @@ mod tests {
                 include_private_type_leaks: false,
                 type_coupling: None,
                 public_signature_entry_points: Some(&sig_entry),
+                production: false,
             },
         )
         .expect("build batch with signature reservation");

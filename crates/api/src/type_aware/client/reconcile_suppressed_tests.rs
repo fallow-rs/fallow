@@ -268,6 +268,7 @@ fn suppressed_groups_emit_type_aware_stale_only_when_all_refuted_without_d4_acco
         root: root.to_string_lossy().into_owned(),
         projects: Vec::new(),
         evidence_limit: EVIDENCE_LIMIT,
+        scope_files: None,
         queries: batch.queries,
     };
     let outcome = apply_dead_code_response(
@@ -365,6 +366,7 @@ fn project_metadata_isolates_suppressed_queries_while_preserving_real_failures()
         root: root.to_string_lossy().into_owned(),
         projects: Vec::new(),
         evidence_limit: EVIDENCE_LIMIT,
+        scope_files: None,
         queries: batch.queries,
     };
     let outcome = apply_dead_code_response(
@@ -400,4 +402,190 @@ fn project_metadata_isolates_suppressed_queries_while_preserving_real_failures()
     );
     assert_eq!(projects[1].candidate_count, 0);
     assert_eq!(projects[1].abstained_count, 0);
+}
+
+fn edit_blocked_replay_results(root: &Path) -> (AnalysisResults, usize, usize, String) {
+    use fallow_types::extract::MemberKind;
+    use fallow_types::output_dead_code::UnusedClassMemberFinding;
+    use fallow_types::results::{SuppressedSemanticGroup, SuppressionOrigin, UnusedMember};
+
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    let source = "export class Box {\n  blockedDead(): void {}\n  live(): void {}\n}\n";
+    std::fs::write(root.join("src/box.ts"), source).expect("write box.ts");
+    let start = source.find("blockedDead").expect("method start");
+    let end = source[start..].find('}').expect("method end") + start + 1;
+    let digest = digest_hex(Sha256::digest(&source.as_bytes()[start..end]));
+
+    let results = AnalysisResults {
+        unused_class_members: vec![UnusedClassMemberFinding::with_actions(UnusedMember {
+            path: root.join("src/box.ts"),
+            parent_name: "Box".to_string(),
+            member_name: "blockedDead".to_string(),
+            kind: MemberKind::ClassMethod,
+            line: 2,
+            col: 2,
+        })],
+        semantic_reachable_files: std::iter::once(root.join("src/main.ts")).collect(),
+        suppressed_semantic_groups: vec![SuppressedSemanticGroup {
+            stale_entry: StaleSuppression {
+                path: root.join("src/box.ts"),
+                line: 3,
+                col: 0,
+                origin: SuppressionOrigin::Comment {
+                    issue_kind: Some("unused-class-member".to_string()),
+                    reason: Some("test".to_string()),
+                    is_file_level: false,
+                    is_range: false,
+                    kind_known: true,
+                },
+                missing_reason: false,
+                next_line_kinds: Vec::new(),
+                next_line_blank: false,
+                evidence: None,
+                finding_id: None,
+                actions: StaleSuppression::actions_for(false),
+                effective_severity: None,
+            },
+            candidates: vec![SuppressedSemanticCandidate::ClassMember(UnusedMember {
+                path: root.join("src/box.ts"),
+                parent_name: "Box".to_string(),
+                member_name: "live".to_string(),
+                kind: MemberKind::ClassMethod,
+                line: 3,
+                col: 2,
+            })],
+        }],
+        ..AnalysisResults::default()
+    };
+    (results, start, end, digest)
+}
+
+fn edit_blocked_replay_response(
+    queries: &[SemanticQuery],
+    start: usize,
+    end: usize,
+    digest: &str,
+) -> SemanticResponse {
+    let unsuppressed_symbol = match &queries[0] {
+        SemanticQuery::SymbolUse { symbol, .. } => symbol.clone(),
+        _ => unreachable!("expected unsuppressed symbol-use query"),
+    };
+    let mut blocked_reply = build_suppressed_query_response(
+        queries,
+        SuppressedQueryReply {
+            query_id: 0,
+            status: SemanticCompleteness::Complete,
+            assertion: "confirmed-no-static-references",
+            reason_code: None,
+            evidence_path: None,
+            contract: None,
+        },
+    );
+    blocked_reply.data = serde_json::json!({
+        "symbol": unsuppressed_symbol,
+        "selected_project": "tsconfig.json",
+        "owning_projects": ["tsconfig.json"],
+        "total_reference_count": 0,
+        "contract_relations": [],
+        "framework_contract_relations": [],
+        "closed_world_eligible": true,
+        "edit_blockers": ["out-of-scope-dynamic-behavior"],
+        "edit_guard": {
+            "start": start,
+            "end": end,
+            "declaration_sha256": digest
+        }
+    });
+    let suppressed_reply = build_suppressed_query_response(
+        queries,
+        SuppressedQueryReply {
+            query_id: 1,
+            status: SemanticCompleteness::Complete,
+            assertion: "confirmed-used",
+            reason_code: None,
+            evidence_path: Some("src/main.ts"),
+            contract: None,
+        },
+    );
+    SemanticResponse {
+        protocol_version: PROTOCOL_VERSION,
+        operation: OPERATION.to_string(),
+        sidecar_version: env!("CARGO_PKG_VERSION").to_string(),
+        backend: BACKEND_FAMILY.to_string(),
+        backend_version: BACKEND_VERSION.to_string(),
+        selected_tsconfigs: vec!["tsconfig.json".to_string()],
+        projects: vec![SemanticProjectResponse {
+            config: "tsconfig.json".to_string(),
+            effective_config_hash: "sha256:aaa".to_string(),
+            source: TypeAwareProjectSource::Auto,
+            status: TypeAwareProjectStatus::Complete,
+            candidate_count: 2,
+            confirmed_used_count: 1,
+            contract_preserved_count: 0,
+            no_static_references_count: 1,
+            fix_eligible_count: 0,
+            unresolved_count: 0,
+            abstained_count: 0,
+            reason_code: None,
+            blocking_diagnostic_count: 0,
+            source_file_count: 2,
+            program_reused: true,
+            program_reused_from_previous_snapshot: None,
+            snapshot_revision: None,
+            invalidation_kind: None,
+        }],
+        results: vec![blocked_reply, suppressed_reply],
+        warnings: Vec::new(),
+        elapsed_ms: 1,
+        phase_timings_ms: SemanticPhaseTimings {
+            project_setup: 0,
+            diagnostics: 0,
+            semantic_queries: 1,
+        },
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn project_metadata_replay_withholds_fix_eligible_when_edit_blockers_present() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    let (mut results, start, end, digest) = edit_blocked_replay_results(&root);
+    let batch = build_dead_code_queries(&root, &results, &[], true, false, None).expect("queries");
+    assert_eq!(batch.queries.len(), 2);
+    let response = edit_blocked_replay_response(&batch.queries, start, end, &digest);
+    let request = SemanticRequest {
+        protocol_version: PROTOCOL_VERSION,
+        operation: OPERATION,
+        root: root.to_string_lossy().into_owned(),
+        projects: Vec::new(),
+        evidence_limit: EVIDENCE_LIMIT,
+        scope_files: Some(vec!["src/box.ts".to_string(), "src/main.ts".to_string()]),
+        queries: batch.queries,
+    };
+
+    let outcome = apply_dead_code_response(
+        &root,
+        &mut results,
+        DeadCodeReconciliation {
+            request: &request,
+            targets: &batch.targets,
+            capacity: batch.capacity,
+        },
+        response,
+        vec![SemanticCapability::SymbolUse],
+    )
+    .expect("reconcile");
+
+    assert_eq!(outcome.type_aware.meta.fix_eligible_count, 0);
+    assert_eq!(outcome.type_aware.meta.projects.len(), 1);
+    assert_eq!(outcome.type_aware.meta.projects[0].candidate_count, 1);
+    assert_eq!(
+        outcome.type_aware.meta.projects[0].no_static_references_count,
+        1
+    );
+    assert_eq!(
+        outcome.type_aware.meta.projects[0].fix_eligible_count, 0,
+        "replayed project metadata must not count an edit-blocked method as fix-eligible"
+    );
 }

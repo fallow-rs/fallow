@@ -9,6 +9,8 @@ struct SymbolUseProjectData {
     owning_projects: Vec<String>,
     #[serde(default)]
     closed_world_eligible: bool,
+    #[serde(default)]
+    edit_blockers: Vec<SemanticEditBlocker>,
 }
 
 const fn is_project_failure_reason(reason: SemanticGapReason) -> bool {
@@ -121,6 +123,7 @@ fn record_unsuppressed_owner_outcome(
     symbol: &SemanticSymbol,
     result: &SemanticQueryResponse,
     closed_world_eligible: bool,
+    has_edit_blockers: bool,
 ) {
     project.candidate_count += 1;
     match result.assertion.as_str() {
@@ -134,7 +137,10 @@ fn record_unsuppressed_owner_outcome(
         }
         "confirmed-no-static-references" => {
             project.no_static_references_count += 1;
-            if closed_world_eligible && symbol.declaration_kind == "class_method" {
+            if closed_world_eligible
+                && !has_edit_blockers
+                && symbol.declaration_kind == "class_method"
+            {
                 project.fix_eligible_count += 1;
             }
             return;
@@ -202,9 +208,16 @@ fn replay_unsuppressed_project_result(
         return;
     }
     let owners: BTreeSet<&str> = data.owning_projects.iter().map(String::as_str).collect();
+    let has_edit_blockers = !data.edit_blockers.is_empty();
     for meta in metas.iter_mut() {
         if owners.contains(meta.config.as_str()) {
-            record_unsuppressed_owner_outcome(meta, symbol, result, data.closed_world_eligible);
+            record_unsuppressed_owner_outcome(
+                meta,
+                symbol,
+                result,
+                data.closed_world_eligible,
+                has_edit_blockers,
+            );
         }
     }
     let has_unknown_symbol = result

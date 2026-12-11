@@ -701,7 +701,7 @@ fn refine_dead_code_results_with_transport(
         scope_files,
         queries,
     };
-    guard_scope_files_request_size(&mut request, &transport, &mut scope_warnings)?;
+    guard_scope_files_request_size(&mut request, &mut targets, &transport, &mut scope_warnings)?;
     let sent = public_signatures::send_with_fallback(
         &mut request,
         &mut targets,
