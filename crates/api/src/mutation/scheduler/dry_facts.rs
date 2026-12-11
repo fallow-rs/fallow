@@ -34,6 +34,19 @@ pub(super) struct DryRunFacts {
 }
 
 impl DryRunFacts {
+    /// Empty facts for a run that skipped the switch dry run (for example an
+    /// overlay-only plan).
+    pub(super) fn empty() -> Self {
+        Self {
+            passing: BTreeMap::new(),
+            covering: FxHashMap::default(),
+            static_ids: FxHashSet::default(),
+            baseline: Vec::new(),
+            file_setup: BTreeMap::new(),
+            foreign_durations: FxHashSet::default(),
+        }
+    }
+
     /// True when no test of `tests` has a duration from a test run of the
     /// project, so a loop timeout of their job can settle.
     pub(super) fn measured(&self, tests: &[String]) -> bool {

@@ -70,6 +70,15 @@ pub enum AuthoredNotAppliedReason {
     NotSwitchable,
 }
 
+/// How an authored mutant ran. Absent for a switch run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthoredMutantMode {
+    /// The edit ran as a whole-file overlay in its own runner process.
+    Overlay,
+}
+
 /// The run facts of an applied authored mutant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -84,6 +93,10 @@ pub struct AuthoredMutantRun {
     /// order mark. Absent in a report of version 3.56.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<(u32, u32)>,
+    /// How the mutant ran. Absent for a switch run and in reports before
+    /// whole-file overlay execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<AuthoredMutantMode>,
     /// The name of the enclosing function, when the syntax gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,

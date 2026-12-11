@@ -569,7 +569,12 @@ impl ResultCache {
                 .results
                 .values()
                 .filter(|result| result.cached)
-                .count(),
+                .count()
+                + outcome
+                    .overlay_results
+                    .values()
+                    .filter(|result| result.cached)
+                    .count(),
             stored: 0,
         };
         let Ok(mut state) = self.state.lock() else {
@@ -603,6 +608,32 @@ impl ResultCache {
                     timeout_cause: result
                         .timeout_cause
                         .filter(|_| result.status == MutantStatus::Timeout),
+                    not_keyed: NOT_KEYED.iter().map(|&item| item.to_owned()).collect(),
+                    generation,
+                },
+            );
+            counts.stored += 1;
+        }
+        for result in outcome.overlay_results.values() {
+            let Some(key) = &result.cache_key else {
+                continue;
+            };
+            let cacheable = result.status == MutantStatus::Killed
+                || (result.status == MutantStatus::Survived && result.retried);
+            if result.cached || !cacheable {
+                continue;
+            }
+            state.entries.insert(
+                super::scheduler::overlay_entry_id(&result.patch_sha256),
+                Entry {
+                    key: key.clone(),
+                    status: result.status,
+                    killing_tests: Vec::new(),
+                    kill_matrix_complete: false,
+                    killed_by: result.killed_by.clone(),
+                    duration_ms: None,
+                    retried: result.retried,
+                    timeout_cause: None,
                     not_keyed: NOT_KEYED.iter().map(|&item| item.to_owned()).collect(),
                     generation,
                 },
@@ -674,6 +705,38 @@ impl ResultLookup for ResultCache {
         feed(&mut hasher, &mutant.id);
         feed(&mut hasher, &mutant.file);
         feed(&mut hasher, &self.hash_of(&mutant.file));
+        hasher.update((tests.len() as u64).to_le_bytes());
+        for test in tests {
+            feed(&mut hasher, test);
+        }
+        hasher.update((files.len() as u64).to_le_bytes());
+        for file in files {
+            feed(&mut hasher, &self.test_digest(file));
+        }
+        hex(&hasher.finalize())
+    }
+
+    fn overlay_key(
+        &self,
+        ready: &Ready,
+        file: &str,
+        patch_sha256: &str,
+        tests: &[String],
+        test_files: &[String],
+    ) -> String {
+        let mut files: Vec<&str> = test_files.iter().map(String::as_str).collect();
+        files.sort_unstable();
+        files.dedup();
+        let mut tests: Vec<&str> = tests.iter().map(String::as_str).collect();
+        tests.sort_unstable();
+        let mut hasher = Sha256::new();
+        feed(&mut hasher, &self.shared);
+        feed(&mut hasher, &ready.runner_version);
+        feed(&mut hasher, &ready.runtime_version);
+        feed(&mut hasher, "overlay");
+        feed(&mut hasher, file);
+        feed(&mut hasher, &self.hash_of(file));
+        feed(&mut hasher, patch_sha256);
         hasher.update((tests.len() as u64).to_le_bytes());
         for test in tests {
             feed(&mut hasher, test);

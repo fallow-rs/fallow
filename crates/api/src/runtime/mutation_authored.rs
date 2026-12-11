@@ -3,14 +3,16 @@
 
 use std::path::Path;
 
-use fallow_engine::mutation::{MutantDisposition, MutationPlan, Operator};
-use rustc_hash::FxHashSet;
+use fallow_engine::mutation::{AuthoredBinding, MutantDisposition, MutationPlan, Operator};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::mutation::{ProgrammaticResult, run_files};
-use crate::mutation::MutationRunOptions;
 use crate::mutation::authored_run_dir::{AuthoredRunDir, write_authored_run_dir};
 use crate::mutation::run_dir::{RunDir, RunFile, write_run_dir};
-use crate::mutation::scheduler::{ScheduleOutcome, SchedulePlan, ScheduledMutant};
+use crate::mutation::scheduler::{
+    ScheduleOutcome, SchedulePlan, ScheduledMutant, ScheduledOverlay,
+};
+use crate::mutation::{AuthoredMutantSpec, MutationRunOptions, authored_patch_sha256};
 
 fn scheduled(plan: &MutationPlan, disposition: MutantDisposition) -> Vec<ScheduledMutant> {
     plan.mutants
@@ -26,7 +28,55 @@ fn scheduled(plan: &MutationPlan, disposition: MutantDisposition) -> Vec<Schedul
         .collect()
 }
 
-pub fn schedule_plan(plan: &MutationPlan) -> SchedulePlan {
+fn scheduled_overlays(
+    plan: &MutationPlan,
+    specs: &[AuthoredMutantSpec],
+    selected_ids: &[String],
+) -> Vec<ScheduledOverlay> {
+    if plan.overlay_sources.is_empty() {
+        return Vec::new();
+    }
+    let outcomes: FxHashMap<&str, _> = plan
+        .authored
+        .iter()
+        .map(|outcome| (outcome.key.as_str(), outcome))
+        .collect();
+    let selected: FxHashSet<&str> = selected_ids.iter().map(String::as_str).collect();
+    let mut overlays = Vec::new();
+    for spec in specs {
+        let Some(outcome) = outcomes.get(spec.id.as_str()) else {
+            continue;
+        };
+        let AuthoredBinding::Overlay(overlay) = &outcome.binding else {
+            continue;
+        };
+        if !selected.is_empty() && !selected.contains(overlay.id.as_str()) {
+            continue;
+        }
+        let Some(source) = plan.overlay_sources.get(&outcome.file) else {
+            continue;
+        };
+        let index = overlays.len();
+        overlays.push(ScheduledOverlay {
+            index,
+            key: spec.id.clone(),
+            mutant_id: overlay.id.as_str().to_owned(),
+            file: outcome.file.clone(),
+            patch_sha256: authored_patch_sha256(spec),
+            source: std::sync::Arc::clone(source),
+            region: overlay.region,
+            replacement: overlay.replacement.clone(),
+            cacheable: !overlay.changes_imports,
+        });
+    }
+    overlays
+}
+
+pub fn schedule_plan(
+    plan: &MutationPlan,
+    specs: &[AuthoredMutantSpec],
+    selected_ids: &[String],
+) -> SchedulePlan {
     SchedulePlan {
         limit_exempt: plan
             .mutants
@@ -50,6 +100,8 @@ pub fn schedule_plan(plan: &MutationPlan) -> SchedulePlan {
             .map(|file| (file.path.clone(), file.static_test_files.clone()))
             .collect(),
         reaching_test_files: super::mutation_reach::reaching_test_files(plan),
+        overlays: scheduled_overlays(plan, specs, selected_ids),
+        overlay_file_test_files: plan.overlay_file_test_files.clone(),
     }
 }
 

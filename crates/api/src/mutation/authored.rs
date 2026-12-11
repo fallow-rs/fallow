@@ -15,13 +15,14 @@ use fallow_engine::mutation::{
     AuthoredBinding, AuthoredRejection, AuthoredRequest, MutationPlan, Operator,
 };
 use fallow_output::{
-    AuthoredMutantResult, AuthoredMutantRun, AuthoredMutantStatus, AuthoredNotAppliedReason,
-    MutantResult, MutantStatus, MutationAuthoredOutput,
+    AuthoredMutantMode, AuthoredMutantResult, AuthoredMutantRun, AuthoredMutantStatus,
+    AuthoredNotAppliedReason, MutantResult, MutantStatus, MutationAuthoredOutput,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use super::scheduler::OverlayOutcome;
 use crate::ProgrammaticError;
 
 /// The largest document of authored mutants that a run reads.
@@ -235,8 +236,82 @@ fn run_facts(result: MutantResult) -> AuthoredMutantRun {
         column: result.location.column,
         span: Some(result.location.span),
         function: result.location.function,
+        mode: None,
         killed_by: result.killed_by,
         covering_tests,
+    }
+}
+
+/// The facts of a whole-file overlay result that do not depend on time or on
+/// the cache.
+fn overlay_facts(
+    overlay: &fallow_engine::mutation::AuthoredOverlay,
+    killed_by: Option<String>,
+    mut covering_tests: Vec<String>,
+) -> AuthoredMutantRun {
+    covering_tests.sort();
+    AuthoredMutantRun {
+        mutant_id: overlay.id.as_str().to_owned(),
+        line: overlay.line,
+        column: overlay.column,
+        span: Some(overlay.region),
+        function: None,
+        mode: Some(AuthoredMutantMode::Overlay),
+        killed_by,
+        covering_tests,
+    }
+}
+
+fn overlay_entry(
+    overlay: &fallow_engine::mutation::AuthoredOverlay,
+    overlay_results: Option<&FxHashMap<String, OverlayOutcome>>,
+    spec_id: &str,
+    selected_ids: &FxHashSet<&str>,
+    kill_matrix_targets: bool,
+) -> (
+    AuthoredMutantStatus,
+    Option<AuthoredNotAppliedReason>,
+    Option<AuthoredMutantRun>,
+) {
+    if kill_matrix_targets {
+        return (
+            AuthoredMutantStatus::DoesNotApply,
+            Some(AuthoredNotAppliedReason::NotSwitchable),
+            None,
+        );
+    }
+    if !selected_ids.is_empty() && !selected_ids.contains(overlay.id.as_str()) {
+        return (
+            AuthoredMutantStatus::Pruned,
+            None,
+            Some(overlay_facts(overlay, None, Vec::new())),
+        );
+    }
+    match overlay_results {
+        Some(results) => match results.get(spec_id) {
+            Some(result) => match run_status(result.status) {
+                Ok(status) => (
+                    status,
+                    None,
+                    Some(overlay_facts(
+                        overlay,
+                        result.killed_by.clone(),
+                        result.covering_tests.clone(),
+                    )),
+                ),
+                Err(reason) => (AuthoredMutantStatus::DoesNotApply, Some(reason), None),
+            },
+            None => (
+                AuthoredMutantStatus::DoesNotApply,
+                Some(AuthoredNotAppliedReason::NotSwitchable),
+                None,
+            ),
+        },
+        None => (
+            AuthoredMutantStatus::NoCoverage,
+            None,
+            Some(overlay_facts(overlay, None, Vec::new())),
+        ),
     }
 }
 
@@ -247,6 +322,9 @@ pub fn split<'p>(
     plan: &'p MutationPlan,
     specs: &[AuthoredMutantSpec],
     results: Vec<MutantResult>,
+    overlay_results: Option<&FxHashMap<String, OverlayOutcome>>,
+    selected_ids: &[String],
+    kill_matrix_targets: bool,
 ) -> (
     Cow<'p, MutationPlan>,
     Vec<MutantResult>,
@@ -271,24 +349,39 @@ pub fn split<'p>(
         .iter()
         .map(|outcome| (outcome.key.as_str(), outcome))
         .collect();
+    let selected: FxHashSet<&str> = selected_ids.iter().map(String::as_str).collect();
     let mutants = specs
         .iter()
         .map(|spec| {
             let outcome = outcomes.get(spec.id.as_str());
-            let run = match outcome.map(|outcome| &outcome.binding) {
-                Some(AuthoredBinding::Switch(id)) => authored_results
+            let (status, reason, result) = match outcome.map(|outcome| &outcome.binding) {
+                Some(AuthoredBinding::Switch(id)) => match authored_results
                     .remove(id.as_str())
-                    .ok_or(AuthoredNotAppliedReason::NotSwitchable),
-                Some(AuthoredBinding::Overlay(_)) => Err(AuthoredNotAppliedReason::NotSwitchable),
-                Some(AuthoredBinding::Rejected(rejection)) => Err(not_applied(*rejection)),
-                None => Err(AuthoredNotAppliedReason::OutOfScope),
-            };
-            let (status, reason, result) = match run {
-                Ok(result) => match run_status(result.status) {
-                    Ok(status) => (status, None, Some(run_facts(result))),
+                    .ok_or(AuthoredNotAppliedReason::NotSwitchable)
+                {
+                    Ok(result) => match run_status(result.status) {
+                        Ok(status) => (status, None, Some(run_facts(result))),
+                        Err(reason) => (AuthoredMutantStatus::DoesNotApply, Some(reason), None),
+                    },
                     Err(reason) => (AuthoredMutantStatus::DoesNotApply, Some(reason), None),
                 },
-                Err(reason) => (AuthoredMutantStatus::DoesNotApply, Some(reason), None),
+                Some(AuthoredBinding::Overlay(overlay)) => overlay_entry(
+                    overlay,
+                    overlay_results,
+                    spec.id.as_str(),
+                    &selected,
+                    kill_matrix_targets,
+                ),
+                Some(AuthoredBinding::Rejected(rejection)) => (
+                    AuthoredMutantStatus::DoesNotApply,
+                    Some(not_applied(*rejection)),
+                    None,
+                ),
+                None => (
+                    AuthoredMutantStatus::DoesNotApply,
+                    Some(AuthoredNotAppliedReason::OutOfScope),
+                    None,
+                ),
             };
             AuthoredMutantResult {
                 id: spec.id.clone(),

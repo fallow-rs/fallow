@@ -765,12 +765,24 @@ pub(super) fn read_dry_phase(
     }
 }
 
-/// Gives `no_coverage` to each planned and pending mutant of a run with no
-/// dry run.
-pub(super) fn no_coverage_for_all(plan: &SchedulePlan, outcome: &mut ScheduleOutcome) {
+/// Gives `no_coverage` to each planned and pending mutant, and to each overlay
+/// edit when `include_overlays` is set, of a run with no dry run.
+pub(super) fn no_coverage_for_all(
+    plan: &SchedulePlan,
+    include_overlays: bool,
+    outcome: &mut ScheduleOutcome,
+) {
     for mutant in plan.mutants.iter().chain(&plan.pending) {
         outcome
             .results
             .insert(mutant.id.clone(), MutantOutcome::no_coverage());
+    }
+    if include_overlays {
+        for overlay in &plan.overlays {
+            outcome.overlay_results.insert(
+                overlay.key.clone(),
+                super::OverlayOutcome::no_coverage(&overlay.patch_sha256),
+            );
+        }
     }
 }

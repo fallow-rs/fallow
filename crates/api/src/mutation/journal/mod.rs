@@ -532,6 +532,18 @@ impl OutcomeJournal for Journal {
         self.keys.key(ready, mutant, tests, test_files)
     }
 
+    fn overlay_key(
+        &self,
+        ready: &Ready,
+        file: &str,
+        patch_sha256: &str,
+        tests: &[String],
+        test_files: &[String],
+    ) -> String {
+        self.keys
+            .overlay_key(ready, file, patch_sha256, tests, test_files)
+    }
+
     fn resumed(&self, mutant_id: &str, key: &str) -> Option<CachedResult> {
         let line = self.resume.get(mutant_id)?;
         if line.key != key {

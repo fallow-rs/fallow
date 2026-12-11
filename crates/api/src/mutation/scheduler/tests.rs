@@ -323,6 +323,8 @@ fn plan(ids: &[&str]) -> SchedulePlan {
             vec!["test/a.test.ts".to_owned()],
         )]),
         reaching_test_files: BTreeMap::new(),
+        overlays: Vec::new(),
+        overlay_file_test_files: BTreeMap::new(),
     }
 }
 
@@ -3843,6 +3845,8 @@ mod load_resilience_tests;
 mod load_window_tests;
 #[path = "matrix_tests.rs"]
 mod matrix_tests;
+#[path = "overlay_tests.rs"]
+mod overlay_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
 #[path = "repeat_dry_tests.rs"]

@@ -37,7 +37,9 @@ mod issues;
 mod jobs;
 mod kill_order;
 mod loop_rest;
+mod overlay;
 mod primary;
+pub use overlay::{OverlayOutcome, ScheduledOverlay};
 mod time_cap;
 mod timeout_check;
 mod timeout_confirm;
@@ -69,6 +71,7 @@ use window::{loop_budget_ms, round_ms, scaled_ms, timeout_ms};
 mod stored;
 
 use stored::journal_first_run;
+pub use stored::overlay_entry_id;
 pub use stored::{CachedResult, OutcomeJournal, ResultLookup};
 
 use control::{
@@ -131,6 +134,12 @@ pub struct SchedulePlan {
     /// imports, also through a module that `vi.mock` replaces. A superset of
     /// `file_test_files`, used for the dry-run facts that the store keeps.
     pub reaching_test_files: BTreeMap<String, Vec<String>>,
+    /// The authored edits without a switch host, in entry `id` order.
+    pub overlays: Vec<ScheduledOverlay>,
+    /// Static test files reaching each overlay source file, kept separate from
+    /// `file_test_files` and `test_files` so overlay-only files never alter the
+    /// switch baseline.
+    pub overlay_file_test_files: BTreeMap<String, Vec<String>>,
 }
 
 impl SchedulePlan {
@@ -278,6 +287,8 @@ pub struct ScheduleTimings {
     /// The summed worker time of the survivor retries that ran each test
     /// of their test files.
     pub retry_wide_worker: Duration,
+    /// The wall time of the whole-file overlay pass.
+    pub overlay: Duration,
 }
 
 /// The result of a schedule.
@@ -285,6 +296,8 @@ pub struct ScheduleTimings {
 pub struct ScheduleOutcome {
     pub ready: Option<Ready>,
     pub results: FxHashMap<String, MutantOutcome>,
+    /// Results of whole-file overlay edits, keyed by document entry `id`.
+    pub overlay_results: FxHashMap<String, OverlayOutcome>,
     /// Current baseline test files, keyed by opaque runner test id.
     pub test_files: FxHashMap<String, String>,
     /// The test ids that the dry run reports more than one time, sorted.
@@ -336,6 +349,7 @@ impl ScheduleOutcome {
         Self {
             ready: None,
             results: FxHashMap::default(),
+            overlay_results: FxHashMap::default(),
             test_files: FxHashMap::default(),
             duplicate_test_ids: Vec::new(),
             baseline_failures: Vec::new(),
@@ -1124,7 +1138,26 @@ struct JobContext<'a> {
     ignore_static: bool,
 }
 
-impl JobContext<'_> {
+impl<'a> JobContext<'a> {
+    fn new(
+        config: &'a ScheduleConfig,
+        ready: &'a Ready,
+        dry_files: &'a [String],
+        targets: Option<&'a FxHashSet<String>>,
+    ) -> Self {
+        Self {
+            dry_files,
+            kill_matrix: config.kill_matrix,
+            target_full: config.target_full,
+            targets,
+            ready,
+            cache: config.cache.as_deref(),
+            journal: config.journal.as_deref(),
+            retry_scope: config.retry_scope,
+            ignore_static: config.ignore_static,
+        }
+    }
+
     /// True when the run keeps the killing tests of each mutant.
     const fn collects_evidence(&self) -> bool {
         self.kill_matrix || self.targets.is_some()
@@ -1663,6 +1696,45 @@ pub fn run_schedule(
     run_schedule_with_progress(spawner, plan, config, &|_| {})
 }
 
+fn has_overlay_tests(plan: &SchedulePlan, config: &ScheduleConfig) -> bool {
+    !plan.overlays.is_empty()
+        && config.targets.is_empty()
+        && plan.overlays.iter().any(|overlay| {
+            plan.overlay_file_test_files
+                .get(&overlay.file)
+                .or_else(|| plan.file_test_files.get(&overlay.file))
+                .is_some_and(|files| !files.is_empty())
+        })
+}
+
+fn finish_no_dry_run(
+    mut link: Box<dyn CompanionLink>,
+    runner: PhaseRunner<'_>,
+    plan: &SchedulePlan,
+    ready: &Ready,
+    (has_overlays, memo): (bool, &ControlMemo),
+    outcome: &mut ScheduleOutcome,
+) -> Result<(), ScheduleError> {
+    link.shutdown();
+    no_coverage_for_all(
+        plan,
+        !has_overlays && runner.config.targets.is_empty(),
+        outcome,
+    );
+    if has_overlays {
+        fallow_process::report_on_signal();
+        let empty_facts = DryRunFacts::empty();
+        overlay::run_overlay_pass(runner, plan, ready, &[], &empty_facts, outcome)?;
+        finish_outcome(outcome, memo);
+        outcome.interrupted = fallow_process::stop_requested();
+    }
+    Ok(())
+}
+
+fn has_switch_work(plan: &SchedulePlan) -> bool {
+    !(plan.test_files.is_empty() || plan.mutants.is_empty() && plan.unreached.is_empty())
+}
+
 /// Runs the plan: dry run, mutant runs, and retries of survivors and
 /// timeouts. `progress` receives the baseline, mutant and retry events.
 ///
@@ -1676,12 +1748,9 @@ pub fn run_schedule_with_progress(
     progress: MutationProgressSink<'_>,
 ) -> Result<ScheduleOutcome, ScheduleError> {
     let mut outcome = ScheduleOutcome::empty();
-    // In target mode, the runner starts also when no dry run happens. Its
-    // list of test files gives the reason of each target.
-    let no_dry_run =
-        (plan.mutants.is_empty() && plan.unreached.is_empty()) || plan.test_files.is_empty();
-    if no_dry_run && config.targets.is_empty() {
-        no_coverage_for_all(plan, &mut outcome);
+    let (has_switch, has_overlays) = (has_switch_work(plan), has_overlay_tests(plan, config));
+    if !has_switch && !has_overlays && config.targets.is_empty() {
+        no_coverage_for_all(plan, config.targets.is_empty(), &mut outcome);
         return Ok(outcome);
     }
 
@@ -1707,12 +1776,18 @@ pub fn run_schedule_with_progress(
     };
     outcome.ready = Some(ready.clone());
     outcome.timings.setup = config.clock.now().saturating_duration_since(started);
-    let dry_ran: &[String] = if no_dry_run { &[] } else { &dry_files };
+    let dry_ran: &[String] = if has_switch { &dry_files } else { &[] };
     let files = TargetFiles::new(&ready.test_files, dry_ran);
     check_targets(config, runner.caps, files).inspect_err(|_| link.shutdown())?;
     if dry_ran.is_empty() {
-        link.shutdown();
-        no_coverage_for_all(plan, &mut outcome);
+        finish_no_dry_run(
+            link,
+            runner,
+            plan,
+            &ready,
+            (has_overlays, &memo),
+            &mut outcome,
+        )?;
         return Ok(outcome);
     }
     let inputs = (plan, &ready, dry_files.as_slice());
@@ -1740,17 +1815,7 @@ pub fn run_schedule_with_progress(
     }
     let index = TestIndex::new(runner.caps, &phase.result);
     runner.index = index.as_ref();
-    let context = JobContext {
-        dry_files: &dry_files,
-        kill_matrix: config.kill_matrix,
-        target_full: config.target_full,
-        targets: target_ids.as_ref(),
-        ready: &ready,
-        cache: config.cache.as_deref(),
-        journal: config.journal.as_deref(),
-        retry_scope: config.retry_scope,
-        ignore_static: config.ignore_static,
-    };
+    let context = JobContext::new(config, &ready, &dry_files, target_ids.as_ref());
     // From here, a signal leaves the finished mutants as evidence, so the
     // signal handler waits for the report of the run before the exit.
     fallow_process::report_on_signal();
@@ -1772,6 +1837,7 @@ pub fn run_schedule_with_progress(
         outcome.timings.retry = config.clock.now().saturating_duration_since(retry_started);
     }
     start.restore_covering(&mut outcome);
+    overlay::run_overlay_pass(runner, plan, &ready, &dry_files, &facts, &mut outcome)?;
     finish_outcome(&mut outcome, &memo);
     outcome.interrupted = fallow_process::stop_requested();
     Ok(outcome)

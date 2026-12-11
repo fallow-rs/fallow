@@ -733,6 +733,16 @@ fn guard_mutant_ids(options: &MutationRunOptions, plan: &MutationPlan) -> Progra
         .mutants
         .iter()
         .map(|mutant| mutant.mutant.id.as_str())
+        .chain(
+            plan.authored
+                .iter()
+                .filter_map(|outcome| match &outcome.binding {
+                    fallow_engine::mutation::AuthoredBinding::Overlay(overlay) => {
+                        Some(overlay.id.as_str())
+                    }
+                    _ => None,
+                }),
+        )
         .collect();
     let mut missing: Vec<&str> = options
         .mutant_ids
@@ -1063,7 +1073,12 @@ fn settle_journal(
             .results
             .values()
             .filter(|result| result.resumed)
-            .count(),
+            .count()
+            + outcome
+                .overlay_results
+                .values()
+                .filter(|result| result.resumed)
+                .count(),
         rejected: run_journal.journal.rejected(),
         note: run_journal.note,
     })
@@ -1165,11 +1180,19 @@ fn execute(
     progress: MutationProgressSink<'_>,
 ) -> ProgrammaticResult<Execution> {
     let plan = &planned.plan;
-    let schedule = schedule_plan(plan);
+    let schedule = schedule_plan(plan, &options.authored, &options.mutant_ids);
+    let has_overlay_tests = !schedule.overlays.is_empty()
+        && options.kill_matrix_targets.is_empty()
+        && schedule
+            .overlay_file_test_files
+            .values()
+            .any(|files| !files.is_empty());
     // With no planned mutant the dry run still runs the static test files,
-    // because a hit on a statically unreached mutant is a static map miss.
+    // because a hit on a statically unreached mutant is a static map miss
+    // and whole-file overlay edits need baseline test results.
     if schedule.mutants.is_empty()
         && (schedule.unreached.is_empty() || schedule.test_files.is_empty())
+        && !has_overlay_tests
     {
         return Ok(Execution::without_runs(options, planned));
     }
@@ -1315,6 +1338,7 @@ fn run_timings(
             mutants_ms: millis(outcome.timings.mutants),
             retry_ms: millis(outcome.timings.retry),
             retry_wide_worker_ms: millis(outcome.timings.retry_wide_worker),
+            overlay_ms: millis(outcome.timings.overlay),
             typecheck_ms,
         },
     )
@@ -1688,6 +1712,8 @@ mod tests {
             skipped_tests: Vec::new(),
             changed_test_files: Vec::new(),
             authored: Vec::new(),
+            overlay_sources: std::collections::BTreeMap::new(),
+            overlay_file_test_files: std::collections::BTreeMap::new(),
         };
         assert!(
             open_result_cache(
@@ -1732,6 +1758,8 @@ mod tests {
             skipped_tests: Vec::new(),
             changed_test_files: Vec::new(),
             authored: Vec::new(),
+            overlay_sources: std::collections::BTreeMap::new(),
+            overlay_file_test_files: std::collections::BTreeMap::new(),
         }
     }
 

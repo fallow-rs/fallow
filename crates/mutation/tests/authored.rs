@@ -447,3 +447,26 @@ fn same_runtime_rejects_loader_pragma_decorator_and_module_edits() {
         );
     }
 }
+
+#[test]
+fn compare_runtime_detects_added_module_specifiers() {
+    let orig = "import { a } from './a.js';\nexport const x = a;\n";
+    let same_import = "import { a } from './a.js';\nexport const x = a + 1;\n";
+    let changed_import = "import { a } from './b.js';\nexport const x = a;\n";
+    let added_reexport =
+        "import { a } from './a.js';\nexport { b } from './b.js';\nexport const x = a;\n";
+    let added_require = "import { a } from './a.js';\nexport const x = require('./b.js');\n";
+
+    let cmp_same = fallow_mutation::compare_runtime(orig, same_import, SourceKind::Ts);
+    assert!(!cmp_same.same_runtime);
+    assert!(!cmp_same.adds_module_specifier);
+
+    for changed in [changed_import, added_reexport, added_require] {
+        let cmp = fallow_mutation::compare_runtime(orig, changed, SourceKind::Ts);
+        assert!(!cmp.same_runtime);
+        assert!(
+            cmp.adds_module_specifier,
+            "expected adds_module_specifier for:\n{changed}"
+        );
+    }
+}

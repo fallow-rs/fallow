@@ -516,6 +516,7 @@ fn each_query_part_changes_the_key() {
 
 fn outcome(results: &[(&str, MutantStatus, bool)], keys: &[(&str, &str)]) -> ScheduleOutcome {
     ScheduleOutcome {
+        overlay_results: FxHashMap::default(),
         test_files: FxHashMap::default(),
         duplicate_test_ids: Vec::new(),
         dry_run_reused: 0,
@@ -1034,4 +1035,92 @@ fn an_edit_of_a_vite_env_file_changes_both_result_and_reach_keys() {
             "deleting {name} restores reach env part"
         );
     }
+}
+
+#[test]
+fn overlay_cache_key_and_record_rules() {
+    use super::super::scheduler::{OverlayOutcome, overlay_entry_id};
+
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let cache = open(dir.path());
+    let ready_info = ready("5.0.4", "24.1.0");
+    let tests = vec!["test/a.test.ts::adds".to_owned()];
+    let test_files = vec!["test/a.test.ts".to_owned()];
+    let patch_a = "a".repeat(64);
+    let patch_b = "b".repeat(64);
+
+    let key_a = cache.overlay_key(&ready_info, "src/a.ts", &patch_a, &tests, &test_files);
+    let key_b = cache.overlay_key(&ready_info, "src/a.ts", &patch_b, &tests, &test_files);
+    let mutant_key = cache.key(&ready_info, &mutant("m1"), &tests, &test_files);
+    assert_ne!(key_a, key_b, "patch digest changes key");
+    assert_ne!(key_a, mutant_key, "overlay key never equals mutant key");
+
+    let mut sched = outcome(&[], &[]);
+    let make = |status, retried, patch: &str, key: Option<String>| OverlayOutcome {
+        status,
+        killed_by: (status == MutantStatus::Killed).then(|| "test/a.test.ts::adds".to_owned()),
+        covering_tests: tests.clone(),
+        cached: false,
+        resumed: false,
+        retried,
+        patch_sha256: patch.to_owned(),
+        cache_key: key,
+    };
+    sched.overlay_results.insert(
+        "killed".to_owned(),
+        make(MutantStatus::Killed, false, &patch_a, Some(key_a.clone())),
+    );
+    sched.overlay_results.insert(
+        "survived-confirmed".to_owned(),
+        make(MutantStatus::Survived, true, &patch_b, Some(key_b.clone())),
+    );
+    let patch_c = "c".repeat(64);
+    sched.overlay_results.insert(
+        "survived-unretried".to_owned(),
+        make(
+            MutantStatus::Survived,
+            false,
+            &patch_c,
+            Some("key-c".to_owned()),
+        ),
+    );
+    let patch_d = "d".repeat(64);
+    sched.overlay_results.insert(
+        "timeout".to_owned(),
+        make(
+            MutantStatus::Timeout,
+            true,
+            &patch_d,
+            Some("key-d".to_owned()),
+        ),
+    );
+    let patch_e = "e".repeat(64);
+    sched.overlay_results.insert(
+        "flaky".to_owned(),
+        make(
+            MutantStatus::Flaky,
+            true,
+            &patch_e,
+            Some("key-e".to_owned()),
+        ),
+    );
+
+    let counts = cache.record(&sched);
+    assert_eq!(counts.stored, 2);
+    cache.save().unwrap();
+
+    let reopened = open(dir.path());
+    let killed = reopened
+        .get(&overlay_entry_id(&patch_a), &key_a)
+        .expect("killed overlay stored");
+    assert_eq!(killed.status, MutantStatus::Killed);
+    let survived = reopened
+        .get(&overlay_entry_id(&patch_b), &key_b)
+        .expect("confirmed survived overlay stored");
+    assert_eq!(survived.status, MutantStatus::Survived);
+    assert!(survived.retried);
+    assert!(reopened.get(&overlay_entry_id(&patch_c), "key-c").is_none());
+    assert!(reopened.get(&overlay_entry_id(&patch_d), "key-d").is_none());
+    assert!(reopened.get(&overlay_entry_id(&patch_e), "key-e").is_none());
 }

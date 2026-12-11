@@ -295,6 +295,8 @@ mod tests {
             skipped_tests: Vec::new(),
             changed_test_files: Vec::new(),
             authored: Vec::new(),
+            overlay_sources: BTreeMap::new(),
+            overlay_file_test_files: BTreeMap::new(),
         }
     }
 

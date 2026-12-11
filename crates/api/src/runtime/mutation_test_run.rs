@@ -163,7 +163,7 @@ pub fn prepare_mutation_test_run(
         return Ok(unarmed(reason));
     }
     let plan = &planned.plan;
-    let schedule = schedule_plan(plan);
+    let schedule = schedule_plan(plan, &[], &[]);
     if schedule.mutants.is_empty() || schedule.test_files.is_empty() {
         return Ok(unarmed("the plan has no covered mutant to test"));
     }

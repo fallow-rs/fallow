@@ -2188,6 +2188,10 @@ export type AuthoredMutantStatus = ("does_not_apply" | "killed" | "timeout" | "s
  */
 export type AuthoredNotAppliedReason = ("out-of-scope" | "file-skipped" | "unsupported-file" | "source-changed" | "no-match" | "multiple-matches" | "parse-error" | "type-error" | "no-runtime-change" | "not-switchable")
 /**
+ * How an authored mutant ran. Absent for a switch run.
+ */
+export type AuthoredMutantMode = "overlay"
+/**
  * Version singleton for a mutation plan.
  */
 export type MutationPlanSchemaVersion = "1"
@@ -24534,6 +24538,11 @@ retry_ms: number
  */
 retry_wide_worker_ms: number
 /**
+ * The overlay pass for authored edits without a switch host. Zero when
+ * no overlay run happened.
+ */
+overlay_ms?: number
+/**
  * The type check of the survivors. Zero when the run did not check
  * them.
  */
@@ -25102,6 +25111,11 @@ column: number
  * @maxItems 2
  */
 span?: ([number, number] | null)
+/**
+ * How the mutant ran. Absent for a switch run and in reports before
+ * whole-file overlay execution.
+ */
+mode?: (AuthoredMutantMode | null)
 /**
  * The name of the enclosing function, when the syntax gives one.
  */

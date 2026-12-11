@@ -811,6 +811,7 @@ mod tests {
                     column: 0,
                     span: None,
                     function: None,
+                    mode: None,
                     killed_by: None,
                     covering_tests: Vec::new(),
                 }

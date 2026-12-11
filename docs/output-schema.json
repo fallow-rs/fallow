@@ -36121,6 +36121,10 @@
           "type": "integer",
           "description": "Summed worker time, not wall time. It covers the survivor retries\nthat ran each passing test of their test files, not only the\ncovering tests. It can be larger than `retry_ms` when more than one\nworker runs retries. A retry that ran as parts on more workers\ncounts its wall time. Zero when no such retry ran."
         },
+        "overlay_ms": {
+          "type": "integer",
+          "description": "The overlay pass for authored edits without a switch host. Zero when\nno overlay run happened."
+        },
         "typecheck_ms": {
           "type": "integer",
           "description": "The type check of the survivors. Zero when the run did not check\nthem."
@@ -43278,6 +43282,17 @@
             }
           ]
         },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuthoredMutantMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the mutant ran. Absent for a switch run and in reports before\nwhole-file overlay execution."
+        },
         "function": {
           "type": [
             "string",
@@ -44945,6 +44960,16 @@
         }
       ],
       "description": "Evidence beyond syntactic analysis that proved a suppression stale."
+    },
+    "AuthoredMutantMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "overlay",
+          "description": "The edit ran as a whole-file overlay in its own runner process."
+        }
+      ],
+      "description": "How an authored mutant ran. Absent for a switch run."
     }
   }
 }

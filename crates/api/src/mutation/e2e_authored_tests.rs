@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::git_fixture::fixture_git as git;
-use fallow_output::{AuthoredMutantStatus, AuthoredNotAppliedReason, MutationReport};
+use fallow_output::{
+    AuthoredMutantMode, AuthoredMutantStatus, AuthoredNotAppliedReason, MutationReport,
+};
 
 use super::e2e_tests::end_to_end::child_runner_package;
 use crate::mutation::{AuthoredMutantSpec, MutationRunOptions, MutationRunScope};
@@ -121,10 +123,14 @@ fn assert_statuses(section: &fallow_output::MutationAuthoredOutput) {
         status("comment"),
         (dna, Some(AuthoredNotAppliedReason::NoRuntimeChange))
     );
-    assert_eq!(
-        status("top-level"),
-        (dna, Some(AuthoredNotAppliedReason::NotSwitchable))
-    );
+    assert_eq!(status("top-level"), (AuthoredMutantStatus::Survived, None));
+    let top_level = section
+        .mutants
+        .iter()
+        .find(|mutant| mutant.id == "top-level")
+        .and_then(|mutant| mutant.result.as_ref())
+        .expect("top-level overlay run result");
+    assert_eq!(top_level.mode, Some(AuthoredMutantMode::Overlay));
     assert_eq!(
         status("scope"),
         (dna, Some(AuthoredNotAppliedReason::OutOfScope))
@@ -215,5 +221,167 @@ fn authored_mutants_run_outside_the_score_and_leave_no_trace() {
         serde_json::to_string(&again.authored).expect("json"),
         serde_json::to_string(&report.authored).expect("json"),
         "a repeat run gives the same authored bytes"
+    );
+}
+
+#[test]
+fn whole_file_overlays_cover_killed_survived_no_coverage_cache_and_no_trace() {
+    use crate::mutation::discovery::RuntimeKind;
+    if child_runner_package("node-test", RuntimeKind::Node).is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("dir");
+    let root = dunce::canonicalize(dir.path()).expect("root");
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"p","private":true,"type":"module","scripts":{"test":"node --test test/retry.test.mjs"}}"#,
+        ),
+        (
+            ".fallowrc.json",
+            r#"{"entry":["src/retry.mjs","src/uncovered.mjs","test/*.test.mjs"],"mutation":{"runner":"node-test"}}"#,
+        ),
+        (
+            "src/retry.mjs",
+            "export const LIMIT = 3;\nexport const UNCHECKED = \"ORIGINAL_VALUE\";\nexport function add(a, b) { return a + b; }\n",
+        ),
+        ("src/uncovered.mjs", "export const IDLE = 1;\n"),
+        (
+            "test/retry.test.mjs",
+            "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { LIMIT, add } from \"../src/retry.mjs\";\n\ntest(\"limit is three\", () => {\n  assert.equal(LIMIT, 3);\n  assert.equal(add(1, 2), 3);\n});\n",
+        ),
+    ];
+    for (file, text) in files {
+        let target = root.join(file);
+        fs::create_dir_all(target.parent().expect("parent")).expect("dir");
+        fs::write(target, text).expect("write");
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "test@example.com"]);
+    git(&root, &["config", "user.name", "Test"]);
+    git(&root, &["config", "commit.gpgsign", "false"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+
+    let marker = "OVERLAY_UNIQUE_MARKER_6084";
+    let run_with = |authored: Vec<AuthoredMutantSpec>, no_cache: bool| {
+        let options = MutationRunOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.clone()),
+                no_cache,
+                ..AnalysisOptions::default()
+            },
+            scope: MutationRunScope::Paths(vec![
+                PathBuf::from("src/retry.mjs"),
+                PathBuf::from("src/uncovered.mjs"),
+            ]),
+            concurrency: Some(1),
+            authored,
+            ..MutationRunOptions::default()
+        };
+        run_mutation(&options).expect("the run completes")
+    };
+
+    let baseline = run_with(Vec::new(), true);
+    let authored = vec![
+        spec("ov-killed", "src/retry.mjs", "LIMIT = 3", "LIMIT = 4"),
+        spec(
+            "ov-survived",
+            "src/retry.mjs",
+            "UNCHECKED = \"ORIGINAL_VALUE\"",
+            &format!("UNCHECKED = \"{marker}\""),
+        ),
+        spec("ov-nocov", "src/uncovered.mjs", "IDLE = 1", "IDLE = 2"),
+    ];
+
+    let first = run_with(authored.clone(), false);
+    let normalize_mutants = |mutants: &[fallow_output::MutantResult]| {
+        let mut copy = mutants.to_vec();
+        for mutant in &mut copy {
+            mutant.duration_ms = None;
+            for attempt in &mut mutant.attempts {
+                attempt.duration_ms = None;
+            }
+        }
+        serde_json::to_string(&copy).expect("json")
+    };
+    assert_eq!(
+        serde_json::to_string(&first.summary).expect("json"),
+        serde_json::to_string(&baseline.summary).expect("json"),
+    );
+    assert_eq!(
+        serde_json::to_string(&first.functions).expect("json"),
+        serde_json::to_string(&baseline.functions).expect("json"),
+    );
+    assert_eq!(
+        normalize_mutants(&first.mutants),
+        normalize_mutants(&baseline.mutants),
+    );
+    assert_eq!(
+        serde_json::to_string(&first.completion).expect("json"),
+        serde_json::to_string(&baseline.completion).expect("json"),
+    );
+    assert_eq!(
+        serde_json::to_string(&first.gate_outcomes).expect("json"),
+        serde_json::to_string(&baseline.gate_outcomes).expect("json"),
+    );
+
+    let section = first.authored.as_ref().expect("authored section");
+    let entry = |id: &str| {
+        section
+            .mutants
+            .iter()
+            .find(|mutant| mutant.id == id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    let killed = entry("ov-killed");
+    assert_eq!(killed.status, AuthoredMutantStatus::Killed);
+    assert_eq!(
+        killed.result.as_ref().and_then(|result| result.mode),
+        Some(AuthoredMutantMode::Overlay)
+    );
+    assert!(
+        killed
+            .result
+            .as_ref()
+            .and_then(|result| result.killed_by.as_deref())
+            .is_some()
+    );
+
+    let survived = entry("ov-survived");
+    assert_eq!(survived.status, AuthoredMutantStatus::Survived);
+    assert_eq!(
+        survived.result.as_ref().and_then(|result| result.mode),
+        Some(AuthoredMutantMode::Overlay)
+    );
+
+    let nocov = entry("ov-nocov");
+    assert_eq!(nocov.status, AuthoredMutantStatus::NoCoverage);
+    assert_eq!(
+        nocov.result.as_ref().and_then(|result| result.mode),
+        Some(AuthoredMutantMode::Overlay)
+    );
+
+    // No marker text in cache directory or project directory.
+    assert!(
+        files_holding(&root.join(".fallow"), marker).is_empty(),
+        "marker text stayed in cache dir"
+    );
+    assert!(
+        files_holding(&root.join("src"), marker).is_empty(),
+        "marker text stayed in project src"
+    );
+
+    // Second run with cache enabled hits the cache and emits identical authored bytes.
+    let cached = run_with(authored, false);
+    assert!(
+        cached.cache.as_ref().is_some_and(|cache| cache.hits >= 2),
+        "expected cached hits on repeat overlay run: {:?}",
+        cached.cache
+    );
+    assert_eq!(
+        serde_json::to_string(&cached.authored).expect("json"),
+        serde_json::to_string(&first.authored).expect("json"),
+        "cached overlay run emits identical authored bytes"
     );
 }

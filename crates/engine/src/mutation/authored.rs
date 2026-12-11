@@ -68,6 +68,10 @@ pub struct AuthoredOverlay {
     pub column: u32,
     /// The replacement text.
     pub replacement: String,
+    /// True when the patched file introduces a runtime module specifier not
+    /// present in the original file, so the original static reach may not
+    /// cover the new dependency.
+    pub changes_imports: bool,
 }
 
 /// The binding result of one authored edit.
@@ -164,12 +168,15 @@ impl<'r, 's> FileEdits<'r, 's> {
             edit.replacement,
             &self.source[end..]
         );
-        let no_runtime_change = fallow_extract::parse_bounded(self.source, || {
+        let comparison = fallow_extract::parse_bounded(self.source, || {
             fallow_extract::parse_bounded(&patched, || {
-                fallow_mutation::same_runtime(self.source, &patched, self.kind)
+                fallow_mutation::compare_runtime(self.source, &patched, self.kind)
             })
-            .unwrap_or(false)
-        }) == Some(true);
+        })
+        .flatten();
+        let (no_runtime_change, changes_imports) = comparison.map_or((false, true), |cmp| {
+            (cmp.same_runtime, cmp.adds_module_specifier)
+        });
         let binding = if no_runtime_change {
             AuthoredBinding::Rejected(AuthoredRejection::NoRuntimeChange)
         } else {
@@ -180,6 +187,7 @@ impl<'r, 's> FileEdits<'r, 's> {
                 line,
                 column,
                 replacement: edit.replacement,
+                changes_imports,
             })
         };
         self.outcomes.push(AuthoredOutcome {
