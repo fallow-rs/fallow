@@ -14167,6 +14167,29 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "build-output-entry-unmapped"
+            },
+            "field": {
+              "type": "string",
+              "description": "The `package.json` field that declares the entry (`main`,\n`module`, `source`, `browser`, `bin` or `exports`)."
+            },
+            "entry": {
+              "type": "string",
+              "description": "The entry target, as written in `package.json`."
+            }
+          },
+          "required": [
+            "kind",
+            "field",
+            "entry"
+          ],
+          "description": "A `package.json` entry points into a build output directory such as\n`dist/`, and no analyzed source file maps to it (issue #6247). A\nbuild step can make the file from a source file with another name,\nfor example a bundler plugin that builds a virtual module. Fallow\ndoes not run the build, so that source file and its imports can show\nas unused files. The fix is an `entry` pattern for the source file.\n\nThe dead-code pass records one entry for each such `package.json`\nentry, at most five for each run. It records none when the run\nreports no unused file or the config has an `entry` pattern. An entry\nthat maps only to the source index of its package (`src/index.ts`)\ncounts as unmapped. Type declaration targets\n(`types`, `typings`, `.d.ts`) and targets that are not scripts (a\nstylesheet) are not reported. `path` is the `package.json` file."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "excluded-by-default-ignore"
             },
             "pattern": {

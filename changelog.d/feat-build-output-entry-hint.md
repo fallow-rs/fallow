@@ -1,0 +1,3 @@
+### Added
+
+- **Fallow now warns when a build output entry in `package.json` does not map to a source file.** Before, Fallow mapped a build output entry such as `./dist/widget-bundle.cjs` to a source file only when the file names matched. When a plugin or virtual module made a bundle with a different name, Fallow reported the source file and its imports as unused. Fallow now warns on stderr and adds `build-output-entry-unmapped` to `workspace_diagnostics[]` when a package has unused files and no `entry` pattern. Findings and exit codes do not change. Thanks [@esafak](https://github.com/esafak) for the report. (Closes [#6247](https://github.com/fallow-rs/fallow/issues/6247))

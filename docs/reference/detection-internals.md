@@ -1690,6 +1690,36 @@ Preserve these properties:
   `source_never_analyzed` kind, so no finding gets a caveat and `fallow fix`
   keeps its actions.
 
+## Build output entries with no source
+
+A bundler can build a `package.json` entry such as `./dist/widget-bundle.cjs`
+from a source file with another name, for example through a plugin that
+makes a virtual module (issue #6247). Entry discovery maps an output entry to
+a source file of the same stem only. Fallow does not run the build, so the
+source file and its imports can show as unused files.
+
+`analyze/build_output_entries.rs` runs after the detectors of the dead-code
+pass. For the root package and each workspace package that holds an unused
+file, it resolves each script entry in an `OUTPUT_DIRS` directory again. It
+records one `build-output-entry-unmapped` diagnostic for each entry that
+resolves to no graph file, or only to the source index fallback of the
+package.
+
+Preserve these properties:
+
+- The pass records nothing when the run has no unused file, when the config
+  has an `entry` pattern, or on a `Base` audit snapshot.
+- `types`, `typings`, `.d.ts` targets, globs and non-script targets (a
+  stylesheet) are not checked.
+- The source index fallback (`src/index.ts` for any output entry) is a guess,
+  so `is_source_index_fallback` counts it as unmapped. A name mapping, a
+  tsconfig output mapping, or an equal base name (`dist/index.cjs.js` and
+  `src/index.ts`) counts as mapped.
+- A run reports at most five entries.
+- The kind is analysis-stage. It warns on stderr and sets
+  `degrades_analysis`. It is not a `source_never_analyzed` kind, so no
+  finding gets a caveat.
+
 ## Test-side files and test-only exports
 
 `fallow_core::test_side::TestSideMatcher` is the one definition of a

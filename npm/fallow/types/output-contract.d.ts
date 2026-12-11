@@ -773,6 +773,17 @@ file_count: number
  */
 files: string[]
 } | {
+kind: "build-output-entry-unmapped"
+/**
+ * The `package.json` field that declares the entry (`main`,
+ * `module`, `source`, `browser`, `bin` or `exports`).
+ */
+field: string
+/**
+ * The entry target, as written in `package.json`.
+ */
+entry: string
+} | {
 kind: "excluded-by-default-ignore"
 /**
  * The built-in glob that matched, verbatim (for example

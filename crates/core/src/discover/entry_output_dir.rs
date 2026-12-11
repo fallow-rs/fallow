@@ -98,3 +98,44 @@ pub(in crate::discover) fn resolve_entry_via_output_dir(
 
     OutputDirEntry::Continue
 }
+
+/// Whether an output entry resolved to `resolved` only through the source
+/// index fallback of its package (`src/index.ts` for `./dist/widget.cjs`).
+///
+/// The fallback is a guess: no file name and no tsconfig output mapping ties
+/// the entry to that source. `resolved` is the path of the resolved entry
+/// point.
+pub fn is_source_index_fallback(
+    base: &Path,
+    entry: &str,
+    canonical_root: &Path,
+    resolved: &Path,
+) -> bool {
+    if !is_entry_in_output_dir(entry) {
+        return false;
+    }
+    let same = |candidate: &Path| lexical_normalize(candidate) == resolved;
+    let Some(fallback) = try_source_index_fallback(base, canonical_root).filter(|path| same(path))
+    else {
+        return false;
+    };
+    // `dist/index.cjs.js` is the build of `src/index.ts`: the base names
+    // agree before the first dot.
+    if base_name(Path::new(entry)) == base_name(&fallback) {
+        return false;
+    }
+    if let TsconfigOutputResolution::Resolved(source_path) =
+        LazyTsconfigOutputMap::new(base).resolve_source_for_entry(entry, SOURCE_EXTENSIONS)
+        && same(&source_path)
+    {
+        return false;
+    }
+    let is_file = |path: &Path| project_read::is_probed_project_file(canonical_root, path);
+    !output_entry_to_source_path_where(base, entry, SOURCE_EXTENSIONS, is_file, |_| true)
+        .is_some_and(|source_path| same(&source_path))
+}
+
+/// The file name of `path` before its first dot (`index` for `index.cjs.js`).
+fn base_name(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str()?.split('.').next()
+}

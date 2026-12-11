@@ -35,6 +35,7 @@ impl WorkspaceDiagnosticKind {
             Self::ClientServerLeakNoClientRoots => "client-server-leak-no-client-roots",
             Self::PublicPackageCandidate { .. } => "public-package-candidate",
             Self::ProductionExcludedFileImported { .. } => "production-excluded-file-imported",
+            Self::BuildOutputEntryUnmapped { .. } => "build-output-entry-unmapped",
             Self::ExcludedByDefaultIgnore { .. } => "excluded-by-default-ignore",
             Self::NoSourceFilesAnalyzed { .. } => "no-source-files-analyzed",
             Self::FileScoresUnavailable { .. } => "file-scores-unavailable",
@@ -166,6 +167,7 @@ impl WorkspaceDiagnosticKind {
             | Self::FlagAgeShallowClone
             | Self::FlagAgeUnavailable { .. }
             | Self::ProductionExcludedFileImported { .. }
+            | Self::BuildOutputEntryUnmapped { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::ConfigLoadFellBack { .. }
             | Self::ConfigFileShadowed { .. }
@@ -293,6 +295,7 @@ impl WorkspaceDiagnosticKind {
             | Self::ClientServerLeakNoClientRoots
             | Self::PublicPackageCandidate { .. }
             | Self::ProductionExcludedFileImported { .. }
+            | Self::BuildOutputEntryUnmapped { .. }
             | Self::ExcludedByDefaultIgnore { .. }
             | Self::NoSourceFilesAnalyzed { .. }
             | Self::FileScoresUnavailable { .. }
@@ -359,7 +362,8 @@ impl WorkspaceDiagnosticKind {
             | Self::RulePacksNotConfigured
             | Self::ClientServerLeakNoClientRoots
             | Self::PublicPackageCandidate { .. }
-            | Self::ProductionExcludedFileImported { .. } => true,
+            | Self::ProductionExcludedFileImported { .. }
+            | Self::BuildOutputEntryUnmapped { .. } => true,
             Self::UndeclaredWorkspace
             | Self::MalformedPackageJson { .. }
             | Self::GlobMatchedNoPackageJson { .. }
@@ -468,6 +472,7 @@ impl WorkspaceDiagnosticKind {
             | Self::ClientServerLeakNoClientRoots
             | Self::PublicPackageCandidate { .. }
             | Self::ProductionExcludedFileImported { .. }
+            | Self::BuildOutputEntryUnmapped { .. }
             | Self::ExcludedByDefaultIgnore { .. }
             | Self::PluginConfigUnreadable { .. }
             | Self::PluginEffectNotModeled { .. }
@@ -546,6 +551,7 @@ impl WorkspaceDiagnosticKind {
             | Self::ClientServerLeakNoClientRoots
             | Self::PublicPackageCandidate { .. }
             | Self::ProductionExcludedFileImported { .. }
+            | Self::BuildOutputEntryUnmapped { .. }
             | Self::ExcludedByDefaultIgnore { .. }
             | Self::NoSourceFilesAnalyzed { .. }
             | Self::FileScoresUnavailable { .. }

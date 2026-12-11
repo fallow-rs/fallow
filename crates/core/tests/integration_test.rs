@@ -933,6 +933,8 @@ mod issue_5335_public_package_candidate;
 mod issue_5366_setup_wrapper_receiver;
 #[path = "integration_test/issue_609_velite.rs"]
 mod issue_609_velite;
+#[path = "integration_test/issue_6247_build_output_entry_unmapped.rs"]
+mod issue_6247_build_output_entry_unmapped;
 #[path = "integration_test/issue_704_auto_import_components.rs"]
 mod issue_704_auto_import_components;
 #[path = "integration_test/issue_739_script_auto_imports.rs"]
