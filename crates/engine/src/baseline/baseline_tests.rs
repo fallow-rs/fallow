@@ -2374,6 +2374,7 @@ fn stale_suppression_baseline_keys_include_missing_reason_state() {
         missing_reason: false,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         actions: crate::results::StaleSuppression::actions_for(false),
         effective_severity: None,
     };
@@ -2530,6 +2531,7 @@ fn line_free_suppression(
         missing_reason: false,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         finding_id: None,
         actions: Vec::new(),
         effective_severity: None,

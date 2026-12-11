@@ -1786,6 +1786,7 @@ fn suppression_footer_names_a_stale_count_only_above_zero() {
         missing_reason: false,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         finding_id: None,
         actions: Vec::new(),
         effective_severity: None,

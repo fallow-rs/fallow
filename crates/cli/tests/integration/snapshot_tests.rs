@@ -934,6 +934,7 @@ fn json_stale_suppression_unknown_kind_snapshot() {
         missing_reason: false,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         actions: StaleSuppression::actions_for(false),
         effective_severity: None,
     });
@@ -952,6 +953,7 @@ fn json_stale_suppression_unknown_kind_snapshot() {
         missing_reason: false,
         next_line_kinds: Vec::new(),
         next_line_blank: false,
+        evidence: None,
         actions: StaleSuppression::actions_for(false),
         effective_severity: None,
     });

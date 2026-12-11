@@ -174,6 +174,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         semantic_test_side_files: _,
         semantic_framework_contracts: _,
         constant_parameter_candidates: _,
+        suppressed_semantic_groups,
     } = results;
 
     if let Some(inventory) = shared_state {
@@ -282,6 +283,9 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         (&f.violation.path, f.violation.line)
     });
     retain_lines(stale_suppressions, scope, |f| (&f.path, f.line));
+    retain_lines(suppressed_semantic_groups, scope, |g| {
+        (&g.stale_entry.path, g.stale_entry.line)
+    });
 
     duplicate_export_aliases.retain(|f| {
         let alias = &f.alias;

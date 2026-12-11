@@ -611,6 +611,7 @@ mod severity_gate {
             semantic_test_side_files: _,
             semantic_framework_contracts: _,
             constant_parameter_candidates: _,
+            suppressed_semantic_groups: _,
             // No editor surface in v1: TypeScript already strikes deprecated
             // names through in the editor. The finding is for cleanup sweeps
             // and JSON consumers.
@@ -1248,6 +1249,7 @@ mod severity_gate {
                             missing_reason: false,
                             next_line_kinds: Vec::new(),
                             next_line_blank: false,
+                            evidence: None,
                             actions: fallow_api::editor_results::StaleSuppression::actions_for(
                                 false,
                             ),

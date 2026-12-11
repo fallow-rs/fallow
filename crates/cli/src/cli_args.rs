@@ -1178,9 +1178,12 @@ pub enum Command {
     ///
     /// Lists every `fallow-ignore-next-line` and `fallow-ignore-file` marker in
     /// analyzed files with line, kind, level, and reason, plus project totals
-    /// and stale-suppression cross-references. Always exits 0. Supports
-    /// `--root`, `--format` (`human` or `json`), `--workspace`,
-    /// `--changed-workspaces`, `--changed-since`, and `--quiet`.
+    /// and stale-suppression cross-references. Exits 0 on normal inventory
+    /// output; exits 2 on invalid input or when `--type-aware-require complete`
+    /// fails. Supports `--root`, `--format` (`human` or `json`), `--workspace`,
+    /// `--changed-workspaces`, `--changed-since`, `--type-aware`,
+    /// `--no-type-aware`, `--type-aware-project`, `--type-aware-require`, and
+    /// `--quiet`.
     Suppressions {
         /// Only list suppressions in the specified files (repeatable).
         #[arg(long, value_name = "PATH")]

@@ -3,19 +3,20 @@
 //! Lists every `fallow-ignore-next-line` / `fallow-ignore-file` marker present
 //! in analyzed files, grouped per file with line, kind, level, and reason,
 //! plus project totals and a stale cross-reference. A governance surface, not
-//! a detector: the command always exits 0.
+//! a detector: exits 0 on normal inventory output, and exits 2 on invalid
+//! input or when `--type-aware-require complete` fails.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fallow_config::{OutputFormat, ResolvedConfig};
+use fallow_config::{OutputFormat, ResolvedConfig, Severity};
 use fallow_output::{
     SuppressionInventoryFile, SuppressionInventoryLevel, SuppressionInventoryOutput,
     SuppressionInventoryOutputInput, build_suppression_inventory_output,
     serialize_suppression_inventory_json_output,
 };
-use fallow_types::results::ActiveSuppression;
+use fallow_types::results::{ActiveSuppression, AnalysisResults};
 
 use crate::error::emit_input_error;
 
@@ -32,6 +33,35 @@ pub struct SuppressionsOptions<'a> {
     pub changed_workspaces: Option<&'a str>,
     pub changed_since: Option<&'a str>,
     pub file: &'a [PathBuf],
+    /// `--type-aware` / `--no-type-aware` override.
+    pub type_aware: Option<bool>,
+    /// Explicit `--type-aware-project` paths.
+    pub type_aware_projects: &'a [PathBuf],
+    /// Explicit `--type-aware-require` completeness policy.
+    pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
+}
+
+/// Dispatch `fallow suppressions` from the parsed CLI context.
+pub fn run_from_dispatch(dispatch: &crate::DispatchContext<'_>, file: &[PathBuf]) -> ExitCode {
+    let pending = match dispatch.begin_run() {
+        Ok(pending) => pending,
+        Err(code) => return code,
+    };
+    let cli = dispatch.cli;
+    run_suppressions(&SuppressionsOptions {
+        root: dispatch.root,
+        output: dispatch.output,
+        json_style: dispatch.json_style,
+        quiet: dispatch.quiet,
+        run: crate::cli_production::DeadCodeRun::new(dispatch, &pending),
+        workspace: cli.workspace.as_deref(),
+        changed_workspaces: cli.changed_workspaces.as_deref(),
+        changed_since: cli.changed_since.as_deref(),
+        file,
+        type_aware: cli.type_aware_override(),
+        type_aware_projects: &cli.type_aware_project,
+        type_aware_require: cli.type_aware_require.map(Into::into),
+    })
 }
 
 /// Run the `fallow suppressions` subcommand. Read-only inventory: exits 0
@@ -42,10 +72,24 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
     if let Err(code) = validate_suppressions_output(opts.output) {
         return code;
     }
-    let (run, config) = match load_suppressions_config(opts) {
+    let (run, mut config) = match load_suppressions_config(opts) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
+    if let Err(code) = crate::check::apply_type_aware_overrides_from(
+        Some(run.run()),
+        opts.output,
+        &crate::check::TypeAwareRequest {
+            enabled: opts.type_aware,
+            config_override: None,
+            projects: opts.type_aware_projects,
+            require: opts.type_aware_require,
+            issue_filters_active: false,
+        },
+        &mut config,
+    ) {
+        return code;
+    }
     let session = match crate::cli_production::open_session(run, &config) {
         Ok(session) => session,
         Err(err) => return emit_input_error(&format!("Analysis error: {err}"), opts.output),
@@ -53,17 +97,22 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
     // The dead-code execute path is what populates `active_suppressions` and
     // `stale_suppressions`; presence capture is uniform across all suppression
     // kinds (complexity and code-duplication markers included).
-    let results = match session.analyze_dead_code_with_artifacts(false, false) {
+    let mut results = match session.analyze_dead_code_with_artifacts(false, false) {
         Ok(artifacts) => artifacts.results,
         Err(err) => return emit_input_error(&format!("Analysis error: {err}"), opts.output),
     };
 
-    let mut active = results.active_suppressions;
+    let mut active = std::mem::take(&mut results.active_suppressions);
     if let Err(code) =
         apply_suppression_scopes(&mut active, opts, &session.config().workspace_patterns)
     {
         return code;
     }
+    let stale_unchecked_kinds =
+        match refine_suppressed_staleness(&mut config, &mut results, &active, opts) {
+            Ok(kinds) => kinds,
+            Err(code) => return code,
+        };
     crate::requests::measure_changed_since_scope(session.files());
     crate::telemetry::note_result_count(active.len());
 
@@ -77,6 +126,7 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
         // dispatch for every command, so the broader reader would publish an
         // applied `diff-filter` this command never consulted.
         request_outcomes: crate::requests::changed_since_request_outcomes(),
+        stale_unchecked_kinds,
     });
 
     let elapsed = start.elapsed();
@@ -104,6 +154,74 @@ fn load_suppressions_config<'a>(
     opts: &SuppressionsOptions<'a>,
 ) -> Result<(fallow_engine::resolved_run::Runnable<'a>, ResolvedConfig), ExitCode> {
     crate::cli_production::dead_code_config(opts.run)
+}
+
+/// Refine scoped suppressed refinable candidates via the type-aware companion
+/// when `typeAware.enabled` is active, returning any candidate kinds whose
+/// type-aware staleness could not be verified (degradation, capacity, or
+/// unresolved project/symbol).
+fn refine_suppressed_staleness(
+    config: &mut ResolvedConfig,
+    results: &mut AnalysisResults,
+    active: &[ActiveSuppression],
+    opts: &SuppressionsOptions<'_>,
+) -> Result<Vec<String>, ExitCode> {
+    if !config.type_aware.enabled || results.suppressed_semantic_groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    let scoped_markers: rustc_hash::FxHashSet<(&Path, u32)> = active
+        .iter()
+        .map(|s| (s.path.as_path(), s.comment_line))
+        .collect();
+    results.suppressed_semantic_groups.retain(|group| {
+        scoped_markers.contains(&(group.stale_entry.path.as_path(), group.stale_entry.line))
+            && config
+                .resolve_rules_for_path(&group.stale_entry.path)
+                .stale_suppressions
+                != Severity::Off
+    });
+    if results.suppressed_semantic_groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    // `fallow suppressions` reports only the suppression inventory, so drop
+    // unsuppressed candidates before refinement to dedicate the full query
+    // budget to scoped suppressed markers.
+    results.unused_class_members.clear();
+    results.unused_exports.clear();
+    results.unused_types.clear();
+    results.test_only_exports.clear();
+
+    let type_aware_projects: Vec<PathBuf> = config
+        .type_aware
+        .projects
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    if let Err(error) = fallow_api::refine_type_aware_results_with_config(
+        config,
+        results,
+        &type_aware_projects,
+        &[],
+        true,
+        false,
+        false,
+    ) {
+        crate::type_aware_degrade::degrade_dead_code(&error, config, opts.quiet, opts.output)?;
+    }
+
+    let mut unchecked: Vec<String> = results
+        .suppressed_semantic_groups
+        .iter()
+        .flat_map(|group| {
+            group
+                .candidates
+                .iter()
+                .map(|c| c.issue_kind_kebab().to_owned())
+        })
+        .collect();
+    unchecked.sort_unstable();
+    unchecked.dedup();
+    Ok(unchecked)
 }
 
 /// Apply `--changed-since`, `--workspace` / `--changed-workspaces`, and
@@ -236,6 +354,16 @@ fn print_suppressions_human(
                     .dimmed()
             );
         }
+        if !output.summary.stale_unchecked_kinds.is_empty() {
+            eprintln!(
+                "  {}",
+                format!(
+                    "The stale count could not verify type-aware staleness for: {}.",
+                    output.summary.stale_unchecked_kinds.join(", ")
+                )
+                .dimmed()
+            );
+        }
     }
 }
 
@@ -326,6 +454,9 @@ mod tests {
             changed_workspaces: None,
             changed_since: None,
             file: &[],
+            type_aware: None,
+            type_aware_projects: &[],
+            type_aware_require: None,
         }
     }
 

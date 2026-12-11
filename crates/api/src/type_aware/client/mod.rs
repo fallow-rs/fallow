@@ -56,7 +56,11 @@ use fallow_types::semantic::{DEFERRED_PROJECT_CONFIG_HASH, SemanticFrameworkRela
 use gap_reason::{CandidateExplanationInput, candidate_explanation};
 use meta_merge::semantic_completeness_rank;
 pub use meta_merge::{merge_semantic_identity, merge_type_aware_meta};
-use queries::{DeadCodeRequestScope, build_dead_code_queries, query_supports_guarded_fix};
+#[cfg(test)]
+use queries::build_dead_code_queries;
+use queries::{
+    DeadCodeRequestScope, build_dead_code_queries_for_scope, query_supports_guarded_fix,
+};
 use reconcile::apply_dead_code_response;
 #[cfg(test)]
 use reconcile::semantic_only_candidate_stays_hidden;
@@ -451,15 +455,7 @@ struct TypeCouplingEdgeData {
     evidence: EvidenceLocation,
 }
 
-enum QueryTarget {
-    ClassMember(usize),
-    UnusedExport(usize),
-    UnusedType(usize),
-    TestOnlyExport(usize),
-    ApiSurface { unrequested_candidate_count: usize },
-    TypeCoupling,
-    PublicSignatures,
-}
+use queries::QueryTarget;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct LocalCapacity {
@@ -650,7 +646,7 @@ fn refine_dead_code_results_with_transport(
     mut transport: SemanticRequestTransport<'_>,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     let DeadCodeRequestScope {
-        entry_points,
+        entry_points: _,
         include_symbol_use,
         include_private_type_leaks,
         type_coupling,
@@ -670,14 +666,7 @@ fn refine_dead_code_results_with_transport(
         mut queries,
         mut targets,
         capacity,
-    } = build_dead_code_queries(
-        &canonical_root,
-        results,
-        entry_points,
-        include_symbol_use,
-        include_private_type_leaks,
-        type_coupling,
-    )?;
+    } = build_dead_code_queries_for_scope(&canonical_root, results, scope)?;
     let requested_capabilities = [
         include_symbol_use.then_some(SemanticCapability::SymbolUse),
         include_private_type_leaks.then_some(SemanticCapability::ApiSurface),

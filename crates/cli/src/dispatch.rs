@@ -1060,22 +1060,7 @@ fn dispatch_suppressions_command(
     dispatch: &DispatchContext<'_>,
     file: &[std::path::PathBuf],
 ) -> ExitCode {
-    let cli = dispatch.cli;
-    let pending = match dispatch.begin_run() {
-        Ok(pending) => pending,
-        Err(code) => return code,
-    };
-    suppressions::run_suppressions(&suppressions::SuppressionsOptions {
-        root: dispatch.root,
-        output: dispatch.output,
-        json_style: dispatch.json_style,
-        quiet: dispatch.quiet,
-        run: DeadCodeRun::new(dispatch, &pending),
-        workspace: cli.workspace.as_deref(),
-        changed_workspaces: cli.changed_workspaces.as_deref(),
-        changed_since: cli.changed_since.as_deref(),
-        file,
-    })
+    suppressions::run_from_dispatch(dispatch, file)
 }
 
 fn dispatch_guard_command(dispatch: &DispatchContext<'_>, files: &[String]) -> ExitCode {

@@ -49,10 +49,18 @@ pub(super) fn run_test_only_export_detector(
                 module.file_id,
                 export.span.start,
             );
-            if input
-                .suppressions
-                .is_suppressed(module.file_id, line, IssueKind::TestOnlyExport)
-            {
+            if input.suppressions.suppress_refinable_candidate(
+                module.file_id,
+                line,
+                IssueKind::TestOnlyExport,
+                None,
+                || crate::results::SuppressedSemanticCandidate::TestOnlyExport {
+                    path: module.path.clone(),
+                    export_name: export.name.to_string(),
+                    line,
+                    col,
+                },
+            ) {
                 return None;
             }
             let importer_paths: Vec<&Path> = candidate

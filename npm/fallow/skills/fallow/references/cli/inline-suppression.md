@@ -12,6 +12,8 @@ The `/* */`, JSDoc `/** */` and preserved `/*! */` block forms work the same way
 
 A range marker (`fallow-ignore-start`, `fallow-ignore-end`) must be on its own line and supports only `code-duplication`. The reason goes on the start marker. A range marker in a string or template literal does not count. `fallow dupes` reports a range marker with a problem (an end with no start, a nested start, a start with no end, no kind, another kind, or a marker that shares its line with code) in `range_marker_problems`, and `fallow suppressions` lists ranges with `level: "range"` and `end_line`.
 
+When `typeAware.enabled` is active, dead-code analysis and `fallow suppressions` refine suppressed `unused-class-member`, `unused-export`, `unused-type`, and `test-only-export` markers after unsuppressed candidates within the query budget. A marker becomes a stale suppression with `evidence: "type-aware"` and `auto_fixable: false` only when type-aware analysis proves every suppressed candidate under it is used or contract-preserved. `fallow suppressions` honors `--type-aware`, `--no-type-aware`, `--type-aware-project`, and `--type-aware-require`, lists unverified kinds in `summary.stale_unchecked_kinds` when refinement degrades or skips groups, and exits 2 on invalid input or a `--type-aware-require complete` failure.
+
 ## Valid Issue Type Tokens
 
 `unused-file`, `unused-export`, `unused-type`, `unused-dependency`, `unused-dev-dependency`, `unused-enum-member`, `unused-class-member`, `unused-store-member`, `unresolved-import`, `unlisted-dependency`, `duplicate-export`, `circular-dependency`, `re-export-cycle`, `boundary-violation`, `policy-violation`, `unused-optional-dependency`, `type-only-dependency`, `test-only-dependency`, `code-duplication`

@@ -3,7 +3,7 @@
 
 use crate::suppress::closest_known_kind_name;
 
-use super::{StaleSuppression, SuppressionOrigin};
+use super::{StaleSuppression, StaleSuppressionEvidence, SuppressionOrigin};
 
 impl StaleSuppression {
     /// Produce a human-readable description of this stale suppression.
@@ -80,8 +80,16 @@ impl StaleSuppression {
                             "'{kind}' is not a recognized fallow issue kind. Other tokens on this line still apply."
                         ),
                     },
-                    Some(kind) => format!("no {kind} issue found {scope}{}", self.next_line_hint()),
-                    None => format!("no issues found {scope}{}", self.next_line_hint()),
+                    Some(kind) => format!(
+                        "no {kind} issue found {scope}{}{}",
+                        self.next_line_hint(),
+                        self.evidence_hint()
+                    ),
+                    None => format!(
+                        "no issues found {scope}{}{}",
+                        self.next_line_hint(),
+                        self.evidence_hint()
+                    ),
                 }
             }
             SuppressionOrigin::JsdocTag { export_name, .. } => {
@@ -90,6 +98,14 @@ impl StaleSuppression {
                 }
                 format!("{export_name} is now used")
             }
+        }
+    }
+
+    /// The type-aware provenance suffix, or an empty string for syntactic findings.
+    fn evidence_hint(&self) -> &'static str {
+        match self.evidence {
+            Some(StaleSuppressionEvidence::TypeAware) => "; confirmed live by type-aware analysis",
+            None => "",
         }
     }
 
@@ -144,7 +160,8 @@ impl StaleSuppression {
             SuppressionOrigin::Comment { .. } | SuppressionOrigin::JsdocTag { .. }
                 if self.missing_reason
                     || !self.next_line_kinds.is_empty()
-                    || self.next_line_blank =>
+                    || self.next_line_blank
+                    || self.evidence.is_some() =>
             {
                 format!("{} ({})", self.description(), self.explanation())
             }

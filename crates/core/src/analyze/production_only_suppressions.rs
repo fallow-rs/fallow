@@ -20,7 +20,7 @@ use rustc_hash::FxHashSet;
 
 use crate::discover::FileId;
 use crate::graph::{ExportSymbol, ModuleGraph, ModuleNode};
-use crate::results::{StaleSuppression, UnusedMember};
+use crate::results::{StaleSuppression, SuppressedSemanticCandidate, UnusedMember};
 use crate::suppress::{IssueKind, Suppression, SuppressionContext};
 
 use super::members::{
@@ -44,28 +44,97 @@ const MEMBER_KINDS: [IssueKind; 5] = [
 /// suppression that only production mode needs. A `stale-suppression`
 /// comment then hides the stale findings that it covers (issue #5580).
 pub(super) fn append_stale(input: &mut PostDetectionInput<'_, '_>) {
-    let stale = find_stale(input);
+    let production_members: OnceCell<ProductionMemberView> = OnceCell::new();
+    let stale = find_stale(input, &production_members);
     input.results.stale_suppressions.extend(stale);
     input
         .suppressions
         .hide_stale_findings(input.graph, &mut input.results.stale_suppressions);
+    if input.config.type_aware.enabled {
+        let groups = input
+            .suppressions
+            .collect_refinable_stale_candidates_except(
+                input.graph,
+                input.config,
+                |file_id, suppression, candidates| {
+                    is_suppression_needed_in_production(
+                        input,
+                        file_id,
+                        suppression,
+                        candidates,
+                        &production_members,
+                    )
+                },
+            );
+        super::semantic_scope::attach_suppressed_candidates(
+            input.results,
+            input.graph,
+            input.config,
+            groups,
+        );
+    }
 }
 
 /// Collect the stale suppressions of this run, without a suppression that
 /// only production mode needs.
-fn find_stale(input: &PostDetectionInput<'_, '_>) -> Vec<StaleSuppression> {
-    let (graph, config) = (input.graph, input.config);
-    let production_members: OnceCell<ProductionMemberView> = OnceCell::new();
+fn find_stale(
+    input: &PostDetectionInput<'_, '_>,
+    production_members: &OnceCell<ProductionMemberView>,
+) -> Vec<StaleSuppression> {
     input
         .suppressions
-        .find_stale_except(graph, config, |file_id, suppression| {
-            is_needed_in_production(
-                graph,
-                config,
-                input.line_offsets_by_file,
+        .find_stale_except(input.graph, input.config, |file_id, suppression| {
+            is_suppression_needed_in_production(
+                input,
                 file_id,
                 suppression,
-            ) || is_member_needed_in_production(input, file_id, suppression, &production_members)
+                &[],
+                production_members,
+            )
+        })
+}
+
+fn is_suppression_needed_in_production(
+    input: &PostDetectionInput<'_, '_>,
+    file_id: FileId,
+    suppression: &Suppression,
+    covered_candidates: &[SuppressedSemanticCandidate],
+    production_members: &OnceCell<ProductionMemberView>,
+) -> bool {
+    is_needed_in_production(
+        input.graph,
+        input.config,
+        input.line_offsets_by_file,
+        file_id,
+        suppression,
+    ) || is_member_needed_in_production(
+        input,
+        file_id,
+        suppression,
+        covered_candidates,
+        production_members,
+    )
+}
+
+/// Whether `member` is already represented in `covered_candidates` (so its
+/// production-only need will be decided by type-aware refinement rather than
+/// treating it as an unrefined production-only sibling).
+fn candidate_covers_member(
+    covered_candidates: &[SuppressedSemanticCandidate],
+    kind: IssueKind,
+    member: &UnusedMember,
+) -> bool {
+    kind == IssueKind::UnusedClassMember
+        && covered_candidates.iter().any(|candidate| {
+            matches!(
+                candidate,
+                SuppressedSemanticCandidate::ClassMember(existing)
+                    if existing.path == member.path
+                        && existing.parent_name == member.parent_name
+                        && existing.member_name == member.member_name
+                        && existing.line == member.line
+                        && existing.col == member.col
+            )
         })
 }
 
@@ -79,6 +148,7 @@ fn is_member_needed_in_production(
     input: &PostDetectionInput<'_, '_>,
     file_id: FileId,
     suppression: &Suppression,
+    covered_candidates: &[SuppressedSemanticCandidate],
     production_members: &OnceCell<ProductionMemberView>,
 ) -> bool {
     let (graph, config) = (input.graph, input.config);
@@ -116,6 +186,7 @@ fn is_member_needed_in_production(
         unused_members_of_kind(&view.unused, kind).any(|member| {
             member.path == module.path
                 && suppression.matches_issue_kind(member.line, kind)
+                && !candidate_covers_member(covered_candidates, kind, member)
                 && module.exports.iter().any(|export| {
                     export.name.to_string() == member.parent_name
                         && has_production_reference(graph, config, export)

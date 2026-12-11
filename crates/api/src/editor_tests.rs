@@ -663,6 +663,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
     EditorAnalysisResults {
         constant_parameter_candidates: fallow_types::results::ConstantParameterCandidates::default(
         ),
+        suppressed_semantic_groups: Vec::new(),
         shared_state: None,
         unused_files: vec![UnusedFileFinding::with_actions(UnusedFile {
             path: "/f.ts".into(),
@@ -949,6 +950,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
             missing_reason: false,
             next_line_kinds: Vec::new(),
             next_line_blank: false,
+            evidence: None,
             actions: super::editor_results::StaleSuppression::actions_for(false),
             effective_severity: None,
         }],

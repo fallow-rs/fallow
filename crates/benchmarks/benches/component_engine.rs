@@ -340,6 +340,7 @@ fn suppression_inventory_json(fixture: &WarmEngineFixture) -> serde_json::Value 
         stale: &analysis.results.stale_suppressions,
         root: &fixture.fixture.root,
         request_outcomes: None,
+        stale_unchecked_kinds: Vec::new(),
     });
     serialize_suppression_inventory_json_output(output, None)
         .expect("suppression inventory JSON serialization succeeds")

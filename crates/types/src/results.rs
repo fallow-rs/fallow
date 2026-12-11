@@ -571,6 +571,11 @@ pub struct AnalysisResults {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub constant_parameter_candidates: ConstantParameterCandidates,
+    /// Suppressed refinable candidates grouped by suppression marker for the
+    /// optional type-aware stale-suppression pass.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub suppressed_semantic_groups: Vec<SuppressedSemanticGroup>,
 }
 
 #[expect(
@@ -747,6 +752,7 @@ struct AnalysisResultsMetadataMergeParts {
     semantic_test_side_files: rustc_hash::FxHashSet<PathBuf>,
     semantic_framework_contracts: Vec<crate::semantic::SemanticFrameworkContract>,
     constant_parameter_candidates: ConstantParameterCandidates,
+    suppressed_semantic_groups: Vec<SuppressedSemanticGroup>,
 }
 
 macro_rules! counted_analysis_result_fields {
@@ -1766,7 +1772,8 @@ impl AnalysisResults {
         self.sort_unused_dependency_overrides();
     }
 
-    fn sort_stale_suppressions(&mut self) {
+    /// Sort stale-suppression findings deterministically by path, line, and column.
+    pub fn sort_stale_suppressions(&mut self) {
         self.stale_suppressions.sort_by(|a, b| {
             a.path
                 .cmp(&b.path)

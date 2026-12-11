@@ -2,6 +2,10 @@
 
 use super::*;
 use crate::type_aware::manifest::supports_guarded_fix;
+use fallow_types::results::{StaleSuppression, SuppressedSemanticCandidate};
+
+#[path = "project_metadata.rs"]
+mod project_metadata;
 
 pub(super) fn apply_dead_code_response(
     root: &Path,
@@ -28,6 +32,8 @@ struct DeadCodeResponsePlan {
     remove_exports: BTreeSet<usize>,
     remove_types: BTreeSet<usize>,
     remove_test_only: BTreeSet<usize>,
+    new_stale_suppressions: Vec<StaleSuppression>,
+    keep_unchecked_suppressed_groups: BTreeSet<usize>,
     api_surface: Option<ApiSurfaceMutation>,
     outcome: SemanticDeadCodeOutcome,
 }
@@ -50,8 +56,29 @@ impl DeadCodeResponsePlan {
         retain_unconfirmed(&mut results.unused_exports, &self.remove_exports);
         retain_unconfirmed(&mut results.unused_types, &self.remove_types);
         retain_unconfirmed(&mut results.test_only_exports, &self.remove_test_only);
+        let emitted_stale = self.new_stale_suppressions.len();
+        if emitted_stale > 0 {
+            results
+                .stale_suppressions
+                .extend(self.new_stale_suppressions);
+            results.sort_stale_suppressions();
+            results.suppression_count = results.suppression_count.saturating_sub(emitted_stale);
+        }
+        let mut group_index = 0_usize;
+        results.suppressed_semantic_groups.retain(|_| {
+            let keep = self.keep_unchecked_suppressed_groups.contains(&group_index);
+            group_index += 1;
+            keep
+        });
         self.outcome
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SuppressedCandidateVerdict {
+    Refuted,
+    RetainedConfirmedOrAbstained,
+    Unresolved,
 }
 
 #[derive(Default)]
@@ -63,6 +90,7 @@ struct CandidateResponsePlan {
     confirmed_exports: BTreeSet<usize>,
     confirmed_types: BTreeSet<usize>,
     confirmed_test_only: BTreeSet<usize>,
+    suppressed_verdicts: FxHashMap<usize, Vec<SuppressedCandidateVerdict>>,
     candidate_decisions: Vec<SemanticCandidateDecision>,
     decision_stats: CandidateDecisionStats,
 }
@@ -167,6 +195,43 @@ impl CandidateResponsePlan {
         Ok(())
     }
 
+    fn record_suppressed(&mut self, group_index: usize, verdict: SuppressedCandidateVerdict) {
+        self.suppressed_verdicts
+            .entry(group_index)
+            .or_default()
+            .push(verdict);
+    }
+
+    fn resolve_suppressed_groups(
+        &self,
+        results: &AnalysisResults,
+    ) -> (Vec<StaleSuppression>, BTreeSet<usize>) {
+        let mut new_stale = Vec::new();
+        let mut unchecked = BTreeSet::new();
+        for (group_index, group) in results.suppressed_semantic_groups.iter().enumerate() {
+            let Some(verdicts) = self.suppressed_verdicts.get(&group_index) else {
+                unchecked.insert(group_index);
+                continue;
+            };
+            if verdicts.len() != group.candidates.len() {
+                unchecked.insert(group_index);
+                continue;
+            }
+            if verdicts
+                .iter()
+                .all(|&verdict| verdict == SuppressedCandidateVerdict::Refuted)
+            {
+                let mut entry = group.stale_entry.clone();
+                entry.mark_type_aware();
+                new_stale.push(entry);
+            } else if !verdicts.contains(&SuppressedCandidateVerdict::RetainedConfirmedOrAbstained)
+            {
+                unchecked.insert(group_index);
+            }
+        }
+        (new_stale, unchecked)
+    }
+
     fn hide_unverified_class_candidates(&mut self, results: &AnalysisResults) {
         let planned_class_decisions = self
             .class_decisions
@@ -211,6 +276,8 @@ fn build_dead_code_response_plan(
         completeness,
         &mut planned,
     );
+    let (new_stale_suppressions, keep_unchecked_suppressed_groups) =
+        planned.candidates.resolve_suppressed_groups(results);
     Ok(DeadCodeResponsePlan {
         class_decisions: planned.candidates.class_decisions,
         export_decisions: planned.candidates.export_decisions,
@@ -219,6 +286,8 @@ fn build_dead_code_response_plan(
         remove_exports: planned.candidates.confirmed_exports,
         remove_types: planned.candidates.confirmed_types,
         remove_test_only: planned.candidates.confirmed_test_only,
+        new_stale_suppressions,
+        keep_unchecked_suppressed_groups,
         api_surface: planned.api_surface_mutation,
         outcome: SemanticDeadCodeOutcome {
             type_aware,
@@ -235,103 +304,211 @@ fn plan_response_results(
     reconciliation: DeadCodeReconciliation<'_>,
     response: &SemanticResponse,
 ) -> Result<PlannedResponse, TypeAwareError> {
-    let request = reconciliation.request;
-    let targets = reconciliation.targets;
-    let mut candidates = CandidateResponsePlan::default();
-    let mut api_surface = None;
-    let mut api_surface_mutation = None;
-    let mut type_coupling = None;
-    let mut public_signatures = None;
-    let mut query_summaries = Vec::new();
-    let mut source_cache = FxHashMap::default();
-    let scope = super::response_path::ResponseScope::new(root);
-    let reachable_files = results
-        .semantic_reachable_files
-        .iter()
-        .filter_map(|path| protocol_path(root, path).ok())
-        .collect::<BTreeSet<_>>();
-    let production_files = production_files(root, results, &reachable_files);
+    let mut planned = PlannedResponse {
+        candidates: CandidateResponsePlan::default(),
+        api_surface: None,
+        api_surface_mutation: None,
+        type_coupling: None,
+        public_signatures: None,
+        query_summaries: Vec::new(),
+    };
+    let mut ctx = PlanResultContext {
+        root,
+        results,
+        response,
+        request: reconciliation.request,
+        scope: super::response_path::ResponseScope::new(root),
+        scope_files: ScopeFiles::from_results(root, results),
+        source_cache: FxHashMap::default(),
+    };
 
     for result in &response.results {
-        let Some(target) = targets.get(&result.query_id) else {
+        let Some(target) = reconciliation.targets.get(&result.query_id) else {
             continue;
         };
-        let query = request
-            .queries
+        plan_single_result(&mut ctx, target, result, &mut planned)?;
+    }
+    Ok(planned)
+}
+
+struct PlanResultContext<'a> {
+    root: &'a Path,
+    results: &'a AnalysisResults,
+    response: &'a SemanticResponse,
+    request: &'a SemanticRequest,
+    scope: super::response_path::ResponseScope,
+    scope_files: ScopeFiles,
+    source_cache: FxHashMap<PathBuf, Vec<u8>>,
+}
+
+fn plan_single_result(
+    ctx: &mut PlanResultContext<'_>,
+    target: &QueryTarget,
+    result: &SemanticQueryResponse,
+    planned: &mut PlannedResponse,
+) -> Result<(), TypeAwareError> {
+    let query = ctx
+        .request
+        .queries
+        .iter()
+        .find(|query| query.id() == result.query_id)
+        .ok_or_else(|| {
+            TypeAwareError::from(format!(
+                "type-aware response query {} had no matching request",
+                result.query_id
+            ))
+        })?;
+    let mut summary = query_summary(result);
+    let mut decode = |fix_supported: bool| {
+        decode_candidate_decision(
+            ctx.root,
+            &ctx.scope,
+            query,
+            result,
+            fix_supported,
+            &mut ctx.source_cache,
+        )
+    };
+    let bounds = EvidenceBounds {
+        raw_count: result.evidence.len(),
+        limit: ctx.request.evidence_limit,
+    };
+    let retain = |decision, summary: &mut SemanticQuerySummary| {
+        retain_non_crediting_evidence(decision, bounds, &ctx.scope_files.reachable, summary)
+    };
+    match target {
+        QueryTarget::ClassMember(index) => {
+            let fix_supported = query_supports_guarded_fix(query)
+                && supports_guarded_fix(&ctx.response.backend, &ctx.response.backend_version);
+            let decision = retain(decode(fix_supported)?, &mut summary);
+            planned
+                .candidates
+                .record_class(ctx.results, *index, decision)?;
+        }
+        QueryTarget::UnusedExport(index) => {
+            let decision = retain(decode(false)?, &mut summary);
+            planned
+                .candidates
+                .record_export(ctx.results, *index, decision)?;
+        }
+        QueryTarget::UnusedType(index) => {
+            let decision = retain(decode(false)?, &mut summary);
+            planned
+                .candidates
+                .record_type(ctx.results, *index, decision)?;
+        }
+        QueryTarget::TestOnlyExport(index) => {
+            planned.candidates.record_test_only(
+                ctx.results,
+                *index,
+                decode(false)?,
+                &ctx.scope_files.production,
+            )?;
+        }
+        QueryTarget::SuppressedCandidate {
+            group_index,
+            candidate_index,
+        } => {
+            let verdict = classify_suppressed_verdict(
+                ctx.results,
+                (*group_index, *candidate_index),
+                decode(false)?,
+                bounds,
+                &ctx.scope_files,
+                &mut summary,
+            )?;
+            planned.candidates.record_suppressed(*group_index, verdict);
+            return Ok(());
+        }
+        QueryTarget::ApiSurface {
+            unrequested_candidate_count,
+        } => {
+            let (mut surface, mutation) = plan_api_surface(ctx.root, query, result)?;
+            if *unrequested_candidate_count > 0 {
+                add_capacity_gap(&mut summary, &mut surface, *unrequested_candidate_count);
+            }
+            planned.api_surface = Some(surface);
+            planned.api_surface_mutation = Some(mutation);
+        }
+        QueryTarget::TypeCoupling => {
+            planned.type_coupling = Some(decode_type_coupling(ctx.response, result)?);
+        }
+        QueryTarget::PublicSignatures => {
+            planned.public_signatures =
+                super::public_signatures::decode(query, result, &ctx.response.projects);
+            return Ok(());
+        }
+    }
+    planned.query_summaries.push(summary);
+    Ok(())
+}
+
+struct ScopeFiles {
+    reachable: BTreeSet<PathBuf>,
+    production: BTreeSet<PathBuf>,
+}
+
+impl ScopeFiles {
+    fn from_results(root: &Path, results: &AnalysisResults) -> Self {
+        let reachable = results
+            .semantic_reachable_files
             .iter()
-            .find(|query| query.id() == result.query_id)
-            .ok_or_else(|| {
-                TypeAwareError::from(format!(
-                    "type-aware response query {} had no matching request",
-                    result.query_id
-                ))
-            })?;
-        let mut summary = query_summary(result);
-        let mut decode = |fix_supported: bool| {
-            decode_candidate_decision(
-                root,
-                &scope,
-                query,
-                result,
-                fix_supported,
-                &mut source_cache,
-            )
-        };
-        let bounds = EvidenceBounds {
-            raw_count: result.evidence.len(),
-            limit: request.evidence_limit,
-        };
-        let retain = |decision, summary: &mut SemanticQuerySummary| {
-            retain_non_crediting_evidence(decision, bounds, &reachable_files, summary)
-        };
-        match target {
-            QueryTarget::ClassMember(index) => {
-                let fix_supported = query_supports_guarded_fix(query)
-                    && supports_guarded_fix(&response.backend, &response.backend_version);
-                let decision = retain(decode(fix_supported)?, &mut summary);
-                candidates.record_class(results, *index, decision)?;
-            }
-            QueryTarget::UnusedExport(index) => {
-                let decision = retain(decode(false)?, &mut summary);
-                candidates.record_export(results, *index, decision)?;
-            }
-            QueryTarget::UnusedType(index) => {
-                let decision = retain(decode(false)?, &mut summary);
-                candidates.record_type(results, *index, decision)?;
-            }
-            QueryTarget::TestOnlyExport(index) => {
-                let decision = decode(false)?;
-                candidates.record_test_only(results, *index, decision, &production_files)?;
-            }
-            QueryTarget::ApiSurface {
-                unrequested_candidate_count,
-            } => {
-                let (mut surface, mutation) = plan_api_surface(root, query, result)?;
-                if *unrequested_candidate_count > 0 {
-                    add_capacity_gap(&mut summary, &mut surface, *unrequested_candidate_count);
-                }
-                api_surface = Some(surface);
-                api_surface_mutation = Some(mutation);
-            }
-            QueryTarget::TypeCoupling => {
-                type_coupling = Some(decode_type_coupling(response, result)?);
-            }
-            QueryTarget::PublicSignatures => {
-                public_signatures =
-                    super::public_signatures::decode(query, result, &response.projects);
-                continue;
+            .filter_map(|path| protocol_path(root, path).ok())
+            .collect::<BTreeSet<_>>();
+        let production = production_files(root, results, &reachable);
+        Self {
+            reachable,
+            production,
+        }
+    }
+}
+
+fn classify_suppressed_verdict(
+    results: &AnalysisResults,
+    (group_index, candidate_index): (usize, usize),
+    decision: SemanticCandidateDecision,
+    bounds: EvidenceBounds,
+    scope_files: &ScopeFiles,
+    summary: &mut SemanticQuerySummary,
+) -> Result<SuppressedCandidateVerdict, TypeAwareError> {
+    let candidate = results
+        .suppressed_semantic_groups
+        .get(group_index)
+        .and_then(|group| group.candidates.get(candidate_index))
+        .ok_or_else(|| {
+            TypeAwareError::from("type-aware suppressed target no longer exists".to_string())
+        })?;
+    let verdict = match candidate {
+        SuppressedSemanticCandidate::TestOnlyExport { .. } => {
+            if production_use_found(&decision, &scope_files.production) {
+                SuppressedCandidateVerdict::Refuted
+            } else if decision.decision == SemanticCandidateDecisionKind::RetainedUnresolved {
+                SuppressedCandidateVerdict::Unresolved
+            } else {
+                SuppressedCandidateVerdict::RetainedConfirmedOrAbstained
             }
         }
-        query_summaries.push(summary);
-    }
-    Ok(PlannedResponse {
-        candidates,
-        api_surface,
-        api_surface_mutation,
-        type_coupling,
-        public_signatures,
-        query_summaries,
-    })
+        SuppressedSemanticCandidate::ClassMember(_)
+        | SuppressedSemanticCandidate::UnusedExport(_)
+        | SuppressedSemanticCandidate::UnusedType(_) => {
+            let decision =
+                retain_non_crediting_evidence(decision, bounds, &scope_files.reachable, summary);
+            match decision.decision {
+                SemanticCandidateDecisionKind::ConfirmedUsed
+                | SemanticCandidateDecisionKind::ContractPreserved => {
+                    SuppressedCandidateVerdict::Refuted
+                }
+                SemanticCandidateDecisionKind::ConfirmedNoStaticReferences
+                | SemanticCandidateDecisionKind::RetainedAbstained => {
+                    SuppressedCandidateVerdict::RetainedConfirmedOrAbstained
+                }
+                SemanticCandidateDecisionKind::RetainedUnresolved => {
+                    SuppressedCandidateVerdict::Unresolved
+                }
+            }
+        }
+    };
+    Ok(verdict)
 }
 
 /// The reachable files that are not test-side. Only a use in one of these
@@ -343,7 +520,14 @@ fn production_files(
 ) -> BTreeSet<PathBuf> {
     // Without the test-side files, a read in a test would count as a
     // production read, so nothing may refute a finding.
-    if results.test_only_exports.is_empty() || results.semantic_test_side_files.is_empty() {
+    let has_test_only = !results.test_only_exports.is_empty()
+        || results.suppressed_semantic_groups.iter().any(|group| {
+            group
+                .candidates
+                .iter()
+                .any(|c| matches!(c, SuppressedSemanticCandidate::TestOnlyExport { .. }))
+        });
+    if !has_test_only || results.semantic_test_side_files.is_empty() {
         return BTreeSet::new();
     }
     let test_side = results
@@ -385,7 +569,11 @@ fn response_completeness(
     let mut completeness = aggregate_completeness(response.results.iter().filter(|result| {
         !matches!(
             reconciliation.targets.get(&result.query_id),
-            Some(QueryTarget::PublicSignatures | QueryTarget::TypeCoupling)
+            Some(
+                QueryTarget::PublicSignatures
+                    | QueryTarget::TypeCoupling
+                    | QueryTarget::SuppressedCandidate { .. },
+            )
         )
     }));
     if completeness == SemanticCompleteness::Complete
@@ -453,7 +641,13 @@ fn build_type_aware_outcome(
     let candidate_count = request
         .queries
         .iter()
-        .filter(|query| matches!(query, SemanticQuery::SymbolUse { .. }))
+        .filter(|query| {
+            matches!(query, SemanticQuery::SymbolUse { .. })
+                && !matches!(
+                    reconciliation.targets.get(&query.id()),
+                    Some(QueryTarget::SuppressedCandidate { .. })
+                )
+        })
         .count()
         + local_capacity.unrequested_symbol_count;
     decision_stats.abstained += local_capacity.unrequested_symbol_count;
@@ -468,7 +662,12 @@ fn build_type_aware_outcome(
         backend_family: response.backend.clone(),
         completeness,
     });
-    let projects = project_metadata(response.projects);
+    let projects = project_metadata::build(
+        response.projects,
+        request,
+        reconciliation.targets,
+        &response.results,
+    );
     TypeAwareOutcome {
         meta: TypeAwareMeta {
             call_evidence: None,
@@ -506,33 +705,6 @@ fn build_type_aware_outcome(
         },
         warnings,
     }
-}
-
-fn project_metadata(projects: Vec<SemanticProjectResponse>) -> Vec<TypeAwareProjectMeta> {
-    projects
-        .into_iter()
-        .map(|project| TypeAwareProjectMeta {
-            config: project.config,
-            source: project.source,
-            status: project.status,
-            candidate_count: project.candidate_count,
-            confirmed_used_count: project.confirmed_used_count,
-            contract_preserved_count: project.contract_preserved_count,
-            no_static_references_count: project.no_static_references_count,
-            fix_eligible_count: project.fix_eligible_count,
-            unresolved_count: project.unresolved_count,
-            abstained_count: project.abstained_count,
-            blocking_diagnostic_count: project.blocking_diagnostic_count,
-            source_file_count: project.source_file_count,
-            program_reused: Some(project.program_reused),
-            program_shared_across_queries: Some(project.program_reused),
-            program_reused_from_previous_snapshot: project.program_reused_from_previous_snapshot,
-            snapshot_revision: project.snapshot_revision,
-            invalidation_kind: project.invalidation_kind,
-            reason_code: project.reason_code,
-            abstain_reason: None,
-        })
-        .collect()
 }
 
 fn evidence_is_reachable(
@@ -1602,3 +1774,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "reconcile_suppressed_tests.rs"]
+mod suppressed_tests;

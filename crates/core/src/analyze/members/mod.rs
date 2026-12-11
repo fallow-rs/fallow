@@ -1103,6 +1103,9 @@ impl MemberReportContext<'_, '_> {
             member,
             self.input.suppressions,
             self.input.line_offsets_by_file,
+            self.input
+                .entry_exports_config
+                .is_none_or(|c| c.rules.unused_class_members != fallow_config::Severity::Off),
         ) else {
             return;
         };
@@ -1608,6 +1611,10 @@ fn should_skip_export_member_scan(
             && !graph.has_namespace_import(module.file_id))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "member suppression check keeps rule activation explicit"
+)]
 fn build_unsuppressed_unused_member(
     file_id: FileId,
     path: &Path,
@@ -1615,6 +1622,7 @@ fn build_unsuppressed_unused_member(
     member: &MemberInfo,
     suppressions: &SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
+    class_member_rule_active: bool,
 ) -> Option<UnusedMember> {
     let (line, col) = byte_offset_to_line_col(line_offsets_by_file, file_id, member.span.start);
     let issue_kind = match member.kind {
@@ -1626,18 +1634,26 @@ fn build_unsuppressed_unused_member(
         MemberKind::StoreMember => IssueKind::UnusedStoreMember,
         MemberKind::NamespaceMember => IssueKind::UnusedNamespaceMember,
     };
-    if suppressions.is_suppressed(file_id, line, issue_kind) {
-        return None;
-    }
-
-    Some(UnusedMember {
+    let build = || UnusedMember {
         path: path.to_path_buf(),
         parent_name: export_name.to_string(),
         member_name: member.name.clone(),
         kind: member.kind,
         line,
         col,
-    })
+    };
+    let suppressed = if issue_kind == IssueKind::UnusedClassMember && class_member_rule_active {
+        suppressions.suppress_refinable_candidate(file_id, line, issue_kind, None, || {
+            crate::results::SuppressedSemanticCandidate::ClassMember(build())
+        })
+    } else {
+        suppressions.is_suppressed(file_id, line, issue_kind)
+    };
+    if suppressed {
+        return None;
+    }
+
+    Some(build())
 }
 
 fn should_skip_member_for_unused_report(member: &MemberInfo, ctx: &MemberSkipContext<'_>) -> bool {

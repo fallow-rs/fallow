@@ -60,6 +60,16 @@ const fn default_true() -> bool {
     true
 }
 
+/// Evidence beyond syntactic analysis that proved a suppression stale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum StaleSuppressionEvidence {
+    /// Type-aware analysis confirmed the suppressed symbol is live or
+    /// contract-preserved.
+    TypeAware,
+}
+
 /// A suppression comment or JSDoc tag that no longer matches any issue.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -86,6 +96,11 @@ pub struct StaleSuppression {
     /// blank. The marker applies only to the line directly after it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub next_line_blank: bool,
+    /// Evidence beyond syntactic analysis that proved this suppression stale.
+    /// Absent for syntactic stale suppressions so their wire bytes stay
+    /// unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<StaleSuppressionEvidence>,
     /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
     /// `~<k>` suffix when several findings of one type share an identity.
     /// Line and column are not inputs, so the id survives line shifts,
@@ -111,6 +126,30 @@ impl StaleSuppression {
     /// Build the typed action list for this suppression finding.
     #[must_use]
     pub fn actions_for(missing_reason: bool) -> Vec<IssueAction> {
+        Self::actions_with_note(missing_reason, None)
+    }
+
+    /// Build the non-auto-fixable action list for a type-aware stale
+    /// suppression finding.
+    #[must_use]
+    pub fn actions_for_type_aware() -> Vec<IssueAction> {
+        Self::actions_with_note(
+            false,
+            Some(
+                "Only stale under type-aware analysis; syntactic runs without --type-aware still report the suppressed symbol."
+                    .to_string(),
+            ),
+        )
+    }
+
+    /// Mark this finding as proved stale by type-aware analysis, keeping its
+    /// actions non-auto-fixable.
+    pub fn mark_type_aware(&mut self) {
+        self.evidence = Some(StaleSuppressionEvidence::TypeAware);
+        self.actions = Self::actions_for_type_aware();
+    }
+
+    fn actions_with_note(missing_reason: bool, note: Option<String>) -> Vec<IssueAction> {
         let (kind, description) = if missing_reason {
             (
                 FixActionType::AddSuppressionReason,
@@ -126,7 +165,7 @@ impl StaleSuppression {
             kind,
             auto_fixable: false,
             description: description.to_string(),
-            note: None,
+            note,
             available_in_catalogs: None,
             suggested_target: None,
         })];
@@ -142,5 +181,90 @@ impl StaleSuppression {
             }));
         }
         actions
+    }
+}
+
+/// A suppression marker consumed only by type-aware refinable syntactic
+/// candidates.
+///
+/// The type-aware pass queries each candidate in `candidates` after
+/// unsuppressed candidates within the remaining query budget. It emits
+/// `stale_entry` only when every candidate in the group is refuted.
+#[derive(Debug, Clone)]
+pub struct SuppressedSemanticGroup {
+    /// The stale-suppression finding to emit when every candidate is refuted.
+    pub stale_entry: StaleSuppression,
+    /// The refinable symbols suppressed by this marker.
+    pub candidates: Vec<SuppressedSemanticCandidate>,
+}
+
+/// One suppressed syntactic finding that type-aware `symbol-use` can refute.
+#[derive(Debug, Clone)]
+pub enum SuppressedSemanticCandidate {
+    /// A suppressed `unused-class-member` candidate.
+    ClassMember(UnusedMember),
+    /// A suppressed `unused-export` candidate.
+    UnusedExport(UnusedExport),
+    /// A suppressed `unused-type` candidate.
+    UnusedType(UnusedExport),
+    /// A suppressed `test-only-export` candidate.
+    TestOnlyExport {
+        /// File declaring the export.
+        path: PathBuf,
+        /// Exported symbol name.
+        export_name: String,
+        /// 1-based declaration line.
+        line: u32,
+        /// 0-based byte column.
+        col: u32,
+    },
+}
+
+impl SuppressedSemanticCandidate {
+    /// The kebab-case issue kind token of this candidate.
+    #[must_use]
+    pub const fn issue_kind_kebab(&self) -> &'static str {
+        match self {
+            Self::ClassMember(_) => "unused-class-member",
+            Self::UnusedExport(_) => "unused-export",
+            Self::UnusedType(_) => "unused-type",
+            Self::TestOnlyExport { .. } => "test-only-export",
+        }
+    }
+
+    /// Sort key for deterministic query ordering within a group.
+    #[must_use]
+    pub fn sort_key(&self) -> (&Path, u32, u32, &'static str, &str, &str) {
+        match self {
+            Self::ClassMember(m) => (
+                m.path.as_path(),
+                m.line,
+                m.col,
+                self.issue_kind_kebab(),
+                m.parent_name.as_str(),
+                m.member_name.as_str(),
+            ),
+            Self::UnusedExport(e) | Self::UnusedType(e) => (
+                e.path.as_path(),
+                e.line,
+                e.col,
+                self.issue_kind_kebab(),
+                "",
+                e.export_name.as_str(),
+            ),
+            Self::TestOnlyExport {
+                path,
+                export_name,
+                line,
+                col,
+            } => (
+                path.as_path(),
+                *line,
+                *col,
+                self.issue_kind_kebab(),
+                "",
+                export_name.as_str(),
+            ),
+        }
     }
 }

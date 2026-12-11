@@ -1055,6 +1055,12 @@ fn apply_catalog_override_rules(results: &mut AnalysisResults, config: &Resolved
             rules.stale_suppressions != Severity::Off
         }
     });
+    results.suppressed_semantic_groups.retain(|g| {
+        config
+            .resolve_rules_for_path(&g.stale_entry.path)
+            .stale_suppressions
+            != Severity::Off
+    });
     results.unresolved_catalog_references.retain(|r| {
         config
             .resolve_rules_for_path(&r.reference.path)
@@ -1231,6 +1237,9 @@ fn clear_base_suppression_and_framework(results: &mut AnalysisResults, rules: &R
             rules.stale_suppressions != Severity::Off
         }
     });
+    if rules.stale_suppressions == Severity::Off {
+        results.suppressed_semantic_groups.clear();
+    }
     if rules.invalid_client_export == Severity::Off {
         results.invalid_client_exports.clear();
     }

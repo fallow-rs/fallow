@@ -341,6 +341,7 @@ export interface StaleSuppressionFinding {
   line: number;
   col: number;
   issue_kind?: string;
+  evidence?: 'type-aware';
   actions?: AnalysisAction[];
   [key: string]: unknown;
 }

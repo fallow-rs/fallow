@@ -1009,6 +1009,7 @@ mod tests {
             missing_reason: false,
             next_line_kinds: Vec::new(),
             next_line_blank: false,
+            evidence: None,
             actions: fallow_types::results::StaleSuppression::actions_for(false),
             effective_severity: Some(fallow_types::output_dead_code::EffectiveSeverity::Error),
         }
