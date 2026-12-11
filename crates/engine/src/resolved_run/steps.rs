@@ -109,6 +109,7 @@ pub(crate) fn scope_cache_dir_to_root(config: &mut ResolvedConfig) -> bool {
 
 /// Resolve `config` for `root` and collect its workspace metadata. A
 /// workspace discovery error is an error.
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn mode_entry(
     root: &Path,
     config: FallowConfig,
@@ -118,7 +119,9 @@ pub(crate) fn mode_entry(
     mode_entry_with_rule_pack_root(root, root, config, options, env)
 }
 
-/// [`mode_entry`], reading `rulePacks` from `rule_pack_root`.
+/// Resolve `config` for `root`, reading `rulePacks` from `rule_pack_root`,
+/// and collect its workspace metadata. A workspace discovery error is an
+/// error.
 pub(crate) fn mode_entry_with_rule_pack_root(
     root: &Path,
     rule_pack_root: &Path,
@@ -141,6 +144,7 @@ pub(crate) fn mode_entry_with_rule_pack_root(
 }
 
 /// [`mode_entry`], with no workspaces when the workspace discovery fails.
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn mode_entry_lossy(
     root: &Path,
     config: FallowConfig,
@@ -150,7 +154,8 @@ pub(crate) fn mode_entry_lossy(
     mode_entry_lossy_with_rule_pack_root(root, root, config, options, env)
 }
 
-/// [`mode_entry_lossy`], reading `rulePacks` from `rule_pack_root`.
+/// Resolve `config` for `root`, reading `rulePacks` from `rule_pack_root`,
+/// with no workspaces when workspace discovery fails.
 pub(crate) fn mode_entry_lossy_with_rule_pack_root(
     root: &Path,
     rule_pack_root: &Path,
