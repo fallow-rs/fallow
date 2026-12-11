@@ -1,0 +1,8 @@
+{
+  "name": "issue-6220-sentry-tanstackstart",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@sentry/tanstackstart-react": "^11.0.0"
+  }
+}

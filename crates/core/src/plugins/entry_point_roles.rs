@@ -57,6 +57,7 @@ pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "rsbuild",
     "rspack",
     "sanity",
+    "sentry",
     "solid-start",
     "supabase",
     "sveltekit",
