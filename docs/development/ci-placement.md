@@ -264,8 +264,9 @@ without a push trigger therefore passes `save-if: 'false'`. `release.yml` keeps
 its caches, because a re-run of a failed release job reuses them.
 `release-validation.yml`
 saves only for a release or a manual run on `main`, not for its weekly run.
-`PGO Validate` does not cache its fixtures. `scripts/workflow-policy.test.mjs`
-checks this rule.
+`PGO Validate` and `PGO Release Profile` call `.github/actions/pgo-train`
+with `save-cache: 'false'`: they restore the caches of the release but never
+save one. `scripts/workflow-policy.test.mjs` checks this rule.
 
 The `Check` jobs used the target cache of mr-boxington (mbx) 2.0 from
 2026-12-04 to 2026-12-07. Each save on `main` made the entry larger: it grew

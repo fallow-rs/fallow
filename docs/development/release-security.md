@@ -11,7 +11,7 @@ creates, moves, or publishes Git tags or GitHub Releases.
 |---|---|---|
 | `release-context` | Bind the dispatch to `main`, the release version, and an absent tag | Read only |
 | `pgo-plan` | Select the PGO mode: reuse the profiles of the release pull request run, train, or off | Read only, plus `actions: read` |
-| `pgo-profile` | Build an instrumented binary, train the PGO profile on pinned public fixtures, and upload only the profile. In `reuse` mode, copy the profile of the planned run | Read only, plus `actions: read` |
+| `pgo-profile` | Build an instrumented binary, train the PGO profile on pinned public fixtures, and upload only the profile. In `reuse` mode, copy the profile from the `pgo-staged-profiles` artifact of this run | Read only |
 | `build` | Build unsigned binaries, archives, and NAPI addons | Read only |
 | `authenticode` | Add an Authenticode signature to the Windows executables and NAPI addons, then replace their build artifacts | Artifact Signing OIDC in `windows-signing` |
 | `sign` | Sign downloaded raw binaries and stage npm binary payloads on fresh runners | Artifact signing only |
@@ -271,25 +271,33 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   branch of this repository: a fork pull request with the same branch name
   does not train. It checks out the head commit of the pull request and
   never saves a cache, so it cannot change a cache that the release restores.
-- Read an artifact of another run only in the `pgo-profile` reuse step, and
-  only `pgo-profile-<target>` of the run that `pgo-plan` selected.
-  `scripts/workflow-policy.test.mjs` checks this. The read is safe for these
-  reasons:
+- Read an artifact of another run only in `pgo-plan`, and only the
+  `pgo-profile-<target>` artifacts of the run that it selected. No
+  `download-artifact` step reads another run. `scripts/workflow-policy.test.mjs`
+  checks this. The read is safe for these reasons:
   - A profile only steers the optimization of code that the release commit
     holds. It adds no code and no dependency.
   - The producing run had no credentials, so a compromised fixture could not
     write anywhere but its own artifacts.
-  - `pgo-plan` accepts only a run on `chore/release-<tag>` of this
-    repository whose head commit has the Git tree of the release commit. So
-    the run trained the same sources, scripts, and workflow steps as a
-    `train` mode release would.
+  - `pgo-plan` accepts only the first attempt of a run on
+    `chore/release-<tag>` of this repository whose head commit has the Git
+    tree of the release commit. So the run trained the same sources,
+    scripts, and workflow steps as a `train` mode release would.
+  - `pgo-plan` requires exactly one artifact per target name, with the
+    `workflow_run.id` of that run. It downloads each artifact by its
+    immutable ID and checks the `sha256` digest that GitHub stores. A rerun
+    or a later upload cannot change the content that the release uses.
   - The `build` job keeps its profile match check. A profile for other
     sources fails the leg.
 
   A person with write access can push a branch with that name, but that
   person can also change the release commit itself. The job token of
-  `pgo-profile` gets `actions: read` for this download. That scope reads
-  workflow runs and artifacts only, and gives no write access.
+  `pgo-plan` gets `actions: read` for the REST download. That scope reads
+  workflow runs and artifacts only, and gives no write access. `pgo-plan`
+  uploads the checked profiles as `pgo-staged-profiles` of the release run.
+  The `pgo-profile` legs read only that artifact, by the ID that `pgo-plan`
+  gives, and need no `actions: read`. The name `pgo-staged-profiles` must not
+  match a download pattern of a later job.
 - Keep `build` outside the `release` environment, with no signing credential.
   Upload raw binary data only as `unsigned-binaries-<platform>`, separately from
   the existing release archives and NAPI addons. Each `sign` matrix runner is

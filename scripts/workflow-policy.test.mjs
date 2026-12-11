@@ -1145,7 +1145,7 @@ test("workflows without a push trigger never save a Rust cache", () => {
   const checked = [];
   for (const file of readdirSync(".github/workflows").filter((name) => name.endsWith(".yml"))) {
     const workflow = readWorkflow(join(".github/workflows", file));
-    if (!workflow.includes("uses: ./.github/actions/setup-rust")) continue;
+    if (!/uses: \.\/\.github\/actions\/(?:setup-rust|pgo-train)\n/u.test(workflow)) continue;
     const triggers = [...indentedBlock(workflow, "on", 0).matchAll(/^ {2}([a-z_]+):/gmu)].map(
       (match) => match[1],
     );
@@ -1170,12 +1170,21 @@ test("workflows without a push trigger never save a Rust cache", () => {
       assert.ok(body.includes(input), `${file}:${index + 1} needs ${input.trim()}`);
     });
     assert.equal(steps, workflow.split("uses: ./.github/actions/setup-rust").length - 1, file);
+    // The training action saves the Rust and fixture caches unless the
+    // caller passes `save-cache: 'false'`.
+    const trainSteps = workflow
+      .split(/^\s+- (?=name: |uses: )/mu)
+      .filter((step) => /uses: \.\/\.github\/actions\/pgo-train\n/u.test(step));
+    for (const step of trainSteps) {
+      assert.match(step, /^\s+save-cache: 'false'$/mu, `${file} trains with a cache save`);
+    }
   }
   // A parser that misses the triggers of a known file would skip it silently.
   for (const file of [
     "branch-coverage.yml",
     "ecosystem-full.yml",
     "oracle-seeds.yml",
+    "pgo-release-profile.yml",
     "pgo-validate.yml",
     "release-validation.yml",
   ])
@@ -2764,10 +2773,12 @@ test("release trains one PGO profile per PGO target and can build without it", (
     }
     for (const [, pattern] of block.matchAll(/^\s+pattern: (.+)$/gmu)) {
       const prefix = pattern.replace(/\*.*$/u, "");
-      assert.ok(
-        !"pgo-instrumented-".startsWith(prefix),
-        `${job} downloads ${pattern}, which matches the instrumented binary`,
-      );
+      for (const internal of ["pgo-instrumented-", "pgo-staged-profiles"]) {
+        assert.ok(
+          !internal.startsWith(prefix),
+          `${job} downloads ${pattern}, which matches the internal ${internal} artifact`,
+        );
+      }
     }
   }
 
@@ -2816,6 +2827,9 @@ test("release reuses the PGO profiles of the release pull request only through t
   const steps = workflowSteps(profileJob);
   const step = (name) => steps.find((candidate) => candidate.startsWith(`name: ${name}\n`));
 
+  const planSteps = workflowSteps(plan);
+  const planStep = (name) => planSteps.find((candidate) => candidate.startsWith(`name: ${name}\n`));
+
   // The plan only reads runs, artifacts and commits.
   assert.match(plan, /if: \$\{\{ !inputs\.auth_check \}\}\n/u);
   assert.match(plan, /^ {4}needs: release-context$/mu);
@@ -2828,6 +2842,32 @@ test("release reuses the PGO profiles of the release pull request only through t
   assert.match(plan, /--sha "\$GITHUB_SHA"/u);
   assert.match(plan, /--tag "\$TAG_NAME"/u);
   assert.match(plan, /--wait-minutes 75\b/u);
+  assert.match(plan, /--stage-dir "\$RUNNER_TEMP\/pgo-staged"\n/u);
+
+  // The plan stages the profiles in this run before it reports `reuse`. A
+  // failed upload gives `train`, so the build never waits on a lost profile.
+  const stage = planStep("Upload staged PGO profiles");
+  assert.ok(stage, "the plan uploads the staged profiles");
+  assert.match(stage, /id: stage\n/u);
+  assert.match(stage, /if: steps\.plan\.outputs\.mode == 'reuse'\n/u);
+  assert.match(stage, /continue-on-error: true\n/u);
+  assert.match(
+    stage,
+    /name: pgo-staged-profiles\n\s+path: \$\{\{ runner\.temp \}\}\/pgo-staged\n\s+if-no-files-found: error\n/u,
+  );
+  const result = planStep("Decide the PGO mode");
+  assert.ok(result, "the plan decides the mode after the upload");
+  assert.match(result, /UPLOAD_OUTCOME: \$\{\{ steps\.stage\.outcome \}\}/u);
+  assert.match(result, /STAGED_ID: \$\{\{ steps\.stage\.outputs\.artifact-id \}\}/u);
+  assert.match(
+    result,
+    /if \[ "\$UPLOAD_OUTCOME" = success \] && \[\[ "\$STAGED_ID" =~ \^\[0-9\]\+\$ \]\]; then\n\s+staged="\$STAGED_ID"\n\s+else\n(?:\s+echo .*\n)\s+mode=train\n/u,
+  );
+  assert.match(plan, /^ {6}mode: \$\{\{ steps\.result\.outputs\.mode \}\}$/mu);
+  assert.match(
+    plan,
+    /^ {6}staged-artifact-id: \$\{\{ steps\.result\.outputs\.staged-artifact-id \}\}$/mu,
+  );
   const planCode = plan
     .split("\n")
     .filter((line) => !isIgnoredLine(line))
@@ -2851,36 +2891,52 @@ test("release reuses the PGO profiles of the release pull request only through t
     profileJob,
     /container: \$\{\{ needs\.pgo-plan\.outputs\.mode == 'train' && matrix\.container \|\| '' \}\}\n/u,
   );
-  assert.match(
-    profileJob,
-    /permissions:\n\s+contents: read\n(?:\s+#.*\n)*\s+actions: read\n\s+outputs:/u,
-  );
+  // A leg reads only artifacts of this run, so it needs no `actions: read`.
+  assert.match(profileJob, /permissions:\n\s+contents: read\n\s+outputs:/u);
   const resolve = step("Resolve PGO mode");
   assert.match(resolve, /PGO_MODE: \$\{\{ needs\.pgo-plan\.outputs\.mode \}\}/u);
   assert.match(resolve, /\*\)\n\s+echo "::error::Unknown PGO mode/u, "an unknown mode fails");
-  assert.match(resolve, /\[\[ ! "\$PGO_RUN_ID" =~ \^\[0-9\]\+\$ \]\]/u);
+  assert.match(resolve, /\[\[ ! "\$PGO_STAGED_ID" =~ \^\[0-9\]\+\$ \]\]/u);
   assert.match(pgoTrainCall(profileJob), /if: steps\.mode\.outputs\.mode == 'train'\n/u);
 
-  // Reuse reads exactly the profile of this leg from the planned run and
-  // stores it under the name that the build job downloads.
-  const download = step("Download PGO profile of the release pull request");
+  // Reuse reads the staged set by the artifact ID that pgo-plan uploaded,
+  // and stores the profile of this leg under the name that the build job
+  // downloads.
+  const download = step("Download staged PGO profiles");
+  assert.ok(download, "a reuse leg downloads the staged profiles");
   assert.match(download, /if: steps\.mode\.outputs\.mode == 'reuse'\n/u);
-  assert.match(download, /name: pgo-profile-\$\{\{ matrix\.target \}\}\n/u);
-  assert.match(download, /run-id: \$\{\{ needs\.pgo-plan\.outputs\.run-id \}\}\n/u);
-  assert.match(download, /github-token: \$\{\{ github\.token \}\}\n/u);
-  assert.doesNotMatch(download, /pattern:|merge-multiple:/u);
+  assert.match(
+    download,
+    /artifact-ids: \$\{\{ needs\.pgo-plan\.outputs\.staged-artifact-id \}\}\n\s+path: pgo-staged\n/u,
+  );
+  assert.doesNotMatch(
+    download,
+    /^\s+(?:name|pattern|merge-multiple|run-id|github-token):/mu,
+    "the leg reads only the staged artifact of this run",
+  );
+  const select = step("Select the staged PGO profile");
+  assert.match(select, /if: steps\.mode\.outputs\.mode == 'reuse'\n/u);
+  assert.match(select, /profile="pgo-staged\/\$\{FALLOW_TARGET\}\/fallow\.profdata"/u);
+  assert.match(select, /if \[ ! -s "\$profile" \]; then\n(?:\s+echo .*\n)\s+exit 1\n/u);
   const upload = step("Upload reused PGO profile");
   assert.match(upload, /if: steps\.mode\.outputs\.mode == 'reuse'\n/u);
   assert.match(
     upload,
     /name: pgo-profile-\$\{\{ matrix\.target \}\}\n\s+path: pgo-profile\/fallow\.profdata\n/u,
   );
-  // Only the reuse step reads another run.
+  // No job downloads an artifact of another run. Only pgo-plan reads one,
+  // through the REST API and by artifact ID.
   for (const [job, source] of Object.entries(workflowJobs(workflow))) {
-    const reads = workflowSteps(source).filter(
-      (s) => /actions\/download-artifact@/u.test(s) && /^\s+run-id: /mu.test(s),
-    ).length;
-    assert.equal(reads, job === "pgo-profile" ? 1 : 0, `${job} reads artifacts of another run`);
+    const downloads = workflowSteps(source).filter((candidate) =>
+      /actions\/download-artifact@/u.test(candidate),
+    );
+    for (const read of downloads) {
+      assert.doesNotMatch(
+        read,
+        /^\s+(?:run-id|github-token|repository): /mu,
+        `${job} reads another run`,
+      );
+    }
   }
 });
 
@@ -2908,6 +2964,11 @@ test("pgo-release-profile trains the release legs on release branches only, with
     assert.match(call, /save-cache: 'false'\n/u);
   }
   assert.match(indentedBlock(training, "pgo-profile-cross", 2), /needs: pgo-profile\n/u);
+  // A fork pull request with the same branch name must not share a group.
+  assert.match(
+    indentedBlock(training, "concurrency", 0),
+    /^ {2}group: pgo-release-profile-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}$/mu,
+  );
 
   // No credentials: read access only, no environment, no OIDC, no secrets.
   assert.match(training, /^permissions: \{\}$/mu);
@@ -3014,13 +3075,25 @@ test("pgo-validate gates PGO on the held-out fixtures for the PGO paths", async 
   assert.deepEqual(listedPaths(pullRequest), PGO_PATHS, "the detector lists the same paths");
   assert.match(workflow, /^ {2}workflow_dispatch:$/mu);
   assert.match(workflow, /^permissions: \{\}$/mu);
-  assert.match(train, /scripts\/pgo-train\.sh/u);
-  assert.match(train, /components: llvm-tools/u);
-  assert.ok(train.includes(PGO_GENERATE_RUSTFLAGS), "the training build must equal release.yml");
-  assert.doesNotMatch(
-    train,
-    PROFILE_LTO_OVERRIDE,
-    "a profile LTO override breaks the profile match",
+  // The gate trains through the action of the release, so a broken action
+  // fails here first. An inline trainer would test another path.
+  const trainCall = pgoTrainCall(train);
+  const releaseCall = pgoTrainCall(indentedBlock(release, "pgo-profile", 2));
+  for (const input of ["target", "cache-key"]) {
+    const line = new RegExp(`^\\s+${input}: .+$`, "mu");
+    assert.equal(
+      trainCall.match(line)?.[0],
+      releaseCall.match(line)?.[0],
+      `${input} of release.yml`,
+    );
+  }
+  assert.match(trainCall, /stage: build-and-train\n/u);
+  assert.match(trainCall, /save-cache: 'false'\n/u);
+  assert.doesNotMatch(train, /cargo build|pgo-train\.sh|setup-rust/u, "no inline trainer");
+  assert.match(
+    compare,
+    /name: pgo-profile-\$\{\{ matrix\.target \}\}\n\s+path: target\/pgo-profile\n/u,
+    "compare reads the profile that the action uploads",
   );
   assert.deepEqual(trainFixtures, ["preact", "fastify", "zod", "vue-core", "svelte"]);
   for (const heldOut of ["query", "vite", "astro"]) {
@@ -3031,6 +3104,7 @@ test("pgo-validate gates PGO on the held-out fixtures for the PGO paths", async 
   for (const leg of PGO_VALIDATED_LEGS) {
     const validateTrain = matrixEntry(train, leg.target);
     assert.ok(validateTrain, `${leg.target} needs a training leg`);
+    assert.equal(leg.trainOs, undefined, `${leg.target} must train on its build runner`);
     assert.match(validateTrain, new RegExp(`os: ${leg.os}\\n`, "u"));
     assert.equal(
       validateTrain.match(/container: (.+)/u)?.[1],

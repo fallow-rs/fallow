@@ -24,8 +24,10 @@ on:
       - 'CHANGELOG.md'
   workflow_dispatch:
 
+# A pull request run groups by its number, so a fork pull request with the
+# same branch name cannot cancel a release run. A manual run groups by ref.
 concurrency:
-  group: pgo-release-profile-${{ github.head_ref || github.ref }}
+  group: pgo-release-profile-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions: {}

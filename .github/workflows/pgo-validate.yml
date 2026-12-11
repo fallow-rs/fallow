@@ -1,9 +1,11 @@
 name: PGO Validate
 
 # Ship gate for profile-guided optimization (PGO) of the release binaries.
-# The train job makes one profile per gated target with scripts/pgo-train.sh,
-# as the pgo-profile job in release.yml does: x86_64 Linux in the release
-# container, and arm64 macOS on the macos-latest runner. release.yml trains
+# The train job makes one profile per gated target through the
+# .github/actions/pgo-train action, with the same inputs as the pgo-profile
+# job in release.yml: x86_64 Linux in the release container, and arm64 macOS
+# on the macos-latest runner. So a broken training action fails this gate
+# before it fails a release. release.yml trains
 # more targets. Their legs need musl, arm64 Linux or cross-training runners,
 # which run only in a release, not on pull requests. A profile matches
 # only a build for the same target on the same host toolchain, because Cargo
@@ -101,63 +103,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-rust
-        with:
-          save-if: 'false'
-          targets: ${{ matrix.target }}
-          components: llvm-tools
-          cache-key: pgo-validate-instrumented-${{ matrix.target }}
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '26'
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          # pnpm 10 and later switch to the packageManager version of each project.
-          version: 12.6.0
-
-
-      # The fixtures are not cached: GitHub evicts the repository caches
-      # within hours, so a weekly or pull request save is gone before the
-      # next run and only evicts the caches that pull request jobs restore.
-      - name: Fetch training fixtures
-        shell: bash
-        run: node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte
-
-      # A per-target rustflags value in a `--config` file merges with
-      # .cargo/config.toml. Never set a global RUSTFLAGS in this workflow.
-      # Skip LTO through rustflags only, as release.yml does. A profile LTO
-      # change gives new crate hashes and the profile matches almost no function.
-      - name: Build instrumented multicall binary
-        shell: bash
-        env:
-          FALLOW_TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          mkdir -p target
-          printf "[target.%s]\nrustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no']\n" "$FALLOW_TARGET" > target/pgo-generate.toml
-          cargo build --release --locked --target "$FALLOW_TARGET" -p fallow-multicall --config target/pgo-generate.toml
-
+      # The same call as the pgo-profile job in release.yml. The action
+      # uploads the profile as `pgo-profile-<target>` of this run.
       - name: Train PGO profile
-        shell: bash
-        env:
-          FALLOW_TARGET: ${{ matrix.target }}
-        run: |
-          scripts/pgo-train.sh \
-            "target/${FALLOW_TARGET}/release/fallow-multicall" \
-            benchmarks/fixtures/real-world \
-            pgo-profile/fallow.profdata
-          echo "PGO profile (${FALLOW_TARGET}): $(wc -c < pgo-profile/fallow.profdata) bytes" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload PGO profile
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: ./.github/actions/pgo-train
         with:
-          name: pgo-validate-profile-${{ matrix.target }}
-          path: pgo-profile/fallow.profdata
-          if-no-files-found: error
-          retention-days: 7
-          include-hidden-files: false
+          target: ${{ matrix.target }}
+          stage: build-and-train
+          cache-key: pgo-profile-instrumented-${{ matrix.target }}
+          # A pull request or scheduled run must not save a cache.
+          save-cache: 'false'
 
   compare:
     name: Compare (${{ matrix.target }})
@@ -203,7 +158,7 @@ jobs:
       - name: Download PGO profile
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: pgo-validate-profile-${{ matrix.target }}
+          name: pgo-profile-${{ matrix.target }}
           path: target/pgo-profile
 
       # The same mechanism as release.yml: a per-target rustflags value in a

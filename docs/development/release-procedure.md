@@ -708,9 +708,9 @@ check or a binary comparison cannot find the problem.
 The release workflow does these steps:
 
 1. The `pgo-plan` job runs after `release-context` and selects the mode:
-   `reuse`, `train`, or `off`. In `reuse` mode, each `pgo-profile` leg copies
-   the profile of the release pull request run and steps 2 to 4 do not
-   occur. See "Profile from the release pull request". The steps below
+   `reuse`, `train`, or `off`. In `reuse` mode, each `pgo-profile` leg reads
+   the profile that `pgo-plan` staged from the release pull request run, and
+   steps 2 to 4 do not occur. See "Profile from the release pull request". The steps below
    describe `train` mode.
    The `pgo-profile` job runs after `pgo-plan`, with one leg for each
    PGO target. Each leg uses the runner and the container of its build leg.
@@ -775,7 +775,9 @@ trains the same legs with the same steps (`.github/actions/pgo-train`) on the
 head commit of the release pull request. It runs only for a pull request
 from the `chore/release-v*` branch of this repository, or for a manual run on
 such a branch. It has no credentials and only reads the repository. A new
-push to the branch cancels the run of the previous head.
+push to the branch cancels the run of the previous head. The concurrency
+group uses the pull request number, so a fork pull request with the same
+branch name cannot cancel the run.
 
 A profile matches only a build of the same sources: Cargo hashes the crate
 version into each symbol name, so a profile from another version matches
@@ -792,20 +794,42 @@ all of these are true:
 
 - its event is `pull_request` or `workflow_dispatch`;
 - its head repository is this repository;
-- its head commit has the tree of the release commit.
+- its head commit has the tree of the release commit;
+- its `run_attempt` is 1.
 
-The newest successful run with a `pgo-profile-<target>` artifact for every
-PGO target gives `mode=reuse`. When no such run exists and a kept run is
-still running, the script waits for it, for at most 75 minutes. In all other
-cases, and after an API error, it gives `mode=train`, which is the training
-of the release itself. The `pgo` input `false` gives `mode=off`. The job
-summary names the mode, the reason, and the source run.
+A rerun keeps the artifacts of the earlier attempts in the artifact list of
+the run, so one artifact name can then point to two artifacts. A download
+by name takes the newest one. So the script refuses a rerun run. For each
+PGO target, the run must have exactly one `pgo-profile-<target>` artifact.
+That artifact must not be expired, and its `workflow_run.id` must be the ID
+of the run.
+
+The script then stages the profiles of the newest successful run that
+passes these checks:
+
+1. It downloads each artifact by its ID through the REST API
+   (`GET /repos/{repo}/actions/artifacts/{id}/zip`).
+2. It compares the archive with the `sha256` digest that GitHub stores for
+   the artifact.
+3. It extracts `fallow.profdata` and checks its size and CRC.
+4. It writes a non-empty `<stage-dir>/<target>/fallow.profdata` for every
+   target.
+
+`pgo-plan` then uploads the stage as the `pgo-staged-profiles` artifact of
+the release run. Only a complete stage and a successful upload give
+`mode=reuse`. When no run passes the checks and a kept run is still running,
+the script waits for it, for at most 75 minutes. In all other cases, and
+after an API, download, or upload error, `pgo-plan` gives `mode=train`. That
+mode is the training of the release itself. The `pgo` input `false` gives
+`mode=off`. The job summary names the mode, the reason, the source run, and
+the artifact ID of each target.
 
 In `reuse` mode, each `pgo-profile` leg runs on an Ubuntu runner. It
-downloads `pgo-profile-<target>` of the source run and uploads it under the
-same name. The `build` job does not change: it reads the profile of this run,
-and the profile match check of step 7 still fails a profile that does not
-match. `pgo-profile-cross` does no work.
+downloads `pgo-staged-profiles` of this run by the artifact ID that
+`pgo-plan` gives. It does not read another run. It uploads the profile of its
+target as `pgo-profile-<target>`. The `build` job does not change: it reads
+the profile of this run, and the profile match check of step 7 still fails a
+profile that does not match. `pgo-profile-cross` does no work.
 
 To train when the pull request run is missing, failed, or expired, start a
 run on the release branch before the release dispatch:
@@ -911,7 +935,9 @@ query, vite, and astro, then run
 `.cargo/config.toml`, `release.yml`, `pgo-validate.yml`, `Cargo.toml`, or
 `rust-toolchain.toml`. It skips Dependabot Cargo branches, and it runs every
 Sunday on `main`. It trains a profile for the Linux x64 gnu and macOS arm64
-targets with the same script, runners, and container as `release.yml`. The
+targets through `.github/actions/pgo-train`, with the same inputs, runners,
+and container as `release.yml`. So a broken training action fails this gate
+before it fails a release. The
 other PGO targets need runners that run only in a release. It builds
 `fallow-multicall` with and without the profile on Linux x64 and macOS arm64,
 and compares the held-out fixtures query, vite, and astro with interleaved

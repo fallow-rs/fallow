@@ -287,12 +287,15 @@ jobs:
   # Decides where the PGO profiles of this release come from.
   # pgo-release-profile.yml trains them on the head of the release pull
   # request before this workflow starts. scripts/pgo-release-plan.mjs finds
-  # the newest run of that workflow on `chore/release-<tag>` that trained a
-  # commit with the tree of the release commit. It waits for such a run while
-  # it runs. The output `mode` is `reuse` with `run-id` for a successful run
-  # with every profile, `off` when the `pgo` input is false, and `train` in
-  # all other cases, also after an API error. The job only reads workflow
-  # runs, artifacts and commits.
+  # the newest first-attempt run of that workflow on `chore/release-<tag>`
+  # that trained a commit with the tree of the release commit. It waits for
+  # such a run while it runs. The run must have exactly one profile artifact
+  # per target. The script downloads each artifact by its ID, checks it, and
+  # stages the full set. This job then uploads the set as the
+  # `pgo-staged-profiles` artifact of this run. The output `mode` is `reuse`
+  # only after the upload succeeds, `off` when the `pgo` input is false, and
+  # `train` in all other cases, also after an API, download or upload error.
+  # The job token only reads workflow runs, artifacts and commits.
   pgo-plan:
     name: Plan PGO profile
     if: ${{ !inputs.auth_check }}
@@ -305,8 +308,9 @@ jobs:
       # Read the runs and the artifacts of pgo-release-profile.yml.
       actions: read
     outputs:
-      mode: ${{ steps.plan.outputs.mode }}
+      mode: ${{ steps.result.outputs.mode }}
       run-id: ${{ steps.plan.outputs.run-id }}
+      staged-artifact-id: ${{ steps.result.outputs.staged-artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -331,7 +335,44 @@ jobs:
           --sha "$GITHUB_SHA"
           --pgo "$PGO_INPUT"
           --targets x86_64-unknown-linux-gnu,aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-musl,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc
+          --stage-dir "$RUNNER_TEMP/pgo-staged"
           --wait-minutes 75
+
+      # The name must not start with `fallow-`, `npm-`, `unsigned-binaries-`
+      # or `pgo-profile-`, because later jobs download those names.
+      - name: Upload staged PGO profiles
+        id: stage
+        if: steps.plan.outputs.mode == 'reuse'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pgo-staged-profiles
+          path: ${{ runner.temp }}/pgo-staged
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
+
+      # A failed upload falls back to training, so the build still runs.
+      - name: Decide the PGO mode
+        id: result
+        shell: bash
+        env:
+          PLAN_MODE: ${{ steps.plan.outputs.mode }}
+          UPLOAD_OUTCOME: ${{ steps.stage.outcome }}
+          STAGED_ID: ${{ steps.stage.outputs.artifact-id }}
+        run: |
+          mode="$PLAN_MODE"
+          staged=""
+          if [ "$mode" = reuse ]; then
+            if [ "$UPLOAD_OUTCOME" = success ] && [[ "$STAGED_ID" =~ ^[0-9]+$ ]]; then
+              staged="$STAGED_ID"
+            else
+              echo "::warning::The staged PGO profiles failed to upload. The release trains its own profiles."
+              mode=train
+            fi
+          fi
+          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
+          echo "staged-artifact-id=${staged}" >> "$GITHUB_OUTPUT"
 
   # Profile-guided optimization (PGO). In `train` mode, this job builds an
   # instrumented fallow-multicall on the release commit, trains it on the
@@ -344,13 +385,14 @@ jobs:
   # binary. That leg uploads the binary as a `pgo-instrumented-<target>`
   # artifact, and only the pgo-profile-cross job downloads it and trains on a
   # runner of the target architecture. A failure here fails the release.
-  # In `reuse` mode, each leg copies the `pgo-profile-<target>` artifact of
-  # the planned pgo-release-profile.yml run into this run under the same
-  # name, so the build job reads it as a trained profile. The build job still
-  # checks that the profile matches the build. In `off` mode, the job does no
-  # work and the build job compiles without PGO. Only `train` mode needs the
-  # runner and the container of the build leg. The job always runs, so a
-  # skipped job cannot skip the jobs after it.
+  # In `reuse` mode, each leg reads its profile from the
+  # `pgo-staged-profiles` artifact that pgo-plan uploaded to this run. The
+  # leg uploads it as `pgo-profile-<target>`, so the build job reads it as a
+  # trained profile. The build job still checks that the profile matches the
+  # build. In `off` mode, the job does no work and the build job compiles
+  # without PGO. Only `train` mode needs the runner and the container of the
+  # build leg. The job always runs, so a skipped job cannot skip the jobs
+  # after it.
   pgo-profile:
     name: Train PGO profile (${{ matrix.target }})
     if: ${{ !inputs.auth_check }}
@@ -360,8 +402,6 @@ jobs:
     container: ${{ needs.pgo-plan.outputs.mode == 'train' && matrix.container || '' }}
     permissions:
       contents: read
-      # Read the profile artifact of the planned pgo-release-profile.yml run.
-      actions: read
     outputs:
       enabled: ${{ steps.mode.outputs.enabled }}
       mode: ${{ steps.mode.outputs.mode }}
@@ -392,6 +432,7 @@ jobs:
         env:
           PGO_MODE: ${{ needs.pgo-plan.outputs.mode }}
           PGO_RUN_ID: ${{ needs.pgo-plan.outputs.run-id }}
+          PGO_STAGED_ID: ${{ needs.pgo-plan.outputs.staged-artifact-id }}
           FALLOW_TARGET: ${{ matrix.target }}
         run: |
           case "$PGO_MODE" in
@@ -403,8 +444,8 @@ jobs:
               echo "enabled=true" >> "$GITHUB_OUTPUT"
               ;;
             reuse)
-              if [[ ! "$PGO_RUN_ID" =~ ^[0-9]+$ ]]; then
-                echo "::error::The PGO plan gave no run ID for reuse"
+              if [[ ! "$PGO_STAGED_ID" =~ ^[0-9]+$ ]]; then
+                echo "::error::The PGO plan gave no staged artifact for reuse"
                 exit 1
               fi
               echo "enabled=true" >> "$GITHUB_OUTPUT"
@@ -430,16 +471,29 @@ jobs:
           stage: ${{ matrix.train_os && 'build' || 'build-and-train' }}
           cache-key: pgo-profile-instrumented-${{ matrix.target }}
 
-      # The planned run trained a commit with the tree of the release commit
-      # on the same legs. It had no credentials. The token can only read.
-      - name: Download PGO profile of the release pull request
+      # pgo-plan staged the profiles of the planned run in this run. The
+      # artifact ID binds the leg to the exact upload of pgo-plan.
+      - name: Download staged PGO profiles
         if: steps.mode.outputs.mode == 'reuse'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: pgo-profile-${{ matrix.target }}
-          path: pgo-profile
-          run-id: ${{ needs.pgo-plan.outputs.run-id }}
-          github-token: ${{ github.token }}
+          artifact-ids: ${{ needs.pgo-plan.outputs.staged-artifact-id }}
+          path: pgo-staged
+
+      - name: Select the staged PGO profile
+        if: steps.mode.outputs.mode == 'reuse'
+        shell: bash
+        env:
+          FALLOW_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          profile="pgo-staged/${FALLOW_TARGET}/fallow.profdata"
+          if [ ! -s "$profile" ]; then
+            echo "::error::The staged PGO profiles have no profile for ${FALLOW_TARGET}"
+            exit 1
+          fi
+          mkdir -p pgo-profile
+          cp "$profile" pgo-profile/fallow.profdata
 
       - name: Upload reused PGO profile
         if: steps.mode.outputs.mode == 'reuse'
