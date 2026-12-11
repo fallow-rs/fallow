@@ -15148,7 +15148,8 @@ tooling_credit?: (ToolingCredit | null)
  * of the plugin, no package.json key of the plugin, and no package.json
  * script, CI workflow or git hook that runs one of the plugin's packages.
  * The unused-dependency check credits plugin tooling only with such
- * evidence. Absent when the dependency is used or no plugin lists it.
+ * evidence. Absent when the report does not flag the dependency or no
+ * plugin lists it.
  */
 tooling_without_evidence?: string[]
 /**

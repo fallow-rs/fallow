@@ -840,7 +840,8 @@ pub struct DependencyTrace {
     /// of the plugin, no package.json key of the plugin, and no package.json
     /// script, CI workflow or git hook that runs one of the plugin's packages.
     /// The unused-dependency check credits plugin tooling only with such
-    /// evidence. Absent when the dependency is used or no plugin lists it.
+    /// evidence. Absent when the report does not flag the dependency or no
+    /// plugin lists it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tooling_without_evidence: Vec<String>,
     /// The manifests that the unused-dependency check flags for this name,
@@ -914,10 +915,12 @@ impl DependencyTrace {
         }
     }
 
-    /// Name the active plugins that list an unused dependency as tooling
-    /// without evidence of use. A used dependency keeps no such list.
+    /// Name the active plugins that list a reported dependency as tooling
+    /// without evidence of use. Call it after
+    /// [`Self::apply_unused_declarations`]: a dependency that the report does
+    /// not flag keeps no such list, because another rule can credit it.
     pub fn apply_uncredited_tooling(&mut self, plugins: Vec<String>) {
-        if !self.is_used {
+        if !self.is_used && !self.unused_in.is_empty() {
             self.tooling_without_evidence = plugins;
         }
     }

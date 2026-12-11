@@ -224,8 +224,14 @@ pub struct ExternalPluginDef {
     #[serde(default)]
     pub always_used: Vec<String>,
 
-    /// Dependencies that are tooling (used via CLI/config, not source imports).
-    /// These should not be flagged as unused devDependencies.
+    /// Packages that the project uses through CLI commands or config files
+    /// instead of source imports. Fallow marks these packages as used only
+    /// when the project shows evidence of use: a file that matches
+    /// `configPatterns` or `alwaysUsed`, a top-level package.json key named
+    /// after the plugin, or a package.json script, CI workflow or git hook
+    /// that runs one of these packages or one of the exact `enablers`. Plugin
+    /// activation alone is not enough, because a declared package activates
+    /// the plugin.
     #[serde(default)]
     pub tooling_dependencies: Vec<String>,
 

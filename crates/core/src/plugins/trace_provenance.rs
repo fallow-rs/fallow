@@ -1,14 +1,15 @@
 //! What the plugin run knows about files, dependencies and exports beyond
 //! the module graph, collected once per analysis for the trace output.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fallow_types::extract::ExportName;
 use fallow_types::trace::{PluginExportCredit, ToolingCredit, TraceProvenance};
 
 use super::{
-    AggregatedPluginResult, CONFIG_ONLY_EXPORT_NAMES, PathRuleIndex, PluginUsedExportRule,
-    federation_trace_provenance, module_specifiers, push_tooling_trace_credits,
+    AggregatedPluginResult, CONFIG_ONLY_EXPORT_NAMES, PathRuleIndex, PluginToolingEvidence,
+    PluginUsedExportRule, federation_trace_provenance, module_specifiers,
+    push_tooling_trace_credits,
 };
 use crate::discover::DiscoveredFile;
 use crate::extract::ModuleInfo;
@@ -306,6 +307,65 @@ fn push_config_export_provenance(
             if matching.iter().any(|names| names.contains(&name.as_str())) {
                 provenance.push_config_export(relative.to_path_buf(), name);
             }
+        }
+    }
+}
+
+/// Record the credit of each plugin tooling dependency whose plugin found
+/// its own config, or whose package a script, CI workflow or git hook runs.
+///
+/// The unused-dependency check never credits plugin tooling in
+/// `optionalDependencies`, so a name that the manifests list only there gets
+/// no credit.
+pub(super) fn push_plugin_evidence_trace_credits(
+    provenance: &mut TraceProvenance,
+    root: &Path,
+    manifests: &[(PathBuf, serde_json::Value)],
+    plugin_result: &AggregatedPluginResult,
+) {
+    let names_in = |sections: &[&str]| -> rustc_hash::FxHashSet<&str> {
+        let names = manifests.iter().flat_map(|(_, manifest)| {
+            sections
+                .iter()
+                .filter_map(|section| manifest.get(*section)?.as_object())
+        });
+        names
+            .flat_map(|deps| deps.keys().map(String::as_str))
+            .collect()
+    };
+    let declared = names_in(&["dependencies", "devDependencies"]);
+    let optional = names_in(&["optionalDependencies"]);
+    let only_optional = |name: &str| optional.contains(name) && !declared.contains(name);
+    for entry in &plugin_result.plugin_tooling {
+        let Some(evidence) = entry.evidence(&plugin_result.script_used_packages) else {
+            for dependency in entry
+                .dependencies
+                .iter()
+                .filter(|d| declared.contains(d.as_str()))
+            {
+                provenance.push_uncredited_tooling(dependency.clone(), entry.plugin.clone());
+            }
+            continue;
+        };
+        let credit = match evidence {
+            PluginToolingEvidence::OwnConfig(config) => ToolingCredit {
+                reason: "plugin-config".to_owned(),
+                plugin: Some(entry.plugin.clone()),
+                config: Some(config.strip_prefix(root).unwrap_or(config).to_path_buf()),
+                reference: None,
+            },
+            PluginToolingEvidence::Reference(name) => ToolingCredit {
+                reason: "plugin-reference".to_owned(),
+                plugin: Some(entry.plugin.clone()),
+                config: None,
+                reference: Some(name.to_owned()),
+            },
+        };
+        for dependency in &entry.dependencies {
+            if only_optional(dependency) {
+                continue;
+            }
+            provenance.push_tooling_credit(dependency.clone(), credit.clone());
         }
     }
 }

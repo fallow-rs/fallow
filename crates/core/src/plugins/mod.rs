@@ -315,7 +315,12 @@ fn push_tooling_trace_credits(
     plugin_result: &AggregatedPluginResult,
 ) {
     let manifests = read_trace_manifests(root, workspaces);
-    push_plugin_evidence_trace_credits(provenance, root, &manifests, plugin_result);
+    trace_provenance::push_plugin_evidence_trace_credits(
+        provenance,
+        root,
+        &manifests,
+        plugin_result,
+    );
     push_production_tooling_trace_credits(provenance, root, &manifests, plugin_result);
     push_types_trace_credits(provenance, plugin_result);
     push_catalogue_trace_credits(provenance, root, &manifests, plugin_result);
@@ -351,59 +356,6 @@ fn push_implicit_trace_credits(
                     },
                 );
             }
-        }
-    }
-}
-
-/// Record the credit of each plugin tooling dependency whose plugin found
-/// its own config, or whose package a script, CI workflow or git hook runs.
-///
-/// The unused-dependency check never credits plugin tooling in
-/// `optionalDependencies`, so a name that the manifests list only there gets
-/// no credit.
-fn push_plugin_evidence_trace_credits(
-    provenance: &mut fallow_types::trace::TraceProvenance,
-    root: &Path,
-    manifests: &[(PathBuf, serde_json::Value)],
-    plugin_result: &AggregatedPluginResult,
-) {
-    let only_optional = |name: &str| {
-        manifests
-            .iter()
-            .any(|(_, manifest)| manifest_lists(manifest, "optionalDependencies", name))
-            && !manifests.iter().any(|(_, manifest)| {
-                manifest_lists(manifest, "dependencies", name)
-                    || manifest_lists(manifest, "devDependencies", name)
-            })
-    };
-    for entry in &plugin_result.plugin_tooling {
-        let Some(evidence) = entry.evidence(&plugin_result.script_used_packages) else {
-            for dependency in &entry.dependencies {
-                if !only_optional(dependency) {
-                    provenance.push_uncredited_tooling(dependency.clone(), entry.plugin.clone());
-                }
-            }
-            continue;
-        };
-        let credit = match evidence {
-            PluginToolingEvidence::OwnConfig(config) => fallow_types::trace::ToolingCredit {
-                reason: "plugin-config".to_owned(),
-                plugin: Some(entry.plugin.clone()),
-                config: Some(config.strip_prefix(root).unwrap_or(config).to_path_buf()),
-                reference: None,
-            },
-            PluginToolingEvidence::Reference(name) => fallow_types::trace::ToolingCredit {
-                reason: "plugin-reference".to_owned(),
-                plugin: Some(entry.plugin.clone()),
-                config: None,
-                reference: Some(name.to_owned()),
-            },
-        };
-        for dependency in &entry.dependencies {
-            if only_optional(dependency) {
-                continue;
-            }
-            provenance.push_tooling_credit(dependency.clone(), credit.clone());
         }
     }
 }
@@ -1323,8 +1275,8 @@ pub trait Plugin: Send + Sync {
         &[]
     }
 
-    /// Dependencies that are tooling (used via CLI/config, not source imports).
-    /// These should not be flagged as unused devDependencies.
+    /// Packages run through CLI commands or config files. They count as used
+    /// only with evidence of use; see `docs/plugin-authoring.md`.
     fn tooling_dependencies(&self) -> &'static [&'static str] {
         &[]
     }
