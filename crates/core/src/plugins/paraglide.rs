@@ -8,12 +8,16 @@
 //!
 //! The inlang project settings (`<project>/settings.json`) load plugin
 //! modules by path. A path into `node_modules` names an installed package.
+//!
+//! The Vite plugin reads the `project` option through
+//! [`credit_vite_project`], so a Vite config alone never counts as evidence
+//! that the project runs Paraglide JS.
 
 use std::path::Path;
 
 use super::{Plugin, PluginResult, config_parser};
 
-const ENABLERS: &[&str] = &["@inlang/paraglide-js"];
+const ENABLERS: &[&str] = &[PACKAGE];
 
 /// The config file names that Paraglide JS checks inside the project
 /// directory (`CONFIG_FILE_NAMES` in
@@ -22,11 +26,11 @@ const CONFIG_FILE_GLOB: &str = "paraglide.config.{js,mjs,ts,cjs}";
 
 const CONFIG_PATTERNS: &[&str] = &[
     "**/*.inlang/paraglide.config.{js,mjs,ts,cjs}",
-    "vite.config.{ts,js,mts,mjs}",
-    "**/vite.config.{ts,js,mts,mjs}",
+    "project.inlang/settings.json",
 ];
 const ALWAYS_USED: &[&str] = &["**/*.inlang/paraglide.config.{js,mjs,ts,cjs}"];
-const TOOLING_DEPENDENCIES: &[&str] = &["@inlang/paraglide-js"];
+const TOOLING_DEPENDENCIES: &[&str] = &[PACKAGE];
+const PACKAGE: &str = "@inlang/paraglide-js";
 const VITE_PLUGIN_EXPORT: &str = "paraglideVitePlugin";
 
 pub struct ParaglidePlugin;
@@ -63,15 +67,36 @@ impl Plugin for ParaglidePlugin {
             return result;
         }
 
-        if let Some(project_dir) = vite_project_dir(source, config_path, root) {
-            credit_settings_modules(&mut result, root, &root.join(&project_dir));
+        if config_path
+            .file_name()
+            .is_some_and(|name| name == "settings.json")
+        {
             result
-                .always_used_files
-                .push(format!("{project_dir}/{CONFIG_FILE_GLOB}"));
+                .referenced_dependencies
+                .extend(settings_module_packages(source));
         }
 
         result
     }
+}
+
+/// Keep the config file of the project directory that a static `project`
+/// option of `paraglideVitePlugin` names, and credit the packages that its
+/// settings load. The Vite plugin calls this for each Vite config.
+pub(super) fn credit_vite_project(
+    result: &mut PluginResult,
+    source: &str,
+    config_path: &Path,
+    root: &Path,
+) {
+    let Some(project_dir) = vite_project_dir(source, config_path, root) else {
+        return;
+    };
+    credit_settings_modules(result, root, &root.join(&project_dir));
+    result.always_used_files.push(format!(
+        "{}/{CONFIG_FILE_GLOB}",
+        globset::escape(&project_dir)
+    ));
 }
 
 fn is_paraglide_config(path: &Path) -> bool {
@@ -118,14 +143,23 @@ fn settings_module_packages(source: &str) -> Vec<String> {
         .collect()
 }
 
-/// The package name after the last `node_modules/` segment of a module path.
+/// The package name after the last `node_modules` path component of a module
+/// path. Both `/` and `\\` separate components.
 fn node_modules_package(module: &str) -> Option<String> {
     if module.contains("://") {
         return None;
     }
-    let (_, rest) = module.rsplit_once("node_modules/")?;
-    let package = crate::resolve::extract_package_name(rest);
-    (!package.is_empty() && !package.starts_with('.')).then_some(package)
+    let components: Vec<&str> = module.split(['/', '\\']).collect();
+    let index = components
+        .iter()
+        .rposition(|component| *component == "node_modules")?;
+    let name = components.get(index + 1)?;
+    let package = if name.starts_with('@') {
+        format!("{name}/{}", components.get(index + 2)?)
+    } else {
+        (*name).to_string()
+    };
+    (!name.is_empty() && !name.starts_with('.') && !package.ends_with('/')).then_some(package)
 }
 
 /// Credit the packages that the config file imports, such as a shared
@@ -148,7 +182,7 @@ fn vite_project_dir(source: &str, config_path: &Path, root: &Path) -> Option<Str
     let raw = config_parser::extract_vite_plugin_named_call_option_path(
         source,
         config_path,
-        "@inlang/paraglide-js",
+        PACKAGE,
         VITE_PLUGIN_EXPORT,
         &["project"],
     )?;
@@ -169,7 +203,9 @@ mod tests {
 
     fn resolve(source: &str) -> PluginResult {
         let root = Path::new("/project");
-        ParaglidePlugin.resolve_config(&root.join("vite.config.ts"), source, root)
+        let mut result = PluginResult::default();
+        credit_vite_project(&mut result, source, &root.join("vite.config.ts"), root);
+        result
     }
 
     #[test]
@@ -207,6 +243,20 @@ mod tests {
     }
 
     #[test]
+    fn glob_characters_in_the_project_path_stay_literal() {
+        let result = resolve(
+            r#"
+            import { paraglideVitePlugin } from "@inlang/paraglide-js";
+            export default { plugins: [paraglideVitePlugin({ project: "./i18n/[ab]" })] };
+            "#,
+        );
+        assert_eq!(
+            result.always_used_files,
+            vec!["i18n/[[]ab[]]/paraglide.config.{js,mjs,ts,cjs}".to_string()]
+        );
+    }
+
+    #[test]
     fn unrelated_call_with_project_option_is_ignored() {
         let result = resolve(
             r#"
@@ -229,7 +279,9 @@ mod tests {
                 "./node_modules/@inlang/plugin-i18next/dist/index.js",
                 "../node_modules/inlang-plugin-local/index.js",
                 "https://cdn.jsdelivr.net/npm/@inlang/plugin-message-format@4/dist/index.js",
-                "./plugins/custom.js"
+                "./plugins/custom.js",
+                "./local_node_modules/foo/index.js",
+                ".\\node_modules\\inlang-plugin-windows\\index.js"
               ]
             }"#,
         );
@@ -237,7 +289,8 @@ mod tests {
             packages,
             vec![
                 "@inlang/plugin-i18next".to_string(),
-                "inlang-plugin-local".to_string()
+                "inlang-plugin-local".to_string(),
+                "inlang-plugin-windows".to_string()
             ]
         );
     }

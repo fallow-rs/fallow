@@ -113,3 +113,81 @@ fn paraglide_config_files_in_the_project_directory_stay_used() {
         );
     }
 }
+
+fn unused_dependency_names(results: &fallow_types::results::AnalysisResults) -> Vec<&str> {
+    results
+        .unused_dependencies
+        .iter()
+        .map(|dep| dep.dep.package_name.as_str())
+        .chain(
+            results
+                .unused_dev_dependencies
+                .iter()
+                .map(|dep| dep.dep.package_name.as_str()),
+        )
+        .collect()
+}
+
+#[test]
+fn inlang_settings_modules_are_credited_without_a_paraglide_config() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{
+            "name": "paraglide-cli-fixture",
+            "private": true,
+            "main": "src/index.ts",
+            "scripts": { "build": "paraglide-js compile" },
+            "dependencies": {
+                "@inlang/paraglide-js": "3.5.1",
+                "@inlang/plugin-i18next": "1.0.0"
+            }
+        }"#,
+    );
+    write(root, "src/index.ts", "export const app = true;\n");
+    write(
+        root,
+        "project.inlang/settings.json",
+        r#"{ "baseLocale": "en", "locales": ["en"], "modules": ["./node_modules/@inlang/plugin-i18next/dist/index.js"] }"#,
+    );
+
+    let config = create_config(root.to_path_buf());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unused = unused_dependency_names(&results);
+    for dep in ["@inlang/paraglide-js", "@inlang/plugin-i18next"] {
+        assert!(
+            !unused.contains(&dep),
+            "{dep} is used by the inlang project. unused={unused:?}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_vite_config_does_not_credit_an_unused_paraglide_dependency() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{
+            "name": "paraglide-unused-fixture",
+            "private": true,
+            "main": "src/index.ts",
+            "devDependencies": { "@inlang/paraglide-js": "3.5.1", "vite": "6.0.0" }
+        }"#,
+    );
+    write(root, "src/index.ts", "export const app = true;\n");
+    write(root, "vite.config.ts", "export default {};\n");
+
+    let config = create_config(root.to_path_buf());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let unused = unused_dependency_names(&results);
+    assert!(
+        unused.contains(&"@inlang/paraglide-js"),
+        "nothing in the project runs Paraglide JS. unused={unused:?}"
+    );
+}

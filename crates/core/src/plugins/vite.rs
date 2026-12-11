@@ -336,6 +336,8 @@ define_plugin!(
 
         add_vuetify_config_file(&mut result, source, config_path, root);
 
+        super::paraglide::credit_vite_project(&mut result, source, config_path, root);
+
         for preprocessor in ["scss", "sass", "less", "stylus"] {
             let body = config_parser::extract_config_string_or_array(
                 source,
