@@ -23,6 +23,19 @@ pub(super) struct ResolvedAuditInputs {
     pub(super) file_lines_check: bool,
 }
 
+impl ResolvedAuditInputs {
+    /// The type-aware options of an audit run: the command flags over the
+    /// `audit.typeAware` config.
+    pub(super) fn type_aware_options<'a>(&self, cli: &'a Cli) -> audit::AuditTypeAwareOptions<'a> {
+        audit::AuditTypeAwareOptions {
+            enabled: cli.type_aware_override(),
+            config_default: self.audit_cfg.type_aware,
+            projects: &cli.type_aware_project,
+            require: cli.type_aware_require.map(Into::into),
+        }
+    }
+}
+
 pub(super) fn resolve_audit_inputs(
     dispatch: &DispatchContext<'_>,
     args: &AuditDispatchArgs,

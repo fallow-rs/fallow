@@ -171,10 +171,31 @@ fn populate_head_brief_facts(
                 .and_then(|evidence| evidence.diff_index.as_ref())?,
         )
     });
-    check.internal_consumers = compute_brief_internal_consumers(opts.root, check, changed_files);
+    let declarations = signature_declaration_files(opts.root, check);
+    check.internal_consumers =
+        compute_brief_internal_consumers(opts.root, check, changed_files, &declarations);
     check.test_adjacency = compute_brief_test_adjacency(opts.root, check, changed_files);
     check.package_importers = compute_brief_package_importers(check, changed_files);
     diff_evidence
+}
+
+/// The declaration files of the head public signatures. A change of a
+/// dependency can change a signature while its declaration file stays the
+/// same. The decision of that signature still needs the importers of the
+/// declaration file. Empty when the run collected no signatures.
+fn signature_declaration_files(
+    root: &Path,
+    check: &crate::check::CheckResult,
+) -> FxHashSet<PathBuf> {
+    check
+        .public_api_signatures
+        .side()
+        .into_iter()
+        .flat_map(|side| side.entry_points.values())
+        .flat_map(|entry| &entry.signatures)
+        .filter_map(|(key, _)| key.split_once("::"))
+        .map(|(path, _)| root.join(path))
+        .collect()
 }
 
 struct PreparedCachedBase {

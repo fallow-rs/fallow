@@ -1037,15 +1037,19 @@ fn is_reach_subject(path: &Path) -> bool {
         .is_some_and(|extension| matches!(extension, "css" | "scss" | "less" | "sass"))
 }
 
-/// Compute direct non-diff internal consumer counts for absolute changed paths.
+/// Compute direct non-diff internal consumer counts for absolute changed
+/// paths, and for the absolute `extra_anchors` paths. An importer that is a
+/// changed path does not count.
 #[must_use]
 pub fn internal_consumers_for_changed_paths(
     graph: &RetainedModuleGraph,
     root: &Path,
     changed_files: &FxHashSet<PathBuf>,
+    extra_anchors: &FxHashSet<PathBuf>,
 ) -> Option<FxHashMap<String, u64>> {
     let graph = graph.as_graph();
     let changed_norm = normalized_changed_paths(changed_files);
+    let extra_norm = normalized_changed_paths(extra_anchors);
     let id_to_norm: FxHashMap<FileId, String> = graph
         .modules()
         .iter()
@@ -1055,7 +1059,7 @@ pub fn internal_consumers_for_changed_paths(
     let mut map: FxHashMap<String, u64> = FxHashMap::default();
     for module in graph.modules() {
         let abs = normalize_path(&module.path);
-        if !changed_norm.contains(&abs) {
+        if !changed_norm.contains(&abs) && !extra_norm.contains(&abs) {
             continue;
         }
         let count = graph

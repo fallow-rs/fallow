@@ -34,8 +34,8 @@ pub(super) fn decision_surface_audit_options<'a>(
         dupes_baseline: inputs.dupes_baseline.as_deref(),
         health_baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
         // The decision surface renders the apex brief through
-        // `run_decision_surface`, which owns no exit gates and prints no gate
-        // lines, so the flag has nothing to say on this path.
+        // `run_decision_surface`, which owns no baseline gates and prints no
+        // gate lines, so the flag has nothing to say on this path.
         fail_on_stale_baseline: false,
         max_crap: None,
         file_lines_check: inputs.file_lines_check,

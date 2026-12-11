@@ -2468,6 +2468,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
                             ("src/a.ts::f".to_string(), "sha256:1".to_string()),
                             ("src/z.ts::g".to_string(), "sha256:2".to_string()),
                         ],
+                        declaration_lines: std::collections::BTreeMap::new(),
                     },
                 ),
                 (
@@ -2479,6 +2480,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
                         }),
                         bin_script: false,
                         signatures: Vec::new(),
+                        declaration_lines: std::collections::BTreeMap::new(),
                     },
                 ),
             ]

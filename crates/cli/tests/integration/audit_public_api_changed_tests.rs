@@ -66,6 +66,32 @@ pub fn changed_keys(json: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// The decisions of a brief or a decision surface whose `signal_key` starts
+/// with `changed:`.
+fn changed_decisions(json: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let decisions = json["decisions"]
+        .get("decisions")
+        .unwrap_or_else(|| &json["decisions"]);
+    decisions
+        .as_array()
+        .unwrap_or_else(|| panic!("output must carry a decision list: {json}"))
+        .iter()
+        .filter(|decision| {
+            decision["signal_key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("changed:"))
+        })
+        .collect()
+}
+
+/// The lowercase text of a string field of a decision.
+fn text_field(decision: &serde_json::Value, field: &str) -> String {
+    decision[field]
+        .as_str()
+        .unwrap_or_else(|| panic!("decision must carry `{field}`: {decision}"))
+        .to_ascii_lowercase()
+}
+
 fn commit_base_and_change(root: &Path, base: &str, head: &str) {
     write_package(root, base);
     git(root, &["init", "-b", "main"]);
@@ -102,6 +128,32 @@ fn audit_brief_reports_a_changed_public_signature() {
             json["deltas"]["public_api_added"],
             serde_json::json!(["src/index.ts::h"]),
             "{run}: an added export stays in public_api_added: {json}"
+        );
+        let decisions = changed_decisions(&json);
+        assert_eq!(
+            decisions.len(),
+            1,
+            "{run}: a changed signature raises one decision: {json}"
+        );
+        let decision = decisions[0];
+        assert_eq!(decision["category"], "public-api-contract", "{run}: {json}");
+        assert_eq!(
+            decision["signal_key"], "changed:src/index.ts::f",
+            "{run}: {json}"
+        );
+        assert_eq!(
+            decision["anchor_line"], 1,
+            "{run}: the decision anchors to the declaration of f: {json}"
+        );
+        let question = text_field(decision, "question");
+        let tradeoff = text_field(decision, "tradeoff");
+        assert!(
+            question.contains("signature differs"),
+            "{run}: neutral wording expected: {question}"
+        );
+        assert!(
+            !question.contains("breaking") && !tradeoff.contains("breaking"),
+            "{run}: compatible widening must not claim breaking change: {decision}"
         );
     }
 }
@@ -156,6 +208,10 @@ fn audit_brief_omits_changed_signatures_without_type_aware_analysis() {
         json["deltas"].get("public_api_changed").is_none(),
         "a syntactic run has no signatures to compare: {json}"
     );
+    assert!(
+        changed_decisions(&json).is_empty(),
+        "a syntactic run must not emit a changed-signature decision: {json}"
+    );
 }
 
 #[test]
@@ -177,6 +233,20 @@ fn audit_brief_reports_a_changed_public_type_declaration() {
             "src/index.ts::Status:type".to_string()
         ],
         "a widened union and a new interface member change the signature: {json}"
+    );
+    let decisions = changed_decisions(&json);
+    assert_eq!(
+        decisions.len(),
+        1,
+        "multiple changed signatures collapse into one grouped decision: {json}"
+    );
+    assert_eq!(
+        decisions[0]["signal_key"], "changed:src/index.ts::Box:type|src/index.ts::Status:type",
+        "{json}"
+    );
+    assert_eq!(
+        decisions[0]["anchor_line"], 2,
+        "a type-namespace key anchors to the declaration of `Box`: {json}"
     );
 }
 
@@ -307,7 +377,6 @@ fn audit_brief_keeps_an_export_typed_by_a_linked_dependency() {
     );
 }
 
-#[cfg(unix)]
 pub fn write_files(root: &Path, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = root.join(name);
@@ -543,5 +612,305 @@ fn audit_brief_reads_the_ignored_build_types_of_a_workspace_package() {
         changed_keys(&json),
         vec!["packages/app/src/index.ts::g".to_string()],
         "the type of h comes from the unchanged build output: {json}"
+    );
+}
+
+/// A package whose public export `make` lives in `src/make.ts`. The head
+/// changes only `src/defaults.ts`, so the inferred return type of `make`
+/// changes while its declaration file stays the same. `src/index.ts` and
+/// `src/consumer.ts` import `src/make.ts` and are outside the diff.
+/// `make_prefix` goes above the declaration of `make` on both sides.
+fn commit_transitive_signature_change(root: &Path, make_prefix: &str) {
+    write_package(
+        root,
+        "export { make } from \"./make\";\nexport { run } from \"./consumer\";\n",
+    );
+    write_files(
+        root,
+        &[
+            ("src/defaults.ts", "export const defaults = { a: \"x\" };\n"),
+            (
+                "src/make.ts",
+                &format!(
+                    "import {{ defaults }} from \"./defaults\";\n\n{make_prefix}export function make() {{\n  return {{ ...defaults }};\n}}\n"
+                ),
+            ),
+            (
+                "src/consumer.ts",
+                "import { make } from \"./make\";\n\nexport function run(): void {\n  make();\n}\n",
+            ),
+        ],
+    );
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    write_files(
+        root,
+        &[(
+            "src/defaults.ts",
+            "export const defaults = { a: \"x\", b: 1 };\n",
+        )],
+    );
+    commit_all(root, "change");
+}
+
+#[test]
+fn audit_brief_anchors_a_changed_signature_in_an_unchanged_declaration_file() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_transitive_signature_change(root, "");
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/make.ts::make".to_string()],
+        "the inferred return type of make changed: {json}"
+    );
+    let decisions = changed_decisions(&json);
+    assert_eq!(decisions.len(), 1, "{json}");
+    let decision = decisions[0];
+    assert_eq!(decision["anchor_file"], "src/make.ts", "{json}");
+    assert_eq!(
+        decision["anchor_line"], 3,
+        "the decision anchors to the declaration of make: {json}"
+    );
+    assert_eq!(
+        decision["internal_consumer_count"], 2,
+        "src/index.ts and src/consumer.ts import the unchanged anchor file: {json}"
+    );
+    assert!(
+        text_field(decision, "tradeoff").contains("2 in-repo modules consume this anchor"),
+        "the tradeoff names the importers: {decision}"
+    );
+}
+
+#[test]
+fn audit_brief_honors_a_next_line_suppression_of_a_changed_signature() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_transitive_signature_change(
+        root,
+        "// fallow-ignore-next-line decision-surface public-api-contract\n",
+    );
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/make.ts::make".to_string()],
+        "the signature change stays in the deltas: {json}"
+    );
+    assert!(
+        changed_decisions(&json).is_empty(),
+        "the comment above the declaration suppresses the decision: {json}"
+    );
+}
+
+fn decision_surface(root: &Path, extra: &[&str]) -> serde_json::Value {
+    let mut args = vec![
+        "decision-surface",
+        "--root",
+        root.to_str().expect("root should be utf-8"),
+        "--base",
+        "main",
+        "--format",
+        "json",
+        "--quiet",
+    ];
+    args.extend_from_slice(extra);
+    let output = run_fallow_raw_with_type_aware_sidecar(&args);
+    assert_eq!(
+        output.code, 0,
+        "decision-surface failed: stdout: {}\nstderr: {}",
+        output.stdout, output.stderr
+    );
+    parse_json(&output)
+}
+
+#[test]
+fn decision_surface_follows_the_type_aware_flags() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export function f(a: string): string { return a; }\n",
+        "export function f(a: string | number): string { return String(a); }\n",
+    );
+
+    let config_on = decision_surface(root, &[]);
+    assert_eq!(changed_decisions(&config_on).len(), 1, "{config_on}");
+    let flag_off = decision_surface(root, &["--no-type-aware"]);
+    assert!(
+        changed_decisions(&flag_off).is_empty(),
+        "--no-type-aware turns the signature comparison off: {flag_off}"
+    );
+
+    fs::remove_file(root.join(".fallowrc.json")).unwrap();
+    let config_off = decision_surface(root, &[]);
+    assert!(
+        changed_decisions(&config_off).is_empty(),
+        "without type-aware analysis no signature is compared: {config_off}"
+    );
+    let flag_on = decision_surface(root, &["--type-aware"]);
+    let decisions = changed_decisions(&flag_on);
+    assert_eq!(
+        decisions.len(),
+        1,
+        "--type-aware compares signatures: {flag_on}"
+    );
+    assert_eq!(
+        decisions[0]["signal_key"], "changed:src/index.ts::f",
+        "{flag_on}"
+    );
+}
+
+/// `src/index.ts` publishes `foo` of `src/lib.ts` under the name `api`. The
+/// head widens the parameter of `foo`. `foo_prefix` goes above `foo`.
+fn commit_aliased_signature_change(root: &Path, foo_prefix: &str) {
+    write_package(root, "export { foo as api } from \"./lib\";\n");
+    let lib = |parameter: &str| {
+        format!(
+            "export const unrelated = 1;\n\n{foo_prefix}export function foo(a: {parameter}): string {{\n  return String(a);\n}}\n"
+        )
+    };
+    write_files(root, &[("src/lib.ts", &lib("string"))]);
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    write_files(root, &[("src/lib.ts", &lib("string | number"))]);
+    commit_all(root, "change");
+}
+
+#[test]
+fn audit_brief_anchors_an_aliased_export_to_its_declaration() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_aliased_signature_change(root, "");
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/lib.ts::api".to_string()],
+        "{json}"
+    );
+    let decisions = changed_decisions(&json);
+    assert_eq!(decisions.len(), 1, "{json}");
+    assert_eq!(
+        decisions[0]["anchor_line"], 3,
+        "the decision anchors to `foo`, not to the first export of the file: {json}"
+    );
+}
+
+#[test]
+fn audit_brief_honors_a_suppression_above_an_aliased_export() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_aliased_signature_change(
+        root,
+        "// fallow-ignore-next-line decision-surface public-api-contract\n",
+    );
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/lib.ts::api".to_string()],
+        "{json}"
+    );
+    assert!(
+        changed_decisions(&json).is_empty(),
+        "the comment above `foo` suppresses the decision: {json}"
+    );
+}
+
+#[test]
+fn audit_brief_anchors_a_type_to_its_own_declaration_when_a_value_shares_the_name() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export const Record = 1;\n\nexport interface Record {\n  a: string;\n}\n",
+        "export const Record = 1;\n\nexport interface Record {\n  a: string;\n  b: number;\n}\n",
+    );
+
+    let json = audit_brief(root, &[]);
+
+    assert_eq!(
+        changed_keys(&json),
+        vec!["src/index.ts::Record:type".to_string()],
+        "{json}"
+    );
+    let decisions = changed_decisions(&json);
+    assert_eq!(decisions.len(), 1, "{json}");
+    assert_eq!(
+        decisions[0]["anchor_line"], 3,
+        "the decision anchors to the interface, not to the value: {json}"
+    );
+}
+
+#[test]
+fn decision_surface_reads_the_type_aware_project_option() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export function f(a: string): string { return a; }\n",
+        "export function f(a: string | number): string { return String(a); }\n",
+    );
+
+    let json = decision_surface(
+        root,
+        &["--type-aware", "--type-aware-project", "tsconfig.json"],
+    );
+
+    assert_eq!(changed_decisions(&json).len(), 1, "{json}");
+}
+
+#[test]
+fn decision_surface_fails_the_type_aware_require_gate_like_the_brief() {
+    let tmp = TempDir::new().expect("temp dir should be created");
+    let root = tmp.path();
+    commit_base_and_change(
+        root,
+        "export function f(a: string): string { return a; }\n",
+        "export function f(a: string | number): string { return String(a); }\n",
+    );
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions": {"strict": true}, "files": ["not-there.ts"]}"#,
+    )
+    .unwrap();
+    let root_arg = root.to_str().expect("root should be utf-8");
+    let run = |command: &[&str]| {
+        let mut args = command.to_vec();
+        args.extend_from_slice(&[
+            "--root",
+            root_arg,
+            "--base",
+            "main",
+            "--type-aware",
+            "--type-aware-require",
+            "complete",
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        run_fallow_raw_with_type_aware_sidecar(&args)
+    };
+
+    let brief = run(&["audit", "--brief"]);
+    let surface = run(&["decision-surface"]);
+
+    assert_eq!(
+        brief.code, 1,
+        "the brief fails the gate: {}\n{}",
+        brief.stdout, brief.stderr
+    );
+    assert_eq!(
+        surface.code, brief.code,
+        "decision-surface fails the same gate: {}\n{}",
+        surface.stdout, surface.stderr
     );
 }

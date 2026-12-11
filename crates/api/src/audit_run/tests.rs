@@ -1469,6 +1469,7 @@ fn signature_snapshot(signatures: Option<&[(&str, &str)]>) -> AuditKeySnapshot {
                     gap: None,
                     bin_script: false,
                     signatures: sorted,
+                    declaration_lines: std::collections::BTreeMap::new(),
                 },
             );
             side

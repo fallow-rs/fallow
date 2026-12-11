@@ -316,6 +316,7 @@ const TYPE_AWARE_PROJECT_COMMANDS: &[CommandSupport] = &[
     supported("architecture"),
     supported("health"),
     supported("audit"),
+    supported("decision-surface"),
     supported("fix"),
     supported("inspect"),
     supported("suppressions"),

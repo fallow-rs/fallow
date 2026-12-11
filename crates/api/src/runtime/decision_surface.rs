@@ -293,7 +293,12 @@ fn decision_graph_signals(
     });
     let internal_consumers = graph.and_then(|graph| {
         changed_files.and_then(|files| {
-            fallow_engine::module_graph::internal_consumers_for_changed_paths(graph, root, files)
+            fallow_engine::module_graph::internal_consumers_for_changed_paths(
+                graph,
+                root,
+                files,
+                &FxHashSet::default(),
+            )
         })
     });
     let package_importers = graph.and_then(|graph| {
@@ -520,6 +525,8 @@ fn build_surface(
         coordination: &coordination,
         dependency_anchors,
         public_api_anchor_line,
+        // The typed API compares no signatures, so no changed export exists.
+        public_api_changed_anchor_line: 0,
         affected_not_shown,
         routing: &head.routing,
         head_source: &head_source,

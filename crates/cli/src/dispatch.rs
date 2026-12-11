@@ -1760,12 +1760,7 @@ fn run_resolved_audit(
         },
         &inputs.run,
         args.gate_marker.as_deref(),
-        audit::AuditTypeAwareOptions {
-            enabled: cli.type_aware_override(),
-            config_default: inputs.audit_cfg.type_aware,
-            projects: &cli.type_aware_project,
-            require: cli.type_aware_require.map(Into::into),
-        },
+        inputs.type_aware_options(cli),
         args.staged_host.as_deref(),
     )
 }
@@ -1796,7 +1791,7 @@ fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usiz
         }
     }
     let opts = decision_surface_audit_options(dispatch, &inputs, max_decisions);
-    audit::run_decision_surface(&opts, &inputs.run)
+    audit::run_decision_surface(&opts, &inputs.run, inputs.type_aware_options(dispatch.cli))
 }
 
 #[path = "dispatch_decision_surface.rs"]

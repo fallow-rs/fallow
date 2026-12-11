@@ -2946,6 +2946,10 @@
           },
           {
             "status": "supported",
+            "command": "decision-surface"
+          },
+          {
+            "status": "supported",
             "command": "fix"
           },
           {
@@ -5317,7 +5321,7 @@
           "name": "--brief",
           "type": "bool",
           "required": false,
-          "description": "Render the deterministic review brief instead of the gating audit report, always exiting 0 while reporting the verdict informationally. Implied by `fallow review` and compatible with any `--format`",
+          "description": "Render the deterministic review brief instead of the gating audit report. The brief reports the verdict informationally and exits 0, unless a `--type-aware-require complete` gate fails. Implied by `fallow review` and compatible with any `--format`",
           "possible_values": [
             "true",
             "false"

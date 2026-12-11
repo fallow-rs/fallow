@@ -213,6 +213,7 @@ fn signature_side_from_cached(cached: Vec<CachedEntryPointSignatures>) -> Public
                     }),
                     bin_script: entry.bin_script,
                     signatures: entry.signatures,
+                    declaration_lines: std::collections::BTreeMap::new(),
                 };
                 (entry.path, evidence)
             })
