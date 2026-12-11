@@ -569,3 +569,76 @@ test("a nullish fallback whose left operand may be nullish or is unsound gets no
     assert.equal(results[id].hint, undefined, id);
   }
 });
+
+test("BOM-prefixed files hash raw bytes and splice spans after the BOM", () => {
+  const body = "export const value = 'A';\n";
+  const withBom = `\uFEFF${body}`;
+  const rawBytes = Buffer.from(withBom, "utf8");
+  const root = makeProject({ "src/bom.ts": withBom });
+  try {
+    const parsed = parseRequest(
+      request(root, [
+        {
+          path: "src/bom.ts",
+          source_sha256: sha256(rawBytes),
+          mutants: [
+            mutantAt(
+              body,
+              "valid-overlay",
+              "export const value = 'A';",
+              "export const value = 'B';",
+            ),
+            mutantAt(
+              body,
+              "bad-overlay",
+              "export const value = 'A';",
+              "export const value: number = 'B';",
+            ),
+          ],
+        },
+      ]),
+    );
+    assert.deepEqual(checkMutants(parsed), [
+      { id: "valid-overlay", outcome: "compiles" },
+      { id: "bad-overlay", outcome: "compile-error", codes: [2322] },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("whole-declaration overlay replacements over 4096 characters parse and type-check", () => {
+  const body = "export const table: string = 'a';\n";
+  const longLiteral = `'${"x".repeat(5_000)}'`;
+  const root = makeProject({ "src/long.ts": body });
+  try {
+    const parsed = parseRequest(
+      request(root, [
+        {
+          path: "src/long.ts",
+          source_sha256: sha256(body),
+          mutants: [
+            mutantAt(
+              body,
+              "long-valid",
+              "export const table: string = 'a';",
+              `export const table: string = ${longLiteral};`,
+            ),
+            mutantAt(
+              body,
+              "long-invalid",
+              "export const table: string = 'a';",
+              `export const table: number = ${longLiteral};`,
+            ),
+          ],
+        },
+      ]),
+    );
+    assert.deepEqual(checkMutants(parsed), [
+      { id: "long-valid", outcome: "compiles" },
+      { id: "long-invalid", outcome: "compile-error", codes: [2322] },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

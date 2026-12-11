@@ -879,4 +879,48 @@ mod tests {
         assert_eq!(authored.mutants[0].status, Status::Survived);
         assert_eq!(report.verdicts.as_ref().unwrap().applied, ["m1"]);
     }
+
+    #[test]
+    fn a_verdict_matches_an_overlay_survivor_and_defers_no_runtime_change() {
+        use fallow_output::{
+            AuthoredMutantMode, AuthoredMutantStatus as Status, AuthoredNotAppliedReason,
+        };
+        let mut by_id = authored("ov-by-id", Status::Survived);
+        by_id.result.as_mut().unwrap().mode = Some(AuthoredMutantMode::Overlay);
+        let mut by_mutant_id = authored("ov-by-mutant", Status::Survived);
+        by_mutant_id.result.as_mut().unwrap().mode = Some(AuthoredMutantMode::Overlay);
+        let mut no_runtime = authored("type-only", Status::DoesNotApply);
+        no_runtime.reason = Some(AuthoredNotAppliedReason::NoRuntimeChange);
+
+        let mut report = report(vec![mutant("m1", MutantStatus::Survived)]);
+        report.authored = Some(fallow_output::MutationAuthoredOutput::new(vec![
+            by_id,
+            by_mutant_id,
+            no_runtime,
+        ]));
+        let summary = report.summary;
+
+        apply_mutation_verdicts(
+            &mut report,
+            &document(&["ov-by-id", "ov-by-mutant-mutant", "type-only"]),
+        )
+        .unwrap();
+
+        let authored = report.authored.as_ref().unwrap();
+        assert_eq!(authored.mutants[0].status, Status::Equivalent);
+        assert_eq!(
+            authored.mutants[0].result.as_ref().and_then(|r| r.mode),
+            Some(AuthoredMutantMode::Overlay)
+        );
+        assert_eq!(authored.mutants[1].status, Status::Equivalent);
+        assert_eq!(authored.mutants[2].status, Status::DoesNotApply);
+        assert_eq!(
+            authored.mutants[2].reason,
+            Some(AuthoredNotAppliedReason::NoRuntimeChange)
+        );
+        assert_eq!(report.summary, summary);
+        let join = report.verdicts.as_ref().unwrap();
+        assert_eq!(join.applied, ["ov-by-id", "ov-by-mutant-mutant"]);
+        assert_eq!(join.deferred, ["type-only"]);
+    }
 }

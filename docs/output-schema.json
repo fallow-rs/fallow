@@ -44794,6 +44794,17 @@
         "intent": {
           "type": "string",
           "description": "The `intent` of the entry: what the edit breaks."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuthoredMutantMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the mutant ran. Absent for a switch run and in reports before\nwhole-file overlay execution."
         }
       },
       "required": [

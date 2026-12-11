@@ -1666,6 +1666,21 @@ fn write_diff_lines(out: &mut String, marker: char, first_line: u32, text: &str)
     }
 }
 
+fn write_authored_header(out: &mut String, authored: &fallow_output::MutationAuthoredRef) {
+    let mode = if authored.mode == Some(fallow_output::AuthoredMutantMode::Overlay) {
+        " (whole file)"
+    } else {
+        ""
+    };
+    let _ = writeln!(
+        out,
+        "Authored `{}` by {}{mode}: {}",
+        printable(&authored.id),
+        printable(&authored.author),
+        printable(&authored.intent)
+    );
+}
+
 /// Renders the human output of `inspect`.
 pub fn render_inspect(packet: &MutationInspectOutput) -> String {
     let location = &packet.location;
@@ -1695,13 +1710,7 @@ pub fn render_inspect(packet: &MutationInspectOutput) -> String {
     }
     out.push('\n');
     if let Some(authored) = &packet.authored {
-        let _ = writeln!(
-            out,
-            "Authored `{}` by {}: {}",
-            printable(&authored.id),
-            printable(&authored.author),
-            printable(&authored.intent)
-        );
+        write_authored_header(&mut out, authored);
     }
     match (&packet.code, packet.stale_reason) {
         (Some(code), _) => {

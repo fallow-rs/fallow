@@ -25668,6 +25668,11 @@ author: string
  * The `intent` of the entry: what the edit breaks.
  */
 intent: string
+/**
+ * How the mutant ran. Absent for a switch run and in reports before
+ * whole-file overlay execution.
+ */
+mode?: (AuthoredMutantMode | null)
 }
 /**
  * The envelope of `fallow mutation tasks`: the open tasks of one saved

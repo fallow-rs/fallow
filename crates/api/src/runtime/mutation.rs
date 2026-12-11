@@ -24,7 +24,7 @@ use rustc_hash::FxHashSet;
 
 use super::mutation_after_run::{AfterRun, reverted_section, scored_results};
 pub(super) use super::mutation_authored::schedule_plan;
-use super::mutation_authored::{has_unretried, validated_authored, write_run};
+use super::mutation_authored::{guard_mutant_ids, has_unretried, validated_authored, write_run};
 use super::mutation_cache::{dry_run_cache, key_files, open_result_cache, store_results};
 use super::mutation_observe::{ObservePass, observe_pass};
 use super::mutation_record::record_and_search;
@@ -536,6 +536,13 @@ fn guard_cache_holds_no_planned_file(
         .iter()
         .map(|file| file.path.as_str())
         .chain(plan.test_files.iter().map(String::as_str))
+        .chain(plan.overlay_sources.keys().map(String::as_str))
+        .chain(
+            plan.overlay_file_test_files
+                .values()
+                .flatten()
+                .map(String::as_str),
+        )
         .find(|path| root.join(path).starts_with(&cache));
     let Some(path) = inside else {
         return Ok(());
@@ -695,7 +702,13 @@ fn guard_test_changes_only(
         return Ok(());
     };
     let root = planned.resolved.root();
-    let test_files: FxHashSet<&str> = planned.plan.test_files.iter().map(String::as_str).collect();
+    let test_files: FxHashSet<&str> = planned
+        .plan
+        .test_files
+        .iter()
+        .chain(planned.plan.overlay_file_test_files.values().flatten())
+        .map(String::as_str)
+        .collect();
     let changed: Vec<String> = start
         .dirty_paths()
         .into_iter()
@@ -720,52 +733,6 @@ fn guard_test_changes_only(
     )
     .with_help(
         "a recheck proves a change of the tests only; commit or stash the other changes, then run `fallow mutation` again for new results",
-    ))
-}
-
-/// Refuses a requested mutant id that the plan does not have. The id of a
-/// mutant changes when its source changes.
-fn guard_mutant_ids(options: &MutationRunOptions, plan: &MutationPlan) -> ProgrammaticResult<()> {
-    if options.mutant_ids.is_empty() {
-        return Ok(());
-    }
-    let planned: FxHashSet<&str> = plan
-        .mutants
-        .iter()
-        .map(|mutant| mutant.mutant.id.as_str())
-        .chain(
-            plan.authored
-                .iter()
-                .filter_map(|outcome| match &outcome.binding {
-                    fallow_engine::mutation::AuthoredBinding::Overlay(overlay) => {
-                        Some(overlay.id.as_str())
-                    }
-                    _ => None,
-                }),
-        )
-        .collect();
-    let mut missing: Vec<&str> = options
-        .mutant_ids
-        .iter()
-        .map(String::as_str)
-        .filter(|id| !planned.contains(id))
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    missing.sort_unstable();
-    missing.dedup();
-    Err(mutation_error(
-        "FALLOW_MUTATION_UNKNOWN_MUTANT",
-        format!(
-            "the plan has no mutant with the {} {}",
-            if missing.len() == 1 { "id" } else { "ids" },
-            missing.join(", ")
-        ),
-    )
-    .with_context("mutation.mutantId")
-    .with_help(
-        "a mutant id changes when its source changes; run `fallow mutation` again for new ids",
     ))
 }
 
@@ -1397,6 +1364,25 @@ fn retry_scope_output(
         .then_some(fallow_output::MutationRetryScopeOutput::Covering)
 }
 
+fn prepare_planned(
+    options: &MutationRunOptions,
+) -> ProgrammaticResult<(Planned, Option<WorktreeSnapshot>)> {
+    let mut start_snapshot = None;
+    let planned = plan_for(options, |root, cache_dir| {
+        guard_cache_dir(root, cache_dir)?;
+        // An authored run directory of an earlier run that ended with
+        // `SIGKILL` goes first, also when this run stops at a later check.
+        sweep_authored(&cache_dir.join("mutation").join("runs"));
+        start_snapshot = take_worktree_snapshot(root, cache_dir, &options.output_paths, None)?;
+        if options.test_changes_only && !options.allow_dirty && start_snapshot.is_some() {
+            return Ok(());
+        }
+        guard_worktree(options.allow_dirty, start_snapshot.as_ref())
+    })?;
+    guard_planned(options, &planned, start_snapshot.as_ref())?;
+    Ok((planned, start_snapshot))
+}
+
 /// [`run_mutation`] that sends a [`MutationProgress`] event at the start of
 /// each run phase and after each finished mutant.
 ///
@@ -1416,19 +1402,7 @@ pub fn run_mutation_with_progress(
     let deadline = options
         .time_budget
         .and_then(|budget| started.checked_add(budget));
-    let mut start_snapshot = None;
-    let planned = plan_for(options, |root, cache_dir| {
-        guard_cache_dir(root, cache_dir)?;
-        // An authored run directory of an earlier run that ended with
-        // `SIGKILL` goes first, also when this run stops at a later check.
-        sweep_authored(&cache_dir.join("mutation").join("runs"));
-        start_snapshot = take_worktree_snapshot(root, cache_dir, &options.output_paths, None)?;
-        if options.test_changes_only && !options.allow_dirty && start_snapshot.is_some() {
-            return Ok(());
-        }
-        guard_worktree(options.allow_dirty, start_snapshot.as_ref())
-    })?;
-    guard_planned(options, &planned, start_snapshot.as_ref())?;
+    let (planned, start_snapshot) = prepare_planned(options)?;
     let normalized = with_normalized_targets(options, planned.resolved.root())?;
     let options = normalized.as_ref().unwrap_or(options);
     let plan_ms = millis(started.elapsed());
@@ -1441,6 +1415,7 @@ pub fn run_mutation_with_progress(
     let plan = scored_plan.as_ref();
     let AfterRun {
         typecheck,
+        overlay_typecheck,
         recording,
         survivor_causes,
         divergences,
@@ -1466,7 +1441,13 @@ pub fn run_mutation_with_progress(
     });
     let mut errors = run_issues(plan, outcome, &changed_paths, check_error);
     errors.extend(typecheck.issue);
-    let timings = run_timings(outcome, execution.setup_ms, plan_ms, typecheck.elapsed);
+    errors.extend(overlay_typecheck.issue);
+    let timings = run_timings(
+        outcome,
+        execution.setup_ms,
+        plan_ms,
+        typecheck.elapsed + overlay_typecheck.elapsed,
+    );
     let mut report = MutationReport {
         schema_version: MutationSchemaVersion::V2,
         version: tool_version(),

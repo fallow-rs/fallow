@@ -4065,26 +4065,32 @@ mutants document of the run with `--mutants <file>`
   text exactly once, at the `span` of the report. A report of version 3.56
   has no `span`, so the binding of `find` gives it.
 - `fallow mutation tasks` lists each `survived` or `no_coverage` authored
-  mutant as a task with `operator: "authored"` and an `authored` object
-  (`id`, `author`, `intent`). Without the entry, the task is stale with
+  mutant (including whole-file overlays) as a task with `operator: "authored"`
+  and an `authored` object (`id`, `author`, `intent`, and optional
+  `mode: "overlay"`). Without the entry, the task is stale with
   `patch-missing`. With another patch, it is stale with `patch-changed`.
 - `fallow mutation inspect <id>` takes the entry `id` or the `mutant_id`. The
-  packet has the `authored` object. A report of version 3.56 needs the
-  document for the span of a packet.
+  packet has the `authored` object (with `mode: "overlay"` for whole-file
+  overlays). A report of version 3.56 needs the document for the span of a
+  packet and omits `mode`.
 - `fallow mutation --recheck --mutants <file>` selects each open authored
-  mutant, or the authored mutants of `--mutant`, by entry `id` or
-  `mutant_id`. `--mutant` splits its value at each comma, so name an entry
-  whose `id` holds a comma by its `mutant_id`. Without `--mutants`, a recheck selects no authored mutant.
+  mutant (including whole-file overlays), or the authored mutants of `--mutant`,
+  by entry `id` or `mutant_id`. `--mutant` splits its value at each comma, so
+  name an entry whose `id` holds a comma by its `mutant_id`. Without `--mutants`,
+  a recheck selects no authored mutant.
   Before a test runs, each selected entry must have the patch of the report
   (else exit 2, `FALLOW_MUTATION_AUTHORED_INVALID`), and its file the
   `source_sha256` of the report (else `FALLOW_MUTATION_SOURCE_CHANGED`). The
   run binds the entry to that digest, so the mutant id stays the id of the
   report. The recheck section lists the entry with `authored_id`. The merged
-  report keeps the earlier entry of each other authored mutant while its file
-  keeps its digest; otherwise the file joins `stale_files`.
-- An edit with no switch host stays `not-switchable`. Issue
-  [#6084](https://github.com/fallow-rs/fallow/issues/6084) tracks a
-  whole-file run of such an edit.
+  report keeps `result.mode` on new and carried entries while each file keeps
+  its digest; otherwise the file joins `stale_files`. Earlier `does_not_apply`
+  entries (including `not-switchable` entries from older reports) are not
+  selected.
+- `--typecheck` checks selected whole-file overlay edits as it checks switch
+  authored edits: a type error reports `does_not_apply` with
+  `reason: "type-error"`. `--verdicts` matches overlay entries by entry `id` or
+  `mutant_id`, and defers `no-runtime-change` entries.
 
 ## Claim validation
 

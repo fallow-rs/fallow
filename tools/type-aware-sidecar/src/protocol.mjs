@@ -424,11 +424,12 @@ const MUTANT_KEYS = new Set(["id", "start", "end", "replacement"]);
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const MAX_MUTANTS = 25_000;
 const MAX_MUTANT_ID_CHARS = 64;
+const MAX_REPLACEMENT_CHARS = 1_048_576;
 
 const requireText = (value, field) => {
   if (typeof value !== "string") throw new Error(`${field} must be a string`);
-  if ([...value].length > MAX_STRING_CHARS) {
-    throw new Error(`${field} exceeds the ${MAX_STRING_CHARS} character limit`);
+  if (value.length > MAX_REPLACEMENT_CHARS) {
+    throw new Error(`${field} exceeds the ${MAX_REPLACEMENT_CHARS} character limit`);
   }
   return value;
 };

@@ -148,6 +148,10 @@ pub struct MutationAuthoredRef {
     pub author: String,
     /// The `intent` of the entry: what the edit breaks.
     pub intent: String,
+    /// How the mutant ran. Absent for a switch run and in reports before
+    /// whole-file overlay execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<AuthoredMutantMode>,
 }
 
 /// The number of authored mutants for each status.

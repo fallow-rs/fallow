@@ -262,18 +262,31 @@ fn overlay_facts(
     }
 }
 
+/// The execution and filter context for whole-file overlay authored edits.
+pub struct OverlaySplit<'a> {
+    /// The results of the overlay pass, keyed by entry `id`. `None` when no
+    /// tests ran.
+    pub results: Option<&'a FxHashMap<String, OverlayOutcome>>,
+    /// The mutant ids of overlay edits that failed `--typecheck`.
+    pub compile_errors: &'a FxHashSet<String>,
+    /// The `--mutant` filter ids of the run. Empty selects every edit.
+    pub selected_ids: &'a [String],
+    /// True for `--kill-matrix-for`, which reports overlay edits as
+    /// `not-switchable`.
+    pub kill_matrix_targets: bool,
+}
+
 fn overlay_entry(
     overlay: &fallow_engine::mutation::AuthoredOverlay,
-    overlay_results: Option<&FxHashMap<String, OverlayOutcome>>,
     spec_id: &str,
     selected_ids: &FxHashSet<&str>,
-    kill_matrix_targets: bool,
+    context: &OverlaySplit<'_>,
 ) -> (
     AuthoredMutantStatus,
     Option<AuthoredNotAppliedReason>,
     Option<AuthoredMutantRun>,
 ) {
-    if kill_matrix_targets {
+    if context.kill_matrix_targets {
         return (
             AuthoredMutantStatus::DoesNotApply,
             Some(AuthoredNotAppliedReason::NotSwitchable),
@@ -287,7 +300,14 @@ fn overlay_entry(
             Some(overlay_facts(overlay, None, Vec::new())),
         );
     }
-    match overlay_results {
+    if context.compile_errors.contains(overlay.id.as_str()) {
+        return (
+            AuthoredMutantStatus::DoesNotApply,
+            Some(AuthoredNotAppliedReason::TypeError),
+            None,
+        );
+    }
+    match context.results {
         Some(results) => match results.get(spec_id) {
             Some(result) => match run_status(result.status) {
                 Ok(status) => (
@@ -322,9 +342,7 @@ pub fn split<'p>(
     plan: &'p MutationPlan,
     specs: &[AuthoredMutantSpec],
     results: Vec<MutantResult>,
-    overlay_results: Option<&FxHashMap<String, OverlayOutcome>>,
-    selected_ids: &[String],
-    kill_matrix_targets: bool,
+    overlays: &OverlaySplit<'_>,
 ) -> (
     Cow<'p, MutationPlan>,
     Vec<MutantResult>,
@@ -349,7 +367,7 @@ pub fn split<'p>(
         .iter()
         .map(|outcome| (outcome.key.as_str(), outcome))
         .collect();
-    let selected: FxHashSet<&str> = selected_ids.iter().map(String::as_str).collect();
+    let selected: FxHashSet<&str> = overlays.selected_ids.iter().map(String::as_str).collect();
     let mutants = specs
         .iter()
         .map(|spec| {
@@ -365,13 +383,9 @@ pub fn split<'p>(
                     },
                     Err(reason) => (AuthoredMutantStatus::DoesNotApply, Some(reason), None),
                 },
-                Some(AuthoredBinding::Overlay(overlay)) => overlay_entry(
-                    overlay,
-                    overlay_results,
-                    spec.id.as_str(),
-                    &selected,
-                    kill_matrix_targets,
-                ),
+                Some(AuthoredBinding::Overlay(overlay)) => {
+                    overlay_entry(overlay, spec.id.as_str(), &selected, overlays)
+                }
                 Some(AuthoredBinding::Rejected(rejection)) => (
                     AuthoredMutantStatus::DoesNotApply,
                     Some(not_applied(*rejection)),
@@ -497,5 +511,116 @@ mod tests {
             authored_patch_sha256(&spec("a", "bc"))
         );
         assert_eq!(authored_patch_sha256(&spec("ab", "c")).len(), 64);
+    }
+
+    fn overlay_outcome(status: MutantStatus, killed_by: Option<&str>) -> OverlayOutcome {
+        OverlayOutcome {
+            status,
+            killed_by: killed_by.map(str::to_owned),
+            covering_tests: vec!["test/limit.test.ts::checks".to_owned()],
+            cached: false,
+            resumed: false,
+            retried: false,
+            patch_sha256: "0".repeat(64),
+            cache_key: None,
+        }
+    }
+
+    fn overlay_plan(entries: &[(&str, &str)]) -> MutationPlan {
+        use fallow_engine::mutation::{
+            AuthoredOutcome, AuthoredOverlay, MutantId, MutationPlanCounts,
+        };
+        MutationPlan {
+            files: Vec::new(),
+            mutants: Vec::new(),
+            test_files: Vec::new(),
+            reach_files: Vec::new(),
+            test_file_reach: std::collections::BTreeMap::new(),
+            support_files: Vec::new(),
+            counts: MutationPlanCounts::default(),
+            no_test_files: false,
+            framework_config_checked: false,
+            probes: None,
+            config_support_files: Vec::new(),
+            setup_support_files: Vec::new(),
+            imports_root_manifest: false,
+            skipped_files: Vec::new(),
+            unmatched_paths: Vec::new(),
+            reverts_skipped: Vec::new(),
+            skipped_tests: Vec::new(),
+            changed_test_files: Vec::new(),
+            authored: entries
+                .iter()
+                .map(|(key, id)| AuthoredOutcome {
+                    key: (*key).to_owned(),
+                    file: "src/limit.ts".to_owned(),
+                    source_sha256: Some("ab".repeat(32)),
+                    binding: AuthoredBinding::Overlay(AuthoredOverlay {
+                        id: MutantId((*id).to_owned()),
+                        region: (13, 22),
+                        replacement: "LIMIT = 'bad'".to_owned(),
+                        line: 1,
+                        column: 13,
+                        changes_imports: false,
+                    }),
+                })
+                .collect(),
+            overlay_sources: std::collections::BTreeMap::new(),
+            overlay_file_test_files: std::collections::BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_typecheck_compile_error_marks_an_overlay_edit_as_type_error() {
+        let spec = |id: &str| AuthoredMutantSpec {
+            id: id.to_owned(),
+            source: "src/limit.ts".to_owned(),
+            find: "LIMIT = 3".to_owned(),
+            replace: "LIMIT = 'bad'".to_owned(),
+            intent: "type error".to_owned(),
+            author: "reviewer".to_owned(),
+            source_sha256: None,
+        };
+        let plan = overlay_plan(&[("bad", "ov-bad"), ("good", "ov-good")]);
+        let mut results = FxHashMap::default();
+        results.insert(
+            "bad".to_owned(),
+            overlay_outcome(MutantStatus::Killed, Some("test/limit.test.ts::checks")),
+        );
+        results.insert(
+            "good".to_owned(),
+            overlay_outcome(MutantStatus::Survived, None),
+        );
+        let mut compile_errors = FxHashSet::default();
+        compile_errors.insert("ov-bad".to_owned());
+        let specs = vec![spec("bad"), spec("good")];
+        let (_, _, authored) = split(
+            &plan,
+            &specs,
+            Vec::new(),
+            &OverlaySplit {
+                results: Some(&results),
+                compile_errors: &compile_errors,
+                selected_ids: &[],
+                kill_matrix_targets: false,
+            },
+        );
+        let authored = authored.expect("authored section");
+        assert_eq!(authored.mutants[0].id, "bad");
+        assert_eq!(
+            authored.mutants[0].status,
+            AuthoredMutantStatus::DoesNotApply
+        );
+        assert_eq!(
+            authored.mutants[0].reason,
+            Some(AuthoredNotAppliedReason::TypeError)
+        );
+        assert!(authored.mutants[0].result.is_none());
+        assert_eq!(authored.mutants[1].id, "good");
+        assert_eq!(authored.mutants[1].status, AuthoredMutantStatus::Survived);
+        assert_eq!(
+            authored.mutants[1].result.as_ref().and_then(|r| r.mode),
+            Some(AuthoredMutantMode::Overlay)
+        );
     }
 }

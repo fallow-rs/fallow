@@ -70,12 +70,23 @@ const newErrorCodes = (baseline, diagnostics) => {
   return [...codes].toSorted((left, right) => left - right).slice(0, MAX_CODES);
 };
 
-const mutatedText = (original, mutant) =>
-  Buffer.concat([
-    original.subarray(0, mutant.start),
+const hasUtf8Bom = (bytes) =>
+  bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+
+const withoutUtf8Bom = (bytes) => (hasUtf8Bom(bytes) ? bytes.subarray(3) : bytes);
+
+// Spans count bytes after a leading UTF-8 BOM, matching the mutation planner,
+// while `source_sha256` hashes the raw file bytes.
+const mutatedText = (original, mutant) => {
+  const bom = hasUtf8Bom(original) ? 3 : 0;
+  const body = bom === 0 ? original : original.subarray(bom);
+  return Buffer.concat([
+    original.subarray(0, bom),
+    body.subarray(0, mutant.start),
     Buffer.from(mutant.replacement, "utf8"),
-    original.subarray(mutant.end),
+    body.subarray(mutant.end),
   ]).toString("utf8");
+};
 
 const unchecked = (file, reason) =>
   file.mutants.map((mutant) => ({ id: mutant.id, outcome: "unchecked", reason }));
@@ -154,7 +165,7 @@ const checkInProject = (context, file, original, config) => {
     const reason = projectSkipReason(project, file, original);
     if (reason !== null) return unchecked(file, reason);
     check.baseline = countKeys(fileErrors(project, file.absolutePath));
-    check.hinted = nonNullishMutants(project, file, original);
+    check.hinted = nonNullishMutants(project, file, withoutUtf8Bom(original));
     return file.mutants.map((mutant) => checkMutant(context, check, mutant));
   } finally {
     context.overlay.delete(check.identity);

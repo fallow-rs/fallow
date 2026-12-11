@@ -1044,5 +1044,70 @@ mod tests {
         assert_eq!(stale.stale_reason, Some(MutationStaleReason::PatchMissing));
         assert_eq!(stale.location.span, (start, start + 5));
         assert!(stale.code.is_none());
+        assert_eq!(packet.authored.as_ref().unwrap().mode, None);
+    }
+
+    #[test]
+    fn an_overlay_authored_mutant_inspects_with_mode_overlay() {
+        let source = "export const LIMIT = 3;\n";
+        let spec = fallow_api::AuthoredMutantSpec {
+            id: "limit-raised".to_owned(),
+            source: "src/retry.ts".to_owned(),
+            find: "export const LIMIT = 3;".to_owned(),
+            replace: "export const LIMIT = 4;".to_owned(),
+            intent: "the retry admits a fourth attempt".to_owned(),
+            author: "reviewer".to_owned(),
+            source_sha256: None,
+        };
+        let report = parse_saved_report(
+            &serde_json::to_vec(&serde_json::json!({
+                "kind": "mutation",
+                "mutants": [],
+                "authored": { "mutants": [{
+                    "id": "limit-raised",
+                    "author": "reviewer",
+                    "intent": "the retry admits a fourth attempt",
+                    "file": "src/retry.ts",
+                    "patch_sha256": fallow_api::authored_patch_sha256(&spec),
+                    "source_sha256": sha256_hex(source.as_bytes()),
+                    "status": "survived",
+                    "result": {
+                        "mutant_id": "9c1f0a2b7d3e4f56",
+                        "line": 1,
+                        "column": 0,
+                        "span": [0, 23],
+                        "mode": "overlay",
+                        "covering_tests": ["test/retry.test.ts::retries"],
+                    },
+                }] },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/retry.ts"), source).unwrap();
+        let document: AuthoredDocument =
+            std::iter::once(("limit-raised".to_owned(), spec)).collect();
+
+        for query in ["limit-raised", "9c1f0a2b7d3e4f56"] {
+            let packet = inspect(&report, query, dir.path(), &document).unwrap();
+            assert_eq!(packet.status, MutationInspectStatus::Fresh);
+            assert_eq!(
+                packet.authored.as_ref().unwrap().mode,
+                Some(fallow_output::AuthoredMutantMode::Overlay)
+            );
+            assert_eq!(
+                packet.code.as_ref().unwrap().mutated_lines,
+                "export const LIMIT = 4;"
+            );
+            let human = crate::mutation_human::render_inspect(&packet);
+            assert!(
+                human.contains(
+                    "Authored `limit-raised` by reviewer (whole file): the retry admits a fourth attempt"
+                ),
+                "{human}"
+            );
+        }
     }
 }
