@@ -1252,3 +1252,65 @@ test("fails closed when getAliasedSymbol throws on an imported callee", () => {
     Object.defineProperty(prototype, "getAliasedSymbol", original);
   }
 });
+
+test("handles declarationless argument symbols and shorthand destructuring without crashing", () => {
+  const target = ["export class C {", "  ping(): void {}", "}", ""].join("\n");
+  const consumer = [
+    "export interface R { ping(): void; }",
+    "export function helper(a: unknown): void {",
+    "  void a;",
+    "}",
+    "export function run(box: { r: R }): void {",
+    "  const { r } = box;",
+    "  helper(undefined);",
+    "  r.ping();",
+    "}",
+    "",
+  ].join("\n");
+  const entry = [
+    'import { run } from "./consumer.ts";',
+    'import { C } from "./target.ts";',
+    "run({ r: new C() });",
+    "",
+  ].join("\n");
+
+  const response = analyzeProject(
+    { "src/target.ts": target, "src/consumer.ts": consumer, "src/entry.ts": entry },
+    [memberQuery(0, { file: "src/target.ts", source: target, owner: "C", name: "ping" })],
+  );
+  const result = response.results[0];
+  assert.equal(result.status, "complete");
+  assert.equal(result.assertion, "confirmed-used");
+  assert.equal(result.evidence[0].role, "structural-call");
+});
+
+test("handles synthesized default constructors without crashing in scanNewContainer", () => {
+  const target = ["export class C {", "  ping(): void {}", "}", ""].join("\n");
+  const consumer = [
+    "export interface R { ping(): void; }",
+    "export class Holder<T extends R> {",
+    "  r!: T;",
+    "  run(): void {",
+    "    this.r.ping();",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+  const entry = [
+    'import { Holder } from "./consumer.ts";',
+    'import { C } from "./target.ts";',
+    "// @ts-expect-error default constructor takes no arguments",
+    "const h = new Holder(new C());",
+    "h.run();",
+    "",
+  ].join("\n");
+
+  const response = analyzeProject(
+    { "src/target.ts": target, "src/consumer.ts": consumer, "src/entry.ts": entry },
+    [memberQuery(0, { file: "src/target.ts", source: target, owner: "C", name: "ping" })],
+  );
+  const result = response.results[0];
+  assert.equal(result.assertion, "no-confirmed-use");
+  assert.equal(result.status, "partial");
+  assert.equal(result.reasonCode, "virtual-dispatch");
+});

@@ -235,7 +235,7 @@ export const cachedAssignable = (project, source, target, context) => {
 };
 
 const isClassOrObjectLiteral = (declaration) =>
-  isClassNode(declaration) || isObjectLiteralExpression(declaration);
+  Boolean(declaration && (isClassNode(declaration) || isObjectLiteralExpression(declaration)));
 
 const isProjectStructuralDeclaration = (project, declaration) =>
   isProjectSource(project, declaration.getSourceFile()) &&
