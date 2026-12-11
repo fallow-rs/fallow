@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
-use oxc_ast::ast::{Expression, LogicalOperator, ObjectExpression, ObjectPropertyKind};
+use oxc_ast::ast::{
+    ArrayExpression, ArrayExpressionElement, Expression, LogicalOperator, ObjectExpression,
+    ObjectPropertyKind,
+};
 
 use super::config_parser;
 use super::{PathRule, Plugin, PluginResult, web_server_app};
@@ -286,11 +289,21 @@ impl<T: Clone> ScopeValue<T> {
     }
 }
 
+/// A `testMatch` value that the plugin can read.
+#[derive(Clone)]
+enum TestMatch {
+    /// Globs relative to `testDir`.
+    Globs(Vec<String>),
+    /// A regular expression or a glob that a `testDir`-relative glob cannot
+    /// show. Any script file below `testDir` can match it.
+    AnyScript,
+}
+
 /// The test locations of the top-level config or of one project.
 #[derive(Clone)]
 struct TestScope {
     test_dir: ScopeValue<String>,
-    test_match: ScopeValue<Vec<String>>,
+    test_match: ScopeValue<TestMatch>,
 }
 
 /// Entry patterns for the test files that the config selects, as project-root
@@ -300,9 +313,14 @@ struct TestScope {
 /// top-level config, or each `projects[]` element) gives one directory. A
 /// project inherits `testDir` and `testMatch` from the top level. A glob
 /// `testMatch` applies below `testDir`, with a `**/` prefix as Playwright adds
-/// one. A regular expression or other non-static `testMatch` keeps every
-/// script file below `testDir`. Unknown scopes add the conventional test
-/// directories while preserving entry patterns from known scopes.
+/// one. A regular expression keeps every script file below `testDir`, and so
+/// does a computed `testMatch` with a dedicated `testDir` below the config
+/// directory. A computed `testMatch` with a `testDir` that holds the config,
+/// such as `testDir: '.'`, keeps the files that the Playwright default
+/// `testMatch` selects: every script file of the package would otherwise be
+/// an entry point, and no unused file could be reported. Unknown scopes add
+/// the conventional test directories while preserving entry patterns from
+/// known scopes.
 fn test_entry_patterns(
     source: &str,
     config_path: &Path,
@@ -346,13 +364,23 @@ fn test_entry_patterns(
             patterns.extend(conventional_test_dir_patterns());
             continue;
         };
+        let test_dir_path = config_parser::lexical_normalize(
+            &config_dir.join(config_parser::path_from_config_string(&test_dir)),
+        );
+        let holds_config = config_parser::lexical_normalize(config_dir).starts_with(&test_dir_path);
+        let test_dir_names = path_names(&test_dir_path);
+        let default_test_files = || {
+            let glob = case_insensitive_glob(DEFAULT_TEST_MATCH_GLOB);
+            PathRule::new(format!("{prefix}**/{glob}"))
+        };
         match scope.test_match {
-            ScopeValue::Absent => {
-                let glob =
-                    case_insensitive_glob(&format!("*.{{spec,test}}.{TEST_FILE_EXTENSIONS}"));
-                patterns.push(PathRule::new(format!("{prefix}**/{glob}")));
-            }
-            ScopeValue::Static(globs) => {
+            ScopeValue::Absent => patterns.push(default_test_files()),
+            ScopeValue::Dynamic if holds_config => patterns.push(default_test_files()),
+            ScopeValue::Static(TestMatch::Globs(globs))
+                if globs
+                    .iter()
+                    .all(|glob| matches_only_below_test_dir(glob, &test_dir_names)) =>
+            {
                 for glob in globs {
                     let glob = glob.strip_prefix("**/").unwrap_or(&glob);
                     let rewritten = fallow_config::extglob::rewrite_include(glob);
@@ -368,7 +396,7 @@ fn test_entry_patterns(
                     );
                 }
             }
-            ScopeValue::Dynamic => {
+            ScopeValue::Static(_) | ScopeValue::Dynamic => {
                 patterns.push(PathRule::new(format!(
                     "{prefix}**/*.{TEST_FILE_EXTENSIONS}"
                 )));
@@ -376,6 +404,37 @@ fn test_entry_patterns(
         }
     }
     Some(patterns)
+}
+
+/// The lowercase directory names of the absolute `testDir` and of each
+/// parent directory.
+fn path_names(test_dir: &Path) -> Vec<String> {
+    test_dir
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether a `testMatch` glob selects only files that a glob below `testDir`
+/// can show. Playwright adds a `**/` prefix and matches the glob against the
+/// absolute file path, so a directory part such as `tests/` in
+/// `tests/**/*.e2e.ts` can match `testDir` itself or a parent directory. A
+/// directory part with only literal names that `testDir` and its parents do
+/// not have, and `**`, matches only below `testDir`.
+fn matches_only_below_test_dir(glob: &str, test_dir_names: &[String]) -> bool {
+    let glob = glob.strip_prefix("**/").unwrap_or(glob);
+    let Some((dirs, _)) = glob.rsplit_once('/') else {
+        return true;
+    };
+    dirs.split('/').all(|name| {
+        name == "**"
+            || (!name.is_empty()
+                && !name.contains(['*', '?', '{', '}', '(', ')', '!', '@', '+'])
+                && !test_dir_names.contains(&name.to_lowercase()))
+    })
 }
 
 /// The conventional test directory patterns of [`DEFAULT_TEST_ENTRY_PATTERNS`].
@@ -427,37 +486,44 @@ fn merged_projects<'a>(
 }
 
 /// Known projects keep their entries even when another project is dynamic.
-/// Unknown projects also keep the top-level scope and conventional defaults.
+/// An unknown project can inherit the top-level `testDir` and `testMatch`, or
+/// set its own values. It keeps the top-level scope, the default test files
+/// below the top-level `testDir`, and the conventional defaults.
 fn config_test_scopes<'a>(
     top: TestScope,
     projects: ScopeValue<&'a Expression<'a>>,
 ) -> Vec<TestScope> {
-    let inherited = TestScope {
-        test_dir: top.test_dir.clone(),
-        test_match: ScopeValue::Dynamic,
-    };
-    let unknown = TestScope {
-        test_dir: ScopeValue::Dynamic,
-        test_match: ScopeValue::Dynamic,
-    };
+    let mut unknown = vec![
+        TestScope {
+            test_dir: top.test_dir.clone(),
+            test_match: ScopeValue::Dynamic,
+        },
+        TestScope {
+            test_dir: ScopeValue::Dynamic,
+            test_match: ScopeValue::Dynamic,
+        },
+    ];
+    if matches!(top.test_match, ScopeValue::Static(_)) {
+        unknown.push(top.clone());
+    }
     let projects = match projects {
         ScopeValue::Absent => return vec![top],
         ScopeValue::Static(expr) => expr,
-        ScopeValue::Dynamic => return vec![inherited, unknown],
+        ScopeValue::Dynamic => return unknown,
     };
-    let Some(projects) = config_parser::array_expression(projects) else {
-        return vec![inherited, unknown];
+    let Some(projects) = array_items(projects) else {
+        return unknown;
     };
-    if projects.elements.is_empty() {
+    if projects.complete && projects.items.is_empty() {
         return vec![top];
     }
     let mut scopes = Vec::new();
-    for element in &projects.elements {
-        let Some(project) = element
-            .as_expression()
-            .and_then(config_parser::object_expression)
-        else {
-            scopes.extend([inherited.clone(), unknown.clone()]);
+    if !projects.complete {
+        scopes.extend(unknown.iter().cloned());
+    }
+    for element in projects.items {
+        let Some(project) = config_parser::object_expression(element) else {
+            scopes.extend(unknown.iter().cloned());
             continue;
         };
         let own = scope_of(project);
@@ -495,9 +561,7 @@ fn scope_from(
     let test_match = match test_match {
         ScopeValue::Absent => ScopeValue::Absent,
         ScopeValue::Dynamic => ScopeValue::Dynamic,
-        ScopeValue::Static(expr) => {
-            static_globs(expr).map_or(ScopeValue::Dynamic, ScopeValue::Static)
-        }
+        ScopeValue::Static(expr) => read_test_match(expr),
     };
     TestScope {
         test_dir,
@@ -524,33 +588,111 @@ fn scope_property<'a>(obj: &'a ObjectExpression<'a>, key: &str) -> ScopeValue<&'
     ScopeValue::Absent
 }
 
-/// The globs of a string or string-array `testMatch`. Returns `None` for a
-/// regular expression, a non-literal value, a glob that names a path outside
-/// `testDir`, a glob with a character class or an escape, or a glob with a
-/// directory part. A glob can have extglob groups, such as `*.@(spec|test).ts`.
-///
-/// Playwright adds a `**/` prefix and matches the glob against the absolute
-/// file path. Thus the directory part of a glob such as `tests/**/*.e2e.ts`
-/// can match `testDir` itself or a parent directory of `testDir`. A glob that
-/// is relative to `testDir` cannot show that match, so such a `testMatch`
-/// keeps every script file below `testDir`.
-fn static_globs(expr: &Expression<'_>) -> Option<Vec<String>> {
-    let globs = match config_parser::array_expression(expr) {
-        Some(array) => array
-            .elements
-            .iter()
-            .map(|element| config_parser::expression_to_path_string(element.as_expression()?))
-            .collect::<Option<Vec<_>>>()?,
-        None => vec![config_parser::expression_to_path_string(expr)?],
+/// The items that the plugin can read from an array literal.
+struct ArrayItems<'a> {
+    items: Vec<&'a Expression<'a>>,
+    /// False when a spread gives items that the plugin cannot read.
+    complete: bool,
+}
+
+/// The items of an array literal, with the items of each spread array. A
+/// spread of `a ? x : y`, `a || x`, `a ?? x` or `a && x` gives the items of
+/// each array branch, because a config can pick projects or globs by
+/// environment. Returns `None` when `expr` is not an array literal.
+fn array_items<'a>(expr: &'a Expression<'a>) -> Option<ArrayItems<'a>> {
+    let mut items = ArrayItems {
+        items: Vec::new(),
+        complete: true,
     };
+    push_array_items(config_parser::array_expression(expr)?, &mut items);
+    Some(items)
+}
+
+fn push_array_items<'a>(array: &'a ArrayExpression<'a>, items: &mut ArrayItems<'a>) {
+    for element in &array.elements {
+        match element {
+            ArrayExpressionElement::SpreadElement(spread) => {
+                push_spread_items(&spread.argument, items);
+            }
+            ArrayExpressionElement::Elision(_) => {}
+            element => {
+                if let Some(expr) = element.as_expression() {
+                    items.items.push(expr);
+                }
+            }
+        }
+    }
+}
+
+fn push_spread_items<'a>(expr: &'a Expression<'a>, items: &mut ArrayItems<'a>) {
+    match expr.get_inner_expression() {
+        Expression::ConditionalExpression(conditional) => {
+            push_spread_items(&conditional.consequent, items);
+            push_spread_items(&conditional.alternate, items);
+        }
+        // A spread of a falsy `a && x` throws, so only `x` can give items.
+        Expression::LogicalExpression(logical) => {
+            if logical.operator != LogicalOperator::And {
+                push_spread_items(&logical.left, items);
+            }
+            push_spread_items(&logical.right, items);
+        }
+        inner => match config_parser::array_expression(inner) {
+            Some(array) => push_array_items(array, items),
+            None => items.complete = false,
+        },
+    }
+}
+
+/// The Playwright default `testMatch` as a glob that [`static_globs`] keeps.
+const DEFAULT_TEST_MATCH_GLOB: &str = "*.{spec,test}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}";
+
+/// Read a `testMatch` value. A string, a string array, a regular expression,
+/// or an array with a regular expression is static. An array with a spread
+/// that the plugin cannot read keeps its own globs and the default test
+/// files. Any other value is dynamic.
+fn read_test_match(expr: &Expression<'_>) -> ScopeValue<TestMatch> {
+    let is_regex =
+        |item: &Expression<'_>| matches!(item.get_inner_expression(), Expression::RegExpLiteral(_));
+    if is_regex(expr) {
+        return ScopeValue::Static(TestMatch::AnyScript);
+    }
+    let (items, complete) = match array_items(expr) {
+        Some(array) => (array.items, array.complete),
+        None => (vec![expr], true),
+    };
+    if items.iter().any(|item| is_regex(item)) {
+        return ScopeValue::Static(TestMatch::AnyScript);
+    }
+    let Some(mut globs) = items
+        .iter()
+        .map(|item| config_parser::expression_to_path_string(item))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return ScopeValue::Dynamic;
+    };
+    if !complete {
+        globs.push(DEFAULT_TEST_MATCH_GLOB.to_string());
+    }
+    ScopeValue::Static(static_globs(globs))
+}
+
+/// The globs of a string or string-array `testMatch`. Gives
+/// [`TestMatch::AnyScript`] for an empty array, a glob that names a path
+/// outside `testDir`, or a glob with a character class or an escape. A glob
+/// can have extglob groups, such as `*.@(spec|test).ts`.
+/// [`matches_only_below_test_dir`] checks a directory part of a glob.
+fn static_globs(globs: Vec<String>) -> TestMatch {
     let in_test_dir = |glob: &String| {
         !glob.is_empty() && !glob.starts_with('/') && !glob.split('/').any(|part| part == "..")
     };
-    let file_name_only = |glob: &String| !glob.strip_prefix("**/").unwrap_or(glob).contains('/');
-    let usable = |glob: &String| {
-        in_test_dir(glob) && file_name_only(glob) && glob.is_ascii() && !glob.contains(['[', '\\'])
-    };
-    (!globs.is_empty() && globs.iter().all(usable)).then_some(globs)
+    let usable =
+        |glob: &String| in_test_dir(glob) && glob.is_ascii() && !glob.contains(['[', '\\']);
+    if !globs.is_empty() && globs.iter().all(usable) {
+        TestMatch::Globs(globs)
+    } else {
+        TestMatch::AnyScript
+    }
 }
 
 /// Playwright matches filenames without case sensitivity. Globset has no
@@ -1418,6 +1560,93 @@ mod tests {
     fn dynamic_test_dir_restates_default_entries() {
         let result = resolve(r"export default { testDir: process.env.TEST_DIR };");
         assert_eq!(entry_patterns(&result), default_patterns());
+    }
+
+    #[test]
+    fn spread_branches_and_computed_values_keep_only_the_selected_files() {
+        for (source, selected, rejected) in [
+            // Each branch of a spread conditional is a project.
+            (
+                "export default defineConfig({ testDir: '.', projects: [...(process.env.X ? [{ name: 'a', testMatch: ['a/**/*.test.ts'] }] : [])] });",
+                &["a/b/x.test.ts"][..],
+                &["util/orphan.ts", "a/b/helper.ts", "tests/helper.ts"][..],
+            ),
+            (
+                "export default { testDir: './ui', testMatch: ['*.pw.ts', ...(flag ? ['*.x.ts'] : []), ...(other && ['*.y.ts'])] };",
+                &["ui/a.pw.ts", "ui/a.x.ts", "ui/a.y.ts"][..],
+                &["ui/helper.ts"][..],
+            ),
+            // A spread that the plugin cannot read keeps the read globs and
+            // the default test files.
+            (
+                "export default { testDir: './ui', testMatch: ['*.pw.ts', ...extraGlobs] };",
+                &["ui/a.pw.ts", "ui/a.spec.ts"][..],
+                &["ui/helper.ts"][..],
+            ),
+            // Computed projects below the project root keep the default test
+            // files, not every script file.
+            (
+                "export default defineConfig({ testDir: '.', projects: shard([{ name: 'chromium' }]) });",
+                &["src/a.spec.ts", "src/a.TEST.mjs", "e2e/helper.ts"][..],
+                &["util/orphan.ts"][..],
+            ),
+            (
+                "export default { testDir: '.', projects: [{ name: 'a', testDir: './a' }, ...shard(more)] };",
+                &["a/x.spec.ts", "b/x.spec.ts"][..],
+                &["util/orphan.ts"][..],
+            ),
+            (
+                "export default { testDir: '.', testMatch: getTestMatch() };",
+                &["src/a.spec.ts"][..],
+                &["util/orphan.ts"][..],
+            ),
+            // A computed `testMatch` below a dedicated `testDir` can select
+            // any script file there.
+            (
+                "export default { testDir: './ui', testMatch: getTestMatch() };",
+                &["ui/helper.ts", "ui/login.pw.ts"][..],
+                &["util/orphan.ts"][..],
+            ),
+            // A directory part that names no parent of `testDir` matches
+            // only below `testDir`.
+            (
+                "export default { testDir: '.', testMatch: 'suites/x/**/*.ts' };",
+                &["suites/x/a.ts", "a/suites/x/b/c.ts"][..],
+                &["util/orphan.ts", "suites/y/a.ts"][..],
+            ),
+            // A directory part that names a parent of `testDir` can match any
+            // file below `testDir`.
+            (
+                "export default { testDir: '.', testMatch: 'project/**/*.ts' };",
+                &["util/orphan.ts"][..],
+                &[][..],
+            ),
+        ] {
+            let result = resolve(source);
+            for path in selected {
+                assert!(
+                    super::super::entry_rules_match(&result, path),
+                    "the config selects {path}: {source}"
+                );
+            }
+            for path in rejected {
+                assert!(
+                    !super::super::entry_rules_match(&result, path),
+                    "the config does not select {path}: {source}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn computed_projects_of_a_nested_config_keep_only_test_files() {
+        let result = resolve_at(
+            "/project/integration/playwright.config.ts",
+            "export default { testDir: '.', projects: [{ name: 'a' }, ...shard(more)] };",
+        );
+        let matches = |path: &str| super::super::entry_rules_match(&result, path);
+        assert!(matches("integration/login.spec.ts"));
+        assert!(!matches("integration/helpers/orphan.ts"));
     }
 
     #[test]

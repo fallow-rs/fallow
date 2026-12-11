@@ -1,0 +1,7 @@
+{
+  "name": "issue-6216-playwright-computed-projects",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.50.0"
+  }
+}

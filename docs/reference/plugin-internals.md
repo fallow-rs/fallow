@@ -527,6 +527,17 @@ from a package script. Playwright resolves `testDir`, `globalSetup`,
 the directory that it runs in, so the plugin reads a script config the same
 way as a config that it finds by name.
 
+The test entries of a Playwright config come from `testDir` and `testMatch`
+of the top level and of each project. The plugin reads each branch of a
+spread conditional in `projects` and in a `testMatch` array. A value that it
+cannot read, such as `projects: shard([...])` or a call as `testMatch`, keeps
+a fallback. When `testDir` is the project root, the fallback is the
+Playwright default `testMatch` (`*.{spec,test}.<ext>`), so that an unused
+source file stays reportable. Below a dedicated `testDir`, the fallback is
+every script file. A glob with a directory part is narrowed below `testDir`
+only when no directory name of the glob names `testDir` or a parent of it,
+because Playwright matches the glob against the absolute path.
+
 A Playwright `webServer` can start an app that exists only for the tests,
 such as `app/` for `pnpm start` with a `start` script
 `cd ./app && pnpm run dev`. The plugin follows each `webServer.command`
