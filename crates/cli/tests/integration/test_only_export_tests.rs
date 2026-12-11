@@ -124,6 +124,62 @@ fn barrel_import_reports_the_declaration_only() {
     );
 }
 
+/// A tool config that the build runs, such as `vite.config.ts`, is not a
+/// test-side importer (issue #6233). A test runner config is.
+#[test]
+fn tool_config_import_counts_as_production_use() {
+    let dir = copy_fixture(FIXTURE);
+    let root = dir.path();
+    let manifest = r#"{
+  "name": "test-only-exports",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "devDependencies": { "@storybook/react": "^8.0.0", "vite": "^8.0.0", "vitest": "^3.2.4" }
+}"#;
+    std::fs::write(root.join("package.json"), manifest).expect("write manifest");
+    std::fs::write(
+        root.join("vite.config.ts"),
+        "import { banner } from \"./src/banner\";\nexport default { plugins: [banner()] };\n",
+    )
+    .expect("write vite config");
+    std::fs::write(
+        root.join("src/banner.ts"),
+        "export const banner = () => ({ name: \"banner\" });\n",
+    )
+    .expect("write plugin");
+    std::fs::write(
+        root.join("src/banner.test.ts"),
+        "import { banner } from \"./banner\";\nbanner();\n",
+    )
+    .expect("write test");
+    std::fs::write(
+        root.join("vitest.config.ts"),
+        "import { runnerOptions } from \"./src/runner\";\nexport default { test: runnerOptions };\n",
+    )
+    .expect("write vitest config");
+    std::fs::write(
+        root.join("src/runner.ts"),
+        "export const runnerOptions = { globals: true };\n",
+    )
+    .expect("write runner options");
+
+    let json = dead_code(root, &[]);
+    let reported = names(&json, "test_only_exports");
+    assert!(
+        !reported.contains(&"banner".to_owned()),
+        "an export that vite.config.ts imports is used by the build: {reported:?}"
+    );
+    assert!(
+        reported.contains(&"runnerOptions".to_owned()),
+        "a test runner config stays test-side: {reported:?}"
+    );
+    assert!(
+        reported.contains(&"testOnly".to_owned()),
+        "the other test-only exports stay reported: {reported:?}"
+    );
+}
+
 #[test]
 fn finding_carries_actions_and_identity() {
     let dir = copy_fixture(FIXTURE);
