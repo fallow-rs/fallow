@@ -115,7 +115,7 @@ pub const AGENTS_BLOCK_END: &str = "<!-- fallow:setup-hooks:end -->";
 // a duplicate.
 #[path = "setup_hooks_agents_block.rs"]
 mod agents_block;
-use agents_block::refresh_managed_block;
+use agents_block::refresh_claude_agents_block;
 pub use agents_block::{CLAUDE_GATE_DIR, CODEX_GATE_DIR, agents_block_body, agents_block_strict};
 
 /// Marker embedded in generated hook scripts so uninstall (and upgrades)
@@ -498,12 +498,7 @@ impl Plan {
         if let Some(codex) = &self.codex {
             report.codex = Some(codex.execute(opts, mode, &rewritten)?);
         } else if self.claude.is_some() && mode == Mode::Install && !opts.user {
-            let path = opts.root.join("AGENTS.md");
-            let strict = agents_block_strict(opts.root, opts.strict, &rewritten);
-            let body = agents_block_body(opts.root, strict);
-            report.agents_block = refresh_managed_block(&path, &body, opts.dry_run)
-                .map_err(|e| format!("Failed to update {}: {e}", path.display()))?
-                .map(|outcome| AgentsBlockReport { path, outcome });
+            report.agents_block = refresh_claude_agents_block(opts, &rewritten)?;
         }
         if mode == Mode::Install && self.claude.is_some() && opts.gitignore_claude {
             let added = if opts.dry_run {

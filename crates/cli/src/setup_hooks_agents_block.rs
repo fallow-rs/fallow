@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use super::{
-    AgentsOutcome, find_managed_block_bounds, is_generated_gate_script, is_strict_gate_script,
-    upsert_managed_block,
+    AgentsBlockReport, AgentsOutcome, SetupHooksOptions, find_managed_block_bounds,
+    is_generated_gate_script, is_strict_gate_script, upsert_managed_block,
 };
 use crate::state_file::{read_optional_text, read_optional_text_in_root};
 
@@ -81,10 +81,29 @@ fn project_gate_is_strict(root: &Path, dir: &str) -> bool {
         .is_some_and(|script| is_generated_gate_script(&script) && is_strict_gate_script(&script))
 }
 
+/// Keep an existing project `AGENTS.md` block in line with a Claude Code
+/// gate install. An `AGENTS.md` that links outside the project stays as it
+/// is: the Claude Code install does not own that file, so it does not write
+/// through the link.
+pub(super) fn refresh_claude_agents_block(
+    opts: &SetupHooksOptions<'_>,
+    rewritten: &[&str],
+) -> Result<Option<AgentsBlockReport>, String> {
+    let path = opts.root.join("AGENTS.md");
+    if fallow_types::path_guard::outside_link(opts.root, &path).is_some() {
+        return Ok(None);
+    }
+    let strict = agents_block_strict(opts.root, opts.strict, rewritten);
+    let body = agents_block_body(opts.root, strict);
+    Ok(refresh_managed_block(&path, &body, opts.dry_run)
+        .map_err(|e| format!("Failed to update {}: {e}", path.display()))?
+        .map(|outcome| AgentsBlockReport { path, outcome }))
+}
+
 /// Replace the managed block in `path` when the file has one, and leave the
 /// file alone otherwise. A gate install that does not own the block, such as
 /// the Claude Code gate, keeps an existing block in line with the gate.
-pub fn refresh_managed_block(
+fn refresh_managed_block(
     path: &Path,
     body: &str,
     dry_run: bool,
@@ -336,6 +355,25 @@ mod tests {
         assert!(!contents.contains(AGENTS_BLOCK_START));
         assert!(!contents.contains("Fallow local gate"));
         assert!(contents.contains("prose before."));
+    }
+
+    /// A Claude Code gate install does not write through an `AGENTS.md` that
+    /// links outside the project.
+    #[cfg(unix)]
+    #[test]
+    fn claude_gate_install_skips_an_agents_md_link_outside_the_project() {
+        let tmp = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let target = outside.path().join("AGENTS.md");
+        let stale = agents_block_body(tmp.path(), false);
+        let seeded = format!("{AGENTS_BLOCK_START}\n{stale}{AGENTS_BLOCK_END}\n");
+        std::fs::write(&target, &seeded).unwrap();
+        std::os::unix::fs::symlink(&target, tmp.path().join("AGENTS.md")).unwrap();
+        let mut o = opts(tmp.path());
+        o.agent = Some(HookAgentArg::Claude);
+        o.strict = Some(true);
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), seeded);
     }
 
     #[test]
