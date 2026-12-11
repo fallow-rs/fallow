@@ -2119,7 +2119,7 @@ fn script_binaries_skip_shell_reserved_words() {
         ),
         (
             "if [ -n \"$CI\" ]; then :; else hyprctl reload; fi",
-            vec!["[", ":", "hyprctl"],
+            vec!["[", "hyprctl"],
         ),
         ("{ hyprctl reload; } > log.txt", vec!["hyprctl"]),
         ("done < list.txt", vec![]),
