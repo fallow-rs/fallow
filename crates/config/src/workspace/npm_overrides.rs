@@ -172,6 +172,7 @@ fn parse_resolution_key(key: &str) -> Option<ParsedOverrideKey> {
         parent_version_selector,
         target_package,
         target_version_selector,
+        target_dependency_group: None,
     })
 }
 
@@ -266,6 +267,7 @@ fn build_npm_key(path: &[String], key: &str) -> (String, Option<ParsedOverrideKe
             parent_version_selector,
             target_package,
             target_version_selector,
+            target_dependency_group: None,
         }),
     )
 }

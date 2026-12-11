@@ -726,8 +726,9 @@ fn pnpm_override_sources(root: &Path) -> Vec<(PnpmOverrideData, PathBuf)> {
 }
 
 /// Record the override keys that replace a `catalog:` reference before pnpm
-/// resolves it: a key with no version selector, whose value is not a `$`
-/// reference to a direct dependency and not a `catalog:` value. A `catalog:`
+/// resolves it: a key with no version selector and no dependency-group
+/// suffix, whose value is not a `$` reference to a direct dependency and not
+/// a `catalog:` value. A `catalog:`
 /// value fails on its own when the entry is missing, and the override
 /// reference reports it.
 fn collect_overridden_targets(data: &PnpmOverrideData, consumers: &mut CatalogConsumers) {
@@ -740,6 +741,7 @@ fn collect_overridden_targets(data: &PnpmOverrideData, consumers: &mut CatalogCo
         };
         if parsed_key.target_version_selector.is_some()
             || parsed_key.parent_version_selector.is_some()
+            || parsed_key.target_dependency_group.is_some()
             || value.starts_with('$')
             || parse_catalog_reference(value).is_some()
         {

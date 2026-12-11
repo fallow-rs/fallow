@@ -595,18 +595,17 @@ fn collect_unused_from_source(input: &mut UnusedOverrideSourceInput<'_>) {
         if value.starts_with('$') {
             continue;
         }
+        // A `-` value removes the matched dependency, so the lockfile has
+        // no entry for it after the install. pnpm itself does not report an
+        // unmatched removal. Neither source can tell a removal that matched
+        // from one that did not.
+        if value.trim() == "-" {
+            continue;
+        }
 
-        let target_declared = input.declared.contains(&parsed.target_package);
-        let target_resolved = input.resolved.contains(&parsed.target_package);
-        let parent_declared = parsed
-            .parent_package
-            .as_ref()
-            .is_some_and(|p| input.declared.contains(p));
-        let parent_resolved = parsed
-            .parent_package
-            .as_ref()
-            .is_some_and(|p| input.resolved.contains(p));
-        if target_declared || target_resolved || parent_declared || parent_resolved {
+        let known = |name: &str| package_is_known(name, input.declared, input.resolved);
+        let parent_known = parsed.parent_package.as_deref().is_some_and(known);
+        if known(&parsed.target_package) || parent_known {
             continue;
         }
 
@@ -633,6 +632,50 @@ fn collect_unused_from_source(input: &mut UnusedOverrideSourceInput<'_>) {
             hint,
         });
     }
+}
+
+/// Whether `name` is a declared or a resolved package. A pnpm 12 name with a
+/// `*` or `?` wildcard is known when one such package matches it.
+fn package_is_known(
+    name: &str,
+    declared: &FxHashSet<String>,
+    resolved: &FxHashSet<String>,
+) -> bool {
+    if !name.contains(['*', '?']) {
+        return declared.contains(name) || resolved.contains(name);
+    }
+    declared
+        .iter()
+        .chain(resolved)
+        .any(|candidate| wildcard_matches(name.as_bytes(), candidate.as_bytes()))
+}
+
+/// Match `input` against a pnpm wildcard `pattern`: `*` matches any run of
+/// bytes, `/` included, and `?` matches one byte. Package names are ASCII.
+fn wildcard_matches(pattern: &[u8], input: &[u8]) -> bool {
+    let (mut p, mut i) = (0, 0);
+    let mut backtrack: Option<(usize, usize)> = None;
+    while i < input.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                backtrack = Some((p, i));
+                p += 1;
+            }
+            Some(&byte) if byte == b'?' || byte == input[i] => {
+                p += 1;
+                i += 1;
+            }
+            _ => match backtrack {
+                Some((star, matched)) => {
+                    p = star + 1;
+                    i = matched + 1;
+                    backtrack = Some((star, matched + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|&byte| byte == b'*')
 }
 
 /// Emit one `MisconfiguredDependencyOverride` for every entry whose key cannot

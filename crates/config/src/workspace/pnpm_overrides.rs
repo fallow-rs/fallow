@@ -30,6 +30,10 @@
 //! - `react>react-dom` (parent matcher; override `react-dom` only inside `react`'s subtree)
 //! - `react@1>zoo` (parent matcher with version selector on the parent)
 //! - `@scope/parent>@scope/child` (scoped packages on both sides)
+//! - `canvg:optional`, `foo@^1:prod`, `react>react-dom:peer` (pnpm 12: a
+//!   `:prod`, `:optional` or `:peer` suffix restricts the target to one
+//!   dependency group; a suffix on the parent is invalid)
+//! - `@babel/*`, `@mui/*>react` (pnpm 12: `*` and `?` wildcards in names)
 //!
 //! Special values that are valid pnpm syntax and must NOT be flagged as
 //! misconfigured: `-` (removal), `$ref` (self-reference to a workspace dep),
@@ -91,6 +95,41 @@ pub struct ParsedOverrideKey {
     /// Optional version selector on the target (e.g. `@types/react@<18` has
     /// `target_version_selector = Some("<18")`).
     pub target_version_selector: Option<String>,
+    /// The dependency group that a pnpm 12 `:prod`, `:optional` or `:peer`
+    /// suffix restricts the target to. `None` for an untyped key.
+    pub target_dependency_group: Option<OverrideDependencyGroup>,
+}
+
+/// The dependency group of a pnpm 12 override pseudo-selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverrideDependencyGroup {
+    /// `:prod`, the `dependencies` map.
+    Prod,
+    /// `:optional`, the `optionalDependencies` map.
+    Optional,
+    /// `:peer`, the `peerDependencies` map.
+    Peer,
+}
+
+const DEPENDENCY_GROUP_SUFFIXES: [(&str, OverrideDependencyGroup); 3] = [
+    (":prod", OverrideDependencyGroup::Prod),
+    (":optional", OverrideDependencyGroup::Optional),
+    (":peer", OverrideDependencyGroup::Peer),
+];
+
+/// Split a trailing dependency-group pseudo-selector off a selector segment.
+/// pnpm keeps the suffix when the rest is empty or ends with `@`, because
+/// the text after `@` is a version range.
+fn strip_dependency_group(segment: &str) -> (&str, Option<OverrideDependencyGroup>) {
+    DEPENDENCY_GROUP_SUFFIXES
+        .iter()
+        .find_map(|(suffix, group)| {
+            segment
+                .strip_suffix(suffix)
+                .filter(|rest| !rest.is_empty() && !rest.ends_with('@'))
+                .map(|rest| (rest, Some(*group)))
+        })
+        .unwrap_or((segment, None))
 }
 
 /// Parse the `overrides:` section of `pnpm-workspace.yaml`. Returns an empty
@@ -169,10 +208,15 @@ pub fn parse_override_key(key: &str) -> Option<ParsedOverrideKey> {
         (None, trimmed)
     };
 
+    let (target_part, target_dependency_group) = strip_dependency_group(target_part);
     let (target_package, target_version_selector) = split_pkg_and_selector(target_part)?;
 
     let (parent_package, parent_version_selector) = match parent_part {
         Some(parent) if !parent.is_empty() => {
+            // pnpm rejects a dependency-group suffix on the parent.
+            if strip_dependency_group(parent).1.is_some() {
+                return None;
+            }
             let (pkg, selector) = split_pkg_and_selector(parent)?;
             (Some(pkg), selector)
         }
@@ -185,6 +229,7 @@ pub fn parse_override_key(key: &str) -> Option<ParsedOverrideKey> {
         parent_version_selector,
         target_package,
         target_version_selector,
+        target_dependency_group,
     })
 }
 
