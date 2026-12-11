@@ -538,22 +538,12 @@ fn merge_type_aware_meta_sums_all_abstention_reason_buckets() {
     );
 }
 
-#[test]
-fn validate_response_rejects_malformed_symbol_use_projects() {
-    let request = SemanticRequest {
-        protocol_version: PROTOCOL_VERSION,
-        operation: OPERATION,
-        root: ".".to_string(),
-        projects: vec!["tsconfig.a.json".to_string(), "tsconfig.b.json".to_string()],
-        evidence_limit: EVIDENCE_LIMIT,
-        scope_files: None,
-        queries: vec![SemanticQuery::SymbolUse {
-            id: 0,
-            symbol: export_symbol("src/a.ts", "a", 1),
-            framework_contracts: Vec::new(),
-        }],
-    };
-    let make_response = |projects: Option<Vec<String>>| SemanticResponse {
+fn symbol_use_validation_response(
+    projects: Option<Vec<String>>,
+    failed_projects: Vec<String>,
+) -> SemanticResponse {
+    let partial = !failed_projects.is_empty();
+    SemanticResponse {
         protocol_version: PROTOCOL_VERSION,
         operation: OPERATION.to_string(),
         sidecar_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -567,16 +557,36 @@ fn validate_response_rejects_malformed_symbol_use_projects() {
         results: vec![SemanticQueryResponse {
             query_id: 0,
             operation: SemanticOperation::SymbolUse,
-            assertion: "confirmed-no-static-references".to_string(),
-            status: SemanticCompleteness::Complete,
-            reason_code: None,
-            actions: Vec::new(),
+            assertion: if partial {
+                "no-confirmed-use"
+            } else {
+                "confirmed-no-static-references"
+            }
+            .to_string(),
+            status: if partial {
+                SemanticCompleteness::Partial
+            } else {
+                SemanticCompleteness::Complete
+            },
+            reason_code: partial.then_some(SemanticGapReason::UnknownSymbol),
+            actions: if partial {
+                vec!["Refresh syntactic findings.".to_string()]
+            } else {
+                Vec::new()
+            },
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: false,
-            omissions: Vec::new(),
+            omissions: if partial {
+                vec![SemanticOmission {
+                    reason_code: SemanticGapReason::UnknownSymbol,
+                    count: 1,
+                }]
+            } else {
+                Vec::new()
+            },
             projects,
-            failed_projects: Vec::new(),
+            failed_projects,
             data: json!({}),
         }],
         phase_timings_ms: SemanticPhaseTimings {
@@ -586,36 +596,80 @@ fn validate_response_rejects_malformed_symbol_use_projects() {
         },
         warnings: Vec::new(),
         elapsed_ms: 0,
-    };
+    }
+}
 
-    assert!(validate_response(&request, &make_response(None)).is_err());
-    assert!(
-        validate_response(
-            &request,
-            &make_response(Some(vec![
-                "tsconfig.b.json".to_string(),
-                "tsconfig.a.json".to_string(),
-            ]))
-        )
-        .is_err()
+#[test]
+fn validate_response_rejects_malformed_symbol_use_projects() {
+    let strings = |items: &[&str]| {
+        items
+            .iter()
+            .map(|&item| item.to_string())
+            .collect::<Vec<_>>()
+    };
+    let request = SemanticRequest {
+        protocol_version: PROTOCOL_VERSION,
+        operation: OPERATION,
+        root: ".".to_string(),
+        projects: strings(&["tsconfig.a.json", "tsconfig.b.json"]),
+        evidence_limit: EVIDENCE_LIMIT,
+        scope_files: None,
+        queries: vec![SemanticQuery::SymbolUse {
+            id: 0,
+            symbol: export_symbol("src/a.ts", "a", 1),
+            framework_contracts: Vec::new(),
+        }],
+    };
+    let valid = symbol_use_validation_response(
+        Some(strings(&["tsconfig.a.json", "tsconfig.b.json"])),
+        strings(&["tsconfig.b.json"]),
     );
-    assert!(
-        validate_response(
-            &request,
-            &make_response(Some(vec![
-                "tsconfig.a.json".to_string(),
-                "tsconfig.a.json".to_string(),
-            ]))
-        )
-        .is_err()
-    );
-    assert!(
-        validate_response(
-            &request,
-            &make_response(Some(vec!["tsconfig.unknown.json".to_string()]))
-        )
-        .is_err()
-    );
+    assert!(validate_response(&request, &valid).is_ok());
+
+    let invalid_cases = [
+        (None, vec![]),
+        (
+            Some(strings(&["tsconfig.b.json", "tsconfig.a.json"])),
+            vec![],
+        ),
+        (
+            Some(strings(&["tsconfig.a.json", "tsconfig.a.json"])),
+            vec![],
+        ),
+        (Some(strings(&["tsconfig.unknown.json"])), vec![]),
+        (
+            Some(strings(&["tsconfig.a.json", "tsconfig.b.json"])),
+            strings(&["tsconfig.b.json", "tsconfig.a.json"]),
+        ),
+        (
+            Some(strings(&["tsconfig.a.json", "tsconfig.b.json"])),
+            strings(&["tsconfig.a.json", "tsconfig.a.json"]),
+        ),
+        (
+            Some(strings(&["tsconfig.a.json"])),
+            strings(&["tsconfig.b.json"]),
+        ),
+    ];
+    for (projects, failed_projects) in invalid_cases {
+        let response = symbol_use_validation_response(projects, failed_projects);
+        assert!(validate_response(&request, &response).is_err());
+    }
+
+    let trace_request = SemanticRequest {
+        protocol_version: PROTOCOL_VERSION,
+        operation: OPERATION,
+        root: ".".to_string(),
+        projects: strings(&["tsconfig.a.json"]),
+        evidence_limit: EVIDENCE_LIMIT,
+        scope_files: None,
+        queries: vec![SemanticQuery::SymbolTrace {
+            id: 0,
+            symbol: export_symbol("src/a.ts", "a", 1),
+        }],
+    };
+    let mut trace_response = symbol_use_validation_response(None, strings(&["tsconfig.a.json"]));
+    trace_response.results[0].operation = SemanticOperation::SymbolTrace;
+    assert!(validate_response(&trace_request, &trace_response).is_err());
 }
 
 #[test]
@@ -741,6 +795,207 @@ fn suppressed_unknown_symbol_does_not_taint_healthy_sibling_owner_of_shared_quer
     assert_eq!(metas[1].config, "tsconfig.b.json");
     assert_eq!(metas[1].status, TypeAwareProjectStatus::Unavailable);
     assert_eq!(metas[1].reason_code, Some(SemanticGapReason::UnknownSymbol));
+}
+
+fn unknown_symbol_project_wire(config: &str) -> SemanticProjectResponse {
+    SemanticProjectResponse {
+        config: config.to_string(),
+        effective_config_hash: format!("sha256:{config}"),
+        source: TypeAwareProjectSource::Explicit,
+        status: TypeAwareProjectStatus::Unavailable,
+        reason_code: Some(SemanticGapReason::UnknownSymbol),
+        blocking_diagnostic_count: 0,
+        source_file_count: 4,
+        program_reused: true,
+        program_reused_from_previous_snapshot: None,
+        snapshot_revision: None,
+        invalidation_kind: None,
+    }
+}
+
+fn confirmed_used_failed_owner_results(root: &Path) -> AnalysisResults {
+    use fallow_types::results::{
+        StaleSuppression, SuppressedSemanticCandidate, SuppressedSemanticGroup, SuppressionOrigin,
+    };
+
+    AnalysisResults {
+        semantic_reachable_files: std::iter::once(root.join("src/entry.ts")).collect(),
+        unused_exports: vec![export_finding(root, "src/shared.ts", "liveFn", 1)],
+        suppression_count: 1,
+        suppressed_semantic_groups: vec![SuppressedSemanticGroup {
+            stale_entry: StaleSuppression {
+                path: root.join("src/other.ts"),
+                line: 1,
+                col: 0,
+                origin: SuppressionOrigin::Comment {
+                    issue_kind: Some("unused-export".to_string()),
+                    reason: Some("test".to_string()),
+                    is_file_level: false,
+                    is_range: false,
+                    kind_known: true,
+                },
+                missing_reason: false,
+                next_line_kinds: Vec::new(),
+                next_line_blank: false,
+                evidence: None,
+                finding_id: None,
+                actions: StaleSuppression::actions_for(false),
+                effective_severity: None,
+            },
+            candidates: vec![SuppressedSemanticCandidate::UnusedExport(UnusedExport {
+                path: root.join("src/other.ts"),
+                export_name: "suppressedFn".to_string(),
+                is_type_only: false,
+                line: 2,
+                col: 0,
+                span_start: 0,
+                is_re_export: false,
+                deprecated: false,
+                deprecated_reason: None,
+            })],
+        }],
+        ..AnalysisResults::default()
+    }
+}
+
+fn confirmed_used_failed_owner_response(
+    live_symbol: &SemanticSymbol,
+    selected_tsconfigs: Vec<String>,
+) -> SemanticResponse {
+    let mut confirmed_partial = confirmed_used_wire_result(
+        0,
+        live_symbol,
+        "src/entry.ts",
+        1,
+        &["tsconfig.broken.json", "tsconfig.healthy.json"],
+    );
+    confirmed_partial.status = SemanticCompleteness::Partial;
+    confirmed_partial.reason_code = Some(SemanticGapReason::UnknownSymbol);
+    confirmed_partial.actions = vec![
+        "Refresh the syntactic result and retry with its exact declaration identity.".to_string(),
+    ];
+    confirmed_partial.omissions = vec![SemanticOmission {
+        reason_code: SemanticGapReason::UnknownSymbol,
+        count: 1,
+    }];
+    confirmed_partial.failed_projects = vec!["tsconfig.broken.json".to_string()];
+    confirmed_partial.data["selected_project"] = json!("tsconfig.healthy.json");
+
+    let mut suppressed_failed = unavailable_wire_result(
+        1,
+        SemanticGapReason::UnknownSymbol,
+        vec!["tsconfig.healthy.json".to_string()],
+    );
+    suppressed_failed.failed_projects = vec!["tsconfig.healthy.json".to_string()];
+
+    SemanticResponse {
+        protocol_version: PROTOCOL_VERSION,
+        operation: OPERATION.to_string(),
+        sidecar_version: env!("CARGO_PKG_VERSION").to_string(),
+        backend: BACKEND_FAMILY.to_string(),
+        backend_version: BACKEND_VERSION.to_string(),
+        selected_tsconfigs,
+        projects: vec![
+            unknown_symbol_project_wire("tsconfig.broken.json"),
+            unknown_symbol_project_wire("tsconfig.healthy.json"),
+        ],
+        results: vec![confirmed_partial, suppressed_failed],
+        phase_timings_ms: SemanticPhaseTimings {
+            project_setup: 1,
+            diagnostics: 1,
+            semantic_queries: 1,
+        },
+        warnings: Vec::new(),
+        elapsed_ms: 3,
+    }
+}
+
+#[test]
+fn confirmed_used_with_failed_owner_preserves_unavailable_when_suppressed_query_runs() {
+    let root = std::env::temp_dir().join("fallow-owner-failed-confirmed-used-6203");
+    let live_symbol = export_symbol("src/shared.ts", "liveFn", 1);
+    let suppressed_symbol = export_symbol("src/other.ts", "suppressedFn", 2);
+    let mut results = confirmed_used_failed_owner_results(&root);
+    let selected_tsconfigs = vec![
+        "tsconfig.broken.json".to_string(),
+        "tsconfig.healthy.json".to_string(),
+    ];
+    let request = SemanticRequest {
+        protocol_version: PROTOCOL_VERSION,
+        operation: OPERATION,
+        root: root.to_string_lossy().into_owned(),
+        projects: selected_tsconfigs.clone(),
+        evidence_limit: EVIDENCE_LIMIT,
+        scope_files: None,
+        queries: vec![
+            SemanticQuery::SymbolUse {
+                id: 0,
+                symbol: live_symbol.clone(),
+                framework_contracts: Vec::new(),
+            },
+            SemanticQuery::SymbolUse {
+                id: 1,
+                symbol: suppressed_symbol,
+                framework_contracts: Vec::new(),
+            },
+        ],
+    };
+    let targets = BTreeMap::from([
+        (0, QueryTarget::UnusedExport(0)),
+        (
+            1,
+            QueryTarget::SuppressedCandidate {
+                group_index: 0,
+                candidate_index: 0,
+            },
+        ),
+    ]);
+    let response = confirmed_used_failed_owner_response(&live_symbol, selected_tsconfigs);
+
+    validate_response(&request, &response).expect("wire v19 response validates");
+    let outcome = apply_dead_code_response(
+        &root,
+        &mut results,
+        DeadCodeReconciliation {
+            request: &request,
+            targets: &targets,
+            capacity: LocalCapacity::default(),
+        },
+        response,
+        vec![SemanticCapability::SymbolUse],
+    )
+    .expect("reconcile succeeds");
+
+    assert!(results.unused_exports.is_empty());
+    assert_eq!(results.suppressed_semantic_groups.len(), 1);
+    let meta = &outcome.type_aware.meta;
+    assert_meta_invariants(meta);
+    assert_eq!(
+        meta.identity.as_ref().map(|identity| identity.completeness),
+        Some(SemanticCompleteness::Partial)
+    );
+    let broken = meta
+        .projects
+        .iter()
+        .find(|project| project.config == "tsconfig.broken.json")
+        .expect("broken project");
+    assert_eq!(broken.status, TypeAwareProjectStatus::Unavailable);
+    assert_eq!(broken.reason_code, Some(SemanticGapReason::UnknownSymbol));
+    assert_eq!(
+        (broken.candidate_count, broken.confirmed_used_count),
+        (1, 1)
+    );
+    let healthy = meta
+        .projects
+        .iter()
+        .find(|project| project.config == "tsconfig.healthy.json")
+        .expect("healthy project");
+    assert_eq!(healthy.status, TypeAwareProjectStatus::Complete);
+    assert_eq!(healthy.reason_code, None);
+    assert_eq!(
+        (healthy.candidate_count, healthy.confirmed_used_count),
+        (1, 1)
+    );
 }
 
 #[test]
