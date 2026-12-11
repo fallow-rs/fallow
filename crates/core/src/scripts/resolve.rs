@@ -54,6 +54,20 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
     ("vpx", &["vite-plus"]),
 ];
 
+/// Binary names that several packages can ship. Each maps to the package
+/// that most likely provides it, but only when neither `node_modules` nor the
+/// bin map names the provider, because a workspace package or another
+/// dependency can ship a binary with the same name.
+static FALLBACK_BINARY_TO_PACKAGE: &[(&str, &str)] = &[("email", "react-email")];
+
+/// The package that the fallback table maps `binary` to.
+fn fallback_package(binary: &str) -> Option<&'static str> {
+    FALLBACK_BINARY_TO_PACKAGE
+        .iter()
+        .find(|(bin, _)| *bin == binary)
+        .map(|&(_, package)| package)
+}
+
 /// The packages that the static table maps `binary` to.
 fn static_candidates(binary: &str) -> Option<&'static [&'static str]> {
     BINARY_TO_PACKAGE
@@ -273,7 +287,8 @@ fn resolve_binary_name(
     bin_map: &FxHashMap<String, String>,
 ) -> Vec<String> {
     let Some(candidates) = static_candidates(binary) else {
-        let installed = installed_package(binary, root, bin_map);
+        let installed = installed_package(binary, root, bin_map)
+            .or_else(|| fallback_package(binary).map(str::to_string));
         return vec![installed.unwrap_or_else(|| binary.to_string())];
     };
     if candidates.len() > 1
@@ -425,9 +440,12 @@ pub fn resolve_known_dependency_binary(
         return Some(pkg_name.clone());
     }
 
-    declared_packages
-        .contains(binary)
-        .then(|| binary.to_string())
+    if declared_packages.contains(binary) {
+        return Some(binary.to_string());
+    }
+    fallback_package(binary)
+        .filter(|pkg| declared_packages.contains(*pkg))
+        .map(str::to_string)
 }
 
 /// The binary names that the declared dependencies of a project provide.
@@ -593,6 +611,23 @@ mod tests {
         map.insert("attw".to_string(), "@arethetypeswrong/cli".to_string());
         let pkg = resolve_binary_to_packages("attw", Path::new("/nonexistent"), &map);
         assert_eq!(pkg, ["@arethetypeswrong/cli"]);
+    }
+
+    #[test]
+    fn installed_provider_of_a_fallback_binary_wins() {
+        let mut map = FxHashMap::default();
+        map.insert("email".to_string(), "@acme/mailer".to_string());
+        let pkg = resolve_binary_to_packages("email", Path::new("/nonexistent"), &map);
+        assert_eq!(pkg, ["@acme/mailer"]);
+        let pkg = resolve_binary_to_packages("email", Path::new("/nonexistent"), &empty_map());
+        assert_eq!(pkg, ["react-email"]);
+        let known = resolve_known_dependency_binary(
+            "email",
+            Path::new("/nonexistent"),
+            &map,
+            &declared(&["@acme/mailer", "react-email"]),
+        );
+        assert_eq!(known.as_deref(), Some("@acme/mailer"));
     }
 
     #[test]

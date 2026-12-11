@@ -720,6 +720,16 @@ fn build_dependency_trace_human_lines(trace: &DependencyTrace) -> Vec<String> {
         lines.push(String::new());
         lines.push(format!("  {}", describe_tooling_credit(credit).dimmed()));
     }
+    for plugin in &trace.tooling_without_evidence {
+        lines.push(String::new());
+        lines.push(format!(
+            "  {}",
+            format!(
+                "Listed as tooling by the {plugin} plugin, but the project shows no use of the tool. Add a config file of the plugin, or a package.json script, CI workflow or git hook that runs one of its packages."
+            )
+            .dimmed()
+        ));
+    }
     if !trace.unused_in.is_empty() {
         lines.push(String::new());
         lines.push("  Reported unused in:".to_string());
@@ -1313,6 +1323,7 @@ mod tests {
             peer_of: Vec::new(),
             sources: Vec::new(),
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };
@@ -1340,6 +1351,7 @@ mod tests {
             peer_of: vec!["host".to_string()],
             sources: Vec::new(),
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };
@@ -1364,6 +1376,7 @@ mod tests {
             peer_of: Vec::new(),
             sources: Vec::new(),
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };
@@ -1393,6 +1406,7 @@ mod tests {
             peer_of: Vec::new(),
             sources: Vec::new(),
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };
@@ -1425,6 +1439,7 @@ mod tests {
             peer_of: Vec::new(),
             sources: Vec::new(),
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };
@@ -1452,6 +1467,7 @@ mod tests {
             peer_of: Vec::new(),
             sources: Vec::new(),
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };
@@ -1474,6 +1490,7 @@ mod tests {
             peer_of: Vec::new(),
             sources: Vec::new(),
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };
@@ -1498,6 +1515,7 @@ mod tests {
             peer_of: Vec::new(),
             sources: Vec::new(),
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };
@@ -1531,6 +1549,7 @@ mod tests {
                 key: "remotes".to_string(),
             }],
             tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
             usage: None,
         };

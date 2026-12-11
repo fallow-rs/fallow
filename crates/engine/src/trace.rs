@@ -200,6 +200,7 @@ pub fn build_dependency_trace(
     trace.sources = inputs.provenance.dependency_sources(package_name);
     trace.apply_tooling_credit(inputs.provenance.tooling_credit(package_name));
     trace.apply_unused_declarations(inputs.results, inputs.root);
+    trace.apply_uncredited_tooling(inputs.provenance.uncredited_tooling(package_name));
     trace
 }
 

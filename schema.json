@@ -588,7 +588,7 @@
           "default": []
         },
         "toolingDependencies": {
-          "description": "Dependencies that are tooling (used via CLI/config, not source imports).\nThese should not be flagged as unused devDependencies.",
+          "description": "Packages that the project uses through CLI commands or config files\ninstead of source imports. Fallow marks these packages as used only\nwhen the project shows evidence of use: a file that matches\n`configPatterns` or `alwaysUsed`, a top-level package.json key named\nafter the plugin, or a package.json script, CI workflow or git hook\nthat runs one of these packages or one of the exact `enablers`. Plugin\nactivation alone is not enough, because a declared package activates\nthe plugin.",
           "type": "array",
           "items": {
             "type": "string"

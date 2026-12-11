@@ -2268,6 +2268,20 @@ fn react_email_scripts_record_the_template_folder() {
 }
 
 #[test]
+fn react_email_binary_credits_the_package_without_node_modules() {
+    let result = analyze_command(
+        "email dev --dir src/emails",
+        Path::new("/nonexistent"),
+        &FxHashMap::default(),
+    );
+    assert!(
+        result.used_packages.contains("react-email"),
+        "{:?}",
+        result.used_packages
+    );
+}
+
+#[test]
 fn parsed_command_marks_the_modules_that_a_script_runtime_runs() {
     let runs_modules = |script: &str| parse_script(script).iter().any(|cmd| cmd.runs_modules);
     for script in [

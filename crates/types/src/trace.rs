@@ -298,6 +298,9 @@ pub struct TraceProvenance {
     /// Dependency name and why the unused devDependency check credits it as
     /// tooling.
     tooling_credits: Vec<(String, ToolingCredit)>,
+    /// Dependency name and an active plugin that lists it as tooling, for
+    /// each plugin that found no evidence that the project uses its tool.
+    uncredited_tooling: Vec<(String, String)>,
     /// Root-relative file path and an export name that a framework plugin
     /// reads as configuration, such as the Next.js `dynamic` segment option.
     config_exports: FxHashMap<PathBuf, FxHashSet<String>>,
@@ -504,6 +507,29 @@ impl TraceProvenance {
         if !self.tooling_credits.iter().any(|(known, _)| *known == name) {
             self.tooling_credits.push((name, credit));
         }
+    }
+
+    /// Record that the active `plugin` lists the dependency `name` as
+    /// tooling, but found no evidence that the project uses its tool.
+    pub fn push_uncredited_tooling(&mut self, name: String, plugin: String) {
+        if !self
+            .uncredited_tooling
+            .iter()
+            .any(|(known, known_plugin)| *known == name && *known_plugin == plugin)
+        {
+            self.uncredited_tooling.push((name, plugin));
+        }
+    }
+
+    /// The active plugins that list the dependency `name` as tooling without
+    /// evidence of use, in record order.
+    #[must_use]
+    pub fn uncredited_tooling(&self, name: &str) -> Vec<String> {
+        self.uncredited_tooling
+            .iter()
+            .filter(|(known, _)| known == name)
+            .map(|(_, plugin)| plugin.clone())
+            .collect()
     }
 
     /// Why the dependency `name` is credited as tooling, if it is.
@@ -809,6 +835,15 @@ pub struct DependencyTrace {
     /// When present, `is_used` is `true`. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tooling_credit: Option<ToolingCredit>,
+    /// The active plugins that list the dependency in `toolingDependencies`
+    /// but found no evidence that the project uses their tool: no config file
+    /// of the plugin, no package.json key of the plugin, and no package.json
+    /// script, CI workflow or git hook that runs one of the plugin's packages.
+    /// The unused-dependency check credits plugin tooling only with such
+    /// evidence. Absent when the report does not flag the dependency or no
+    /// plugin lists it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tooling_without_evidence: Vec<String>,
     /// The manifests that the unused-dependency check flags for this name,
     /// relative to the project root and sorted. The check reads each
     /// declaring manifest on its own. An import credits the nearest manifest
@@ -877,6 +912,16 @@ impl DependencyTrace {
         if let Some(credit) = credit {
             self.is_used = true;
             self.tooling_credit = Some(credit);
+        }
+    }
+
+    /// Name the active plugins that list a reported dependency as tooling
+    /// without evidence of use. Call it after
+    /// [`Self::apply_unused_declarations`]: a dependency that the report does
+    /// not flag keeps no such list, because another rule can credit it.
+    pub fn apply_uncredited_tooling(&mut self, plugins: Vec<String>) {
+        if !self.is_used && !self.unused_in.is_empty() {
+            self.tooling_without_evidence = plugins;
         }
     }
 }

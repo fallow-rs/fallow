@@ -15143,6 +15143,16 @@ sources?: TraceSource[]
  */
 tooling_credit?: (ToolingCredit | null)
 /**
+ * The active plugins that list the dependency in `toolingDependencies`
+ * but found no evidence that the project uses their tool: no config file
+ * of the plugin, no package.json key of the plugin, and no package.json
+ * script, CI workflow or git hook that runs one of the plugin's packages.
+ * The unused-dependency check credits plugin tooling only with such
+ * evidence. Absent when the report does not flag the dependency or no
+ * plugin lists it.
+ */
+tooling_without_evidence?: string[]
+/**
  * The manifests that the unused-dependency check flags for this name,
  * relative to the project root and sorted. The check reads each
  * declaring manifest on its own. An import credits the nearest manifest
