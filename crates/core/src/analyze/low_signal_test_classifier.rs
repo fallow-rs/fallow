@@ -1019,7 +1019,8 @@ fn is_expect_root_callee(callee: &Expression<'_>) -> bool {
                 return false;
             };
             match member.property.name.as_str() {
-                "soft" | "poll" => object.name == "expect",
+                // `expect.element(locator)` is the Vitest Browser entry point.
+                "soft" | "poll" | "element" => object.name == "expect",
                 "expect" => object.name == "chai",
                 _ => false,
             }
@@ -1094,10 +1095,23 @@ fn is_property_assertion(expr: &Expression<'_>) -> bool {
             Expression::StaticMemberExpression(inner) => {
                 current = inner.object.without_parentheses();
             }
-            Expression::CallExpression(root) => return is_expect_root_callee(&root.callee),
+            Expression::CallExpression(root) => {
+                return is_expect_root_callee(&root.callee) && !is_matcher_only_root(&root.callee);
+            }
             _ => return false,
         }
     }
+}
+
+/// `expect.poll(..)` and `expect.element(..)` assert only through a called
+/// matcher. A property read such as `expect.element(el).toBeVisible;` does
+/// not assert.
+fn is_matcher_only_root(callee: &Expression<'_>) -> bool {
+    matches!(
+        callee.without_parentheses(),
+        Expression::StaticMemberExpression(member)
+            if matches!(member.property.name.as_str(), "poll" | "element")
+    )
 }
 
 fn is_should_call(call: &CallExpression<'_>) -> bool {

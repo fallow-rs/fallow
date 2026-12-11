@@ -216,6 +216,25 @@ it('expression body', () => expect(flag).to.be.true);
 }
 
 #[test]
+fn smoke_positive_uncalled_poll_and_element_matchers() {
+    let src = r"
+test('element', () => {
+  expect.element(status).toBeVisible;
+});
+test('poll', () => {
+  expect.poll(() => count).toBe;
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 2);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.category == LowSignalTestCategory::Smoke)
+    );
+}
+
+#[test]
 fn node_test_subtests_are_tests_and_their_parent_is_a_suite() {
     let src = r"
 test('parent', async (t) => {
@@ -338,6 +357,11 @@ test('checks call and custom helper', () => {
   run();
   expect(logger.info).toHaveBeenCalled();
   expectValidState();
+});
+test('checks call and Vitest Browser element', async () => {
+  run();
+  await expect.element(page.getByRole('status')).toHaveTextContent('Ready');
+  expect(logger.info).toHaveBeenCalled();
 });
 ";
     assert!(run(src).is_empty());
