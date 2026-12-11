@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow dead-code` no longer reports Paraglide JS config files as unused.** A built-in `paraglide` plugin keeps `paraglide.config.js`, `paraglide.config.mjs`, `paraglide.config.ts`, and `paraglide.config.cjs` used in `*.inlang` directories. The plugin also reads a static `project` option from `paraglideVitePlugin` in `vite.config.{ts,js,mts,mjs}`. It credits packages that `settings.json` loads from `node_modules` in the `modules` list. It also counts `@inlang/paraglide-js` as a tooling dependency. Thanks [@viclafouch](https://github.com/viclafouch) for the report. (Closes [#6221](https://github.com/fallow-rs/fallow/issues/6221))

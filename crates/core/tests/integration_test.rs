@@ -959,6 +959,8 @@ mod node_modules_bin_path;
 mod npm_alias_dependency_binaries;
 #[path = "integration_test/osls_plugin.rs"]
 mod osls_plugin;
+#[path = "integration_test/paraglide_plugin.rs"]
+mod paraglide_plugin;
 #[path = "integration_test/pkg_utils_plugin.rs"]
 mod pkg_utils_plugin;
 #[path = "integration_test/railway_plugin.rs"]
