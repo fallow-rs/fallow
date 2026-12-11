@@ -1,0 +1,3 @@
+### Fixed
+
+- **`unused-dependency-override` now reads pnpm 12 override selectors and wildcards, and no longer reports `-` removals.** fallow now strips the `:prod`, `:optional`, and `:peer` suffixes from the target so the override maps to its package name. fallow also matches `*` and `?` wildcards in override keys against declared and lockfile packages. fallow never reports an override with the value `-` as unused because the removed package is absent from the lockfile. fallow reports a `:prod`, `:optional`, or `:peer` suffix on a parent in a `parent>child` key as `misconfigured-dependency-override` because pnpm rejects it. Thanks [@ulrichstark](https://github.com/ulrichstark) for the report. (Closes [#6224](https://github.com/fallow-rs/fallow/issues/6224))
