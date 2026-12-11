@@ -1,3 +1,0 @@
-### Fixed
-
-- **No authored text stays on disk after a signal stops `fallow mutation --mutants`.** Before, a SIGINT during the mutant runs left the run directory, and its instrumented copy held the `replace` text of each authored edit. Now the signal cleanup removes the directory after the companions end. After a `SIGKILL`, the next `fallow mutation` run removes it. The record pass of `--record-args`, the observe pass of `--survivor-causes` and `fallow mutation laws` wrote the authored text to a run directory that stayed also after a normal end. They now remove it too. `fallow mutation test-run` gives no dry-run facts for a plan with authored mutants. ([#6109](https://github.com/fallow-rs/fallow/issues/6109))

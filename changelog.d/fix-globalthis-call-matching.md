@@ -1,3 +1,0 @@
-### Fixed
-
-- **`banned-call` and `boundaries.calls.forbidden` now match `globalThis.` prefixes and valid identifier bracket calls.** `flatten_callee_use_path` flattens static string-literal bracket calls such as `performance['now']()` for valid JavaScript identifier names, and ignores keys such as `obj['a.b']()`. Callee matching checks the written path first, then strips leading `globalThis.` prefixes, so rules that target `globalThis.*` keep matching. The parse cache version bumps (`CACHE_VERSION` 536 to 537) so warm caches re-extract bracket calls. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6173](https://github.com/fallow-rs/fallow/issues/6173))

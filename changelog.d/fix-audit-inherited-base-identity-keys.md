@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow audit` keeps unscoped inherited dead-code keys and inherited rename paths before focus filtering.** Each base pass captures the identity keys of unlisted dependencies, unlisted binaries, package cycles, and prop-drilling chains before focus filtering, and inherited bases merge those keys after rename remapping. Each inherited base pass also adds its own pre-rename paths to its focus set so findings on renamed inherited files remap onto head paths. Thanks [@brixtonpham](https://github.com/brixtonpham) for the patch in [#6120](https://github.com/fallow-rs/fallow/pull/6120). (Closes [#6113](https://github.com/fallow-rs/fallow/issues/6113))

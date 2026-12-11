@@ -1,3 +1,0 @@
-### Added
-
-- **`fallow mutation` adds a mutant coverage gate via `--min-coverage` and `mutation.minCoverage`.** The gate compares `summary.coverage * 100` against a 0 to 100 threshold (the CLI flag takes precedence over the config key) and emits `gate_outcomes["mutation-min-coverage"]`. A missed threshold exits with code 1 while `summary.score` and `--min-score` stay unchanged. The gate works on both capped (`--max-mutants`) and uncapped runs because `summary.coverage` covers the full plan, and reports `skipped` when no mutant is covered or unreached. `fallow report --mutation-report` renders the coverage gate in PR comments, check runs, job summaries, and annotations alongside `mutation-min-score`. (Closes [#6142](https://github.com/fallow-rs/fallow/issues/6142))

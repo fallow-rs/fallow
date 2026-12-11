@@ -1,3 +1,0 @@
-### Fixed
-
-- **Dead-code analysis now cascade-hides `namespace-escapes` findings inside unused files.** Previously, `AnalysisResults::hide_cascade_findings` hid unused exports, unused types, unused enum members, and unused class members in unused files, but left `namespace_escapes` visible. The cascade filter now hides `namespace_escapes` in unused files and counts them in `cascade_hidden`. `--show-cascade`, `showCascade: true`, and issue-type filters without `unused-files` keep them visible. Saved baseline entries for hidden `namespace_escapes` stay fresh under `--fail-on-stale-baseline` and `fallow baselines prune`. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6161](https://github.com/fallow-rs/fallow/issues/6161))

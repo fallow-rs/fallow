@@ -1,3 +1,0 @@
-### Fixed
-
-- **Production mode now discovers root plugin config files when a workspace package has a config file for the same plugin.** Before, a resolved workspace config such as `packages/core/vite.config.ts` marked the whole plugin resolved, so the fallback skipped the root config. Now the fallback deduplicates on exact config paths, and workspace runs keep their own config instead of loading the root config. Multi-page HTML entries in root `vite.config.ts` and root configs of other source-extension plugins now resolve in `--production` runs. Thanks [@Smrtnyk](https://github.com/Smrtnyk) for the report. (Closes [#6162](https://github.com/fallow-rs/fallow/issues/6162))

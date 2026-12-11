@@ -1,3 +1,0 @@
-### Changed
-
-- **`fallow mutation` caches confirmed `timeout` results in the mutation result cache.** When the scheduler confirms a timeout through a settled loop budget, a fast control run, or a doubled-timeout retry, the cache stores the entry with its `timeout_cause` and `retried` flag and bumps `results.json` to format version 11. Repeat runs with unchanged inputs reuse the stored timeout and preserve `timeout_cause`, `retried`, and `summary.clock_timeouts`. Unretried timeouts, timeouts with dropped or unchecked covering tests, incomplete kill-matrix runs, `flaky`, `pending`, and `runtime_error` results stay uncached. (Closes [#6125](https://github.com/fallow-rs/fallow/issues/6125))

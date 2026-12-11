@@ -1,3 +1,0 @@
-### Fixed
-
-- **A tsconfig above the analysed root no longer decides `paths` for files inside the root.** Before, a project tsconfig that excluded a file let the resolver use a tsconfig in a parent folder. A nested git worktree is one example. Its `paths` could map an alias to a file outside the root. Fallow dropped that import with no diagnostic, and the real target inside the root became a false `unused-file`. Now the tsconfig files inside the root and the `imports` of the nearest `package.json` resolve the alias. A root without its own tsconfig, for example a workspace package analysed with `--root`, still uses the tsconfig above it. Thanks [@miky-mfw](https://github.com/miky-mfw) for the report. (Closes [#6116](https://github.com/fallow-rs/fallow/issues/6116))
