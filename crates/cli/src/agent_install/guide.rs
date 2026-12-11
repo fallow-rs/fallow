@@ -13,8 +13,8 @@ use super::{
     Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepStatus,
 };
 use crate::setup_hooks::{
-    AGENTS_BLOCK_START, AgentsOutcome, agents_block_body, agents_block_strict,
-    remove_managed_block, strip_managed_block, upsert_managed_block,
+    AGENTS_BLOCK_START, AgentsOutcome, CLAUDE_GATE_DIR, CODEX_GATE_DIR, agents_block_body,
+    agents_block_strict, remove_managed_block, strip_managed_block, upsert_managed_block,
 };
 use crate::state_file::read_optional_text;
 
@@ -44,7 +44,7 @@ pub fn install(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
         );
         return steps;
     }
-    steps.push(install_agents_guide(ctx));
+    steps.push(install_agents_guide(ctx, harnesses));
     if harnesses.contains(&Harness::Claude) {
         steps.push(install_claude_import(ctx));
     }
@@ -63,7 +63,19 @@ pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
     steps
 }
 
-fn install_agents_guide(ctx: &Ctx) -> StepReport {
+/// The project gate directories that the hooks step writes for `harnesses`.
+fn gate_dirs(harnesses: &[Harness]) -> Vec<&'static str> {
+    harnesses
+        .iter()
+        .filter_map(|harness| match harness {
+            Harness::Claude => Some(CLAUDE_GATE_DIR),
+            Harness::Codex => Some(CODEX_GATE_DIR),
+            Harness::Cursor => None,
+        })
+        .collect()
+}
+
+fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
     let path = ctx.root.join(AGENTS_FILE);
     let base =
         StepReport::new(None, Step::Guide, StepStatus::Written, Scope::Shared).path(ctx, &path);
@@ -74,9 +86,12 @@ fn install_agents_guide(ctx: &Ctx) -> StepReport {
         Ok(existing) => existing,
         Err(error) => return failed(ctx, &path, error),
     };
-    // The guide step runs before the hooks step, so an installed gate script
-    // still holds the strict mode that a plain reinstall keeps.
-    let body = agents_block_body(&ctx.root, agents_block_strict(&ctx.root, ctx.strict));
+    // The guide step runs before the hooks step: the gates that this run
+    // writes take its strict choice, and other gates keep their mode.
+    let body = agents_block_body(
+        &ctx.root,
+        agents_block_strict(&ctx.root, ctx.strict, &gate_dirs(harnesses)),
+    );
 
     if existing.is_none() {
         if ctx.dry_run {

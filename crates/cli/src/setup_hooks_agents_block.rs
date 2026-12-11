@@ -3,15 +3,22 @@
 
 use std::path::Path;
 
-use super::script::existing_gate_is_strict;
+use super::{
+    AgentsOutcome, find_managed_block_bounds, is_generated_gate_script, is_strict_gate_script,
+    upsert_managed_block,
+};
+use crate::state_file::{read_optional_text, read_optional_text_in_root};
 
 /// Template of the managed block. `@@RUNTIME_ERROR@@` and `@@GATE_ALL@@`
 /// take the sentences of [`agents_block_body`].
 const AGENTS_BLOCK_TEMPLATE: &str = include_str!("setup_hooks/agents_block.md");
 
-const RUNTIME_ERROR_PASSES: &str =
-    "A JSON runtime error such as `{ \"error\": true, ... }` does not block.";
-const RUNTIME_ERROR_BLOCKS: &str = "The gate runs in strict mode: a runtime error, an unexpected exit code, or an unreadable report also blocks a `git commit` or `git push`. Fix the cause of the error before you try again.";
+const RUNTIME_ERROR_PASSES: &str = "A JSON runtime error such as `{ \"error\": true, ... }` does not block, unless `FALLOW_GATE_STRICT=1` is set.";
+const RUNTIME_ERROR_BLOCKS: &str = "The installed gate runs in strict mode: a JSON runtime error such as `{ \"error\": true, ... }` also blocks the command, unless `FALLOW_GATE_STRICT=0` is set. Fix the cause of the error before you try again.";
+
+/// The project directories of the two harnesses with a gate script.
+pub const CLAUDE_GATE_DIR: &str = ".claude";
+pub const CODEX_GATE_DIR: &str = ".codex";
 
 /// The managed block body for a gate with strict mode `strict` in the project
 /// at `root`. The `audit.gate` hint uses the syntax of the config file that
@@ -40,28 +47,59 @@ fn gate_all_hint(root: &Path) -> String {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"));
     match name {
         Some(name) if is_toml => {
-            format!("Set `[audit] gate = \"all\"` in `{name}`")
+            format!("Set `gate = \"all\"` in the `[audit]` table of `{name}`")
         }
         Some(name) => format!("Set `\"audit\": {{ \"gate\": \"all\" }}` in `{name}`"),
         None => "Set `audit.gate` to `\"all\"` in the fallow config file".to_string(),
     }
 }
 
-/// Strict mode for the block: the `--strict` or `--no-strict` choice, else
-/// strict when a fallow-written project gate script of Claude Code or Codex
-/// has strict mode on. The block is one text for every harness, so a strict
-/// gate of one harness makes the block strict.
+/// Strict mode for the block after the current install. A gate directory in
+/// `rewritten` gets the `pending` choice of `--strict` or `--no-strict`, and
+/// keeps the mode of its script when `pending` is `None`. Each other gate
+/// keeps the mode of its fallow-written project script. The block is one
+/// text for every harness, so a strict gate of one harness makes the block
+/// strict: then the block never says that a runtime error passes while a
+/// gate blocks it.
 #[must_use]
-pub fn agents_block_strict(root: &Path, explicit: Option<bool>) -> bool {
-    explicit.unwrap_or_else(|| {
-        [".claude", ".codex"].iter().any(|dir| {
-            existing_gate_is_strict(&root.join(dir).join("hooks").join("fallow-gate.sh"))
-        })
+pub fn agents_block_strict(root: &Path, pending: Option<bool>, rewritten: &[&str]) -> bool {
+    [CLAUDE_GATE_DIR, CODEX_GATE_DIR].iter().any(|dir| {
+        pending
+            .filter(|_| rewritten.contains(dir))
+            .unwrap_or_else(|| project_gate_is_strict(root, dir))
     })
+}
+
+/// True when the project gate script of `dir` is fallow-written and strict.
+/// The read stays inside the project and refuses a file that is not a
+/// regular file.
+fn project_gate_is_strict(root: &Path, dir: &str) -> bool {
+    let path = root.join(dir).join("hooks").join("fallow-gate.sh");
+    read_optional_text_in_root(root, &path)
+        .ok()
+        .flatten()
+        .is_some_and(|script| is_generated_gate_script(&script) && is_strict_gate_script(&script))
+}
+
+/// Replace the managed block in `path` when the file has one, and leave the
+/// file alone otherwise. A gate install that does not own the block, such as
+/// the Claude Code gate, keeps an existing block in line with the gate.
+pub fn refresh_managed_block(
+    path: &Path,
+    body: &str,
+    dry_run: bool,
+) -> std::io::Result<Option<AgentsOutcome>> {
+    let has_block =
+        read_optional_text(path)?.is_some_and(|text| find_managed_block_bounds(&text).is_some());
+    if !has_block {
+        return Ok(None);
+    }
+    upsert_managed_block(path, body, dry_run).map(Some)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
     use std::path::Path;
     use std::process::ExitCode;
 
@@ -185,10 +223,10 @@ mod tests {
             std::fs::read_to_string(tmp.path().join(".codex/hooks/fallow-gate.sh")).unwrap();
         assert!(is_strict_gate_script(&script));
         let block = std::fs::read_to_string(&agents_path).unwrap();
-        assert!(block.contains("also blocks"), "{block}");
+        assert!(block.contains("runs in strict mode"), "{block}");
         assert!(!block.contains("does not block."), "{block}");
         assert!(
-            block.contains("`[audit] gate = \"all\"` in `fallow.toml`"),
+            block.contains("`gate = \"all\"` in the `[audit]` table of `fallow.toml`"),
             "{block}"
         );
 
@@ -196,6 +234,108 @@ mod tests {
         o.strict = None;
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), block);
+    }
+
+    /// `hooks install --target agent --agent claude --strict` keeps an
+    /// existing block in line with the new strict gate, and does not add a
+    /// block to a file without one.
+    #[test]
+    fn claude_gate_install_refreshes_an_existing_block() {
+        let tmp = tempdir().unwrap();
+        let agents_path = tmp.path().join("AGENTS.md");
+        std::fs::write(&agents_path, "# agents\n").unwrap();
+        let mut o = opts(tmp.path());
+        o.agent = Some(HookAgentArg::Claude);
+        o.strict = Some(true);
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+        assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), "# agents\n");
+
+        let stale = agents_block_body(tmp.path(), false);
+        std::fs::write(
+            &agents_path,
+            format!("# agents\n\n{AGENTS_BLOCK_START}\n{stale}{AGENTS_BLOCK_END}\n"),
+        )
+        .unwrap();
+        o.strict = None;
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+        let block = std::fs::read_to_string(&agents_path).unwrap();
+        assert!(block.contains("runs in strict mode"), "{block}");
+
+        o.dry_run = true;
+        o.strict = Some(false);
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+        assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), block);
+    }
+
+    #[test]
+    fn agents_block_inserts_under_tooling_heading() {
+        let tmp = tempdir().unwrap();
+        let agents_path = tmp.path().join("AGENTS.md");
+        let seeded = "# agents\n\n## Tooling\n\nUse bun.\n\n## Other\n\nmore.\n";
+        std::fs::write(&agents_path, seeded).unwrap();
+
+        let mut o = opts(tmp.path());
+        o.agent = Some(HookAgentArg::Codex);
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+
+        let contents = std::fs::read_to_string(&agents_path).unwrap();
+        let tooling_idx = contents.find("## Tooling").unwrap();
+        let block_idx = contents.find(AGENTS_BLOCK_START).unwrap();
+        let other_idx = contents.find("## Other").unwrap();
+        assert!(
+            tooling_idx < block_idx && block_idx < other_idx,
+            "managed block should land between `## Tooling` and `## Other`"
+        );
+    }
+
+    #[test]
+    fn agents_block_appended_uses_hr_separator_when_no_heading() {
+        let tmp = tempdir().unwrap();
+        let agents_path = tmp.path().join("AGENTS.md");
+        std::fs::write(&agents_path, "# agents\n\nsome prose.\n").unwrap();
+
+        let mut o = opts(tmp.path());
+        o.agent = Some(HookAgentArg::Codex);
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+
+        let contents = std::fs::read_to_string(&agents_path).unwrap();
+        let hr_idx = contents.find("\n---\n").unwrap();
+        let block_idx = contents.find(AGENTS_BLOCK_START).unwrap();
+        assert!(
+            hr_idx < block_idx,
+            "expected `---` separator before managed block"
+        );
+    }
+
+    #[test]
+    fn agents_block_errors_on_invalid_utf8() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("AGENTS.md");
+        std::fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
+
+        let err = upsert_managed_block(&path, "", false).expect_err("invalid UTF-8 should error");
+        assert_eq!(err.kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn uninstall_removes_managed_block_from_agents() {
+        let tmp = tempdir().unwrap();
+        let agents_path = tmp.path().join("AGENTS.md");
+        let body = agents_block_body(tmp.path(), false);
+        let seeded = format!(
+            "# agents\n\nprose before.\n\n---\n\n{AGENTS_BLOCK_START}\n{body}{AGENTS_BLOCK_END}\n"
+        );
+        std::fs::write(&agents_path, seeded).unwrap();
+
+        let mut o = opts(tmp.path());
+        o.agent = Some(HookAgentArg::Codex);
+        o.uninstall = true;
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+
+        let contents = std::fs::read_to_string(&agents_path).unwrap();
+        assert!(!contents.contains(AGENTS_BLOCK_START));
+        assert!(!contents.contains("Fallow local gate"));
+        assert!(contents.contains("prose before."));
     }
 
     #[test]
