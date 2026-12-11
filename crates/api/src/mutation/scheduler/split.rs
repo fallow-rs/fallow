@@ -184,6 +184,7 @@ impl Split {
         Attempt {
             killing_tests,
             kill_matrix_complete: every_part_ran
+                && !self.job.partial_stages
                 && attempts
                     .iter()
                     .all(|(_, attempt)| attempt.kill_matrix_complete),
@@ -331,7 +332,7 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
         watchdog_retry: false,
         load_widened_from: None,
         error_kill_retry: job.error_kill_retry,
-        partial_stages: false,
+        partial_stages: job.partial_stages,
     }
 }
 
@@ -761,6 +762,50 @@ mod tests {
         assert!(
             merged.error_kill_unconfirmed,
             "matrix merge must retain confirmation obligation from every killing part"
+        );
+    }
+
+    #[test]
+    fn partial_stages_stays_on_split_parts_and_keeps_matrix_incomplete() {
+        let mut job = whole_job();
+        job.partial_stages = true;
+        let started = Instant::now();
+        let group = Arc::new(Split {
+            job: job.clone(),
+            parts: 2,
+            started,
+            state: Mutex::new(SplitState::default()),
+            probe: None,
+            held: Mutex::default(),
+        });
+        let facts = DryRunFacts {
+            passing: BTreeMap::new(),
+            covering: FxHashMap::default(),
+            static_ids: FxHashSet::default(),
+            baseline: Vec::new(),
+            file_setup: BTreeMap::new(),
+            foreign_durations: FxHashSet::default(),
+        };
+        let part = part_job(
+            &facts,
+            &job,
+            vec!["a::t".to_owned()],
+            Part {
+                group: Arc::clone(&group),
+                first: "a::t".to_owned(),
+            },
+        );
+        assert!(
+            part.partial_stages,
+            "a split part of a narrowed staged job must keep partial_stages"
+        );
+        assert!(group.end("a::t", Some(killed("a::t")), started).is_none());
+        let (_, merged, _) = group
+            .end("c::t", Some(killed("c::t")), started)
+            .expect("ended");
+        assert!(
+            !merged.kill_matrix_complete,
+            "merging parts of a partial-stages job must not mark kill_matrix_complete true"
         );
     }
 }
