@@ -515,7 +515,7 @@ fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode 
         package_baselines: &[],
         root: &config.root,
         rules: &config.rules,
-        workspace_diagnostics: &[],
+        workspace_diagnostics: &watch_workspace_diagnostics(&session, config),
         elapsed,
         quiet: opts.quiet,
         explain: opts.explain,
@@ -544,6 +544,19 @@ fn analyze_and_report(watch: &WatchConfig, opts: &WatchOptions<'_>) -> ExitCode 
         eprintln!("Warning: report output failed");
     }
     watch_type_aware_exit_code(config, type_aware.as_ref())
+}
+
+/// The `workspace_diagnostics[]` of a watch frame: the same list as a
+/// one-shot `dead-code` run. Watch has no issue-type filter, so it reports
+/// dependency findings.
+fn watch_workspace_diagnostics(
+    session: &fallow_engine::session::AnalysisSession,
+    config: &fallow_config::ResolvedConfig,
+) -> Vec<fallow_config::WorkspaceDiagnostic> {
+    fallow_types::workspace::merge_workspace_diagnostics(
+        session.current_workspace_diagnostics(),
+        fallow_engine::dead_code::config_pattern_diagnostics(config, true),
+    )
 }
 
 /// Exit 1 when the watch cycle required complete semantic analysis and did not
