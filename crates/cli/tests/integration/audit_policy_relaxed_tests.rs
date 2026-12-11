@@ -256,3 +256,31 @@ fn a_symlink_at_the_explicit_config_path_compares_with_the_base_file() {
         "{json}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_parent_of_the_explicit_config_compares_with_the_base_file() {
+    let tmp = fixture("{}");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("cfg")).unwrap();
+    fs::write(dir.join("cfg/ci.json"), r#"{"audit": {"gate": "all"}}"#).unwrap();
+    commit_all(dir, "ci config");
+    fs::remove_dir_all(dir.join("cfg")).unwrap();
+    fs::create_dir_all(dir.join("relaxed")).unwrap();
+    fs::write(dir.join("relaxed/ci.json"), "{}").unwrap();
+    std::os::unix::fs::symlink("relaxed", dir.join("cfg")).unwrap();
+    let config = dir.join("cfg/ci.json");
+    let (code, json) = audit_json(
+        dir,
+        &[
+            "--config",
+            config.to_str().unwrap(),
+            "--fail-on-weakening=policy-relaxed",
+        ],
+    );
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(
+        json["policy_changes"][0]["classification"], "relaxed",
+        "{json}"
+    );
+}

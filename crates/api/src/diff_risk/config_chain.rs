@@ -277,6 +277,22 @@ impl ConfigChain {
     }
 }
 
+/// The path of `abs` with every component below the git root as written. A
+/// symlink in the head tree must not move the base read to another file, so
+/// only the part of the path up to the git root resolves. A path outside the
+/// git root resolves in full.
+pub fn literal_path(abs: &Path, git_root: &Path) -> PathBuf {
+    let abs = normalize(abs);
+    for ancestor in abs.ancestors() {
+        if dunce::canonicalize(ancestor).is_ok_and(|canonical| canonical == git_root)
+            && let Ok(rest) = abs.strip_prefix(ancestor)
+        {
+            return git_root.join(rest);
+        }
+    }
+    dunce::canonicalize(&abs).unwrap_or(abs)
+}
+
 /// Append `source` and drop its earlier copy.
 fn push_last(order: &mut Vec<Option<usize>>, source: Option<usize>) {
     order.retain(|existing| *existing != source);

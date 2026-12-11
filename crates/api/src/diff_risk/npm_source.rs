@@ -4,14 +4,14 @@
 //! checks the files that decide what the package manager installs:
 //!
 //! - a `package.json` line that names the package, such as a new version
-//!   spec, an `overrides` entry or a `resolutions` entry;
+//!   spec, an `overrides` or `resolutions` selector, or a patch entry;
 //! - a `package-lock.json` or `npm-shrinkwrap.json` entry of the package with
 //!   another version, source or integrity;
 //! - a `pnpm-lock.yaml`, `yarn.lock` or `bun.lock` line that names the
 //!   package;
 //! - any change of a file that can change every install: `bun.lockb`,
-//!   `pnpm-workspace.yaml`, `.npmrc`, `.yarnrc`, `.yarnrc.yml`,
-//!   `.pnpmfile.cjs`, a Yarn PnP file, or a file in a `patches` or `.yarn`
+//!   `bunfig.toml`, `pnpm-workspace.yaml`, `.npmrc`, a Yarn config file, a
+//!   pnpm hook file, a Yarn PnP file, or a file in a `patches` or `.yarn`
 //!   directory.
 //!
 //! A file that the detector cannot read counts as a change.
@@ -22,12 +22,12 @@ use serde_json::Value;
 
 /// How a changed file can change the installed content of a package.
 enum InstallFile {
-    /// A `package.json`: a line with the quoted package name.
-    Manifest,
+    /// A `package.json` or a lockfile other than the npm one: a line with
+    /// the package name. A selector such as `react>@acme/config` names the
+    /// package without quotes around it.
+    Lines,
     /// An npm lockfile: the entry of the package.
     NpmLock,
-    /// Another lockfile: a line with the package name.
-    Lockfile,
     /// A file that can change every install.
     Global,
 }
@@ -39,17 +39,20 @@ fn install_file(path: &Path) -> Option<InstallFile> {
             .any(|component| component.as_os_str() == dir)
     };
     match name {
-        "package.json" => Some(InstallFile::Manifest),
+        "package.json" | "pnpm-lock.yaml" | "yarn.lock" | "bun.lock" => Some(InstallFile::Lines),
         "package-lock.json" | "npm-shrinkwrap.json" => Some(InstallFile::NpmLock),
-        "pnpm-lock.yaml" | "yarn.lock" | "bun.lock" => Some(InstallFile::Lockfile),
         "bun.lockb"
+        | "bunfig.toml"
         | "pnpm-workspace.yaml"
         | ".npmrc"
         | ".yarnrc"
         | ".yarnrc.yml"
+        | ".yarnrc.yaml"
         | ".pnpmfile.cjs"
+        | ".pnpmfile.mjs"
         | ".pnp.cjs"
-        | ".pnp.loader.mjs" => Some(InstallFile::Global),
+        | ".pnp.loader.mjs"
+        | ".pnp.data.json" => Some(InstallFile::Global),
         _ if in_dir("patches") || in_dir(".yarn") => Some(InstallFile::Global),
         _ => None,
     }
@@ -77,8 +80,7 @@ pub fn packages_changed<'a>(
             return true;
         };
         match kind {
-            InstallFile::Manifest => lines_name(&base, &head, packages, true),
-            InstallFile::Lockfile => lines_name(&base, &head, packages, false),
+            InstallFile::Lines => lines_name(&base, &head, packages),
             InstallFile::NpmLock => npm_lock_changed(&base, &head, packages),
             InstallFile::Global => true,
         }
@@ -86,16 +88,8 @@ pub fn packages_changed<'a>(
 }
 
 /// Whether an added or removed line names a package.
-fn lines_name(base: &str, head: &str, packages: &[&str], quoted: bool) -> bool {
-    let names = |line: &str| {
-        packages.iter().any(|package| {
-            if quoted {
-                line.contains(&format!("\"{package}\""))
-            } else {
-                line.contains(package)
-            }
-        })
-    };
+fn lines_name(base: &str, head: &str, packages: &[&str]) -> bool {
+    let names = |line: &str| packages.iter().any(|package| line.contains(package));
     super::text::added_lines(base, head)
         .iter()
         .chain(&super::text::added_lines(head, base))
@@ -165,6 +159,11 @@ mod tests {
             "\"left-pad\": \"1.0.0\"",
             "\"left-pad\": \"2.0.0\""
         ));
+        assert!(changed(
+            "/r/package.json",
+            "\"overrides\": {}",
+            "\"overrides\": {\"react>@acme/config\": \"file:./x\"}"
+        ));
     }
 
     #[test]
@@ -193,6 +192,8 @@ mod tests {
             "/r/.npmrc",
             "/r/pnpm-workspace.yaml",
             "/r/bun.lockb",
+            "/r/bunfig.toml",
+            "/r/.pnpmfile.mjs",
             "/r/patches/@acme+config+1.0.0.patch",
         ] {
             assert!(changed(file, "a", "b"), "{file}");

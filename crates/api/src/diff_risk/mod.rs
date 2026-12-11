@@ -419,16 +419,9 @@ fn detect_config_changes(
     let root = dunce::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf());
     let stop = source.git_root.clone();
     // The CLI reads a relative `--config` path from the working directory.
-    // Only the parent directory is canonical: a symlink at the named path
-    // must not move the base read to another file.
     let config_file = input.config_file.map(|file| {
         let abs = std::env::current_dir().map_or_else(|_| root.join(file), |cwd| cwd.join(file));
-        match (abs.parent(), abs.file_name()) {
-            (Some(parent), Some(name)) => {
-                dunce::canonicalize(parent).map_or_else(|_| abs.clone(), |parent| parent.join(name))
-            }
-            _ => abs.clone(),
-        }
+        config_chain::literal_path(&abs, &source.git_root)
     });
     let resolve = |read: &mut dyn FnMut(&Path) -> ConfigRead| match &config_file {
         Some(file) => ConfigChain::resolve_file(file, read),
