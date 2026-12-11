@@ -5,26 +5,27 @@
 // script proves that the staged bytes are the tarball that the release run
 // built:
 //
-// 1. It waits until npm lists exactly one stage of `fallow`, at the version,
-//    staged by GitHub Actions.
+// 1. It waits until npm lists exactly one stage of `fallow`, at the version
+//    and the `latest` tag, staged by GitHub Actions.
 // 2. It downloads the `npm-tarballs` artifact of the release run and the
 //    staged tarball, and requires equal sha256 digests. It requires each
 //    platform package that the root pins to be public.
 // 3. It runs `npm stage approve` with the terminal attached, for the 2FA.
 // 4. It requires the public version and its SLSA provenance on npm.
 //
-// A stage at another version, a second stage, or a digest mismatch stops the
-// script before the approval. Reject that stage with `npm stage reject` and
+// A stage at another version or tag, a second stage, or a digest mismatch
+// stops the script before the approval. Reject that stage with `npm stage reject` and
 // investigate. See "Publish" step 11 in docs/development/release-procedure.md.
 //
-// Usage: node scripts/approve-npm-stage.mjs --version <X.Y.Z> [--run <id>]
-//        [--wait-minutes 90] [--poll-seconds 30] [--repo owner/name]
-// Without --run, the script uses the newest `release.yml` run whose title
-// starts with `Release vX.Y.Z from`.
+// Usage: node scripts/approve-npm-stage.mjs --version <X.Y.Z> --run <id>
+//        --commit <sha> [--wait-minutes 90] [--poll-seconds 30]
+//        [--repo owner/name]
+// The script requires that run <id> is the release dispatch on `main` for
+// that version and commit, before it reads any artifact of the run.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -37,6 +38,9 @@ const VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
 // The trusted publisher of the release workflow stages the root. A stage of
 // another identity did not come from a release run.
 const STAGER = "GitHub Actions";
+// The workflow stages the root without `--tag`, so npm records `latest`. The
+// tag of a stage is fixed, so another tag means another publish command.
+const TAG = "latest";
 
 /** Returns the HTTP status of a HEAD request, or 0 on a network error. */
 const headStatus = async (url) => {
@@ -66,22 +70,10 @@ const runCommand = (command, args, { cwd, inherit = false } = {}) => {
   return inherit ? "" : result.stdout;
 };
 
-/** Reads the `id:`, `version:` and `staged by:` lines of `npm stage list`. */
-export const parseStageList = (output) => {
-  const stages = [];
-  for (const line of output.split("\n").map((text) => text.trim())) {
-    const id = /^id: (\S+)$/u.exec(line);
-    if (id) {
-      stages.push({ id: id[1], version: null, stagedBy: null });
-      continue;
-    }
-    const stage = stages.at(-1);
-    if (!stage) continue;
-    const version = /^version: (\S+)$/u.exec(line);
-    if (version) stage.version = version[1];
-    const stagedBy = /^staged by: (.+)$/u.exec(line);
-    if (stagedBy) stage.stagedBy = stagedBy[1];
-  }
+/** Reads the JSON output of `npm stage list fallow --json`. */
+export const parseStages = (output) => {
+  const stages = JSON.parse(output);
+  if (!Array.isArray(stages)) throw new Error("npm stage list --json did not return a list");
   return stages;
 };
 
@@ -92,34 +84,47 @@ export const parseStageList = (output) => {
 export const checkStages = (stages, version) => {
   if (stages.length === 0) return { state: "wait" };
   if (stages.length > 1) {
+    const listed = stages.map((stage) => `${stage.id}@${stage.version}`).join(", ");
     return {
       state: "fail",
-      reason: `npm lists ${stages.length} stages of ${PACKAGE} (${stages.map((s) => `${s.id}@${s.version}`).join(", ")}); expected one`,
+      reason: `npm lists ${stages.length} stages of ${PACKAGE} (${listed}); expected one`,
     };
   }
   const [stage] = stages;
-  if (stage.version !== version) {
-    return {
-      state: "fail",
-      reason: `the stage ${stage.id} has version ${stage.version}; expected ${version}`,
-    };
+  const expected = { packageName: PACKAGE, version, tag: TAG };
+  for (const [field, value] of Object.entries(expected)) {
+    if (stage[field] !== value) {
+      return {
+        state: "fail",
+        reason: `the stage ${stage.id} has ${field} '${stage[field]}'; expected '${value}'`,
+      };
+    }
   }
-  if (!stage.stagedBy?.startsWith(STAGER)) {
+  if (typeof stage.actor !== "string" || !stage.actor.startsWith(STAGER)) {
     return {
       state: "fail",
-      reason: `the stage ${stage.id} was staged by '${stage.stagedBy ?? "nobody"}'; expected ${STAGER}`,
+      reason: `the stage ${stage.id} was staged by '${stage.actor}'; expected ${STAGER}`,
     };
   }
   return { state: "ready", id: stage.id };
 };
 
-/** Selects the newest release run of the version from `gh run list` JSON. */
-export const selectReleaseRun = (runs, version) => {
-  const prefix = `Release v${version} from `;
-  const matches = runs
-    .filter((run) => run.displayTitle?.startsWith(prefix))
-    .toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  return matches[0]?.databaseId ?? null;
+/**
+ * Checks that the run is a release dispatch on `main` for this version and
+ * commit. Returns an error text, or null when the run matches.
+ */
+export const checkReleaseRun = (runView, version, commit) => {
+  const expected = {
+    workflowName: "Release",
+    event: "workflow_dispatch",
+    headBranch: "main",
+    headSha: commit,
+    displayTitle: `Release v${version} from ${commit}`,
+  };
+  for (const [field, value] of Object.entries(expected)) {
+    if (runView[field] !== value) return `run ${field} is '${runView[field]}'; expected '${value}'`;
+  }
+  return null;
 };
 
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -130,6 +135,7 @@ export const parseArguments = (argv) => {
     options: {
       version: { type: "string" },
       run: { type: "string" },
+      commit: { type: "string" },
       repo: { type: "string" },
       "wait-minutes": { type: "string", default: "90" },
       "poll-seconds": { type: "string", default: "30" },
@@ -140,41 +146,50 @@ export const parseArguments = (argv) => {
   if (!version || !VERSION_PATTERN.test(version)) {
     throw new Error("--version X.Y.Z is required");
   }
-  if (values.run !== undefined && !/^\d+$/u.test(values.run)) {
-    throw new Error("--run must be a numeric workflow run ID");
+  if (!values.run || !/^\d+$/u.test(values.run)) {
+    throw new Error("--run <id> of the release run is required");
+  }
+  if (!values.commit || !/^[0-9a-f]{40}$/u.test(values.commit)) {
+    throw new Error("--commit <full release commit SHA> is required");
   }
   const waitMinutes = Number(values["wait-minutes"]);
   const pollSeconds = Number(values["poll-seconds"]);
   if (!(waitMinutes > 0) || !(pollSeconds > 0)) {
     throw new Error("--wait-minutes and --poll-seconds must be positive numbers");
   }
-  return { version, run: values.run ?? null, repo: values.repo ?? null, waitMinutes, pollSeconds };
+  return {
+    version,
+    run: values.run,
+    commit: values.commit,
+    repo: values.repo ?? null,
+    waitMinutes,
+    pollSeconds,
+  };
 };
 
-/** Finds the newest `release.yml` run of the version. */
-const findReleaseRun = (run, repoArgs, version) => {
-  const runs = JSON.parse(
+/** Reads the run and requires that it built this version from this commit. */
+const verifyReleaseRun = (run, repoArgs, { run: runId, version, commit }) => {
+  const view = JSON.parse(
     run("gh", [
       "run",
-      "list",
+      "view",
+      runId,
       ...repoArgs,
-      "--workflow",
-      "release.yml",
-      "--limit",
-      "20",
       "--json",
-      "databaseId,displayTitle,createdAt",
+      "workflowName,event,headBranch,headSha,displayTitle",
     ]),
   );
-  const releaseRun = selectReleaseRun(runs, version);
-  if (!releaseRun) throw new Error(`no release.yml run found for v${version}; pass --run`);
-  return releaseRun;
+  const problem = checkReleaseRun(view, version, commit);
+  if (problem) throw new Error(`${problem}. Pass the run that the dispatch started.`);
 };
 
 /** Polls `npm stage list` until a stage exists, then returns the checked stage ID. */
 const waitForStage = async ({ version, waitMinutes, pollSeconds }, { run, wait, log, now }) => {
   const deadline = now() + waitMinutes * 60_000;
-  let decision = checkStages(parseStageList(run("npm", ["stage", "list", PACKAGE])), version);
+  let decision = checkStages(
+    parseStages(run("npm", ["stage", "list", PACKAGE, "--json"])),
+    version,
+  );
   while (decision.state === "wait") {
     if (now() >= deadline) {
       throw new Error(
@@ -183,7 +198,7 @@ const waitForStage = async ({ version, waitMinutes, pollSeconds }, { run, wait, 
     }
     log(`No stage of ${PACKAGE} yet; checking again in ${pollSeconds} s`);
     await wait(pollSeconds * 1000);
-    decision = checkStages(parseStageList(run("npm", ["stage", "list", PACKAGE])), version);
+    decision = checkStages(parseStages(run("npm", ["stage", "list", PACKAGE, "--json"])), version);
   }
   if (decision.state === "fail") {
     throw new Error(
@@ -198,11 +213,12 @@ const waitForStage = async ({ version, waitMinutes, pollSeconds }, { run, wait, 
  * and that each platform package that the root pins is public.
  */
 const verifyStagedBytes = async (
-  { version, releaseRun, stageId, repoArgs },
-  { run, status, log, tempDir },
+  { version, releaseRun, stageId, repoArgs, workDir },
+  { run, status, log },
 ) => {
-  const builtDir = tempDir();
-  const stagedDir = tempDir();
+  const builtDir = join(workDir, "built");
+  const stagedDir = join(workDir, "staged");
+  mkdirSync(stagedDir, { recursive: true });
   run("gh", [
     "run",
     "download",
@@ -274,15 +290,22 @@ export const approveNpmStage = async (
   } catch {
     throw new Error("not logged in to npm; run `npm login` first");
   }
-  const releaseRun = options.run ?? findReleaseRun(run, repoArgs, version);
-  log(`Release run: ${releaseRun}`);
+  verifyReleaseRun(run, repoArgs, options);
+  const releaseRun = options.run;
+  log(`Release run: ${releaseRun} (commit ${options.commit})`);
 
   const stageId = await waitForStage(options, { run, wait, log, now });
   log(`Stage: ${stageId} (${PACKAGE}@${version})`);
-  const digest = await verifyStagedBytes(
-    { version, releaseRun, stageId, repoArgs },
-    { run, status, log, tempDir },
-  );
+  const workDir = tempDir();
+  let digest;
+  try {
+    digest = await verifyStagedBytes(
+      { version, releaseRun, stageId, repoArgs, workDir },
+      { run, status, log },
+    );
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
 
   log("Approving the stage. npm asks for 2FA.");
   run("npm", ["stage", "approve", stageId], { inherit: true });

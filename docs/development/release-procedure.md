@@ -481,24 +481,30 @@ invariants in this file.
     check and the approval:
 
     ```bash
-    node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID"
+    node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
+      --commit "$RELEASE_COMMIT"
     ```
 
-    Start it right after the review that starts `Publish to npm`. The script
-    waits until npm lists a stage of `fallow`, for 90 minutes at most. Then it
-    does these steps:
+    `$RUN_ID` is the run that the dispatch started. Run `npm login` first
+    when `npm whoami` fails. Start the script when the `Publish to npm` job
+    starts. The script waits until npm lists a stage of `fallow`, for 90
+    minutes at most. Then it does these steps:
 
-    1. It requires exactly one stage, at `$VERSION`.
-    2. It downloads the `npm-tarballs` artifact of `$RUN_ID` and the staged
-       tarball, and requires equal sha256 digests.
-    3. It runs `npm stage approve` in the terminal. npm asks for 2FA.
-    4. It requires `fallow@$VERSION` on npm with SLSA provenance
+    1. It requires that `$RUN_ID` is a `Release` dispatch on `main` with
+       `$RELEASE_COMMIT` and `$VERSION`.
+    2. It requires exactly one stage of `fallow`, at `$VERSION` and the
+       `latest` tag, staged by GitHub Actions.
+    3. It downloads the `npm-tarballs` artifact of `$RUN_ID` and the staged
+       tarball, and requires equal sha256 digests. It requires each platform
+       package that the root pins to be public on npm.
+    4. It runs `npm stage approve` in the terminal. npm asks for 2FA.
+    5. It requires `fallow@$VERSION` on npm with SLSA provenance
        (`https://slsa.dev/provenance/v1`).
 
-    The script stops before step 3 when a check fails. Without `--run`, it
-    uses the newest `release.yml` run with the title `Release v$VERSION from`.
+    The script stops before step 4 when a check fails, and it deletes its
+    downloads.
 
-    A digest mismatch, a second stage, or a stage at another version means the
+    A digest mismatch, a second stage, or a stage at another version or tag means the
     stage did not come from this run: reject it with `npm stage reject` and
     investigate before anything else. A rejected version can be staged again, so
     recovery is a rerun of the `Publish to npm` job, which skips every package
