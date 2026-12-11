@@ -15,6 +15,7 @@ pub(super) fn unreadable_situation(reason: &str) -> &'static str {
         "unrecognized-call" => "is passed through a call that is not a known config wrapper",
         "import-target-unreadable" => "comes from an imported file that is not statically readable",
         "dynamic-argument" => "receives an argument that is not a static literal",
+        "regex-not-translated" => "is a regular expression that fallow cannot translate to a glob",
         _ => "could not be read statically",
     }
 }
@@ -67,6 +68,12 @@ pub(super) fn unreadable_key_consequence(key: &str, reason: &str) -> (&'static s
             "the remote it loads is not treated as provided by a remote container",
             "Name the remote alias in `ignoreDependencies`, or pass the request as a string \
              literal.",
+        ),
+        ("testMatch", _) => (
+            "every script file below `testDir` is an entry point, and no unused file there is \
+             reported",
+            "Write `testMatch` as globs, or as a regular expression of literal file-name parts \
+             such as `/\\.spec\\.ts$/`.",
         ),
         ("exposes", _) => (
             "the targets are not registered as entry points",

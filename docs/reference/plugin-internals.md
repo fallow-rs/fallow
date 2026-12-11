@@ -538,6 +538,19 @@ every script file. A glob with a directory part is narrowed below `testDir`
 only when no directory name of the glob names `testDir` or a parent of it,
 because Playwright matches the glob against the absolute path.
 
+A regular-expression `testMatch` or `testIgnore` becomes globs when it
+matches inside one path segment: literal characters, escaped punctuation,
+`.`, groups of literal alternatives, `?`, top-level alternatives, a leading
+`.*` and a trailing `$` (see `playwright/test_regex.rs`). An expression
+without a `$` can also match a directory name, so it also selects the files
+below such a directory. When it can match the name of `testDir` or a parent
+directory, the scope keeps every script file. A `testMatch` expression
+without a translation keeps every script file below `testDir` and records a
+`plugin-config-unreadable` advisory with the key `testMatch` and the reason
+`regex-not-translated`. A `testIgnore` item without a translation is left
+out, so the plugin keeps more entries, never fewer. A `testIgnore` regular
+expression keeps its case unless it has the `i` flag.
+
 A Playwright `webServer` can start an app that exists only for the tests,
 such as `app/` for `pnpm start` with a `start` script
 `cd ./app && pnpm run dev`. The plugin follows each `webServer.command`

@@ -611,12 +611,84 @@ fn class_in_one_test_match_glob_keeps_every_script_below_test_dir() {
 }
 
 #[test]
-fn regex_test_match_keeps_every_script_below_test_dir() {
+fn simple_regex_test_match_and_test_ignore_select_only_the_matched_files() {
+    let result = resolve(
+        r"export default defineConfig({
+            testDir: './e2e',
+            projects: [
+                { name: 'setup', testMatch: /auth\.setup\.ts/u },
+                {
+                    name: 'chromium',
+                    testMatch: /.*\.spec\.ts/u,
+                    testIgnore: [/.*\.mobile\.spec\.ts/u, '**/skip/**'],
+                },
+                { name: 'mobile', testMatch: /\.mobile\.(spec|test)\.ts$/ },
+            ],
+        });",
+    );
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    assert!(matches("e2e/auth.setup.ts"));
+    assert!(matches("e2e/home.spec.ts"));
+    assert!(
+        matches("e2e/deep/home.mobile.spec.ts"),
+        "the mobile project runs it"
+    );
+    assert!(!matches("e2e/hydration.ts"));
+    assert!(!matches("e2e/video/seg1.ts"));
+    assert!(!matches("e2e/skip/old.ts"));
+    assert!(result.config_diagnostics.is_empty());
+}
+
+#[test]
+fn test_ignore_removes_its_files_from_the_entries_of_its_project() {
+    let result = resolve(
+        r"export default {
+            testDir: './e2e',
+            testMatch: /\.e2e\.ts$/,
+            testIgnore: [/legacy/, getIgnored(), /[ab]\.e2e\.ts/],
+        };",
+    );
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    assert!(matches("e2e/login.e2e.ts"));
+    assert!(
+        matches("e2e/a.e2e.ts"),
+        "an untranslated testIgnore excludes nothing"
+    );
+    assert!(!matches("e2e/legacy/login.e2e.ts"));
+    assert!(!matches("e2e/legacy-login.e2e.ts"));
+    assert!(
+        matches("e2e/LEGACY-login.e2e.ts"),
+        "a regex without `i` keeps its case"
+    );
+}
+
+#[test]
+fn conditional_project_elements_read_each_branch() {
+    let result = resolve(
+        r"export default defineConfig({
+            testDir: './playwright/',
+            projects: [
+                { name: 'setup', testMatch: /.*\.setup\.ts/ },
+                process.env.INTEGRATION
+                    ? { name: 'integration', testDir: './playwright/Integration/' }
+                    : { name: 'ui', testDir: './playwright/UI/' },
+            ],
+        });",
+    );
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    assert!(matches("playwright/auth.setup.ts"));
+    assert!(matches("playwright/UI/Tables.spec.ts"));
+    assert!(matches("playwright/Integration/Systems.spec.ts"));
+    assert!(!matches("playwright/test-utils/helpers/tables.ts"));
+}
+
+#[test]
+fn untranslated_regex_test_match_keeps_every_script_and_records_a_diagnostic() {
     let result = resolve(
         r"export default {
             testDir: './ui',
             projects: [
-                { name: 'setup', testMatch: /global\.setup\.ts/ },
+                { name: 'setup', testMatch: /^.*[gG]lobal\.setup\.ts$/ },
                 { name: 'chromium' },
             ],
         };",
@@ -628,6 +700,32 @@ fn regex_test_match_keeps_every_script_below_test_dir() {
             "ui/**/*.{[sS][pP][eE][cC],[tT][eE][sS][tT]}.{[tT][sS],[tT][sS][xX],[jJ][sS],[jJ][sS][xX],[mM][tT][sS],[cC][tT][sS],[mM][jJ][sS],[cC][jJ][sS]}",
         ]
     );
+    let diagnostics: Vec<_> = result
+        .config_diagnostics
+        .iter()
+        .map(|diagnostic| {
+            (
+                diagnostic.plugin.as_str(),
+                diagnostic.key.as_str(),
+                diagnostic.reason.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        diagnostics,
+        vec![("playwright", "testMatch", "regex-not-translated")]
+    );
+}
+
+#[test]
+fn regex_that_names_a_parent_of_test_dir_keeps_every_script() {
+    let result = resolve_at(
+        "/project/e2e/playwright.config.ts",
+        r"export default { testDir: '.', testMatch: /e2e/ };",
+    );
+    let matches = |path: &str| super::super::entry_rules_match(&result, path);
+    assert!(matches("e2e/helpers.ts"));
+    assert!(result.config_diagnostics.is_empty());
 }
 
 #[test]

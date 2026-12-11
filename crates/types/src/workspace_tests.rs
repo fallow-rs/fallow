@@ -1511,6 +1511,10 @@ fn every_unreadable_reason_renders_its_own_situation() {
             "dynamic-argument",
             "receives an argument that is not a static literal",
         ),
+        (
+            "regex-not-translated",
+            "is a regular expression that fallow cannot translate to a glob",
+        ),
     ];
     for (reason, expected) in cases {
         let diagnostic = plugin_unreadable("exposes", reason);
@@ -1702,5 +1706,22 @@ fn an_unreadable_virtual_module_read_names_the_module_and_a_source_remedy() {
             && !read.message.contains("entry patterns"),
         "{}",
         read.message
+    );
+}
+
+#[test]
+fn an_untranslated_playwright_test_match_names_the_effect_and_the_remedy() {
+    let diagnostic = plugin_unreadable("testMatch", "regex-not-translated");
+    assert!(
+        diagnostic
+            .message
+            .contains("every script file below `testDir` is an entry point"),
+        "{}",
+        diagnostic.message
+    );
+    assert!(
+        diagnostic.message.contains("Write `testMatch` as globs"),
+        "{}",
+        diagnostic.message
     );
 }

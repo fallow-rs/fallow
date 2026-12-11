@@ -1,0 +1,7 @@
+{
+  "name": "issue-6222-playwright-regex-test-match",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.50.0"
+  }
+}
