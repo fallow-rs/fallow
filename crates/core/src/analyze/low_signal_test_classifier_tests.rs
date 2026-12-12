@@ -387,6 +387,91 @@ test('calls the settled callback', () => {
     assert!(run(src).is_empty());
 }
 
+/// The titles of the `mock-call-mirror` findings, in source order.
+fn mirror_titles(findings: &[RawLowSignalTest]) -> Vec<String> {
+    findings
+        .iter()
+        .filter(|finding| finding.category == LowSignalTestCategory::MockCallMirror)
+        .filter_map(|finding| finding.title_path.last().cloned().flatten())
+        .collect()
+}
+
+#[test]
+fn mock_call_mirror_exempts_a_double_only_when_the_code_receives_it() {
+    let src = r"
+function makeDouble(implementation) {
+  return vi.fn(implementation);
+}
+const makeArrowDouble = () => vi.fn().mockReturnValue(1);
+let shared;
+beforeEach(() => {
+  shared = vi.fn();
+});
+test('inline double handed to the code', () => {
+  const onSave = vi.fn();
+  render({ onSave });
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('factory double handed to the code', () => {
+  const onSave = makeDouble();
+  render({ onSave });
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('arrow factory double handed to the code', () => {
+  const onSave = makeArrowDouble().mockName('save');
+  render([onSave]);
+  expect(onSave).toHaveBeenCalled();
+});
+test('double called from a wrapper that the code receives', () => {
+  const onSave = vi.fn();
+  render({ onSave: (value) => onSave(value) });
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('double configured in the value handed to the code', () => {
+  const getNext = vi.fn();
+  render({ getNext: getNext.mockImplementation((last) => last + 1) });
+  getNext.mockClear();
+  expect(getNext).toHaveBeenCalledTimes(0);
+});
+test('inline double that only the test calls', () => {
+  const onSave = vi.fn();
+  onSave.mockReturnValue(1);
+  onSave('saved');
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('factory double that only the test calls', () => {
+  const onSave = makeDouble();
+  onSave('saved');
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+test('shared double that no code receives', () => {
+  shared('saved');
+  expect(shared).toHaveBeenCalledTimes(1);
+});
+";
+    assert_eq!(
+        mirror_titles(&run(src)),
+        vec![
+            "inline double that only the test calls",
+            "factory double that only the test calls",
+            "shared double that no code receives",
+        ]
+    );
+}
+
+#[test]
+fn mock_call_mirror_counts_a_jsx_prop_as_a_handed_double() {
+    let src = r"
+test('calls onSave', () => {
+  const onSave = vi.fn();
+  render(<Form onSave={onSave} />);
+  expect(onSave).toHaveBeenCalled();
+});
+";
+    let findings = classify(src, Path::new("src/form.test.tsx"), CategorySet::all());
+    assert!(mirror_titles(&findings).is_empty(), "{findings:?}");
+}
+
 #[test]
 fn mock_call_mirror_reports_a_spy_on_a_collaborator() {
     let src = r"
