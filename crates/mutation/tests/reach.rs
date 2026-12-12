@@ -370,7 +370,12 @@ fn a_mutant_keeps_its_id_with_probes() {
 #[test]
 fn a_source_with_the_probe_name_is_refused() {
     let key = probe_key(PATH);
-    for name in ["__fallow_m_r".to_owned(), format!("__fallow_m_s_{key}")] {
+    for name in [
+        "__fallow_m_r".to_owned(),
+        "__fallow_m_q".to_owned(),
+        "__fallow_m_n".to_owned(),
+        format!("__fallow_m_s_{key}"),
+    ] {
         let error = instrument_with_probes(
             &format!("const {name} = 1;\n"),
             PATH,

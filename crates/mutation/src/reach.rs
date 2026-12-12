@@ -47,6 +47,13 @@ pub fn probe_slots(key: &str) -> String {
     format!("{PROBE_SLOTS}{key}")
 }
 
+/// The prelude function that reports a body entry to the runtime (see
+/// [`probe_prelude`]).
+pub const PROBE_REPORT_FUNCTION: &str = "__fallow_m_q";
+
+/// The prelude function that does nothing (see [`probe_prelude`]).
+pub const PROBE_SKIP_FUNCTION: &str = "__fallow_m_n";
+
 /// The prelude part of the entry probes for a text with `bodies` outer
 /// function bodies, and the module probe. It follows the other prelude
 /// functions.
@@ -55,17 +62,27 @@ pub fn probe_slots(key: &str) -> String {
 /// that runs cold pays for each call into the runtime. The runtime needs
 /// each probe id only once for each set of hits that it reports. It counts
 /// those sets in `g`, its epoch. The slot of a body keeps the epoch of its
-/// last report, so the function calls the runtime once for each body and
+/// last report, so the prelude calls the runtime once for each body and
 /// epoch.
+///
+/// The probe function only reads values and then calls one of two
+/// functions: [`PROBE_SKIP_FUNCTION`] when the slot already holds the epoch,
+/// else [`PROBE_REPORT_FUNCTION`]. The probe function has no branch with a
+/// call or a store. V8 inlines the probe into a hot function. A branch that
+/// calls or stores, and that ran one time, then stays in the optimized loop
+/// of the caller. In a loop that V8 optimizes on stack replacement, that
+/// branch makes V8 allocate a heap number for each number outside the small
+/// integer range, in each iteration. A loop of a small hash function then
+/// ran 5 times slower (issue 6298).
 ///
 /// A call with another key comes from a body that runs out of its own text:
 /// a body whose source another module evaluates, or a body of another
-/// classic script, which shares this global function. The function gives
-/// that probe id to the runtime with no slot.
+/// classic script, which shares this global function. The report function
+/// gives that probe id to the runtime with no slot.
 ///
-/// The slot array is a `var` that the function creates on its first call. A
-/// function declaration and a `var` exist from the start of the module, so a
-/// module cycle can call a probe before the prelude line runs.
+/// The slot array is a `var` that the report function creates on its first
+/// call. A function declaration and a `var` exist from the start of the
+/// module, so a module cycle can call a probe before the prelude line runs.
 ///
 /// Each call site holds the call text, and a probed file can hold thousands
 /// of bodies. The text stays short, because each worker compiles it.
@@ -73,7 +90,7 @@ pub fn probe_prelude(key: &str, bodies: usize) -> String {
     let slots = probe_slots(key);
     let module = module_probe(key);
     format!(
-        " var {slots};function {PROBE_FUNCTION}(i,k){{var m=globalThis.__fallowMutation,s;if(!m)return;if(k!==\"{key}\"){{if(typeof m.r===\"function\")m.r(\"r\"+k+\".\"+i);return}}s={slots}||({slots}=new Int32Array({bodies}));if(s[i]!==m.g){{s[i]=m.g;if(typeof m.r===\"function\")m.r(\"r{key}.\"+i)}}}}{{let m=globalThis.__fallowMutation;if(m&&typeof m.r===\"function\")m.r(\"{module}\")}}"
+        " var {slots};function {PROBE_FUNCTION}(i,k){{var m=globalThis.__fallowMutation,s={slots};(m!==undefined&&k===\"{key}\"&&s!==undefined&&s[i]===m.g?{PROBE_SKIP_FUNCTION}:{PROBE_REPORT_FUNCTION})(i,k)}}function {PROBE_SKIP_FUNCTION}(){{}}function {PROBE_REPORT_FUNCTION}(i,k){{var m=globalThis.__fallowMutation,s;if(!m)return;if(k!==\"{key}\"){{if(typeof m.r===\"function\")m.r(\"r\"+k+\".\"+i);return}}s={slots}||({slots}=new Int32Array({bodies}));if(s[i]!==m.g){{s[i]=m.g;if(typeof m.r===\"function\")m.r(\"r{key}.\"+i)}}}}{{let m=globalThis.__fallowMutation;if(m&&typeof m.r===\"function\")m.r(\"{module}\")}}"
     )
 }
 
