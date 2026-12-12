@@ -32,26 +32,17 @@ pub(super) fn load_and_compare_baseline(
         !comparison.reasons.is_empty(),
     )
     .map_err(|err| match err {
-        DeadCodeBaselineError::Parse(message) => emit_input_error(&format!("failed to parse baseline: {message}"), io.output),
-        DeadCodeBaselineError::IncompatibleIdentity(fields) => {
-            let type_aware_flag = if matches!(
-                io.analysis_identity.mode,
-                fallow_types::semantic::SemanticAnalysisMode::TypeAware
-            ) {
-                " --type-aware"
-            } else {
-                ""
-            };
-            emit_input_error(
-                &format!(
-                    "baseline analysis identity is incompatible in: {}. Regenerate it with: fallow {}{type_aware_flag} --save-baseline {}",
-                    fields.join(", "),
-                    io.command,
-                    fallow_output::display_path(baseline_path),
-                ),
-                io.output,
-            )
+        DeadCodeBaselineError::Parse(message) => {
+            emit_input_error(&format!("failed to parse baseline: {message}"), io.output)
         }
+        DeadCodeBaselineError::IncompatibleIdentity(fields) => emit_input_error(
+            &format!(
+                "baseline analysis identity is incompatible in: {}. Regenerate it with: {}",
+                fields.join(", "),
+                regenerate_command(io, baseline_path),
+            ),
+            io.output,
+        ),
     })?;
     let (staleness, unrecognised_format, saved_by, legacy_keys) = match outcome {
         DeadCodeBaselineOutcome::Applied {
@@ -104,4 +95,133 @@ pub(super) fn load_and_compare_baseline(
             fallow_engine::baseline::BaselineKind::DeadCode,
         ),
     })
+}
+
+/// The command that saves the baseline again with the analysis options of this
+/// run: the production mode, the type-aware mode and the selector flags.
+fn regenerate_command(io: &BaselineIo<'_>, baseline_path: &std::path::Path) -> String {
+    let mut command = format!("fallow {}", io.command);
+    if io.config.production {
+        command.push_str(" --production");
+    }
+    if matches!(
+        io.analysis_identity.mode,
+        fallow_types::semantic::SemanticAnalysisMode::TypeAware
+    ) {
+        command.push_str(" --type-aware");
+    }
+    for flag in io.selectors {
+        command.push(' ');
+        command.push_str(flag);
+    }
+    command.push_str(" --save-baseline ");
+    command.push_str(&fallow_output::display_path(baseline_path));
+    command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(production: bool) -> ResolvedConfig {
+        let config: fallow_config::FallowConfig =
+            serde_json::from_value(serde_json::json!({ "production": production }))
+                .expect("config");
+        config.resolve(
+            std::path::PathBuf::from("/repo"),
+            OutputFormat::Human,
+            1,
+            false,
+            true,
+            None,
+        )
+    }
+
+    fn filters(flags: &[&str]) -> IssueFilters {
+        let mut filters = IssueFilters::default();
+        for flag in flags {
+            assert!(filters.enable_cli_filter_flag(flag), "{flag}");
+        }
+        filters
+    }
+
+    fn hint(
+        production: bool,
+        type_aware: bool,
+        surface: CheckSurface,
+        filters: &IssueFilters,
+    ) -> String {
+        let identity = fallow_types::semantic::SemanticAnalysisIdentity {
+            mode: if type_aware {
+                fallow_types::semantic::SemanticAnalysisMode::TypeAware
+            } else {
+                fallow_types::semantic::SemanticAnalysisMode::Syntactic
+            },
+            ..Default::default()
+        };
+        let config = config(production);
+        let selectors = surface.replay_selectors(filters);
+        let io = BaselineIo {
+            save_path: None,
+            load_path: None,
+            load_flag: "--baseline",
+            bare_run: false,
+            command: surface.command(),
+            config: &config,
+            quiet: true,
+            output: OutputFormat::Human,
+            analysis_identity: &identity,
+            scope_reasons: fallow_output::BaselineScopeReasons::empty(),
+            filters,
+            selectors: &selectors,
+        };
+        regenerate_command(&io, std::path::Path::new("base.json"))
+    }
+
+    #[test]
+    fn the_hint_of_a_plain_run_has_no_options() {
+        assert_eq!(
+            hint(false, false, CheckSurface::DeadCode, &filters(&[])),
+            "fallow dead-code --save-baseline base.json"
+        );
+    }
+
+    #[test]
+    fn the_hint_keeps_production_type_aware_and_the_filter_flags() {
+        assert_eq!(
+            hint(
+                true,
+                true,
+                CheckSurface::DeadCode,
+                &filters(&["--unused-files", "--unused-exports"])
+            ),
+            "fallow dead-code --production --type-aware --unused-files --unused-exports --save-baseline base.json"
+        );
+    }
+
+    /// The flags follow the registry order, not the order of the arguments.
+    #[test]
+    fn the_hint_lists_the_filter_flags_in_registry_order() {
+        let mut filters = filters(&["--unused-exports", "--unused-files"]);
+        filters.shared_state = true;
+        assert_eq!(
+            hint(false, false, CheckSurface::DeadCode, &filters),
+            "fallow dead-code --unused-files --unused-exports --shared-state --save-baseline base.json"
+        );
+    }
+
+    /// `fallow architecture` sets every architecture filter. The hint names
+    /// the selectors that the user passed, not those filters.
+    #[test]
+    fn the_architecture_hint_names_the_selectors() {
+        assert_eq!(
+            hint(
+                false,
+                false,
+                CheckSurface::architecture(true, false, false),
+                &crate::dispatch::architecture_issue_filters(true, false, false)
+            ),
+            "fallow architecture --cycles --save-baseline base.json"
+        );
+    }
 }

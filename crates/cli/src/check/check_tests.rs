@@ -410,6 +410,7 @@ fn save_baseline_writes_trailing_newline() {
             analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity::default(),
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
             filters: &IssueFilters::default(),
+            selectors: &[],
         },
     )
     .expect("baseline save succeeds");

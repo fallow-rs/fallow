@@ -40,6 +40,16 @@ impl CheckSurface {
             }
         }
     }
+
+    /// The selector flags that reproduce this run: the requested flags, plus
+    /// `--shared-state`, which no surface lists as a rule.
+    pub(super) fn replay_selectors(self, filters: &IssueFilters) -> Vec<&'static str> {
+        let mut selectors = self.requested_flags(filters);
+        if filters.shared_state {
+            selectors.push("--shared-state");
+        }
+        selectors
+    }
 }
 
 #[cfg(test)]

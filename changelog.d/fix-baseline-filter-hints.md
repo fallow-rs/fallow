@@ -1,0 +1,3 @@
+### Fixed
+
+- **The baseline regenerate hint keeps the options of the run.** When a dead-code baseline has an incompatible analysis identity, the error gives a `--save-baseline` command. That command now includes `--production` and the issue-type flags of the run, for example `--unused-exports`, in registry order. For `fallow architecture`, the command includes the `--cycles`, `--boundaries` and `--policy` selectors that the run used. Before, the command kept only `--type-aware`, so a run with the command saved a baseline with another scope. ([#6175](https://github.com/fallow-rs/fallow/issues/6175))
