@@ -1716,12 +1716,13 @@ mod end_to_end {
 
     /// The dry run runs the whole file, so `adds after prepares` passes
     /// there. A mutant run selects only the covering test of an `add`
-    /// mutant, so that test fails with no active mutant. The self-check
-    /// finds this before the first mutant job. The test becomes a baseline
-    /// failure and covers no mutant, and the run continues, so no `add`
-    /// mutant gets a false kill.
+    /// mutant, so that test fails with no active mutant, also in the
+    /// self-check before the first mutant job. The test ran without
+    /// `prepares`, so it stays a covering test (issue #6262). Each kill by
+    /// it runs again with `prepares`, and the `add` mutants are killed, as
+    /// in a run of the whole file.
     #[test]
-    fn a_test_that_fails_in_the_self_check_is_a_baseline_failure_and_the_run_continues() {
+    fn an_order_dependent_test_that_fails_in_the_self_check_kills_after_its_earlier_test() {
         let Some(package) = companion_package() else {
             return;
         };
@@ -1731,16 +1732,9 @@ mod end_to_end {
 
         let (output, report) = json_mutation(&root, &["src/math.ts", "--concurrency", "1"]);
         assert_eq!(output.code, 0, "{}", output.stderr);
-        let failures = report["baseline_failures"].as_array().expect("failures");
-        assert_eq!(failures.len(), 1, "{report}");
         assert_eq!(
-            failures[0]["test_id"], "test/math.test.ts::adds after prepares",
-            "{report}"
-        );
-        assert!(
-            failures[0]["message"]
-                .as_str()
-                .is_some_and(|message| message.contains("depend on another test of its file")),
+            report["baseline_failures"],
+            serde_json::json!([]),
             "{report}"
         );
         let mutants = report["mutants"].as_array().expect("mutants");
@@ -1750,14 +1744,15 @@ mod end_to_end {
             .collect();
         assert!(!add.is_empty(), "{report}");
         assert!(
-            add.iter().all(|mutant| mutant["status"] == "no_coverage"),
+            add.iter().all(|mutant| mutant["status"] == "killed"
+                && mutant["killed_by"] == "test/math.test.ts::adds after prepares"),
             "{report}"
         );
         assert!(
             mutants.iter().any(|mutant| mutant["status"] == "survived"),
             "the static mutant runs with `prepares`: {report}"
         );
-        assert_eq!(report["completion"]["status"], "partial", "{report}");
+        assert_eq!(report["completion"]["status"], "complete", "{report}");
     }
 
     /// A mutant of the guard throws when `src/math.ts` loads. The mutant run
