@@ -612,6 +612,12 @@ struct InventoryFunction {
     /// this function. Omitted when empty. Context only; never a gate.
     #[serde(rename = "routeIds", skip_serializing_if = "Vec::is_empty")]
     route_ids: Vec<String>,
+    /// Whether the walker named this function after the call that receives
+    /// it (`withRetry(async () => {})` gives `withRetry`). Not uploaded.
+    /// [`attribute_caller_edges`] reads it, because no other file can import
+    /// such a callback.
+    #[serde(skip)]
+    is_callback: bool,
 }
 
 impl InventoryFunction {
@@ -641,6 +647,7 @@ impl InventoryFunction {
             cyclomatic: complexity.map(|c| c.cyclomatic),
             cognitive: complexity.map(|c| c.cognitive),
             route_ids: Vec::new(),
+            is_callback: entry.is_callback,
         }
     }
 }
@@ -766,15 +773,17 @@ struct ImporterEdge {
 ///
 /// Import-edge granularity, best-effort: `default` / `*` / side-effect imports
 /// and any symbol that does not name an inventory function simply contribute
-/// nothing (no false attribution). A name can repeat in a file (overloads,
-/// same-named nested functions), so an edge attributes to every matching
-/// stable_id. Pure: no graph or IO, so it is unit-tested directly.
+/// nothing (no false attribution). A callback that the walker names after its
+/// callee gets no edge: it can share the name of the export it is passed to,
+/// but no other file can import it. A name can still repeat in a file
+/// (same-named nested functions), so an edge attributes to every remaining
+/// matching stable_id. Pure: no graph or IO, so it is unit-tested directly.
 fn attribute_caller_edges(functions: &[InventoryFunction], edges: &[ImporterEdge]) -> CallerEdges {
     // (callee repo-relative file, function name) -> stable_ids of functions with
     // that name in that file. identity.file is repo-relative, matching the edge
     // callee_file shape.
     let mut by_name: FxHashMap<(&str, &str), Vec<&str>> = FxHashMap::default();
-    for func in functions {
+    for func in functions.iter().filter(|func| !func.is_callback) {
         by_name
             .entry((func.identity.file.as_str(), func.function_name.as_str()))
             .or_default()

@@ -647,6 +647,42 @@ fn attribute_caller_edges_matches_symbol_to_function_by_name() {
     assert!(!map.by_callee.contains_key(&bar.identity.stable_id));
 }
 
+/// A callback that the walker names after the call that receives it
+/// (`withRetry(async () => {})` gives the name `withRetry`) shares the name of
+/// the exported function. No other file can import the callback, so an
+/// import of `withRetry` must attribute only to the export.
+#[test]
+fn attribute_caller_edges_skips_callbacks_named_after_their_callee() {
+    let source = "export const withRetry = async (task) => task();\n\
+                  export const save = () => withRetry(async () => 1);\n\
+                  export const load = () => withRetry(async () => 2);\n";
+    let functions: Vec<InventoryFunction> =
+        fallow_engine::source::inventory::walk_source(Path::new("src/retry.ts"), source)
+            .into_iter()
+            .map(|entry| InventoryFunction::from_entry("src/retry.ts", "src/retry.ts", entry, None))
+            .collect();
+    let same_name: Vec<&InventoryFunction> = functions
+        .iter()
+        .filter(|f| f.function_name == "withRetry")
+        .collect();
+    assert_eq!(same_name.len(), 3, "the export and two callbacks");
+    let edge = ImporterEdge {
+        callee_file: "src/retry.ts".to_owned(),
+        importer_file: "src/client.ts".to_owned(),
+        symbol: "withRetry".to_owned(),
+    };
+
+    let map = attribute_caller_edges(&functions, &[edge]);
+
+    let export_id = &same_name[0].identity.stable_id;
+    assert_eq!(same_name[0].line_number, 1);
+    assert_eq!(
+        map.by_callee.keys().collect::<Vec<_>>(),
+        vec![export_id],
+        "only the export gets the import edge"
+    );
+}
+
 #[test]
 fn attribute_caller_edges_dedups_repeated_importer_symbol() {
     let foo =
