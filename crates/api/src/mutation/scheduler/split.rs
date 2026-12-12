@@ -785,6 +785,7 @@ mod tests {
             baseline: Vec::new(),
             file_setup: BTreeMap::new(),
             foreign_durations: FxHashSet::default(),
+            file_order: FxHashMap::default(),
         };
         let part = part_job(
             &facts,

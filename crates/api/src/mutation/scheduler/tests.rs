@@ -3850,6 +3850,8 @@ mod overlay_tests;
 
 #[path = "overlay_bail_tests.rs"]
 mod overlay_bail_tests;
+#[path = "partial_kill_tests.rs"]
+mod partial_kill_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
 #[path = "repeat_dry_tests.rs"]

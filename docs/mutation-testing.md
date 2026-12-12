@@ -1412,6 +1412,24 @@ exception (see [Timeouts](#timeouts)).
   passes, the mutant runs again in a new companion so a transient error that
   does not repeat under the mutant becomes `flaky` instead of a cached
   `killed` verdict.
+- A first run executes only the covering tests, so a killing test can run
+  without a test that ran before it in the dry run of its file. A test
+  that depends on the state of that earlier test then fails with no active
+  mutant (issue #6253). For such a kill, the scheduler runs the killing
+  test alone with no active mutant. The memo gives each killing test at
+  most one control run, so the check costs at most one run of one test for
+  each distinct killing test. A test that passes alone needs no earlier
+  test of its file, and the kill stays. When the test fails alone, the
+  mutant runs again with the left-out earlier tests of the file, and that
+  run decides the status. The test stays a covering test of each other
+  mutant. A control run that times out or gives no result keeps the kill.
+  The check needs no control run when each earlier test of the file ran.
+  It does not apply to a runner that runs whole test files, or to the
+  target runs of `--kill-matrix-for`. In kill-matrix mode it checks only
+  the first killing test. The check also misses two cases, and such a kill
+  stays: a test that passes alone but fails after only some of its earlier
+  tests, and a file whose tests run concurrently, where the report order is
+  not the run order.
 - A retry starts only before the `--time-budget` deadline. A mutant that
   gets no retry keeps its first status, and the completion is `partial`
   (`time-budget`).

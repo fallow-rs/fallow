@@ -22,6 +22,7 @@ use rustc_hash::FxHashMap;
 
 use super::super::protocol::{RunResult, TestStatus};
 use super::control::ControlOutcome;
+use super::partial_kill::PartialCheck;
 use super::window::TIMEOUT_BASE_MS;
 use super::{Attempt, Capabilities, Job, ScheduleError, Worker, reserve};
 
@@ -129,7 +130,8 @@ impl Worker<'_> {
     }
 
     /// Runs the post-attempt kill confirmation checks (load kill, new
-    /// confirmation killer, or load-era non-assertion error kill).
+    /// confirmation killer, kill in a run of part of a test file, or
+    /// load-era non-assertion error kill).
     pub(super) fn confirm_kill(
         &mut self,
         (job, caps): (&Job, Capabilities),
@@ -148,6 +150,10 @@ impl Worker<'_> {
                 self.confirm_new_killer(job, tests, caps, attempt)?,
             ));
         }
+        let attempt = match self.confirm_partial_kill((job, caps), tests, attempt, bail)? {
+            PartialCheck::Kept(attempt) => attempt,
+            PartialCheck::Rerun(attempt) => return Ok(ErrorKillCheck::Kept(attempt)),
+        };
         if self.should_confirm_error_kill(job, &attempt, has_error_killer) {
             return self.confirm_error_kill((job, caps), tests, bail, attempt, taken);
         }

@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow mutation` no longer reports a kill by a test that fails only because an earlier test of its file did not run.** A mutant run executes only the covering tests of a file. A test that depends on the state from an earlier test of its file then fails with no active mutant, and the mutant was reported as `killed`. Now Fallow runs such a killing test alone with no active mutant. When the test fails alone, the mutant runs again with the left-out earlier tests, and that run decides the status. Each killing test gets at most one such control run. The fix applies to Vitest, `node:test` and `bun test`. (Closes [#6253](https://github.com/fallow-rs/fallow/issues/6253))

@@ -254,10 +254,17 @@ pub(super) struct ControlMemo {
     entries: Mutex<FxHashMap<Vec<String>, ControlCell>>,
     pub(super) failed_tests: Mutex<BTreeMap<String, String>>,
     restarted_failures: Mutex<BTreeMap<String, RestartedFailure>>,
+    /// The control result of each killer of a run of part of a test file,
+    /// in a run of only that killer. See [`super::partial_kill`].
+    partial: Mutex<FxHashMap<String, PartialCell>>,
     pub(super) modes: super::modes::WorkerModeTally,
     pub(super) checks: super::worker_checks::WorkerChecks,
     pub(super) load: super::error_kill::LoadTracker,
 }
+
+/// The control result of one killer alone: `Some(true)` when the killer
+/// failed with no active mutant, `None` before a result.
+pub(super) type PartialCell = Arc<Mutex<Option<bool>>>;
 
 /// Why a test did not pass in a restarted companion, and its first error.
 pub(super) type RestartedFailure = (&'static str, Option<String>);
@@ -278,6 +285,16 @@ impl ControlMemo {
         if let Ok(mut cell) = self.cell(tests).lock() {
             *cell = Some(verdict);
         }
+    }
+
+    /// The cell of a killer alone. A thread that holds the lock of the cell
+    /// runs the control, and each other thread with the same killer waits
+    /// for it.
+    pub(super) fn partial_cell(&self, killer: &str) -> PartialCell {
+        let Ok(mut entries) = self.partial.lock() else {
+            return Arc::new(Mutex::new(None));
+        };
+        Arc::clone(entries.entry(killer.to_owned()).or_default())
     }
 
     /// Marks `tests` as failed for `reason`. The first message of a test
