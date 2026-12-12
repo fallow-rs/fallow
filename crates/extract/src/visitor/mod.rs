@@ -687,6 +687,9 @@ pub(crate) struct ModuleInfoExtractor {
     cjs_assignment_count: u32,
     cjs_single_static_object_map: bool,
     has_cjs_es_module_marker: bool,
+    /// The spans of `exports` and `module` references that resolve to a
+    /// local binding, not to the CommonJS objects.
+    pub(crate) cjs_shadowed_root_spans: FxHashSet<Span>,
     has_angular_component_template_url: bool,
     handled_require_spans: FxHashSet<Span>,
     handled_import_spans: FxHashSet<Span>,

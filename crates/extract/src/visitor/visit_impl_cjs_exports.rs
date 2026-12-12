@@ -31,14 +31,26 @@ impl<'a> ModuleInfoExtractor {
             && !self.has_cjs_es_module_marker;
     }
 
-    fn is_cjs_exports_expression(expression: &Expression<'_>) -> bool {
+    /// Whether `identifier` names the CommonJS `root` (`exports` or
+    /// `module`). The semantic pass lists the references that resolve to a
+    /// local binding of that name, such as `const exports = {}`.
+    fn is_cjs_root(&self, identifier: &IdentifierReference<'_>, root: &str) -> bool {
+        identifier.name == root && !self.cjs_shadowed_root_spans.contains(&identifier.span)
+    }
+
+    /// Whether the walk recorded a CommonJS export, assignment or marker.
+    pub(crate) fn has_cjs_facts(&self) -> bool {
+        self.has_cjs_exports || self.cjs_assignment_count > 0 || self.has_cjs_es_module_marker
+    }
+
+    fn is_cjs_exports_expression(&self, expression: &Expression<'_>) -> bool {
         match expression {
-            Expression::Identifier(identifier) => identifier.name == "exports",
+            Expression::Identifier(identifier) => self.is_cjs_root(identifier, "exports"),
             Expression::StaticMemberExpression(member) => {
                 member.property.name == "exports"
                     && matches!(
                         &member.object,
-                        Expression::Identifier(identifier) if identifier.name == "module"
+                        Expression::Identifier(identifier) if self.is_cjs_root(identifier, "module")
                     )
             }
             Expression::ComputedMemberExpression(member) => {
@@ -47,125 +59,135 @@ impl<'a> ModuleInfoExtractor {
                     (
                         Expression::Identifier(identifier),
                         Expression::StringLiteral(property)
-                    ) if identifier.name == "module" && property.value == "exports"
+                    ) if self.is_cjs_root(identifier, "module") && property.value == "exports"
                 )
             }
             Expression::TSAsExpression(expression) => {
-                Self::is_cjs_exports_expression(&expression.expression)
+                self.is_cjs_exports_expression(&expression.expression)
             }
             Expression::TSSatisfiesExpression(expression) => {
-                Self::is_cjs_exports_expression(&expression.expression)
+                self.is_cjs_exports_expression(&expression.expression)
             }
             Expression::TSNonNullExpression(expression) => {
-                Self::is_cjs_exports_expression(&expression.expression)
+                self.is_cjs_exports_expression(&expression.expression)
             }
             Expression::TSTypeAssertion(expression) => {
-                Self::is_cjs_exports_expression(&expression.expression)
+                self.is_cjs_exports_expression(&expression.expression)
             }
             Expression::ParenthesizedExpression(expression) => {
-                Self::is_cjs_exports_expression(&expression.expression)
+                self.is_cjs_exports_expression(&expression.expression)
             }
             _ => false,
         }
     }
 
-    pub(super) fn is_computed_cjs_assignment_target(member: &ComputedMemberExpression<'_>) -> bool {
-        matches!(&member.object, Expression::Identifier(identifier) if identifier.name == "exports")
+    pub(super) fn is_computed_cjs_assignment_target(
+        &self,
+        member: &ComputedMemberExpression<'_>,
+    ) -> bool {
+        matches!(&member.object, Expression::Identifier(identifier) if self.is_cjs_root(identifier, "exports"))
             || matches!(
                 (&member.object, &member.expression),
                 (
                     Expression::Identifier(identifier),
                     Expression::StringLiteral(property)
-                ) if identifier.name == "module" && property.value == "exports"
+                ) if self.is_cjs_root(identifier, "module") && property.value == "exports"
             )
-            || Self::is_cjs_exports_expression(&member.object)
+            || self.is_cjs_exports_expression(&member.object)
     }
 
-    pub(super) fn is_static_cjs_assignment_target(member: &StaticMemberExpression<'_>) -> bool {
+    pub(super) fn is_static_cjs_assignment_target(
+        &self,
+        member: &StaticMemberExpression<'_>,
+    ) -> bool {
         (member.property.name == "exports"
             && matches!(
                 &member.object,
-                Expression::Identifier(identifier) if identifier.name == "module"
+                Expression::Identifier(identifier) if self.is_cjs_root(identifier, "module")
             ))
-            || Self::is_cjs_exports_expression(&member.object)
+            || self.is_cjs_exports_expression(&member.object)
     }
 
-    pub(super) fn is_cjs_mutation_expression(expression: &Expression<'_>) -> bool {
+    pub(super) fn is_cjs_mutation_expression(&self, expression: &Expression<'_>) -> bool {
         match expression {
             Expression::StaticMemberExpression(member) => {
-                Self::is_static_cjs_assignment_target(member)
+                self.is_static_cjs_assignment_target(member)
             }
             Expression::ComputedMemberExpression(member) => {
-                Self::is_computed_cjs_assignment_target(member)
+                self.is_computed_cjs_assignment_target(member)
             }
             Expression::TSAsExpression(expression) => {
-                Self::is_cjs_mutation_expression(&expression.expression)
+                self.is_cjs_mutation_expression(&expression.expression)
             }
             Expression::TSSatisfiesExpression(expression) => {
-                Self::is_cjs_mutation_expression(&expression.expression)
+                self.is_cjs_mutation_expression(&expression.expression)
             }
             Expression::TSNonNullExpression(expression) => {
-                Self::is_cjs_mutation_expression(&expression.expression)
+                self.is_cjs_mutation_expression(&expression.expression)
             }
             Expression::TSTypeAssertion(expression) => {
-                Self::is_cjs_mutation_expression(&expression.expression)
+                self.is_cjs_mutation_expression(&expression.expression)
             }
             Expression::ParenthesizedExpression(expression) => {
-                Self::is_cjs_mutation_expression(&expression.expression)
+                self.is_cjs_mutation_expression(&expression.expression)
             }
-            _ => Self::is_cjs_exports_expression(expression),
+            _ => self.is_cjs_exports_expression(expression),
         }
     }
 
-    pub(super) fn assignment_target_mutates_cjs_exports(target: &AssignmentTarget<'_>) -> bool {
+    pub(super) fn assignment_target_mutates_cjs_exports(
+        &self,
+        target: &AssignmentTarget<'_>,
+    ) -> bool {
         if target
             .get_expression()
-            .is_some_and(Self::is_cjs_mutation_expression)
+            .is_some_and(|expression| self.is_cjs_mutation_expression(expression))
         {
             return true;
         }
         match target {
             AssignmentTarget::StaticMemberExpression(member) => {
-                Self::is_static_cjs_assignment_target(member)
+                self.is_static_cjs_assignment_target(member)
             }
             AssignmentTarget::ComputedMemberExpression(member) => {
-                Self::is_computed_cjs_assignment_target(member)
+                self.is_computed_cjs_assignment_target(member)
             }
             AssignmentTarget::ArrayAssignmentTarget(array) => {
                 array.elements.iter().flatten().any(|element| {
-                    Self::assignment_target_maybe_default_mutates_cjs_exports(element)
+                    self.assignment_target_maybe_default_mutates_cjs_exports(element)
                 }) || array
                     .rest
                     .as_ref()
-                    .is_some_and(|rest| Self::assignment_target_mutates_cjs_exports(&rest.target))
+                    .is_some_and(|rest| self.assignment_target_mutates_cjs_exports(&rest.target))
             }
             AssignmentTarget::ObjectAssignmentTarget(object) => {
                 object.properties.iter().any(|property| match property {
                     AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(_) => false,
                     AssignmentTargetProperty::AssignmentTargetPropertyProperty(property) => {
-                        Self::assignment_target_maybe_default_mutates_cjs_exports(&property.binding)
+                        self.assignment_target_maybe_default_mutates_cjs_exports(&property.binding)
                     }
                 }) || object
                     .rest
                     .as_ref()
-                    .is_some_and(|rest| Self::assignment_target_mutates_cjs_exports(&rest.target))
+                    .is_some_and(|rest| self.assignment_target_mutates_cjs_exports(&rest.target))
             }
             _ => false,
         }
     }
 
     fn assignment_target_maybe_default_mutates_cjs_exports(
+        &self,
         target: &AssignmentTargetMaybeDefault<'_>,
     ) -> bool {
         if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(default) = target {
-            return Self::assignment_target_mutates_cjs_exports(&default.binding);
+            return self.assignment_target_mutates_cjs_exports(&default.binding);
         }
         target
             .as_assignment_target()
-            .is_some_and(Self::assignment_target_mutates_cjs_exports)
+            .is_some_and(|e| self.assignment_target_mutates_cjs_exports(e))
     }
 
-    pub(super) fn is_cjs_es_module_marker_call(call: &CallExpression<'_>) -> bool {
+    pub(super) fn is_cjs_es_module_marker_call(&self, call: &CallExpression<'_>) -> bool {
         let Expression::StaticMemberExpression(callee) = &call.callee else {
             return false;
         };
@@ -185,7 +207,7 @@ impl<'a> ModuleInfoExtractor {
         else {
             return false;
         };
-        Self::is_cjs_exports_expression(target) && property.value == "__esModule"
+        self.is_cjs_exports_expression(target) && property.value == "__esModule"
     }
 
     fn is_static_cjs_object_map(obj: &ObjectExpression<'_>) -> bool {
@@ -215,7 +237,7 @@ impl<'a> ModuleInfoExtractor {
         expr: &AssignmentExpression<'a>,
     ) {
         if let Expression::Identifier(obj) = &member.object {
-            if obj.name == "module" && member.property.name == "exports" {
+            if self.is_cjs_root(obj, "module") && member.property.name == "exports" {
                 self.has_cjs_exports = true;
                 let object_map = if let Expression::ObjectExpression(obj_expr) = &expr.right {
                     Some(obj_expr)
@@ -240,11 +262,11 @@ impl<'a> ModuleInfoExtractor {
                     }
                 }
             }
-            if obj.name == "exports" {
+            if self.is_cjs_root(obj, "exports") {
                 self.record_cjs_assignment(false);
                 self.push_cjs_named_export(member.property.name.to_string(), expr.span);
             }
-        } else if Self::is_cjs_exports_expression(&member.object) {
+        } else if self.is_cjs_exports_expression(&member.object) {
             self.record_cjs_assignment(false);
             self.push_cjs_named_export(member.property.name.to_string(), expr.span);
         }

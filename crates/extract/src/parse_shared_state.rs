@@ -41,6 +41,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
                 root_starts: extractor.callee_root_starts(),
                 sfc_block: extractor.sfc_shares_imports,
             },
+            cjs_roots: extractor.has_cjs_facts() && extractor.cjs_shadowed_root_spans.is_empty(),
         },
     );
     extractor.mark_local_sink_callees(&semantic_usage.local_sink_callee_roots);
