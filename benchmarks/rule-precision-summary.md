@@ -20,7 +20,7 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `dead-code` | `test-only-dependency` | 2 | 2 | 2 | 0 | 0 | 100% (16 to 100) | 1 | 3.48.0, 2026-11-25 |
 | `dead-code` | `unlisted-binary` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 3 (0% agree) | 3.48.0, 2026-11-25 |
 | `dead-code` | `unlisted-dependency` | 94 | 46 | 31 | 15 | 0 | 84% (71 to 88) | 3 (83% agree) | 3.48.0, 2026-11-25 |
-| `dead-code` | `unresolved-import` | 12 | 12 | 0 | 12 | 0 | 0% (0 to 58) | 3 (33% agree) | 3.50.0, 2026-11-25 |
+| `dead-code` | `unresolved-import` | 11 | 11 | 0 | 11 | 0 | 0% (0 to 52) | 3 (27% agree) | 3.57.0, 2026-12-12 |
 | `dead-code` | `unused-catalog-entry` | 16 | 16 | 16 | 0 | 0 | 100% (79 to 100) | 1 | 3.48.0, 2026-11-25 |
 | `dead-code` | `unused-class-member` | 259 | 70 | 32 | 38 | 0 | 61% (41 to 78) | 1 | 3.50.0, 2026-11-27 |
 | `dead-code` | `unused-component-emit` | 10 | 10 | 10 | 0 | 0 | 100% (69 to 100) | 2 (100% agree) | 3.50.0, 2026-11-27 |
@@ -36,7 +36,7 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `dead-code` | `unused-tagged-error` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
 | `dead-code` | `unused-type` | 579 | 91 | 90 | 1 | 0 | 100% (84 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
 | `dupes` | `code-duplication` | 2020 | 120 | 117 | 3 | 0 | 96% (78 to 100) | 3 (84% agree) | 3.48.0, 2026-11-25 |
-| `dupes` | `mirrored-directory` | 8 | 8 | 0 | 8 | 0 | 0% (0 to 74) | 2 (100% agree) | 3.48.0, 2026-11-25 |
+| `dupes` | `mirrored-directory` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 | `health --coverage-gaps --shallow-directories --css` | `css-dead-surface` | 23 | 23 | 21 | 2 | 0 | 91% (60 to 99) | 2 (100% agree) | 3.49.0, 2026-11-27 |
 | `health --coverage-gaps --shallow-directories --css` | `css-duplicate-block` | 6 | 6 | 6 | 0 | 0 | 100% (13 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
 | `health --coverage-gaps --shallow-directories --css` | `css-selector-complexity` | 115 | 39 | 36 | 3 | 0 | 91% (68 to 99) | 3 (90% agree) | 3.48.0, 2026-11-25 |
@@ -44,22 +44,21 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `health --coverage-gaps --shallow-directories --css` | `shallow-directory` | 8 | 8 | 8 | 0 | 0 | 100% (23 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
 | `health --coverage-gaps --shallow-directories --css` | `untested-export` | 5640 | 95 | 83 | 12 | 0 | 97% (80 to 100) | 3 (99% agree) | 3.49.0, 2026-11-27 |
 | `health --coverage-gaps --shallow-directories --css` | `untested-file` | 3931 | 90 | 89 | 1 | 0 | 100% (85 to 100) | 3 (92% agree) | 3.49.0, 2026-11-27 |
-| `security` | `cleartext-transport` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `security` | `client-server-leak` | 129 | 32 | 0 | 32 | 0 | 0% (0 to 15) | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `security` | `code-injection` | 3 | 3 | 0 | 3 | 0 | 0% (0 to 71) | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `security` | `command-injection` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `security` | `dangerous-html` | 15 | 15 | 0 | 15 | 0 | 0% (0 to 66) | 3 (67% agree) | 3.49.0, 2026-11-27 |
-| `security` | `dynamic-module-load` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 99) | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `security` | `nosql-injection` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `security` | `open-redirect` | 91 | 68 | 8 | 60 | 0 | 11% (2 to 34) | 3 (99% agree) | 3.49.0, 2026-11-27 |
-| `security` | `path-traversal` | 33 | 33 | 0 | 33 | 0 | 0% (0 to 30) | 3 (97% agree) | 3.49.0, 2026-11-27 |
-| `security` | `postmessage-wildcard-origin` | 33 | 30 | 29 | 1 | 0 | 97% (83 to 100) | 3 (97% agree) | 3.49.0, 2026-11-27 |
-| `security` | `prototype-pollution` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.49.0, 2026-11-27 |
-| `security` | `react-router-open-redirect` | 39 | 39 | 6 | 33 | 0 | 15% (3 to 39) | 3 (97% agree) | 3.49.0, 2026-11-27 |
-| `security` | `secret-pii-log` | 248 | 38 | 7 | 31 | 0 | 14% (3 to 36) | 3 (95% agree) | 3.49.0, 2026-11-27 |
-| `security` | `sql-injection` | 28 | 28 | 0 | 28 | 0 | 0% (0 to 12) | 3 (96% agree) | 3.49.0, 2026-11-27 |
-| `security` | `ssrf` | 53 | 50 | 3 | 47 | 0 | 6% (0 to 36) | 3 (96% agree) | 3.49.0, 2026-11-27 |
-| `security` | `weak-crypto` | 7 | 7 | 7 | 0 | 0 | 100% (59 to 100) | 2 (100% agree) | 3.49.0, 2026-11-27 |
+| `security` | `cleartext-transport` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `code-injection` | 3 | 3 | 0 | 3 | 0 | 0% (0 to 71) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `command-injection` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `dangerous-html` | 15 | 15 | 0 | 15 | 0 | 0% (0 to 66) | 3 (67% agree) | 3.57.0, 2026-12-12 |
+| `security` | `dynamic-module-load` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 99) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `nosql-injection` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 84) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `open-redirect` | 83 | 66 | 10 | 56 | 0 | 15% (3 to 40) | 3 (98% agree) | 3.57.0, 2026-12-12 |
+| `security` | `path-traversal` | 31 | 31 | 0 | 31 | 0 | 0% (0 to 31) | 3 (97% agree) | 3.57.0, 2026-12-12 |
+| `security` | `postmessage-wildcard-origin` | 33 | 30 | 29 | 1 | 0 | 97% (83 to 100) | 3 (97% agree) | 3.57.0, 2026-12-12 |
+| `security` | `prototype-pollution` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `security` | `react-router-open-redirect` | 21 | 21 | 6 | 15 | 0 | 29% (5 to 65) | 3 (95% agree) | 3.57.0, 2026-12-12 |
+| `security` | `secret-pii-log` | 60 | 38 | 5 | 33 | 0 | 11% (1 to 34) | 3 (24% agree) | 3.57.0, 2026-12-12 |
+| `security` | `sql-injection` | 25 | 25 | 0 | 25 | 0 | 0% (0 to 14) | 3 (96% agree) | 3.57.0, 2026-12-12 |
+| `security` | `ssrf` | 46 | 46 | 3 | 43 | 0 | 7% (0 to 39) | 3 (96% agree) | 3.57.0, 2026-12-12 |
+| `security` | `weak-crypto` | 7 | 7 | 7 | 0 | 0 | 100% (59 to 100) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 
 ## Noise classes
 
@@ -68,7 +67,7 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 - `package-cycle`: Playwright fixture import (2)
 - `unlisted-binary`: Mise-managed binary (1)
 - `unlisted-dependency`: documentation example (8), Deno import map (7)
-- `unresolved-import`: documentation example (8), build output import (3), server route URL (1)
+- `unresolved-import`: documentation example (8), build output import (3)
 - `unused-class-member`: library contract (7), test use (6), fluent builder call (5), test fixture call (4), framework lifecycle hook (3), framework property (2), release script (2), test global storage implementation (2), typed test mock reference (2), dependency injection call (1), indirect receiver (1), instance property call (1), serialized log metadata (1), Svelte template use (1)
 - `unused-dependency`: required styling peer dependency (2), imported by an extensionless CLI entry (1)
 - `unused-dev-dependency`: loaded by tool configuration (4), invoked through a package binary (1)
@@ -77,27 +76,26 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 - `unused-file`: computed worker path (4), documented Deno command (4), standalone test fixture generator (4), TypeScript test discovery (4), Vite dependency scan entry (4), documented direct script (2), shell script invocation (2), computed worker entry (1), configured task command (1), Prisma seed directory loader (1), tool-discovered configuration (1)
 - `unused-type`: imported by type tests (1)
 - `code-duplication`: unrelated markup skeleton (2), generated code (1)
-- `mirrored-directory`: partial file clones (8)
+- `mirrored-directory`: partial file clones (1)
 - `css-dead-surface`: class generated by a dependency (1), persisted configuration class (1)
 - `css-selector-complexity`: simple contextual selector (3)
 - `css-token-drift`: unused third-party override (1)
 - `untested-export`: build-only web export (2), transitive Svelte component import (2), type test import path (2), value binding imported by type test (2), development-only export (1), package export assertion (1), type-only database schema (1), unused default export (1)
 - `untested-file`: test-only server (1)
 - `cleartext-transport`: loopback-only transport (2)
-- `client-server-leak`: server-only env helper (30), public Vite built-in (2)
 - `code-injection`: unreferenced script shim (2), worker-only loader (1)
 - `command-injection`: validated command argument (1)
 - `dangerous-html`: trusted configuration (5), generated QR markup (2), inert document (2), literal markup (2), no runtime caller (1), owner-only input (1), trusted content (1), value from trusted configuration (1)
 - `dynamic-module-load`: directory entry names (1), fixed module specifiers (1)
 - `nosql-injection`: non-database API (2)
-- `open-redirect`: fixed destination (49), trusted provider endpoint (9), no runtime caller (1), owner-only input (1)
-- `path-traversal`: fixed application path (10), server-resolved paths (7), deployment-configured path (6), directory entry names (4), validated backup filename (4), managed storage path (1), uncalled filesystem wrapper (1)
+- `open-redirect`: fixed destination (46), trusted provider endpoint (8), no runtime caller (1), owner-only input (1)
+- `path-traversal`: fixed application path (8), server-resolved paths (7), deployment-configured path (6), directory entry names (4), validated backup filename (4), managed storage path (1), uncalled filesystem wrapper (1)
 - `postmessage-wildcard-origin`: unreachable signing branch (1)
 - `prototype-pollution`: non-merge helper (1)
-- `react-router-open-redirect`: origin constrained (31), discarded redirect (2)
-- `secret-pii-log`: resource identifier only (25), disabled logging branch (1), internal job identifier (1), missing error fallback plugin (1), navigation preload disabled (1), organisation domain only (1), unmounted middleware (1)
-- `sql-injection`: fixed SQL fragments (23), bounded integer SQL fragment (2), trusted database metadata (2), trusted operator configuration (1)
-- `ssrf`: trusted destination (25), browser-only request (20), non-URL argument (2)
+- `react-router-open-redirect`: origin constrained (15)
+- `secret-pii-log`: identifier and metadata only (27), disabled logging branch (1), internal job identifier (1), missing error fallback plugin (1), navigation preload disabled (1), organisation domain only (1), unmounted middleware (1)
+- `sql-injection`: fixed SQL fragments (20), bounded integer SQL fragment (2), trusted database metadata (2), trusted operator configuration (1)
+- `ssrf`: trusted destination (28), browser-only request (13), non-URL argument (2)
 
 ## Corpus
 

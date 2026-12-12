@@ -355,11 +355,11 @@
       "rule": "unresolved-import",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "3.50.0",
-      "reviewed_on": "2026-11-25",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
-      "agreement_percent": 33,
+      "agreement_percent": 27,
       "projects": [
         {
           "project": "documenso",
@@ -368,15 +368,6 @@
           "sampled": 3,
           "real": 0,
           "noise": 3,
-          "unsure": 0
-        },
-        {
-          "project": "immich",
-          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 1,
-          "sampled": 1,
-          "real": 0,
-          "noise": 1,
           "unsure": 0
         },
         {
@@ -397,10 +388,6 @@
         {
           "class": "build output import",
           "count": 3
-        },
-        {
-          "class": "server route URL",
-          "count": 1
         }
       ]
     },
@@ -1088,44 +1075,26 @@
       "rule": "mirrored-directory",
       "command": "dupes",
       "args": [],
-      "fallow_version": "3.48.0",
-      "reviewed_on": "2026-11-25",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
       "projects": [
         {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "project": "react-hook-form",
+          "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
           "findings": 1,
           "sampled": 1,
           "real": 0,
           "noise": 1,
-          "unsure": 0
-        },
-        {
-          "project": "plane",
-          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
-          "findings": 5,
-          "sampled": 5,
-          "real": 0,
-          "noise": 5,
-          "unsure": 0
-        },
-        {
-          "project": "react-hook-form",
-          "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
-          "findings": 2,
-          "sampled": 2,
-          "real": 0,
-          "noise": 2,
           "unsure": 0
         }
       ],
       "noise_classes": [
         {
           "class": "partial file clones",
-          "count": 8
+          "count": 1
         }
       ]
     },
@@ -1480,8 +1449,8 @@
       "rule": "cleartext-transport",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
@@ -1504,51 +1473,11 @@
       ]
     },
     {
-      "rule": "client-server-leak",
-      "command": "security",
-      "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
-      "sample_size": 30,
-      "reviews": 2,
-      "agreement_percent": 100,
-      "projects": [
-        {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 127,
-          "sampled": 30,
-          "real": 0,
-          "noise": 30,
-          "unsure": 0
-        },
-        {
-          "project": "plane",
-          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
-          "findings": 2,
-          "sampled": 2,
-          "real": 0,
-          "noise": 2,
-          "unsure": 0
-        }
-      ],
-      "noise_classes": [
-        {
-          "class": "server-only env helper",
-          "count": 30
-        },
-        {
-          "class": "public Vite built-in",
-          "count": 2
-        }
-      ]
-    },
-    {
       "rule": "code-injection",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
@@ -1578,8 +1507,8 @@
       "rule": "command-injection",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
@@ -1605,8 +1534,8 @@
       "rule": "dangerous-html",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
       "agreement_percent": 67,
@@ -1687,8 +1616,8 @@
       "rule": "dynamic-module-load",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
@@ -1727,8 +1656,8 @@
       "rule": "nosql-injection",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
@@ -1754,48 +1683,48 @@
       "rule": "open-redirect",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
-      "agreement_percent": 99,
+      "agreement_percent": 98,
       "projects": [
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 53,
+          "findings": 47,
           "sampled": 30,
-          "real": 3,
-          "noise": 27,
+          "real": 5,
+          "noise": 25,
           "unsure": 0
         },
         {
           "project": "plane",
           "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
-          "findings": 30,
-          "sampled": 30,
+          "findings": 29,
+          "sampled": 29,
           "real": 4,
-          "noise": 26,
+          "noise": 25,
           "unsure": 0
         },
         {
           "project": "immich",
           "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 8,
-          "sampled": 8,
+          "findings": 7,
+          "sampled": 7,
           "real": 1,
-          "noise": 7,
+          "noise": 6,
           "unsure": 0
         }
       ],
       "noise_classes": [
         {
           "class": "fixed destination",
-          "count": 49
+          "count": 46
         },
         {
           "class": "trusted provider endpoint",
-          "count": 9
+          "count": 8
         },
         {
           "class": "no runtime caller",
@@ -1811,8 +1740,8 @@
       "rule": "path-traversal",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
       "agreement_percent": 97,
@@ -1820,10 +1749,10 @@
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 10,
-          "sampled": 10,
+          "findings": 8,
+          "sampled": 8,
           "real": 0,
-          "noise": 10,
+          "noise": 8,
           "unsure": 0
         },
         {
@@ -1848,7 +1777,7 @@
       "noise_classes": [
         {
           "class": "fixed application path",
-          "count": 10
+          "count": 8
         },
         {
           "class": "server-resolved paths",
@@ -1880,8 +1809,8 @@
       "rule": "postmessage-wildcard-origin",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
       "agreement_percent": 97,
@@ -1907,8 +1836,8 @@
       "rule": "prototype-pollution",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
@@ -1934,48 +1863,8 @@
       "rule": "react-router-open-redirect",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
-      "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 97,
-      "projects": [
-        {
-          "project": "documenso",
-          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 30,
-          "sampled": 30,
-          "real": 3,
-          "noise": 27,
-          "unsure": 0
-        },
-        {
-          "project": "plane",
-          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
-          "findings": 9,
-          "sampled": 9,
-          "real": 3,
-          "noise": 6,
-          "unsure": 0
-        }
-      ],
-      "noise_classes": [
-        {
-          "class": "origin constrained",
-          "count": 31
-        },
-        {
-          "class": "discarded redirect",
-          "count": 2
-        }
-      ]
-    },
-    {
-      "rule": "secret-pii-log",
-      "command": "security",
-      "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
       "agreement_percent": 95,
@@ -1983,10 +1872,46 @@
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 240,
+          "findings": 14,
+          "sampled": 14,
+          "real": 3,
+          "noise": 11,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 7,
+          "sampled": 7,
+          "real": 3,
+          "noise": 4,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "origin constrained",
+          "count": 15
+        }
+      ]
+    },
+    {
+      "rule": "secret-pii-log",
+      "command": "security",
+      "args": [],
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
+      "sample_size": 30,
+      "reviews": 3,
+      "agreement_percent": 24,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 52,
           "sampled": 30,
-          "real": 4,
-          "noise": 26,
+          "real": 2,
+          "noise": 28,
           "unsure": 0
         },
         {
@@ -2010,8 +1935,8 @@
       ],
       "noise_classes": [
         {
-          "class": "resource identifier only",
-          "count": 25
+          "class": "identifier and metadata only",
+          "count": 27
         },
         {
           "class": "disabled logging branch",
@@ -2043,8 +1968,8 @@
       "rule": "sql-injection",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
       "agreement_percent": 96,
@@ -2052,17 +1977,17 @@
         {
           "project": "immich",
           "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 28,
-          "sampled": 28,
+          "findings": 25,
+          "sampled": 25,
           "real": 0,
-          "noise": 28,
+          "noise": 25,
           "unsure": 0
         }
       ],
       "noise_classes": [
         {
           "class": "fixed SQL fragments",
-          "count": 23
+          "count": 20
         },
         {
           "class": "bounded integer SQL fragment",
@@ -2082,8 +2007,8 @@
       "rule": "ssrf",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
       "agreement_percent": 96,
@@ -2091,10 +2016,10 @@
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 33,
-          "sampled": 30,
+          "findings": 26,
+          "sampled": 26,
           "real": 2,
-          "noise": 28,
+          "noise": 24,
           "unsure": 0
         },
         {
@@ -2128,11 +2053,11 @@
       "noise_classes": [
         {
           "class": "trusted destination",
-          "count": 25
+          "count": 28
         },
         {
           "class": "browser-only request",
-          "count": 20
+          "count": 13
         },
         {
           "class": "non-URL argument",
@@ -2144,8 +2069,8 @@
       "rule": "weak-crypto",
       "command": "security",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.57.0",
+      "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 2,
       "agreement_percent": 100,
