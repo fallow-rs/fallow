@@ -503,6 +503,19 @@ const fileResult = ({ file, exit, junit, hits, randomized, durationMs }) => {
   };
 };
 
+/**
+ * True when a test failed in a file other than the first file of the batch.
+ * Bun runs the files in the order of the command line. The dry run runs each
+ * test file in a process of its own. An earlier file of a batch can leave
+ * global state, for example an environment variable, that makes a later file
+ * fail with no active mutant (issue #6271). Such a failure is no kill, so the
+ * batch runs again with each file alone. A failure in the first file has the
+ * same context as in a run of that file alone. The JUnit report does not
+ * give the first file: Bun leaves out a file that ran but registered no test.
+ */
+const failedAfterAnotherFile = (casesByFile, firstFile) =>
+  [...casesByFile].some(([file, fileCases]) => file !== firstFile && hasFailedCase(fileCases));
+
 /** Reads the result of one finished batched `bun test` process. */
 const batchResult = ({ batch, fileByPath, cwd, exit, junit, bail, durationMs }) => {
   const { cases, files } = junit;
@@ -535,7 +548,11 @@ const batchResult = ({ batch, fileByPath, cwd, exit, junit, bail, durationMs }) 
     timedOut: false,
     signalled: exit.signal !== null,
     needsIsolation:
-      batch.length > 1 && (exit.signal !== null || outsideTestError || missingFileOnError),
+      batch.length > 1 &&
+      (exit.signal !== null ||
+        outsideTestError ||
+        missingFileOnError ||
+        failedAfterAnotherFile(casesByFile, batch[0].file)),
     errors: processErrors(exit, cases, errorFile),
     durationMs,
   };

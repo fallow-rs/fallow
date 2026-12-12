@@ -97,8 +97,12 @@ fn a_wide_mutant_whose_stages_end_inside_the_cap_survives() {
     let runs = runs_of(&spawner, "m1");
     assert_eq!(
         runs[..2],
-        [vec![tid("t1"), tid("t2")], vec![tid("t3")]],
-        "the first stage fits the estimate in the cap, the second gets the rest"
+        [
+            vec![tid("t1"), tid("t2")],
+            vec![tid("t3"), tid("t1"), tid("t2")]
+        ],
+        "the first stage fits the estimate in the cap, the second gets the rest \
+         and runs the earlier tests of its file again"
     );
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     assert!(outcome.capped.is_empty());

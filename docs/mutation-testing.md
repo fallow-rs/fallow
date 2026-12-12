@@ -1604,6 +1604,12 @@ because a survivor runs each covering test. `--mutant-time-cap` (config key
   next. A capped kill is a real kill, and the result cache stores it.
 - A runner without a test filter runs whole test files, so each stage grows
   to each test of its files.
+- The run order is not the order of the tests in their file, and each stage
+  runs in new test processes. A stage also takes each covering test that
+  runs before one of its tests in the dry run of their file: a test of a
+  later stage moves to the stage, and a test of an earlier stage runs again.
+  So a stage does not run a test without the earlier covering tests of its
+  file (issue #6271). The measured time of the stage includes these tests.
 - A timeout in a stage ends the stages. The timeout keeps its status, and its
   retry with the doubled timeout runs the tests that ran. A capped mutant
   whose tests that ran all failed in a control run is `pending` with the cap
@@ -2304,9 +2310,16 @@ itself, so the next mutant run gets the same process.
 
 ### `node:test` and `bun test`
 
-- Each dry run and each mutant run starts one test process for each test
-  file. The `node:test` adapter uses `run()` of `node:test` with process
-  isolation. The `bun test` adapter starts `bun test` with a JUnit report.
+- Each dry run starts one test process for each test file. The `node:test`
+  adapter uses `run()` of `node:test` with process isolation, also in a
+  mutant run. The `bun test` adapter starts `bun test` with a JUnit report.
+- A `bun test` mutant run puts the covering files of one `bunfig.toml`
+  folder in one process, in the run order. An earlier file of such a process
+  can leave global state, for example `process.env.NODE_ENV`, that makes a
+  later file fail. The dry run never shows this state, so a test that fails
+  in a file after the first file of the process does not decide the run.
+  The files of that process then run again, each file in a process of its
+  own, and these runs decide (issue #6271).
 - Bun reads the project `bunfig.toml` only from its working folder and does
   not search the parent folders. The `bun test` adapter starts each test
   file in the folder of the nearest `bunfig.toml` from the test file up to
