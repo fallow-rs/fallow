@@ -31,6 +31,11 @@ pub(super) struct DryRunFacts {
     /// The tests whose duration comes from a test run of the project. A
     /// loop timeout of a job with such a test is not final.
     pub(super) foreign_durations: FxHashSet<String>,
+    /// The tests of each test file that passed in the dry run, in the order
+    /// of the dry-run report. A mutant run that leaves out a test
+    /// before its killer runs the killer in another state than the dry run
+    /// (issue #6253).
+    pub(super) file_order: FxHashMap<String, Vec<String>>,
 }
 
 impl DryRunFacts {
@@ -44,6 +49,7 @@ impl DryRunFacts {
             baseline: Vec::new(),
             file_setup: BTreeMap::new(),
             foreign_durations: FxHashSet::default(),
+            file_order: FxHashMap::default(),
         }
     }
 
@@ -161,7 +167,20 @@ pub(super) fn read_dry_run(
         baseline,
         file_setup: result.file_setup_ms.clone(),
         foreign_durations: FxHashSet::default(),
+        file_order: passing_order(&result.tests),
     })
+}
+
+/// The passing tests of each test file, in the order of the dry-run report.
+fn passing_order(tests: &[DryTest]) -> FxHashMap<String, Vec<String>> {
+    let mut order: FxHashMap<String, Vec<String>> = FxHashMap::default();
+    for test in tests.iter().filter(|test| test.status == TestStatus::Pass) {
+        order
+            .entry(test.file.clone())
+            .or_default()
+            .push(test.test_id.clone());
+    }
+    order
 }
 
 /// The covering tests of `mutant` from the dry run. A static mutant runs

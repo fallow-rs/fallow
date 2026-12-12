@@ -38,6 +38,7 @@ mod jobs;
 mod kill_order;
 mod loop_rest;
 mod overlay;
+mod partial_kill;
 mod primary;
 pub use overlay::{OverlayOutcome, ScheduledOverlay};
 mod time_cap;
@@ -595,6 +596,8 @@ struct Worker<'a> {
     memo: &'a ControlMemo,
     /// The test index of the first dry run, when the runner can take it.
     index: Option<&'a TestIndex>,
+    /// The dry-run facts of the mutant phases. `None` in the setup checks.
+    facts: Option<&'a DryRunFacts>,
     /// The taken tests that did not yet pass in this companion, with the
     /// test file of each.
     unproven: FxHashMap<String, String>,
@@ -626,6 +629,7 @@ impl<'a> Worker<'a> {
             restarts_on_reload: false,
             memo,
             index: None,
+            facts: None,
             unproven: FxHashMap::default(),
             dropped: FxHashSet::default(),
         }
@@ -762,6 +766,7 @@ impl<'a> Worker<'a> {
         let attempt = match link.request(&request, watchdog) {
             Ok(Response::Run(result)) => match self.memo.modes.classified(job, tests, &result) {
                 Ok((status, killed_by)) => {
+                    self.note_partial_passes(tests, &result);
                     load_kill = is_load_kill(&result, status, killed_by.as_ref());
                     if bail && status == MutantStatus::Timeout {
                         loop_rest = loop_rest::unrun_after_loop(tests, &result);
@@ -1011,6 +1016,20 @@ impl<'a> Worker<'a> {
         job: &Job,
         caps: Capabilities,
     ) -> Result<(ControlOutcome, Vec<String>), ScheduleError> {
+        self.control_run_in(tests, job, caps, true)
+    }
+
+    /// [`Self::control_run`]. With `mark_failed`, each test that fails in
+    /// the run becomes a baseline failure of the run, and each later mutant
+    /// run leaves it out. Without it, the failure stays a fact about this
+    /// test set only.
+    fn control_run_in(
+        &mut self,
+        tests: &[String],
+        job: &Job,
+        caps: Capabilities,
+        mark_failed: bool,
+    ) -> Result<(ControlOutcome, Vec<String>), ScheduleError> {
         if !caps.hot_switch && self.link.is_some() {
             self.reload();
         }
@@ -1072,6 +1091,9 @@ impl<'a> Worker<'a> {
             }
             // Failed tests are a fact about the tests. The companion stays.
             ControlOutcome::Failed(fault) if !fault.failed_tests.is_empty() => {
+                if !mark_failed {
+                    return Ok((outcome, tests));
+                }
                 let message = if job.first_tests.is_empty() {
                     CONTROL_RUN_FAILURE
                 } else {
@@ -1283,6 +1305,7 @@ impl Phase<'_> {
         let mut worker = Worker::new(self.spawner, self.config, self.dry_files, self.memo);
         worker.workers = self.workers;
         worker.index = self.index;
+        worker.facts = Some(self.facts);
         if let Some(warm) = primary {
             worker.link = Some(warm.link);
             worker.known_tests = warm.known;
