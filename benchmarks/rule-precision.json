@@ -1903,15 +1903,15 @@
       "reviewed_on": "2026-12-12",
       "sample_size": 30,
       "reviews": 3,
-      "agreement_percent": 24,
+      "agreement_percent": 43,
       "projects": [
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 52,
-          "sampled": 30,
-          "real": 2,
-          "noise": 28,
+          "findings": 22,
+          "sampled": 22,
+          "real": 6,
+          "noise": 16,
           "unsure": 0
         },
         {
@@ -1936,7 +1936,7 @@
       "noise_classes": [
         {
           "class": "identifier and metadata only",
-          "count": 27
+          "count": 15
         },
         {
           "class": "disabled logging branch",
