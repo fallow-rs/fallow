@@ -1,9 +1,12 @@
 //! The first companion of a run, and the static test files that its runner
 //! does not list.
 
+use std::borrow::Cow;
+
 use rustc_hash::FxHashSet;
 
 use super::super::protocol::{LinkFault, Ready, Request, Response};
+use super::super::runner_select::Runner;
 use super::super::transport::{CompanionLink, CompanionSpawner};
 use super::{ScheduleConfig, ScheduleError, SchedulePlan, start_link};
 
@@ -43,6 +46,34 @@ pub(super) fn start_primary(
         dry_files,
         undiscovered,
     })
+}
+
+/// Gives the config of each later companion of the run. A runner that finds
+/// its test files with a glob over the project (`bun-test` and `node-test`)
+/// gets the test files of the first companion in `options.test_files`. A later
+/// companion, also a restarted one, then does not glob again. The glob can
+/// take minutes in a project with a large ignored folder (issue #6281).
+/// `ready` is `None` when no companion started.
+pub fn with_listed_test_files<'a>(
+    config: &'a ScheduleConfig,
+    ready: Option<&Ready>,
+) -> Cow<'a, ScheduleConfig> {
+    let globs = [Runner::BunTest, Runner::NodeTest]
+        .iter()
+        .any(|runner| runner.name() == config.init.runner);
+    let Some(ready) = ready.filter(|ready| globs && !ready.test_files.is_empty()) else {
+        return Cow::Borrowed(config);
+    };
+    if !config.init.options.test_files.is_empty() {
+        return Cow::Borrowed(config);
+    }
+    let mut shared = config.clone();
+    let options = &mut shared.init.options;
+    options.test_files.clone_from(&ready.test_files);
+    // The list already holds each accepted extra file, and an adapter reads
+    // the extra files only when the list is empty.
+    options.extra_test_files.clear();
+    Cow::Owned(shared)
 }
 
 /// Removes the files that only an unselected Vitest project lists. With a

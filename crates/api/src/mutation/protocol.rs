@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 /// The `options` of an `init` request.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct InitOptions {
-    /// The test files that the adapter selects. Empty selects every file.
+    /// The test files of the adapter. Empty makes the adapter find its test
+    /// files. The `bun-test` and `node-test` adapters leave out a listed file
+    /// that does not exist.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub test_files: Vec<String>,
     /// The test files of the static map, as root-relative paths. A runner

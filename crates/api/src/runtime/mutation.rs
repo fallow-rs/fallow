@@ -54,7 +54,7 @@ use crate::mutation::scheduler::clock::SystemClock;
 use crate::mutation::scheduler::modes::ModeUse;
 use crate::mutation::scheduler::{
     OutcomeJournal, ScheduleConfig, ScheduleError, ScheduleIssue, ScheduleOutcome,
-    run_schedule_with_progress,
+    run_schedule_with_progress, with_listed_test_files,
 };
 use crate::mutation::setup_timeout::longer_setup_timeout;
 use crate::mutation::transport::ProcessSpawner;
@@ -1233,6 +1233,9 @@ fn execute(
     let cache = store_results(caches, options, &mut outcome, test_run.as_deref());
     let journal_run_id = Some(run_journal.journal.run_id().to_owned());
     let resume = settle_journal(options, run_journal, &mut outcome);
+    // The observe, record, and search companions also use the test files of
+    // the first companion, so they do not glob the project again.
+    let config = with_listed_test_files(&config, outcome.ready.as_ref());
     let observe = observe_pass(options, &outcome, &spawner, &config, &mutation_cache);
     let (record, witness) = record_and_search(options, &outcome, spawner, &config, &mutation_cache);
     Ok(Execution {

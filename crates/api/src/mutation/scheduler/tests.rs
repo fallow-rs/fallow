@@ -3841,6 +3841,8 @@ mod dry_store_tests;
 mod ignore_static_tests;
 #[path = "kill_order_tests.rs"]
 mod kill_order_tests;
+#[path = "listed_files_tests.rs"]
+mod listed_files_tests;
 #[path = "load_resilience_tests.rs"]
 mod load_resilience_tests;
 #[path = "load_window_tests.rs"]
