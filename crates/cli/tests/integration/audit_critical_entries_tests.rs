@@ -169,3 +169,116 @@ fn the_flag_needs_the_review_brief() {
         output.stdout
     );
 }
+
+/// Commit `base`, then `head` on a branch. Each list holds `(path, text)`;
+/// a `None` text deletes the file.
+fn commit_change(root: &Path, base: &[(&str, &str)], head: &[(&str, Option<&str>)]) {
+    for (path, text) in base {
+        write(root, path, text);
+    }
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    git(root, &["checkout", "-b", "feature"]);
+    for (path, text) in head {
+        match text {
+            Some(text) => write(root, path, text),
+            None => fs::remove_file(root.join(path)).unwrap(),
+        }
+    }
+    commit_all(root, "change");
+}
+
+fn entry(json: &Value) -> &Value {
+    &json["critical_entries"]["entries"][0]
+}
+
+#[test]
+fn a_module_that_only_a_type_import_reaches_is_unreachable() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    commit_change(
+        root,
+        &[
+            ("package.json", r#"{"name": "t", "main": "src/main.ts"}"#),
+            (
+                "src/main.ts",
+                "import type { Size } from './types';\nexport const size: Size = 1;\n",
+            ),
+            ("src/types.ts", "export type Size = number;\n"),
+            ("src/heavy.ts", "export const heavy = 1;\n"),
+        ],
+        &[(
+            "src/types.ts",
+            Some("import { heavy } from './heavy';\nexport type Size = typeof heavy;\n"),
+        )],
+    );
+    let json = brief(root, &["--critical-entry", "src/types.ts"]);
+    assert_eq!(entry(&json)["status"], "unreachable", "{json}");
+}
+
+#[test]
+fn an_eager_glob_import_has_no_line() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    commit_change(
+        root,
+        &[
+            ("package.json", r#"{"name": "g", "main": "src/main.ts"}"#),
+            ("src/main.ts", "export const ready = true;\n"),
+            ("src/views/a.ts", "export const a = 1;\n"),
+        ],
+        &[(
+            "src/main.ts",
+            Some(
+                "export const ready = true;\n\
+                 export const views = import.meta.glob('./views/*.ts', { eager: true });\n",
+            ),
+        )],
+    );
+    let json = brief(root, &["--critical-entry", "src/main.ts"]);
+    let added = &entry(&json)["added_eager"];
+    assert_eq!(paths(added), ["src/views/a.ts"], "{json}");
+    let edge = &added[0]["new_edge"];
+    assert_eq!(edge["importer"], "src/main.ts", "{json}");
+    assert!(
+        edge.get("line").is_none(),
+        "a glob has no binding line: {edge}"
+    );
+}
+
+#[test]
+fn a_renamed_entry_compares_with_its_base_path() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let entry_text = "import { a } from './a';\n\
+                      export function start(): number {\n\
+                        return a() + 1;\n\
+                      }\n";
+    commit_change(
+        root,
+        &[
+            ("package.json", r#"{"name": "r", "main": "src/main.ts"}"#),
+            ("src/main.ts", entry_text),
+            ("src/a.ts", "export const a = () => 1;\n"),
+            ("src/b.ts", "export const b = () => 2;\n"),
+        ],
+        &[
+            (
+                "package.json",
+                Some(r#"{"name": "r", "main": "src/start.ts"}"#),
+            ),
+            ("src/main.ts", None),
+            ("src/start.ts", Some(entry_text)),
+            (
+                "src/a.ts",
+                Some("import { b } from './b';\nexport const a = () => b();\n"),
+            ),
+        ],
+    );
+    let json = brief(root, &["--critical-entry", "src/start.ts"]);
+    let row = entry(&json);
+    assert_eq!(row["status"], "measured", "{json}");
+    assert_eq!(row["base_path"], "src/main.ts", "{row}");
+    assert_eq!(row["head_path"], "src/start.ts", "{row}");
+    assert_eq!(paths(&row["added_eager"]), ["src/b.ts"], "{row}");
+}

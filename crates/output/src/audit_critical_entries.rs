@@ -82,7 +82,7 @@ pub struct CriticalEntry {
 #[serde(rename_all = "snake_case")]
 pub enum CriticalEntryStatus {
     /// One module matches on each revision, and a runtime entry point
-    /// reaches it on head. The module lists compare the two closures.
+    /// loads it at runtime on head. The module lists compare the two closures.
     Measured,
     /// The module matches on head only.
     AddedEntry,
@@ -90,7 +90,8 @@ pub enum CriticalEntryStatus {
     RemovedEntry,
     /// No module matches on either revision.
     Unresolved,
-    /// One module matches on head, but no runtime entry point reaches it.
+    /// One module matches on head, but no runtime entry point loads it. A
+    /// route over type-only imports loads nothing.
     Unreachable,
     /// More than one module matches the selector without an extension.
     Ambiguous,
@@ -127,9 +128,9 @@ pub struct AddedEagerModule {
     /// One shortest eager import chain on head, from the entry to the module.
     /// Each item is a root-relative path. The first item is the entry.
     pub witness: Vec<String>,
-    /// The first import on the witness whose target was not eager on base.
-    /// Its importer was eager on base, so this import brought the target
-    /// into the closure.
+    /// The import after the last module on the witness that a base loads
+    /// eagerly. Its importer was eager on base and its target was not, so
+    /// this import brought the target into the closure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_edge: Option<NewEagerEdge>,
 }

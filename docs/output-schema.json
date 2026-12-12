@@ -45364,7 +45364,7 @@
         {
           "type": "string",
           "const": "measured",
-          "description": "One module matches on each revision, and a runtime entry point\nreaches it on head. The module lists compare the two closures."
+          "description": "One module matches on each revision, and a runtime entry point\nloads it at runtime on head. The module lists compare the two closures."
         },
         {
           "type": "string",
@@ -45384,7 +45384,7 @@
         {
           "type": "string",
           "const": "unreachable",
-          "description": "One module matches on head, but no runtime entry point reaches it."
+          "description": "One module matches on head, but no runtime entry point loads it. A\nroute over type-only imports loads nothing."
         },
         {
           "type": "string",
@@ -45437,7 +45437,7 @@
               "type": "null"
             }
           ],
-          "description": "The first import on the witness whose target was not eager on base.\nIts importer was eager on base, so this import brought the target\ninto the closure."
+          "description": "The import after the last module on the witness that a base loads\neagerly. Its importer was eager on base and its target was not, so\nthis import brought the target into the closure."
         }
       },
       "required": [

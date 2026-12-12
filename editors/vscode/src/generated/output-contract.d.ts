@@ -22141,9 +22141,9 @@ path: string
  */
 witness: string[]
 /**
- * The first import on the witness whose target was not eager on base.
- * Its importer was eager on base, so this import brought the target
- * into the closure.
+ * The import after the last module on the witness that a base loads
+ * eagerly. Its importer was eager on base and its target was not, so
+ * this import brought the target into the closure.
  */
 new_edge?: (NewEagerEdge | null)
 }

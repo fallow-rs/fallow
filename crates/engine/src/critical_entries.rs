@@ -13,7 +13,7 @@
 
 use std::path::Path;
 
-use fallow_graph::graph::{ModuleGraph, ModuleNode, is_declaration_file_path};
+use fallow_graph::graph::{ModuleGraph, is_declaration_file_path};
 use fallow_types::discover::FileId;
 use rustc_hash::FxHashMap;
 
@@ -36,7 +36,8 @@ pub enum CriticalEntryMatch {
 pub struct FoundEntry {
     /// Root-relative path of the module.
     pub path: String,
-    /// Whether a runtime entry point reaches the module.
+    /// Whether a runtime entry point loads the module at runtime. A route
+    /// over type-only imports does not count.
     pub reachable: bool,
     /// Root-relative paths of the eager closure, the entry included, sorted.
     pub eager: Vec<String>,
@@ -134,12 +135,18 @@ pub fn critical_entry_side(
 ) -> CriticalEntrySide {
     let graph = graph.as_graph();
     let index = PathIndex::new(graph, root);
+    let loaded = graph.runtime_loaded_modules();
     let entries = selectors
         .iter()
         .map(|selector| match index.lookup(selector) {
             Lookup::None => CriticalEntryMatch::Missing,
             Lookup::Many(paths) => CriticalEntryMatch::Ambiguous(paths),
-            Lookup::One(id) => CriticalEntryMatch::Found(found(graph, &index, id, import_tree)),
+            Lookup::One(id) => {
+                let reachable = loaded
+                    .binary_search_by_key(&id.0, |member| member.0)
+                    .is_ok();
+                CriticalEntryMatch::Found(found(graph, &index, id, reachable, import_tree))
+            }
         })
         .collect();
     CriticalEntrySide { entries }
@@ -154,11 +161,13 @@ pub fn line_of_offset(root: &Path, path: &str, byte_offset: u32) -> Option<u32> 
     Some(fallow_types::extract::byte_offset_to_line_col(&offsets, byte_offset).0)
 }
 
-fn found(graph: &ModuleGraph, index: &PathIndex, id: FileId, import_tree: bool) -> FoundEntry {
-    let reachable = graph.runtime_entry_points.contains(&id)
-        || graph
-            .module(id)
-            .is_some_and(ModuleNode::is_runtime_reachable);
+fn found(
+    graph: &ModuleGraph,
+    index: &PathIndex,
+    id: FileId,
+    reachable: bool,
+    import_tree: bool,
+) -> FoundEntry {
     let mut members: Vec<(&str, FileId)> = graph
         .entry_load_closure(id)
         .eager
@@ -238,7 +247,7 @@ impl PathIndex {
         let mut matches: Vec<(&String, FileId)> = self
             .by_path
             .iter()
-            .filter(|(path, _)| strip_extension(path) == Some(selector))
+            .filter(|(path, _)| path_stem(path) == Some(selector))
             .map(|(path, &id)| (path, id))
             .collect();
         matches.sort_unstable_by(|a, b| a.0.cmp(b.0));
@@ -252,7 +261,8 @@ impl PathIndex {
 
 /// The path without the extension of its last segment. `None` when the last
 /// segment has no extension.
-fn strip_extension(path: &str) -> Option<&str> {
+#[must_use]
+pub fn path_stem(path: &str) -> Option<&str> {
     let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
     let dot = path[name_start..].rfind('.')?;
     (dot > 0).then(|| &path[..name_start + dot])
@@ -260,7 +270,7 @@ fn strip_extension(path: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EagerLink, FoundEntry, normalize_critical_entry, strip_extension};
+    use super::{EagerLink, FoundEntry, normalize_critical_entry, path_stem};
 
     #[test]
     fn a_selector_loses_its_leading_dot_slash_and_trailing_slash() {
@@ -271,9 +281,9 @@ mod tests {
 
     #[test]
     fn only_the_last_segment_loses_its_extension() {
-        assert_eq!(strip_extension("src/main.ts"), Some("src/main"));
-        assert_eq!(strip_extension("src.v2/main"), None);
-        assert_eq!(strip_extension("src/.env"), None);
+        assert_eq!(path_stem("src/main.ts"), Some("src/main"));
+        assert_eq!(path_stem("src.v2/main"), None);
+        assert_eq!(path_stem("src/.env"), None);
     }
 
     #[test]

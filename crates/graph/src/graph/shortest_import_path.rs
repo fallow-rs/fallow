@@ -23,7 +23,7 @@ use fallow_types::discover::FileId;
 use fixedbitset::FixedBitSet;
 use rustc_hash::FxHashMap;
 
-use super::{ImportedName, ModuleGraph, ModuleLoadMechanism};
+use super::ModuleGraph;
 
 /// One import edge on a shortest import path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,12 +173,12 @@ impl ModuleGraph {
                         .find(|s| !s.is_type_only)
                         .or_else(|| symbols.first())
                 };
-                let import_span_start = anchor.and_then(|s| {
-                    let re_export = s.import_span.is_empty()
-                        && s.imported_name == ImportedName::SideEffect
-                        && s.mechanism == ModuleLoadMechanism::EsModule;
-                    (!re_export).then_some(s.import_span.start)
-                });
+                // An empty span has no source position: a re-export, whose
+                // span the route looks up later, or a pattern edge such as
+                // `import.meta.glob`, which has no binding.
+                let import_span_start = anchor
+                    .filter(|s| !s.import_span.is_empty())
+                    .map(|s| s.import_span.start);
                 Some(ImportPathHop {
                     from: file_id,
                     to: target,

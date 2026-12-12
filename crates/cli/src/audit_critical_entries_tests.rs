@@ -189,7 +189,76 @@ fn the_lists_keep_the_full_count_beyond_the_cap() {
     );
     let lines = human_lines(Some(&report));
     assert!(
-        lines.iter().any(|line| line.contains("15 more")),
+        lines.iter().any(|line| line.contains("15 more not listed")),
         "{lines:?}"
     );
+}
+
+#[test]
+fn the_new_edge_is_the_import_after_the_last_base_eager_module() {
+    // Base: main -> a -> b -> shared. Head keeps that route and adds
+    // main -> shortcut -> shared and shared -> heavy. The shortest witness
+    // to heavy runs through shortcut, but shared -> heavy brings heavy in.
+    let base = side(vec![found(
+        "src/main.ts",
+        &["src/a.ts", "src/b.ts", "src/main.ts", "src/shared.ts"],
+    )]);
+    let link = |importer| {
+        Some(EagerLink {
+            importer,
+            span_start: None,
+        })
+    };
+    // eager: a=0, b=1, heavy=2, main=3, shared=4, shortcut=5
+    let head = side(vec![CriticalEntryMatch::Found(FoundEntry {
+        path: "src/main.ts".to_string(),
+        reachable: true,
+        eager: vec![
+            "src/a.ts".into(),
+            "src/b.ts".into(),
+            "src/heavy.ts".into(),
+            "src/main.ts".into(),
+            "src/shared.ts".into(),
+            "src/shortcut.ts".into(),
+        ],
+        reached_by: vec![link(3), link(0), link(4), None, link(5), link(3)],
+    })]);
+    let report = run(Some(&head), Some((&base, &[])), &[]);
+    let added = report.entries[0].added_eager.as_ref().unwrap();
+    let heavy = added.iter().find(|m| m.path == "src/heavy.ts").unwrap();
+    assert_eq!(
+        heavy.witness,
+        [
+            "src/main.ts",
+            "src/shortcut.ts",
+            "src/shared.ts",
+            "src/heavy.ts"
+        ]
+    );
+    let edge = heavy.new_edge.as_ref().unwrap();
+    assert_eq!(
+        (edge.importer.as_str(), edge.target.as_str()),
+        ("src/shared.ts", "src/heavy.ts")
+    );
+}
+
+#[test]
+fn an_entry_that_only_an_inherited_base_has_is_measured_against_it() {
+    let primary = side(vec![CriticalEntryMatch::Missing]);
+    let inherited = vec![Some(side(vec![found("src/main.ts", &["src/main.ts"])]))];
+    let head = side(vec![found("src/main.ts", &["src/heavy.ts", "src/main.ts"])]);
+    let report = run(Some(&head), Some((&primary, &inherited)), &[]);
+    let entry = &report.entries[0];
+    assert_eq!(entry.status, CriticalEntryStatus::Measured);
+    assert_eq!(entry.base_path.as_deref(), Some("src/main.ts"));
+    assert_eq!(entry.added_eager_count, Some(1));
+}
+
+#[test]
+fn a_base_without_the_entry_hides_every_removal() {
+    let primary = side(vec![found("src/main.ts", &["src/main.ts", "src/old.ts"])]);
+    let inherited = vec![Some(side(vec![CriticalEntryMatch::Missing]))];
+    let head = side(vec![found("src/main.ts", &["src/main.ts"])]);
+    let report = run(Some(&head), Some((&primary, &inherited)), &[]);
+    assert_eq!(report.entries[0].removed_eager_count, Some(0));
 }

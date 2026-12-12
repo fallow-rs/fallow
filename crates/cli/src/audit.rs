@@ -544,6 +544,7 @@ impl AuditBackend for CliAuditBackend<'_> {
             BaseAnalysisRoots {
                 host: self.host_root,
                 base: base_root,
+                base_ref: Some(self.base_ref),
             },
             focus,
         )
@@ -627,6 +628,9 @@ struct BaseAnalysisRoots<'a> {
     host: &'a Path,
     /// The analysis root inside the base worktree.
     base: &'a Path,
+    /// The base ref of the audit. The base pass maps each `--critical-entry`
+    /// selector through the renames since this ref. `None` without a ref.
+    base_ref: Option<&'a str>,
 }
 
 /// Run the base analyses in the base worktree. `focus` scopes dead code and
@@ -672,8 +676,9 @@ fn run_audit_base_analyses(
         check.public_api_consumers = Some(review_deltas::public_api_consumers_from_check(
             check, base_root,
         ));
-        check.critical_entries =
-            critical_entries::side_from_check(check, opts.critical_entries, false);
+        let selectors =
+            critical_entries::base_selectors(opts.critical_entries, opts.root, roots.base_ref);
+        check.critical_entries = critical_entries::side_from_check(check, &selectors, false);
     }
     let shared_parse = if share_dead_code_parse_with_health {
         check.as_mut().and_then(|r| r.shared_parse.take())
@@ -1460,6 +1465,7 @@ pub fn benchmark_audit_analyses(
                 BaseAnalysisRoots {
                     host: opts.root,
                     base: base_root,
+                    base_ref: None,
                 },
                 base_focus.as_ref(),
             )

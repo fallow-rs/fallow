@@ -44,6 +44,51 @@ pub(super) fn side_from_check(
     ))
 }
 
+/// The selectors of a base pass. Each selector that names the head path of
+/// a file renamed since `base_ref` names the base path instead, so a renamed
+/// entry still compares with its base closure. A selector without an
+/// extension follows a rename of the same stem. Git cannot run inside the
+/// base checkout, so the renames come from the head checkout.
+pub(super) fn base_selectors(
+    selectors: &[String],
+    head_root: &Path,
+    base_ref: Option<&str>,
+) -> Vec<String> {
+    if selectors.is_empty() {
+        return Vec::new();
+    }
+    let renames = base_ref
+        .map(|base_ref| fallow_api::audit_run::renamed_files(head_root, base_ref))
+        .unwrap_or_default();
+    // Git names the renamed files under its canonical top-level directory.
+    let root = dunce::canonicalize(head_root).unwrap_or_else(|_| head_root.to_path_buf());
+    let pairs: Vec<(String, String)> = renames
+        .iter()
+        .map(|rename| {
+            (
+                relative_key_path(&rename.to, &root),
+                relative_key_path(&rename.from, &root),
+            )
+        })
+        .collect();
+    selectors
+        .iter()
+        .map(|selector| {
+            pairs
+                .iter()
+                .find_map(|(to, from)| {
+                    if to == selector {
+                        return Some(from.clone());
+                    }
+                    let to_stem = fallow_engine::critical_entries::path_stem(to)?;
+                    let from_stem = fallow_engine::critical_entries::path_stem(from)?;
+                    (to_stem == selector).then(|| from_stem.to_string())
+                })
+                .unwrap_or_else(|| selector.clone())
+        })
+        .collect()
+}
+
 /// The inputs of one comparison.
 pub(super) struct CompareInput<'a> {
     pub(super) selectors: &'a [String],
@@ -118,11 +163,22 @@ fn entry(input: &CompareInput<'_>, index: usize, selector: &str) -> CriticalEntr
         row.reason = Some(CriticalEntryNotMeasuredReason::NoBase);
         return row;
     };
-    let base = primary
-        .entries
-        .get(index)
-        .unwrap_or(&CriticalEntryMatch::Missing);
-    if let CriticalEntryMatch::Found(found) = base {
+    let missing = CriticalEntryMatch::Missing;
+    let base = primary.entries.get(index).unwrap_or(&missing);
+    // The primary base first, then each inherited base. A base without a
+    // side for this selector counts as a base without the entry.
+    let bases: Vec<&CriticalEntryMatch> = std::iter::once(base)
+        .chain(inherited.iter().map(|side| {
+            side.as_ref()
+                .and_then(|side| side.entries.get(index))
+                .unwrap_or(&missing)
+        }))
+        .collect();
+    let first_found = bases.iter().find_map(|side| match side {
+        CriticalEntryMatch::Found(found) => Some(found),
+        _ => None,
+    });
+    if let Some(found) = first_found {
         row.base_path = Some(found.path.clone());
         row.base_eager_modules = Some(found.eager.len());
     }
@@ -134,14 +190,11 @@ fn entry(input: &CompareInput<'_>, index: usize, selector: &str) -> CriticalEntr
         (CriticalEntryMatch::Found(found), _) if !found.reachable => {
             CriticalEntryStatus::Unreachable
         }
-        (CriticalEntryMatch::Found(head), CriticalEntryMatch::Found(base)) => {
-            let bases = BaseSets::new(base, inherited, index);
-            fill_changes(&mut row, head, &bases, input);
+        (CriticalEntryMatch::Found(head), _) if first_found.is_some() => {
+            fill_changes(&mut row, head, &BaseSets::new(&bases), input);
             CriticalEntryStatus::Measured
         }
-        (CriticalEntryMatch::Found(_), CriticalEntryMatch::Missing) => {
-            CriticalEntryStatus::AddedEntry
-        }
+        (CriticalEntryMatch::Found(_), _) => CriticalEntryStatus::AddedEntry,
         (CriticalEntryMatch::Missing, CriticalEntryMatch::Found(_)) => {
             CriticalEntryStatus::RemovedEntry
         }
@@ -187,28 +240,37 @@ fn candidates(head: &CriticalEntryMatch, base: &CriticalEntryMatch) -> Vec<Strin
 
 /// The eager closures of all bases of one entry. A module that any base
 /// loads eagerly is not new. A module that one base does not load eagerly
-/// was not removed by the change.
+/// was not removed by the change. A base without the entry loads nothing
+/// eagerly for it.
 struct BaseSets<'a> {
     any: FxHashSet<&'a str>,
     every: FxHashSet<&'a str>,
 }
 
 impl<'a> BaseSets<'a> {
-    fn new(
-        primary: &'a FoundEntry,
-        inherited: &'a [Option<CriticalEntrySide>],
-        index: usize,
-    ) -> Self {
-        let mut any: FxHashSet<&str> = primary.eager.iter().map(String::as_str).collect();
-        let mut every = any.clone();
-        for side in inherited.iter().flatten() {
-            if let Some(CriticalEntryMatch::Found(found)) = side.entries.get(index) {
-                let eager: FxHashSet<&str> = found.eager.iter().map(String::as_str).collect();
-                every.retain(|path| eager.contains(path));
-                any.extend(eager);
-            }
+    fn new(bases: &[&'a CriticalEntryMatch]) -> Self {
+        let mut any: FxHashSet<&str> = FxHashSet::default();
+        let mut every: Option<FxHashSet<&str>> = None;
+        for side in bases {
+            let eager: FxHashSet<&str> = match side {
+                CriticalEntryMatch::Found(found) => {
+                    found.eager.iter().map(String::as_str).collect()
+                }
+                _ => FxHashSet::default(),
+            };
+            every = Some(match every {
+                Some(mut kept) => {
+                    kept.retain(|path| eager.contains(path));
+                    kept
+                }
+                None => eager.clone(),
+            });
+            any.extend(eager);
         }
-        Self { any, every }
+        Self {
+            any,
+            every: every.unwrap_or_default(),
+        }
     }
 }
 
@@ -268,15 +330,16 @@ fn added_module(
 ) -> AddedEagerModule {
     let chain = head.chain_to(at).unwrap_or_default();
     let witness = chain.iter().map(|&step| head.eager[step].clone()).collect();
-    // The entry is eager on base, so the first chain module that is not
-    // eager on base has an importer that is.
+    // The import after the last module on the chain that a base loads
+    // eagerly. Every later module is new, so this import brings the module
+    // in even when an earlier part of the chain is new as well.
     let new_edge = chain
         .iter()
-        .position(|&step| !bases.any.contains(head.eager[step].as_str()))
-        .filter(|&position| position > 0)
+        .rposition(|&step| bases.any.contains(head.eager[step].as_str()))
+        .filter(|&position| position + 1 < chain.len())
         .map(|position| {
-            let importer = &head.eager[chain[position - 1]];
-            let target = chain[position];
+            let importer = &head.eager[chain[position]];
+            let target = chain[position + 1];
             let line = head
                 .reached_by
                 .get(target)
@@ -321,7 +384,7 @@ pub fn human_lines(report: Option<&CriticalEntriesReport>) -> Vec<String> {
             + entry.removed_eager.as_ref().map_or(0, Vec::len);
         let total = entry.added_eager_count.unwrap_or(0) + entry.removed_eager_count.unwrap_or(0);
         if total > shown {
-            lines.push(format!("      ... {} more in --format json", total - shown));
+            lines.push(format!("      ... {} more not listed", total - shown));
         }
     }
     lines
@@ -358,7 +421,7 @@ fn summary_line(entry: &CriticalEntry) -> String {
             format!("{name}: no module has this path on base or head")
         }
         CriticalEntryStatus::Unreachable => {
-            format!("{name}: no runtime entry point reaches this module")
+            format!("{name}: no runtime entry point loads this module")
         }
         CriticalEntryStatus::Ambiguous => format!(
             "{name}: matches {}; pass the full path",
