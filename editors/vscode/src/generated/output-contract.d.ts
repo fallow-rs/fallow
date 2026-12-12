@@ -15208,8 +15208,16 @@ export interface ToolingCredit {
  * its own config file, `own-peer` when the same manifest lists the
  * devDependency in `peerDependencies`, `virtual-module-import` when
  * a source file imports a virtual module that the package provides, such
- * as the SvelteKit `$app/state`, and `jsx-runtime` when a file with JSX
- * and no runtime pragma uses the automatic JSX runtime. The set is open.
+ * as the SvelteKit `$app/state`, `jsx-runtime` when a file with JSX
+ * and no runtime pragma uses the automatic JSX runtime,
+ * `config-reference` when a config or a package.json key that an active
+ * plugin reads names the package, `platform-binary` for a platform binary
+ * package such as `@esbuild/darwin-arm64` in `optionalDependencies`,
+ * `workspace-link` for a root `link:` or `file:` entry that is the only
+ * declaration of a workspace, `iconify-icons` for an Iconify icon set
+ * that a source file uses by icon name, and `inline-loader` for a loader
+ * that an inline loader request such as `raw-loader!./file.txt` names.
+ * The set is open.
  */
 reason: string
 /**
@@ -15226,7 +15234,10 @@ plugin?: (string | null)
  * in `dependencies` or `optionalDependencies`. For
  * `virtual-module-import`, the first source file in path order that
  * imports one of the virtual modules. For `jsx-runtime`, the config or
- * manifest file that selects the automatic JSX runtime.
+ * manifest file that selects the automatic JSX runtime. For
+ * `config-reference`, the config or package.json that names the package,
+ * when known. For `platform-binary`, the first manifest, root first,
+ * that lists the package. For `workspace-link`, the root `package.json`.
  */
 config?: (string | null)
 /**
@@ -15234,7 +15245,9 @@ config?: (string | null)
  * `plugin-reference`, or the package that a `@types/` package types,
  * for `types-target`. For `virtual-module-import`, the imported
  * specifier. For `jsx-runtime`, the first JSX file in path order that
- * uses the automatic runtime.
+ * uses the automatic runtime. For `config-reference`, the package that
+ * the config needs, when the traced package is another package that
+ * also provides it.
  */
 reference?: (string | null)
 }

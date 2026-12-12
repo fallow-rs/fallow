@@ -1,0 +1,8 @@
+{
+  "name": "workspace-link-trace-credit",
+  "main": "src/index.ts",
+  "dependencies": {
+    "lib": "link:./packages/lib",
+    "left-pad": "1.3.0"
+  }
+}

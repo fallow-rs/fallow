@@ -310,11 +310,12 @@ const CONFIG_ONLY_EXPORT_NAMES: &[&str] = &[
 /// the dependency unused.
 fn push_tooling_trace_credits(
     provenance: &mut fallow_types::trace::TraceProvenance,
-    root: &Path,
+    config: &fallow_config::ResolvedConfig,
     workspaces: &[fallow_config::WorkspaceInfo],
     plugin_result: &AggregatedPluginResult,
 ) {
-    let manifests = read_trace_manifests(root, workspaces);
+    let root = config.root.as_path();
+    let manifests = read_trace_manifests(root, &config.ignore_patterns, workspaces);
     trace_provenance::push_plugin_evidence_trace_credits(
         provenance,
         root,
@@ -325,6 +326,13 @@ fn push_tooling_trace_credits(
     push_types_trace_credits(provenance, plugin_result);
     push_catalogue_trace_credits(provenance, root, &manifests, plugin_result);
     push_implicit_trace_credits(provenance, root, &manifests);
+    trace_provenance::push_config_reference_trace_credits(
+        provenance,
+        root,
+        &manifests,
+        plugin_result,
+    );
+    trace_provenance::push_platform_binary_trace_credits(provenance, root, &manifests);
 }
 
 /// Record the credit of each implicit dependency, such as `react-dom` or an
@@ -439,21 +447,26 @@ fn push_catalogue_trace_credits(
 }
 
 /// The root manifest and each workspace manifest, parsed, root first.
+///
+/// The unused-dependency check skips a workspace manifest that
+/// `ignorePatterns` excludes, and it ignores a leading byte order mark. The
+/// trace reads the same manifests.
 fn read_trace_manifests(
     root: &Path,
+    ignore_patterns: &fallow_config::IgnorePatternSet,
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> Vec<(PathBuf, serde_json::Value)> {
-    std::iter::once(root)
-        .chain(
-            workspaces
-                .iter()
-                .map(|ws| ws.root.as_path())
-                .filter(|ws_root| *ws_root != root),
-        )
-        .filter_map(|package_root| {
-            let path = package_root.join("package.json");
+    let workspace_manifests = workspaces
+        .iter()
+        .map(|ws| ws.root.as_path())
+        .filter(|ws_root| *ws_root != root)
+        .map(|ws_root| ws_root.join("package.json"))
+        .filter(|path| !ignore_patterns.excludes(path.strip_prefix(root).unwrap_or(path)));
+    std::iter::once(root.join("package.json"))
+        .chain(workspace_manifests)
+        .filter_map(|path| {
             let content = crate::discover::project_read::read_project_file(root, &path)?;
-            serde_json::from_str(&content)
+            serde_json::from_str(content.trim_start_matches('\u{FEFF}'))
                 .ok()
                 .map(|value| (path, value))
         })
@@ -1765,8 +1778,8 @@ pub(crate) use alias_replacement::clear_tsconfig_cache;
 #[cfg(test)]
 use compiled_path_rule::matches_segment_regex;
 pub(crate) use compiled_path_rule::{CompiledPathRule, ExcludeCache, RuleExcludes};
-pub use config_dependencies::RequiredDependency;
 use config_dependencies::add_import_referenced_dependencies;
+pub use config_dependencies::{DependencyReference, RequiredDependency};
 pub use federation_source::{FederationSource, FederationSourceTarget};
 pub(crate) use module_federation::runtime_remotes;
 pub(crate) use path_rule_index::PathRuleIndex;

@@ -87,6 +87,7 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Analy
         input.workspaces,
     );
     let runtime_remotes = collect_federation_runtime_remotes(input);
+    let analysis_credits = analysis_dependency_credits(&iconify_referenced, &loader_referenced);
     let augmented_plugin_result;
     let plugin_result = if iconify_referenced.is_empty()
         && loader_referenced.is_empty()
@@ -136,7 +137,34 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Analy
     results.low_signal_tests =
         super::low_signal_tests::run_low_signal_test_detector(detector_input);
     semantic_scope::attach(&mut results, input.graph, input.config, plugin_result);
+    results.analysis_dependency_credits = analysis_credits;
     results
+}
+
+/// The trace credit of each package that the Iconify scan or an inline
+/// loader request credits. The unused-dependency check reads these names
+/// through the plugin-referenced set, so the trace gives the same credit.
+fn analysis_dependency_credits(
+    iconify: &[String],
+    loaders: &[String],
+) -> Vec<(String, fallow_types::trace::ToolingCredit)> {
+    let credit = |reason: &str| fallow_types::trace::ToolingCredit {
+        reason: reason.to_owned(),
+        plugin: None,
+        config: None,
+        reference: None,
+    };
+    let mut credits: Vec<_> = iconify
+        .iter()
+        .map(|name| (name.clone(), credit("iconify-icons")))
+        .chain(
+            loaders
+                .iter()
+                .map(|name| (name.clone(), credit("inline-loader"))),
+        )
+        .collect();
+    credits.sort_by(|a, b| a.0.cmp(&b.0));
+    credits
 }
 
 /// Read the Module Federation runtime calls that extraction recorded, record an

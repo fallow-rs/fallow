@@ -1,0 +1,137 @@
+//! The union of two aggregated plugin results.
+
+use super::{AggregatedPluginResult, extend_unique, push_missing};
+
+impl AggregatedPluginResult {
+    /// Merge `other` into `self`, taking the union of every field.
+    ///
+    /// Exhaustively destructures `Self` so adding a field to
+    /// `AggregatedPluginResult` becomes a `missing field in pattern` compile
+    /// error here instead of a silently-dropped field. See issue #444.
+    ///
+    /// Callers that need the workspace prefix applied must call
+    /// [`Self::apply_workspace_prefix`] on `other` first; this method does not
+    /// transform any path. Dedup-bearing fields (`active_plugins`, the virtual
+    /// prefix/suffix, generated-pattern, and semantic framework-contract lists)
+    /// deduplicate the incoming values against the contents already in `self`,
+    /// matching the pre-#444 `seen`-set behavior. `entry_point_roles` is
+    /// first-writer-wins.
+    pub(crate) fn merge_into(&mut self, mut other: Self) {
+        self.merge_dependency_credits(&mut other);
+        let Self {
+            entry_patterns,
+            // Only the config pass of one plugin run reads this field.
+            replaced_entry_plugins: _,
+            config_entry_patterns: _,
+            replaced_used_export_plugins: _,
+            config_used_export_patterns: _,
+            entry_point_roles,
+            config_patterns,
+            always_used,
+            used_exports,
+            config_export_credits,
+            used_class_members,
+            framework_class_member_contracts,
+            // `merge_dependency_credits` moved these fields.
+            referenced_dependencies: _,
+            package_referenced_dependencies: _,
+            required_dependencies: _,
+            dependency_references: _,
+            discovered_always_used,
+            setup_files,
+            tooling_dependencies,
+            plugin_tooling,
+            script_used_packages,
+            dependency_binaries: _,
+            dev_dependency_names,
+            virtual_module_prefixes,
+            virtual_package_suffixes,
+            generated_import_patterns,
+            generated_type_import_prefixes,
+            virtual_module_providers,
+            path_aliases,
+            scoped_path_aliases,
+            checked_alias_prefixes,
+            auto_imports,
+            active_plugins,
+            active_plugin_scopes,
+            fixture_patterns,
+            scss_include_paths,
+            static_dir_mappings,
+            framework_static_dir_mappings,
+            provided_dependencies,
+            config_diagnostics,
+            federation_sources,
+            jsx_import_sources,
+            jsx_package_credits,
+            tsconfig_jsx_dirs,
+            web_server_app_dirs,
+            resolved_config_files,
+        } = other;
+
+        self.entry_patterns.extend(entry_patterns);
+        for (plugin_name, role) in entry_point_roles {
+            self.entry_point_roles.entry(plugin_name).or_insert(role);
+        }
+        self.config_patterns.extend(config_patterns);
+        self.always_used.extend(always_used);
+        self.used_exports.extend(used_exports);
+        self.config_export_credits.extend(config_export_credits);
+        self.used_class_members.extend(used_class_members);
+        push_missing(
+            &mut self.framework_class_member_contracts,
+            framework_class_member_contracts,
+        );
+        self.discovered_always_used.extend(discovered_always_used);
+        self.setup_files.extend(setup_files);
+        self.tooling_dependencies.extend(tooling_dependencies);
+        self.plugin_tooling.extend(plugin_tooling);
+        self.dev_dependency_names.extend(dev_dependency_names);
+        self.script_used_packages.extend(script_used_packages);
+        extend_unique(&mut self.virtual_module_prefixes, virtual_module_prefixes);
+        extend_unique(&mut self.virtual_package_suffixes, virtual_package_suffixes);
+        extend_unique(
+            &mut self.generated_import_patterns,
+            generated_import_patterns,
+        );
+        extend_unique(
+            &mut self.generated_type_import_prefixes,
+            generated_type_import_prefixes,
+        );
+        push_missing(&mut self.virtual_module_providers, virtual_module_providers);
+        self.path_aliases.extend(path_aliases);
+        self.scoped_path_aliases.extend(scoped_path_aliases);
+        push_missing(&mut self.checked_alias_prefixes, checked_alias_prefixes);
+        self.auto_imports.extend(auto_imports);
+        extend_unique(&mut self.active_plugins, active_plugins);
+        push_missing(&mut self.active_plugin_scopes, active_plugin_scopes);
+        self.fixture_patterns.extend(fixture_patterns);
+        self.scss_include_paths.extend(scss_include_paths);
+        self.static_dir_mappings.extend(static_dir_mappings);
+        self.framework_static_dir_mappings
+            .extend(framework_static_dir_mappings);
+        self.provided_dependencies.extend(provided_dependencies);
+        self.federation_sources.extend(federation_sources);
+        push_missing(&mut self.jsx_import_sources, jsx_import_sources);
+        push_missing(&mut self.jsx_package_credits, jsx_package_credits);
+        push_missing(&mut self.tsconfig_jsx_dirs, tsconfig_jsx_dirs);
+        push_missing(&mut self.web_server_app_dirs, web_server_app_dirs);
+        push_missing(&mut self.config_diagnostics, config_diagnostics);
+        self.resolved_config_files.extend(resolved_config_files);
+    }
+
+    /// Move the fields of `other` that credit a dependency name without an
+    /// import into `self`.
+    fn merge_dependency_credits(&mut self, other: &mut Self) {
+        self.referenced_dependencies
+            .append(&mut other.referenced_dependencies);
+        self.package_referenced_dependencies
+            .append(&mut other.package_referenced_dependencies);
+        push_missing(
+            &mut self.required_dependencies,
+            std::mem::take(&mut other.required_dependencies),
+        );
+        self.dependency_references
+            .append(&mut other.dependency_references);
+    }
+}

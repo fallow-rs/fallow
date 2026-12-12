@@ -297,7 +297,7 @@ pub struct TraceProvenance {
     dependencies: Vec<(String, TraceSource)>,
     /// Dependency name and why the unused devDependency check credits it as
     /// tooling.
-    tooling_credits: Vec<(String, ToolingCredit)>,
+    tooling_credits: FxHashMap<String, ToolingCredit>,
     /// Dependency name and an active plugin that lists it as tooling, for
     /// each plugin that found no evidence that the project uses its tool.
     uncredited_tooling: Vec<(String, String)>,
@@ -504,8 +504,23 @@ impl TraceProvenance {
     /// Record why the dependency `name` is credited as tooling. The first
     /// credit recorded for a name wins.
     pub fn push_tooling_credit(&mut self, name: String, credit: ToolingCredit) {
-        if !self.tooling_credits.iter().any(|(known, _)| *known == name) {
-            self.tooling_credits.push((name, credit));
+        self.tooling_credits.entry(name).or_insert(credit);
+    }
+
+    /// Move the trace facts that the analysis records on `results` into the
+    /// provenance: the signature-backed types and the dependency credits.
+    /// `root` makes each path root-relative.
+    pub fn take_analysis_facts(
+        &mut self,
+        root: &Path,
+        results: &mut crate::results::AnalysisResults,
+    ) {
+        self.push_signature_backed_types(root, std::mem::take(&mut results.signature_backed_types));
+        // The unused-dependency check also seeds the peer-dependency closure
+        // with these names, as with every plugin-referenced name.
+        for (name, credit) in std::mem::take(&mut results.analysis_dependency_credits) {
+            self.peer_seeds.shared.insert(name.clone());
+            self.push_tooling_credit(name, credit);
         }
     }
 
@@ -535,10 +550,7 @@ impl TraceProvenance {
     /// Why the dependency `name` is credited as tooling, if it is.
     #[must_use]
     pub fn tooling_credit(&self, name: &str) -> Option<ToolingCredit> {
-        self.tooling_credits
-            .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, credit)| credit.clone())
+        self.tooling_credits.get(name).cloned()
     }
 
     /// Set the packages that start the peer-dependency closure in addition to
@@ -578,8 +590,16 @@ pub struct ToolingCredit {
     /// its own config file, `own-peer` when the same manifest lists the
     /// devDependency in `peerDependencies`, `virtual-module-import` when
     /// a source file imports a virtual module that the package provides, such
-    /// as the SvelteKit `$app/state`, and `jsx-runtime` when a file with JSX
-    /// and no runtime pragma uses the automatic JSX runtime. The set is open.
+    /// as the SvelteKit `$app/state`, `jsx-runtime` when a file with JSX
+    /// and no runtime pragma uses the automatic JSX runtime,
+    /// `config-reference` when a config or a package.json key that an active
+    /// plugin reads names the package, `platform-binary` for a platform binary
+    /// package such as `@esbuild/darwin-arm64` in `optionalDependencies`,
+    /// `workspace-link` for a root `link:` or `file:` entry that is the only
+    /// declaration of a workspace, `iconify-icons` for an Iconify icon set
+    /// that a source file uses by icon name, and `inline-loader` for a loader
+    /// that an inline loader request such as `raw-loader!./file.txt` names.
+    /// The set is open.
     pub reason: String,
     /// The plugin that declares the dependency as tooling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -593,7 +613,10 @@ pub struct ToolingCredit {
     /// in `dependencies` or `optionalDependencies`. For
     /// `virtual-module-import`, the first source file in path order that
     /// imports one of the virtual modules. For `jsx-runtime`, the config or
-    /// manifest file that selects the automatic JSX runtime.
+    /// manifest file that selects the automatic JSX runtime. For
+    /// `config-reference`, the config or package.json that names the package,
+    /// when known. For `platform-binary`, the first manifest, root first,
+    /// that lists the package. For `workspace-link`, the root `package.json`.
     #[serde(
         serialize_with = "serde_path::serialize_option",
         default,
@@ -604,7 +627,9 @@ pub struct ToolingCredit {
     /// `plugin-reference`, or the package that a `@types/` package types,
     /// for `types-target`. For `virtual-module-import`, the imported
     /// specifier. For `jsx-runtime`, the first JSX file in path order that
-    /// uses the automatic runtime.
+    /// uses the automatic runtime. For `config-reference`, the package that
+    /// the config needs, when the traced package is another package that
+    /// also provides it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
 }

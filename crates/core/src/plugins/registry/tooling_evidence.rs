@@ -482,6 +482,9 @@ mod tests {
         let root = dir.path().join("project");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(dir.path().join("outside.txt"), "").unwrap();
+        // Write every file before the first probe: a listing scope that a
+        // parallel test opens can cache the directory listing of `root`.
+        std::fs::write(root.join("inside.txt"), "").unwrap();
         let absolute = dir.path().join("outside.txt");
         assert_eq!(first_file_match(&root, "{..,x}/outside.txt"), None);
         assert_eq!(
@@ -489,7 +492,6 @@ mod tests {
             None
         );
         assert_eq!(first_file_match(&root, "{..,x}/outside.*"), None);
-        std::fs::write(root.join("inside.txt"), "").unwrap();
         assert_eq!(
             first_file_match(&root, "{inside,x}.txt"),
             Some(root.join("inside.txt"))

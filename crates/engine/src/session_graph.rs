@@ -44,8 +44,9 @@ impl GraphChoice {
         matches!(self, Self::WithTrace)
     }
 
-    /// Record signature-backed types into `trace_provenance` when traces are
-    /// kept, and always drain the internal vector from `results`.
+    /// Record signature-backed types and analysis dependency credits into
+    /// `trace_provenance` when traces are kept, and always drain the internal
+    /// vectors from `results`.
     pub(crate) fn finalize_trace(
         self,
         root: &std::path::Path,
@@ -53,12 +54,10 @@ impl GraphChoice {
         results: &mut fallow_types::results::AnalysisResults,
     ) {
         if self.traces() {
-            trace_provenance.push_signature_backed_types(
-                root,
-                std::mem::take(&mut results.signature_backed_types),
-            );
+            trace_provenance.take_analysis_facts(root, results);
         } else {
             results.signature_backed_types.clear();
+            results.analysis_dependency_credits.clear();
         }
     }
 

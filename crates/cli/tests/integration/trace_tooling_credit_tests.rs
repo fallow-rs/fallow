@@ -24,6 +24,12 @@ const JSX_RUNTIME_NEXT_FIXTURE: &str = "jsx-runtime-trace-credit";
 const JSX_RUNTIME_TSCONFIG_FIXTURE: &str = "jsx-runtime-tsconfig-trace-credit";
 const JSX_RUNTIME_VITEST_FIXTURE: &str = "jsx-runtime-vitest-trace-credit";
 const JSX_RUNTIME_WORKSPACE_ISOLATION_FIXTURE: &str = "jsx-runtime-workspace-isolation";
+const CONFIG_REFERENCE_FIXTURE: &str = "config-reference-trace-credit";
+const CONFIG_PROVIDER_FIXTURE: &str = "config-provider-trace-credit";
+const WORKSPACE_LINK_FIXTURE: &str = "workspace-link-trace-credit";
+const CONFIG_REQUIREMENT_FIXTURE: &str = "config-requirement-trace-credit";
+const IGNORED_WORKSPACE_FIXTURE: &str = "ignored-workspace-trace-credit";
+const ICONIFY_FIXTURE: &str = "issue-608-iconify-credits";
 
 fn trace(package: &str) -> Value {
     trace_in(FIXTURE, package)
@@ -291,6 +297,35 @@ fn the_trace_agrees_with_the_report_for_every_declared_dependency() {
     assert_trace_agrees_with_report(JSX_RUNTIME_NEXT_FIXTURE);
     assert_trace_agrees_with_report(JSX_RUNTIME_TSCONFIG_FIXTURE);
     assert_trace_agrees_with_report(JSX_RUNTIME_VITEST_FIXTURE);
+    assert_trace_agrees_with_report(CONFIG_REFERENCE_FIXTURE);
+    assert_trace_agrees_with_report(CONFIG_PROVIDER_FIXTURE);
+    assert_trace_agrees_with_report(WORKSPACE_LINK_FIXTURE);
+    assert_trace_agrees_with_report(CONFIG_REQUIREMENT_FIXTURE);
+    assert_trace_agrees_with_report(IGNORED_WORKSPACE_FIXTURE);
+    assert_trace_agrees_with_report(ICONIFY_FIXTURE);
+}
+
+/// A package that a plugin config names traces as used, with the plugin and
+/// the config file, as the report credits it (issue #6228).
+#[test]
+fn a_config_reference_names_the_plugin_and_the_config() {
+    let tsx = trace_in(CONFIG_REFERENCE_FIXTURE, "tsx");
+    assert_eq!(tsx["is_used"], true, "{tsx:#}");
+    assert_eq!(
+        tsx["tooling_credit"],
+        json!({ "reason": "config-reference", "plugin": "mocha", "config": ".mocharc.json" }),
+        "{tsx:#}"
+    );
+    let provider = trace_in(CONFIG_PROVIDER_FIXTURE, "@effect/tsgo");
+    assert_eq!(
+        provider["tooling_credit"],
+        json!({
+            "reason": "config-reference",
+            "config": "tsconfig.json",
+            "reference": "@effect/language-service"
+        }),
+        "{provider:#}"
+    );
 }
 
 /// The report credits the tooling of an active plugin in `dependencies`

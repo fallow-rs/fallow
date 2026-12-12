@@ -28,7 +28,7 @@ use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRul
 #[path = "unused_deps_peer_closure.rs"]
 mod peer_closure;
 #[path = "unused_deps_platform.rs"]
-mod platform;
+pub mod platform;
 #[path = "unused_deps_production_only.rs"]
 mod production_only;
 #[path = "unused_deps_required.rs"]

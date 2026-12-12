@@ -1,0 +1,7 @@
+{
+  "name": "a",
+  "main": "index.ts",
+  "optionalDependencies": {
+    "@esbuild/darwin-arm64": "0.20.0"
+  }
+}
