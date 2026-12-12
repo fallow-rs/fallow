@@ -113,6 +113,11 @@ struct Context<'a> {
     runner_unreached: FxHashSet<FileId>,
     /// The test entry points of the graph that a test runner executes.
     runner_entries: FxHashSet<FileId>,
+    /// The graph modules that each runner test file names in its text, for
+    /// a child process to load. See [`super::child_roots`].
+    child_roots: FxHashMap<FileId, Vec<FileId>>,
+    /// The files that a test reaches only through [`Context::child_roots`].
+    child_covered: FxHashSet<FileId>,
     /// The files that load a database client package.
     database_files: FxHashSet<FileId>,
     /// The reach facts of the tool config files. Empty when the plan has no
@@ -142,6 +147,53 @@ struct FileOutcome {
     skipped: Option<SkippedFile>,
     reverts_skipped: Vec<super::RevertSkip>,
     authored: Vec<super::AuthoredOutcome>,
+}
+
+/// Adds each runner test file to the test entries of each candidate that its
+/// child roots reach through edges that run code in a test. A candidate that
+/// only a child root reaches is covered.
+fn add_child_entries(context: &mut Context<'_>, candidates: &[Candidate<'_>]) {
+    if candidates.is_empty() {
+        return;
+    }
+    let graph = context.graph;
+    context.child_roots = super::child_roots::child_roots(
+        graph,
+        context.inputs.root,
+        &context.runner_entries,
+        &context.modules,
+    );
+    if context.child_roots.is_empty() {
+        return;
+    }
+    let wanted: FxHashSet<FileId> = candidates
+        .iter()
+        .map(|candidate| candidate.file_id)
+        .collect();
+    let mut tests: Vec<(&FileId, &Vec<FileId>)> = context.child_roots.iter().collect();
+    tests.sort_unstable_by_key(|(test, _)| test.0);
+    let mut seen = vec![false; graph.module_count()];
+    let mut touched: FxHashSet<FileId> = FxHashSet::default();
+    for (&test, roots) in tests {
+        let reached = super::reach::reached_through(roots, &mut seen, |file| {
+            graph.test_runtime_edges_for(file)
+        });
+        for index in reached {
+            let file = FileId(u32::try_from(index).unwrap_or(u32::MAX));
+            if wanted.contains(&file) {
+                context.test_entries.entry(file).or_default().push(test);
+                touched.insert(file);
+            }
+        }
+    }
+    for file in touched {
+        if let Some(entries) = context.test_entries.get_mut(&file) {
+            entries.sort_unstable_by_key(|entry| entry.0);
+            entries.dedup();
+        }
+        context.runner_unreached.remove(&file);
+        context.child_covered.insert(file);
+    }
 }
 
 /// The static test files of `files`, sorted and without duplicates.
@@ -237,6 +289,8 @@ impl<'a> Context<'a> {
             test_entries: FxHashMap::default(),
             runner_unreached: FxHashSet::default(),
             runner_entries: runner_entries(inputs),
+            child_roots: FxHashMap::default(),
+            child_covered: FxHashSet::default(),
             database_files: database_files(graph),
             build_tool: inputs
                 .framework_config_exports
@@ -270,6 +324,7 @@ pub(super) fn build_staged(
             context.runner_unreached.insert(file_id);
         }
     }
+    add_child_entries(&mut context, &candidates);
     let outcomes: Vec<FileOutcome> = candidates
         .par_iter()
         .map(|candidate| plan_file(&context, candidate))
@@ -297,7 +352,7 @@ pub(super) fn build_staged(
         .collect();
     files.retain(|file| runnable.contains(file.path.as_str()));
     let test_files = plan_test_files(&files);
-    let reach = super::reach::test_reach(graph, inputs.root, &test_files);
+    let reach = super::reach::test_reach(graph, inputs.root, &test_files, &context.child_roots);
     let support = super::reach::support_files(
         graph,
         inputs.root,
@@ -311,6 +366,7 @@ pub(super) fn build_staged(
     let (reach_files, test_file_reach) = merge_overlay_reach(
         graph,
         inputs.root,
+        &context.child_roots,
         reach,
         &test_files,
         &overlay_file_test_files,
@@ -388,6 +444,7 @@ fn collect_overlay_inputs(
 fn merge_overlay_reach(
     graph: &ModuleGraph,
     root: &Path,
+    child_roots: &FxHashMap<FileId, Vec<FileId>>,
     mut reach: TestReach,
     switch_test_files: &[String],
     overlay_file_test_files: &std::collections::BTreeMap<String, Vec<String>>,
@@ -404,7 +461,7 @@ fn merge_overlay_reach(
     if extra_tests.is_empty() {
         return (reach.files, reach.reach);
     }
-    let extra = super::reach::test_reach(graph, root, &extra_tests);
+    let extra = super::reach::test_reach(graph, root, &extra_tests, child_roots);
     let mut index_of: FxHashMap<String, u32> = reach
         .files
         .iter()
@@ -848,8 +905,9 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
             reason: skip.reason,
         })
         .collect();
-    let covered = context.graph.is_test_reachable(candidate.file_id)
-        && !context.runner_unreached.contains(&candidate.file_id);
+    let covered = (context.graph.is_test_reachable(candidate.file_id)
+        && !context.runner_unreached.contains(&candidate.file_id))
+        || context.child_covered.contains(&candidate.file_id);
     let facts = FileFacts::new(context, candidate, module, source, covered);
     let mut mutants = assign(candidate, &facts, covered, instrumented.mutants.clone());
     prune_base_sinks(context, candidate, &instrumented, &mut mutants);

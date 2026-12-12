@@ -1081,7 +1081,7 @@ fallow mutation src/math.ts \
   | Reason | Meaning |
   |---|---|
   | `not-a-test-file` | The runner does not list the file of the target as a test file. |
-  | `no-planned-code` | The runner lists the file, but the file reaches no planned code, so the dry run does not run it. A test that runs the code only in a child process (for example with `spawnSync`) is an example. |
+  | `no-planned-code` | The runner lists the file, but the file reaches no planned code, so the dry run does not run it. A test that runs the code only in a child process, through a path that the plan cannot resolve, is an example (see "Child process coverage"). |
 
   With only `unmatched-target`, the dry run ran the file, but no test of the
   file has the target ID, or each test of the file has a duplicate ID.
@@ -2448,12 +2448,35 @@ the test that started it. The `bun test` adapter counts the hits of a Bun
 child and of a Node child. The scheduler then selects that test for the mutants that the child
 reaches (`tools/mutation-runner/src/runtime/child-coverage.mjs`).
 
-- The dry run runs only the static test files of the plan: the test files
-  whose static imports reach a mutated file. A test file that names the
-  source file only in the command of a child (for example in a string for
-  `bun -e`) is not a static test file, so it never runs. Add a side-effect
-  import of the source file (`import "./a"`) to make it one. An `import type`
-  is not enough.
+- The dry run runs only the static test files of the plan. A static test
+  file reaches a mutated file through its static imports, or through a path
+  in its text. The plan reads the text of each runner test file for paths
+  of graph modules, for example `./src/a` in the script of `bun -e` or
+  `src/cli.js` in the command of a `node` child.
+  - A path is a run of path characters that holds a `/` or a `\`, or that
+    ends with a source extension. The plan reads a `\` as a `/`.
+  - The plan skips a path that is the specifier of an import, a re-export,
+    a `require()` or a `vi.mock` of the test file. The test process itself
+    loads or replaces that module. A child that loads the same module with
+    another spelling (for example `src/cli.ts` next to
+    `import type ... from "../src/cli"`) still counts.
+  - The plan resolves the path from the directory of the test file and from
+    each directory above it, up to the project root. Each directory that
+    gives a module counts. The plan tries the path as it is, with a source
+    extension, as a directory with an `index` file, and with the TypeScript
+    extension of a `.js`, `.jsx`, `.mjs` or `.cjs` path.
+  - The imports of the named module count too, except type-only imports.
+    A test that runs `src/cli.ts` in a child is then a static test file of
+    each file that `src/cli.ts` loads at runtime.
+  - A path that a child never loads, for example a path in a comment, makes
+    the test file a static test file of that module. The module then counts
+    as covered in the plan, which can change the plan ranks and the
+    selection of `--max-mutants`. The dry run records no hit of the test in
+    the module, so the run gives the module the result that its real tests
+    give.
+  - A path that the plan cannot resolve, for example a path that a test
+    builds at runtime, does not count. Add a side-effect import of the
+    source file (`import "./a"`) to make the test file a static test file.
 
 - Before each test of a dry run, the test process sets a new token in the
   start file of the subprocess preload in `NODE_OPTIONS`. Tests that run at the

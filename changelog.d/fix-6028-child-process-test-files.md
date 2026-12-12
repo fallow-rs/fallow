@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow mutation` runs a test file that loads a source file only in a child process.** The plan reads the text of each test file for paths of project modules, for example `./src/a` in the script of `bun -e` or `src/cli.js` in the command of a `node` child. Such a test file is now a static test file of the named module and of each module that it imports. The dry run runs the test file, and the child coverage counts the hits of the child for the test. Before, the mutants of the module were `no_coverage` and the test never ran. ([#6028](https://github.com/fallow-rs/fallow/issues/6028))
