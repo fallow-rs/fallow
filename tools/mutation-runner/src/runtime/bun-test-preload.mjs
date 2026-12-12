@@ -18,7 +18,7 @@ const overlayPath = takeChildEnv(CHILD_ENV.overlay);
 const active = takeChildEnv(CHILD_ENV.active);
 const loopBudget = takeChildEnv(CHILD_ENV.loopBudget);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
-const loaded = serveBunOverlay(readOverlay(overlayPath));
+const loaded = serveBunOverlay(readOverlay(overlayPath), overlayPath);
 const startEnv = { ...process.env };
 
 const FALLOW_PRELOAD = /fallow-subprocess-[0-9a-f]{16}\.cjs|node-subprocess-preload\.mjs/u;
