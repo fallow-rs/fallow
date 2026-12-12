@@ -45,6 +45,7 @@ pub use upload_source_maps::UploadSourceMapsArgs;
 pub use upload_static_findings::UploadStaticFindingsArgs;
 
 mod analyze;
+pub mod caller_attribution;
 mod cloud_client;
 mod cloud_context_ids;
 mod cloud_join;

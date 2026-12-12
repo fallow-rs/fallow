@@ -2,6 +2,7 @@ use super::*;
 use crate::api::parse_error_envelope;
 use crate::coverage::COVERAGE_UPLOAD_VALIDATION_EXIT_CODE as EXIT_VALIDATION;
 use crate::coverage::upload_common::format_upload_error_message;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
