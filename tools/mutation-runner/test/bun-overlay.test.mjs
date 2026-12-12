@@ -24,7 +24,22 @@ console.log(JSON.stringify({ a: a(), loaded: [...globalThis.loaded] }));
 `;
 
 /**
- * Writes a project and the instrumented copies of two of its files, and gives
+ * The overlay files that are CommonJS or have a CommonJS name. The project
+ * file returns `1`, and the instrumented file returns `2`.
+ */
+const COMMONJS_FILES = {
+  "src/f.cjs": (n) => `module.exports = { f: () => ${n} };\n`,
+  "src/g.js": (n) => `// exports\nmodule.exports = () => ${n};\n`,
+  // TypeScript `export =` is CommonJS.
+  "src/h.ts": (n) => `export = () => ${n};\n`,
+  "src/i.cjs": (n) =>
+    `Object.defineProperty(exports, "__esModule", { value: true });\nexports.default = () => ${n};\n`,
+  // An ES module with a CommonJS extension keeps its live bindings.
+  "src/j.cjs": (n) => `export let j = 0;\nexport const inc = () => { j += ${n}; };\n`,
+};
+
+/**
+ * Writes a project and the instrumented copies of its files, and gives
  * the result of a Bun process with `flags` that serves the overlay and runs
  * `main`. `prefix` goes before the instrumented code of `src/a.ts`.
  */
@@ -40,19 +55,19 @@ const runOverlay = (t, flags, main, prefix = "") => {
     join(project, "src/a.ts"),
     'import { LOW } from "./low";\nexport const a = () => LOW;\n',
   );
-  writeFileSync(join(project, "src/f.cjs"), "module.exports = { f: () => 1 };\n");
-  writeFileSync(join(project, "src/g.js"), "// exports\nmodule.exports = () => 1;\n");
   // A project file with the name of the copy stays as it is.
   writeFileSync(join(project, "src/.fallow-mutation.a.ts"), "project file\n");
   writeFileSync(
     join(work, "files/src/a.ts"),
     `${prefix}import { LOW } from "./low";\nexport const a = () => LOW + 1;\n`,
   );
-  writeFileSync(join(work, "files/src/f.cjs"), "module.exports = { f: () => 2 };\n");
-  writeFileSync(join(work, "files/src/g.js"), "// exports\nmodule.exports = () => 2;\n");
+  for (const [source, code] of Object.entries(COMMONJS_FILES)) {
+    writeFileSync(join(project, source), code("1"));
+    writeFileSync(join(work, "files", source), code("2"));
+  }
   const overlayPath = join(work, "overlay.json");
   const overlay = Object.fromEntries(
-    ["src/a.ts", "src/f.cjs", "src/g.js"].map((source) => [
+    ["src/a.ts", ...Object.keys(COMMONJS_FILES)].map((source) => [
       join(project, source),
       { source, path: join(project, source), target: join(work, "files", source) },
     ]),
@@ -91,8 +106,13 @@ for (const [name, flags] of [
 
 const COMMONJS_MAIN = `import cjs, { f } from "./src/f.cjs";
 import g from "./src/g.js";
+import h from "./src/h.ts";
+import i from "./src/i.cjs";
 const required = require("./src/g.js");
-console.log(cjs.f(), f(), g(), typeof required, required());
+const first = require("./src/f.cjs");
+delete require.cache[require.resolve("./src/f.cjs")];
+const fresh = require("./src/f.cjs") !== first;
+console.log(cjs.f(), f(), g(), h(), i(), typeof required, required(), fresh);
 `;
 
 for (const [name, flags] of [
@@ -102,9 +122,20 @@ for (const [name, flags] of [
   test(`a Bun process ${name} loads an instrumented CommonJS file`, { skip: SKIP }, (t) => {
     const { result } = runOverlay(t, flags, COMMONJS_MAIN);
     assert.equal(result.stderr, "");
-    assert.equal(result.stdout.trim(), "2 2 2 function 2");
+    assert.equal(result.stdout.trim(), "2 2 2 2 2 function 2 true");
   });
 }
+
+test(
+  "a Bun process keeps the live bindings of an ES module with a .cjs name",
+  { skip: SKIP },
+  (t) => {
+    const main = 'import { inc, j } from "./src/j.cjs";\ninc();\nconsole.log(j);\n';
+    const { result } = runOverlay(t, [], main);
+    assert.equal(result.stderr, "");
+    assert.equal(result.stdout.trim(), "2");
+  },
+);
 
 test(
   `a Bun process with ${STRICT_FLAG} gets the error that the active code throws`,

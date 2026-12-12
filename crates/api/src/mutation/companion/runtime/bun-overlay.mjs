@@ -21,9 +21,28 @@ import { escapeRegExp, realPath } from "./child.mjs";
 
 const LOADERS = { ".tsx": "tsx", ".jsx": "jsx", ".js": "js", ".mjs": "js", ".cjs": "js" };
 
-/** The extensions that set the module format of a file in Bun. */
+/** The extensions that set the format of a file without module syntax. */
 const COMMONJS_EXTENSIONS = new Set([".cjs", ".cts"]);
 const MODULE_EXTENSIONS = new Set([".mjs", ".mts"]);
+
+/** An import or export statement in source text, before the transpiler. */
+const MODULE_STATEMENT = /^\s*(?:import\b(?!\s*\()|export\b)/mu;
+
+/**
+ * A use of `module` or `exports` in source text, before the transpiler, as in
+ * `module.exports =`, `exports.name =`, `Object.defineProperty(exports, ...)`
+ * and TypeScript `export =`. Most ES module files have none of these.
+ */
+const COMMONJS_USE = /\bmodule\s*[.[]|\bexports\s*[.[=,)]|\bexport\s*=/u;
+
+/** An import or export statement, or `import.meta`, in transpiled code. */
+const MODULE_SYNTAX = /^(?:import\b(?!\s*\()|export\b)|\bimport\.meta\b/mu;
+
+/** A use of the CommonJS `module` or `exports` binding in transpiled code. */
+const COMMONJS_SYNTAX = /(?<![\w$.])(?:module|exports)\b/u;
+
+/** A string or template literal, so that its text is not read as code. */
+const STRING_LITERAL = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/gu;
 
 const STRICT_FLAG = "--disallow-code-generation-from-strings=strict";
 
@@ -126,33 +145,74 @@ const createMirror = (overlayPath) => {
 /** True when `value` is the namespace object of an ES module. */
 const isModuleNamespace = (value) => Object.prototype.toString.call(value) === "[object Module]";
 
-/**
- * True when Bun loads the file at `sourcePath` with the source `text` as
- * CommonJS. A `.cjs` or `.cts` file is CommonJS, and an `.mjs` or `.mts` file
- * is an ES module. A file with another extension is CommonJS when it uses
- * `module` or `exports` and has no ES module syntax. The transpiler removes
- * the comments and the types before the check.
- */
-const isCommonJs = (sourcePath, text) => {
-  const extension = extname(sourcePath);
-  if (COMMONJS_EXTENSIONS.has(extension)) return true;
-  if (MODULE_EXTENSIONS.has(extension) || !/\b(?:module|exports)\b/u.test(text)) return false;
-  const code = new Transpiler({ loader: LOADERS[extension] ?? "ts" }).transformSync(text);
-  return (
-    !/^(?:import(?!\s*\()|export\b)|\bimport\.meta\b/mu.test(code) &&
-    /(?<![\w$.])(?:module|exports)\b/u.test(code)
-  );
+/** Gives the `type` field of the nearest `package.json` at or above `dir`. */
+const packageType = (dir) => {
+  for (let current = dir; ; current = dirname(current)) {
+    const manifest = join(current, "package.json");
+    if (existsSync(manifest)) {
+      try {
+        return JSON.parse(readFileSync(manifest, "utf8")).type;
+      } catch {
+        return undefined;
+      }
+    }
+    if (dirname(current) === current) return undefined;
+  }
 };
 
 /**
- * Gives the exports of a CommonJS file as the exports of an object module.
- * The `module.exports` value is the default export, as in an ES import of the
- * file. Bun gives the `module.exports` export to `require`, so `require` gets
- * the value itself, also when the value is a function.
+ * True when Bun loads the file at `sourcePath` with the source `text` as
+ * CommonJS. Bun uses these rules, in this order:
+ *
+ * 1. A file with an import or export statement, or `import.meta`, is an ES
+ *    module.
+ * 2. A file that uses `module` or `exports` is CommonJS. TypeScript
+ *    `export =` transpiles to `module.exports`.
+ * 3. A `.cjs` or `.cts` file is CommonJS, and an `.mjs` or `.mts` file is an
+ *    ES module.
+ * 4. The `type` field `commonjs` of the nearest `package.json` makes the file
+ *    CommonJS.
+ *
+ * An ES module file with no use of `module` or `exports` skips the
+ * transpiler.
+ */
+const isCommonJs = (sourcePath, text) => {
+  if (!COMMONJS_USE.test(text) && MODULE_STATEMENT.test(text)) return false;
+  const extension = extname(sourcePath);
+  const code = new Transpiler({ loader: LOADERS[extension] ?? "ts" })
+    .transformSync(text)
+    .replace(STRING_LITERAL, '""');
+  if (MODULE_SYNTAX.test(code)) return false;
+  if (COMMONJS_SYNTAX.test(code) || COMMONJS_EXTENSIONS.has(extension)) return true;
+  return !MODULE_EXTENSIONS.has(extension) && packageType(dirname(sourcePath)) === "commonjs";
+};
+
+/**
+ * Gives the CommonJS `module.exports` value as the exports of an object
+ * module, as Bun gives them to an ES import:
+ *
+ * - each own property is a named export, also a property that is not
+ *   enumerable;
+ * - the default export is `module.exports`, or its `default` property when
+ *   `__esModule` is set;
+ * - the `module.exports` export is the value that `require` gives.
+ *
+ * The object module reads each property when the file loads. A property with
+ * a getter that throws gives no export.
  */
 const commonJsExports = (value) => {
-  const named = { ...value, default: value, "module.exports": value };
-  if (value?.__esModule) named.__esModule = value.__esModule;
+  const named = {};
+  if (value !== null && (typeof value === "object" || typeof value === "function")) {
+    for (const name of Object.getOwnPropertyNames(value)) {
+      try {
+        named[name] = value[name];
+      } catch {
+        // The getter throws. An import of this name fails at link time.
+      }
+    }
+  }
+  named.default = value?.__esModule ? value.default : value;
+  named["module.exports"] = value;
   return named;
 };
 
@@ -167,18 +227,31 @@ const commonJsExports = (value) => {
  * - each CommonJS file, because Bun loads the `contents` of an `onLoad` hook
  *   as an ES module (issue #6301).
  *
+ * The function removes the copy from `require.cache`. When a test deletes the
+ * source file from `require.cache`, the next `require` loads the file again.
+ *
  * An object module has these limits:
  *
  * - An importer does not see a later change of an exported `let`.
  * - An import cycle back to the source file fails.
- * - `import.meta.path` and `__dirname` of the file are paths of the copy.
+ * - `import.meta.path`, `__dirname` and `__filename` of the file are paths of
+ *   the copy.
  * - A namespace import of a CommonJS file also has a `module.exports` name.
  */
 const objectLoader = (overlayPath) => {
   let copyOf;
+  const served = new WeakSet();
   return (sourcePath, entry) => {
     copyOf ??= createMirror(overlayPath);
-    const exports = require(copyOf(sourcePath, entry));
+    const copy = copyOf(sourcePath, entry);
+    // Bun asks for the file again for `require` after an ES import, and puts a
+    // new entry in `require.cache` before a `require` after a delete. Only a
+    // new entry loads the copy again.
+    const current = require.cache[sourcePath];
+    if (current !== undefined && !served.has(current)) delete require.cache[copy];
+    const exports = require(copy);
+    if (current === undefined) require.cache[sourcePath] = require.cache[copy];
+    served.add(require.cache[sourcePath]);
     return {
       exports: isModuleNamespace(exports) ? exports : commonJsExports(exports),
       loader: "object",
