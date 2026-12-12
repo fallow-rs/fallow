@@ -153,6 +153,7 @@ impl Worker<'_> {
         let attempt = match self.confirm_partial_kill((job, caps), tests, attempt, bail)? {
             PartialCheck::Kept(attempt) => attempt,
             PartialCheck::Rerun(attempt) => return Ok(ErrorKillCheck::Kept(attempt)),
+            PartialCheck::Dropped => return Ok(ErrorKillCheck::Rerun),
         };
         if self.should_confirm_error_kill(job, &attempt, has_error_killer) {
             return self.confirm_error_kill((job, caps), tests, bail, attempt, taken);

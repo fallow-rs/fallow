@@ -129,7 +129,7 @@ impl Check<'_> {
             ..self.job.clone()
         };
         let outcome = worker
-            .control_run(tests, &job, runner.caps)
+            .control_run_in(tests, &job, runner.caps, false)
             .map(|(outcome, _)| outcome);
         let kept = worker.link.take().map(|link| WarmLink {
             link,

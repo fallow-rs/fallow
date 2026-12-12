@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow mutation` no longer drops a test that fails in the self-check only because an earlier test of its file did not run.** Before the first mutant job, Fallow runs the tests of that job with no active mutant. A test that depends on the state from an earlier test of its file failed there, became a baseline failure, and covered no mutant. A mutant that only this test detects was then `no_coverage`. Now such a test stays a covering test, and Fallow checks each of its kills as a kill in a run of part of a test file. A killing test that fails alone now also runs after each earlier test of its file with no active mutant. When it fails there too, it is a baseline failure and decides no kill. (Closes [#6262](https://github.com/fallow-rs/fallow/issues/6262))

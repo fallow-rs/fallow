@@ -2598,12 +2598,13 @@ fn t2_fails_with_message_in_control(run: &RunRequest) -> Response {
 }
 
 /// t1 hits m1, and t2 hits m2 only. t2 is the faster test, so the job of
-/// m2 runs first.
+/// m2 runs first. t2 is the first test of its file, so a failure of t2 in a
+/// run without t1 is a fact about t2.
 fn split_dry() -> DryRunResult {
     DryRunResult {
         tests: vec![
-            test("t1", 100.0, TestStatus::Pass),
             test("t2", 2.0, TestStatus::Pass),
+            test("t1", 100.0, TestStatus::Pass),
         ],
         hits: BTreeMap::from([
             (tid("t1"), vec!["m1".to_owned()]),
@@ -2616,8 +2617,9 @@ fn split_dry() -> DryRunResult {
 #[test]
 fn a_test_that_fails_in_the_self_check_is_a_baseline_failure_and_the_run_continues() {
     // m2 is the first job, and its only covering test t2 fails in the
-    // self-check, for example because it depends on another test of its
-    // file. t2 covers no mutant, so m2 is `no_coverage`, and m1 runs.
+    // self-check. t2 is the first test of its file, so the failure does not
+    // come from a left-out test. t2 covers no mutant, so m2 is
+    // `no_coverage`, and m1 runs.
     let spawner = FakeSpawner::new(script(
         |_| split_dry(),
         |_, run| Ok(run_result(run, RunStatus::Killed, Some(&run.test_ids[0]))),
