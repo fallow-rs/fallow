@@ -1570,10 +1570,11 @@ because a survivor runs each covering test. `--mutant-time-cap` (config key
   off. The flag wins over the key.
 - A mutant whose estimate fits in the cap runs as before. A wider mutant runs
   its covering tests in stages on one worker, in its run order (the killers
-  of the run first, then the fastest). The first stage is the tests whose
-  estimate fits in the cap, at least one test. Each next stage gets the cap
-  time that is left, converted with the ratio of measured time to estimate
-  of the stages that ran. A wider mutant does not split into parts.
+  of the run first, then the fastest). The first stage is the test files of
+  the first tests whose estimate fits in the cap, at least one file. Each
+  next stage gets the cap time that is left, converted with the ratio of
+  measured time to estimate of the stages that ran. A wider mutant does not
+  split into parts.
 - A kill in a stage is `killed`. A mutant that runs each covering test
   within the cap gets the status of a full run, also `survived`.
 - When the measured time of the stages reaches the cap before each covering
@@ -1596,14 +1597,13 @@ because a survivor runs each covering test. `--mutant-time-cap` (config key
   the mutant starts. With more than one worker it can differ between two
   runs, so a capped mutant can be `killed` in one run and `pending` in the
   next. A capped kill is a real kill, and the result cache stores it.
-- A runner without a test filter runs whole test files, so each stage grows
-  to each test of its files.
-- The run order is not the order of the tests in their file, and each stage
-  runs in new test processes. A stage also takes each covering test that
-  runs before one of its tests in the dry run of their file: a test of a
-  later stage moves to the stage, and a test of an earlier stage runs again.
-  So a stage does not run a test without the earlier covering tests of its
-  file (issue #6271). The measured time of the stage includes these tests.
+- Each stage holds whole test files: the files of the first tests whose
+  estimate fits in the time that is left, with each covering test of these
+  files. The covering tests of a file never span two stages. Each stage runs
+  in new test processes, and the run order is not the order of the tests in
+  their file, so a stage with part of a file could run a test without an
+  earlier test of its file. A test that depends on the state of that earlier
+  test then fails with no active mutant (issue #6271).
 - A timeout in a stage ends the stages. The timeout keeps its status, and its
   retry with the doubled timeout runs the tests that ran. A capped mutant
   whose tests that ran all failed in a control run is `pending` with the cap

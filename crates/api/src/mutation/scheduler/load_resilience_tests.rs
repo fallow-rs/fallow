@@ -231,11 +231,19 @@ fn a_timeout_then_survived_whose_confirmation_hits_time_budget_stays_survived_an
 
 #[test]
 fn a_partial_staged_timeout_whose_retry_survives_stays_flaky() {
-    // m2 is covered by t1 (2ms) and t2 (100ms). With a 10ms cap, stage 1 runs
-    // only t1 and times out before t2 ever runs; the retry of t1 survives,
-    // which must not claim m2 survived t2.
+    // m2 is covered by t1 (2ms) and t2 (100ms), in two files. With a 10ms
+    // cap, stage 1 runs only t1 and times out before t2 ever runs; the retry
+    // of t1 survives, which must not claim m2 survived t2.
     let spawner = FakeSpawner::new(script(
-        |_| standard_dry(),
+        |_| {
+            let mut dry = standard_dry();
+            let t2 = "test/b.test.ts::t2".to_owned();
+            dry.tests[1].test_id.clone_from(&t2);
+            dry.tests[1].file = "test/b.test.ts".to_owned();
+            let hits = dry.hits.remove(&tid("t2")).unwrap_or_default();
+            dry.hits.insert(t2, hits);
+            dry
+        },
         |index, run| {
             Ok(if index == 0 {
                 run_result(run, RunStatus::Timeout, None)
