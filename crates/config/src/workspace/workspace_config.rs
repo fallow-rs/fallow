@@ -33,16 +33,17 @@ pub struct WorkspaceConfig {
     /// `fallow list --workspaces`) or a path glob such as `packages/*`. A
     /// single `*` matches within one path segment.
     ///
-    /// Each entry can set `ignoreDependencies` and `includeEntryExports`. A
-    /// workspace inherits the global `ignoreDependencies` plus the lists from
-    /// every matching key. For `includeEntryExports`, an exact workspace root
+    /// Each entry can set `ignoreDependencies`, `includeEntryExports` and
+    /// `ignorePluginEntries`. A workspace inherits the global
+    /// `ignoreDependencies` plus the lists from every matching key. For `includeEntryExports`, an exact workspace root
     /// takes precedence over a glob, a glob with more literal segments takes
     /// precedence over a shorter glob, and unmatched workspaces use the global
     /// value. The root package always uses the global settings.
     ///
     /// Fallow logs a warning for any key that matches no workspace. Pair with
-    /// `minimumVersion` if older fallow versions may read this config file,
-    /// because they ignore `workspaces.settings`.
+    /// `minimumVersion` if older fallow versions may read this config file:
+    /// a version without `workspaces.settings` ignores it, and a version
+    /// without one of its fields refuses the config.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, WorkspaceSettings>,
     /// Keys under `workspaces` that fallow does not know. Config load warns
@@ -74,4 +75,25 @@ pub struct WorkspaceSettings {
     /// workspace and takes precedence over this setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_entry_exports: Option<bool>,
+    /// Built-in plugin entry and fixture patterns that do not make files
+    /// entry points in the matched workspaces. A file that only such a
+    /// pattern kept used can then be reported as unused, for example a
+    /// leftover helper in `__tests__/` or `fixtures/`.
+    ///
+    /// Name a pattern by its full text or by its folder part:
+    /// `**/__tests__/**` names the Vitest pattern
+    /// `**/__tests__/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}`, and
+    /// `**/fixtures/**` names the fixture pattern of Vitest, Jest and
+    /// Playwright. `*` names every built-in entry and fixture pattern. Other
+    /// patterns still apply, so a test file in `__tests__/` that the test
+    /// file pattern matches stays an entry point. A pattern from a plugin
+    /// config file, such as a Vitest `test.include`, also stays.
+    ///
+    /// Plugin config files, plugin setup files, `entry`, `supportEntry` and
+    /// `package.json` entry points stay entry points. A file that an import
+    /// reaches stays used. A workspace collects the items of every matching
+    /// key. An item does not accept a leading `!`. Fallow logs a warning for
+    /// an item that removes no plugin entry point.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignore_plugin_entries: Vec<String>,
 }

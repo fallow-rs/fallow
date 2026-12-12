@@ -1305,6 +1305,20 @@ its deepest bound workspace. An unused dependency uses the workspace of its
 list runs first, so a workspace list gets credit only for a finding that the
 global list did not hide.
 
+`ignorePluginEntries` acts earlier, in plugin entry discovery
+(`crates/core/src/discover/plugin_entries.rs`). A plugin at the project root
+gives unprefixed patterns that also match files in each workspace, so
+`ResolvedWorkspaceSettings::plugin_entry_filter` gives each matched file the
+items of its deepest workspace. An item names a plugin pattern by its full
+text or its folder part (`**/__tests__/**` for
+`**/__tests__/**/*.{js,ts}`), after the workspace prefix of the pattern is
+dropped. A named entry or fixture rule does not seed the file. The other
+rules that match the file still do, so a test file in `__tests__/` stays an
+entry point. Only the static entry and fixture patterns of a built-in plugin
+are removable (`mark_builtin_rules`). A pattern from a plugin config file,
+`alwaysUsed` rules and setup files are never removed. The filter uses the workspaces of the pass directly, because entry
+discovery runs before the dead-code pass binds the keys.
+
 `includeEntryExports` also changes the graph. A plain `export *` of an entry
 point credits every named export of its source, because the consumers of an
 entry point are not in the graph. `consumer_checked_entries`

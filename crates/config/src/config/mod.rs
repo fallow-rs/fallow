@@ -26,6 +26,7 @@ pub use outside_root::{OutsideKeys, TrackedLinkProbe, set_tracked_link_probe};
 pub use outside_values::{outside_value_error, outside_value_files};
 mod override_effect;
 mod parsing;
+mod plugin_entry_filter;
 mod production_excluded_zones;
 mod resolution;
 mod resolve;
@@ -92,6 +93,7 @@ pub use parsing::{
     CONFIG_FILE_NAMES, ConfigLoadOptions, UNRECOGNIZED_CONFIG_FILE_NAMES, config_file_name,
     extends_timeout_from_env_value,
 };
+pub use plugin_entry_filter::{PluginEntryFilter, PluginEntryScope};
 pub use production_excluded_zones::ProductionExcludedZones;
 pub use resolution::{
     AnalysisSnapshot, CACHE_DIR_ENV, CACHE_MAX_SIZE_ENV, CompiledIgnoreCatalogReferenceRule,

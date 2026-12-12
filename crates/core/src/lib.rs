@@ -1982,14 +1982,14 @@ fn discover_all_entry_points(
         input.plugin_result,
         input.config,
         input.files,
+        input.workspaces,
     );
     spans.plugin_glob_build_ms = plugin_entries.build_ms;
     spans.plugin_glob_match_ms = plugin_entries.match_ms;
     entry_points.extend(plugin_entries.entries);
     spans.plugins_ms = split_ms(&mut mark);
 
-    // Dockerfile, Procfile, and fly.toml commands resolve script calls such as
-    // `npm run lint -- src/a.ts` against the same catalog as CI commands.
+    // Dockerfile, Procfile, and fly.toml script calls resolve against the CI command catalog.
     let all_scripts =
         collect_all_scripts(input.root_pkg, input.workspace_pkgs, &workspace_packages);
     let infra_entries = discover::discover_infrastructure_entry_points(

@@ -42,6 +42,25 @@ pub fn builtin_plugin_names() -> Vec<&'static str> {
         .collect()
 }
 
+/// The static entry and fixture patterns of each built-in plugin, by plugin
+/// name. A plugin config file can add other patterns, and
+/// `workspaces.settings[].ignorePluginEntries` does not remove those.
+#[must_use]
+pub(crate) fn builtin_entry_and_fixture_patterns() -> FxHashMap<&'static str, Vec<&'static str>> {
+    builtin::create_builtin_plugins()
+        .iter()
+        .map(|plugin| {
+            let patterns = plugin
+                .entry_patterns()
+                .iter()
+                .chain(plugin.fixture_glob_patterns())
+                .copied()
+                .collect();
+            (plugin.name(), patterns)
+        })
+        .collect()
+}
+
 /// Config file globs that any built-in framework plugin can read, sorted and
 /// without duplicates. A pattern is relative to the directory the plugin
 /// searches, so a caller that matches root-relative paths also tries it

@@ -16,6 +16,7 @@ use rustc_hash::FxHashSet;
 
 use super::dependency_ignore::IgnoreDependencyMatcher;
 use super::glob_validation::{compile_path_glob, try_compile_matcher};
+use super::plugin_entry_filter::{IgnoredPluginEntry, PluginEntryFilter};
 use crate::workspace::{WorkspaceInfo, WorkspaceSettings};
 
 /// How a settings key selects workspace roots.
@@ -96,6 +97,8 @@ struct SettingsKey {
     selector: Option<Selector>,
     ignore_dependencies: IgnoreDependencyMatcher,
     include_entry_exports: Option<bool>,
+    /// The `ignorePluginEntries` items, as written.
+    ignore_plugin_entries: Vec<String>,
 }
 
 /// The effective settings of one discovered workspace.
@@ -150,6 +153,7 @@ impl ResolvedWorkspaceSettings {
                 selector: Selector::new(key),
                 ignore_dependencies: IgnoreDependencyMatcher::compile(&value.ignore_dependencies),
                 include_entry_exports: value.include_entry_exports,
+                ignore_plugin_entries: value.ignore_plugin_entries.clone(),
             })
             .collect();
         Self {
@@ -326,6 +330,64 @@ impl ResolvedWorkspaceSettings {
         suppressed
     }
 
+    /// The `ignorePluginEntries` filter for the workspaces of one pass, or
+    /// `None` when no key that selects a workspace sets the field.
+    ///
+    /// The filter does not read the binding of [`Self::bind`], because plugin
+    /// entry discovery runs before the dead-code pass binds the keys.
+    #[must_use]
+    pub fn plugin_entry_filter(
+        &self,
+        root: &Path,
+        workspaces: &[WorkspaceInfo],
+    ) -> Option<PluginEntryFilter> {
+        if self
+            .keys
+            .iter()
+            .all(|key| key.ignore_plugin_entries.is_empty())
+        {
+            return None;
+        }
+        let mut items = Vec::new();
+        let mut first_item = Vec::with_capacity(self.keys.len());
+        for key in self.keys.iter() {
+            first_item.push(items.len());
+            items.extend(
+                key.ignore_plugin_entries
+                    .iter()
+                    .map(|name| IgnoredPluginEntry {
+                        key: key.key.clone(),
+                        name: name.clone(),
+                    }),
+            );
+        }
+        let bound = workspaces
+            .iter()
+            .filter_map(|workspace| {
+                let relative = workspace
+                    .root
+                    .strip_prefix(root)
+                    .ok()?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if relative.is_empty() {
+                    return None;
+                }
+                let indices: Vec<usize> = self
+                    .keys
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, key)| key.selector.as_ref().is_some_and(|s| s.selects(&relative)))
+                    .flat_map(|(index, key)| {
+                        first_item[index]..first_item[index] + key.ignore_plugin_entries.len()
+                    })
+                    .collect();
+                Some((workspace.root.clone(), relative, indices))
+            })
+            .collect();
+        PluginEntryFilter::new(items, bound)
+    }
+
     /// Forget the hits of an earlier analysis pass.
     pub fn reset_usage(&self) {
         for key in self.keys.iter() {
@@ -345,7 +407,34 @@ impl super::ResolvedConfig {
     }
 }
 
-fn warn_once(message: &str) {
+/// Validate the keys and the glob lists of `workspaces.settings`.
+pub(super) fn validate_settings_globs(
+    settings: &BTreeMap<String, WorkspaceSettings>,
+    errors: &mut Vec<super::glob_validation::GlobValidationError>,
+) {
+    use super::glob_validation::{
+        validate_user_dependency_globs, validate_user_globs, validate_user_plain_globs,
+    };
+    for (key, value) in settings {
+        validate_user_globs(
+            std::slice::from_ref(key),
+            "workspaces.settings (key)",
+            errors,
+        );
+        validate_user_dependency_globs(
+            &value.ignore_dependencies,
+            "workspaces.settings[].ignoreDependencies",
+            errors,
+        );
+        validate_user_plain_globs(
+            &value.ignore_plugin_entries,
+            "workspaces.settings[].ignorePluginEntries",
+            errors,
+        );
+    }
+}
+
+pub(super) fn warn_once(message: &str) {
     static WARNED: OnceLock<Mutex<FxHashSet<String>>> = OnceLock::new();
     let warned = WARNED.get_or_init(|| Mutex::new(FxHashSet::default()));
     if warned
@@ -370,6 +459,7 @@ mod tests {
                     WorkspaceSettings {
                         ignore_dependencies: deps.iter().map(|d| (*d).to_string()).collect(),
                         include_entry_exports: *include,
+                        ignore_plugin_entries: Vec::new(),
                     },
                 )
             })

@@ -292,6 +292,7 @@ mod watch_workspace_diagnostics_tests;
 mod workspace_config_patterns_tests;
 mod workspace_exclusion_tests;
 mod workspace_missing_entry_tests;
+mod workspace_plugin_entry_tests;
 mod workspace_settings_tests;
 mod yaml_alias_budget_tests;
 

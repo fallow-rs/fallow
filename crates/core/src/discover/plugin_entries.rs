@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{EntryPointRole, ResolvedConfig};
+use fallow_config::{EntryPointRole, PluginEntryFilter, ResolvedConfig, WorkspaceInfo};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use fallow_types::path_util::is_absolute_path_any_platform;
 use rayon::prelude::*;
@@ -48,13 +48,16 @@ pub fn discover_plugin_entry_points(
 }
 
 /// Discover plugin-derived entry points with runtime/test/support roles preserved.
+///
+/// No workspace is known here, so `workspaces.settings[].ignorePluginEntries`
+/// removes nothing.
 #[must_use]
 pub fn discover_plugin_entry_point_sets(
     plugin_result: &crate::plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
 ) -> CategorizedEntryPoints {
-    discover_plugin_entry_point_sets_timed(plugin_result, config, files).entries
+    discover_plugin_entry_point_sets_timed(plugin_result, config, files, &[]).entries
 }
 
 /// Plugin entry discovery split into the two halves that scale differently:
@@ -69,28 +72,47 @@ pub struct TimedPluginEntryPoints {
     pub match_ms: f64,
 }
 
+///
+/// `workspaces` binds `workspaces.settings[].ignorePluginEntries`: a plugin
+/// entry or fixture pattern that an item of the deepest workspace of a file
+/// names does not seed that file. Plugin `alwaysUsed` rules and setup files
+/// still apply.
 pub fn discover_plugin_entry_point_sets_timed(
     plugin_result: &crate::plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
+    workspaces: &[WorkspaceInfo],
 ) -> TimedPluginEntryPoints {
     let mut entries = CategorizedEntryPoints::default();
 
     let build_start = std::time::Instant::now();
     let relative_paths = relative_paths_for(files, &config.root);
     let production_skip = production_skipped_plugins(config);
-    let (glob_index, glob_meta) = build_plugin_glob_meta(plugin_result, production_skip.as_ref());
+    let (glob_index, mut glob_meta) =
+        build_plugin_glob_meta(plugin_result, production_skip.as_ref());
     let build_ms = build_start.elapsed().as_secs_f64() * 1000.0;
 
     let match_start = std::time::Instant::now();
+    let filter = config
+        .workspace_settings
+        .plugin_entry_filter(&config.root, workspaces);
+    if filter.is_some() {
+        mark_builtin_rules(&mut glob_meta);
+    }
     if !glob_index.is_empty() {
         match_plugin_entry_files(
             &mut entries,
-            &glob_index,
-            &glob_meta,
+            &PluginGlobs {
+                index: &glob_index,
+                meta: &glob_meta,
+                filter: filter.as_ref(),
+            },
             &relative_paths,
             files,
         );
+    }
+    if let Some(filter) = &filter {
+        filter.warn_unused();
     }
     let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
@@ -231,6 +253,8 @@ fn build_plugin_glob_meta<'a>(
             plugin_name: pname,
             role: EntryPointRole::Support,
             production_excluded: false,
+            pattern: pattern.as_str(),
+            removable: false,
             export_check,
         });
     }
@@ -240,20 +264,67 @@ fn build_plugin_glob_meta<'a>(
     )
 }
 
+/// Mark each rule whose pattern is a static entry or fixture pattern of its
+/// built-in plugin as removable.
+///
+/// `ignorePluginEntries` turns off only these defaults. A pattern from a
+/// plugin config file, such as a Vitest `test.include`, describes the real
+/// setup of the project. `alwaysUsed` rules name config files and setup
+/// conventions. Neither is removable. A workspace plugin pass gives a static
+/// pattern behind a literal workspace prefix, such as
+/// `packages/a/**/__tests__/**/*.{js,ts}`.
+fn mark_builtin_rules(glob_meta: &mut [CompiledEntryRule<'_>]) {
+    let builtin = crate::plugins::registry::builtin_entry_and_fixture_patterns();
+    for rule in glob_meta {
+        rule.removable = builtin.get(rule.plugin_name).is_some_and(|patterns| {
+            patterns
+                .iter()
+                .any(|pattern| is_pattern_or_prefixed(rule.pattern, pattern))
+        });
+    }
+}
+
+/// Whether `candidate` is `pattern`, or `pattern` behind a workspace prefix
+/// without glob characters.
+fn is_pattern_or_prefixed(candidate: &str, pattern: &str) -> bool {
+    candidate == pattern
+        || candidate
+            .strip_suffix(pattern)
+            .and_then(|head| head.strip_suffix('/'))
+            .is_some_and(|head| !head.is_empty() && !head.contains(['*', '?', '[', '{']))
+}
+
+/// The compiled plugin globs of one pass and the `ignorePluginEntries`
+/// filter of its workspaces.
+struct PluginGlobs<'g, 'a> {
+    index: &'g PrefixGlobIndex,
+    meta: &'g [CompiledEntryRule<'a>],
+    filter: Option<&'g PluginEntryFilter>,
+}
+
 /// Match each file against the compiled plugin glob index, categorizing hits by role.
 fn match_plugin_entry_files(
     entries: &mut CategorizedEntryPoints,
-    glob_index: &PrefixGlobIndex,
-    glob_meta: &[CompiledEntryRule<'_>],
+    globs: &PluginGlobs<'_, '_>,
     relative_paths: &[String],
     files: &[DiscoveredFile],
 ) {
+    let glob_meta = globs.meta;
     let file_matches: Vec<(usize, Vec<usize>)> = relative_paths
         .par_iter()
         .enumerate()
         .filter_map(|(idx, rel)| {
-            let mut matches = glob_index.matches(rel);
+            let mut matches = globs.index.matches(rel);
             matches.retain(|match_idx| glob_meta[*match_idx].matches_index_hit(rel));
+            if let Some(scope) = globs
+                .filter
+                .and_then(|filter| filter.scope_of(&files[idx].path))
+            {
+                matches.retain(|&match_idx| {
+                    let rule = &glob_meta[match_idx];
+                    !(rule.removable && scope.removes(rule.pattern))
+                });
+            }
             (!matches.is_empty()).then_some((idx, matches))
         })
         .collect();
@@ -413,6 +484,12 @@ struct CompiledEntryRule<'a> {
     /// A user `support` entry rule in production mode. See
     /// [`production_skipped_plugins`].
     production_excluded: bool,
+    /// The pattern of the rule, as the plugin gave it.
+    pattern: &'a str,
+    /// A static entry or fixture pattern of a built-in plugin, which
+    /// `workspaces.settings[].ignorePluginEntries` can remove. See
+    /// [`mark_builtin_rules`].
+    removable: bool,
     export_check: ExportCheck,
 }
 
@@ -482,6 +559,8 @@ fn compile_entry_rule<'a>(
         plugin_name,
         role,
         production_excluded: false,
+        pattern: rule.pattern.as_str(),
+        removable: false,
         export_check: if rule.fixture_like {
             ExportCheck::FixtureLike
         } else {
