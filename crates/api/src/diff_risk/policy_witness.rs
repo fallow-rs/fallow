@@ -47,13 +47,9 @@ const POLICY_KEYS: [&str; 3] = ["boundaries", "bannedDependencies", "rulePacks"]
 /// The keys that set the severity of a policy finding.
 const SEVERITY_KEYS: [&str; 2] = ["rules", "overrides"];
 
-/// The rule names of the policy findings, in both spellings of the loader.
-const POLICY_RULES: [&str; 4] = [
-    "boundary-violation",
-    "boundaryViolation",
-    "policy-violation",
-    "policyViolation",
-];
+/// The rules of the policy findings. Each alias that the loader accepts for
+/// them counts too.
+const POLICY_RULES: [&str; 2] = ["boundary-violation", "policy-violation"];
 
 /// The file extensions of a rule pack.
 const PACK_EXTENSIONS: [&str; 2] = ["json", "jsonc"];
@@ -338,12 +334,29 @@ fn merge(earlier: Value, later: &Value) -> Value {
     }
 }
 
+fn is_policy_rule(name: &str) -> bool {
+    POLICY_RULES
+        .iter()
+        .any(|rule| super::rule_severity::key_names(rule).contains(&name))
+}
+
+/// The text of a head file inside `root`. A file outside `root`, also
+/// through a symlink, or a file over the read limit reads as missing.
+fn read_inside(root: &Path, abs: &Path) -> Option<String> {
+    fallow_types::read_guard::read_to_string_inside(
+        root,
+        abs,
+        fallow_types::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()
+}
+
 /// The policy severities of a `rules` object.
 fn policy_rules(rules: &Value) -> Option<Value> {
     let kept: Map<String, Value> = rules
         .as_object()?
         .iter()
-        .filter(|(name, _)| POLICY_RULES.contains(&name.as_str()))
+        .filter(|(name, _)| is_policy_rule(name))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     (!kept.is_empty()).then_some(Value::Object(kept))
@@ -548,7 +561,7 @@ fn changed_packs(scan: PackScan<'_, '_>) -> Vec<(PathBuf, Option<String>)> {
         if !scan.changed_files.contains(&abs) && !scan.changed_files.contains(source) {
             continue;
         }
-        let head_text = std::fs::read_to_string(&abs).ok();
+        let head_text = read_inside(scan.root, &abs);
         let base_text = read_base(source);
         let is_pack = |text: &Option<String>| {
             text.as_deref()
@@ -737,7 +750,7 @@ fn sites_of_both(
         let abs = normalize(&plan.root.join(pack));
         let text = match plan.base_packs.get(&abs) {
             Some(text) => text.clone(),
-            None => std::fs::read_to_string(&abs).ok(),
+            None => read_inside(&plan.root, &abs),
         };
         if let Some(text) = text {
             write(&abs, &text)?;
