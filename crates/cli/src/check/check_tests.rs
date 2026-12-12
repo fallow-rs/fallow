@@ -411,6 +411,11 @@ fn save_baseline_writes_trailing_newline() {
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
             filters: &IssueFilters::default(),
             selectors: &[],
+            production: &fallow_types::sourced::Sourced::new(
+                false,
+                fallow_types::sourced::Source::Default { rule: "production" },
+                fallow_types::sourced::Scope::Global,
+            ),
         },
     )
     .expect("baseline save succeeds");

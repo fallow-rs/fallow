@@ -1279,6 +1279,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             scope_reasons: baseline_scope_reasons(opts, &config, &change_scope),
             filters: opts.filters,
             selectors: &opts.surface.replay_selectors(opts.filters),
+            production: opts.run.production(),
         },
     )?;
 
@@ -1956,6 +1957,9 @@ struct BaselineIo<'a> {
     filters: &'a IssueFilters,
     /// The selector flags of this run, for the regenerate hint.
     selectors: &'a [&'static str],
+    /// The production mode of this run and its input, for the regenerate
+    /// hint.
+    production: &'a fallow_types::sourced::Sourced<bool>,
 }
 
 /// Save baseline and/or compare against an existing baseline.

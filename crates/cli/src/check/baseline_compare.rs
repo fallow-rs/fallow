@@ -99,10 +99,21 @@ pub(super) fn load_and_compare_baseline(
 
 /// The command that saves the baseline again with the analysis options of this
 /// run: the production mode, the type-aware mode and the selector flags.
+///
+/// A production mode that is off stays implicit when the config or a default
+/// turned it off. When a flag or an environment variable turned it off, the
+/// command gives `--no-production`, because the config can turn it on.
 fn regenerate_command(io: &BaselineIo<'_>, baseline_path: &std::path::Path) -> String {
+    use fallow_types::sourced::Layer;
+
     let mut command = format!("fallow {}", io.command);
-    if io.config.production {
+    if *io.production.value() {
         command.push_str(" --production");
+    } else if matches!(
+        io.production.source().layer(),
+        Layer::Given | Layer::Environment
+    ) {
+        command.push_str(" --no-production");
     }
     if matches!(
         io.analysis_identity.mode,
@@ -122,20 +133,7 @@ fn regenerate_command(io: &BaselineIo<'_>, baseline_path: &std::path::Path) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn config(production: bool) -> ResolvedConfig {
-        let config: fallow_config::FallowConfig =
-            serde_json::from_value(serde_json::json!({ "production": production }))
-                .expect("config");
-        config.resolve(
-            std::path::PathBuf::from("/repo"),
-            OutputFormat::Human,
-            1,
-            false,
-            true,
-            None,
-        )
-    }
+    use fallow_types::sourced::{Origin, Scope, Source, Sourced};
 
     fn filters(flags: &[&str]) -> IssueFilters {
         let mut filters = IssueFilters::default();
@@ -145,8 +143,34 @@ mod tests {
         filters
     }
 
+    fn from_config(production: bool) -> Sourced<bool> {
+        Sourced::new(
+            production,
+            Source::ConfigFile {
+                file: std::path::PathBuf::from("/repo/.fallowrc.json"),
+                key: "production",
+            },
+            Scope::Global,
+        )
+    }
+
+    fn from_flag(production: bool) -> Sourced<bool> {
+        let flag = if production {
+            "--production"
+        } else {
+            "--no-production"
+        };
+        Sourced::new(
+            production,
+            Source::Given {
+                origin: Origin::Flag(flag),
+            },
+            Scope::Global,
+        )
+    }
+
     fn hint(
-        production: bool,
+        production: &Sourced<bool>,
         type_aware: bool,
         surface: CheckSurface,
         filters: &IssueFilters,
@@ -159,7 +183,16 @@ mod tests {
             },
             ..Default::default()
         };
-        let config = config(production);
+        let config: fallow_config::FallowConfig =
+            serde_json::from_value(serde_json::json!({})).expect("config");
+        let config = config.resolve(
+            std::path::PathBuf::from("/repo"),
+            OutputFormat::Human,
+            1,
+            false,
+            true,
+            None,
+        );
         let selectors = surface.replay_selectors(filters);
         let io = BaselineIo {
             save_path: None,
@@ -174,6 +207,7 @@ mod tests {
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
             filters,
             selectors: &selectors,
+            production,
         };
         regenerate_command(&io, std::path::Path::new("base.json"))
     }
@@ -181,7 +215,12 @@ mod tests {
     #[test]
     fn the_hint_of_a_plain_run_has_no_options() {
         assert_eq!(
-            hint(false, false, CheckSurface::DeadCode, &filters(&[])),
+            hint(
+                &from_config(false),
+                false,
+                CheckSurface::DeadCode,
+                &filters(&[])
+            ),
             "fallow dead-code --save-baseline base.json"
         );
     }
@@ -190,7 +229,7 @@ mod tests {
     fn the_hint_keeps_production_type_aware_and_the_filter_flags() {
         assert_eq!(
             hint(
-                true,
+                &from_config(true),
                 true,
                 CheckSurface::DeadCode,
                 &filters(&["--unused-files", "--unused-exports"])
@@ -199,14 +238,32 @@ mod tests {
         );
     }
 
+    /// A config with `production: true` would turn the mode on again, so the
+    /// hint keeps the flag that turned it off.
+    #[test]
+    fn the_hint_keeps_a_no_production_flag() {
+        assert_eq!(
+            hint(
+                &from_flag(false),
+                false,
+                CheckSurface::DeadCode,
+                &filters(&["--unused-exports"])
+            ),
+            "fallow dead-code --no-production --unused-exports --save-baseline base.json"
+        );
+    }
+
     /// The flags follow the registry order, not the order of the arguments.
     #[test]
     fn the_hint_lists_the_filter_flags_in_registry_order() {
-        let mut filters = filters(&["--unused-exports", "--unused-files"]);
-        filters.shared_state = true;
         assert_eq!(
-            hint(false, false, CheckSurface::DeadCode, &filters),
-            "fallow dead-code --unused-files --unused-exports --shared-state --save-baseline base.json"
+            hint(
+                &from_flag(true),
+                false,
+                CheckSurface::DeadCode,
+                &filters(&["--unused-exports", "--unused-files"])
+            ),
+            "fallow dead-code --production --unused-files --unused-exports --save-baseline base.json"
         );
     }
 
@@ -214,14 +271,16 @@ mod tests {
     /// the selectors that the user passed, not those filters.
     #[test]
     fn the_architecture_hint_names_the_selectors() {
+        let mut filters = crate::dispatch::architecture_issue_filters(true, false, false);
+        filters.shared_state = true;
         assert_eq!(
             hint(
-                false,
+                &from_config(false),
                 false,
                 CheckSurface::architecture(true, false, false),
-                &crate::dispatch::architecture_issue_filters(true, false, false)
+                &filters
             ),
-            "fallow architecture --cycles --save-baseline base.json"
+            "fallow architecture --cycles --shared-state --save-baseline base.json"
         );
     }
 }
