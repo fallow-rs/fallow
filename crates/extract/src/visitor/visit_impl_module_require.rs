@@ -298,9 +298,6 @@ impl ModuleInfoExtractor {
             if require_binding == Some(REQUIRE) {
                 continue;
             }
-            for id in declarator.id.get_binding_identifiers() {
-                self.record_cjs_root_declaration(&id.name, var.kind.is_var());
-            }
             self.record_nested_declaration_names(declarator.id.get_binding_identifiers());
             if let Some(name) = require_binding
                 && self.namespace_depth == 0

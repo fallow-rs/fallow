@@ -11,6 +11,11 @@ use mock_api::compute_mock_api_reference_spans;
 #[path = "parse_jsdoc_visibility.rs"]
 mod jsdoc_visibility;
 use jsdoc_visibility::apply_jsdoc_visibility_tags;
+#[path = "parse_cjs_roots.rs"]
+mod cjs_roots;
+#[path = "parse_primary.rs"]
+mod primary;
+use primary::build_primary_extractor;
 #[path = "parse_root_unresolved.rs"]
 mod root_unresolved;
 use root_unresolved::compute_root_unresolved_names;
@@ -347,37 +352,6 @@ struct ModuleAssemblyInput {
     degradation: ParseDegradation,
 }
 
-/// Build the primary extractor: run the AST walk (JSX-gated), fold in Glimmer
-/// template usage, and compute import-binding semantic usage.
-fn build_primary_extractor(
-    program: &Program<'_>,
-    path: &Path,
-    source: &str,
-    source_type: SourceType,
-    gates: crate::module_parse::ExtractionGates,
-) -> (ModuleInfoExtractor, SemanticUsage) {
-    let mut extractor = ModuleInfoExtractor::new();
-    extractor.set_route_load_harvest_mode(route_load_harvest_mode_for_path(path));
-    // Gate the React/JSX structural walk on a JSX-capable parse so it is a
-    // no-op on non-JSX files (perf: the `audit` hot path on non-React repos
-    // must not regress).
-    extractor.jsx_capable = source_type.is_jsx();
-    extractor.skip_security = !gates.security;
-    extractor.visit_program(program);
-    extractor.resolve_pending_local_export_specifiers();
-
-    let template_used_imports =
-        collect_glimmer_template_into_extractor(&mut extractor, path, source);
-    let semantic_usage = compute_semantic_usage_for_extractor_with_mode(
-        program,
-        &mut extractor,
-        &template_used_imports,
-        gates,
-    );
-    extractor.resolve_vitest_mock_operations(&semantic_usage.mock_api_reference_spans);
-    (extractor, semantic_usage)
-}
-
 /// Compute per-function complexity (with inline-template findings folded in) and
 /// feature-flag uses for the primary parse, honoring `need_complexity`.
 fn compute_primary_complexity_and_flags(
@@ -430,6 +404,7 @@ fn apply_jsx_retry_or_jsdoc(input: &JsxRetryOrJsdocInput<'_>, outputs: &mut Pars
         flag_patterns: input.flag_patterns,
         gates: input.gates,
         primary_error_count: outputs.degradation.error_count,
+        cjs_shadowed_root_spans: &outputs.extractor.cjs_shadowed_root_spans,
     };
     let Some(retry) = parse_with_jsx_retry(&retry_input) else {
         apply_jsdoc_tags_to_extractor(
@@ -566,6 +541,9 @@ struct JsxRetryInput<'a> {
     flag_patterns: Option<&'a FlagPatterns>,
     gates: crate::module_parse::ExtractionGates,
     primary_error_count: u32,
+    /// The shadowed `exports` and `module` references of the primary parse.
+    /// The retry parses the same text, so the spans match.
+    cjs_shadowed_root_spans: &'a rustc_hash::FxHashSet<Span>,
 }
 
 fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
@@ -592,6 +570,9 @@ fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
     // the JSX structural walk applies here too.
     extractor.jsx_capable = true;
     extractor.skip_security = !input.gates.security;
+    extractor
+        .cjs_shadowed_root_spans
+        .clone_from(input.cjs_shadowed_root_spans);
     extractor.visit_program(&retry_return.program);
     extractor.resolve_pending_local_export_specifiers();
     let retry_total =
@@ -1491,6 +1472,8 @@ pub struct SemanticUsage {
     pub(crate) effect_facts: Option<Box<fallow_types::extract::EffectFacts>>,
     shared_state: crate::shared_state::AccessFacts,
     function_contracts: fallow_types::extract::FunctionContractFacts,
+    /// The `exports` and `module` references that a local binding shadows.
+    pub(crate) cjs_shadowed_root_spans: rustc_hash::FxHashSet<Span>,
 }
 
 /// Move every unreferenced non-destructured `require()` binding into the
@@ -1547,6 +1530,9 @@ struct SemanticReferenceCandidates<'a> {
     block_wrappers: bool,
     sink_callee_roots: &'a [crate::visitor::SinkCalleeRoot],
     callee_uses: semantic_attachment::CalleeUseScope<'a>,
+    /// Whether the walk recorded CommonJS facts that a local `exports` or
+    /// `module` binding can shadow.
+    cjs_roots: bool,
 }
 
 #[derive(Default)]
@@ -1715,14 +1701,8 @@ fn compute_semantic_usage_with_candidates(
         proof_scope_facts(&semantic, &candidates);
     let subclass = subclass_reference_spans(&semantic, imports, candidates);
 
-    let imported_call_reference_spans =
-        imported_call_reference_spans(&semantic, imports, candidates.imported_calls);
-    let import_binding_references = crate::binding_references::collect(
-        &semantic,
-        imports,
-        exports,
-        &imported_call_reference_spans,
-    );
+    let (imported_call_reference_spans, import_binding_references) =
+        imported_call_facts(&semantic, imports, exports, candidates.imported_calls);
     let namespace_member_uses = crate::namespace_member_uses::collect(&semantic, imports, exports);
     let (auto_import_candidates, unresolved_type_names) = compute_root_unresolved_names(scoping);
     SemanticUsage {
@@ -1756,6 +1736,7 @@ fn compute_semantic_usage_with_candidates(
         },
         effect_facts: crate::effect_facts::collect(&semantic, program, imports, exports),
         shared_state: crate::shared_state::collect(&semantic, imports, candidates.mode),
+        cjs_shadowed_root_spans: cjs_roots::shadowed_spans(&semantic, candidates.cjs_roots),
         function_contracts: if candidates.call_facts {
             let opaque = crate::function_contracts::OpaqueLoadInput {
                 loads: candidates.opaque_loads,
@@ -1766,6 +1747,22 @@ fn compute_semantic_usage_with_candidates(
             fallow_types::extract::FunctionContractFacts::default()
         },
     }
+}
+
+/// The admitted imported call sites, and the import binding references that
+/// are not such a call site.
+fn imported_call_facts(
+    semantic: &oxc_semantic::Semantic<'_>,
+    imports: &[ImportInfo],
+    exports: &[ExportInfo],
+    candidates: &rustc_hash::FxHashSet<Span>,
+) -> (
+    rustc_hash::FxHashSet<Span>,
+    Vec<fallow_types::extract::ImportBindingReference>,
+) {
+    let spans = imported_call_reference_spans(semantic, imports, candidates);
+    let references = crate::binding_references::collect(semantic, imports, exports, &spans);
+    (spans, references)
 }
 
 /// Verdicts [`classify_import_equals_bindings`] reaches per binding name.
@@ -1974,6 +1971,7 @@ pub fn compute_import_binding_usage(
                 root_starts: &[],
                 sfc_block: false,
             },
+            cjs_roots: false,
         },
     );
     // The exported form is exempt, exactly as it is on the extractor path, but

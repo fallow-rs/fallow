@@ -625,3 +625,49 @@ fn exports_parameter_and_module_var_stay_cjs_export_objects() {
     assert_eq!(names, vec!["a", "b", "c", "d"]);
     assert!(info.has_cjs_exports);
 }
+
+#[test]
+fn scope_resolution_keeps_real_cjs_exports() {
+    let info = parse_source(
+        "namespace N {\n  const exports: any = {};\n  exports.namespaceFake = 1;\n}\nexports.namespaceReal = 1;\n(function (exports) {\n  var exports;\n  exports.umdReal = 1;\n})(exports);\nfunction publish() {\n  const exports = {};\n  (function (exports) {\n    exports.factoryReal = 1;\n  })(module.exports);\n  return exports;\n}\npublish();\n",
+    );
+    let mut names = named_exports(&info);
+    names.sort();
+    assert_eq!(names, vec!["factoryReal", "namespaceReal", "umdReal"]);
+}
+
+#[test]
+fn scope_resolution_drops_writes_to_local_bindings() {
+    let info = parse_source(
+        "const write = () => { exports.orderFake = 1; };\nconst exports = {};\nwrite();\nfunction make() {\n  if (true) {\n    var inner = 1;\n  }\n  try {\n    throw {};\n  } catch (module) {\n    module.exports = { catchFake: 1 };\n  }\n  class A {\n    static {\n      var exports = {};\n      exports.staticFake = 1;\n    }\n  }\n  return inner;\n}\nexport { make };\n",
+    );
+    assert_eq!(named_exports(&info), vec!["make"]);
+    assert!(!info.has_cjs_exports);
+}
+
+#[test]
+fn hoisted_function_var_shadows_exports_after_its_block() {
+    let info = parse_source(
+        "export function make() {\n  if (true) {\n    var exports = {};\n  }\n  exports.varFake = 1;\n  return exports;\n}\n",
+    );
+    assert_eq!(named_exports(&info), vec!["make"]);
+}
+
+#[test]
+fn local_es_module_marker_keeps_the_static_object_map() {
+    let info = parse_source(
+        "module.exports = { kept: 1, spare: 2 };\nfunction f() {\n  const exports = {};\n  Object.defineProperty(exports, '__esModule', { value: true });\n  return exports;\n}\nf();\n",
+    );
+    assert!(
+        info.semantic_facts
+            .contains(&fallow_types::extract::SemanticFact::CjsSingleStaticObjectMap)
+    );
+    let info = parse_source(
+        "module.exports = { kept: 1, spare: 2 };\nObject.defineProperty(exports, '__esModule', { value: true });\n",
+    );
+    assert!(
+        !info
+            .semantic_facts
+            .contains(&fallow_types::extract::SemanticFact::CjsSingleStaticObjectMap)
+    );
+}

@@ -32,37 +32,15 @@ impl<'a> ModuleInfoExtractor {
     }
 
     /// Whether `identifier` names the CommonJS `root` (`exports` or
-    /// `module`). A local declaration of the same name shadows it.
-    fn is_cjs_root(&self, identifier: &IdentifierReference<'_>, root: &'static str) -> bool {
-        identifier.name == root
-            && !self
-                .cjs_root_shadows
-                .iter()
-                .any(|(_, shadowed)| *shadowed == root)
+    /// `module`). The semantic pass lists the references that resolve to a
+    /// local binding of that name, such as `const exports = {}`.
+    fn is_cjs_root(&self, identifier: &IdentifierReference<'_>, root: &str) -> bool {
+        identifier.name == root && !self.cjs_shadowed_root_spans.contains(&identifier.span)
     }
 
-    /// Record a local declaration of `name` at the current scope depth when
-    /// it shadows the CommonJS `exports` or `module` object. A `var` outside
-    /// a function joins the module scope. There it is the same binding as the
-    /// CommonJS wrapper parameter, as in `var exports = module.exports = {}`.
-    pub(super) fn record_cjs_root_declaration(&mut self, name: &str, is_var: bool) {
-        let root = match name {
-            "exports" => "exports",
-            "module" => "module",
-            _ => return,
-        };
-        if self.namespace_depth > 0 || (is_var && self.function_depth == 0) {
-            return;
-        }
-        let depth = self.nested_declaration_stack.len();
-        if !self.cjs_root_shadows.contains(&(depth, root)) {
-            self.cjs_root_shadows.push((depth, root));
-        }
-    }
-
-    /// Drop the shadows of the frames above `depth` when those frames close.
-    pub(super) fn drop_cjs_root_shadows_above(&mut self, depth: usize) {
-        self.cjs_root_shadows.retain(|(frame, _)| *frame <= depth);
+    /// Whether the walk recorded a CommonJS export, assignment or marker.
+    pub(crate) fn has_cjs_facts(&self) -> bool {
+        self.has_cjs_exports || self.cjs_assignment_count > 0 || self.has_cjs_es_module_marker
     }
 
     fn is_cjs_exports_expression(&self, expression: &Expression<'_>) -> bool {
