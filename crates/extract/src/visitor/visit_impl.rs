@@ -1404,10 +1404,10 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
         let mutates_cjs_exports = match &expr.argument {
             SimpleAssignmentTarget::StaticMemberExpression(member) => {
-                Self::is_static_cjs_assignment_target(member)
+                self.is_static_cjs_assignment_target(member)
             }
             SimpleAssignmentTarget::ComputedMemberExpression(member) => {
-                Self::is_computed_cjs_assignment_target(member)
+                self.is_computed_cjs_assignment_target(member)
             }
             _ => false,
         };
@@ -1451,7 +1451,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             }
         }
         if matches!(expr.operator, UnaryOperator::Delete)
-            && Self::is_cjs_mutation_expression(&expr.argument)
+            && self.is_cjs_mutation_expression(&expr.argument)
         {
             self.record_cjs_assignment(false);
         }

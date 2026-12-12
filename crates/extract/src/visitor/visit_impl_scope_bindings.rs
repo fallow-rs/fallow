@@ -940,6 +940,7 @@ impl ModuleInfoExtractor {
     /// Close the frames that [`Self::push_nested_scope_frames`] opened.
     pub(super) fn pop_nested_scope_frames(&mut self) {
         self.nested_declaration_stack.pop();
+        self.drop_cjs_root_shadows_above(self.nested_declaration_stack.len());
         self.const_specifiers.pop_frame();
         self.pop_scoped_alias_frames();
         self.scoped_non_instance_bindings.pop();

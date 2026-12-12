@@ -543,6 +543,14 @@ A consumer of these facts reads them together with other facts:
   template reaches its bindings only through component options, which are
   escapes, but the consumer treats a module that a template host imports for
   side effects as a template host too.
+- A write to `exports.X` or `module.exports` is a CommonJS export only when
+  `exports` or `module` is the free name. A local `let`, `const`, `class` or
+  `function` declaration of that name shadows it, also at module scope. A
+  `var` in a function shadows it too. A module-scope `var exports` and a
+  parameter named `exports` do not shadow it: the first is the binding of
+  the CommonJS wrapper, and a UMD factory gets the real object as the
+  parameter. `crates/extract/src/visitor/visit_impl_cjs_exports.rs` holds
+  the rule.
 
 
 ### Optional scans: feature flags, component contracts and security facts

@@ -570,3 +570,58 @@ fn a_repeated_import_equals_name_reports_one_unused_import_binding() {
         info.unused_import_bindings
     );
 }
+
+fn named_exports(info: &fallow_types::extract::ModuleInfo) -> Vec<String> {
+    info.exports
+        .iter()
+        .filter_map(|export| match &export.name {
+            fallow_types::extract::ExportName::Named(name) => Some(name.clone()),
+            fallow_types::extract::ExportName::Default => None,
+        })
+        .collect()
+}
+
+#[test]
+fn local_exports_binding_is_not_a_cjs_export_object() {
+    let info = parse_source(
+        "export const used = () => {\n  const exports = {};\n  exports.named = 1;\n  exports['other'] = 2;\n  Object.defineProperty(exports, '__esModule', { value: true });\n  return exports;\n};\n",
+    );
+    assert_eq!(named_exports(&info), vec!["used"]);
+    assert!(!info.has_cjs_exports);
+}
+
+#[test]
+fn local_exports_binding_in_a_block_is_not_a_cjs_export_object() {
+    let info = parse_source(
+        "function f(x) {\n  let exports = {};\n  if (x) exports.__esModule = true;\n  return exports;\n}\nexport { f };\n",
+    );
+    assert_eq!(named_exports(&info), vec!["f"]);
+    assert!(!info.has_cjs_exports);
+}
+
+#[test]
+fn module_scope_lexical_exports_binding_is_not_a_cjs_export_object() {
+    let info = parse_source("const exports = {};\nexports.named = 1;\nexport default exports;\n");
+    assert!(named_exports(&info).is_empty());
+    assert!(!info.has_cjs_exports);
+}
+
+#[test]
+fn local_module_binding_is_not_the_cjs_module_object() {
+    let info = parse_source(
+        "export function f() {\n  const module = { exports: {} };\n  module.exports = { a: 1 };\n  module.exports.b = 2;\n  return module;\n}\n",
+    );
+    assert_eq!(named_exports(&info), vec!["f"]);
+    assert!(!info.has_cjs_exports);
+}
+
+#[test]
+fn exports_parameter_and_module_var_stay_cjs_export_objects() {
+    let info = parse_source(
+        "var exports = module.exports = {};\nexports.a = 1;\n(function (exports) {\n  exports.b = 2;\n})(exports);\nfunction g() {\n  const exports = {};\n  return exports;\n}\nexports.c = g;\nif (true) {\n  var exports = module.exports;\n  exports.d = 4;\n}\n",
+    );
+    let mut names = named_exports(&info);
+    names.sort();
+    assert_eq!(names, vec!["a", "b", "c", "d"]);
+    assert!(info.has_cjs_exports);
+}

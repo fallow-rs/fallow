@@ -11,7 +11,7 @@ impl<'a> ModuleInfoExtractor {
             self.structured_namespace_reference_spans
                 .insert(callee.span);
         }
-        if Self::is_cjs_es_module_marker_call(expr) {
+        if self.is_cjs_es_module_marker_call(expr) {
             self.has_cjs_es_module_marker = true;
             self.cjs_single_static_object_map = false;
         }
@@ -161,7 +161,7 @@ impl<'a> ModuleInfoExtractor {
             self.record_member_assigned_function(member, &expr.right);
         }
         if !matches!(expr.left, AssignmentTarget::StaticMemberExpression(_))
-            && Self::assignment_target_mutates_cjs_exports(&expr.left)
+            && self.assignment_target_mutates_cjs_exports(&expr.left)
         {
             self.record_cjs_assignment(false);
         }
