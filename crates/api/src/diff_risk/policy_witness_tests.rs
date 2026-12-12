@@ -290,3 +290,21 @@ fn a_plan_without_an_evaluator_is_unknown() {
         "boundaries: the surface does not evaluate the policy"
     );
 }
+
+#[test]
+fn each_alias_of_a_policy_rule_counts() {
+    for rule in POLICY_RULES {
+        let names = super::super::rule_severity::key_names(rule);
+        assert!(names.len() > 1, "{rule} has no alias");
+        for name in names {
+            let config = |severity: &str| {
+                format!(r#"{{"boundaries": {{"zones": []}}, "rules": {{"{name}": "{severity}"}}}}"#)
+            };
+            let plan = plan_of(&root(&config("error")), &root(&config("warn")));
+            assert!(
+                plan.is_some_and(|plan| plan.changes[0].key == "rules"),
+                "{name}"
+            );
+        }
+    }
+}
