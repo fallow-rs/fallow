@@ -1245,7 +1245,11 @@ Each mutant run has two time limits:
   a new one, and dry-runs again.
 - `loop_budget_ms` is `1.5` times the same dry-run time, plus 500 ms. It is
   part of the `run` request. The Vitest, `node:test`, and `bun test` adapters
-  check it.
+  check it. The fixed 500 ms also covers CPU work that the dry run did not
+  measure for the covering tests. An example is a fixture that an earlier
+  test of the file prepared in the dry run: the mutant run of the covering
+  test alone prepares it again. With a fixed part of 100 ms, such a mutant
+  with no change in behavior became a final `timeout` (issue #6075).
 
 A synchronous endless loop blocks the test worker, so the test timeout of
 the runner cannot stop it. In a mutant run, each instrumented site calls the
@@ -1262,7 +1266,8 @@ stays alive, so the next mutant needs no new companion and no new dry run.
   other processes on the host does not count, and fake timers in a test do
   not move the clock. A runtime without `process.threadCpuUsage` (Node
   before 22.19 and 23.9, or browser mode) uses the wall time. Its loop
-  timeout has no `loop_timeout` flag, so it always gets the retry.
+  timeout has no `loop_timeout` flag, so it never settles at once. It gets
+  the load check, and the retry when the load check does not settle it.
 - A loop through code with no instrumented site, such as test code or a
   dependency, still waits for the watchdog. So does a loop outside a test:
   at module scope (each static mutant), or in a `beforeAll` or `afterAll`
@@ -1499,8 +1504,9 @@ exception (see [Timeouts](#timeouts)).
   and `killed` both count as detected, so the score does not change
   (issue #5561).
 - A real infinite loop through instrumented code gets no retry when its
-  covering tests take 200 ms or less. Else its retry costs twice
-  `loop_budget_ms`. A retry of another infinite loop costs two more
+  covering tests take more than 0 ms and at most 200 ms. Else it gets the
+  load check. Its retry costs twice `loop_budget_ms`, and it runs only when
+  the load check does not settle the timeout. A retry of another infinite loop costs two more
   timeout windows.
 - A `runtime_error` retry takes the mutant out of the score, also after a
   first `timeout`. The completion is then `partial` (`runtime-error`).
