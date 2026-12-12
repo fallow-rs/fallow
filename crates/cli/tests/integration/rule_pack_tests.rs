@@ -336,13 +336,68 @@ fn rule_pack_test_traces_the_local_name_of_an_aliased_require() {
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let json = parse_json(&output);
-    let matched: Vec<(String, String)> = json["findings"]
+    let mut matched: Vec<(String, u64, String)> = json["findings"]
         .as_array()
         .expect("findings array")
         .iter()
         .map(|finding| {
             (
                 finding["path"].as_str().unwrap_or_default().to_string(),
+                finding["line"].as_u64().unwrap_or_default(),
+                finding["matched"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    matched.sort();
+    assert_eq!(
+        matched,
+        [
+            (
+                "src/aliased-require.ts".to_string(),
+                4,
+                "shell: run".to_string()
+            ),
+            (
+                "src/shadowed-import.ts".to_string(),
+                27,
+                "shell: run".to_string()
+            ),
+            (
+                "src/shadowed-import.ts".to_string(),
+                28,
+                "shell: cp.exec".to_string()
+            ),
+            (
+                "src/shadowed-wrapped.ts".to_string(),
+                20,
+                "shell: run".to_string()
+            ),
+            ("src/split.vue".to_string(), 5, "shell: run".to_string()),
+        ],
+        "only a callee that the require() or import binding reaches is a shell call; \
+         a parameter, a catch parameter or an inner const with the import name hides the import, \
+         also behind a comment, a type assertion or in another script block"
+    );
+}
+
+#[test]
+fn rule_pack_banned_call_skips_a_constructor_that_hides_an_import() {
+    let output = crate::common::run_fallow(
+        "rule-pack",
+        "policy-node-bindings",
+        &["test", "packs/no-worker.jsonc", "--format", "json"],
+    );
+
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let json = parse_json(&output);
+    let matched: Vec<(String, u64, String)> = json["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .map(|finding| {
+            (
+                finding["path"].as_str().unwrap_or_default().to_string(),
+                finding["line"].as_u64().unwrap_or_default(),
                 finding["matched"].as_str().unwrap_or_default().to_string(),
             )
         })
@@ -350,10 +405,11 @@ fn rule_pack_test_traces_the_local_name_of_an_aliased_require() {
     assert_eq!(
         matched,
         [(
-            "src/aliased-require.ts".to_string(),
-            "shell: run".to_string()
+            "src/shadowed-wrapped.ts".to_string(),
+            21,
+            "new W".to_string()
         )],
-        "only the local name of the aliased require() binding is a shell call"
+        "a parameter with the name of the Worker import is not the import"
     );
 }
 

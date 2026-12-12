@@ -6,6 +6,9 @@ pub(super) struct SfcScriptMergeInput<'a> {
     pub(super) script: &'a SfcScript,
     /// Whether the SFC has a Vue `<script setup>` block.
     pub(super) has_setup_script: bool,
+    /// Whether the SFC has more than one script block, so another block can
+    /// import a name that a binding of this block hides.
+    pub(super) shares_imports: bool,
     pub(super) combined: &'a mut ModuleInfo,
     pub(super) shared_scope_references: &'a mut SharedScopeReferences,
     pub(super) template_visible_imports: &'a mut FxHashSet<String>,
@@ -36,6 +39,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     let parser_return = parse_script(&allocator, script, input);
     let mut extractor = ModuleInfoExtractor::new();
     extractor.sfc_script = true;
+    extractor.sfc_shares_imports = input.shares_imports;
     extractor.skip_security = !input.gates.security;
     extractor.set_top_level_is_component_body(is_template_visible_script(input.kind, input.script));
     extractor.set_template_reads_root(

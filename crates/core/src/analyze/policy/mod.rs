@@ -53,8 +53,13 @@ impl CompiledRule<'_> {
     /// Whether any callee pattern matches the written callee path, the path
     /// with leading `globalThis.` prefixes stripped, or its import-resolved
     /// canonical form (shared with `boundaries.calls.forbidden`).
-    fn matches_callee(&self, module: &ModuleInfo, callee_path: &str) -> bool {
-        first_matching_pattern(&self.callee_patterns, callee_path, module).is_some()
+    fn matches_callee(&self, module: &ModuleInfo, callee_use: &CalleeUse) -> bool {
+        first_matching_pattern(
+            &self.callee_patterns,
+            fallow_security::WrittenCallee::of_callee_use(callee_use),
+            module,
+        )
+        .is_some()
     }
 }
 
@@ -898,7 +903,11 @@ fn collect_banned_effects(input: &mut PolicyCollectionInput<'_>) {
             }
             let severity = wire_severity(rule.effective_severity(input.master))?;
             let effect = (*callee_effect.get_or_insert_with(|| {
-                effect_for_callee(input.module, &callee_use.callee_path, input.declared_deps)
+                effect_for_callee(
+                    input.module,
+                    fallow_security::WrittenCallee::of_callee_use(callee_use),
+                    input.declared_deps,
+                )
             }))?;
             rule.effects
                 .contains(&effect)
@@ -963,7 +972,7 @@ fn collect_banned_calls(input: &mut PolicyCollectionInput<'_>) {
                 return None;
             }
             let severity = wire_severity(rule.effective_severity(input.master))?;
-            rule.matches_callee(input.module, &callee_use.callee_path)
+            rule.matches_callee(input.module, callee_use)
                 .then_some((rule, severity))
         });
         let Some((rule, severity)) = matched else {
@@ -981,13 +990,15 @@ fn collect_banned_calls(input: &mut PolicyCollectionInput<'_>) {
     }
 }
 
-fn effect_for_callee(
+fn effect_for_callee<'c>(
     module: &ModuleInfo,
-    callee_path: &str,
+    callee: impl Into<fallow_security::WrittenCallee<'c>>,
     declared_deps: &FxHashSet<String>,
 ) -> Option<EffectKind> {
+    let callee = callee.into();
+    let callee_path = callee.path();
     let catalogue = fallow_security::catalogue();
-    let alias = fallow_security::AliasedCallee::find(module, callee_path);
+    let alias = fallow_security::AliasedCallee::find(module, callee);
     // A row matches the alias path or the written path, so the candidates of
     // both keep the first-match order of the full catalogue.
     let written_paths: &[&str] = match &alias {
@@ -997,22 +1008,24 @@ fn effect_for_callee(
     let written = catalogue
         .matchers_for_callee_paths(written_paths)
         .find(|matcher| {
-            matcher_matches_callee(matcher, module, callee_path, alias.as_ref(), declared_deps)
+            matcher_matches_callee(matcher, module, callee, alias.as_ref(), declared_deps)
         })
         .map(|matcher| matcher.effect);
     if written.is_some() {
         return written;
     }
     [
-        canonical_callee_path(module, callee_path),
-        node_binding_callee_path(module, callee_path),
+        canonical_callee_path(module, callee),
+        node_binding_callee_path(module, callee),
     ]
     .into_iter()
     .flatten()
     .find_map(|path| {
         catalogue
             .matchers_for_callee_paths(&[path.as_str()])
-            .find(|matcher| matcher_matches_callee(matcher, module, &path, None, declared_deps))
+            .find(|matcher| {
+                matcher_matches_callee(matcher, module, path.as_str(), None, declared_deps)
+            })
             .map(|matcher| matcher.effect)
     })
 }
@@ -1021,8 +1034,15 @@ fn effect_for_callee(
 /// ES import or a `require()` binds to a module in
 /// [`NODE_BINDING_MODULES`](fallow_types::security_sinks::NODE_BINDING_MODULES).
 /// The extractor writes the same path for a sink site, and the catalogue
-/// rows of those modules match only that path.
-fn node_binding_callee_path(module: &ModuleInfo, callee_path: &str) -> Option<String> {
+/// rows of those modules match only that path. A callee whose root resolves
+/// to a local binding with the name of an ES import does not use the import.
+/// A `require()` with that name can then bind another function of the module,
+/// so the callee gets no path.
+fn node_binding_callee_path(
+    module: &ModuleInfo,
+    callee: fallow_security::WrittenCallee<'_>,
+) -> Option<String> {
+    let callee_path = callee.path();
     let (head, rest) = match callee_path.split_once('.') {
         Some((head, rest)) => (head, Some(rest)),
         None => (callee_path, None),
@@ -1046,6 +1066,9 @@ fn node_binding_callee_path(module: &ModuleInfo, callee_path: &str) -> Option<St
         .iter()
         .find(|import| import.local_name == head && !import.is_type_only)
     {
+        if callee.root_local() {
+            return None;
+        }
         let root = node_binding_module(&import.source)?;
         return match &import.imported_name {
             ImportedName::Named(imported) => join(root, Some(imported)),
@@ -1079,25 +1102,26 @@ fn is_call_row(matcher: &super::security::Matcher) -> bool {
     )
 }
 
-fn matcher_matches_callee(
+fn matcher_matches_callee<'c>(
     matcher: &super::security::Matcher,
     module: &ModuleInfo,
-    callee_path: &str,
+    callee: impl Into<fallow_security::WrittenCallee<'c>>,
     alias: Option<&fallow_security::AliasedCallee<'_>>,
     declared_deps: &FxHashSet<String>,
 ) -> bool {
+    let callee = callee.into();
     // `banned-effect` reads calls only, so a row for another operation on the
     // same path (`el.innerHTML = x`) does not classify `el.innerHTML()`.
     // The pattern check is the cheapest, and the provenance check scans the
     // imports of the module, so the checks run in that order.
     is_call_row(matcher)
         && matcher
-            .first_matching_pattern(matcher.pattern_callee_path(callee_path, alias))
+            .first_matching_pattern(matcher.pattern_callee_path(callee.path(), alias))
             .is_some()
         && matcher.enabler_satisfied(declared_deps)
         && matcher.provenance_satisfied(
             module,
-            callee_path,
+            callee,
             fallow_security::ProvenanceBindings::ImportsAndRequires,
         )
 }

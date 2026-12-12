@@ -3,7 +3,7 @@ mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
     BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
-    local_callee_roots, module_binding_reference_spans, proof_scope_facts,
+    local_callee_roots, local_callee_use_sites, module_binding_reference_spans, proof_scope_facts,
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
@@ -1464,6 +1464,8 @@ pub struct SemanticUsage {
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The sink callee roots that resolve to a declared non-import binding.
     local_sink_callee_roots: rustc_hash::FxHashSet<Span>,
+    /// The callee-use sites whose root identifier hides a value import.
+    local_callee_use_sites: rustc_hash::FxHashSet<u32>,
     /// The module binding candidate spans that no binding declares.
     unresolved_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The value wrapper names, such as `Promise`, of the top-level type bindings.
@@ -1544,6 +1546,7 @@ struct SemanticReferenceCandidates<'a> {
     /// the value wrapper names that its top-level bindings declare.
     block_wrappers: bool,
     sink_callee_roots: &'a [crate::visitor::SinkCalleeRoot],
+    callee_uses: semantic_attachment::CalleeUseScope<'a>,
 }
 
 #[derive(Default)]
@@ -1734,6 +1737,7 @@ fn compute_semantic_usage_with_candidates(
         mock_api_reference_spans,
         module_binding_reference_spans,
         local_sink_callee_roots: local_callee_roots(&semantic, candidates.sink_callee_roots),
+        local_callee_use_sites: local_callee_use_sites(&semantic, imports, &candidates.callee_uses),
         unresolved_reference_spans,
         root_value_wrappers,
         subclass_binding_reference_spans: subclass.bindings,
@@ -1965,6 +1969,11 @@ pub fn compute_import_binding_usage(
             proof_roots: false,
             block_wrappers: false,
             sink_callee_roots: &[],
+            callee_uses: semantic_attachment::CalleeUseScope {
+                uses: &[],
+                root_starts: &[],
+                sfc_block: false,
+            },
         },
     );
     // The exported form is exempt, exactly as it is on the extractor path, but

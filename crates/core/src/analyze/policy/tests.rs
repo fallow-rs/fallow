@@ -236,6 +236,7 @@ fn callee(path: &str, span_start: u32) -> CalleeUse {
         callee_path: path.to_string(),
         span_starts: vec![span_start],
         is_new: false,
+        root_local: false,
     }
 }
 
@@ -1669,6 +1670,76 @@ fn banned_effect_matches_a_named_node_module_import() {
     );
 }
 
+fn local_callee(path: &str, span_start: u32) -> CalleeUse {
+    CalleeUse {
+        root_local: true,
+        ..callee(path, span_start)
+    }
+}
+
+#[test]
+fn banned_effect_ignores_a_local_root_that_hides_an_import() {
+    // `go` is a parameter at 0 and the React Router import at 10 (#6108).
+    let module = module(
+        0,
+        vec![local_callee("go", 0), callee("go", 10)],
+        vec![import(
+            "react-router",
+            ImportedName::Named("redirect".to_string()),
+            "go",
+            false,
+        )],
+    );
+
+    assert_eq!(
+        banned_effect_matches(EffectKind::Network, module),
+        ["network: go"]
+    );
+}
+
+#[test]
+fn banned_effect_ignores_a_local_root_with_the_name_of_a_node_import() {
+    let module = module(
+        0,
+        vec![local_callee("exec", 0)],
+        vec![import(
+            "node:child_process",
+            ImportedName::Named("exec".to_string()),
+            "exec",
+            false,
+        )],
+    );
+
+    assert!(banned_effect_matches(EffectKind::Shell, module).is_empty());
+}
+
+#[test]
+fn banned_call_ignores_the_canonical_path_of_a_hidden_import() {
+    let root = PathBuf::from("/tmp/policy-test");
+    let config = make_config(
+        root.clone(),
+        vec![pack(vec![banned_call("no-exec", &["child_process.*"])])],
+        Severity::Warn,
+    );
+    let graph = build_graph(&root, &["src/app.ts"]);
+    let modules = vec![module(
+        0,
+        vec![local_callee("execSync", 0)],
+        vec![import(
+            "node:child_process",
+            ImportedName::Named("execSync".to_string()),
+            "execSync",
+            false,
+        )],
+    )];
+    let suppressions = SuppressionContext::empty();
+    let line_offsets = FxHashMap::default();
+
+    let violations =
+        find_policy_violations(&graph, &modules, &config, &suppressions, &line_offsets);
+    assert!(violations.is_empty());
+}
+
 #[test]
 fn banned_effect_matches_a_destructured_node_module_require() {
     let mut shell = module(0, vec![callee("execSync", 0)], Vec::new());
@@ -1831,7 +1902,7 @@ fn effect_by_full_scan(
     }
     [
         super::super::boundary_calls::canonical_callee_path(module, callee_path),
-        super::node_binding_callee_path(module, callee_path),
+        super::node_binding_callee_path(module, callee_path.into()),
     ]
     .into_iter()
     .flatten()
@@ -1956,7 +2027,7 @@ fn effect_lookup_agrees_with_a_full_catalogue_scan() {
                     for deps in &dep_sets {
                         let expected = effect_by_full_scan(module, path, deps);
                         assert_eq!(
-                            super::effect_for_callee(module, path, deps),
+                            super::effect_for_callee(module, path.as_str(), deps),
                             expected,
                             "path {path} with imports {:?} and requires {:?}",
                             module.imports,

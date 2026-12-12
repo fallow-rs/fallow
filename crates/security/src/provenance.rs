@@ -6,7 +6,7 @@
 //! name such as `get` never counts as `https.get` in a module that does not
 //! import `node:https`.
 
-use fallow_types::extract::{ImportedName, ModuleInfo, SinkSite};
+use fallow_types::extract::{CalleeUse, ImportedName, ModuleInfo, SinkSite};
 
 use crate::Matcher;
 
@@ -51,6 +51,29 @@ impl<'a> WrittenCallee<'a> {
             path: &site.callee_path,
             root_local: site.callee_root_local,
         }
+    }
+
+    /// A callee use of the callee rules, with the scope fact of the
+    /// extractor (see [`CalleeUse::root_local`]).
+    #[must_use]
+    pub fn of_callee_use(callee: &'a CalleeUse) -> Self {
+        Self {
+            path: &callee.callee_path,
+            root_local: callee.root_local,
+        }
+    }
+
+    /// The callee path as written.
+    #[must_use]
+    pub const fn path(self) -> &'a str {
+        self.path
+    }
+
+    /// Whether the leading identifier resolves to a declared binding that is
+    /// not an import.
+    #[must_use]
+    pub const fn root_local(self) -> bool {
+        self.root_local
     }
 
     /// The leading identifier of the path, and the rest from the first `.`.

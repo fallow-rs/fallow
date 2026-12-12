@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "no-worker",
+  "rules": [
+    {
+      "id": "no-worker",
+      "kind": "banned-call",
+      "callees": ["worker_threads.Worker"],
+      "message": "Use the shared pool."
+    }
+  ]
+}

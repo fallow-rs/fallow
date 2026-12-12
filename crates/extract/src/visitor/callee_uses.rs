@@ -24,6 +24,7 @@ impl ModuleInfoExtractor {
         match callee {
             Expression::Identifier(ident) => {
                 crate::cost::walk_step();
+                self.note_callee_root(span_start, ident.span.start);
                 self.push_callee_use_str(ident.name.as_str(), span_start, is_new);
                 return;
             }
@@ -40,6 +41,7 @@ impl ModuleInfoExtractor {
                         if let Ok(path) = std::str::from_utf8(&buf[..len]) {
                             crate::cost::walk_step();
                             crate::cost::walk_step();
+                            self.note_callee_root(span_start, object.span.start);
                             self.push_callee_use_str(path, span_start, is_new);
                             return;
                         }
@@ -49,9 +51,12 @@ impl ModuleInfoExtractor {
             _ => {}
         }
 
-        let Some(callee_path) = flatten_callee_use_path(callee) else {
+        let Some((callee_path, root_start)) = flatten_callee_use_path(callee) else {
             return;
         };
+        if let Some(root_start) = root_start {
+            self.note_callee_root(span_start, root_start);
+        }
         let index = if is_new {
             &mut self.callee_new_index
         } else {
@@ -67,7 +72,63 @@ impl ModuleInfoExtractor {
             callee_path,
             span_starts: vec![span_start],
             is_new,
+            root_local: false,
         });
+    }
+
+    /// Keep the start of the root identifier of a site when it is not the
+    /// start of the site: a `new` expression, a parenthesized callee or a
+    /// type assertion. Most sites start with their root, so the list stays
+    /// short.
+    fn note_callee_root(&mut self, site_start: u32, root_start: u32) {
+        if site_start != root_start {
+            self.callee_root_starts.push((site_start, root_start));
+        }
+    }
+
+    /// The callee uses that the semantic pass checks for a local root.
+    pub fn callee_uses(&self) -> &[CalleeUse] {
+        &self.callee_uses
+    }
+
+    /// The root identifier start of each site that does not start with its
+    /// root, as `(site start, root start)` pairs.
+    pub fn callee_root_starts(&self) -> &[(u32, u32)] {
+        &self.callee_root_starts
+    }
+
+    /// Move each site in `local` to an entry with `root_local` set, one entry
+    /// per path and form. A site whose root hides an import then does not
+    /// take the import in the callee rules.
+    pub fn split_local_callee_uses(&mut self, local: &rustc_hash::FxHashSet<u32>) {
+        if local.is_empty() {
+            return;
+        }
+        let mut moved = Vec::new();
+        for callee in &mut self.callee_uses {
+            let (local_sites, other_sites): (Vec<u32>, Vec<u32>) = callee
+                .span_starts
+                .iter()
+                .partition(|start| local.contains(start));
+            if local_sites.is_empty() {
+                continue;
+            }
+            callee.span_starts = other_sites;
+            moved.push(CalleeUse {
+                callee_path: callee.callee_path.clone(),
+                span_starts: local_sites,
+                is_new: callee.is_new,
+                root_local: true,
+            });
+        }
+        // An entry keeps at least one site. The retain moves the entries, so
+        // the path indices no longer apply, and a later site starts a new
+        // entry.
+        self.callee_uses
+            .retain(|callee| !callee.span_starts.is_empty());
+        self.callee_uses.append(&mut moved);
+        self.callee_call_index.clear();
+        self.callee_new_index.clear();
     }
 
     fn push_callee_use_str(&mut self, callee_path: &str, span_start: u32, is_new: bool) {
@@ -87,6 +148,7 @@ impl ModuleInfoExtractor {
             callee_path: owned,
             span_starts: vec![span_start],
             is_new,
+            root_local: false,
         });
     }
 }
@@ -104,13 +166,15 @@ impl ModuleInfoExtractor {
 ///   `obj['a.b']` and non-literal keys return `None`.
 /// - Parentheses and TypeScript wrappers (`x!`, `x as T`, `x satisfies T`, `<T>x`) do not
 ///   change the runtime callee, so the walk looks through them.
-fn flatten_callee_use_path(mut expr: &Expression<'_>) -> Option<String> {
+///
+/// The second value is the start of the root identifier, `None` for `this`.
+fn flatten_callee_use_path(mut expr: &Expression<'_>) -> Option<(String, Option<u32>)> {
     let mut properties = Vec::new();
-    let root = loop {
+    let (root, root_start) = loop {
         crate::cost::walk_step();
         match expr {
-            Expression::Identifier(ident) => break ident.name.as_str(),
-            Expression::ThisExpression(_) if properties.len() >= 2 => break "this",
+            Expression::Identifier(ident) => break (ident.name.as_str(), Some(ident.span.start)),
+            Expression::ThisExpression(_) if properties.len() >= 2 => break ("this", None),
             Expression::StaticMemberExpression(member) => {
                 properties.push(member.property.name.as_str());
                 expr = &member.object;
@@ -143,7 +207,7 @@ fn flatten_callee_use_path(mut expr: &Expression<'_>) -> Option<String> {
             _ => return None,
         }
     };
-    Some(join_member_path(root, &properties))
+    Some((join_member_path(root, &properties), root_start))
 }
 
 /// Extract a valid JavaScript identifier name from a static string-literal

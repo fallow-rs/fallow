@@ -36,9 +36,15 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             proof_roots: !extractor.proof_root_candidates().is_empty(),
             block_wrappers: extractor.sfc_script,
             sink_callee_roots: extractor.sink_callee_roots(),
+            callee_uses: CalleeUseScope {
+                uses: extractor.callee_uses(),
+                root_starts: extractor.callee_root_starts(),
+                sfc_block: extractor.sfc_shares_imports,
+            },
         },
     );
     extractor.mark_local_sink_callees(&semantic_usage.local_sink_callee_roots);
+    extractor.split_local_callee_uses(&semantic_usage.local_callee_use_sites);
     extractor.resolve_computed_enum_key_uses(&semantic_usage.module_binding_reference_spans);
     extractor.resolve_namespace_whole_object_uses(&semantic_usage.module_binding_reference_spans);
     extractor.retain_module_scope_proof_roots(
@@ -304,4 +310,128 @@ fn binds_import(semantic: &oxc_semantic::Semantic<'_>, symbol: oxc_semantic::Sym
                     | AstKind::TSImportEqualsDeclaration(_)
             )
         })
+}
+
+/// The callee-use sites whose root identifier resolves to a declared binding
+/// that hides a value import with the same name (issue #6108).
+#[derive(Clone, Copy)]
+pub(super) struct CalleeUseScope<'a> {
+    pub(super) uses: &'a [fallow_types::extract::CalleeUse],
+    /// `(site start, root start)` of each site that does not start with its
+    /// root identifier.
+    pub(super) root_starts: &'a [(u32, u32)],
+    /// Whether the program is a script block of a component file with more
+    /// than one script block. Another block of the file can then import a
+    /// name that a binding of this block hides.
+    pub(super) sfc_block: bool,
+}
+
+/// The callee-use sites whose root identifier resolves to a declared binding
+/// that is not an import, while an import has the same name.
+///
+/// A site is a candidate when an import of this program binds its leading
+/// identifier and the root is not a reference of that import. In a script
+/// block of a component file, a leading identifier that no import of the
+/// block binds is also a candidate, because another block can import it.
+/// Most modules have no candidate, so the scan of the other symbols with the
+/// name runs only for a candidate.
+pub(super) fn local_callee_use_sites(
+    semantic: &oxc_semantic::Semantic<'_>,
+    imports: &[ImportInfo],
+    scope: &CalleeUseScope<'_>,
+) -> rustc_hash::FxHashSet<u32> {
+    let value_imports: rustc_hash::FxHashSet<&str> = imports
+        .iter()
+        .filter(|import| !import.is_type_only)
+        .map(|import| import.local_name.as_str())
+        .collect();
+    if scope.uses.is_empty() || (value_imports.is_empty() && !scope.sfc_block) {
+        return rustc_hash::FxHashSet::default();
+    }
+    let root_starts: rustc_hash::FxHashMap<u32, u32> = scope.root_starts.iter().copied().collect();
+    // The reference starts of the import that binds a leading identifier,
+    // or `None` when no import of this program binds it.
+    let mut import_references: rustc_hash::FxHashMap<&str, Option<rustc_hash::FxHashSet<u32>>> =
+        rustc_hash::FxHashMap::default();
+    // The root identifier start of each candidate site, and the site start.
+    let mut candidates: rustc_hash::FxHashMap<u32, u32> = rustc_hash::FxHashMap::default();
+    let mut names: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+    for callee in scope.uses {
+        let head = callee
+            .callee_path
+            .split_once('.')
+            .map_or(callee.callee_path.as_str(), |(head, _)| head);
+        if head == "this" {
+            continue;
+        }
+        let references = import_references.entry(head).or_insert_with(|| {
+            value_imports
+                .contains(head)
+                .then(|| import_reference_starts(semantic, head))
+                .flatten()
+        });
+        if references.is_none() && (!scope.sfc_block || value_imports.contains(head)) {
+            continue;
+        }
+        for &site in &callee.span_starts {
+            let root = root_starts.get(&site).copied().unwrap_or(site);
+            if references
+                .as_ref()
+                .is_none_or(|references| !references.contains(&root))
+            {
+                candidates.insert(root, site);
+                names.insert(head);
+            }
+        }
+    }
+    local_candidate_sites(semantic, &names, &candidates)
+}
+
+/// The reference starts of the module-scope import binding named `name`, or
+/// `None` when no import of this program declares it.
+fn import_reference_starts(
+    semantic: &oxc_semantic::Semantic<'_>,
+    name: &str,
+) -> Option<rustc_hash::FxHashSet<u32>> {
+    let scoping = semantic.scoping();
+    let nodes = semantic.nodes();
+    let symbol = scoping.get_binding(scoping.root_scope_id(), oxc_str::Ident::from(name))?;
+    binds_import(semantic, symbol).then(|| {
+        scoping
+            .get_resolved_references(symbol)
+            .filter_map(|reference| match nodes.kind(reference.node_id()) {
+                AstKind::IdentifierReference(identifier) => Some(identifier.span.start),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// The sites of the candidates whose root resolves to a declared binding
+/// with one of `names` that is not an import. `candidates` maps a root
+/// identifier start to its site start.
+fn local_candidate_sites(
+    semantic: &oxc_semantic::Semantic<'_>,
+    names: &rustc_hash::FxHashSet<&str>,
+    candidates: &rustc_hash::FxHashMap<u32, u32>,
+) -> rustc_hash::FxHashSet<u32> {
+    let mut local = rustc_hash::FxHashSet::default();
+    if candidates.is_empty() {
+        return local;
+    }
+    let scoping = semantic.scoping();
+    let nodes = semantic.nodes();
+    for symbol in scoping.symbol_ids() {
+        if !names.contains(scoping.symbol_name(symbol)) || binds_import(semantic, symbol) {
+            continue;
+        }
+        for reference in scoping.get_resolved_references(symbol) {
+            if let AstKind::IdentifierReference(identifier) = nodes.kind(reference.node_id())
+                && let Some(&site) = candidates.get(&identifier.span.start)
+            {
+                local.insert(site);
+            }
+        }
+    }
+    local
 }
