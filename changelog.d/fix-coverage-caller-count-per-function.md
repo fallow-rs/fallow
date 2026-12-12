@@ -1,0 +1,3 @@
+### Fixed
+
+- **`health --runtime-coverage` counts the importers of each function, not of its file.** `caller_count` counted every file that imports the module of the function. It now counts only the files that import the export that binds the function. Test, mock, story, fixture and benchmark files do not count, and a file with no function does not count. The local count and the `risk_band` now agree with Fallow Cloud, so `coverage analyze --cloud` shows one count for rows that the CLI fills and rows that the cloud fills. A class method, a callback and a getter get no importers, because an import names the class or the function that holds them. ([#6296](https://github.com/fallow-rs/fallow/issues/6296))

@@ -561,7 +561,7 @@ fn static_function(input: StaticFunctionInput<'_>) -> StaticFunction {
     )
 }
 
-fn build_request(
+pub(super) fn build_request(
     options: &RuntimeCoverageOptions,
     input: &RuntimeCoverageAnalysisInput<'_>,
     static_signals: &StaticSignalIndex,
@@ -585,7 +585,9 @@ fn build_static_files(
 ) -> (Vec<StaticFile>, FunctionLocations) {
     let mut files = Vec::new();
     let mut locations = FxHashMap::default();
-    let graph = input.analysis_output.graph.as_ref();
+    let callers = super::coverage_callers::CallerIndex::new(input, |module, path, relative| {
+        module_is_eligible(input, module, path, relative)
+    });
     let codeowners = crate::codeowners::CodeOwners::load(input.root, input.codeowners_path).ok();
     for module in input.modules {
         let Some(&path) = input.file_paths.get(&module.file_id) else {
@@ -598,8 +600,6 @@ fn build_static_files(
         let canonical_path = input
             .istanbul_coverage
             .map(|_| dunce::canonicalize(path).unwrap_or_else(|_| path.clone()));
-        let caller_count = graph.map_or(0_usize, |g| g.direct_importer_count(module.file_id));
-        let caller_count = u32::try_from(caller_count).unwrap_or(u32::MAX);
         let owner_count = codeowners
             .as_ref()
             .map(|co| co.owner_count_of(relative).unwrap_or(0));
@@ -625,7 +625,7 @@ fn build_static_files(
                     static_signals,
                     istanbul_coverage: input.istanbul_coverage,
                     relative_posix: &relative_posix,
-                    caller_count,
+                    caller_count: callers.caller_count(module.file_id, &relative_posix, function),
                     owner_count,
                 })
             })

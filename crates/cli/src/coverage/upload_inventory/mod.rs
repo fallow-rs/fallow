@@ -565,7 +565,7 @@ fn normalize_path_prefix(raw: Option<&str>) -> Result<Option<String>, UploadErro
 
 /// Whether the inventory walker can parse this file. Shared with the cloud
 /// analyze path, which walks the same tree to index instrumenter names.
-pub(super) fn extension_supported(path: &Path) -> bool {
+pub fn extension_supported(path: &Path) -> bool {
     if is_typescript_declaration(path) {
         return false;
     }

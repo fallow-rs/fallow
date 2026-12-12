@@ -9,6 +9,7 @@
 //! telemetry recording, exit-code gating, and human / machine rendering.
 
 pub mod coverage;
+mod coverage_callers;
 mod coverage_inputs;
 mod coverage_license;
 mod coverage_rows;

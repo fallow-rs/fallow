@@ -75,7 +75,7 @@ impl RetainedModuleGraph {
 
     /// Count direct importer modules for one file id.
     #[must_use]
-    pub fn direct_importer_count(&self, file_id: FileId) -> usize {
+    pub(crate) fn direct_importer_count(&self, file_id: FileId) -> usize {
         self.inner
             .reverse_deps
             .get(file_id.0 as usize)

@@ -12170,8 +12170,11 @@ function: string
  */
 line: number
 /**
- * Count of the files that import the function's file. `0` when
- * `risk_band` is `unknown`: the count is then not known.
+ * Count of the production files that import the function: files that
+ * import the export that binds the function. Test, mock, story, fixture
+ * and benchmark files do not count. A file with no function also does
+ * not count. Fallow Cloud counts the same files. `0` when `risk_band` is
+ * `unknown`: the count is then not known.
  */
 caller_count: number
 /**
