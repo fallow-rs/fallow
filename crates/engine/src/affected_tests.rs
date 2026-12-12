@@ -10,10 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
+use fallow_config::WorkspaceInfo;
 use fallow_graph::graph::ModuleGraph;
 use fallow_output::{
-    AffectedTestOutput, AffectedTestsListing, FullRunReasonOutput, UntestedChangeOutput,
-    UntestedChangeReason,
+    AffectedTestOutput, AffectedTestsListing, AffectedTestsWorkspace, FullRunReasonOutput,
+    UntestedChangeOutput, UntestedChangeReason,
 };
 use fallow_types::discover::{EntryPoint, EntryPointSource, FileId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -48,6 +49,10 @@ struct AffectedTestsInput<'a> {
     test_includes: Option<&'a crate::core_backend::BackendTestIncludes>,
     /// The `--base` ref, as the user gave it.
     base: &'a str,
+    /// The workspace packages of the project.
+    workspaces: &'a [WorkspaceInfo],
+    /// The `--workspace` package. `None` keeps the tests of every package.
+    workspace: Option<&'a WorkspaceInfo>,
 }
 
 /// The selection of a session, with the full test list for a full run.
@@ -56,7 +61,18 @@ pub struct AffectedTests {
     pub listing: AffectedTestsListing,
     /// Every test file that a test runner runs, sorted by root-relative
     /// path, when `listing.full_run_required` is true. Empty otherwise.
+    /// With a workspace, only the test files of that package.
     pub full_run_tests: Vec<String>,
+}
+
+/// The options of [`affected_tests_for_session`].
+pub struct AffectedTestsRequest<'a> {
+    /// Absolute paths of the changed files.
+    pub changed: &'a [PathBuf],
+    /// The `--base` ref, as the user gave it.
+    pub base: &'a str,
+    /// The `--workspace` package. `None` keeps the tests of every package.
+    pub workspace: Option<&'a WorkspaceInfo>,
 }
 
 /// Build the advisory test selection of a session for a set of changed files.
@@ -66,8 +82,7 @@ pub struct AffectedTests {
 /// Returns an error when the analysis or the plugin stage fails.
 pub fn affected_tests_for_session(
     session: &AnalysisSession,
-    changed: &[PathBuf],
-    base: &str,
+    request: &AffectedTestsRequest<'_>,
 ) -> crate::EngineResult<AffectedTests> {
     let artifacts = session.analyze_dead_code_with_shared_artifacts(false, true)?;
     let graph = artifacts
@@ -104,16 +119,26 @@ pub fn affected_tests_for_session(
         .iter()
         .map(|finding| finding.import.path.clone())
         .collect();
+    // Module paths are canonical, and a declared workspace root can be a
+    // symlink. Ownership compares canonical roots.
+    let canonical = |workspace: &WorkspaceInfo| WorkspaceInfo {
+        root: dunce::canonicalize(&workspace.root).unwrap_or_else(|_| workspace.root.clone()),
+        ..workspace.clone()
+    };
+    let workspaces: Vec<WorkspaceInfo> = session.workspaces().iter().map(canonical).collect();
+    let selected = request.workspace.map(canonical);
     Ok(affected_tests_listing(&AffectedTestsInput {
         root: session.root(),
         graph: graph.as_graph(),
         entry_points: inventory.entry_points.as_deref().unwrap_or_default(),
-        changed,
+        changed: request.changed,
         setup_files: &setup_files,
         imports: &imports,
         unresolved_import_files: &unresolved_import_files,
         test_includes: Some(&test_includes),
-        base,
+        base: request.base,
+        workspaces: &workspaces,
+        workspace: selected.as_ref(),
     }))
 }
 
@@ -160,7 +185,7 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
         }
     }
 
-    let tests = selected_tests(input, &sources, &runner_tests, &changed_modules);
+    let mut tests = selected_tests(input, &sources, &runner_tests, &changed_modules);
 
     let covered: FxHashSet<&str> = tests
         .iter()
@@ -181,12 +206,18 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
         }))
         .collect();
     untested_changes.sort_by(|a, b| a.path.cmp(&b.path));
+    // The workspace filter applies after the coverage check: a change that
+    // only the tests of another package reach is still tested.
+    if input.workspace.is_some() {
+        tests.retain(|test| in_selected_workspace(input, &input.root.join(&test.path)));
+    }
 
     let full_run_required = !full_run_reasons.is_empty();
     let mut full_run_tests: Vec<String> = if full_run_required {
         runner_tests
             .iter()
             .filter_map(|&id| graph.module(id))
+            .filter(|module| in_selected_workspace(input, &module.path))
             .map(|module| relative(&module.path, input.root))
             .collect()
     } else {
@@ -196,6 +227,10 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
     AffectedTests {
         listing: AffectedTestsListing {
             base: input.base.to_string(),
+            workspace: input.workspace.map(|workspace| AffectedTestsWorkspace {
+                name: workspace.name.clone(),
+                path: relative(&workspace.root, input.root),
+            }),
             full_run_required,
             full_run_reasons,
             test_count: tests.len(),
@@ -343,12 +378,31 @@ fn affected_test(
     changed_files.sort();
     Some(AffectedTestOutput {
         path: relative(&module.path, input.root),
+        workspace: owning_workspace(input.workspaces, &module.path)
+            .map(|workspace| workspace.name.clone()),
         source: sources
             .get(module.path.as_path())
             .cloned()
             .unwrap_or_else(|| EntryPointSource::TestFile.to_string()),
         changed_files,
         chain,
+    })
+}
+
+/// The workspace package with the deepest root that holds `path`. A
+/// package nested in another package owns its own files.
+fn owning_workspace<'a>(workspaces: &'a [WorkspaceInfo], path: &Path) -> Option<&'a WorkspaceInfo> {
+    workspaces
+        .iter()
+        .filter(|workspace| path.starts_with(&workspace.root))
+        .max_by_key(|workspace| workspace.root.components().count())
+}
+
+/// Whether the `--workspace` package owns `path`. True for every path
+/// without a selected package.
+fn in_selected_workspace(input: &AffectedTestsInput<'_>, path: &Path) -> bool {
+    input.workspace.is_none_or(|workspace| {
+        owning_workspace(input.workspaces, path).is_some_and(|owner| owner.root == workspace.root)
     })
 }
 

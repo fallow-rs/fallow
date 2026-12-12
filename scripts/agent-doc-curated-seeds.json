@@ -330,7 +330,7 @@
       "section": "commands",
       "row": "list",
       "column": "Key Flags",
-      "seed": "`--entry-points`, `--files`, `--plugins`, `--boundaries`, `--workspaces`, `--entry-weight`, `--affected-tests`, `path`"
+      "seed": "`--entry-points`, `--files`, `--plugins`, `--boundaries`, `--workspaces`, `--entry-weight`, `--affected-tests`, `--committed-only`"
     },
     {
       "section": "commands",

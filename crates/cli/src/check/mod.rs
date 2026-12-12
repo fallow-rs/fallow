@@ -29,6 +29,7 @@ pub mod requested_rules;
 pub mod rules;
 
 pub use filtering::resolve_workspace_scope;
+pub use filtering::resolve_workspace_scope_in;
 pub use filtering::try_get_changed_files;
 mod baseline_save;
 use baseline_save::save_baseline_file;

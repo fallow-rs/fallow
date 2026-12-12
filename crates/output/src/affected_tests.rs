@@ -13,8 +13,13 @@ use serde::Serialize;
 pub struct AffectedTestsListing {
     /// The git ref of `--base`. The changed files are the files that differ
     /// between the merge base of this ref and the working tree, untracked
-    /// files included.
+    /// files included. With `--committed-only`, the changed files are the
+    /// files that the commits from the merge base to `HEAD` change.
     pub base: String,
+    /// The `--workspace` package. `null` without the flag. With a package,
+    /// `tests` holds only the test files of that package, and the paths stay
+    /// relative to the project root.
+    pub workspace: Option<AffectedTestsWorkspace>,
     /// True when the diff touches a file that can change the result of any
     /// test: a lockfile, a `package.json`, a test runner config, a test setup
     /// file, a module that a runner config or a setup file imports, a `.env`
@@ -26,9 +31,11 @@ pub struct AffectedTestsListing {
     /// Number of rows in `tests`.
     pub test_count: usize,
     /// The test files that a test runner runs and that reach a changed file
-    /// through imports, sorted by path.
+    /// through imports, sorted by path. With `--workspace`, only the test
+    /// files of that workspace package.
     pub tests: Vec<AffectedTestOutput>,
-    /// Changed files that no selected test reaches, sorted by path.
+    /// Changed files that no test of the project reaches, sorted by path.
+    /// The `--workspace` filter does not change this list.
     pub untested_changes: Vec<UntestedChangeOutput>,
     /// Number of end-to-end spec files in the project: tests of a Playwright,
     /// Cypress, or WebdriverIO plugin that import that framework or sit below
@@ -38,12 +45,28 @@ pub struct AffectedTestsListing {
     pub e2e_spec_count: usize,
 }
 
+/// The package of [`AffectedTestsListing::workspace`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AffectedTestsWorkspace {
+    /// The package name, the value that `--workspace` accepts.
+    pub name: String,
+    /// Root-relative path of the package directory, with `/` separators.
+    /// Strip this prefix and a `/` from a test path to get the path that a
+    /// runner in the package directory reads.
+    pub path: String,
+}
+
 /// One test file of [`AffectedTestsListing::tests`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AffectedTestOutput {
     /// Root-relative path of the test file.
     pub path: String,
+    /// Name of the workspace package that holds the test file, the value
+    /// that `--workspace` accepts. `null` when no workspace package holds
+    /// the file, for example in a project without workspaces.
+    pub workspace: Option<String>,
     /// The source that declared the test entry point, as
     /// `fallow list --entry-points` reports it, for example `vitest`
     /// or `test file`.

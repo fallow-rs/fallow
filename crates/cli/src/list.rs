@@ -28,9 +28,9 @@ pub struct ListOptions<'a> {
     /// `--base <REF>` of `--entry-weight`: compare the eager closure of each
     /// runtime entry with this git ref. `None` skips the comparison.
     pub entry_weight_base: Option<&'a str>,
-    /// The `--base` ref of `--affected-tests`. `Some` exactly when the run
+    /// The arguments of `--affected-tests`. `Some` exactly when the run
     /// lists the affected tests.
-    pub affected_tests_base: Option<&'a str>,
+    pub affected_tests: Option<AffectedTestsArgs<'a>>,
     /// The resolved run of the command. `None` in a benchmark hook, which
     /// loads the config without production mode.
     pub run: crate::cli_production::DeadCodeRun<'a>,
@@ -39,6 +39,17 @@ pub struct ListOptions<'a> {
     /// plugins, boundaries metadata, and workspaces stay whole-project.
     /// `None` means whole-project scope.
     pub scope: Option<std::path::PathBuf>,
+}
+
+/// The arguments of `fallow list --affected-tests`.
+#[derive(Clone, Copy)]
+pub struct AffectedTestsArgs<'a> {
+    /// The `--base` ref.
+    pub base: &'a str,
+    /// `--committed-only`: read only the commits since the merge base.
+    pub committed_only: bool,
+    /// The `--workspace` patterns.
+    pub workspace: Option<&'a [String]>,
 }
 
 /// Owned listing data assembled by [`collect_list_data`] and borrowed by the
@@ -133,7 +144,7 @@ pub fn benchmark_list_json(
         entry_weight: false,
         entry_weight_gate: None,
         entry_weight_base: None,
-        affected_tests_base: None,
+        affected_tests: None,
         run: crate::cli_production::DeadCodeRun::resolved(&run),
         scope: None,
     };
@@ -173,7 +184,7 @@ pub fn benchmark_list_boundaries_json(
         entry_weight: false,
         entry_weight_gate: None,
         entry_weight_base: None,
-        affected_tests_base: None,
+        affected_tests: None,
         run: crate::cli_production::DeadCodeRun::resolved(&run),
         scope: None,
     };
@@ -240,7 +251,7 @@ fn collect_list_data(
     let need_plugin_result = opts.plugins || opts.entry_points || opts.entry_weight || show_all;
     let need_files = needs_file_discovery(opts.files, show_all, opts.entry_points, opts.boundaries)
         || opts.entry_weight
-        || opts.affected_tests_base.is_some();
+        || opts.affected_tests.is_some();
     // The workspace listing opens the session for its source walk too: the
     // walk records `skipped-source-dotdir` and the other walk diagnostics,
     // which degrade the analysis as much as an undeclared workspace does.
@@ -287,8 +298,8 @@ fn collect_list_data(
         )?),
         _ => None,
     };
-    let affected_tests = match (opts.affected_tests_base, session.as_ref()) {
-        (Some(base), Some(session)) => Some(affected_tests::collect(opts, session, base)?),
+    let affected_tests = match (opts.affected_tests, session.as_ref()) {
+        (Some(args), Some(session)) => Some(affected_tests::collect(opts, session, &args)?),
         _ => None,
     };
     let entry_points = if opts.entry_points || show_all {
@@ -450,7 +461,7 @@ const fn should_show_all(opts: &ListOptions<'_>) -> bool {
         && !opts.boundaries
         && !opts.workspaces
         && !opts.entry_weight
-        && opts.affected_tests_base.is_none()
+        && opts.affected_tests.is_none()
 }
 
 /// Determine whether file discovery is needed.
@@ -1155,7 +1166,7 @@ mod tests {
             entry_weight: false,
             entry_weight_gate: None,
             entry_weight_base: None,
-            affected_tests_base: None,
+            affected_tests: None,
             run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
                 &crate::cli_production::crate_dir(),
                 fallow_config::CommandKind::List,

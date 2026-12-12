@@ -753,8 +753,22 @@ pub enum Command {
         /// source file, or a source file with an unresolved or computed import,
         /// stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never
         /// listed. Requires `--base`; the other listing flags are refused.
+        ///
+        /// With `--workspace <NAME>`, stdout gets only the test files of that
+        /// package, relative to the package root, for a runner that starts in
+        /// the package directory.
         #[arg(long, help_heading = "Sections", conflicts_with_all = ["entry_points", "files", "plugins", "boundaries", "workspaces", "entry_weight"])]
         affected_tests: bool,
+
+        /// With `--affected-tests`, read only the commits from the merge base
+        /// of `--base` to `HEAD`.
+        ///
+        /// Changes in the working tree and untracked files do not count. Use
+        /// this flag in a pre-push hook that pushes `HEAD`: an edit that the
+        /// push does not carry then does not change the selection. Fallow
+        /// still reads the imports from the files on disk.
+        #[arg(long, help_heading = "Sections", requires = "affected_tests")]
+        committed_only: bool,
 
         /// Limit listed files, entry points, and entry weights to this file or
         /// directory (default: whole project). Fallow still builds the full

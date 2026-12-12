@@ -380,6 +380,10 @@ pub fn resolve_git_common_dir_and_toplevel(
     Ok((canonical(common), canonical(toplevel)))
 }
 
+#[path = "changed_files_committed.rs"]
+mod committed;
+pub use committed::{committed_changed_files_since, try_get_committed_renamed_files};
+
 /// Get files changed since a git ref.
 fn try_get_changed_files(
     root: &Path,
@@ -556,23 +560,10 @@ pub fn try_get_renamed_files(
 ) -> Result<Vec<RenamedFile>, ChangedFilesError> {
     validate_git_ref(git_ref).map_err(ChangedFilesError::InvalidRef)?;
     let toplevel = resolve_git_toplevel(root)?;
-    let range = format!("{git_ref}...HEAD");
     let (committed, working) = std::thread::scope(|scope| {
         let working =
             scope.spawn(|| collect_git_name_status(root, &toplevel, WORKING_TREE_RENAMES_ARGS));
-        let committed = collect_git_name_status(
-            root,
-            &toplevel,
-            &[
-                "diff",
-                "--name-status",
-                "-z",
-                "--find-renames",
-                "--end-of-options",
-                &range,
-                "--",
-            ],
-        );
+        let committed = committed::committed_name_status(root, &toplevel, git_ref);
         let working = working
             .join()
             .unwrap_or_else(|payload| std::panic::resume_unwind(payload));

@@ -148,8 +148,8 @@ mod verdict_facts;
 mod walkthrough_render;
 
 pub use affected_tests::{
-    AffectedTestOutput, AffectedTestsListing, FullRunReason, FullRunReasonOutput,
-    UntestedChangeOutput, UntestedChangeReason,
+    AffectedTestOutput, AffectedTestsListing, AffectedTestsWorkspace, FullRunReason,
+    FullRunReasonOutput, UntestedChangeOutput, UntestedChangeReason,
 };
 pub use analysis_sarif::{
     DuplicationSarifInput, annotate_sarif_results, build_duplication_sarif,

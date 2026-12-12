@@ -327,3 +327,205 @@ fn the_chain_avoids_a_module_that_the_test_mocks() {
         ])
     );
 }
+
+fn list_with(root: &Path, extra: &[&str]) -> crate::common::CommandOutput {
+    let mut args = vec![
+        "list",
+        "--affected-tests",
+        "--root",
+        root.to_str().unwrap(),
+        "--base",
+        "main",
+    ];
+    args.extend_from_slice(extra);
+    run_fallow_raw(&args)
+}
+
+#[test]
+fn committed_only_ignores_the_working_tree_and_untracked_files() {
+    let tmp = project();
+    git(tmp.path(), &["checkout", "-b", "feature"]);
+    write(
+        tmp.path(),
+        "src/util.ts",
+        "export const double = (n: number) => n + n;\n",
+    );
+    commit_all(tmp.path(), "util");
+    write(tmp.path(), "src/other.ts", "export const other = 2;\n");
+    write(tmp.path(), ".env.local", "API=1\n");
+    let output = list_with(
+        tmp.path(),
+        &["--committed-only", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let committed = parse_json(&output)["affected_tests"].clone();
+    assert_eq!(committed["full_run_required"], false, "{committed}");
+    assert_eq!(
+        test_paths(&committed),
+        ["tests/math.test.ts"],
+        "{committed}"
+    );
+    // Without the flag, the edit and the untracked file count.
+    let all = listing(tmp.path());
+    assert_eq!(all["full_run_required"], true, "{all}");
+}
+
+#[test]
+fn committed_only_ignores_an_uncommitted_rename() {
+    let tmp = project();
+    git(tmp.path(), &["mv", "src/other.ts", "src/renamed.ts"]);
+    let output = list_with(
+        tmp.path(),
+        &["--committed-only", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let listing = parse_json(&output)["affected_tests"].clone();
+    assert_eq!(reasons(&listing), Vec::<(&str, &str)>::new(), "{listing}");
+}
+
+/// A pnpm monorepo with a Vitest test in two packages, each test beside
+/// its source, committed on `main`.
+fn monorepo() -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name": "mono", "private": true, "devDependencies": {"vitest": "^3.0.0"}}"#,
+    );
+    write(root, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    for name in ["web", "api"] {
+        write(
+            root,
+            &format!("packages/{name}/package.json"),
+            &format!(r#"{{"name": "{name}", "devDependencies": {{"vitest": "^3.0.0"}}}}"#),
+        );
+        write(
+            root,
+            &format!("packages/{name}/src/lib.ts"),
+            "export const value = 1;\n",
+        );
+        write(
+            root,
+            &format!("packages/{name}/src/lib.test.ts"),
+            "import { test, expect } from 'vitest';\nimport { value } from './lib';\n\
+             test('value', () => expect(value).toBe(1));\n",
+        );
+    }
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    for name in ["web", "api"] {
+        write(
+            root,
+            &format!("packages/{name}/src/lib.ts"),
+            "export const value = 2;\n",
+        );
+    }
+    tmp
+}
+
+#[test]
+fn each_test_row_names_its_workspace() {
+    let tmp = monorepo();
+    let listing = listing(tmp.path());
+    let rows: Vec<(&str, &str)> = listing["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|test| {
+            (
+                test["path"].as_str().unwrap(),
+                test["workspace"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("packages/api/src/lib.test.ts", "api"),
+            ("packages/web/src/lib.test.ts", "web"),
+        ],
+        "{listing}"
+    );
+}
+
+#[test]
+fn workspace_lists_the_tests_of_one_package_relative_to_its_root() {
+    let tmp = monorepo();
+    let output = list_with(tmp.path(), &["--workspace", "web"]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(output.stdout.trim(), "src/lib.test.ts", "{}", output.stderr);
+
+    let output = list_with(
+        tmp.path(),
+        &["--workspace", "web", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let listing = parse_json(&output)["affected_tests"].clone();
+    assert_eq!(
+        test_paths(&listing),
+        ["packages/web/src/lib.test.ts"],
+        "{listing}"
+    );
+    assert_eq!(listing["test_count"], 1, "{listing}");
+    assert_eq!(
+        listing["workspace"],
+        serde_json::json!({"name": "web", "path": "packages/web"})
+    );
+    // The api tests still reach the api change, so it is not untested.
+    assert_eq!(
+        listing["untested_changes"],
+        serde_json::json!([]),
+        "{listing}"
+    );
+}
+
+#[test]
+fn workspace_full_run_lists_the_tests_of_that_package() {
+    let tmp = monorepo();
+    write(tmp.path(), "pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+    let output = list_with(tmp.path(), &["--workspace", "api"]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(output.stdout.trim(), "src/lib.test.ts", "{}", output.stderr);
+}
+
+#[test]
+fn workspace_that_matches_two_packages_is_an_input_error() {
+    let tmp = monorepo();
+    let output = list_with(tmp.path(), &["--workspace", "web,api"]);
+    assert_eq!(output.code, 2, "stdout: {}", output.stdout);
+    assert!(output.stderr.contains("one package"), "{}", output.stderr);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_workspace_root_owns_its_tests() {
+    let tmp = monorepo();
+    let root = tmp.path();
+    std::os::unix::fs::symlink("packages/web", root.join("linked-web")).unwrap();
+    write(root, "pnpm-workspace.yaml", "packages:\n  - 'linked-web'\n");
+    let output = list_with(root, &["--workspace", "web"]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(output.stdout.trim(), "src/lib.test.ts", "{}", output.stderr);
+}
+
+#[test]
+fn two_packages_with_one_name_filter_by_root() {
+    let tmp = monorepo();
+    write(
+        tmp.path(),
+        "packages/api/package.json",
+        r#"{"name": "web", "devDependencies": {"vitest": "^3.0.0"}}"#,
+    );
+    let output = list_with(
+        tmp.path(),
+        &["--workspace", "packages/web", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let listing = parse_json(&output)["affected_tests"].clone();
+    assert_eq!(
+        test_paths(&listing),
+        ["packages/web/src/lib.test.ts"],
+        "{listing}"
+    );
+}
