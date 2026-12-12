@@ -450,6 +450,7 @@ pub(super) fn plan(
             let packs = changed_packs(PackScan {
                 lists: [&base_side, &head_side],
                 root,
+                git_root,
                 changed_files,
                 read_base: &mut *read_base,
             });
@@ -516,6 +517,7 @@ struct PackScan<'a, 'r> {
     /// The `rulePacks` sides of the base and the head.
     lists: [&'a KeySide; 2],
     root: &'a Path,
+    git_root: &'a Path,
     changed_files: &'a FxHashSet<PathBuf>,
     read_base: &'r mut dyn FnMut(&Path) -> Option<String>,
 }
@@ -550,15 +552,18 @@ fn changed_packs(scan: PackScan<'_, '_>) -> Vec<(PathBuf, Option<String>)> {
     let read_base = scan.read_base;
     let mut packs = Vec::new();
     for abs in listed {
-        // A symlink in the head tree reads its target, and git stores the
-        // link text. The base text then comes from the target path.
-        let target = std::fs::symlink_metadata(&abs)
-            .is_ok_and(|meta| meta.file_type().is_symlink())
-            .then(|| dunce::canonicalize(&abs).ok())
-            .flatten()
-            .filter(|target| target.starts_with(scan.root));
-        let source = target.as_deref().unwrap_or(&abs);
-        if !scan.changed_files.contains(&abs) && !scan.changed_files.contains(source) {
+        // The real path follows each symlink on the way, also a symlinked
+        // folder. Git stores a symlink as its link text, so the base text
+        // comes from the real path. A pack that does not resolve to a file
+        // of the repository always compares, so the check fails closed.
+        let real = dunce::canonicalize(&abs)
+            .ok()
+            .filter(|real| real.starts_with(scan.git_root));
+        let source = real.as_deref().unwrap_or(&abs);
+        if real.is_some()
+            && !scan.changed_files.contains(&abs)
+            && !scan.changed_files.contains(source)
+        {
             continue;
         }
         let head_text = read_inside(scan.root, &abs);
