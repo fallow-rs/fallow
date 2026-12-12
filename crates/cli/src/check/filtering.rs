@@ -146,6 +146,28 @@ pub fn resolve_workspace_scope(
     .map_err(|err| emit_workspace_scope_error(err, output))
 }
 
+/// Resolve `--workspace` patterns against workspaces that the caller has
+/// already discovered, for example the workspaces of an analysis session.
+pub fn resolve_workspace_scope_in(
+    root: &Path,
+    patterns: &[String],
+    workspaces: &[fallow_config::WorkspaceInfo],
+    output: OutputFormat,
+) -> Result<WorkspaceScope, ExitCode> {
+    fallow_engine::workspace_scope::resolve_workspace_scope(root, Some(patterns), None, workspaces)
+        .map_err(|err| emit_workspace_scope_error(err, output))?
+        .ok_or_else(|| {
+            emit_workspace_scope_error(
+                WorkspaceScopeError::NoWorkspaces {
+                    mode: WorkspaceScopeMode::Workspace,
+                    patterns: patterns.to_vec(),
+                    git_ref: None,
+                },
+                output,
+            )
+        })
+}
+
 fn emit_workspace_scope_error(err: WorkspaceScopeError, output: OutputFormat) -> ExitCode {
     let msg = match err {
         WorkspaceScopeError::NoWorkspaces {

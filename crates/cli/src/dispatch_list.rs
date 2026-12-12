@@ -14,6 +14,7 @@ pub(super) fn dispatch_list_command(command: &Command, dispatch: &DispatchContex
             workspaces,
             entry_weight,
             affected_tests,
+            committed_only,
             path,
         } => {
             let scope = match crate::scope_path::resolve_command_scope(
@@ -34,6 +35,7 @@ pub(super) fn dispatch_list_command(command: &Command, dispatch: &DispatchContex
                     workspaces: *workspaces,
                     entry_weight: *entry_weight,
                     affected_tests: *affected_tests,
+                    committed_only: *committed_only,
                     scope,
                 },
             )
@@ -51,6 +53,7 @@ struct ListDispatchArgs {
     workspaces: bool,
     entry_weight: bool,
     affected_tests: bool,
+    committed_only: bool,
     scope: Option<std::path::PathBuf>,
 }
 
@@ -64,6 +67,7 @@ impl ListDispatchArgs {
             workspaces: true,
             entry_weight: false,
             affected_tests: false,
+            committed_only: false,
             scope: None,
         }
     }
@@ -104,6 +108,12 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
             dispatch.output,
         );
     }
+    if args.affected_tests && cli.changed_workspaces.is_some() {
+        return emit_input_error(
+            "list --affected-tests does not accept --changed-workspaces; pass one package with --workspace <NAME>",
+            dispatch.output,
+        );
+    }
     if cli.changed_since.is_some() && !args.entry_weight && !args.affected_tests && !args.workspaces
     {
         eprintln!(
@@ -131,7 +141,11 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         entry_weight: args.entry_weight,
         entry_weight_gate,
         entry_weight_base,
-        affected_tests_base,
+        affected_tests: affected_tests_base.map(|base| list::AffectedTestsArgs {
+            base,
+            committed_only: args.committed_only,
+            workspace: cli.workspace.as_deref(),
+        }),
         run: DeadCodeRun::new(&quiet, &pending),
         scope: args.scope.clone(),
     })
