@@ -14,7 +14,7 @@ fallow cloud logout
 | `--machine-name <NAME>` | Name of the machine on the key (`login` only). Default: the host name |
 | `--key-type <TYPE>` | `read` (default), `live` (uploads), `ingest` (browser beacon) or `server_ingest` (server beacon). Requires fallow 3.58.0 or later |
 | `--key-name <NAME>` | Name of the key in the Settings key list, 1 to 64 characters. The cloud adds `(fallow cloud login, <type>)` |
-| `--key-out <PATH>` | Write the key to this new file (mode 0600) instead of the credential store. Refuses a path that exists. Required for every type except `read` |
+| `--key-out <PATH>` | Write the key to this new file (mode 0600 on Unix) instead of the credential store. Refuses a path that exists. Required for every type except `read` |
 | `--api-url <URL>` | Fallow Cloud API base URL. Default: `$FALLOW_API_URL`, else `https://api.fallow.cloud` |
 
 Storage: the OS keychain (service `fallow-cloud`, account = the API base URL; `security` on macOS, `secret-tool` on Linux), else `~/.config/fallow/credentials` (mode 0600). `FALLOW_CREDENTIAL_STORE=file` skips the keychain; `FALLOW_CREDENTIAL_STORE=none` turns stored keys off. `logout` removes the stored key; the key stays valid until you revoke it in Settings.

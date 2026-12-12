@@ -103,7 +103,7 @@ pub struct LoginArgs {
 struct KeyRequest<'a> {
     kind: KeyType,
     name: Option<String>,
-    out: Option<&'a Path>,
+    out: Option<ReservedKeyFile<'a>>,
 }
 
 impl KeyRequest<'_> {
@@ -119,82 +119,130 @@ impl KeyRequest<'_> {
     }
 }
 
-/// Checks the key flags before the first request, so that a refusal does not
-/// leave a key in the cloud that this machine cannot store.
+/// Checks the key flags and creates the `--key-out` file before the first
+/// request, so that a refusal does not leave a key in the cloud that this
+/// machine cannot save.
 fn key_request(args: &LoginArgs) -> Result<KeyRequest<'_>, String> {
-    let key_name = args.key_name.as_deref().map(key_name).transpose()?;
-    let key_out = args.key_out.as_deref();
-    match key_out {
-        Some(path) => check_key_out(path)?,
+    let name = args.key_name.as_deref().map(key_name).transpose()?;
+    let out = match args.key_out.as_deref() {
+        Some(path) => Some(ReservedKeyFile::create(path)?),
         None if args.key_type != KeyType::Read => {
             return Err(format!(
                 "--key-type {} needs --key-out <PATH>: the CLI stores only a read key and never prints a key",
                 args.key_type.as_str()
             ));
         }
-        None => {}
-    }
+        None => None,
+    };
     Ok(KeyRequest {
         kind: args.key_type,
-        name: key_name,
-        out: key_out,
+        name,
+        out,
     })
 }
 
-/// The `--key-name` value as the cloud accepts it: 1 to 64 UTF-16 code units
-/// without control characters.
+/// The `--key-name` value as the cloud stores it: 1 to 64 UTF-16 code units
+/// without control characters. A run of spaces becomes one space, as in the
+/// cloud, so that the revoke hint names the key as the key list shows it.
 fn key_name(raw: &str) -> Result<String, String> {
-    let name = raw.trim();
-    if name.is_empty() || name.chars().any(char::is_control) {
+    let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() || raw.chars().any(char::is_control) {
         return Err("--key-name must contain 1 to 64 printable characters".to_owned());
     }
     if name.encode_utf16().count() > MAX_KEY_NAME_UNITS {
         return Err("--key-name must not be longer than 64 characters".to_owned());
     }
-    Ok(name.to_owned())
+    Ok(name)
 }
 
-/// Refuses a `--key-out` path that exists, or whose folder does not exist.
-fn check_key_out(path: &Path) -> Result<(), String> {
-    if path.symlink_metadata().is_ok() {
-        return Err(format!(
-            "--key-out {} already exists. Fallow does not overwrite a key file. Choose a new path.",
-            path.display()
-        ));
-    }
-    let parent = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    if !parent.is_dir() {
-        return Err(format!(
-            "the folder of --key-out {} does not exist",
-            path.display()
-        ));
-    }
-    Ok(())
+/// The `--key-out` file, created empty before the first request. The CLI
+/// removes the file again when the login ends without a key.
+struct ReservedKeyFile<'a> {
+    path: &'a Path,
+    /// `None` after [`ReservedKeyFile::write`] succeeded.
+    file: Option<std::fs::File>,
 }
 
-/// Writes `key` and a newline to the new file `path`, with mode 0600 on Unix.
-/// The open fails when the path exists, also when a symbolic link takes the
-/// path after [`check_key_out`].
-fn write_key_file(path: &Path, key: &str) -> Result<(), String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+impl<'a> ReservedKeyFile<'a> {
+    /// Creates the new file `path`, with mode 0600 on Unix. The create fails
+    /// when the path exists, also as a symbolic link, and when the folder is
+    /// missing or not writable.
+    fn create(path: &'a Path) -> Result<Self, String> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        match options.open(path) {
+            Ok(file) => Ok(Self {
+                path,
+                file: Some(file),
+            }),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+                "--key-out {} already exists. Fallow does not overwrite a key file. Choose a new path.",
+                path.display()
+            )),
+            Err(err) => Err(format!("cannot create --key-out {}: {err}", path.display())),
+        }
     }
-    let mut file = options
-        .open(path)
-        .map_err(|err| format!("cannot create {}: {err}", path.display()))?;
-    if let Err(err) = file.write_all(format!("{key}\n").as_bytes()) {
-        drop(file);
-        let _ = std::fs::remove_file(path);
-        return Err(format!("cannot write {}: {err}", path.display()));
+
+    /// Writes `key` and a newline to the file.
+    fn write(&mut self, key: &str) -> Result<(), String> {
+        let Some(mut file) = self.file.take() else {
+            return Err(format!("{} is already written", self.path.display()));
+        };
+        let written = file
+            .write_all(format!("{key}\n").as_bytes())
+            .and_then(|()| file.sync_all());
+        if let Err(err) = written {
+            drop(file);
+            let _ = std::fs::remove_file(self.path);
+            return Err(format!("cannot write {}: {err}", self.path.display()));
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+impl Drop for ReservedKeyFile<'_> {
+    fn drop(&mut self) {
+        if self.file.take().is_some() {
+            let _ = std::fs::remove_file(self.path);
+        }
+    }
+}
+
+/// Refuses a key whose token prefix or `type` is not the requested type, so
+/// that a key is never saved under the label of another type.
+fn check_issued_type(issued: &IssuedKey, kind: KeyType) -> Result<(), String> {
+    let type_matches = issued
+        .key_type
+        .as_deref()
+        .is_none_or(|key_type| key_type == kind.as_str());
+    if issued.key.starts_with(kind.token_prefix()) && type_matches {
+        return Ok(());
+    }
+    Err(format!(
+        "Fallow Cloud returned a key of another type than the requested `{}` key. No key was saved",
+        kind.as_str()
+    ))
+}
+
+/// The key prefix to show. The cloud prefix is used only when it is a short
+/// start of the key, so that a malformed answer cannot print the key.
+fn shown_prefix(issued: &IssuedKey, kind: KeyType) -> String {
+    let token = kind.token_prefix();
+    match issued.prefix.as_deref() {
+        Some(prefix)
+            if prefix.len() <= token.len() + 8
+                && prefix.len() < issued.key.len()
+                && issued.key.starts_with(prefix) =>
+        {
+            printable(prefix)
+        }
+        _ => token.to_owned(),
+    }
 }
 
 /// A `fallow cloud` subcommand.
@@ -251,6 +299,8 @@ struct IssuedKey {
     key: String,
     #[serde(default)]
     prefix: Option<String>,
+    #[serde(default, rename = "type")]
+    key_type: Option<String>,
     #[serde(default)]
     name: Option<String>,
 }
@@ -390,7 +440,7 @@ fn run_login(args: &LoginArgs, output: OutputFormat, json_style: JsonStyle) -> E
         Ok(name) => name,
         Err(message) => return emit_input_error(&message, output),
     };
-    let request = match key_request(args) {
+    let mut request = match key_request(args) {
         Ok(request) => request,
         Err(message) => return emit_input_error(&message, output),
     };
@@ -428,8 +478,11 @@ fn run_login(args: &LoginArgs, output: OutputFormat, json_style: JsonStyle) -> E
             output,
         );
     };
-    let saved = match request.out {
-        Some(path) => write_key_file(path, &issued.key).map(|()| SavedTo::KeyOut(path)),
+    if let Err(message) = check_issued_type(&issued, request.kind) {
+        return emit_input_error(&format!("{message}. {hint}"), output);
+    }
+    let saved = match request.out.as_mut() {
+        Some(file) => file.write(&issued.key).map(|()| SavedTo::KeyOut(file.path)),
         None => credentials::store_api_key(&base_url, &issued.key).map(SavedTo::Store),
     };
     match saved {
@@ -440,6 +493,13 @@ fn run_login(args: &LoginArgs, output: OutputFormat, json_style: JsonStyle) -> E
         ),
     }
 }
+
+/// The access of a `--key-out` file, as the success message states it. On
+/// Windows the file gets the access rights of its folder.
+#[cfg(unix)]
+const KEY_FILE_ACCESS: &str = " (mode 0600)";
+#[cfg(not(unix))]
+const KEY_FILE_ACCESS: &str = ". The file has the access rights of its folder";
 
 /// Where the login saved the key.
 #[derive(Clone, Copy)]
@@ -466,17 +526,14 @@ fn report_login(
             "status": "logged_in",
             "api_url": base_url,
             "key_type": key_type.as_str(),
-            "key_prefix": issued.prefix,
+            "key_prefix": shown_prefix(issued, key_type),
             "key_name": issued.name,
             "store": store,
             "key_out": key_out,
         });
         return crate::report::emit_report_json(&value, "cloud-login", json_style);
     }
-    let prefix = issued
-        .prefix
-        .as_deref()
-        .map_or_else(|| key_type.token_prefix().to_owned(), printable);
+    let prefix = shown_prefix(issued, key_type);
     let described = key_type.described();
     match saved {
         SavedTo::Store(source) => eprintln!(
@@ -484,7 +541,7 @@ fn report_login(
             source.label()
         ),
         SavedTo::KeyOut(path) => eprintln!(
-            "Logged in. Wrote {described} {prefix}... to {} (mode 0600).",
+            "Logged in. Wrote {described} {prefix}... to {}{KEY_FILE_ACCESS}.",
             path.display()
         ),
     }
@@ -992,6 +1049,7 @@ mod tests {
     #[test]
     fn a_key_name_must_fit_the_cloud_limits() {
         assert_eq!(key_name("  deploy ").unwrap(), "deploy");
+        assert_eq!(key_name("two  words").unwrap(), "two words");
         assert!(key_name("   ").is_err());
         assert!(key_name("de\u{7}ploy").is_err());
         assert!(key_name(&"a".repeat(64)).is_ok());
@@ -1018,8 +1076,11 @@ mod tests {
     fn the_key_file_is_new_and_private() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("live.key");
-        check_key_out(&path).unwrap();
-        write_key_file(&path, "fallow_live_k1_x").unwrap();
+        let mut reserved = ReservedKeyFile::create(&path).unwrap();
+        let again = ReservedKeyFile::create(&path).err().unwrap();
+        assert!(again.contains("already exists"), "{again}");
+        reserved.write("fallow_live_k1_x").unwrap();
+        drop(reserved);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "fallow_live_k1_x\n"
@@ -1030,17 +1091,59 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        assert!(check_key_out(&path).unwrap_err().contains("already exists"));
-        assert!(write_key_file(&path, "fallow_live_k1_y").is_err());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "fallow_live_k1_x\n"
-        );
         let missing = dir.path().join("missing/live.key");
-        assert!(
-            check_key_out(&missing)
-                .unwrap_err()
-                .contains("does not exist")
+        assert!(ReservedKeyFile::create(&missing).is_err());
+    }
+
+    #[test]
+    fn a_login_without_a_key_removes_the_reserved_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live.key");
+        drop(ReservedKeyFile::create(&path).unwrap());
+        assert!(!path.exists());
+    }
+
+    fn issued(key: &str, prefix: Option<&str>, key_type: Option<&str>) -> IssuedKey {
+        IssuedKey {
+            key: key.to_owned(),
+            prefix: prefix.map(str::to_owned),
+            key_type: key_type.map(str::to_owned),
+            name: None,
+        }
+    }
+
+    #[test]
+    fn a_key_of_another_type_is_refused() {
+        let live = issued("fallow_live_k1_secret", None, Some("live"));
+        assert!(check_issued_type(&live, KeyType::Live).is_ok());
+        assert!(check_issued_type(&live, KeyType::Ingest).is_err());
+        let mislabeled = issued("fallow_live_k1_secret", None, Some("ingest"));
+        assert!(check_issued_type(&mislabeled, KeyType::Live).is_err());
+        let untyped = issued("fallow_pub_k1_secret", None, None);
+        assert!(check_issued_type(&untyped, KeyType::Ingest).is_ok());
+    }
+
+    #[test]
+    fn the_shown_prefix_never_holds_the_key() {
+        let key = "fallow_live_k1_0123456789abcdef";
+        assert_eq!(
+            shown_prefix(
+                &issued(key, Some("fallow_live_k1_012"), None),
+                KeyType::Live
+            ),
+            "fallow_live_k1_012"
         );
+        for prefix in [
+            Some(key),
+            Some("fallow_live_k1_0123456789"),
+            Some("other"),
+            None,
+        ] {
+            assert_eq!(
+                shown_prefix(&issued(key, prefix, None), KeyType::Live),
+                "fallow_live_k1_",
+                "{prefix:?}"
+            );
+        }
     }
 }

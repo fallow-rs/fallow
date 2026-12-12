@@ -20114,7 +20114,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Write the key to this new file with mode 0600, instead of the credential store. Refuses a path that exists",
+              "help": "Write the key to this new file (mode 0600 on Unix), instead of the credential store. Refuses a path that exists. The CLI creates the file before it contacts Fallow Cloud",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

@@ -23,8 +23,9 @@ pub enum CloudCli {
         #[arg(long, value_name = "NAME")]
         key_name: Option<String>,
 
-        /// Write the key to this new file with mode 0600, instead of the
-        /// credential store. Refuses a path that exists.
+        /// Write the key to this new file (mode 0600 on Unix), instead of the
+        /// credential store. Refuses a path that exists. The CLI creates the
+        /// file before it contacts Fallow Cloud.
         #[arg(long, value_name = "PATH")]
         key_out: Option<PathBuf>,
 
