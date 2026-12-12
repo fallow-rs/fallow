@@ -136,6 +136,91 @@ test("takeBaseCacheVersions keeps the base side of pure cache version blocks onl
   assert.equal(takeBaseCacheVersions(cacheSource(1)), null, "no conflict block");
 });
 
+// Stand-ins for `pnpm` and `npm`. Each call appends its arguments to
+// `calls.log`. `npm run generate:contracts` writes `output` to
+// docs/output-schema.json, or exits with 1 when `output` is null. Then it
+// runs the shell line `extra`.
+const generatorStubs = (repo, output, extra = "") => {
+  const bin = join(repo.root, "generator-bin");
+  const calls = join(repo.root, "calls.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> '${calls}'\n`);
+  const generate =
+    output === null
+      ? "echo 'generator error' >&2; exit 1"
+      : `printf '%s\\n' '${output}' > docs/output-schema.json`;
+  writeFileSync(
+    join(bin, "npm"),
+    `#!/bin/sh\necho "npm $*" >> '${calls}'\n${generate}\n${extra}\n`,
+  );
+  chmodSync(join(bin, "pnpm"), 0o755);
+  chmodSync(join(bin, "npm"), 0o755);
+  return {
+    env: { PATH: `${bin}${delimiter}${process.env.PATH}` },
+    calls: () => (existsSync(calls) ? readFileSync(calls, "utf8") : ""),
+  };
+};
+
+const shipRebaseWith = (repo, stubs, ...args) =>
+  repo.runNode(SCRIPT, ["--branch", "feat", ...args], stubs.env);
+
+const REGENERATE_CALLS =
+  "pnpm install --frozen-lockfile\npnpm --dir editors/vscode install --frozen-lockfile\nnpm run generate:contracts\n";
+
+// Both sides change a different line of a generated file, so the merge and
+// the rebase have no conflict. The text merge of two generated outputs is
+// not the output of the merged source.
+const bothChangedGeneratedRepo = (t) =>
+  forkRepo(t, {
+    base: { "docs/output-schema.json": "a\nb\nc\nd\ne\n" },
+    onMain: (r) =>
+      r.commit("feat: main schema", { "docs/output-schema.json": "a\nb\nc\nd\nmain\n" }),
+    onBranch: (r) =>
+      r.commit("feat: branch schema", {
+        "docs/output-schema.json": "branch\nb\nc\nd\ne\n",
+        "src/other.txt": "other\n",
+      }),
+  });
+
+test("--if-needed --push regenerates a generated file that both sides change", (t) => {
+  const repo = bothChangedGeneratedRepo(t);
+  const stubs = generatorStubs(repo, '{"v":"regenerated"}');
+
+  const result = shipRebaseWith(repo, stubs, "--if-needed", "--push");
+
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /Generated files that the branch and the base both change/u);
+  assert.equal(stubs.calls(), REGENERATE_CALLS);
+  repo.git("fetch", "--quiet", "origin");
+  assert.equal(fileAt(repo, "origin/feat", "docs/output-schema.json"), '{"v":"regenerated"}');
+  assert.equal(fileAt(repo, "origin/feat", "src/other.txt"), "other");
+  assert.equal(
+    repo.git("log", "-1", "--format=%s", "origin/feat"),
+    "chore: regenerate the contract files after the rebase",
+  );
+  assert.match(result.output, new RegExp(`--head ${repo.git("rev-parse", "origin/feat")}\\n`, "u"));
+});
+
+test("a failed regeneration stops the push and keeps the worktree", (t) => {
+  const repo = bothChangedGeneratedRepo(t);
+  const stubs = generatorStubs(repo, null);
+  const oldTip = repo.git("rev-parse", "origin/feat");
+
+  const result = shipRebaseWith(repo, stubs, "--if-needed", "--push");
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /Regeneration failed: npm run generate:contracts \(exit 1\)/u);
+  assert.match(result.output, /generator error/u);
+  assert.doesNotMatch(result.output, /Pushed/u);
+  repo.git("fetch", "--quiet", "origin");
+  assert.equal(repo.git("rev-parse", "origin/feat"), oldTip);
+  const kept = keptWorktreeOf(result);
+  assert.equal(
+    readFileSync(join(kept, "docs/output-schema.json"), "utf8"),
+    "branch\nb\nc\nd\nmain\n",
+  );
+});
+
 test("a conflict in a generated file takes the base side and asks for a regeneration", (t) => {
   const repo = forkRepo(t, {
     base: { "docs/output-schema.json": '{"v":1}\n' },
@@ -146,8 +231,9 @@ test("a conflict in a generated file takes the base side and asks for a regenera
         "src/other.txt": "other\n",
       }),
   });
+  const stubs = generatorStubs(repo, '{"v":"regenerated"}');
 
-  const result = shipRebase(repo, "--push");
+  const result = shipRebaseWith(repo, stubs, "--push");
 
   assert.equal(result.status, 1, result.output);
   assert.match(
@@ -155,14 +241,46 @@ test("a conflict in a generated file takes the base side and asks for a regenera
     /Generated files that took the base side and need a regeneration:\n\s+docs\/output-schema\.json/u,
   );
   assert.match(result.output, /npm run generate:contracts/u);
+  assert.equal(stubs.calls(), "");
   const kept = keptWorktreeOf(result);
   assert.equal(readFileSync(join(kept, "docs/output-schema.json"), "utf8"), '{"v":2}\n');
   assert.equal(readFileSync(join(kept, "src/other.txt"), "utf8"), "other\n");
-  assert.notEqual(repo.git("rev-parse", "origin/feat"), repo.git("-C", kept, "rev-parse", "HEAD"));
   assert.doesNotMatch(result.output, /Pushed/u);
 });
 
-test("a generated file conflict with a lost version bump prints no push command", (t) => {
+test("a regeneration that changes a file outside the generated files stops the push", (t) => {
+  const repo = bothChangedGeneratedRepo(t);
+  const stubs = generatorStubs(repo, '{"v":"regenerated"}', "echo changed > src/other.txt");
+  const oldTip = repo.git("rev-parse", "origin/feat");
+
+  const result = shipRebaseWith(repo, stubs, "--if-needed", "--push");
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(
+    result.output,
+    /Regeneration changed files that are not generated files:\n\s+src\/other\.txt/u,
+  );
+  repo.git("fetch", "--quiet", "origin");
+  assert.equal(repo.git("rev-parse", "origin/feat"), oldTip);
+});
+
+test("the script does not regenerate for a branch of another repository", (t) => {
+  const repo = bothChangedGeneratedRepo(t);
+  const stubs = generatorStubs(repo, '{"v":"regenerated"}');
+  const fork = join(repo.root, "origin.git");
+
+  const result = shipRebaseWith(repo, stubs, "--head-remote", fork, "--push");
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(
+    result.output,
+    /The branch comes from .*origin\.git, so the script does not run its code\./u,
+  );
+  assert.equal(stubs.calls(), "");
+  assert.doesNotMatch(result.output, /Pushed/u);
+});
+
+test("a generated file conflict with a lost version bump does not regenerate", (t) => {
   const repo = forkRepo(t, {
     base: { "docs/output-schema.json": '{"v":1}\n', "src/check.rs": schemaSource(1) },
     onMain: (r) =>
@@ -176,14 +294,15 @@ test("a generated file conflict with a lost version bump prints no push command"
         "src/check.rs": schemaSource(2),
       }),
   });
+  const stubs = generatorStubs(repo, '{"v":"regenerated"}');
 
-  const result = shipRebase(repo, "--push");
+  const result = shipRebaseWith(repo, stubs, "--push");
 
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /Generated files that took the base side/u);
   assert.match(result.output, /Version changes that the rebase lost/u);
   assert.match(result.output, /Fix the other problems first\./u);
-  assert.doesNotMatch(result.output, /npm run generate:contracts/u);
+  assert.equal(stubs.calls(), "");
   assert.doesNotMatch(result.output, /Pushed/u);
 });
 
