@@ -516,6 +516,16 @@ the test entries of the project. A replacing config keeps the bench files,
 because `test.benchmark.include` is a separate Vitest option with its own
 default.
 
+Vitest also runs type test files. It reads them from `test.typecheck.include`
+when `test.typecheck.enabled` is true or when a script passes `--typecheck`.
+The default include is `**/*.{test,spec}-d.?(c|m)[jt]s?(x)`. A config
+`typecheck.include` replaces that default. The plugin registers a configured
+`typecheck.include` as entry patterns, also without `enabled`. It registers
+the default include only for `enabled: true`. `enabled: false` or an empty
+`typecheck.include` registers no type test. These globs use the same
+directory as `test.include`, and they stay when a `test.include` replaces the
+defaults.
+
 A config without a root `test.include` also replaces the defaults when each
 entry of `test.projects` is an inline object. The plugin then registers the
 globs of every project, with the default include for a project that sets no
