@@ -107,6 +107,7 @@ impl Worker<'_> {
             failure_kind: kill_kind(&result, status, decided.killed_by.as_deref())
                 .or(decided.failure_kind),
             dropped_tests: attempt.dropped_tests,
+            isolated_after_pass: result.isolated_after_pass,
             ..decided
         }
     }

@@ -2323,13 +2323,19 @@ itself, so the next mutant run gets the same process.
   The files of that process then run again, each file in a process of its
   own, and these runs decide (issue #6271).
 - Global state of an earlier file can also make a later file pass with the
-  mutant active. So a run that can end in a final `survived` asks the
-  adapter to check a process of more than one file that passes: each file of
-  that process then runs again in a process of its own, and these runs
-  decide. These runs are the first run of a static mutant, which gets no
-  survivor retry, and the retry of a survivor. A kill in such a retry is
-  `killed`, not `flaky`: the first run had the state of the earlier files,
-  and the dry run had none (issue #6280).
+  mutant active. So some runs ask the adapter to check a process of more
+  than one file that passes: each file of that process then runs again in a
+  process of its own, and these runs decide (issue #6280). These runs are
+  the runs whose survivor gets no retry and the retries:
+  - the first run of a static mutant;
+  - the run of the targets in the target-first mode of `--kill-matrix-for`;
+  - the retry of a survivor.
+- Such a run gets the watchdog wait of two passes of its tests.
+- A kill in these runs of each file alone counts only when the tests of the
+  file of the killer pass alone in a control run with no active mutant. Then
+  the kill is `killed`, also in the retry of a survivor: the first run had
+  the state of the earlier files, and the dry run had none. When the control
+  run fails, the mutant stays `survived`.
 - Bun reads the project `bunfig.toml` only from its working folder and does
   not search the parent folders. The `bun test` adapter starts each test
   file in the folder of the nearest `bunfig.toml` from the test file up to

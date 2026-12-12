@@ -444,6 +444,40 @@ const createChildProcessRunner = ({
     }
   };
 
+  // A signal, load error, or outside-test error in a multi-file process can
+  // drop earlier results or blur which file failed, so each file runs again
+  // alone. The batch fault stays when these runs do not reproduce it.
+  const isolateFaultedBatch = async (batch, result, { request, state, wanted, runSingle }) => {
+    const beforeTests = state.tests.length;
+    const beforeErrors = state.errors.length;
+    const beforeSignals = state.signalErrors.length;
+    await runGroupsIndividually(batch, request, state, wanted, runSingle);
+    const retrySignalled = state.signalErrors.length > beforeSignals;
+    const retryFailed = hasFailure(
+      state.tests.slice(beforeTests),
+      state.errors.slice(beforeErrors),
+    );
+    if (result.signalled === true && !retrySignalled) {
+      state.runtimeError = true;
+      state.signalErrors.push(...result.errors);
+    } else if (result.errors.length > 0 && !retrySignalled && !retryFailed) {
+      state.errors.push(...result.errors);
+    }
+  };
+
+  // An earlier file of a batch can leave global state that makes a later
+  // file pass with the mutant active. The dry run ran each file alone, so a
+  // run of each file alone decides (issue #6280). The first file runs again
+  // too: the `-t` pattern of the batch can run a test of that file that a run
+  // of the file alone does not run. The mark tells that the first failure of
+  // the run comes from these runs, not from an earlier batch of the run.
+  const isolatePassingBatch = async (batch, { request, state, wanted, runSingle }) => {
+    const failedBefore = hasFailure(state.tests, state.errors) || state.runtimeError;
+    await runGroupsIndividually(batch, request, state, wanted, runSingle);
+    const failedAfter = hasFailure(state.tests, state.errors) || state.runtimeError;
+    if (!failedBefore && failedAfter) state.isolatedAfterPass = true;
+  };
+
   // A run starts one process for each file or batch, in request order. With
   // `bail`, a failure stops the run before the next file or batch.
   const run = async (request) => {
@@ -475,38 +509,14 @@ const createChildProcessRunner = ({
           pattern: namePatternSource(entries),
           bail: request.bail,
         });
-        // A signal, load error, or outside-test error in a multi-file process
-        // can drop earlier results or blur which file failed, so re-run each
-        // file alone. Keep the batch fault if retries do not reproduce it.
+        const context = { request, state, wanted, runSingle };
         if (batch.length > 1 && (result.signalled === true || result.needsIsolation === true)) {
-          const beforeTests = state.tests.length;
-          const beforeErrors = state.errors.length;
-          const beforeSignals = state.signalErrors.length;
-          await runGroupsIndividually(batch, request, state, wanted, runSingle);
-          const retrySignalled = state.signalErrors.length > beforeSignals;
-          const retryFailed = hasFailure(
-            state.tests.slice(beforeTests),
-            state.errors.slice(beforeErrors),
-          );
-          if (result.signalled === true && !retrySignalled) {
-            state.runtimeError = true;
-            state.signalErrors.push(...result.errors);
-          } else if (result.errors.length > 0 && !retrySignalled && !retryFailed) {
-            state.errors.push(...result.errors);
-          }
+          await isolateFaultedBatch(batch, result, context);
         } else if (
           request.isolate_passing_batches === true &&
           passedBatch(batch, result, entries, wanted)
         ) {
-          // An earlier file of a batch can leave global state that makes a
-          // later file pass with the mutant active. The dry run ran each file
-          // alone, so a run of each later file alone decides (issue #6280).
-          // The first file ran before any other file, as in a run alone.
-          const [first, ...later] = batch;
-          const firstWanted = new Set(first.entries.map((entry) => entry.testId));
-          recordRunResult(result, first.entries, state, firstWanted);
-          state.isolatedAfterPass = true;
-          await runGroupsIndividually(later, request, state, wanted, runSingle);
+          await isolatePassingBatch(batch, context);
         } else {
           recordRunResult(result, entries, state, wanted);
         }

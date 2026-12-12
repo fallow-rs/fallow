@@ -824,9 +824,24 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
     const events = readLog(project.eventsLog);
     assert.equal(
       events.filter((event) => event === "root-preload").length,
-      2,
-      `expected the batch and one process for the later file: ${JSON.stringify(events)}`,
+      3,
+      `expected the batch and one process for each file: ${JSON.stringify(events)}`,
     );
+  });
+
+  test("a kill in a later batch of the run gets no isolated_after_pass mark", async () => {
+    resetLog();
+    const result = await request({
+      type: "run",
+      mutant_id: "m_mul",
+      test_ids: [`${FILE_C}::only in c`, `${FILE_A}::shared title`, `${PKG_FAIL}::pkg multiplies`],
+      timeout_ms: 10_000,
+      bail: true,
+      isolate_passing_batches: true,
+    });
+    assert.equal(result.status, "killed", JSON.stringify(result));
+    assert.equal(result.killed_by, `${PKG_FAIL}::pkg multiplies`);
+    assert.equal(result.isolated_after_pass, undefined, JSON.stringify(result));
   });
 
   test("a batch with a kill in its first file does not run again with isolate_passing_batches", async () => {

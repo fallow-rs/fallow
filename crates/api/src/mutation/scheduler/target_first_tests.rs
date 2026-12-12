@@ -344,3 +344,29 @@ fn the_journal_records_a_confirmed_unique_kill() {
         "a resumed run does not retry a confirmed unique kill again"
     );
 }
+
+#[test]
+fn only_a_target_first_run_of_the_targets_asks_for_runs_of_each_file_alone() {
+    let target_runs = |spawner: &FakeSpawner| -> Vec<bool> {
+        spawner
+            .runs()
+            .into_iter()
+            .filter(|(_, run)| {
+                run.mutant_id.as_deref() == Some("m_survivor") && run.test_ids == [tid(TARGET)]
+            })
+            .map(|(_, run)| run.isolate_passing_batches)
+            .collect()
+    };
+    let (_, first) = run_mode(false, None);
+    assert_eq!(
+        target_runs(&first),
+        [true],
+        "a target-first survivor gets no retry"
+    );
+    let (_, full) = run_mode(true, None);
+    assert_eq!(
+        target_runs(&full).first(),
+        Some(&false),
+        "a full run retries its survivor"
+    );
+}

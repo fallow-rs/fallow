@@ -144,8 +144,12 @@ impl Worker<'_> {
         job: &Job,
         caps: Capabilities,
     ) -> Result<Attempt, ScheduleError> {
+        // A survivor of the targets in the target-first mode gets no retry,
+        // so the target run checks a passing process of more files with each
+        // file alone (issue #6280).
         let targets = Job {
             tests: job.targets.clone(),
+            isolate_passing_batches: job.isolate_passing_batches || !self.config.target_full,
             ..job.clone()
         };
         let first = self.attempt_tests(&targets, caps, false)?;

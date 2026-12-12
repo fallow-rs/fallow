@@ -33,6 +33,7 @@ mod dry_facts;
 mod dry_phase;
 mod dry_store;
 mod error_kill;
+mod isolated_kill;
 mod issues;
 mod jobs;
 mod kill_order;
@@ -512,8 +513,16 @@ impl Job {
     }
 
     /// The watchdog wait: `timeout_ms`, the file setup time and the grace.
+    /// A run with `isolate_passing_batches` can run its tests twice: once in
+    /// a process of more files and once with each file alone, so it gets the
+    /// test and setup time twice.
     fn watchdog_ms(&self) -> u64 {
-        self.timeout_ms + self.setup_ms + WATCHDOG_GRACE_MS
+        (self.timeout_ms + self.setup_ms).saturating_mul(self.run_passes()) + WATCHDOG_GRACE_MS
+    }
+
+    /// How many times one run can run the tests of the job.
+    const fn run_passes(&self) -> u64 {
+        if self.isolate_passing_batches { 2 } else { 1 }
     }
 
     /// The job for the retry of a timeout, with twice the test and setup
@@ -939,7 +948,7 @@ impl<'a> Worker<'a> {
                 let mut fault = Attempt::runtime_error(
                     job,
                     format!(
-                        "the run killed the mutant with a test that the first run did not execute, and the control run of the same tests gave no result: {detail}"
+                        "the run killed the mutant in a context that the first run did not have, and the control run of the same tests gave no result: {detail}"
                     ),
                     None,
                 );
