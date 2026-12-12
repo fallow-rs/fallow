@@ -543,8 +543,11 @@ pub struct AggregatedPluginResult {
     /// package where it is active: an empty string for the root project, the
     /// workspace prefix for a workspace package.
     pub active_plugin_scopes: Vec<(String, String)>,
-    /// Test fixture glob patterns from active plugins: (pattern, plugin_name).
-    pub fixture_patterns: Vec<(String, String)>,
+    /// Test fixture glob patterns from active plugins: (pattern, plugin_name,
+    /// default name). The default name is the static pattern of a built-in
+    /// plugin before a workspace prefix, and `None` for a pattern from a
+    /// config file. See [`PathRule::default_name`].
+    pub fixture_patterns: Vec<(String, String, Option<String>)>,
     /// Absolute directories contributed by plugins that should be searched
     /// when resolving SCSS/Sass `@import`/`@use` specifiers. Populated from
     /// Angular's `stylePreprocessorOptions.includePaths` and equivalent
@@ -683,7 +686,7 @@ impl AggregatedPluginResult {
         for (pat, _) in &mut self.discovered_always_used {
             *pat = prefix_if_needed(pat, ws_prefix);
         }
-        for (pat, _) in &mut self.fixture_patterns {
+        for (pat, _, _) in &mut self.fixture_patterns {
             *pat = prefix_if_needed(pat, ws_prefix);
         }
         for rule in &mut self.used_exports {

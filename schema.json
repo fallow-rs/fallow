@@ -900,7 +900,7 @@
           }
         },
         "settings": {
-          "description": "Per-workspace overrides keyed by workspace root (as printed by\n`fallow list --workspaces`) or a path glob such as `packages/*`. A\nsingle `*` matches within one path segment.\n\nEach entry can set `ignoreDependencies` and `includeEntryExports`. A\nworkspace inherits the global `ignoreDependencies` plus the lists from\nevery matching key. For `includeEntryExports`, an exact workspace root\ntakes precedence over a glob, a glob with more literal segments takes\nprecedence over a shorter glob, and unmatched workspaces use the global\nvalue. The root package always uses the global settings.\n\nFallow logs a warning for any key that matches no workspace. Pair with\n`minimumVersion` if older fallow versions may read this config file,\nbecause they ignore `workspaces.settings`.",
+          "description": "Per-workspace overrides keyed by workspace root (as printed by\n`fallow list --workspaces`) or a path glob such as `packages/*`. A\nsingle `*` matches within one path segment.\n\nEach entry can set `ignoreDependencies`, `includeEntryExports` and\n`ignorePluginEntries`. A workspace inherits the global\n`ignoreDependencies` plus the lists from every matching key. For `includeEntryExports`, an exact workspace root\ntakes precedence over a glob, a glob with more literal segments takes\nprecedence over a shorter glob, and unmatched workspaces use the global\nvalue. The root package always uses the global settings.\n\nFallow logs a warning for any key that matches no workspace. Pair with\n`minimumVersion` if older fallow versions may read this config file:\na version without `workspaces.settings` ignores it, and a version\nwithout one of its fields refuses the config.",
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/WorkspaceSettings"
@@ -925,6 +925,13 @@
             "boolean",
             "null"
           ]
+        },
+        "ignorePluginEntries": {
+          "description": "Built-in plugin entry and fixture patterns that do not make files\nentry points in the matched workspaces. A file that only such a\npattern kept used can then be reported as unused, for example a\nleftover helper in `__tests__/` or `fixtures/`.\n\nName a pattern by its full text or by its folder part:\n`**/__tests__/**` names the Vitest pattern\n`**/__tests__/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}`, and\n`**/fixtures/**` names the fixture pattern of Vitest, Jest and\nPlaywright. `*` names every built-in entry and fixture pattern. Other\npatterns still apply, so a test file in `__tests__/` that the test\nfile pattern matches stays an entry point. A pattern from a plugin\nconfig file, such as a Vitest `test.include`, also stays.\n\nPlugin config files, plugin setup files, `entry`, `supportEntry` and\n`package.json` entry points stay entry points. A file that an import\nreaches stays used. A workspace collects the items of every matching\nkey. An item does not accept a leading `!`. Fallow logs a warning for\nan item that removes no plugin entry point.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false

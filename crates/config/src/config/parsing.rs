@@ -1659,18 +1659,7 @@ impl FallowConfig {
             errors,
         );
         if let Some(workspaces) = &self.workspaces {
-            for (key, settings) in &workspaces.settings {
-                validate_user_globs(
-                    std::slice::from_ref(key),
-                    "workspaces.settings (key)",
-                    errors,
-                );
-                validate_user_dependency_globs(
-                    &settings.ignore_dependencies,
-                    "workspaces.settings[].ignoreDependencies",
-                    errors,
-                );
-            }
+            super::workspace_settings::validate_settings_globs(&workspaces.settings, errors);
         }
         validate_user_ignore_pattern_globs(&self.ignore_patterns, "ignorePatterns", errors);
         validate_user_finding_ignore_globs(&self.ignore_findings, "ignoreFindings", errors);

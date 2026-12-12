@@ -826,6 +826,11 @@ pub struct PathRule {
     /// file of such a project that only another project file imports, such
     /// as a type test, keeps public exports.
     pub fixture_like: bool,
+    /// The pattern of a static entry rule of a built-in plugin, as the plugin
+    /// declares it, before a workspace prefix. `None` for a rule from a
+    /// config file. `workspaces.settings[].ignorePluginEntries` removes only
+    /// a rule with a name.
+    pub default_name: Option<String>,
 }
 
 impl PathRule {
@@ -839,6 +844,7 @@ impl PathRule {
             parent_relative: false,
             package_relative: false,
             fixture_like: false,
+            default_name: None,
         }
     }
 
@@ -940,6 +946,7 @@ impl PathRule {
             parent_relative: false,
             package_relative: false,
             fixture_like: self.fixture_like,
+            default_name: self.default_name.clone(),
         }
     }
 }

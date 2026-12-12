@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{EntryPointRole, ResolvedConfig};
+use fallow_config::{EntryPointRole, PluginEntryFilter, ResolvedConfig, WorkspaceInfo};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use fallow_types::path_util::is_absolute_path_any_platform;
 use rayon::prelude::*;
@@ -43,18 +43,25 @@ pub fn discover_plugin_entry_points(
     plugin_result: &crate::plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
+    workspaces: &[WorkspaceInfo],
 ) -> Vec<EntryPoint> {
-    discover_plugin_entry_point_sets(plugin_result, config, files).all
+    discover_plugin_entry_point_sets_timed(plugin_result, config, files, workspaces)
+        .entries
+        .all
 }
 
 /// Discover plugin-derived entry points with runtime/test/support roles preserved.
+///
+/// No workspace is known here, so `workspaces.settings[].ignorePluginEntries`
+/// removes nothing.
+#[cfg(test)]
 #[must_use]
 pub fn discover_plugin_entry_point_sets(
     plugin_result: &crate::plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
 ) -> CategorizedEntryPoints {
-    discover_plugin_entry_point_sets_timed(plugin_result, config, files).entries
+    discover_plugin_entry_point_sets_timed(plugin_result, config, files, &[]).entries
 }
 
 /// Plugin entry discovery split into the two halves that scale differently:
@@ -69,10 +76,16 @@ pub struct TimedPluginEntryPoints {
     pub match_ms: f64,
 }
 
+///
+/// `workspaces` binds `workspaces.settings[].ignorePluginEntries`: a plugin
+/// entry or fixture pattern that an item of the deepest workspace of a file
+/// names does not seed that file. Plugin `alwaysUsed` rules and setup files
+/// still apply.
 pub fn discover_plugin_entry_point_sets_timed(
     plugin_result: &crate::plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
+    workspaces: &[WorkspaceInfo],
 ) -> TimedPluginEntryPoints {
     let mut entries = CategorizedEntryPoints::default();
 
@@ -83,14 +96,23 @@ pub fn discover_plugin_entry_point_sets_timed(
     let build_ms = build_start.elapsed().as_secs_f64() * 1000.0;
 
     let match_start = std::time::Instant::now();
+    let filter = config
+        .workspace_settings
+        .plugin_entry_filter(&config.root, workspaces);
     if !glob_index.is_empty() {
         match_plugin_entry_files(
             &mut entries,
-            &glob_index,
-            &glob_meta,
+            &PluginGlobs {
+                index: &glob_index,
+                meta: &glob_meta,
+                filter: filter.as_ref(),
+            },
             &relative_paths,
             files,
         );
+    }
+    if let Some(filter) = &filter {
+        filter.warn_unused();
     }
     let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
@@ -176,22 +198,22 @@ fn build_plugin_glob_meta<'a>(
         .discovered_always_used
         .iter()
         .chain(plugin_result.always_used.iter())
-        .map(|rule| (rule, ExportCheck::Public));
+        .map(|(pattern, pname)| (pattern, pname, None, ExportCheck::Public));
     let fixture_patterns = plugin_result
         .fixture_patterns
         .iter()
-        .map(|rule| (rule, ExportCheck::Fixture));
+        .map(|(pattern, pname, name)| (pattern, pname, name.as_deref(), ExportCheck::Fixture));
     let support_rules: Vec<_> = support_patterns.chain(fixture_patterns).collect();
     let support_globs: Vec<_> = support_rules
         .par_iter()
-        .map(|((pattern, _), _)| {
+        .map(|(pattern, _, _, _)| {
             (
                 fallow_config::compile_path_glob(pattern),
                 crate::plugins::entry_rule_glob(pattern),
             )
         })
         .collect();
-    for (((pattern, pname), export_check), (path_glob, entry_glob)) in
+    for ((pattern, pname, default_name, export_check), (path_glob, entry_glob)) in
         support_rules.into_iter().zip(support_globs)
     {
         let Ok(glob) = path_glob else {
@@ -231,6 +253,7 @@ fn build_plugin_glob_meta<'a>(
             plugin_name: pname,
             role: EntryPointRole::Support,
             production_excluded: false,
+            default_name,
             export_check,
         });
     }
@@ -240,20 +263,38 @@ fn build_plugin_glob_meta<'a>(
     )
 }
 
+/// The compiled plugin globs of one pass and the `ignorePluginEntries`
+/// filter of its workspaces.
+struct PluginGlobs<'g, 'a> {
+    index: &'g PrefixGlobIndex,
+    meta: &'g [CompiledEntryRule<'a>],
+    filter: Option<&'g PluginEntryFilter>,
+}
+
 /// Match each file against the compiled plugin glob index, categorizing hits by role.
 fn match_plugin_entry_files(
     entries: &mut CategorizedEntryPoints,
-    glob_index: &PrefixGlobIndex,
-    glob_meta: &[CompiledEntryRule<'_>],
+    globs: &PluginGlobs<'_, '_>,
     relative_paths: &[String],
     files: &[DiscoveredFile],
 ) {
+    let glob_meta = globs.meta;
     let file_matches: Vec<(usize, Vec<usize>)> = relative_paths
         .par_iter()
         .enumerate()
         .filter_map(|(idx, rel)| {
-            let mut matches = glob_index.matches(rel);
+            let mut matches = globs.index.matches(rel);
             matches.retain(|match_idx| glob_meta[*match_idx].matches_index_hit(rel));
+            if let Some(scope) = globs
+                .filter
+                .and_then(|filter| filter.scope_of(&files[idx].path))
+            {
+                matches.retain(|&match_idx| {
+                    glob_meta[match_idx]
+                        .default_name
+                        .is_none_or(|name| !scope.removes(name))
+                });
+            }
             (!matches.is_empty()).then_some((idx, matches))
         })
         .collect();
@@ -413,6 +454,10 @@ struct CompiledEntryRule<'a> {
     /// A user `support` entry rule in production mode. See
     /// [`production_skipped_plugins`].
     production_excluded: bool,
+    /// The name of a static entry or fixture pattern of a built-in plugin,
+    /// which `workspaces.settings[].ignorePluginEntries` can remove. See
+    /// [`crate::plugins::PathRule::default_name`].
+    default_name: Option<&'a str>,
     export_check: ExportCheck,
 }
 
@@ -482,6 +527,7 @@ fn compile_entry_rule<'a>(
         plugin_name,
         role,
         production_excluded: false,
+        default_name: rule.default_name.as_deref(),
         export_check: if rule.fixture_like {
             ExportCheck::FixtureLike
         } else {
