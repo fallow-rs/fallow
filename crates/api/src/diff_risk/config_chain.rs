@@ -283,7 +283,10 @@ impl ConfigChain {
 /// git root resolves in full.
 pub fn literal_path(abs: &Path, git_root: &Path) -> PathBuf {
     let abs = normalize(abs);
-    for ancestor in abs.ancestors() {
+    // The shallowest ancestor wins: a symlink below the git root that points
+    // back to it must stay a literal component.
+    let ancestors: Vec<&Path> = abs.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
         if dunce::canonicalize(ancestor).is_ok_and(|canonical| canonical == git_root)
             && let Ok(rest) = abs.strip_prefix(ancestor)
         {
@@ -480,6 +483,18 @@ mod tests {
         let chain = ConfigChain::resolve(Path::new("/repo/app"), Path::new("/repo"), &mut read)
             .expect("chain");
         assert_eq!(rule(&chain, "x"), Some("unset"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_back_to_the_git_root_stays_literal() {
+        let tmp = tempfile::TempDir::new().expect("temp dir");
+        let git_root = dunce::canonicalize(tmp.path()).expect("canonical");
+        std::os::unix::fs::symlink(".", git_root.join("cfg")).expect("symlink");
+        assert_eq!(
+            literal_path(&git_root.join("cfg/ci.json"), &git_root),
+            git_root.join("cfg/ci.json")
+        );
     }
 
     #[test]
