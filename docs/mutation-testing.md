@@ -3153,6 +3153,11 @@ For each test file of the dry run:
   capabilities that the test run wrote. A change of the test file, of a file
   that it imports, of the config, of the lockfile or of a version after the
   test run falls back (`key-changed`).
+- The test command must use the same Node.js as the mutation step. Some
+  package managers start the tests with another Node.js, for example pnpm
+  with `devEngines.runtime` and `onFail: "download"`. Each file then falls
+  back with `key-changed`. Start Vitest with the Node.js of the mutation step,
+  for example `node node_modules/vitest/vitest.mjs run`.
 - A file with a failed or retried test, an error, a browser project, a test
   with no hit record, or a file in two projects falls back. A file that the
   test run did not run falls back.
@@ -3214,6 +3219,45 @@ run with `off`, on a loaded macOS host):
   narrower, and the control run decides each `timeout`.
 - The one mutant of the change was `killed` in each run, on the facts and
   with the own dry run.
+
+### Cost of the test step
+
+The wrapper makes the test step slower, because the step loads the
+instrumented copies of the planned files. With `--reach-selection on`, the
+copies also hold the entry probes of each reached script file.
+
+These numbers come from a hosted CI runner (4 cores, 16 GB, Node.js 26) and
+one change of a public monorepo with about 8,000 unit tests. The change has
+115 mutants in 609 planned test files, and the test step runs 1,979 test
+files. Each series has 5 paired runs. The table gives the median and the range
+of the pairs.
+
+| Test step | Wall time | CPU time |
+|---|---|---|
+| wrapper with `off`, against the plain step | +9.2 % (+7.2 % to +9.7 %) | +8.8 % |
+| wrapper with `on`, against the wrapper with `off` (series 1) | +7.4 % (+3.6 % to +9.0 %) | +7.8 % |
+| wrapper with `on`, against the wrapper with `off` (series 2) | +9.5 % (+6.8 % to +9.7 %) | +9.3 % |
+
+- The plain step took 441 s to 464 s on this runner.
+- The peak memory of the process tree (the sum of the resident memory,
+  sampled each 100 ms) did not change with `off`. With `on`, the change per
+  pair was -2 % to +17 %. Two series of the same binary did not agree, so
+  this sample gives an upper bound only.
+- The mutation step on these facts runs no dry run. It took 19 s on the
+  facts of `off` and 21 s on the facts of `on`, with equal verdicts. Each of
+  the 512 dry-run test files used its facts, and the facts of `on` wrote
+  the reach record of 464 files.
+- After a body edit of one function, a `check` run with that record left out
+  397 of the 512 test files, with 0 violations and equal verdicts.
+
+So with test-run facts, the mutation step does not pay for the probes. The
+test step pays for them instead.
+
+On three other public Vitest projects (5 changes each), records from the test
+step gave 0 violations in `check` runs. On the one project where the rule left
+out files, a record from the test step left out 49, 15 and 2 files on three
+changes. A record from a dry run left out 50, 15 and 2 files. The difference
+is one file with a failed test in the test step, which gets no record.
 
 ### Coverage reports
 
