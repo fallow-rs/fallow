@@ -15,10 +15,11 @@ const SPAWN_ID = id("adds in a Bun.spawn child");
 const EXEC_ID = id("adds in a node:child_process child");
 const NESTED_ID = id("adds in a grandchild");
 const SHELL_ID = id("adds in a Bun child of a shell");
+const STRICT_ID = id("adds in a Bun child with strict code generation");
 const LEFT_ID = id("starts a Bun child and does not wait");
 const WAITER_ID = id("waits for the child of the earlier test");
 const PLAIN_ID = id("starts no child");
-const CHILD_IDS = [SPAWN_ID, EXEC_ID, NESTED_ID, SHELL_ID];
+const CHILD_IDS = [SPAWN_ID, EXEC_ID, NESTED_ID, SHELL_ID, STRICT_ID];
 
 // Each child imports `src/math.ts` and prints `add(2, 2)`. A child that loads
 // the original file prints 4 also when the parent runs mutant m1.
@@ -50,6 +51,15 @@ test("adds in a grandchild", () => {
 test("adds in a Bun child of a shell", async () => {
   const child = Bun.spawn(["sh", "-c", '"$0" child/add.ts; true', process.execPath], { cwd, stdout: "pipe" });
   expect((await new Response(child.stdout).text()).trim()).toBe("4");
+});
+
+// Bun refuses the onLoad contents of a plugin under this flag (issue #6294).
+test("adds in a Bun child with strict code generation", async () => {
+  const flag = "--disallow-code-generation-from-strings=strict";
+  const child = Bun.spawn([process.execPath, flag, "-e", script], { cwd, stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(err).toBe("");
+  expect(out.trim()).toBe("4");
 });
 
 test("starts a Bun child and does not wait", () => {

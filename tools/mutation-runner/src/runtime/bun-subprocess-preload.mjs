@@ -55,7 +55,7 @@ const start = (overlayPath) => {
   wrapBunSpawn();
   const mutation = installFallowMutation();
   mutation.setActive(params.active ?? null);
-  const loaded = serveBunOverlay(readOverlay(overlayPath));
+  const loaded = serveBunOverlay(readOverlay(overlayPath), overlayPath);
   reportChildHitsAtExit(
     overlayPath,
     process.env[CHILD_TOKEN_ENV] ?? null,
