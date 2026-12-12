@@ -66,7 +66,7 @@ use dry_store::joined_dry_phase;
 pub use dry_store::{DryRunEntry, DryRunLookup, StoredDryRun};
 use issues::{no_covering_test_message, undiscovered_issue};
 use jobs::build_jobs;
-use primary::{Primary, start_primary};
+use primary::{Primary, start_primary, with_listed_test_files};
 use targets::{TargetFiles, check_targets, config_targets, retries_unique_kill};
 use window::{loop_budget_ms, round_ms, scaled_ms, timeout_ms};
 mod stored;
@@ -1786,6 +1786,7 @@ pub fn run_schedule_with_progress(
         dry_files,
         undiscovered,
     } = start_primary(spawner, plan, config)?;
+    let config = &*with_listed_test_files(config, &ready);
     let dry_files = reach_select::narrow(config.reach.as_ref(), &ready, dry_files, &mut outcome);
     outcome.issues.extend(undiscovered_issue(&undiscovered));
     outcome.undiscovered_test_files = undiscovered;
