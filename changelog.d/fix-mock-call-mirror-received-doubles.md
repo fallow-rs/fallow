@@ -1,0 +1,3 @@
+### Fixed
+
+- **The `mock-call-mirror` category of `low-signal-tests` now exempts a function double only when the code under test receives it.** Before this fix, the rule exempted only direct calls such as `vi.fn()` and ignored whether the code under test received the function double. The rule now checks whether the test hands the function double to the code under test as a value or inside a nested function. A call to a same-file factory that returns a function double now makes a function double. The rule still does not recognize a function double from an imported factory, because the rule reads one file at a time. Thanks [@cr101](https://github.com/cr101) for the report. (Closes [#6272](https://github.com/fallow-rs/fallow/issues/6272))

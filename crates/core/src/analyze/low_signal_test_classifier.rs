@@ -14,6 +14,8 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, SourceType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use doubles::{double_factory_names, is_function_double, received_in_body, received_in_program};
+
 /// Bitset of enabled classifier categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CategorySet(u8);
@@ -89,7 +91,7 @@ pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLo
             return Vec::new();
         }
         let line_offsets = compute_line_offsets(source);
-        let mut file_facts = collect_file_facts(&parsed.program);
+        let mut file_facts = collect_file_facts(&parsed.program, categories);
         file_facts.comments = parsed
             .program
             .comments
@@ -144,7 +146,8 @@ struct FileFacts {
     /// Same-file functions that return a function double, see
     /// [`double_factory_names`].
     double_factories: FxHashSet<String>,
-    /// Names that some code in the file receives, see [`ReceivedNames`].
+    /// Names that some code in the file receives outside the tests, see
+    /// [`received_in_program`].
     received: FxHashSet<String>,
     /// Local names that the file imports from an assertion module, see
     /// [`assertion_import_names`].
@@ -156,9 +159,15 @@ struct FileFacts {
     type_assertion_comments: Vec<u32>,
 }
 
-fn collect_file_facts(program: &Program<'_>) -> FileFacts {
+fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFacts {
     let assert_imports = assertion_import_names(program);
-    let double_factories = double_factory_names(program);
+    // Only `mock-call-mirror` reads the doubles of the file.
+    let mirror = categories.contains(LowSignalTestCategory::MockCallMirror);
+    let double_factories = if mirror {
+        double_factory_names(program)
+    } else {
+        FxHashSet::default()
+    };
     let mut scanner = FileFactScanner {
         uses_fake_timers: false,
         uses_set_system_time: false,
@@ -168,15 +177,18 @@ fn collect_file_facts(program: &Program<'_>) -> FileFacts {
         double_factories: &double_factories,
     };
     scanner.visit_program(program);
-    let mut received = ReceivedNames::default();
-    received.visit_program(program);
+    let received = if mirror {
+        received_in_program(program)
+    } else {
+        FxHashSet::default()
+    };
     FileFacts {
         uses_fake_timers: scanner.uses_fake_timers,
         uses_set_system_time: scanner.uses_set_system_time,
         assertion_helpers: scanner.assertion_helpers,
         callback_doubles: scanner.callback_doubles,
         double_factories,
-        received: received.names,
+        received,
         assert_imports,
         comments: Vec::new(),
         type_assertion_comments: Vec::new(),
@@ -274,329 +286,6 @@ impl<'a> Visit<'a> for FileFactScanner<'_> {
 enum CallbackBody<'b, 'a> {
     Function(&'b FunctionBody<'a>),
     Arrow(&'b ArrowFunctionBody<'a>),
-}
-
-/// A function double that the test file makes itself: `vi.fn()`,
-/// `jest.fn()`, `sinon.fake()`, `sinon.spy()` / `sinon.stub()` with no
-/// argument, or a call of a same-file factory in `factories`. Configuration
-/// calls can follow, as in `vi.fn().mockReturnValue(1)`. A spy on an
-/// existing object (`vi.spyOn`) is not a function double of the test.
-///
-/// A call assertion on such a double checks an output of the code under test
-/// (a callback, a query function) only when that code receives the double,
-/// see [`ReceivedNames`].
-fn is_function_double(expr: &Expression<'_>, factories: &FxHashSet<String>) -> bool {
-    let mut current = expr.without_parentheses();
-    while let Expression::CallExpression(call) = current {
-        if let Expression::Identifier(callee) = call.callee.without_parentheses() {
-            return factories.contains(callee.name.as_str());
-        }
-        if let Some(chain) = collect_member_chain(&call.callee) {
-            match chain.as_slice() {
-                ["vi" | "jest", "fn"] | ["sinon", "fake"] => return true,
-                ["sinon", "spy" | "stub"] => return call.arguments.is_empty(),
-                _ => {}
-            }
-        }
-        let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
-            return false;
-        };
-        current = member.object.without_parentheses();
-    }
-    false
-}
-
-/// The names of the same-file functions that return a direct function
-/// double: `function makeDouble() { return vi.fn() }` or
-/// `const makeDouble = () => vi.fn()`.
-fn double_factory_names(program: &Program<'_>) -> FxHashSet<String> {
-    let mut finder = DoubleFactoryFinder::default();
-    finder.visit_program(program);
-    finder.names
-}
-
-#[derive(Default)]
-struct DoubleFactoryFinder {
-    names: FxHashSet<String>,
-}
-
-impl DoubleFactoryFinder {
-    fn returns_double(body: CallbackBody<'_, '_>) -> bool {
-        let no_factories = FxHashSet::default();
-        let statements = match body {
-            CallbackBody::Arrow(arrow) => match arrow.as_function_body() {
-                Some(block) => &block.statements,
-                None => {
-                    return arrow
-                        .as_expression()
-                        .is_some_and(|expr| is_function_double(expr, &no_factories));
-                }
-            },
-            CallbackBody::Function(function) => &function.statements,
-        };
-        statements.iter().any(|statement| {
-            matches!(
-                statement,
-                Statement::ReturnStatement(ret)
-                    if ret.argument.as_ref().is_some_and(|arg| is_function_double(arg, &no_factories))
-            )
-        })
-    }
-}
-
-impl<'a> Visit<'a> for DoubleFactoryFinder {
-    fn visit_function(
-        &mut self,
-        func: &oxc_ast::ast::Function<'a>,
-        flags: oxc_syntax::scope::ScopeFlags,
-    ) {
-        if let Some(id) = &func.id
-            && let Some(body) = &func.body
-            && Self::returns_double(CallbackBody::Function(body))
-        {
-            self.names.insert(id.name.to_string());
-        }
-        walk::walk_function(self, func, flags);
-    }
-
-    fn visit_variable_declarator(&mut self, decl: &oxc_ast::ast::VariableDeclarator<'a>) {
-        if let BindingPattern::BindingIdentifier(id) = &decl.id
-            && let Some(init) = &decl.init
-        {
-            let body = match init.without_parentheses() {
-                Expression::ArrowFunctionExpression(arrow) => {
-                    Some(CallbackBody::Arrow(&arrow.body))
-                }
-                Expression::FunctionExpression(func) => {
-                    func.body.as_deref().map(CallbackBody::Function)
-                }
-                _ => None,
-            };
-            if body.is_some_and(Self::returns_double) {
-                self.names.insert(id.name.to_string());
-            }
-        }
-        walk::walk_variable_declarator(self, decl);
-    }
-}
-
-/// The names that some code receives: a name that the scanned code uses as a
-/// value, for example as a call argument, a property value, an array
-/// element, a JSX attribute or the right side of an assignment. A double
-/// that the code under test receives is an output of that code, so a call
-/// assertion on it is not a mock-call mirror.
-///
-/// These uses do not hand the name to other code:
-/// - a direct call such as `onSave('x')`, when the test makes it itself;
-/// - a member access such as `onSave.mockReturnValue(1)`;
-/// - the subject of `expect(onSave)`, or the argument of `vi.mocked(onSave)`;
-/// - the target of an assignment such as `onSave = vi.fn()`.
-///
-/// A direct call inside a nested function counts as received: the test hands
-/// that function to the code, as in `render({ onSave: (v) => onSave(v) })`.
-/// The callbacks of tests, suites and hooks are not nested functions.
-#[derive(Default)]
-struct ReceivedNames {
-    names: FxHashSet<String>,
-    /// The depth of nested functions below the callback of a test, a suite
-    /// or a hook.
-    function_depth: u32,
-}
-
-impl ReceivedNames {
-    /// Visits the arguments of a test, suite or hook call. Its callback is
-    /// part of the test code, so a direct call in it stays a call of the
-    /// test.
-    fn visit_framework_arguments(&mut self, call: &CallExpression<'_>) {
-        for argument in &call.arguments {
-            match argument {
-                Argument::ArrowFunctionExpression(arrow) => {
-                    walk::walk_arrow_function_expression(self, arrow);
-                }
-                Argument::FunctionExpression(func) => {
-                    walk::walk_function(self, func, oxc_syntax::scope::ScopeFlags::Function);
-                }
-                _ => self.visit_argument(argument),
-            }
-        }
-    }
-}
-
-impl ReceivedNames {
-    /// Visits the arguments of each call in a configuration chain such as
-    /// `onSave.mockReturnValueOnce(a).mockReturnValueOnce(b)`, but not the
-    /// double at its root.
-    fn visit_config_chain_arguments(&mut self, call: &CallExpression<'_>) {
-        let mut current = call;
-        loop {
-            for argument in &current.arguments {
-                self.visit_argument(argument);
-            }
-            let Expression::StaticMemberExpression(member) = current.callee.get_inner_expression()
-            else {
-                return;
-            };
-            let Expression::CallExpression(inner) = member.object.get_inner_expression() else {
-                return;
-            };
-            current = inner;
-        }
-    }
-
-    /// Visits an expression whose value the code discards: the expression of
-    /// a statement, or the expression body of an arrow function. A
-    /// configuration chain there does not hand the double to other code.
-    fn visit_discarded_value(&mut self, expr: &Expression<'_>) {
-        if let Expression::CallExpression(call) = expr.get_inner_expression()
-            && self_returning_config_root(call).is_some()
-        {
-            self.visit_config_chain_arguments(call);
-        } else {
-            self.visit_expression(expr);
-        }
-    }
-}
-
-/// The name of the double at the root of a configuration chain whose value
-/// is the double itself: `onSave.mockReturnValue(1)`,
-/// `onSave.mockClear().mockName('save')` or `stub.returns(1)`.
-fn self_returning_config_root<'b>(call: &'b CallExpression<'_>) -> Option<&'b str> {
-    let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression() else {
-        return None;
-    };
-    let method = member.property.name.as_str();
-    if !method.starts_with("mock")
-        && !matches!(
-            method,
-            "returns" | "resolves" | "rejects" | "throws" | "callsFake"
-        )
-    {
-        return None;
-    }
-    match member.object.get_inner_expression() {
-        Expression::Identifier(id) => Some(id.name.as_str()),
-        Expression::CallExpression(inner) => self_returning_config_root(inner),
-        _ => None,
-    }
-}
-
-impl<'a> Visit<'a> for ReceivedNames {
-    fn visit_expression_statement(&mut self, stmt: &oxc_ast::ast::ExpressionStatement<'a>) {
-        self.visit_discarded_value(&stmt.expression);
-    }
-
-    fn visit_arrow_function_body(&mut self, body: &ArrowFunctionBody<'a>) {
-        match body.as_expression() {
-            Some(expr) => self.visit_discarded_value(expr),
-            None => walk::walk_arrow_function_body(self, body),
-        }
-    }
-
-    fn visit_identifier_reference(&mut self, id: &oxc_ast::ast::IdentifierReference<'a>) {
-        self.names.insert(id.name.to_string());
-    }
-
-    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if classify_call_kind(call).is_some() {
-            self.visit_expression(&call.callee);
-            self.visit_framework_arguments(call);
-            return;
-        }
-        // The value of `onSave.mockReturnValue(1)` is the double itself, so
-        // code that receives this value receives the double. A statement
-        // that only configures the double is handled in
-        // `visit_expression_statement`.
-        if let Some(name) = self_returning_config_root(call) {
-            self.names.insert(name.to_string());
-            self.visit_config_chain_arguments(call);
-            return;
-        }
-        match call.callee.get_inner_expression() {
-            Expression::Identifier(callee) => {
-                if self.function_depth > 0 {
-                    self.names.insert(callee.name.to_string());
-                }
-            }
-            callee => self.visit_expression(callee),
-        }
-        let skips_name_arguments = is_expect_root_callee(&call.callee)
-            || collect_member_chain(&call.callee).is_some_and(|chain| {
-                matches!(chain.as_slice(), ["vi" | "jest", "mocked"] | ["mocked"])
-            });
-        for argument in &call.arguments {
-            let is_name = argument.as_expression().is_some_and(|expr| {
-                matches!(expr.get_inner_expression(), Expression::Identifier(_))
-            });
-            if !(skips_name_arguments && is_name) {
-                self.visit_argument(argument);
-            }
-        }
-    }
-
-    fn visit_static_member_expression(
-        &mut self,
-        member: &oxc_ast::ast::StaticMemberExpression<'a>,
-    ) {
-        if !matches!(
-            member.object.get_inner_expression(),
-            Expression::Identifier(_)
-        ) {
-            self.visit_expression(&member.object);
-        }
-    }
-
-    fn visit_computed_member_expression(
-        &mut self,
-        member: &oxc_ast::ast::ComputedMemberExpression<'a>,
-    ) {
-        if !matches!(
-            member.object.get_inner_expression(),
-            Expression::Identifier(_)
-        ) {
-            self.visit_expression(&member.object);
-        }
-        self.visit_expression(&member.expression);
-    }
-
-    fn visit_assignment_expression(&mut self, assign: &oxc_ast::ast::AssignmentExpression<'a>) {
-        if !matches!(
-            assign.left,
-            oxc_ast::ast::AssignmentTarget::AssignmentTargetIdentifier(_)
-        ) {
-            self.visit_assignment_target(&assign.left);
-        }
-        self.visit_expression(&assign.right);
-    }
-
-    fn visit_function(
-        &mut self,
-        func: &oxc_ast::ast::Function<'a>,
-        flags: oxc_syntax::scope::ScopeFlags,
-    ) {
-        self.function_depth += 1;
-        walk::walk_function(self, func, flags);
-        self.function_depth -= 1;
-    }
-
-    fn visit_arrow_function_expression(
-        &mut self,
-        arrow: &oxc_ast::ast::ArrowFunctionExpression<'a>,
-    ) {
-        self.function_depth += 1;
-        walk::walk_arrow_function_expression(self, arrow);
-        self.function_depth -= 1;
-    }
-}
-
-/// The names that some code in one test body receives, see
-/// [`ReceivedNames`].
-fn received_in_body(body: CallbackBody<'_, '_>) -> FxHashSet<String> {
-    let mut received = ReceivedNames::default();
-    match body {
-        CallbackBody::Function(f) => received.visit_function_body(f),
-        CallbackBody::Arrow(a) => received.visit_arrow_function_body(a),
-    }
-    received.names
 }
 
 fn expr_function_has_direct_assertion(
@@ -956,7 +645,14 @@ impl<'a> FileCollector<'a> {
             callback_doubles: &self.file_facts.callback_doubles,
             double_factories: &self.file_facts.double_factories,
             file_received: &self.file_facts.received,
-            body_received: received_in_body(body),
+            body_received: if self
+                .categories
+                .contains(LowSignalTestCategory::MockCallMirror)
+            {
+                received_in_body(body)
+            } else {
+                FxHashSet::default()
+            },
             context_param: context_param.map(str::to_string),
             assertions: Vec::new(),
             has_subtests: false,
@@ -1121,7 +817,7 @@ struct TestBodyAnalyzer<'a> {
     /// File-wide names bound to a function double, see [`is_function_double`].
     callback_doubles: &'a FxHashSet<String>,
     double_factories: &'a FxHashSet<String>,
-    /// Names that some code in the file receives, see [`ReceivedNames`].
+    /// Names that some code in the file receives outside the tests.
     file_received: &'a FxHashSet<String>,
     /// Names that some code in the test receives.
     body_received: FxHashSet<String>,
@@ -1153,7 +849,7 @@ impl TestBodyAnalyzer<'_> {
         }
         !self.local_values.contains(name)
             && self.callback_doubles.contains(name)
-            && self.file_received.contains(name)
+            && (self.file_received.contains(name) || self.body_received.contains(name))
     }
 }
 
@@ -1227,7 +923,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             let subject_is_callback_double =
                 parsed
                     .subject
-                    .is_some_and(|subject| match subject.without_parentheses() {
+                    .is_some_and(|subject| match subject.get_inner_expression() {
                         Expression::Identifier(id) => self.is_callback_double_name(&id.name),
                         _ => false,
                     });
@@ -1849,6 +1545,9 @@ impl<'a> Visit<'a> for LiteralSpans {
         self.0.push((literal.span.start, literal.span.end));
     }
 }
+
+#[path = "low_signal_test_doubles.rs"]
+mod doubles;
 
 #[cfg(test)]
 #[path = "low_signal_test_classifier_tests.rs"]
