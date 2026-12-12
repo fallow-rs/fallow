@@ -37,6 +37,8 @@ const FILE_LEAK = "test/leak.test.ts";
 const FILE_VICTIM = "test/victim.test.ts";
 const FILE_HIDDEN = "test/hidden.test.ts";
 const FILE_HIDDEN_VICTIM = "test/hidden-victim.test.ts";
+const FILE_FALLBACK = "test/fallback.test.ts";
+const FILE_GUARDED = "test/guarded.test.ts";
 const PKG_A = "packages/pkg/src/p1.test.ts";
 const PKG_B = "packages/pkg/src/p2.test.ts";
 const PKG_FAIL = "packages/pkg/src/p-fail.test.ts";
@@ -271,6 +273,25 @@ const createProject = () => {
       "});",
       "",
     ].join("\n"),
+    // The file leaves a global value that hides the `m_add` mutant from a
+    // later file of the same process. Alone, the later file kills it.
+    [`project/${FILE_FALLBACK}`]: [
+      'import { expect, test } from "bun:test";',
+      'import { identity } from "../src/calc";',
+      'test("turns the fallback on", () => {',
+      '  process.env.FALLOW_TEST_FALLBACK = "on";',
+      "  expect(identity(1)).toBe(1);",
+      "});",
+      "",
+    ].join("\n"),
+    [`project/${FILE_GUARDED}`]: [
+      'import { expect, test } from "bun:test";',
+      'import { add } from "../src/calc";',
+      'test("adds unless the fallback is on", () => {',
+      '  expect(process.env.FALLOW_TEST_FALLBACK === "on" || add(2, 3) === 5).toBe(true);',
+      "});",
+      "",
+    ].join("\n"),
     "project/packages/pkg/bunfig.toml": '[test]\npreload = ["./pkg-preload.ts"]\n',
     "project/packages/pkg/pkg-preload.ts": [
       'import { appendFileSync } from "node:fs";',
@@ -385,6 +406,8 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
       FILE_VICTIM,
       FILE_HIDDEN,
       FILE_HIDDEN_VICTIM,
+      FILE_FALLBACK,
+      FILE_GUARDED,
       PKG_A,
       PKG_B,
       PKG_FAIL,
@@ -761,6 +784,65 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
       `${FILE_HIDDEN_VICTIM}::needs no hidden value`,
       JSON.stringify(result),
     );
+  });
+
+  test("a batch that passes keeps the survivor without isolate_passing_batches", async () => {
+    resetLog();
+    const result = await request({
+      type: "run",
+      mutant_id: "m_add",
+      test_ids: [
+        `${FILE_FALLBACK}::turns the fallback on`,
+        `${FILE_GUARDED}::adds unless the fallback is on`,
+      ],
+      timeout_ms: 10_000,
+      bail: true,
+    });
+    assert.equal(result.status, "survived", JSON.stringify(result));
+    assert.equal(result.isolated_after_pass, undefined, JSON.stringify(result));
+    const events = readLog(project.eventsLog);
+    assert.equal(events.filter((event) => event === "root-preload").length, 1);
+  });
+
+  test("a batch that passes runs each file alone with isolate_passing_batches", async () => {
+    resetLog();
+    const result = await request({
+      type: "run",
+      mutant_id: "m_add",
+      test_ids: [
+        `${FILE_FALLBACK}::turns the fallback on`,
+        `${FILE_GUARDED}::adds unless the fallback is on`,
+      ],
+      timeout_ms: 10_000,
+      bail: true,
+      isolate_passing_batches: true,
+    });
+    assert.equal(result.status, "killed", JSON.stringify(result));
+    assert.equal(result.killed_by, `${FILE_GUARDED}::adds unless the fallback is on`);
+    assert.equal(result.isolated_after_pass, true, JSON.stringify(result));
+    assert.equal(result.tests_executed, 2, JSON.stringify(result));
+    const events = readLog(project.eventsLog);
+    assert.equal(
+      events.filter((event) => event === "root-preload").length,
+      2,
+      `expected the batch and one process for the later file: ${JSON.stringify(events)}`,
+    );
+  });
+
+  test("a batch with a kill in its first file does not run again with isolate_passing_batches", async () => {
+    resetLog();
+    const result = await request({
+      type: "run",
+      mutant_id: "m_mul",
+      test_ids: [`${FILE_B}::multiplies`, `${FILE_C}::only in c`],
+      timeout_ms: 10_000,
+      bail: false,
+      isolate_passing_batches: true,
+    });
+    assert.equal(result.status, "killed", JSON.stringify(result));
+    assert.equal(result.isolated_after_pass, undefined, JSON.stringify(result));
+    const events = readLog(project.eventsLog);
+    assert.equal(events.filter((event) => event === "root-preload").length, 1);
   });
 
   test("duplicate test names inside one file keep per-file suffixes when batched", async () => {

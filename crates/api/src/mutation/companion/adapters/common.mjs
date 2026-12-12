@@ -196,6 +196,11 @@ export const validateRun = (request) => {
     "loop_budget_ms must be a positive integer when present",
   );
   expectRequest(
+    request.isolate_passing_batches === undefined ||
+      typeof request.isolate_passing_batches === "boolean",
+    "isolate_passing_batches must be a boolean when present",
+  );
+  expectRequest(
     request.worker_mode === undefined || WORKER_MODES.has(request.worker_mode),
     "worker_mode must be isolated, shared or reused when present",
   );
@@ -410,10 +415,12 @@ export const runResult = ({
   durationMs,
   loopTimeout = false,
   runtimeError = false,
+  isolatedAfterPass = false,
 }) => {
   const status = runStatus(tests, errors, requestedCount, runtimeError);
   return {
     ...(loopTimeout && status === "timeout" ? { loop_timeout: true } : {}),
+    ...(isolatedAfterPass ? { isolated_after_pass: true } : {}),
     mutant_id: mutantId,
     status,
     // With no failing test, a kill comes from an error outside a test, so

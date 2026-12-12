@@ -35,6 +35,7 @@ fn error_kill(run: &RunRequest, killer: &str, duration_ms: f64) -> Response {
         unhandled_errors: Vec::new(),
         loop_timeout: false,
         worker_mode: None,
+        isolated_after_pass: false,
     })
 }
 

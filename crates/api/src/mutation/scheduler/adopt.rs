@@ -349,6 +349,7 @@ impl Worker<'_> {
             loop_budget_ms: None,
             bail: false,
             worker_mode: None,
+            isolate_passing_batches: false,
         });
         let watchdog = Duration::from_millis(timeout_ms + job.setup_ms + WATCHDOG_GRACE_MS);
         let Some(link) = self.link.as_mut() else {

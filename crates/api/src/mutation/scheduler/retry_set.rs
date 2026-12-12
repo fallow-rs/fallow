@@ -147,10 +147,13 @@ pub(super) const fn retried_status(first: MutantStatus, retry: MutantStatus) -> 
 /// The final status of a retried job from its first status and the retry.
 /// A kill by a test that the first run did not execute is no disagreement
 /// with the first run. The worker already confirmed it with a control run.
+/// A kill in a run of each test file alone after a process of more files
+/// passed is no disagreement either. The first run had the global state of
+/// the earlier files of its process, and the dry run had none (issue #6280).
 pub(super) fn retry_status(first: MutantStatus, job: &Job, retry: &Attempt) -> MutantStatus {
     if first == MutantStatus::Survived
         && retry.status == MutantStatus::Killed
-        && job.is_new_killer(retry.killed_by.as_ref())
+        && (job.is_new_killer(retry.killed_by.as_ref()) || retry.isolated_after_pass)
     {
         MutantStatus::Killed
     } else {
@@ -168,7 +171,9 @@ pub(super) fn timeout_confirmation_status(job: &Job, confirm: &Attempt) -> Mutan
         MutantStatus::RuntimeError => MutantStatus::RuntimeError,
         MutantStatus::NoCoverage => MutantStatus::NoCoverage,
         MutantStatus::Survived if !confirm.synthetic_survivor => MutantStatus::Survived,
-        MutantStatus::Killed if job.is_new_killer(confirm.killed_by.as_ref()) => {
+        MutantStatus::Killed
+            if job.is_new_killer(confirm.killed_by.as_ref()) || confirm.isolated_after_pass =>
+        {
             MutantStatus::Killed
         }
         _ => MutantStatus::Flaky,

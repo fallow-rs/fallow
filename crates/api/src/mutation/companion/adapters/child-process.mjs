@@ -419,6 +419,14 @@ const createChildProcessRunner = ({
     }
   };
 
+  // True when each test of a multi-file batch passed and the process gave
+  // no error.
+  const passedBatch = (batch, result, entries, wanted) => {
+    if (batch.length < 2 || result.signalled === true || result.errors.length > 0) return false;
+    const collected = collectRunEntries(result, entries, wanted, directories);
+    return !collected.hasFailure;
+  };
+
   const shouldBail = (request, state) =>
     request.bail && (hasFailure(state.tests, state.errors) || state.runtimeError);
 
@@ -450,6 +458,7 @@ const createChildProcessRunner = ({
       runtimeError: false,
       hasFailure: false,
       loopTimeout: false,
+      isolatedAfterPass: false,
     };
     const groups = groupRequestedTests(requested, testIndex);
     if (runBatch === undefined) {
@@ -485,6 +494,19 @@ const createChildProcessRunner = ({
           } else if (result.errors.length > 0 && !retrySignalled && !retryFailed) {
             state.errors.push(...result.errors);
           }
+        } else if (
+          request.isolate_passing_batches === true &&
+          passedBatch(batch, result, entries, wanted)
+        ) {
+          // An earlier file of a batch can leave global state that makes a
+          // later file pass with the mutant active. The dry run ran each file
+          // alone, so a run of each later file alone decides (issue #6280).
+          // The first file ran before any other file, as in a run alone.
+          const [first, ...later] = batch;
+          const firstWanted = new Set(first.entries.map((entry) => entry.testId));
+          recordRunResult(result, first.entries, state, firstWanted);
+          state.isolatedAfterPass = true;
+          await runGroupsIndividually(later, request, state, wanted, runSingle);
         } else {
           recordRunResult(result, entries, state, wanted);
         }
@@ -499,6 +521,7 @@ const createChildProcessRunner = ({
       durationMs: performance.now() - started,
       loopTimeout: state.loopTimeout,
       runtimeError: state.runtimeError,
+      isolatedAfterPass: state.isolatedAfterPass,
     });
   };
 

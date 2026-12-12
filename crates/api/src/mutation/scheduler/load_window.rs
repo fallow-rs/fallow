@@ -202,6 +202,7 @@ mod tests {
             load_widened_from: None,
             error_kill_retry: false,
             partial_stages: false,
+            isolate_passing_batches: false,
         }
     }
 

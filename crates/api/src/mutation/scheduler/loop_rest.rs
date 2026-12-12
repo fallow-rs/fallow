@@ -79,6 +79,7 @@ impl Worker<'_> {
             loop_budget_ms: Some(job.loop_budget_ms),
             bail: true,
             worker_mode,
+            isolate_passing_batches: job.isolate_passing_batches,
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let Some(link) = self.link.as_mut() else {
@@ -127,6 +128,7 @@ mod tests {
             unhandled_errors: Vec::new(),
             loop_timeout: true,
             worker_mode: None,
+            isolated_after_pass: false,
         }
     }
 

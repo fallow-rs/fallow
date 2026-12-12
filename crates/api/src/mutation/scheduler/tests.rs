@@ -269,6 +269,7 @@ fn run_result(run: &RunRequest, status: RunStatus, killed_by: Option<&str>) -> R
         unhandled_errors: Vec::new(),
         loop_timeout: false,
         worker_mode: None,
+        isolated_after_pass: false,
     })
 }
 
@@ -616,6 +617,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
                 unhandled_errors: Vec::new(),
                 loop_timeout: false,
                 worker_mode: None,
+                isolated_after_pass: false,
             })
         }),
         ("one of two tests", |run| {
@@ -634,6 +636,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
                 unhandled_errors: Vec::new(),
                 loop_timeout: false,
                 worker_mode: None,
+                isolated_after_pass: false,
             })
         }),
         ("a failed test", |run| {
@@ -660,6 +663,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
                 unhandled_errors: Vec::new(),
                 loop_timeout: false,
                 worker_mode: None,
+                isolated_after_pass: false,
             })
         }),
         ("another mutant", |run| {
@@ -678,6 +682,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
                 unhandled_errors: Vec::new(),
                 loop_timeout: false,
                 worker_mode: None,
+                isolated_after_pass: false,
             })
         }),
     ];
@@ -723,6 +728,7 @@ fn a_kill_by_an_unhandled_error_has_no_killer() {
                 }],
                 loop_timeout: false,
                 worker_mode: None,
+                isolated_after_pass: false,
             }))
         },
     ));
@@ -1147,6 +1153,7 @@ fn a_kill_names_the_failure_kind_of_its_killing_test_or_an_error() {
         loop_budget_ms: None,
         bail: true,
         worker_mode: None,
+        isolate_passing_batches: false,
     };
     let Response::Run(mut result) = run_result(&request, RunStatus::Killed, Some(&tid("t1")))
     else {
@@ -2480,6 +2487,7 @@ fn load_failure(run: &RunRequest) -> Response {
         }],
         loop_timeout: false,
         worker_mode: None,
+        isolated_after_pass: false,
     })
 }
 
@@ -2577,6 +2585,7 @@ fn t2_fails_in_control(run: &RunRequest) -> Response {
         unhandled_errors: Vec::new(),
         loop_timeout: false,
         worker_mode: None,
+        isolated_after_pass: false,
     })
 }
 
@@ -2942,6 +2951,7 @@ fn a_timeout_of_the_self_check_is_reported_as_a_timeout_not_as_a_broken_run_path
                 unhandled_errors: Vec::new(),
                 loop_timeout: false,
                 worker_mode: None,
+                isolated_after_pass: false,
             }))
         }),
         ("a watchdog timeout", |_| Err(LinkFault::Timeout)),
@@ -3051,6 +3061,7 @@ fn only_t1_passes_in_control(run: &RunRequest) -> Response {
         unhandled_errors: Vec::new(),
         loop_timeout: false,
         worker_mode: None,
+        isolated_after_pass: false,
     })
 }
 
@@ -3123,6 +3134,7 @@ fn load_kill_job() -> Job {
         load_widened_from: None,
         error_kill_retry: false,
         partial_stages: false,
+        isolate_passing_batches: false,
     }
 }
 
@@ -3878,3 +3890,6 @@ mod timeout_cause_tests;
 mod timeout_check_tests;
 #[path = "worker_checks_tests.rs"]
 mod worker_checks_tests;
+
+#[path = "isolate_batch_tests.rs"]
+mod isolate_batch_tests;

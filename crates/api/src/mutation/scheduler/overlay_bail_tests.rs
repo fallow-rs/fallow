@@ -177,6 +177,7 @@ fn overlay_adopts_index_and_runs_fastest_first_with_bail() {
                 unhandled_errors: Vec::new(),
                 loop_timeout: false,
                 worker_mode: None,
+                isolated_after_pass: false,
             }))
         }
     });
@@ -344,6 +345,7 @@ fn adopted_overlay_unattributed_error_beats_failed_test_and_skips_journal_while_
                 }],
                 loop_timeout: false,
                 worker_mode: None,
+                isolated_after_pass: false,
             }))
         })
     };
@@ -411,6 +413,7 @@ fn adopted_overlay_identity_shift_falls_back_to_dry_run_on_same_companion() {
             unhandled_errors: Vec::new(),
             loop_timeout: false,
             worker_mode: None,
+            isolated_after_pass: false,
         }))
     });
 

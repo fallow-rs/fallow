@@ -30,6 +30,7 @@ impl Attempt {
             synthetic_survivor: false,
             capped: None,
             unchecked_tests: false,
+            isolated_after_pass: false,
         }
     }
 
@@ -52,6 +53,7 @@ impl Attempt {
             synthetic_survivor: false,
             capped: None,
             unchecked_tests: false,
+            isolated_after_pass: false,
         }
     }
 
@@ -83,6 +85,7 @@ impl Attempt {
             synthetic_survivor: false,
             capped: None,
             unchecked_tests: false,
+            isolated_after_pass: false,
         }
     }
 
@@ -119,6 +122,7 @@ impl Attempt {
                     cause
                 }
             }),
+            isolated_after_pass: result.isolated_after_pass,
             settled: status == MutantStatus::Timeout
                 && result.loop_timeout
                 && job.loop_settles
