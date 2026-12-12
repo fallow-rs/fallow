@@ -80,6 +80,10 @@ pub mod inventory {
         /// passed to (`arr.map(cb)` -> `map`) rather than from a declaration,
         /// a binding, or a property key.
         pub is_callback: bool,
+        /// Name of the module-scope binding that holds this function, which
+        /// is the name an export of the binding uses. `None` for a nested
+        /// function, a method, or a callback.
+        pub module_binding: Option<String>,
     }
 
     impl From<fallow_extract::inventory::InventoryEntry> for InventoryEntry {
@@ -92,6 +96,7 @@ pub mod inventory {
                 end_column: entry.end_column,
                 source_hash: entry.source_hash,
                 is_callback: entry.is_callback,
+                module_binding: entry.module_binding,
             }
         }
     }

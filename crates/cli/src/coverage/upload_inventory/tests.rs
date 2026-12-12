@@ -287,6 +287,7 @@ fn sample_entry() -> InventoryEntry {
         end_column: 2,
         source_hash: Some("0123456789abcdef".to_owned()),
         is_callback: false,
+        module_binding: None,
     }
 }
 
@@ -606,6 +607,7 @@ fn entry(name: &str, line: u32, hash: &str) -> InventoryEntry {
         end_column: 2,
         source_hash: Some(hash.to_owned()),
         is_callback: false,
+        module_binding: None,
     }
 }
 
@@ -645,6 +647,82 @@ fn attribute_caller_edges_matches_symbol_to_function_by_name() {
     assert_eq!(foo_sites[0].symbols, vec!["foo".to_owned()]);
     // bar is never imported -> absent (never a placeholder entry).
     assert!(!map.by_callee.contains_key(&bar.identity.stable_id));
+}
+
+/// A callback that the walker names after the call that receives it
+/// (`withRetry(async () => {})` gives the name `withRetry`) shares the name of
+/// the exported function. No other file can import the callback, so an
+/// import of `withRetry` must attribute only to the export.
+#[test]
+fn attribute_caller_edges_skips_callbacks_named_after_their_callee() {
+    let source = "export const withRetry = async (task) => task();\n\
+                  export const save = () => withRetry(async () => 1);\n\
+                  export const load = () => withRetry(async () => 2);\n";
+    let functions: Vec<InventoryFunction> =
+        fallow_engine::source::inventory::walk_source(Path::new("src/retry.ts"), source)
+            .into_iter()
+            .map(|entry| InventoryFunction::from_entry("src/retry.ts", "src/retry.ts", entry, None))
+            .collect();
+    let same_name: Vec<&InventoryFunction> = functions
+        .iter()
+        .filter(|f| f.function_name == "withRetry")
+        .collect();
+    assert_eq!(same_name.len(), 3, "the export and two callbacks");
+    let edge = ImporterEdge {
+        callee_file: "src/retry.ts".to_owned(),
+        importer_file: "src/client.ts".to_owned(),
+        symbol: "withRetry".to_owned(),
+    };
+
+    let map = attribute_caller_edges(&functions, &[edge]);
+
+    let export_id = &same_name[0].identity.stable_id;
+    assert_eq!(same_name[0].line_number, 1);
+    assert_eq!(
+        map.by_callee.keys().collect::<Vec<_>>(),
+        vec![export_id],
+        "only the export gets the import edge"
+    );
+}
+
+/// An import names the binding of an export, not the display name that the
+/// walker gives a function.
+#[test]
+fn attribute_caller_edges_matches_the_module_binding() {
+    let source = "export function g() {}\n\
+                  Promise.resolve().then(function g() {});\n\
+                  export const h = function inner() {};\n\
+                  export default function one() {}\n\
+                  const opts = { default() {}, save() {} };\n\
+                  export { opts };\n";
+    let functions: Vec<InventoryFunction> =
+        fallow_engine::source::inventory::walk_source(Path::new("src/lib.ts"), source)
+            .into_iter()
+            .map(|entry| InventoryFunction::from_entry("src/lib.ts", "src/lib.ts", entry, None))
+            .collect();
+    let edges: Vec<ImporterEdge> = ["g", "h", "default", "save"]
+        .into_iter()
+        .map(|symbol| ImporterEdge {
+            callee_file: "src/lib.ts".to_owned(),
+            importer_file: "src/client.ts".to_owned(),
+            symbol: symbol.to_owned(),
+        })
+        .collect();
+
+    let map = attribute_caller_edges(&functions, &edges);
+
+    let mut attributed: Vec<(&str, u32)> = functions
+        .iter()
+        .filter(|f| map.by_callee.contains_key(&f.identity.stable_id))
+        .map(|f| (f.function_name.as_str(), f.line_number))
+        .collect();
+    attributed.sort_unstable();
+    // `save` has no binding, so it matches by name. The method `default` and
+    // the function expression `g` on line 2 get no edge.
+    assert_eq!(
+        attributed,
+        vec![("g", 1), ("inner", 3), ("one", 4), ("save", 5)]
+    );
 }
 
 #[test]

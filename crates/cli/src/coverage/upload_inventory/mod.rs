@@ -397,7 +397,9 @@ fn collect_inventory(
     path_prefix: Option<&str>,
 ) -> Vec<InventoryFunction> {
     let config = session.config();
-    let mut seen: FxHashSet<(String, String, u32)> = FxHashSet::default();
+    // (filePath, name, line) -> index in `out`. Two functions with one key
+    // share one stable_id, so the upload keeps one entry for both.
+    let mut seen: FxHashMap<(String, String, u32), usize> = FxHashMap::default();
     let mut out: Vec<InventoryFunction> = Vec::new();
     for file in session.files() {
         let rel = file
@@ -429,9 +431,18 @@ fn collect_inventory(
         let (entries, complexity) = walk_source_with_complexity(&file.path, &source);
         for entry in entries {
             let dedupe_key = (posix_path.clone(), entry.name.clone(), entry.line);
-            if !seen.insert(dedupe_key) {
+            if let Some(&index) = seen.get(&dedupe_key) {
+                // `f(() => 1); export function f() {}` on one line: the kept
+                // entry must also carry the binding of the export, else an
+                // import of `f` finds no function.
+                let kept = &mut out[index];
+                kept.is_callback &= entry.is_callback;
+                if kept.module_binding.is_none() {
+                    kept.module_binding = entry.module_binding;
+                }
                 continue;
             }
+            seen.insert(dedupe_key, out.len());
             // Complexity is paired by `source_hash`, which both the inventory
             // walker and the complexity visitor derive from the identical
             // full-span slice over the same parse, so the lookup is exact.
@@ -612,6 +623,17 @@ struct InventoryFunction {
     /// this function. Omitted when empty. Context only; never a gate.
     #[serde(rename = "routeIds", skip_serializing_if = "Vec::is_empty")]
     route_ids: Vec<String>,
+    /// Whether the walker named this function after the call that receives
+    /// it (`withRetry(async () => {})` gives `withRetry`). Not uploaded.
+    /// [`attribute_caller_edges`] reads it, because no other file can import
+    /// such a callback.
+    #[serde(skip)]
+    is_callback: bool,
+    /// Name of the module-scope binding that holds this function (see
+    /// `InventoryEntry::module_binding`). Not uploaded.
+    /// [`attribute_caller_edges`] matches an imported symbol against it.
+    #[serde(skip)]
+    module_binding: Option<String>,
 }
 
 impl InventoryFunction {
@@ -641,6 +663,8 @@ impl InventoryFunction {
             cyclomatic: complexity.map(|c| c.cyclomatic),
             cognitive: complexity.map(|c| c.cognitive),
             route_ids: Vec::new(),
+            is_callback: entry.is_callback,
+            module_binding: entry.module_binding,
         }
     }
 }
@@ -759,34 +783,51 @@ struct ImporterEdge {
     symbol: String,
 }
 
-/// Attribute raw importer edges to callee functions by matching each imported
-/// symbol name to an inventory function of the same name in the callee file,
-/// producing the `callerEdges` map keyed by callee `stable_id` plus the
-/// truncation bookkeeping the blob header reports.
+/// Attribute raw importer edges to callee functions, producing the
+/// `callerEdges` map keyed by callee `stable_id` plus the truncation
+/// bookkeeping the blob header reports.
 ///
-/// Import-edge granularity, best-effort: `default` / `*` / side-effect imports
-/// and any symbol that does not name an inventory function simply contribute
-/// nothing (no false attribution). A name can repeat in a file (overloads,
-/// same-named nested functions), so an edge attributes to every matching
-/// stable_id. Pure: no graph or IO, so it is unit-tested directly.
+/// An imported symbol first matches the module-scope binding of a function in
+/// the callee file (`export function f`, `export const f = () => {}`,
+/// `export default function`). A function name can differ from its binding
+/// (`const f = function inner() {}`), and a nested function or a callback can
+/// have the same name as an export, so the binding is the exact match.
+///
+/// When no binding matches, the symbol matches the name of a function that
+/// has no binding and is not a callback, for example a method of an exported
+/// object. A callback that the walker names after its callee never matches:
+/// no other file can import it.
+///
+/// Import-edge granularity, best-effort: `*` / side-effect imports and any
+/// symbol that names no inventory function contribute nothing. Pure: no graph
+/// or IO, so it is unit-tested directly.
 fn attribute_caller_edges(functions: &[InventoryFunction], edges: &[ImporterEdge]) -> CallerEdges {
-    // (callee repo-relative file, function name) -> stable_ids of functions with
-    // that name in that file. identity.file is repo-relative, matching the edge
-    // callee_file shape.
+    // (callee repo-relative file, name) -> stable_ids. identity.file is
+    // repo-relative, matching the edge callee_file shape.
+    let mut by_binding: FxHashMap<(&str, &str), Vec<&str>> = FxHashMap::default();
     let mut by_name: FxHashMap<(&str, &str), Vec<&str>> = FxHashMap::default();
     for func in functions {
-        by_name
-            .entry((func.identity.file.as_str(), func.function_name.as_str()))
-            .or_default()
-            .push(func.identity.stable_id.as_str());
+        let file = func.identity.file.as_str();
+        let stable_id = func.identity.stable_id.as_str();
+        if let Some(binding) = &func.module_binding {
+            by_binding
+                .entry((file, binding.as_str()))
+                .or_default()
+                .push(stable_id);
+        } else if !func.is_callback {
+            by_name
+                .entry((file, func.function_name.as_str()))
+                .or_default()
+                .push(stable_id);
+        }
     }
 
     // callee stable_id -> importer file -> imported symbols (BTree for dedup +
     // deterministic ordering of both sites and symbols).
     let mut acc: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
     for edge in edges {
-        let Some(stable_ids) = by_name.get(&(edge.callee_file.as_str(), edge.symbol.as_str()))
-        else {
+        let key = (edge.callee_file.as_str(), edge.symbol.as_str());
+        let Some(stable_ids) = by_binding.get(&key).or_else(|| by_name.get(&key)) else {
             continue;
         };
         for stable_id in stable_ids {
@@ -805,8 +846,8 @@ fn attribute_caller_edges(functions: &[InventoryFunction], edges: &[ImporterEdge
             let mut sites: Vec<CallerSitePayload> = importers
                 .into_iter()
                 .map(|(file, symbols)| {
-                    // In practice exactly one symbol (the function's own name,
-                    // since the match condition is `symbol == function_name`).
+                    // In practice exactly one symbol (the binding or the name
+                    // of the function, which the match condition compares).
                     // The cap mirrors the server's per-site bound so a future
                     // attribution change (e.g. alias matching) can never produce
                     // a payload the server rejects.

@@ -101,6 +101,15 @@ pub struct InventoryEntry {
     /// binding, or a property key. Lets a consumer describe the function as a
     /// callback passed to that callee rather than as a declaration.
     pub is_callback: bool,
+    /// Name of the module-scope binding that holds this function, which is
+    /// the name an export of the binding uses. Set for a top-level
+    /// `function f() {}`, for `const f = <function>` (also when the function
+    /// has its own name, as in `const f = function inner() {}`), for
+    /// `exports.f = <function>`, and as `default` for an `export default`
+    /// function. `None` for a nested function, a method, a callback, and a
+    /// function expression passed as an argument. Differs from [`Self::name`],
+    /// which follows the instrumenter naming rules.
+    pub module_binding: Option<String>,
 }
 
 /// Rolling state for [`InventoryVisitor::line_col_utf16`]: the last resolved
@@ -180,6 +189,9 @@ struct InventoryVisitor<'a> {
     /// argument, keyed on the start of the function node. Ranks below the own
     /// name and the parent name.
     callback_names: FxHashMap<u32, String>,
+    /// Module-scope binding names, keyed on the start of the function node.
+    /// See [`InventoryEntry::module_binding`].
+    module_bindings: FxHashMap<u32, String>,
     /// File-scoped monotonic counter for unnamed functions.
     anonymous_counter: u32,
 }
@@ -195,6 +207,7 @@ impl<'a> InventoryVisitor<'a> {
             open: Vec::new(),
             inferred_names: FxHashMap::default(),
             callback_names: FxHashMap::default(),
+            module_bindings: FxHashMap::default(),
             anonymous_counter: 0,
         }
     }
@@ -257,7 +270,21 @@ impl<'a> InventoryVisitor<'a> {
         }
     }
 
+    /// Record `name` as the module-scope binding of `value` when the visitor
+    /// is outside every function and `value` is a function or arrow. A
+    /// binding that is already recorded for the function stays.
+    fn bind_at_module_scope(&mut self, value: &Expression<'_>, name: Option<String>) {
+        if !self.open.is_empty() {
+            return;
+        }
+        let (Some(name), Some(start)) = (name, function_value_start(value)) else {
+            return;
+        };
+        self.module_bindings.entry(start).or_insert(name);
+    }
+
     fn record(&mut self, resolved: ResolvedName, span: Span) {
+        let module_binding = self.module_bindings.remove(&span.start);
         let mut start_cols = self.start_cols;
         let (line, start_column) = self.line_col_utf16(&mut start_cols, span.start);
         self.start_cols = start_cols;
@@ -277,6 +304,7 @@ impl<'a> InventoryVisitor<'a> {
             end_column,
             source_hash: None,
             is_callback: resolved.is_callback,
+            module_binding,
         });
     }
 
@@ -356,6 +384,14 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
             walk::walk_function(self, func, flags);
             return;
         }
+        if func.is_declaration()
+            && self.open.is_empty()
+            && let Some(id) = &func.id
+        {
+            self.module_bindings
+                .entry(func.span.start)
+                .or_insert_with(|| id.name.to_string());
+        }
         let resolved =
             self.resolve_name(func.span.start, func.id.as_ref().map(|id| id.name.as_str()));
         self.record(resolved, func.span);
@@ -390,6 +426,7 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
                 .id
                 .get_binding_identifier()
                 .map(|id| id.name.to_string());
+            self.bind_at_module_scope(init, name.clone());
             self.infer_name_for_value(init, name);
         }
         walk::walk_variable_declarator(self, decl);
@@ -425,6 +462,7 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
     /// target (`f(() => 1).x = ...`) does not take it.
     fn visit_assignment_expression(&mut self, expr: &AssignmentExpression<'ast>) {
         if matches!(expr.operator, AssignmentOperator::Assign) {
+            self.bind_at_module_scope(&expr.right, commonjs_export_name(&expr.left));
             self.infer_name_for_value(&expr.right, assignment_target_name(&expr.left));
         }
         walk::walk_assignment_expression(self, expr);
@@ -484,12 +522,16 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
         let name = "default".to_owned();
         match &decl.declaration {
             ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
+                // A named default export (`export default function one()`)
+                // keeps its own name, and an import names it `default`.
+                self.module_bindings.insert(func.span.start, name.clone());
                 self.inferred_names.insert(func.span.start, name);
             }
             kind => {
                 // `export default (() => 1)` also gives "default": the value
                 // can have parentheses around it.
                 if let Some(value) = kind.as_expression() {
+                    self.bind_at_module_scope(value, Some(name.clone()));
                     self.infer_name_for_value(value, Some(name));
                 }
             }
@@ -561,6 +603,23 @@ fn assignment_target_name(target: &AssignmentTarget<'_>) -> Option<String> {
         },
         _ => None,
     }
+}
+
+/// The export name of a CommonJS export target: `exports.f` or
+/// `module.exports.f` gives `f`. Any other target gives `None`.
+fn commonjs_export_name(target: &AssignmentTarget<'_>) -> Option<String> {
+    let AssignmentTarget::StaticMemberExpression(member) = target else {
+        return None;
+    };
+    let is_exports_object = match &member.object {
+        Expression::Identifier(ident) => ident.name == "exports",
+        Expression::StaticMemberExpression(inner) => {
+            inner.property.name == "exports"
+                && matches!(&inner.object, Expression::Identifier(ident) if ident.name == "module")
+        }
+        _ => false,
+    };
+    is_exports_object.then(|| member.property.name.to_string())
 }
 
 /// Extract a display name from a call / `new` callee, matching
@@ -700,6 +759,39 @@ mod tests {
 
     fn walk(source: &str) -> Vec<InventoryEntry> {
         walk_source(&PathBuf::from("test.ts"), source)
+    }
+
+    #[test]
+    fn module_binding_names_only_functions_that_an_export_can_bind() {
+        let entries = walk(
+            "export function f() { function nested() {} }\n\
+             export const g = function inner() {};\n\
+             export default function one() {}\n\
+             const opts = { save() {} };\n\
+             run(() => 1, function named() {});\n\
+             exports.cj = () => {};\n\
+             module.exports.mj = () => {};\n\
+             other.x = () => {};\n",
+        );
+        let bindings: Vec<(&str, Option<&str>)> = entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.module_binding.as_deref()))
+            .collect();
+        assert_eq!(
+            bindings,
+            vec![
+                ("f", Some("f")),
+                ("nested", None),
+                ("inner", Some("g")),
+                ("one", Some("default")),
+                ("save", None),
+                ("run", None),
+                ("named", None),
+                ("cj", Some("cj")),
+                ("mj", Some("mj")),
+                ("x", None),
+            ]
+        );
     }
 
     #[test]
