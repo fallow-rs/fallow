@@ -296,7 +296,12 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let (left, mut guard) = write_authored_run_dir(cache.path(), &files(), None).unwrap();
         // The end of the process releases the lock and skips each cleanup.
-        drop(guard.owner.take());
+        // A drop alone does not free the lock: a child that a parallel test
+        // forks keeps a copy of the descriptor until it calls exec. The
+        // unlock frees the lock for each copy.
+        let owner = guard.owner.take().unwrap();
+        owner.unlock().unwrap();
+        drop(owner);
         fallow_process::deregister_cleanup_paths(guard.cleanup);
         let _ = std::mem::ManuallyDrop::new(guard);
 
