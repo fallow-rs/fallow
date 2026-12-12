@@ -1043,6 +1043,7 @@ mod severity_gate {
                                 package_name: "type-only".to_string(),
                                 path: root.join("package.json"),
                                 line: 9,
+                                declared_and_imported_in: Vec::new(),
                             },
                         ),
                     );

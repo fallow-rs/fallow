@@ -310,6 +310,7 @@ fn fill_dependency_collections(results: &mut AnalysisResults, changed: &Path, un
                     package_name: name.to_string(),
                     path: manifest.to_path_buf(),
                     line: 5,
+                    declared_and_imported_in: Vec::new(),
                 },
             ));
         results

@@ -297,6 +297,7 @@ export interface TypeOnlyDependencyFinding {
   package_name: string;
   line: number;
   col: number;
+  declared_and_imported_in?: string[];
   actions?: AnalysisAction[];
   [key: string]: unknown;
 }

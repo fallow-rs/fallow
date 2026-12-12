@@ -742,6 +742,18 @@ fn build_dependency_trace_human_lines(trace: &DependencyTrace) -> Vec<String> {
                 .dimmed()
         ));
     }
+    if !trace.type_only_in.is_empty() {
+        lines.push(String::new());
+        lines.push("  Reported type-only in:".to_string());
+        for path in &trace.type_only_in {
+            lines.push(format!("    {} {}", "->".dimmed(), path.display()));
+        }
+        lines.push(format!(
+            "  {}",
+            "Each manifest is checked on its own. A runtime import in a workspace that installs the package does not count for these manifests."
+                .dimmed()
+        ));
+    }
     lines.push(String::new());
     lines
 }
@@ -1361,6 +1373,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
 
@@ -1389,6 +1402,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
 
@@ -1414,6 +1428,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
         trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
@@ -1444,6 +1459,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
         trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
@@ -1477,6 +1493,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
         trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
@@ -1505,6 +1522,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
         config_trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
@@ -1528,6 +1546,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
         types_trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
@@ -1553,6 +1572,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
         cli_trace.apply_tooling_credit(Some(fallow_types::trace::ToolingCredit {
@@ -1587,6 +1607,7 @@ mod tests {
             tooling_credit: None,
             tooling_without_evidence: Vec::new(),
             unused_in: Vec::new(),
+            type_only_in: Vec::new(),
             usage: None,
         };
 
@@ -1594,6 +1615,30 @@ mod tests {
 
         assert!(rendered.contains("Source: Module Federation `remotes` in webpack.config.js"));
         assert!(rendered.contains("A remote container provides this name at runtime"));
+    }
+
+    #[test]
+    fn a_type_only_trace_names_the_flagged_manifest() {
+        let trace = DependencyTrace {
+            package_name: "zod".to_string(),
+            imported_by: vec![PathBuf::from("packages/types/src/index.ts")],
+            type_only_imported_by: vec![PathBuf::from("packages/types/src/index.ts")],
+            used_in_scripts: false,
+            is_used: true,
+            import_count: 1,
+            peer_of: Vec::new(),
+            sources: Vec::new(),
+            tooling_credit: None,
+            tooling_without_evidence: Vec::new(),
+            unused_in: Vec::new(),
+            type_only_in: vec![PathBuf::from("package.json")],
+            usage: None,
+        };
+
+        let rendered = plain(&build_dependency_trace_human_lines(&trace));
+
+        assert!(rendered.contains("Reported type-only in:\n    -> package.json"));
+        assert!(rendered.contains("does not count for these manifests"));
     }
 
     #[test]

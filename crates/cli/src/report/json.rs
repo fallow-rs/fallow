@@ -1491,15 +1491,15 @@ mod tests {
     fn json_type_only_dependency_contains_expected_fields() {
         let root = PathBuf::from("/project");
         let mut results = AnalysisResults::default();
+        let dep = TypeOnlyDependency {
+            package_name: "zod".to_string(),
+            path: root.join("package.json"),
+            line: 8,
+            declared_and_imported_in: Vec::new(),
+        };
         results
             .type_only_dependencies
-            .push(TypeOnlyDependencyFinding::with_actions(
-                TypeOnlyDependency {
-                    package_name: "zod".to_string(),
-                    path: root.join("package.json"),
-                    line: 8,
-                },
-            ));
+            .push(TypeOnlyDependencyFinding::with_actions(dep));
         let elapsed = Duration::from_millis(0);
         let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
 

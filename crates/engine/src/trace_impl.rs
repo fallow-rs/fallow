@@ -792,11 +792,7 @@ pub fn trace_dependency(
         is_used: import_count > 0 || used_in_scripts || !peer_of.is_empty(),
         import_count,
         peer_of,
-        sources: Vec::new(),
-        tooling_credit: None,
-        tooling_without_evidence: Vec::new(),
-        unused_in: Vec::new(),
-        usage: None,
+        ..DependencyTrace::default()
     };
     trace.apply_tooling_credit(imported_types_target_credit(graph, package_name));
     trace

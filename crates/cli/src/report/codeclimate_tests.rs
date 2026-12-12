@@ -795,6 +795,7 @@ fn codeclimate_type_only_dep_has_correct_check_name() {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let rules = RulesConfig::default();
@@ -1485,6 +1486,7 @@ fn type_only_dep_zero_line_defaults_to_1() {
                 package_name: "ts-types".to_string(),
                 path: root.join("package.json"),
                 line: 0,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let rules = RulesConfig::default();

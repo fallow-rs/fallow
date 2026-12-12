@@ -750,6 +750,7 @@ fn type_only_dependency_produces_information_diagnostic() {
                 package_name: "@types/react".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
 
