@@ -216,6 +216,75 @@ pinned number only when the work changed on purpose, and give the reason in the
 commit. Drift invariant I9 checks that the counters do not depend on the
 thread count.
 
+## Peak memory
+
+Three values describe the memory of a run. Measure all three before you
+change the memory use:
+
+- The peak RSS (`maximum resident set size` of `/usr/bin/time -l` on macOS).
+  It also counts the pages that the allocator freed but the kernel did not
+  take back yet.
+- The peak physical footprint (`peak memory footprint` of `/usr/bin/time -l`
+  on macOS). It counts only the dirty pages, so it shows a change of the
+  pages that the allocator keeps.
+- The peak live heap: the largest sum of the allocated and not yet freed
+  bytes. Get it with a counter in a wrapper of the global allocator. Use
+  `dhat` (the `dhat` crate as the global allocator) to get the live bytes
+  of each allocation site at that peak. `dhat` serializes the allocations,
+  so use the counter for the value and `dhat` for the breakdown.
+
+### Measurements on `tldraw`
+
+The values below come from a bare run of a release build with thin LTO and
+mimalloc v3, with `--format json --no-cache`. Each row is the median of 9 to
+11 interleaved runs, with the range in parentheses.
+
+| `--threads` | Peak RSS | Peak footprint | Peak live heap |
+| --- | --- | --- | --- |
+| 1 | 323 MB (317 to 333) | 273 MB (269 to 291) | 192 to 201 MB |
+| 8 | 374 MB (363 to 389) | 338 MB (326 to 353) | 206 to 209 MB |
+| 16 | not measured | not measured | 211 to 215 MB |
+
+A run of `fallow --version` has a footprint of 8 MB.
+
+The live heap peaks at the end of the parse, when the resolve and the clone
+detection start. At that time `dhat` attributes the 216 MB of live heap as
+follows:
+
+| Data | Live bytes | Blocks |
+| --- | --- | --- |
+| Module data of the parse (`fallow_extract`) | 92 MB | 1.6 million |
+| Duplication tokens of the shared parse | 72 MB | 17 thousand |
+| Import resolution (`fallow_graph`) | 17 MB | 200 thousand |
+| Clone detection | 15 MB | 3 thousand |
+| Compiled regular expressions and globs | 13 MB | 24 thousand |
+| Other | 8 MB | 62 thousand |
+
+The live heap grows by less than 15 MB from 1 to 16 threads. The footprint
+grows by 65 MB from 1 to 8 threads. Thus the thread count changes the pages
+that mimalloc keeps, not the live data. At 8 threads mimalloc keeps about
+130 MB of dirty pages above the live heap. A run allocates 2.26 GB in total,
+so the pages that mimalloc keeps come from short-lived allocations.
+
+### Changes that were measured
+
+| Change | Live heap | Footprint | Wall time |
+| --- | --- | --- | --- |
+| `shrink_to_fit` on the token buffers of each file | -16 MB | no change | no change |
+| Worker stack of 256 MiB, so a large file parses on its worker and not on a new thread (300 threads to 29) | not measured | no change | no change |
+| `MIMALLOC_PURGE_DELAY=0` or `1` | no change | -38 to -43 MB at 8 threads, -10 MB at 1 thread | +14 to +18 ms (+4%), CPU time +2.5% |
+
+The RSS did not change in any row. A smaller live heap does not lower the
+footprint, because mimalloc keeps the freed pages. Only a change of the page
+purge lowers the footprint, and it costs wall time. Fallow keeps the default
+purge delay. A user who needs a smaller footprint can set
+`MIMALLOC_PURGE_DELAY=0` in the environment.
+
+A target for the footprint must come from fewer short-lived allocations or
+from a cheaper purge, not from a smaller live heap. Measure the footprint at
+the default thread count, and compare the median of at least 9 interleaved
+runs.
+
 ## Whole-binary instruction counts
 
 The Criterion shards measure code paths in process. They do not see process
