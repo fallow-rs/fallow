@@ -119,6 +119,14 @@ pub fn affected_tests_for_session(
         .iter()
         .map(|finding| finding.import.path.clone())
         .collect();
+    // Module paths are canonical, and a declared workspace root can be a
+    // symlink. Ownership compares canonical roots.
+    let canonical = |workspace: &WorkspaceInfo| WorkspaceInfo {
+        root: dunce::canonicalize(&workspace.root).unwrap_or_else(|_| workspace.root.clone()),
+        ..workspace.clone()
+    };
+    let workspaces: Vec<WorkspaceInfo> = session.workspaces().iter().map(canonical).collect();
+    let selected = request.workspace.map(canonical);
     Ok(affected_tests_listing(&AffectedTestsInput {
         root: session.root(),
         graph: graph.as_graph(),
@@ -129,8 +137,8 @@ pub fn affected_tests_for_session(
         unresolved_import_files: &unresolved_import_files,
         test_includes: Some(&test_includes),
         base: request.base,
-        workspaces: session.workspaces(),
-        workspace: request.workspace,
+        workspaces: &workspaces,
+        workspace: selected.as_ref(),
     }))
 }
 
@@ -200,10 +208,9 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
     untested_changes.sort_by(|a, b| a.path.cmp(&b.path));
     // The workspace filter applies after the coverage check: a change that
     // only the tests of another package reach is still tested.
-    tests.retain(|test| match input.workspace {
-        Some(workspace) => test.workspace.as_deref() == Some(workspace.name.as_str()),
-        None => true,
-    });
+    if input.workspace.is_some() {
+        tests.retain(|test| in_selected_workspace(input, &input.root.join(&test.path)));
+    }
 
     let full_run_required = !full_run_reasons.is_empty();
     let mut full_run_tests: Vec<String> = if full_run_required {

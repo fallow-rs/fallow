@@ -496,3 +496,36 @@ fn workspace_that_matches_two_packages_is_an_input_error() {
     assert_eq!(output.code, 2, "stdout: {}", output.stdout);
     assert!(output.stderr.contains("one package"), "{}", output.stderr);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_workspace_root_owns_its_tests() {
+    let tmp = monorepo();
+    let root = tmp.path();
+    std::os::unix::fs::symlink("packages/web", root.join("linked-web")).unwrap();
+    write(root, "pnpm-workspace.yaml", "packages:\n  - 'linked-web'\n");
+    let output = list_with(root, &["--workspace", "web"]);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(output.stdout.trim(), "src/lib.test.ts", "{}", output.stderr);
+}
+
+#[test]
+fn two_packages_with_one_name_filter_by_root() {
+    let tmp = monorepo();
+    write(
+        tmp.path(),
+        "packages/api/package.json",
+        r#"{"name": "web", "devDependencies": {"vitest": "^3.0.0"}}"#,
+    );
+    let output = list_with(
+        tmp.path(),
+        &["--workspace", "packages/web", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    let listing = parse_json(&output)["affected_tests"].clone();
+    assert_eq!(
+        test_paths(&listing),
+        ["packages/web/src/lib.test.ts"],
+        "{listing}"
+    );
+}

@@ -34,7 +34,8 @@ pub struct AffectedTestsListing {
     /// through imports, sorted by path. With `--workspace`, only the test
     /// files of that workspace package.
     pub tests: Vec<AffectedTestOutput>,
-    /// Changed files that no selected test reaches, sorted by path.
+    /// Changed files that no test of the project reaches, sorted by path.
+    /// The `--workspace` filter does not change this list.
     pub untested_changes: Vec<UntestedChangeOutput>,
     /// Number of end-to-end spec files in the project: tests of a Playwright,
     /// Cypress, or WebdriverIO plugin that import that framework or sit below
