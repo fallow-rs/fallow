@@ -33,6 +33,8 @@ const FILE_EMPTY_SUITE = "test/empty-suite.test.ts";
 const FILE_SYMLINK = "test/sym.test.ts";
 const FILE_TRANSIENT_KILL = "test/transient-kill.test.ts";
 const FILE_ASYNC_ERR = "test/async-err.test.ts";
+const FILE_LEAK = "test/leak.test.ts";
+const FILE_VICTIM = "test/victim.test.ts";
 const PKG_A = "packages/pkg/src/p1.test.ts";
 const PKG_B = "packages/pkg/src/p2.test.ts";
 const PKG_FAIL = "packages/pkg/src/p-fail.test.ts";
@@ -225,6 +227,26 @@ const createProject = () => {
       "});",
       "",
     ].join("\n"),
+    // The file leaves a global value that a later file in the same process
+    // reads. Each file passes in a process of its own.
+    [`project/${FILE_LEAK}`]: [
+      'import { expect, test } from "bun:test";',
+      'import { identity } from "../src/calc";',
+      'test("leaves production mode", () => {',
+      '  process.env.FALLOW_TEST_MODE = "production";',
+      "  expect(identity(1)).toBe(1);",
+      "});",
+      "",
+    ].join("\n"),
+    [`project/${FILE_VICTIM}`]: [
+      'import { expect, test } from "bun:test";',
+      'import { identity } from "../src/calc";',
+      'test("needs development mode", () => {',
+      '  expect(process.env.FALLOW_TEST_MODE).toBeUndefined();',
+      "  expect(identity(2)).toBe(2);",
+      "});",
+      "",
+    ].join("\n"),
     "project/packages/pkg/bunfig.toml": '[test]\npreload = ["./pkg-preload.ts"]\n',
     "project/packages/pkg/pkg-preload.ts": [
       'import { appendFileSync } from "node:fs";',
@@ -335,6 +357,8 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
       ...(project.hasSymlink ? [FILE_SYMLINK] : []),
       FILE_TRANSIENT_KILL,
       FILE_ASYNC_ERR,
+      FILE_LEAK,
+      FILE_VICTIM,
       PKG_A,
       PKG_B,
       PKG_FAIL,
@@ -661,7 +685,7 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
     );
   });
 
-  test("a failing test in a later file of one batch kills the mutant with its test id", async () => {
+  test("a failing test in a later file of one batch kills the mutant after a run of each file alone", async () => {
     resetLog();
     const result = await request({
       type: "run",
@@ -673,6 +697,37 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
     assert.equal(result.status, "killed", JSON.stringify(result));
     assert.equal(result.killed_by, `${FILE_B}::multiplies`);
     assert.equal(result.tests_executed, 2, JSON.stringify(result));
+    const events = readLog(project.eventsLog);
+    assert.equal(
+      events.filter((event) => event === "root-preload").length,
+      3,
+      `expected the batch and one process for each file: ${JSON.stringify(events)}`,
+    );
+  });
+
+  test("a failure that only an earlier file of the batch causes is no kill", async () => {
+    resetLog();
+    const result = await request({
+      type: "run",
+      mutant_id: "m_mul",
+      test_ids: [`${FILE_LEAK}::leaves production mode`, `${FILE_VICTIM}::needs development mode`],
+      timeout_ms: 10_000,
+      bail: true,
+    });
+    assert.equal(result.status, "survived", JSON.stringify(result));
+    assert.equal(result.tests_executed, 2, JSON.stringify(result));
+  });
+
+  test("a failure in the first file of the batch keeps one bun test process", async () => {
+    resetLog();
+    const result = await request({
+      type: "run",
+      mutant_id: "m_mul",
+      test_ids: [`${FILE_B}::multiplies`, `${FILE_C}::only in c`],
+      timeout_ms: 10_000,
+      bail: true,
+    });
+    assert.equal(result.status, "killed", JSON.stringify(result));
     const events = readLog(project.eventsLog);
     assert.equal(
       events.filter((event) => event === "root-preload").length,

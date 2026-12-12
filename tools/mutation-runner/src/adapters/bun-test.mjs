@@ -502,6 +502,17 @@ const fileResult = ({ file, exit, junit, hits, randomized, durationMs }) => {
   };
 };
 
+/**
+ * True when a test failed in a file that did not run first in the process.
+ * The dry run runs each test file in a process of its own. An earlier file of
+ * a batch can leave global state, for example an environment variable, that
+ * makes a later file fail with no active mutant (issue #6271). Such a failure
+ * is no kill, so the batch runs again with each file alone. A failure in the
+ * first file has the same context as in a run of that file alone.
+ */
+const failedAfterAnotherFile = (casesByFile, firstFile) =>
+  [...casesByFile].some(([file, fileCases]) => file !== firstFile && hasFailedCase(fileCases));
+
 /** Reads the result of one finished batched `bun test` process. */
 const batchResult = ({ batch, fileByPath, cwd, exit, junit, bail, durationMs }) => {
   const { cases, files } = junit;
@@ -517,11 +528,14 @@ const batchResult = ({ batch, fileByPath, cwd, exit, junit, bail, durationMs }) 
   const tests = [...casesByFile].flatMap(([file, fileCases]) =>
     withTestIds(file, fileCases).map((test) => ({ ...test, hits: [] })),
   );
-  const reportedFiles = new Set(casesByFile.keys());
+  // The JUnit report lists the file testsuites in the run order.
+  const runOrder = [];
   for (const rawFile of files) {
     const resolved = resolveJunitFile(rawFile, fileByPath, cwd, null);
-    if (resolved !== null) reportedFiles.add(resolved);
+    if (resolved !== null) runOrder.push(resolved);
   }
+  const reportedFiles = new Set([...casesByFile.keys(), ...runOrder]);
+  const firstFile = runOrder[0] ?? casesByFile.keys().next().value;
   const errorFile = batch.find((group) => !reportedFiles.has(group.file))?.file ?? batch[0].file;
   const outsideTestError = failedOutsideTests(exit, cases);
   const missingFileOnError =
@@ -534,7 +548,11 @@ const batchResult = ({ batch, fileByPath, cwd, exit, junit, bail, durationMs }) 
     timedOut: false,
     signalled: exit.signal !== null,
     needsIsolation:
-      batch.length > 1 && (exit.signal !== null || outsideTestError || missingFileOnError),
+      batch.length > 1 &&
+      (exit.signal !== null ||
+        outsideTestError ||
+        missingFileOnError ||
+        failedAfterAnotherFile(casesByFile, firstFile)),
     errors: processErrors(exit, cases, errorFile),
     durationMs,
   };
