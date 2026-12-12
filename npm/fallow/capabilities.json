@@ -12114,7 +12114,7 @@
     ]
   },
   "plugins": {
-    "count": 161,
+    "count": 162,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow list --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -12211,6 +12211,7 @@
       "remark",
       "typescript",
       "babel",
+      "browserslist",
       "swc",
       "tailwind",
       "postcss",
