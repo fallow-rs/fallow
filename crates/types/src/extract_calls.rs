@@ -22,7 +22,8 @@ pub struct CommandInvocation {
 /// The extractor groups the sites per `(callee_path, is_new)` in one script
 /// block, so the path string is stored once and each extra site costs 4 bytes.
 /// A module can still hold two entries with the same path and form when the
-/// sites are in different script blocks of a single-file component.
+/// sites are in different script blocks of a single-file component, or when
+/// the semantic pass moved the sites with a local root to their own entry.
 #[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
 pub struct CalleeUse {
     /// The dotted or bare callee path as written at the site (e.g. `cp.exec`).
@@ -32,6 +33,12 @@ pub struct CalleeUse {
     pub span_starts: Vec<u32>,
     /// True for a `new` expression. `banned-effect` and the trace read only false entries.
     pub is_new: bool,
+    /// True when the leading identifier of each site resolves to a declared
+    /// binding that hides a value import with the same name: a parameter, a
+    /// local `const`, an inner function or a `catch` parameter. Such a call
+    /// does not use the import, so the import does not classify it.
+    /// False when the semantic pass did not prove a local binding.
+    pub root_local: bool,
 }
 
 /// A direct call whose root identifier resolves to a runtime ESM import.

@@ -126,8 +126,11 @@ fn boundary_call_violations_for_module(
 
     let mut violations = Vec::new();
     for callee_use in &module.callee_uses {
-        let Some(pattern) = first_matching_pattern(patterns, &callee_use.callee_path, module)
-        else {
+        let Some(pattern) = first_matching_pattern(
+            patterns,
+            fallow_security::WrittenCallee::of_callee_use(callee_use),
+            module,
+        ) else {
             continue;
         };
         let callee = display_callee(callee_use);
@@ -177,11 +180,13 @@ pub(super) fn display_callee(callee_use: &CalleeUse) -> String {
 /// First pattern (in config order) matching the written callee path, the path
 /// with leading `globalThis.` prefixes stripped (when `globalThis` is not a
 /// value import in `module`), or its import-resolved canonical form.
-pub(super) fn first_matching_pattern<'p>(
+pub(super) fn first_matching_pattern<'p, 'c>(
     patterns: &'p [CalleePattern],
-    callee_path: &str,
+    callee: impl Into<fallow_security::WrittenCallee<'c>>,
     module: &ModuleInfo,
 ) -> Option<&'p CalleePattern> {
+    let callee = callee.into();
+    let callee_path = callee.path();
     if let Some(pattern) = patterns.iter().find(|p| p.matches(callee_path)) {
         return Some(pattern);
     }
@@ -198,7 +203,7 @@ pub(super) fn first_matching_pattern<'p>(
     {
         return Some(pattern);
     }
-    let canonical = canonical_callee_path(module, callee_path)?;
+    let canonical = canonical_callee_path(module, callee)?;
     patterns.iter().find(|p| p.matches(&canonical))
 }
 
@@ -214,8 +219,18 @@ pub(super) fn first_matching_pattern<'p>(
 /// Relative, root-relative, and `#`-alias sources return `None` (project
 /// internals are governed by the import rules), as do type-only imports
 /// (their binding cannot be a runtime callee) and unmatched leading segments
-/// (globals like `console` match on the written path instead).
-pub(super) fn canonical_callee_path(module: &ModuleInfo, callee_path: &str) -> Option<String> {
+/// (globals like `console` match on the written path instead). A callee whose
+/// root resolves to a local binding with the name of an import returns `None`,
+/// because the call does not use the import.
+pub(super) fn canonical_callee_path<'c>(
+    module: &ModuleInfo,
+    callee: impl Into<fallow_security::WrittenCallee<'c>>,
+) -> Option<String> {
+    let callee = callee.into();
+    if callee.root_local() {
+        return None;
+    }
+    let callee_path = callee.path();
     let (head, rest) = match callee_path.split_once('.') {
         Some((head, rest)) => (head, Some(rest)),
         None => (callee_path, None),

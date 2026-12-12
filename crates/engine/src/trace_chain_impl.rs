@@ -342,7 +342,8 @@ fn collect_unresolved_callees(
     for callee in info.callee_uses.iter().filter(|callee| !callee.is_new) {
         let path = callee.callee_path.as_str();
         let leading = path.split('.').next().unwrap_or(path);
-        if resolved_locals.contains(leading) || !seen.insert(path) {
+        // A local binding that hides an import does not take its edge.
+        if (!callee.root_local && resolved_locals.contains(leading)) || !seen.insert(path) {
             continue;
         }
         let reason = if path.contains('.') {
@@ -449,11 +450,13 @@ mod tests {
                     callee_path: "localHelper".to_string(),
                     span_starts: vec![0],
                     is_new: false,
+                    root_local: false,
                 },
                 fallow_types::extract::CalleeUse {
                     callee_path: "obj.method".to_string(),
                     span_starts: vec![10],
                     is_new: false,
+                    root_local: false,
                 },
             ],
             ..ModuleInfo::empty(FileId(1))
@@ -473,6 +476,7 @@ mod tests {
                 callee_path: "this.db.booking.update".to_string(),
                 span_starts: vec![0],
                 is_new: false,
+                root_local: false,
             }],
             ..ModuleInfo::empty(FileId(1))
         };
@@ -490,11 +494,13 @@ mod tests {
                     callee_path: "Foo".to_string(),
                     span_starts: vec![0],
                     is_new: true,
+                    root_local: false,
                 },
                 fallow_types::extract::CalleeUse {
                     callee_path: "localHelper".to_string(),
                     span_starts: vec![10],
                     is_new: false,
+                    root_local: false,
                 },
             ],
             ..ModuleInfo::empty(FileId(1))
@@ -512,11 +518,13 @@ mod tests {
                     callee_path: "dep".to_string(),
                     span_starts: vec![0],
                     is_new: false,
+                    root_local: false,
                 },
                 fallow_types::extract::CalleeUse {
                     callee_path: "ghost".to_string(),
                     span_starts: vec![5],
                     is_new: false,
+                    root_local: false,
                 },
             ],
             ..ModuleInfo::empty(FileId(1))
@@ -525,5 +533,31 @@ mod tests {
         let unresolved = collect_unresolved_callees(&info, &resolved_locals);
         assert_eq!(unresolved.len(), 1);
         assert_eq!(unresolved[0].callee, "ghost");
+    }
+
+    #[test]
+    fn a_local_root_that_hides_an_import_is_listed_as_unresolved() {
+        let info = ModuleInfo {
+            callee_uses: vec![
+                fallow_types::extract::CalleeUse {
+                    callee_path: "dep".to_string(),
+                    span_starts: vec![0],
+                    is_new: false,
+                    root_local: false,
+                },
+                fallow_types::extract::CalleeUse {
+                    callee_path: "dep".to_string(),
+                    span_starts: vec![5],
+                    is_new: false,
+                    root_local: true,
+                },
+            ],
+            ..ModuleInfo::empty(FileId(1))
+        };
+        let resolved_locals = std::iter::once("dep").collect();
+        let unresolved = collect_unresolved_callees(&info, &resolved_locals);
+        assert_eq!(unresolved.len(), 1);
+        assert_eq!(unresolved[0].callee, "dep");
+        assert_eq!(unresolved[0].reason, UnresolvedReason::LocalOrGlobal);
     }
 }

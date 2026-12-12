@@ -966,6 +966,9 @@ pub(crate) struct ModuleInfoExtractor {
     /// True for a Vue or Svelte script block. An SFC script is never Angular, so
     /// a `@Component` decorator there (Vue class components) is not analyzed.
     pub(crate) sfc_script: bool,
+    /// True for a script block of a component file with more than one
+    /// script block.
+    pub(crate) sfc_shares_imports: bool,
     /// True while walking the immediate quasi of a tagged template. Tagged
     /// templates receive raw values, so interpolation should not credit
     /// `toString` coercion for the quasi itself.
@@ -1168,6 +1171,9 @@ pub(crate) struct ModuleInfoExtractor {
     /// Statically flattenable callee paths, one entry per path and form with
     /// the start of every site. Consumed by the callee rules.
     callee_uses: Vec<CalleeUse>,
+    /// `(site start, root identifier start)` of each callee-use site that
+    /// does not start with its root. Working state for the semantic pass.
+    callee_root_starts: Vec<(u32, u32)>,
     /// Literal commands of process-spawning calls.
     command_invocations: Vec<CommandInvocation>,
     /// Call facts paired with the root reference span until semantic admission.

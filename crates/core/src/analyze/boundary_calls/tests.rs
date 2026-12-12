@@ -119,6 +119,7 @@ fn callee(path: &str, span_start: u32) -> CalleeUse {
         callee_path: path.to_string(),
         span_starts: vec![span_start],
         is_new: false,
+        root_local: false,
     }
 }
 

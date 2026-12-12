@@ -378,6 +378,28 @@ fn parse_sfc_to_module(
     )
 }
 
+/// A block of a file with more than one script block marks each callee root
+/// that resolves to a local binding, because another block can import the
+/// name. Keep the mark only where a value import of the file has the name,
+/// so a plain local call has the same fact as in a file with one block.
+fn keep_local_roots_of_hidden_imports(combined: &mut ModuleInfo) {
+    let value_imports: FxHashSet<&str> = combined
+        .imports
+        .iter()
+        .filter(|import| !import.is_type_only)
+        .map(|import| import.local_name.as_str())
+        .collect();
+    for callee in &mut combined.callee_uses {
+        let head = callee
+            .callee_path
+            .split_once('.')
+            .map_or(callee.callee_path.as_str(), |(head, _)| head);
+        if callee.root_local && !value_imports.contains(head) {
+            callee.root_local = false;
+        }
+    }
+}
+
 pub(crate) fn parse_sfc_to_module_with_mode(
     file_id: FileId,
     path: &Path,
@@ -405,6 +427,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
             kind,
             script,
             has_setup_script,
+            shares_imports: scripts.len() > 1,
             combined: &mut combined,
             shared_scope_references: &mut shared_scope_references,
             template_visible_imports: &mut template_visible_imports,
@@ -420,6 +443,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
     }
     if scripts.len() > 1 {
         credit_shared_scope_references(&shared_scope_references, &mut combined);
+        keep_local_roots_of_hidden_imports(&mut combined);
     }
 
     for style in &styles {

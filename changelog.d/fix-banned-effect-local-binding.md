@@ -1,0 +1,3 @@
+### Fixed
+
+- **Rule packs no longer give a call through a local binding the effect of a hidden import.** A `banned-effect` rule now checks the scope of the callee. A parameter, a local `const`, an inner function or a `catch` parameter with the name of an import gives no effect. This is also true when the import is in another script block of a Vue or Svelte file. Before, `function run(go) { return go(next) }` gave a `network` effect in a module that imports `redirect as go` from React Router. A `banned-call` rule and `boundaries.calls.forbidden` also no longer match such a call or `new` expression through the import path, for example `child_process.*`. `fallow trace --callees` now lists such a call as unresolved. ([#6108](https://github.com/fallow-rs/fallow/issues/6108))
