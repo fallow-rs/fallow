@@ -104,15 +104,17 @@ fn kept_count(facts: &DryRunFacts, tests: &[String], budget_ms: u64) -> usize {
 /// whole test files, so with `whole_files` the stage grows to each test of
 /// its files.
 ///
-/// The run order is not the order of the tests in their file, so a cut after
-/// the first tests can leave out a test that runs before a stage test in the
-/// dry run of its file. A test can depend on the state of such an earlier
-/// test, and it then fails with no active mutant (issue #6271). The stage
-/// therefore also takes each later test of `rest` that runs before one of
-/// its tests in the dry run of their file.
+/// The run order is not the order of the tests in their file, and each stage
+/// runs in new test processes. A cut can therefore leave out a test that runs
+/// before a stage test in the dry run of its file, also a test of an earlier
+/// stage. A test can depend on the state of such an earlier test, and it then
+/// fails with no active mutant (issue #6271). The stage therefore also takes
+/// these earlier tests of the job: from `rest`, and again from `ran`, the
+/// tests of the earlier stages.
 fn next_stage(
     facts: &DryRunFacts,
     rest: Vec<String>,
+    ran: &[String],
     budget_ms: u64,
     whole_files: bool,
 ) -> (Vec<String>, Vec<String>) {
@@ -120,7 +122,7 @@ fn next_stage(
     if !whole_files {
         let mut stage = rest;
         let after = stage.split_off(count);
-        return with_earlier_tests(facts, stage, after);
+        return with_earlier_tests(facts, stage, after, ran);
     }
     let file_of = |test: &String| facts.passing.get(test).map(|(file, _)| file.clone());
     let files: FxHashSet<String> = rest[..count].iter().filter_map(file_of).collect();
@@ -136,29 +138,66 @@ fn next_stage(
     (stage, after)
 }
 
-/// Moves each test of `after` that runs before a test of `stage` in the dry
-/// run of their file to the end of `stage`. The moved tests keep their order.
-/// A file of the stage keeps its place in the run order, because the runner
-/// groups the tests by file in the order of the first test of each file.
+/// Adds to `stage` each test of `after` or `ran` that runs before a test of
+/// `stage` in the dry run of their file. A test of `after` moves to the
+/// stage, and a test of `ran` runs again. The added tests come after the
+/// tests of `stage`, in the dry-run order of their file. A file of the stage
+/// keeps its place in the run order, because the runner groups the tests by
+/// file in the order of the first test of each file. Each file of the stage
+/// costs one scan of its dry-run order.
 fn with_earlier_tests(
     facts: &DryRunFacts,
     mut stage: Vec<String>,
     after: Vec<String>,
+    ran: &[String],
 ) -> (Vec<String>, Vec<String>) {
-    if after.is_empty() {
+    if after.is_empty() && ran.is_empty() {
         return (stage, after);
     }
     let in_stage: FxHashSet<&str> = stage.iter().map(String::as_str).collect();
-    let earlier: FxHashSet<String> = stage
-        .iter()
-        .flat_map(|test| facts.left_out_before(&in_stage, test, |_| false))
-        .collect();
-    if earlier.is_empty() {
+    // The last dry-run position of a stage test in each file of the stage.
+    let mut last: FxHashMap<&str, usize> = FxHashMap::default();
+    for test in &stage {
+        let Some((file, _)) = facts.passing.get(test) else {
+            continue;
+        };
+        let Some(order) = facts.file_order.get(file) else {
+            continue;
+        };
+        if let Some(position) = order.iter().position(|earlier| earlier == test) {
+            let entry = last.entry(file.as_str()).or_insert(position);
+            *entry = (*entry).max(position);
+        }
+    }
+    let in_after: FxHashSet<&str> = after.iter().map(String::as_str).collect();
+    let in_ran: FxHashSet<&str> = ran.iter().map(String::as_str).collect();
+    let mut files: Vec<(&str, usize)> = last.into_iter().collect();
+    files.sort_unstable();
+    let mut added: Vec<String> = Vec::new();
+    for (file, position) in files {
+        let Some(order) = facts.file_order.get(file) else {
+            continue;
+        };
+        added.extend(
+            order[..position]
+                .iter()
+                .filter(|test| {
+                    !in_stage.contains(test.as_str())
+                        && (in_after.contains(test.as_str()) || in_ran.contains(test.as_str()))
+                })
+                .cloned(),
+        );
+    }
+    if added.is_empty() {
         return (stage, after);
     }
-    let (moved, after): (Vec<String>, Vec<String>) =
-        after.into_iter().partition(|test| earlier.contains(test));
-    stage.extend(moved);
+    let moved: FxHashSet<&str> = added.iter().map(String::as_str).collect();
+    let after: Vec<String> = after
+        .iter()
+        .filter(|test| !moved.contains(test.as_str()))
+        .cloned()
+        .collect();
+    stage.extend(added);
     (stage, after)
 }
 
@@ -257,13 +296,19 @@ impl Phase<'_> {
         let mut budget_ms = cap.cap_ms;
         let mut capped = None;
         loop {
-            let (stage, after) = next_stage(self.facts, rest, budget_ms, whole_files);
+            let (stage, after) = next_stage(self.facts, rest, &ran, budget_ms, whole_files);
             rest = after;
             let stage_job = narrowed(self.facts, job, stage);
             let started = Instant::now();
             let attempt = worker.run_with_retry(&stage_job, self.caps)?;
             spent_ms = spent_ms.saturating_add(measured_ms(&attempt, started));
-            ran.extend(stage_job.tests);
+            // A stage can run a test of an earlier stage again, see
+            // `next_stage`. `ran` holds each test one time.
+            for test in stage_job.tests {
+                if !ran.contains(&test) {
+                    ran.push(test);
+                }
+            }
             merged = merge(merged, attempt);
             survived |= merged.status == MutantStatus::Survived;
             if !continues(merged.status) || rest.is_empty() {
@@ -422,7 +467,7 @@ mod tests {
     #[test]
     fn a_stage_of_whole_files_with_an_unknown_first_test_still_makes_progress() {
         let facts = facts(&[("b", "f.test.ts", 10.0)]);
-        let (stage, rest) = next_stage(&facts, ids(&["unknown", "b"]), 1, true);
+        let (stage, rest) = next_stage(&facts, ids(&["unknown", "b"]), &[], 1, true);
         assert_eq!(stage, ids(&["unknown"]));
         assert_eq!(rest, ids(&["b"]));
     }
@@ -434,7 +479,7 @@ mod tests {
             ("b", "g.test.ts", 10.0),
             ("c", "f.test.ts", 10.0),
         ]);
-        let (stage, rest) = next_stage(&facts, ids(&["a", "b", "c"]), 1, true);
+        let (stage, rest) = next_stage(&facts, ids(&["a", "b", "c"]), &[], 1, true);
         assert_eq!(stage, ids(&["a", "c"]));
         assert_eq!(rest, ids(&["b"]));
     }
@@ -455,9 +500,27 @@ mod tests {
         facts
             .file_order
             .insert("g.test.ts".to_owned(), ids(&["other"]));
-        let (stage, rest) = next_stage(&facts, ids(&["check", "other", "setup"]), 10, false);
+        let (stage, rest) = next_stage(&facts, ids(&["check", "other", "setup"]), &[], 10, false);
         assert_eq!(stage, ids(&["check", "other", "setup"]));
         assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn a_stage_runs_an_earlier_test_of_an_earlier_stage_again() {
+        // Each stage runs in new test processes, so `check` needs `setup`
+        // again, although an earlier stage ran it.
+        let mut facts = facts(&[
+            ("setup", "f.test.ts", 1.0),
+            ("check", "f.test.ts", 1.0),
+            ("slow", "g.test.ts", 100.0),
+        ]);
+        facts
+            .file_order
+            .insert("f.test.ts".to_owned(), ids(&["setup", "check"]));
+        let (stage, rest) =
+            next_stage(&facts, ids(&["check", "slow"]), &ids(&["setup"]), 10, false);
+        assert_eq!(stage, ids(&["check", "setup"]));
+        assert_eq!(rest, ids(&["slow"]));
     }
 
     #[test]
@@ -466,7 +529,7 @@ mod tests {
         facts
             .file_order
             .insert("f.test.ts".to_owned(), ids(&["first", "second"]));
-        let (stage, rest) = next_stage(&facts, ids(&["first", "second"]), 10, false);
+        let (stage, rest) = next_stage(&facts, ids(&["first", "second"]), &[], 10, false);
         assert_eq!(stage, ids(&["first"]));
         assert_eq!(rest, ids(&["second"]));
     }

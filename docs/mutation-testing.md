@@ -1598,10 +1598,12 @@ because a survivor runs each covering test. `--mutant-time-cap` (config key
   next. A capped kill is a real kill, and the result cache stores it.
 - A runner without a test filter runs whole test files, so each stage grows
   to each test of its files.
-- The run order is not the order of the tests in their file. A stage also
-  takes each later test that runs before one of its tests in the dry run of
-  their file, so a stage does not run a test without the earlier tests of
-  its file that the mutant covers (issue #6271).
+- The run order is not the order of the tests in their file, and each stage
+  runs in new test processes. A stage also takes each covering test that
+  runs before one of its tests in the dry run of their file: a test of a
+  later stage moves to the stage, and a test of an earlier stage runs again.
+  So a stage does not run a test without the earlier covering tests of its
+  file (issue #6271). The measured time of the stage includes these tests.
 - A timeout in a stage ends the stages. The timeout keeps its status, and its
   retry with the doubled timeout runs the tests that ran. A capped mutant
   whose tests that ran all failed in a control run is `pending` with the cap

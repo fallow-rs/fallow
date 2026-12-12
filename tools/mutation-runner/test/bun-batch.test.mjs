@@ -35,6 +35,8 @@ const FILE_TRANSIENT_KILL = "test/transient-kill.test.ts";
 const FILE_ASYNC_ERR = "test/async-err.test.ts";
 const FILE_LEAK = "test/leak.test.ts";
 const FILE_VICTIM = "test/victim.test.ts";
+const FILE_HIDDEN = "test/hidden.test.ts";
+const FILE_HIDDEN_VICTIM = "test/hidden-victim.test.ts";
 const PKG_A = "packages/pkg/src/p1.test.ts";
 const PKG_B = "packages/pkg/src/p2.test.ts";
 const PKG_FAIL = "packages/pkg/src/p-fail.test.ts";
@@ -242,7 +244,29 @@ const createProject = () => {
       'import { expect, test } from "bun:test";',
       'import { identity } from "../src/calc";',
       'test("needs development mode", () => {',
-      '  expect(process.env.FALLOW_TEST_MODE).toBeUndefined();',
+      "  expect(process.env.FALLOW_TEST_MODE).toBeUndefined();",
+      "  expect(identity(2)).toBe(2);",
+      "});",
+      "",
+    ].join("\n"),
+    // The file sets a global value when it loads. With the `m_mul` mutant
+    // it registers no test, so the JUnit report of a batch does not list it.
+    [`project/${FILE_HIDDEN}`]: [
+      'import { expect, test } from "bun:test";',
+      'import { mul } from "../src/calc";',
+      'process.env.FALLOW_TEST_HIDDEN = "set";',
+      "if (mul(2, 3) === 6) {",
+      '  test("registers without the mutant", () => {',
+      "    expect(mul(2, 3)).toBe(6);",
+      "  });",
+      "}",
+      "",
+    ].join("\n"),
+    [`project/${FILE_HIDDEN_VICTIM}`]: [
+      'import { expect, test } from "bun:test";',
+      'import { identity } from "../src/calc";',
+      'test("needs no hidden value", () => {',
+      "  expect(process.env.FALLOW_TEST_HIDDEN).toBeUndefined();",
       "  expect(identity(2)).toBe(2);",
       "});",
       "",
@@ -359,6 +383,8 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
       FILE_ASYNC_ERR,
       FILE_LEAK,
       FILE_VICTIM,
+      FILE_HIDDEN,
+      FILE_HIDDEN_VICTIM,
       PKG_A,
       PKG_B,
       PKG_FAIL,
@@ -718,21 +744,22 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
     assert.equal(result.tests_executed, 2, JSON.stringify(result));
   });
 
-  test("a failure in the first file of the batch keeps one bun test process", async () => {
+  test("a failure after a first file with no reported test is no kill of the later file", async () => {
     resetLog();
     const result = await request({
       type: "run",
       mutant_id: "m_mul",
-      test_ids: [`${FILE_B}::multiplies`, `${FILE_C}::only in c`],
+      test_ids: [
+        `${FILE_HIDDEN}::registers without the mutant`,
+        `${FILE_HIDDEN_VICTIM}::needs no hidden value`,
+      ],
       timeout_ms: 10_000,
       bail: true,
     });
-    assert.equal(result.status, "killed", JSON.stringify(result));
-    const events = readLog(project.eventsLog);
-    assert.equal(
-      events.filter((event) => event === "root-preload").length,
-      1,
-      `expected one bun test process: ${JSON.stringify(events)}`,
+    assert.notEqual(
+      result.killed_by,
+      `${FILE_HIDDEN_VICTIM}::needs no hidden value`,
+      JSON.stringify(result),
     );
   });
 
