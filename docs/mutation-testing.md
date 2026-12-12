@@ -2949,6 +2949,33 @@ On a project with 7 test files and 240 mutants, these two commands gave the
 same verdict for each mutant as `fallow mutation --no-cache`, and the dry run
 went from about 20 s to below 0.1 s.
 
+The facts remove the dry run only. The gain is large when the dry run is a
+large part of the mutation step. Measured on a Linux container with 4 cores
+and 16 GB, 3 runs of each step for each change (6 runs of the plain test
+job), minimum to maximum:
+
+| Project | Test job, plain | Test job, wrapper | Mutation step, own dry run | Mutation step, facts |
+|---|---|---|---|---|
+| Monorepo, about 8,000 unit tests, change 1 (115 mutants) | 162.5 s to 165.6 s | 169.5 s to 174.8 s | 52.2 s to 57.2 s | 6.0 s to 7.0 s |
+| Same monorepo, change 2 (73 mutants) | 175.6 s to 181.5 s | 182.6 s to 190.6 s | 101.4 s to 107.4 s | 41.2 s to 44.2 s |
+
+The wrapper adds 3 % to 6 % to the test job. The plugin line without the
+wrapper adds no measurable time. The test job plus the mutation step went
+down by 20 % for each change.
+
+On a small package (9 test files, 15 mutants, a change in the module that
+each test file imports, 5 runs on a loaded macOS host), the test job went
+from 1.1 s to 1.9 s plain to 1.4 s to 2.4 s through the wrapper, and the
+mutation step went from 9.0 s to 11.8 s to 8.0 s to 11.6 s. The dry run of
+such a package is short, so the facts save almost no time. Each mutant had
+the same verdict in each of the 5 pairs.
+
+The per-test hit flag of the test run (`seen`, which the
+`hits-not-recorded` check reads) costs 8 ns to 36 ns for each test, and
+0.3 µs to 0.5 µs for each test with 100 reach probe ids and no mutant id
+(a micro benchmark, 5 rounds of 200,000 tests). For 8,000 tests that is
+below 4 ms.
+
 ### The wrapper
 
 `fallow mutation test-run` plans as `fallow mutation` does, writes
@@ -3095,6 +3122,25 @@ job that may run the code of the pull request.
   that the runner passes through.
 - A task runner that replays a cached task runs no Vitest, so it writes no
   facts. Run the test task without the task cache in the wrapped step.
+- When a task runner starts Vitest in each package directory, give the
+  package directory as `--root` to both steps. The wrapper can start the task
+  runner from the repository root:
+
+  ```bash
+  fallow mutation test-run --root packages/store --base origin/main -- npx nx run-many -t test --skip-nx-cache
+  fallow mutation --root packages/store --base origin/main
+  ```
+
+  The facts of the Vitest process in `packages/store` are used. The Vitest
+  processes of the other packages ran in another directory, so the mutation
+  step does not use their facts.
+
+This was checked on a public nx monorepo with two packages, each with its own
+Vitest config and the plugin line, both started by one `nx run-many`. The
+plan variable reached both Vitest processes, and each one wrote a facts file.
+The mutation step used the facts of each of the 9 test files of the package
+of `--root`, and each mutant had the same verdict as with `--no-cache`. A
+second wrapped step with the nx task cache gave `no-facts` for the 9 files.
 
 ### What the mutation step uses
 
@@ -3152,6 +3198,22 @@ changes the window differed by at most 8 ms in the wider direction.
   A mutant that makes such a test slower by less than the difference can then
   be `survived` where its own dry run gives `timeout`. For tests of some
   seconds, compare with a `--no-cache` run when a `timeout` verdict matters.
+
+Tests of some seconds were measured on a project with 12 CPU-bound tests of
+0.7 s to 9 s (6 test files, Vitest 5, 3 runs with reach selection `on` and 1
+run with `off`, on a loaded macOS host):
+
+- With `--reach-selection off`, the test-run duration of a test was 0.90 to
+  1.26 times its dry-run duration. The sum over the 12 tests was 27.1 s in
+  the test run and 24.1 s in the dry run, so the window of a mutant that all
+  12 tests cover was 4.5 s wider on the facts.
+- With reach selection `on` (the default), the dry run was 5 to 10 times
+  slower than the test run (0.09 to 0.40 times per test). The tests call a
+  small exported function about a billion times, and #6298 tracks the cost
+  of reach selection on such a function. The window on the facts is then
+  narrower, and the control run decides each `timeout`.
+- The one mutant of the change was `killed` in each run, on the facts and
+  with the own dry run.
 
 ### Coverage reports
 
