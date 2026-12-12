@@ -29,6 +29,7 @@ mod plan;
 mod probes;
 mod reach;
 mod revert_sinks;
+mod runner_entry;
 mod sampling;
 mod skipped_tests;
 #[cfg(test)]
@@ -52,6 +53,7 @@ pub use fallow_mutation::{
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
 pub use probes::{PlanProbes, ProbedFile, outline_source};
+pub(crate) use runner_entry::runner_runs_test_entry;
 pub use skipped_tests::{SkipKind, SkippedTest};
 
 use crate::EngineError;
