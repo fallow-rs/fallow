@@ -343,6 +343,41 @@ export const keep = c + 1;
     assert_no_mutant_in(source, TS, &[r#""abc", 1 + 2"#, r#""x", true"#]);
 }
 
+/// Only an import attribute with the key `type` and the value `macro` makes
+/// a Bun macro. A match on the key alone or the value alone keeps the
+/// argument mutants.
+#[test]
+fn bun_macro_needs_type_key_and_macro_value() {
+    let cases = [
+        (r#"type: "macro""#, true),
+        (r#""type": "macro""#, true),
+        (r#"type: "json""#, false),
+        (r#"mode: "macro""#, false),
+    ];
+    for (attributes, is_macro) in cases {
+        let source = format!(
+            "import {{ size }} from \"./size.ts\" with {{ {attributes} }};\n\
+             export const a = size(1 + 2);\n\
+             export const keep = c + 1;\n"
+        );
+        let result = run(&source, TS);
+        assert!(!result.mutants.is_empty(), "{attributes}: no mutant");
+        let Some(start) = source.find("1 + 2") else {
+            panic!("the argument is not in the source");
+        };
+        let start = start as u32;
+        let end = start + "1 + 2".len() as u32;
+        let has_argument_mutant = result
+            .mutants
+            .iter()
+            .any(|mutant| (start..end).contains(&mutant.span.0));
+        assert_eq!(
+            has_argument_mutant, !is_macro,
+            "{attributes}: argument mutant present = {has_argument_mutant}"
+        );
+    }
+}
+
 /// Vite transforms `import.meta.glob` with a static parse of the copy, so
 /// the patterns and the options stay literals.
 #[test]
