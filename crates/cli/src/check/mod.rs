@@ -901,10 +901,7 @@ fn resolve_check_regression(
     let config_baseline = config_baseline_ref
         .as_ref()
         .or_else(|| config.regression.as_ref().and_then(|r| r.baseline.as_ref()));
-    let mut selectors = opts.surface.requested_flags(opts.filters);
-    if opts.filters.shared_state {
-        selectors.push("--shared-state");
-    }
+    let selectors = opts.surface.replay_selectors(opts.filters);
     let mut regression_opts = opts.regression_opts;
     regression_opts.args.selectors = &selectors;
     if config.production {
@@ -1281,6 +1278,8 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             analysis_identity: &analysis_identity,
             scope_reasons: baseline_scope_reasons(opts, &config, &change_scope),
             filters: opts.filters,
+            selectors: &opts.surface.replay_selectors(opts.filters),
+            production: opts.run.production(),
         },
     )?;
 
@@ -1956,6 +1955,11 @@ struct BaselineIo<'a> {
     scope_reasons: fallow_output::BaselineScopeReasons,
     /// The issue-type filters of this run, to compare with a loaded file.
     filters: &'a IssueFilters,
+    /// The selector flags of this run, for the regenerate hint.
+    selectors: &'a [&'static str],
+    /// The production mode of this run and its input, for the regenerate
+    /// hint.
+    production: &'a fallow_types::sourced::Sourced<bool>,
 }
 
 /// Save baseline and/or compare against an existing baseline.
