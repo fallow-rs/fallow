@@ -22,6 +22,7 @@ mod config_chain;
 mod config_change;
 mod npm_source;
 mod policy_change;
+pub mod policy_witness;
 pub mod rule_severity;
 pub mod text;
 mod thresholds;
@@ -141,6 +142,15 @@ struct RawFinding {
 /// as an empty base file.
 #[must_use]
 pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
+    detect_with_policy(input).0
+}
+
+/// [`detect`], with the plan of the policy evaluation when the change edits
+/// `boundaries`, `bannedDependencies` or `rulePacks` (see [`policy_witness`]).
+#[must_use]
+pub fn detect_with_policy(
+    input: &DiffRiskInput<'_>,
+) -> (DiffRiskReport, Option<policy_witness::PolicyPlan>) {
     let (git_root, commit, reader) = std::thread::scope(|scope| {
         let commit = scope.spawn(|| merge_base(input.root, input.base_ref));
         let reader = scope.spawn(|| BaseFileReader::spawn(input.root));
@@ -154,10 +164,10 @@ pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
         (git_root, commit, reader)
     });
     let Ok(git_root) = git_root else {
-        return DiffRiskReport::default();
+        return (DiffRiskReport::default(), None);
     };
     let Some(reader) = reader else {
-        return DiffRiskReport::default();
+        return (DiffRiskReport::default(), None);
     };
     let mut base = BaseSource {
         git_root: dunce::canonicalize(&git_root).unwrap_or(git_root),
@@ -192,17 +202,18 @@ pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
         }
         detect_file(input.root, file, &rules, workspaces.as_ref(), &mut raw);
     }
-    let policy_changes = detect_config_changes(input, &mut base, &mut raw);
+    let (policy_changes, policy_plan) = detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
     if let Some(base_groups) = input.base_clone_groups {
         detect_diverged_clones(input, &mut base, base_groups, &files, &mut raw);
     }
 
     let findings = finalize(input, &files, raw);
-    DiffRiskReport {
+    let report = DiffRiskReport {
         findings,
         policy_changes,
-    }
+    };
+    (report, policy_plan)
 }
 
 /// Base-side text access: one `git cat-file --batch` reader at the merge
@@ -397,16 +408,21 @@ fn is_tool_config(rel: &str) -> bool {
 /// The finding keeps the base `weakened-tests` severity as its lowest
 /// severity, so a change that turns off `weakened-tests` still reports.
 ///
-/// Returns the changes of the gate settings and seals. They do not depend on
-/// a rule severity, so a protected CI job can gate on them whatever the head
-/// config says. The comparison runs also when no changed file is a config
-/// file: `--scope` can drop the config file from the changed files, and a
-/// `package.json` edit can change the content of an `npm:` extends source.
+/// Returns the changes of the gate settings and seals, and the plan of the
+/// policy evaluation. They do not depend on a rule severity, so a protected
+/// CI job can gate on them whatever the head config says. The comparison
+/// runs also when no changed file is a config file: `--scope` can drop the
+/// config file from the changed files, a rule pack file is not a config
+/// file, and a `package.json` edit can change the content of an `npm:`
+/// extends source.
 fn detect_config_changes(
     input: &DiffRiskInput<'_>,
     source: &mut BaseSource,
     raw: &mut Vec<RawFinding>,
-) -> Vec<fallow_output::PolicyChange> {
+) -> (
+    Vec<fallow_output::PolicyChange>,
+    Option<policy_witness::PolicyPlan>,
+) {
     // The config chain can reach above the analysis root, up to the git root.
     let git_root = source.git_root.clone();
     let mut read_head = |abs: &Path| match read_head(&git_root, abs) {
@@ -428,7 +444,7 @@ fn detect_config_changes(
         None => ConfigChain::resolve(&root, &stop, read),
     };
     let Some(head) = resolve(&mut read_head) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let mut read_base = |abs: &Path| match source.read(abs) {
         BaseRead::Content(text) => ConfigRead::Content(text),
@@ -436,7 +452,9 @@ fn detect_config_changes(
         BaseRead::Error => ConfigRead::Unreadable,
     };
     let Some(base) = resolve(&mut read_base) else {
-        return policy_change::unresolved_base(&head, &root);
+        let mut changes = policy_change::unresolved_base(&head, &root);
+        changes.extend(policy_witness::unresolved_base(&head, &root));
+        return (changes, None);
     };
     let packages: Vec<&str> = base
         .opaque_entries()
@@ -446,9 +464,23 @@ fn detect_config_changes(
         .collect();
     let packages_changed = manifests_name_a_package(input, source, &packages);
     let policy_changes = policy_change::policy_changes(&base, &head, &root, packages_changed);
+    let policy_plan = policy_witness::plan(
+        &policy_witness::PlanInput {
+            base: &base,
+            head: &head,
+            root: &root,
+            git_root: &git_root,
+            packages_changed,
+        },
+        &mut |abs| match source.read(abs) {
+            BaseRead::Content(text) => Some(text),
+            BaseRead::Missing | BaseRead::Error => None,
+        },
+        &mut |abs| self::read_head(&git_root, abs).ok().flatten(),
+    );
     let sides = ConfigSides { base, head };
     if !sides.touched_by(input.changed_files) {
-        return policy_changes;
+        return (policy_changes, policy_plan);
     }
     // An opaque base source can set `weakened-tests`. `Off` keeps the head
     // severity and still marks the finding as one that no head comment hides.
@@ -469,7 +501,7 @@ fn detect_config_changes(
             min_severity: Some(min_severity),
         });
     }
-    policy_changes
+    (policy_changes, policy_plan)
 }
 
 /// Whether a changed file can install other content for one of `packages`

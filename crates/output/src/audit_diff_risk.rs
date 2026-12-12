@@ -243,16 +243,17 @@ fn any_json_value(_generator: &mut schemars::SchemaGenerator) -> schemars::Schem
     })
 }
 
-/// How a change of a gate setting or a seal affects the gates.
+/// How a change of a gate setting, a seal or a policy affects the gates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum PolicyChangeClassification {
     /// The head value checks less than the base value, for example a kind
-    /// removed from `audit.failOnWeakening`. Gives a `policy-relaxed`
-    /// weakening signal.
+    /// removed from `audit.failOnWeakening`. A policy record of this class
+    /// has a `witness`. Gives a `policy-relaxed` weakening signal.
     Relaxed,
-    /// The value changed and checks at least as much as before.
+    /// The value changed and checks at least as much as before. For a
+    /// policy key, no file of the head shows a loss.
     Edited,
     /// Fallow cannot compare the values: a config source that Fallow cannot
     /// read, such as an `npm:` extends target, can set one of them, or the
@@ -272,13 +273,13 @@ impl PolicyChangeClassification {
     }
 }
 
-/// One change of a gate setting or of the seal of a config source between
-/// the base and the head config chain.
+/// One change of a gate setting, of the seal of a config source, or of a
+/// policy between the base and the head config chain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PolicyChange {
-    /// `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings` or
-    /// `sealed`.
+    /// `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
+    /// `sealed`, `boundaries`, `bannedDependencies` or `rulePacks`.
     pub key: String,
     /// The base config file that sets the value, relative to the analysis
     /// root with forward slashes. A file in a parent directory of the root
@@ -304,6 +305,35 @@ pub struct PolicyChange {
     /// The change in short form, for example
     /// `audit.failOnWeakening: - test-weakened, + suppression-added`.
     pub evidence: String,
+    /// For a `relaxed` policy record: the first site of the head files that
+    /// the base policy reports and that the head policy allows or reports at
+    /// a lower severity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness: Option<PolicyWitness>,
+}
+
+/// A site of the head files that shows a loss of a policy finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PolicyWitness {
+    /// `boundary-violation` or `policy-violation`.
+    pub rule: String,
+    /// The file of the site, relative to the analysis root with forward
+    /// slashes.
+    pub path: String,
+    /// The 1-based line of the site.
+    pub line: u32,
+    /// The 0-based column of the site.
+    pub col: u32,
+    /// The import, the call or the dependency at the site.
+    pub detail: String,
+    /// The severity of the finding under the base policy: `error` or `warn`.
+    pub base_severity: String,
+    /// The severity of the finding under the head policy. `null` when the
+    /// head policy allows the site.
+    pub head_severity: Option<String>,
+    /// The number of sites that show a loss for this record.
+    pub sites: u32,
 }
 
 impl From<Vec<DiffRiskFinding>> for DiffRiskReport {

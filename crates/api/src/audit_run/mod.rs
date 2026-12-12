@@ -371,6 +371,14 @@ pub trait AuditBackend: Sync {
         None
     }
 
+    /// The surface that evaluates a policy change on the head files. `None`
+    /// gives an `unknown` record for each changed policy key.
+    fn policy_evaluator(
+        &self,
+    ) -> Option<Box<dyn crate::diff_risk::policy_witness::PolicyEvaluator + '_>> {
+        None
+    }
+
     /// Rule severities for the diff-risk scan when known before `run_head`.
     ///
     /// Returning `Some` lets [`run`] overlap the diff-risk scan with `run_head`
@@ -572,10 +580,10 @@ fn needs_real_base(input: &AuditRunInput<'_>) -> bool {
 enum ResolvedBasePass<B: AuditBackend> {
     AllGate {
         renames: Vec<RenamedFile>,
-        precomputed_diff_risk: Option<fallow_output::DiffRiskReport>,
+        precomputed_diff_risk: Option<Detection>,
     },
     ReusedHead {
-        precomputed_diff_risk: Option<fallow_output::DiffRiskReport>,
+        precomputed_diff_risk: Option<Detection>,
     },
     Cached {
         renames: Vec<RenamedFile>,
@@ -591,22 +599,30 @@ enum ResolvedBasePass<B: AuditBackend> {
     },
 }
 
+/// A diff-risk report with the plan of its policy evaluation.
+type Detection = (
+    fallow_output::DiffRiskReport,
+    Option<crate::diff_risk::policy_witness::PolicyPlan>,
+);
+
 fn early_diff_risk<B: AuditBackend>(
     backend: &B,
     input: &AuditRunInput<'_>,
     renames: &[RenamedFile],
-) -> Option<fallow_output::DiffRiskReport> {
+) -> Option<Detection> {
     let rules = backend.early_diff_risk_rules()?;
-    Some(crate::diff_risk::detect(&crate::diff_risk::DiffRiskInput {
-        root: input.root,
-        base_ref: input.base_ref,
-        changed_files: &input.changed_files,
-        renames,
-        rules,
-        base_clone_groups: None,
-        head_clone_groups: Vec::new(),
-        config_file: backend.explicit_config_file(),
-    }))
+    Some(crate::diff_risk::detect_with_policy(
+        &crate::diff_risk::DiffRiskInput {
+            root: input.root,
+            base_ref: input.base_ref,
+            changed_files: &input.changed_files,
+            renames,
+            rules,
+            base_clone_groups: None,
+            head_clone_groups: Vec::new(),
+            config_file: backend.explicit_config_file(),
+        },
+    ))
 }
 
 fn resolve_and_run_base<B: AuditBackend>(
@@ -662,7 +678,7 @@ struct BuiltAuditBase<C> {
     renames: Vec<RenamedFile>,
     base: AuditBase,
     checkout: Option<C>,
-    precomputed_diff_risk: Option<fallow_output::DiffRiskReport>,
+    precomputed_diff_risk: Option<Detection>,
 }
 
 fn build_audit_base<B: AuditBackend>(
@@ -856,7 +872,7 @@ pub fn run<B: AuditBackend>(
         precomputed_diff_risk,
     } = build_audit_base(backend, root, inherited_base_refs, &analyses, resolved_base);
 
-    let (manifests, mut outcome) = rayon::join(
+    let (manifests, outcome) = rayon::join(
         || {
             drop(deferred_checkout);
             AuditManifestDeltas::read(
@@ -887,7 +903,7 @@ pub fn run<B: AuditBackend>(
                     shared_diff: backend.shared_diff(),
                 },
             );
-            let diff_risk = precomputed_diff_risk.unwrap_or_else(|| {
+            let (diff_risk, policy_plan) = precomputed_diff_risk.unwrap_or_else(|| {
                 diff_risk_of(
                     &analyses,
                     &outcome,
@@ -901,9 +917,21 @@ pub fn run<B: AuditBackend>(
                 )
             });
             outcome.apply_diff_risk(diff_risk);
-            outcome
+            (outcome, policy_plan)
         },
     );
+    let (mut outcome, policy_plan) = outcome;
+    // The policy passes run after the head pass, so the two never write the
+    // same cache directory at the same time.
+    if let Some(plan) = policy_plan {
+        outcome
+            .diff_risk
+            .policy_changes
+            .extend(crate::diff_risk::policy_witness::evaluate(
+                &plan,
+                backend.policy_evaluator().as_deref(),
+            ));
+    }
     outcome.manifests = manifests;
     Ok(Some(AuditRun {
         analyses,
@@ -1087,7 +1115,7 @@ fn diff_risk_of<A: AuditAnalyses>(
     analyses: &A,
     outcome: &AuditOutcome,
     scope: DiffRiskScope<'_>,
-) -> fallow_output::DiffRiskReport {
+) -> Detection {
     let DiffRiskScope {
         root,
         base_ref,
@@ -1124,7 +1152,7 @@ fn diff_risk_of<A: AuditAnalyses>(
             .as_ref()
             .map(|snapshot| snapshot.dupe_groups.as_slice())
     };
-    crate::diff_risk::detect(&crate::diff_risk::DiffRiskInput {
+    crate::diff_risk::detect_with_policy(&crate::diff_risk::DiffRiskInput {
         root,
         base_ref,
         changed_files,

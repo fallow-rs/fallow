@@ -1529,7 +1529,7 @@ export type DiffRiskSeverity = ("error" | "warn")
  */
 export type DiffRiskActionType = ("suppress-line" | "suppress-file" | "suppress-in-config")
 /**
- * How a change of a gate setting or a seal affects the gates.
+ * How a change of a gate setting, a seal or a policy affects the gates.
  */
 export type PolicyChangeClassification = ("relaxed" | "edited" | "unknown")
 /**
@@ -14199,13 +14199,13 @@ reason?: (string | null)
 security_without_reason: boolean
 }
 /**
- * One change of a gate setting or of the seal of a config source between
- * the base and the head config chain.
+ * One change of a gate setting, of the seal of a config source, or of a
+ * policy between the base and the head config chain.
  */
 export interface PolicyChange {
 /**
- * `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings` or
- * `sealed`.
+ * `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
+ * `sealed`, `boundaries`, `bannedDependencies` or `rulePacks`.
  */
 key: string
 /**
@@ -14247,6 +14247,51 @@ classification: PolicyChangeClassification
  * `audit.failOnWeakening: - test-weakened, + suppression-added`.
  */
 evidence: string
+/**
+ * For a `relaxed` policy record: the first site of the head files that
+ * the base policy reports and that the head policy allows or reports at
+ * a lower severity.
+ */
+witness?: (PolicyWitness | null)
+}
+/**
+ * A site of the head files that shows a loss of a policy finding.
+ */
+export interface PolicyWitness {
+/**
+ * `boundary-violation` or `policy-violation`.
+ */
+rule: string
+/**
+ * The file of the site, relative to the analysis root with forward
+ * slashes.
+ */
+path: string
+/**
+ * The 1-based line of the site.
+ */
+line: number
+/**
+ * The 0-based column of the site.
+ */
+col: number
+/**
+ * The import, the call or the dependency at the site.
+ */
+detail: string
+/**
+ * The severity of the finding under the base policy: `error` or `warn`.
+ */
+base_severity: string
+/**
+ * The severity of the finding under the head policy. `null` when the
+ * head policy allows the site.
+ */
+head_severity?: (string | null)
+/**
+ * The number of sites that show a loss for this record.
+ */
+sites: number
 }
 /**
  * The cleared complexity findings of a change.

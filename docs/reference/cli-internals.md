@@ -869,7 +869,25 @@ line states exit code 0.
   such as `.npmrc`, `pnpm-workspace.yaml` or a patch. The detector reads a
   `--config` path without following a symlink at that path. An opaque base source that leaves the chain or changes gives an
   `unknown` seal record, because it can hold a seal. An armed
-  `policy-relaxed` gate fails on an `unknown` record. Two scans are local to
+  `policy-relaxed` gate fails on an `unknown` record. The keys
+  `boundaries`, `bannedDependencies` and `rulePacks` get no static
+  comparison (`crates/api/src/diff_risk/policy_witness.rs`). The detector
+  merges each key over the readable sources and compares the parsed JSON of
+  each rule pack that both sides list. When a key changes, the audit runner
+  evaluates the policy after the head pass, so the passes do not share the
+  cache directory at the same time. It copies the base config files and the
+  base rule packs into a folder in the cache directory, loads that config,
+  and runs two dead-code passes on the head root
+  (`resolve_policy_run` in `crates/engine/src/resolved_run/resolve.rs`):
+  one with the base policy and the base packs, one with the head policy.
+  The other config keys come from the head in both passes. A finding of the
+  base pass whose site (family, file, line, column) has no finding, or only
+  a `warn` for a base `error`, in the head pass is a witness. A banned
+  dependency and a rule pack finding at one site stand for each other. The
+  first witness goes to the record of the key that can cause it, else to
+  `boundaries`, because a zone change moves the scope of a pack rule. A
+  load or validation error of the base policy gives `unknown` records. A
+  base without the key gives no record. Two scans are local to
   the brief
   (`crates/cli/src/audit_security_scan.rs`), and both give
   `security-check-removed` signals: the removed-security-step scan of CI

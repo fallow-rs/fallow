@@ -242,6 +242,7 @@ impl Records<'_> {
             head_known: head.known,
             classification,
             evidence,
+            witness: None,
         });
     }
 }

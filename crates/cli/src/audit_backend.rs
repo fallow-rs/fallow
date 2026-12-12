@@ -2,6 +2,7 @@
 //! side of `fallow audit`.
 
 use super::*;
+use fallow_api::diff_risk::policy_witness::{PolicyEvaluator, RunPolicyEvaluator};
 
 impl AuditBackend for CliAuditBackend<'_> {
     type Analyses = HeadAnalyses;
@@ -11,6 +12,13 @@ impl AuditBackend for CliAuditBackend<'_> {
 
     fn explicit_config_file(&self) -> Option<&Path> {
         self.opts.config_path.as_deref()
+    }
+
+    fn policy_evaluator(&self) -> Option<Box<dyn PolicyEvaluator + '_>> {
+        Some(Box::new(RunPolicyEvaluator::new(
+            self.head,
+            Some(self.opts.cache_dir),
+        )))
     }
 
     fn prepare(&self) {
