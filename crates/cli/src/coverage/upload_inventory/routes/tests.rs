@@ -216,6 +216,7 @@ fn function_in(file: &str, name: &str) -> InventoryFunction {
         end_column: 1,
         source_hash: None,
         is_callback: false,
+        module_binding: None,
     };
     InventoryFunction::from_entry(file, file, entry, None)
 }
