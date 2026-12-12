@@ -103,6 +103,13 @@ fn kept_count(facts: &DryRunFacts, tests: &[String], budget_ms: u64) -> usize {
 /// `budget_ms`, and the tests after it. A runner without a test filter runs
 /// whole test files, so with `whole_files` the stage grows to each test of
 /// its files.
+///
+/// The run order is not the order of the tests in their file, so a cut after
+/// the first tests can leave out a test that runs before a stage test in the
+/// dry run of its file. A test can depend on the state of such an earlier
+/// test, and it then fails with no active mutant (issue #6271). The stage
+/// therefore also takes each later test of `rest` that runs before one of
+/// its tests in the dry run of their file.
 fn next_stage(
     facts: &DryRunFacts,
     rest: Vec<String>,
@@ -113,7 +120,7 @@ fn next_stage(
     if !whole_files {
         let mut stage = rest;
         let after = stage.split_off(count);
-        return (stage, after);
+        return with_earlier_tests(facts, stage, after);
     }
     let file_of = |test: &String| facts.passing.get(test).map(|(file, _)| file.clone());
     let files: FxHashSet<String> = rest[..count].iter().filter_map(file_of).collect();
@@ -126,6 +133,32 @@ fn next_stage(
         let after = stage.split_off(count);
         return (stage, after);
     }
+    (stage, after)
+}
+
+/// Moves each test of `after` that runs before a test of `stage` in the dry
+/// run of their file to the end of `stage`. The moved tests keep their order.
+/// A file of the stage keeps its place in the run order, because the runner
+/// groups the tests by file in the order of the first test of each file.
+fn with_earlier_tests(
+    facts: &DryRunFacts,
+    mut stage: Vec<String>,
+    after: Vec<String>,
+) -> (Vec<String>, Vec<String>) {
+    if after.is_empty() {
+        return (stage, after);
+    }
+    let in_stage: FxHashSet<&str> = stage.iter().map(String::as_str).collect();
+    let earlier: FxHashSet<String> = stage
+        .iter()
+        .flat_map(|test| facts.left_out_before(&in_stage, test, |_| false))
+        .collect();
+    if earlier.is_empty() {
+        return (stage, after);
+    }
+    let (moved, after): (Vec<String>, Vec<String>) =
+        after.into_iter().partition(|test| earlier.contains(test));
+    stage.extend(moved);
     (stage, after)
 }
 
@@ -404,6 +437,38 @@ mod tests {
         let (stage, rest) = next_stage(&facts, ids(&["a", "b", "c"]), 1, true);
         assert_eq!(stage, ids(&["a", "c"]));
         assert_eq!(rest, ids(&["b"]));
+    }
+
+    #[test]
+    fn a_stage_keeps_the_earlier_tests_of_its_files_from_a_later_stage() {
+        // In the dry run of f.test.ts, `setup` runs before `check`, and
+        // `check` can depend on its state. The fast `check` fits the budget
+        // and the slow `setup` does not, so the stage takes `setup` with it.
+        let mut facts = facts(&[
+            ("check", "f.test.ts", 1.0),
+            ("other", "g.test.ts", 1.0),
+            ("setup", "f.test.ts", 100.0),
+        ]);
+        facts
+            .file_order
+            .insert("f.test.ts".to_owned(), ids(&["setup", "check"]));
+        facts
+            .file_order
+            .insert("g.test.ts".to_owned(), ids(&["other"]));
+        let (stage, rest) = next_stage(&facts, ids(&["check", "other", "setup"]), 10, false);
+        assert_eq!(stage, ids(&["check", "other", "setup"]));
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn a_stage_leaves_a_later_test_of_its_files_in_the_next_stage() {
+        let mut facts = facts(&[("first", "f.test.ts", 1.0), ("second", "f.test.ts", 100.0)]);
+        facts
+            .file_order
+            .insert("f.test.ts".to_owned(), ids(&["first", "second"]));
+        let (stage, rest) = next_stage(&facts, ids(&["first", "second"]), 10, false);
+        assert_eq!(stage, ids(&["first"]));
+        assert_eq!(rest, ids(&["second"]));
     }
 
     #[test]
