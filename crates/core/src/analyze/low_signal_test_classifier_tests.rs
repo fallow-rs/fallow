@@ -830,27 +830,33 @@ it('smoke and timer', async () => {
     assert_eq!(findings[0].category, LowSignalTestCategory::RealTimerWait);
 }
 
+/// The low-signal findings of a fixture that the mutation runner tests share,
+/// and the runner test IDs of its tests that ran, from a real Vitest run.
+fn shared_fixture(name: &str) -> (Vec<RawLowSignalTest>, Vec<String>) {
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest dir");
+    let fixture = Path::new(&manifest_dir)
+        .join("../../tools/mutation-runner/test/fixtures/vitest-basic/names");
+    let source =
+        std::fs::read_to_string(fixture.join(format!("{name}.test.ts"))).expect("read fixture");
+    let expected: Vec<String> = serde_json::from_str(
+        &std::fs::read_to_string(fixture.join(format!("{name}.json"))).expect("read IDs"),
+    )
+    .expect("parse IDs");
+    let findings = classify(
+        &source,
+        Path::new(&format!("{name}.test.ts")),
+        CategorySet::all(),
+    );
+    (findings, expected)
+}
+
 /// The mutation runner companion names tests at run time, and its test suite
 /// checks a real Vitest run of this fixture against the same JSON file
 /// (`tools/mutation-runner/test/vitest-low-signal-ids.test.mjs`). So the
 /// low-signal test ID and the mutation test ID of each test are equal.
 #[test]
 fn test_names_match_the_ids_of_a_mutation_dry_run() {
-    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest dir");
-    let fixture = Path::new(&manifest_dir)
-        .join("../../tools/mutation-runner/test/fixtures/vitest-basic/names");
-    let source =
-        std::fs::read_to_string(fixture.join("low-signal-ids.test.ts")).expect("read fixture");
-    let expected: Vec<String> = serde_json::from_str(
-        &std::fs::read_to_string(fixture.join("low-signal-ids.json")).expect("read IDs"),
-    )
-    .expect("parse IDs");
-
-    let findings = classify(
-        &source,
-        Path::new("low-signal-ids.test.ts"),
-        CategorySet::all(),
-    );
+    let (findings, expected) = shared_fixture("low-signal-ids");
     let mut names: Vec<String> = findings
         .iter()
         .map(|finding| finding.test_name.clone().expect("a test name").name)
@@ -919,4 +925,21 @@ describe.each([[1], [1]])('suite', (n) => {
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].table_row, Some(2));
     assert_eq!(findings[0].test_name, None);
+}
+
+/// Each test of this fixture follows a case that can move its runner ID: a
+/// formatted `.each` title, a branch, a skipped `skipIf` test, a helper that
+/// registers its test later, and a skipped suite. Only the last test is
+/// exact, and its ID must be a runner ID.
+#[test]
+fn an_uncertain_test_id_is_never_exact() {
+    let (findings, expected) = shared_fixture("low-signal-ids-uncertain");
+    let exact: Vec<String> = findings
+        .iter()
+        .filter_map(|finding| finding.test_name.as_ref())
+        .filter(|test| test.exact)
+        .map(|test| test.name.clone())
+        .collect();
+    assert_eq!(exact, vec!["plain".to_owned()]);
+    assert!(expected.contains(&exact[0]));
 }

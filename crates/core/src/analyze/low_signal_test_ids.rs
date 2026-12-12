@@ -108,7 +108,10 @@ impl NameTree {
             // The tests after the limit can repeat any name before it.
             slots.push(Slot {
                 name: None,
-                known_prefix: Vec::new(),
+                unknown_names: Some(UnknownNames {
+                    suite: String::new(),
+                    head: String::new(),
+                }),
                 approximate: false,
                 unknown_count: false,
                 many: false,
@@ -168,12 +171,30 @@ struct Inherited {
     later_copy: bool,
 }
 
+/// One title of a full name.
+#[derive(Debug, Clone)]
+struct Part {
+    /// The title text, `None` when the title is unknown.
+    text: Option<String>,
+    /// The start of every runner title of a title that the runner formats,
+    /// for example `adds ` for `adds %i`. `None` for an exact title.
+    head: Option<String>,
+}
+
+/// The runner names that a formatted or unknown title can give: each name
+/// under `suite` whose own part starts with `head`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct UnknownNames {
+    suite: String,
+    head: String,
+}
+
 #[derive(Debug)]
 struct Slot {
     /// The full name, `None` when a title is unknown.
     name: Option<String>,
-    /// For an unknown name: the known titles before the unknown one.
-    known_prefix: Vec<String>,
+    /// The runner names of this slot when its name is not exact.
+    unknown_names: Option<UnknownNames>,
     approximate: bool,
     unknown_count: bool,
     /// More than one test registers from the same call and copy.
@@ -188,19 +209,28 @@ struct Slot {
 /// list reaches `MAX_SLOTS`.
 fn expand(
     nodes: &[NameNode],
-    parts: &mut Vec<Option<String>>,
+    parts: &mut Vec<Part>,
     inherited: Inherited,
     out: &mut Vec<Slot>,
 ) -> bool {
     for node in nodes {
-        let (text, title_approximate) = match &node.title {
-            TitleText::Literal(text) => (
-                Some(text.clone()),
-                node.rows != Rows::One && has_format_placeholder(text),
-            ),
-            TitleText::Source(text) => (Some(text.clone()), true),
-            TitleText::Unknown => (None, false),
+        let part = match &node.title {
+            TitleText::Literal(text) => Part {
+                text: Some(text.clone()),
+                head: (node.rows != Rows::One)
+                    .then(|| format_head(text))
+                    .flatten(),
+            },
+            TitleText::Source(text) => Part {
+                text: Some(text.clone()),
+                head: Some(text.split("${").next().unwrap_or_default().to_owned()),
+            },
+            TitleText::Unknown => Part {
+                text: None,
+                head: Some(String::new()),
+            },
         };
+        let title_approximate = part.text.is_some() && part.head.is_some();
         let copies = match node.rows {
             Rows::One | Rows::Unknown => 1,
             Rows::Table(rows) => rows,
@@ -208,7 +238,7 @@ fn expand(
         let many = !matches!(node.rows, Rows::One | Rows::Table(1));
         let unknown_count = inherited.unknown_count || node.rows == Rows::Unknown;
         let approximate = inherited.approximate || title_approximate;
-        parts.push(text);
+        parts.push(part);
         for copy in 0..copies {
             if out.len() >= MAX_SLOTS {
                 parts.pop();
@@ -248,7 +278,7 @@ fn expand(
     reason = "one slot gathers the state of every level"
 )]
 fn slot(
-    parts: &[Option<String>],
+    parts: &[Part],
     approximate: bool,
     unknown_count: bool,
     many: bool,
@@ -257,11 +287,25 @@ fn slot(
     node: &NameNode,
     copy: u32,
 ) -> Slot {
-    let known: Option<Vec<&str>> = parts.iter().map(Option::as_deref).collect();
-    let known_prefix = parts.iter().map_while(Clone::clone).collect();
+    let known: Option<Vec<&str>> = parts.iter().map(|part| part.text.as_deref()).collect();
+    // The first title that is not exact decides which runner names the slot
+    // can have.
+    let unknown_names = parts
+        .iter()
+        .position(|part| part.head.is_some())
+        .map(|index| {
+            let suite: Vec<&str> = parts[..index]
+                .iter()
+                .filter_map(|part| part.text.as_deref())
+                .collect();
+            UnknownNames {
+                suite: suite.join(NAME_SEPARATOR),
+                head: parts[index].head.clone().unwrap_or_default(),
+            }
+        });
     Slot {
         name: known.map(|titles| titles.join(NAME_SEPARATOR)),
-        known_prefix,
+        unknown_names,
         approximate,
         unknown_count,
         many,
@@ -279,11 +323,20 @@ fn slot(
 fn number(slots: &[Slot]) -> TestNames {
     let mut counts: FxHashMap<&str, u32> = FxHashMap::default();
     let mut uncertain: FxHashSet<&str> = FxHashSet::default();
-    let mut unknown_prefixes: FxHashSet<String> = FxHashSet::default();
+    let mut unknown: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     let mut names = TestNames::default();
     for slot in slots {
+        let earlier_unknown = slot
+            .name
+            .as_deref()
+            .is_some_and(|name| !slot.approximate && can_be_unknown_name(name, &unknown));
+        if let Some(UnknownNames { suite, head }) = &slot.unknown_names {
+            unknown
+                .entry(suite.clone())
+                .or_default()
+                .insert(head.clone());
+        }
         let Some(name) = slot.name.as_deref() else {
-            unknown_prefixes.insert(slot.known_prefix.join(NAME_SEPARATOR));
             continue;
         };
         // The runner formats an approximate title per row, so the source
@@ -300,7 +353,7 @@ fn number(slots: &[Slot]) -> TestNames {
         } else {
             format!("{name} ({count})")
         };
-        let shifted = uncertain.contains(name) || has_unknown_prefix(name, &unknown_prefixes);
+        let shifted = uncertain.contains(name) || earlier_unknown;
         if slot.unknown_count {
             uncertain.insert(name);
         }
@@ -326,28 +379,33 @@ fn number(slots: &[Slot]) -> TestNames {
     names
 }
 
-/// True when a test with an unknown title under one of `prefixes` can have
-/// the full name `name`: a prefix is empty, or it is the part of `name` before
-/// a separator.
-fn has_unknown_prefix(name: &str, prefixes: &FxHashSet<String>) -> bool {
-    if prefixes.is_empty() {
+/// True when an earlier formatted or unknown title can give the runner name
+/// `name`, so the ` (n)` number of `name` is not certain.
+fn can_be_unknown_name(name: &str, unknown: &FxHashMap<String, FxHashSet<String>>) -> bool {
+    if unknown.is_empty() {
         return false;
     }
-    prefixes.contains("")
+    let matches = |suite: &str, rest: &str| {
+        unknown
+            .get(suite)
+            .is_some_and(|heads| heads.iter().any(|head| rest.starts_with(head.as_str())))
+    };
+    matches("", name)
         || name
             .match_indices(NAME_SEPARATOR)
-            .any(|(index, _)| prefixes.contains(&name[..index]))
+            .any(|(index, _)| matches(&name[..index], &name[index + NAME_SEPARATOR.len()..]))
 }
 
-/// True when the runner formats the title of a `.each` row: a `printf`
-/// placeholder or a `$name` reference to a field of an object row.
-fn has_format_placeholder(title: &str) -> bool {
+/// The text before the first placeholder of a `.each` title, or `None` when
+/// the runner does not format the title.
+fn format_head(title: &str) -> Option<String> {
     let bytes = title.as_bytes();
-    bytes.windows(2).any(|pair| match pair {
+    let index = bytes.windows(2).position(|pair| match pair {
         [b'%', next] => b"sdifjoOc#$%".contains(next),
-        [b'$', next] => next.is_ascii_alphabetic() || *next == b'_',
+        [b'$', next] => next.is_ascii_alphanumeric() || *next == b'_',
         _ => false,
-    })
+    })?;
+    Some(title[..index].to_owned())
 }
 
 #[cfg(test)]
@@ -428,6 +486,16 @@ mod tests {
         assert!(names.whole_test(5).is_none());
         assert_eq!(name(&names, 6), ("suite > after".to_owned(), false));
         assert_eq!(name(&names, 7), ("outside".to_owned(), true));
+    }
+
+    #[test]
+    fn an_object_key_reference_is_a_placeholder() {
+        let mut tree = NameTree::new();
+        leaf(&mut tree, literal("key $0"), Rows::Table(2), 1);
+        leaf(&mut tree, literal("key zero"), Rows::One, 2);
+        let names = tree.assign();
+        assert!(!names.row(1, 2).expect("row 2").exact);
+        assert_eq!(name(&names, 2), ("key zero".to_owned(), false));
     }
 
     #[test]

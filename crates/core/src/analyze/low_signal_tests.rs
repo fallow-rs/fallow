@@ -83,10 +83,13 @@ pub(super) fn run_low_signal_test_detector(
             {
                 continue;
             }
-            let test_id = raw.test_name.map(|name| LowSignalTestId {
-                id: format!("{}::{}", test_id_file(&config.root, path), name.name),
-                exact: name.exact,
-            });
+            let test_id =
+                raw.test_name
+                    .zip(test_id_file(&config.root, path))
+                    .map(|(name, file)| LowSignalTestId {
+                        id: format!("{file}::{}", name.name),
+                        exact: name.exact,
+                    });
             findings.push(LowSignalTestFinding::with_actions(LowSignalTest {
                 path: path.to_path_buf(),
                 line: raw.line,
@@ -120,10 +123,15 @@ pub(super) fn run_low_signal_test_detector(
 }
 
 /// The file part of a test ID: the path relative to the project root, with
-/// forward slashes, as the mutation runner companion writes it.
-fn test_id_file(root: &Path, path: &Path) -> String {
-    let relative = path.strip_prefix(root).unwrap_or(path);
-    relative.to_string_lossy().replace('\\', "/")
+/// its components joined by `/`, as the mutation runner companion writes it.
+/// `None` for a file outside the root.
+fn test_id_file(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let parts: Vec<_> = relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect();
+    Some(parts.join("/"))
 }
 
 fn resolve_categories(config: &ResolvedConfig) -> CategorySet {
@@ -197,4 +205,32 @@ fn build_glob_set(patterns: &[String]) -> Option<GlobSet> {
         }
     }
     builder.build().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::test_id_file;
+
+    #[test]
+    fn the_file_part_is_relative_to_the_root() {
+        assert_eq!(
+            test_id_file(Path::new("/repo"), Path::new("/repo/src/a.test.ts")).as_deref(),
+            Some("src/a.test.ts")
+        );
+        assert_eq!(
+            test_id_file(Path::new("/repo"), Path::new("/shared/a.test.ts")),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_in_a_unix_file_name_stays() {
+        assert_eq!(
+            test_id_file(Path::new("/repo"), Path::new("/repo/odd\\name.test.ts")).as_deref(),
+            Some("odd\\name.test.ts")
+        );
+    }
 }

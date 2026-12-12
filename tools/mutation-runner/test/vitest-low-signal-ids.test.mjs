@@ -5,22 +5,23 @@ import { after, before, describe, test } from "node:test";
 import { startCompanion } from "./support/companion-process.mjs";
 import { VITEST_MAJORS, createFixtureProject } from "./support/vitest-fixture.mjs";
 
-const FILE = "names/low-signal-ids.test.ts";
-// fallow-core reads the same file in its low-signal test ID test, so the two
-// builders of a test ID must give these IDs.
-const EXPECTED = JSON.parse(
-  readFileSync(
-    new URL("./fixtures/vitest-basic/names/low-signal-ids.json", import.meta.url),
-    "utf8",
+// fallow-core reads the same fixtures in its low-signal test ID tests. Each
+// JSON file holds the runner test IDs of the tests that ran, in report order.
+// For the first fixture, the low-signal test IDs must be these IDs. For the
+// second, each exact low-signal test ID must be one of them.
+const FIXTURES = ["low-signal-ids", "low-signal-ids-uncertain"].map((name) => ({
+  file: `names/${name}.test.ts`,
+  expected: JSON.parse(
+    readFileSync(new URL(`./fixtures/vitest-basic/names/${name}.json`, import.meta.url), "utf8"),
   ),
-);
+}));
 
 for (const { packageName, version } of VITEST_MAJORS) {
-  describe(`vitest ${version} names the tests of the low-signal ID fixture`, () => {
+  describe(`vitest ${version} names the tests of the low-signal ID fixtures`, () => {
     let fixture;
     let companion;
     let nextId = 1;
-    let dryRun;
+    const dryRuns = new Map();
 
     const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
 
@@ -37,7 +38,9 @@ for (const { packageName, version } of VITEST_MAJORS) {
         options: {},
       });
       assert.equal(ready.type, "ready", JSON.stringify(ready));
-      dryRun = await request({ type: "dry_run", test_files: [FILE] });
+      for (const { file } of FIXTURES) {
+        dryRuns.set(file, await request({ type: "dry_run", test_files: [file] }));
+      }
     });
 
     after(() => {
@@ -45,15 +48,18 @@ for (const { packageName, version } of VITEST_MAJORS) {
       fixture?.cleanup();
     });
 
-    test("the dry run gives the test IDs of the shared fixture", () => {
-      assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
-      const ran = dryRun.tests
-        .filter((entry) => entry.status === "pass" || entry.status === "fail")
-        .map((entry) => entry.test_id);
-      assert.deepEqual(
-        ran,
-        EXPECTED.map((name) => `${FILE}::${name}`),
-      );
-    });
+    for (const { file, expected } of FIXTURES) {
+      test(`the dry run of ${file} gives the test IDs of its JSON file`, () => {
+        const dryRun = dryRuns.get(file);
+        assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
+        const ran = dryRun.tests
+          .filter((entry) => entry.status === "pass" || entry.status === "fail")
+          .map((entry) => entry.test_id);
+        assert.deepEqual(
+          ran,
+          expected.map((name) => `${file}::${name}`),
+        );
+      });
+    }
   });
 }

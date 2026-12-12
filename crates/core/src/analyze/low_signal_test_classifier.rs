@@ -131,7 +131,7 @@ pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLo
             findings: Vec::new(),
             names: NameTree::new(),
             skipped_depth: 0,
-            repeat_depth: 0,
+            uncertain_depth: 0,
         };
         collector.visit_program(&parsed.program);
         let names = collector.names.assign();
@@ -703,9 +703,10 @@ struct FileCollector<'a> {
     /// The depth of skipped suites around the current call. A test in a
     /// skipped suite gets a name but no finding.
     skipped_depth: u32,
-    /// The depth of loops and callbacks of other calls around the current
-    /// call, which can register a test more than once.
-    repeat_depth: u32,
+    /// The depth of loops, branches, functions and callbacks of other calls
+    /// around the current call. A test in them can register zero times,
+    /// more than once, or out of source order.
+    uncertain_depth: u32,
 }
 
 impl<'a> FileCollector<'a> {
@@ -753,7 +754,7 @@ impl<'a> FileCollector<'a> {
 
     /// The number of tests or suites that a call with `each` registers.
     fn rows(&self, each: Each<'_, '_>) -> Rows {
-        if self.repeat_depth > 0 {
+        if self.uncertain_depth > 0 {
             Rows::Unknown
         } else {
             each.rows()
@@ -925,6 +926,52 @@ impl<'a> FileCollector<'a> {
     }
 }
 
+/// True for a call with a title that starts from a test or suite function
+/// but that `classify_call_kind` does not read, for example
+/// `test.skipIf(cond)("title", fn)`.
+fn is_unread_test_registration(call: &CallExpression<'_>) -> bool {
+    let has_title = call.arguments.first().is_some_and(|argument| {
+        matches!(
+            argument
+                .as_expression()
+                .map(Expression::without_parentheses),
+            Some(Expression::StringLiteral(_) | Expression::TemplateLiteral(_))
+        )
+    });
+    if !has_title {
+        return false;
+    }
+    let mut current = call.callee.without_parentheses();
+    loop {
+        match current {
+            Expression::Identifier(id) => {
+                return matches!(
+                    id.name.as_str(),
+                    "it" | "test"
+                        | "specify"
+                        | "describe"
+                        | "context"
+                        | "suite"
+                        | "xit"
+                        | "xtest"
+                        | "xspecify"
+                        | "xdescribe"
+                        | "xcontext"
+                        | "xsuite"
+                );
+            }
+            Expression::StaticMemberExpression(member) => {
+                current = member.object.without_parentheses();
+            }
+            Expression::CallExpression(inner) => current = inner.callee.without_parentheses(),
+            Expression::TaggedTemplateExpression(tagged) => {
+                current = tagged.tag.without_parentheses();
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// A `node:test` subtest: `t.test(title, fn)` on the context parameter `t`.
 fn is_subtest_of(call: &CallExpression<'_>, context: Option<&str>) -> bool {
     let Some(context) = context else {
@@ -932,6 +979,21 @@ fn is_subtest_of(call: &CallExpression<'_>, context: Option<&str>) -> bool {
     };
     collect_member_chain(&call.callee)
         .is_some_and(|chain| chain.len() == 2 && chain[0] == context && chain[1] == "test")
+}
+
+/// Visit methods that walk a node in which a test call can run zero times,
+/// more than once, or later than its place in the source: a loop, a branch,
+/// or a function body that is not the callback of a test or suite.
+macro_rules! uncertain_walk {
+    ($($visit:ident, $walk:ident, $node:ident;)*) => {
+        $(
+            fn $visit(&mut self, node: &oxc_ast::ast::$node<'a>) {
+                self.uncertain_depth += 1;
+                walk::$walk(self, node);
+                self.uncertain_depth -= 1;
+            }
+        )*
+    };
 }
 
 impl<'a> Visit<'a> for FileCollector<'a> {
@@ -951,7 +1013,11 @@ impl<'a> Visit<'a> for FileCollector<'a> {
             Some(TestOrSuiteKind::Skipped { is_suite, each }) => {
                 self.skipped_depth += 1;
                 if is_suite {
+                    // Vitest collects the tests of a skipped suite, and
+                    // `node:test` does not run the suite callback.
+                    self.uncertain_depth += 1;
                     self.visit_suite(call, each);
+                    self.uncertain_depth -= 1;
                 } else {
                     self.analyze_test_call(call, each);
                 }
@@ -962,43 +1028,48 @@ impl<'a> Visit<'a> for FileCollector<'a> {
                 self.analyze_test_call(call, each);
             }
             None => {
+                // A test call that the rule does not read, such as
+                // `test.skipIf(cond)(title, fn)` or `test.for(rows)(title, fn)`,
+                // still registers an unknown number of tests.
+                if is_unread_test_registration(call) {
+                    self.names.open(
+                        title_text(call, self.source),
+                        Rows::Unknown,
+                        call.span.start,
+                        false,
+                    );
+                    self.names.close();
+                }
                 // A callback of another call, such as `forEach`, can
                 // register the tests in it more than once.
-                self.repeat_depth += 1;
+                self.uncertain_depth += 1;
                 walk::walk_call_expression(self, call);
-                self.repeat_depth -= 1;
+                self.uncertain_depth -= 1;
             }
         }
     }
 
-    fn visit_for_statement(&mut self, stmt: &oxc_ast::ast::ForStatement<'a>) {
-        self.repeat_depth += 1;
-        walk::walk_for_statement(self, stmt);
-        self.repeat_depth -= 1;
+    uncertain_walk! {
+        visit_for_statement, walk_for_statement, ForStatement;
+        visit_for_in_statement, walk_for_in_statement, ForInStatement;
+        visit_for_of_statement, walk_for_of_statement, ForOfStatement;
+        visit_while_statement, walk_while_statement, WhileStatement;
+        visit_do_while_statement, walk_do_while_statement, DoWhileStatement;
+        visit_if_statement, walk_if_statement, IfStatement;
+        visit_switch_statement, walk_switch_statement, SwitchStatement;
+        visit_conditional_expression, walk_conditional_expression, ConditionalExpression;
+        visit_logical_expression, walk_logical_expression, LogicalExpression;
+        visit_arrow_function_expression, walk_arrow_function_expression, ArrowFunctionExpression;
     }
 
-    fn visit_for_in_statement(&mut self, stmt: &oxc_ast::ast::ForInStatement<'a>) {
-        self.repeat_depth += 1;
-        walk::walk_for_in_statement(self, stmt);
-        self.repeat_depth -= 1;
-    }
-
-    fn visit_for_of_statement(&mut self, stmt: &oxc_ast::ast::ForOfStatement<'a>) {
-        self.repeat_depth += 1;
-        walk::walk_for_of_statement(self, stmt);
-        self.repeat_depth -= 1;
-    }
-
-    fn visit_while_statement(&mut self, stmt: &oxc_ast::ast::WhileStatement<'a>) {
-        self.repeat_depth += 1;
-        walk::walk_while_statement(self, stmt);
-        self.repeat_depth -= 1;
-    }
-
-    fn visit_do_while_statement(&mut self, stmt: &oxc_ast::ast::DoWhileStatement<'a>) {
-        self.repeat_depth += 1;
-        walk::walk_do_while_statement(self, stmt);
-        self.repeat_depth -= 1;
+    fn visit_function(
+        &mut self,
+        func: &oxc_ast::ast::Function<'a>,
+        flags: oxc_syntax::scope::ScopeFlags,
+    ) {
+        self.uncertain_depth += 1;
+        walk::walk_function(self, func, flags);
+        self.uncertain_depth -= 1;
     }
 }
 

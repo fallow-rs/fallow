@@ -5805,13 +5805,14 @@ title_path: (string | null)[]
  */
 test_id?: string
 /**
- * `false` when the ID can differ from the runner ID, or when the
- * finding covers more than one test: a title that the runner formats
- * (an `.each` placeholder such as `%s` or `$name`, or a template
- * literal, given as source text), a `.each` test, a test in a
- * `.each` suite, a test in a loop or in a callback of another call,
- * or a ` (n)` number that a `.each` table of unknown length or an
- * earlier computed title can change.
+ * `false` when the ID can differ from the runner ID (apart from the
+ * Vitest project prefix), or when the finding covers more than one
+ * test: a title that the runner formats (an `.each` placeholder such
+ * as `%s` or `$name`, or a template literal, given as source text), a
+ * `.each` test, a test in a `.each` suite, a test in a loop, a branch,
+ * a skipped suite or a function that is not a test or suite callback,
+ * or a ` (n)` number that such a test or a computed title before it
+ * can change.
  */
 test_id_exact?: boolean
 /**
