@@ -41,6 +41,7 @@ const runOverlay = (t, flags, main, prefix = "") => {
     'import { LOW } from "./low";\nexport const a = () => LOW;\n',
   );
   writeFileSync(join(project, "src/f.cjs"), "module.exports = { f: () => 1 };\n");
+  writeFileSync(join(project, "src/g.js"), "// exports\nmodule.exports = () => 1;\n");
   // A project file with the name of the copy stays as it is.
   writeFileSync(join(project, "src/.fallow-mutation.a.ts"), "project file\n");
   writeFileSync(
@@ -48,9 +49,10 @@ const runOverlay = (t, flags, main, prefix = "") => {
     `${prefix}import { LOW } from "./low";\nexport const a = () => LOW + 1;\n`,
   );
   writeFileSync(join(work, "files/src/f.cjs"), "module.exports = { f: () => 2 };\n");
+  writeFileSync(join(work, "files/src/g.js"), "// exports\nmodule.exports = () => 2;\n");
   const overlayPath = join(work, "overlay.json");
   const overlay = Object.fromEntries(
-    ["src/a.ts", "src/f.cjs"].map((source) => [
+    ["src/a.ts", "src/f.cjs", "src/g.js"].map((source) => [
       join(project, source),
       { source, path: join(project, source), target: join(work, "files", source) },
     ]),
@@ -87,16 +89,22 @@ for (const [name, flags] of [
   });
 }
 
-test(
-  `a Bun process with ${STRICT_FLAG} gives a CommonJS file a default export`,
-  { skip: SKIP },
-  (t) => {
-    const main = 'import cjs, { f } from "./src/f.cjs";\nconsole.log(cjs.f(), f());\n';
-    const { result } = runOverlay(t, [STRICT_FLAG], main);
+const COMMONJS_MAIN = `import cjs, { f } from "./src/f.cjs";
+import g from "./src/g.js";
+const required = require("./src/g.js");
+console.log(cjs.f(), f(), g(), typeof required, required());
+`;
+
+for (const [name, flags] of [
+  ["without a flag", []],
+  [`with ${STRICT_FLAG}`, [STRICT_FLAG]],
+]) {
+  test(`a Bun process ${name} loads an instrumented CommonJS file`, { skip: SKIP }, (t) => {
+    const { result } = runOverlay(t, flags, COMMONJS_MAIN);
     assert.equal(result.stderr, "");
-    assert.equal(result.stdout.trim(), "2 2");
-  },
-);
+    assert.equal(result.stdout.trim(), "2 2 2 function 2");
+  });
+}
 
 test(
   `a Bun process with ${STRICT_FLAG} gets the error that the active code throws`,

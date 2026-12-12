@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow mutation` with the Bun runner now loads an instrumented CommonJS file as CommonJS.** Before, Bun loaded each instrumented file as an ES module. An ES import of a `.cjs` file, or of a `.js` or `.ts` file that sets `module.exports`, then failed with `SyntaxError: Export named 'f' not found` or `Missing 'default' export`. The test failed in the baseline run, so no mutant of the file got a result. Fallow now loads a copy of an instrumented CommonJS file from a private folder and gives Bun its exports. An ES import gets `module.exports` as the default export, and `require` gets the `module.exports` value, also when it is a function. (Closes [#6301](https://github.com/fallow-rs/fallow/issues/6301))

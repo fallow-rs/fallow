@@ -14,11 +14,15 @@ import {
 import { createRequire } from "node:module";
 import { basename, dirname, extname, join, parse, relative, sep } from "node:path";
 
-import { plugin } from "bun";
+import { plugin, Transpiler } from "bun";
 
 import { escapeRegExp, realPath } from "./child.mjs";
 
 const LOADERS = { ".tsx": "tsx", ".jsx": "jsx", ".js": "js", ".mjs": "js", ".cjs": "js" };
+
+/** The extensions that set the module format of a file in Bun. */
+const COMMONJS_EXTENSIONS = new Set([".cjs", ".cts"]);
+const MODULE_EXTENSIONS = new Set([".mjs", ".mts"]);
 
 const STRICT_FLAG = "--disallow-code-generation-from-strings=strict";
 
@@ -122,37 +126,64 @@ const createMirror = (overlayPath) => {
 const isModuleNamespace = (value) => Object.prototype.toString.call(value) === "[object Module]";
 
 /**
- * Gives the `onLoad` result for an overlay entry under
- * `--disallow-code-generation-from-strings=strict`. With that flag, Bun refuses
- * each module whose source comes from the `contents` of an `onLoad` hook
- * (issue #6294). The hook loads a copy of the instrumented file with `require`
- * and gives its exports as an object module. A CommonJS file also gets its
- * `module.exports` as the default export, as in an ES import of it.
+ * True when Bun loads the file at `sourcePath` with the source `text` as
+ * CommonJS. A `.cjs` or `.cts` file is CommonJS, and an `.mjs` or `.mts` file
+ * is an ES module. A file with another extension is CommonJS when it uses
+ * `module` or `exports` and has no ES module syntax. The transpiler removes
+ * the comments and the types before the check.
+ */
+const isCommonJs = (sourcePath, text) => {
+  const extension = extname(sourcePath);
+  if (COMMONJS_EXTENSIONS.has(extension)) return true;
+  if (MODULE_EXTENSIONS.has(extension) || !/\b(?:module|exports)\b/u.test(text)) return false;
+  const code = new Transpiler({ loader: LOADERS[extension] ?? "ts" }).transformSync(text);
+  return (
+    !/^(?:import(?!\s*\()|export\b)|\bimport\.meta\b/mu.test(code) &&
+    /(?<![\w$.])(?:module|exports)\b/u.test(code)
+  );
+};
+
+/**
+ * Gives the exports of a CommonJS file as the exports of an object module.
+ * The `module.exports` value is the default export, as in an ES import of the
+ * file. Bun gives the `module.exports` export to `require`, so `require` gets
+ * the value itself, also when the value is a function.
+ */
+const commonJsExports = (value) => {
+  const named = { ...value, default: value, "module.exports": value };
+  if (value?.__esModule) named.__esModule = value.__esModule;
+  return named;
+};
+
+/**
+ * Gives a function that gives the `onLoad` result of an overlay entry as an
+ * object module. The function loads a copy of the instrumented file with
+ * `require` and gives its exports. The overlay uses it for these files:
+ *
+ * - each file under `--disallow-code-generation-from-strings=strict`, because
+ *   Bun then refuses each module whose source comes from the `contents` of an
+ *   `onLoad` hook (issue #6294);
+ * - each CommonJS file, because Bun loads the `contents` of an `onLoad` hook
+ *   as an ES module (issue #6301).
  *
  * An object module has these limits:
  *
  * - An importer does not see a later change of an exported `let`.
- * - `require` of a CommonJS file gives an object, also when
- *   `module.exports` is a function.
  * - An import cycle back to the source file fails.
- * - `import.meta.path` of the file is the path of the copy.
+ * - `import.meta.path` and `__dirname` of the file are paths of the copy.
+ * - A namespace import of a CommonJS file also has a `module.exports` name.
  */
-const strictLoader = (overlayPath) => {
-  const copyOf = createMirror(overlayPath);
+const objectLoader = (overlayPath) => {
+  let copyOf;
   return (sourcePath, entry) => {
+    copyOf ??= createMirror(overlayPath);
     const exports = require(copyOf(sourcePath, entry));
     return {
-      exports: isModuleNamespace(exports) ? exports : { ...exports, default: exports },
+      exports: isModuleNamespace(exports) ? exports : commonJsExports(exports),
       loader: "object",
     };
   };
 };
-
-/** Gives the source text of the instrumented file to Bun. */
-const contentsLoader = (sourcePath, entry) => ({
-  contents: readFileSync(entry.target, "utf8"),
-  loader: LOADERS[extname(sourcePath)] ?? "ts",
-});
 
 /**
  * Serves the instrumented file of each overlay entry through a Bun plugin.
@@ -168,7 +199,14 @@ export const serveBunOverlay = (overlay, overlayPath) => {
   ];
   if (overlayPaths.length === 0) return loaded;
   const filter = new RegExp(`^(?:${overlayPaths.map(escapeRegExp).join("|")})$`, "u");
-  const load = process.execArgv.includes(STRICT_FLAG) ? strictLoader(overlayPath) : contentsLoader;
+  const objectLoad = objectLoader(overlayPath);
+  const load = process.execArgv.includes(STRICT_FLAG)
+    ? objectLoad
+    : (sourcePath, entry) => {
+        const text = readFileSync(entry.target, "utf8");
+        if (isCommonJs(sourcePath, text)) return objectLoad(sourcePath, entry);
+        return { contents: text, loader: LOADERS[extname(sourcePath)] ?? "ts" };
+      };
   plugin({
     name: "fallow-mutation-overlay",
     setup(build) {
