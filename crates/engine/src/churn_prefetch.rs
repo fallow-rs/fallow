@@ -48,9 +48,11 @@ pub(super) fn prefetch_window_blobs(root: &Path, cutoff_secs: Option<u64>, revis
     if ids.is_empty() {
         return;
     }
-    let Some(missing) = missing_objects(root, &ids) else {
-        return;
-    };
+    // Before Git 2.45, `rev-list --missing=print` stops with "bad object" at
+    // a missing start object, so the lookup fails in each partial clone. The
+    // fetch then asks for all ids. The remote sends again the blobs that are
+    // already present, but it is still one request and not one per commit.
+    let missing = missing_objects(root, &ids).unwrap_or(ids);
     if missing.is_empty() {
         return;
     }
@@ -120,7 +122,9 @@ fn is_object_id(id: &str) -> bool {
 }
 
 /// The ids in `ids` that the object store does not hold. `--missing=print`
-/// makes git report a missing object instead of a fetch of it.
+/// makes git report a missing object instead of a fetch of it. Returns
+/// `None` when git fails, for example on Git 2.44 or older, which does not
+/// accept a missing start object.
 fn missing_objects(root: &Path, ids: &[String]) -> Option<Vec<String>> {
     let mut command = crate::git_env::git_command(root);
     command
