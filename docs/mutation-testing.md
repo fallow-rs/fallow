@@ -2325,11 +2325,15 @@ itself, so the next mutant run gets the same process.
 - Global state of an earlier file can also make a later file pass with the
   mutant active. So some runs ask the adapter to check a process of more
   than one file that passes: each file of that process then runs again in a
-  process of its own, and these runs decide (issue #6280). These runs are
-  the runs whose survivor gets no retry and the retries:
-  - the first run of a static mutant;
-  - the run of the targets in the target-first mode of `--kill-matrix-for`;
-  - the retry of a survivor.
+  process of its own, and these runs decide (issue #6280). These runs are:
+  - the retry of a survivor;
+  - the run of the targets in the target-first mode of `--kill-matrix-for`,
+    because its survivor gets no retry.
+- A static survivor gets no retry, so this check does not run for it. Its
+  first run covers many test files, and the runs of each file alone cost as
+  much as that run again. On a Bun project with 11 static survivors that
+  each covered about 1,400 tests, the check doubled the `bun test` processes,
+  and each of these mutants passed `--mutant-time-cap` and stayed `pending`.
 - Such a run gets the watchdog wait of two passes of its tests.
 - A kill in these runs of each file alone counts only when the tests of the
   file of the killer pass alone in a control run with no active mutant. Then

@@ -25,7 +25,7 @@ fn only_the_retry_of_a_survivor_asks_for_runs_of_each_file_alone() {
 }
 
 #[test]
-fn the_first_run_of_a_static_mutant_asks_for_runs_of_each_file_alone() {
+fn a_static_survivor_runs_once_without_runs_of_each_file_alone() {
     let spawner = FakeSpawner::new(script(
         |_| DryRunResult {
             static_hits: vec!["m1".to_owned()],
@@ -35,7 +35,9 @@ fn the_first_run_of_a_static_mutant_asks_for_runs_of_each_file_alone() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(outcome.results["m1"].status, MutantStatus::Survived);
-    assert_eq!(isolate_flags(&spawner, "m1"), [true]);
+    // The runs of each file alone of a static survivor cost as much as its
+    // first run again, and the static survivor gets no retry (issue #5607).
+    assert_eq!(isolate_flags(&spawner, "m1"), [false]);
 }
 
 const B_TEST: &str = "test/b.test.ts::b1";
@@ -118,24 +120,22 @@ fn a_kill_in_runs_of_each_file_alone_that_its_file_control_repeats_is_no_kill() 
 #[test]
 fn a_run_with_isolation_gets_the_watchdog_wait_of_two_passes() {
     let spawner = FakeSpawner::new(script(
-        |_| DryRunResult {
-            static_hits: vec!["m1".to_owned()],
-            ..standard_dry()
-        },
+        |_| standard_dry(),
         |_, run| Ok(run_result(run, RunStatus::Survived, None)),
     ));
     run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
-    let (_, first) = spawner
-        .runs()
-        .into_iter()
-        .find(|(_, run)| run.mutant_id.as_deref() == Some("m1"))
-        .expect("a run of m1");
-    assert!(first.isolate_passing_batches);
+    let runs = spawner.runs();
     let waits = spawner.waits.lock().expect("waits").clone();
-    let longest = waits.iter().max().expect("a run wait");
+    assert_eq!(runs.len(), waits.len(), "one watchdog wait for each run");
+    let (index, retry) = runs
+        .iter()
+        .map(|(_, run)| run)
+        .enumerate()
+        .find(|(_, run)| run.isolate_passing_batches)
+        .expect("the retry of the survivor");
     assert!(
-        longest.as_millis() > 2 * u128::from(first.timeout_ms),
+        waits[index].as_millis() > 2 * u128::from(retry.timeout_ms),
         "{waits:?} for a timeout of {} ms",
-        first.timeout_ms
+        retry.timeout_ms
     );
 }

@@ -494,9 +494,10 @@ struct Job {
     /// tests ran, so its `tests` are a strict subset of its covering tests.
     partial_stages: bool,
     /// The run asks the companion to run each test file alone when a
-    /// process of more than one file passes. Set for each run that can end
-    /// in a final `survived`: a static mutant gets no survivor retry, and the
-    /// retry of a survivor is the last run (issue #6280).
+    /// process of more than one file passes (issue #6280). Set for the retry
+    /// of a survivor and for the target run of the target-first mode. A
+    /// static survivor gets no retry, so it keeps the result of its batches:
+    /// the runs of each file alone cost as much as its first run again.
     isolate_passing_batches: bool,
 }
 
