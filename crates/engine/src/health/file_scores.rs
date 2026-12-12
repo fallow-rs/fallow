@@ -38,6 +38,8 @@ pub struct FileScoresAndChurnInput<'a> {
     pub(crate) test_reach: &'a SharedTestReach<'a>,
     /// True when only changed-file CRAP scoring and scoped vital signs are needed.
     pub(crate) changed_crap_only: bool,
+    /// Compute the mocked seams of the coverage gaps.
+    pub(crate) mocked_seams: bool,
 }
 
 /// Compute file scores while git churn loads on a second thread.
@@ -74,6 +76,7 @@ pub fn compute_file_scores_and_churn<T>(
                 test_reach: input.test_reach,
                 shallow_directories: input.opts.shallow_directories,
                 changed_crap_only: input.changed_crap_only,
+                mocked_seams: input.mocked_seams,
             })?
         } else {
             (None, None, None)
@@ -131,6 +134,7 @@ struct FileScoreInput<'a> {
     test_reach: &'a SharedTestReach<'a>,
     shallow_directories: bool,
     changed_crap_only: bool,
+    mocked_seams: bool,
 }
 
 fn compute_filtered_file_scores(input: FileScoreInput<'_>) -> Result<FileScoreResult, HealthError> {
@@ -179,6 +183,7 @@ fn compute_filtered_file_scores(input: FileScoreInput<'_>) -> Result<FileScoreRe
         crap_thresholds: input.crap_thresholds,
         with_static_links: input.with_static_links,
         test_reach: input.test_reach.get(),
+        mocked_seams: input.mocked_seams,
     };
     let score_result = if input.changed_crap_only
         && let Some(changed) = input.changed_files

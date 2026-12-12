@@ -47,6 +47,8 @@ pub(in crate::health) fn compute_changed_crap_file_scores(
             module_by_id: &module_by_id,
             unused_exports: &dead_code_maps.exports_set,
             root: input.root,
+            mocked_seams: input.mocked_seams,
+            seam_scope: None,
         },
         changed_files,
     );
@@ -636,6 +638,7 @@ mod tests {
             },
             with_static_links: false,
             test_reach: None,
+            mocked_seams: false,
         };
         let mut full = compute_file_scores(
             full_input,

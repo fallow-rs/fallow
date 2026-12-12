@@ -18,6 +18,7 @@ pub(super) fn build_coverage_summary(
     covered_files: usize,
     untested_files: usize,
     untested_exports: usize,
+    mocked_seams: usize,
 ) -> CoverageGapSummary {
     let file_coverage_pct = if runtime_files == 0 {
         100.0
@@ -31,6 +32,7 @@ pub(super) fn build_coverage_summary(
         file_coverage_pct,
         untested_files,
         untested_exports,
+        mocked_seams,
     }
 }
 
@@ -154,6 +156,8 @@ struct CoverageGapScan {
     runtime_files: usize,
     covered_files: usize,
     runtime_paths: Vec<std::path::PathBuf>,
+    /// The files of `runtime_paths`, by id. Mocked seams start at them.
+    runtime_ids: Vec<FileId>,
     files: Vec<UntestedFile>,
     exports: Vec<(UntestedExport, bool)>,
 }
@@ -175,6 +179,7 @@ fn scan_runtime_files(
         runtime_files: 0,
         covered_files: 0,
         runtime_paths: Vec::new(),
+        runtime_ids: Vec::new(),
         files: Vec::new(),
         exports: Vec::new(),
     };
@@ -205,6 +210,7 @@ fn scan_runtime_files(
         }
 
         scan.runtime_paths.push((*path).clone());
+        scan.runtime_ids.push(node.file_id);
         let value_exports: Vec<&ExportSymbol> = node
             .exports
             .iter()
@@ -239,11 +245,29 @@ fn scan_runtime_files(
 }
 
 /// Sort, wrap, and summarize the scan results into the final report data.
-fn build_coverage_gap_data(scan: CoverageGapScan, root: &std::path::Path) -> CoverageGapData {
+fn build_coverage_gap_data(
+    scan: CoverageGapScan,
+    seam_coverage: Option<StaticTestCoverage<'_>>,
+    seam_scope: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+    root: &std::path::Path,
+) -> CoverageGapData {
+    let mocked_seams = seam_coverage
+        .map(|coverage| {
+            let importers: Vec<FileId> = scan
+                .runtime_ids
+                .iter()
+                .zip(&scan.runtime_paths)
+                .filter(|(_, path)| seam_scope.is_none_or(|scope| scope.contains(*path)))
+                .map(|(&id, _)| id)
+                .collect();
+            super::mocked_seams::collect(coverage, &importers, root)
+        })
+        .unwrap_or_default();
     let CoverageGapScan {
         runtime_files,
         covered_files,
         runtime_paths,
+        runtime_ids: _,
         mut files,
         mut exports,
     } = scan;
@@ -276,31 +300,19 @@ fn build_coverage_gap_data(scan: CoverageGapScan, root: &std::path::Path) -> Cov
                 covered_files,
                 untested_file_count,
                 untested_export_count,
+                mocked_seams.len(),
             ),
             files: wrapped_files,
             exports: wrapped_exports,
+            mocked_seams,
         },
         runtime_paths,
     }
 }
 
-pub(super) fn compute_coverage_gaps(
-    graph: &ModuleGraph,
-    test_coverage: StaticTestCoverage<'_>,
-    file_paths: &rustc_hash::FxHashMap<FileId, &std::path::PathBuf>,
-    module_by_id: &rustc_hash::FxHashMap<FileId, &ModuleInfo>,
-    unused_exports: &rustc_hash::FxHashSet<(&std::path::Path, String)>,
-    root: &std::path::Path,
-) -> CoverageGapData {
-    let scan = scan_runtime_files(
-        graph,
-        test_coverage,
-        file_paths,
-        module_by_id,
-        unused_exports,
-        None,
-    );
-    build_coverage_gap_data(scan, root)
+/// Compute coverage gaps for every runtime file.
+fn compute_coverage_gaps(input: &CoverageGapInput<'_>) -> CoverageGapData {
+    scan_and_build(input, None)
 }
 
 /// Inputs for [`compute_coverage_gaps_for_paths`].
@@ -311,6 +323,12 @@ pub(super) struct CoverageGapInput<'a> {
     pub(super) module_by_id: &'a rustc_hash::FxHashMap<FileId, &'a ModuleInfo>,
     pub(super) unused_exports: &'a rustc_hash::FxHashSet<(&'a std::path::Path, String)>,
     pub(super) root: &'a std::path::Path,
+    /// Compute the mocked seams. Only a run that reports coverage gaps
+    /// needs them.
+    pub(super) mocked_seams: bool,
+    /// The files whose seams the run reports, when it scopes the report to
+    /// changed files after the scan. `None` reports every file.
+    pub(super) seam_scope: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
 }
 
 /// Compute coverage gaps restricted to `changed_files`.
@@ -318,13 +336,67 @@ pub(super) fn compute_coverage_gaps_for_paths(
     input: &CoverageGapInput<'_>,
     changed_files: &rustc_hash::FxHashSet<std::path::PathBuf>,
 ) -> CoverageGapData {
+    scan_and_build(input, Some(changed_files))
+}
+
+fn scan_and_build(
+    input: &CoverageGapInput<'_>,
+    changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+) -> CoverageGapData {
     let scan = scan_runtime_files(
         input.graph,
         input.test_coverage,
         input.file_paths,
         input.module_by_id,
         input.unused_exports,
-        Some(changed_files),
+        changed_files,
     );
-    build_coverage_gap_data(scan, input.root)
+    build_coverage_gap_data(
+        scan,
+        input.mocked_seams.then_some(input.test_coverage),
+        changed_files.or(input.seam_scope),
+        input.root,
+    )
+}
+
+/// The module index and the coverage gaps that file scoring reads.
+pub(super) struct FileScoreCoverageSetup<'a> {
+    pub(super) module_by_id:
+        rustc_hash::FxHashMap<crate::discover::FileId, &'a crate::source::ModuleInfo>,
+    pub(super) coverage: CoverageGapData,
+}
+
+/// Index the modules by id and compute the coverage gaps of the project.
+pub(super) fn prepare_file_score_coverage_setup<'a>(
+    input: &super::scoring::FileScoreComputeInput<'a>,
+    results: &crate::results::AnalysisResults,
+    graph: &ModuleGraph,
+    test_coverage: StaticTestCoverage<'_>,
+) -> FileScoreCoverageSetup<'a> {
+    let module_by_id: rustc_hash::FxHashMap<_, _> =
+        input.modules.iter().map(|m| (m.file_id, m)).collect();
+    let unused_exports: rustc_hash::FxHashSet<(&std::path::Path, String)> = results
+        .unused_exports
+        .iter()
+        .map(|export| {
+            (
+                export.export.path.as_path(),
+                export.export.export_name.clone(),
+            )
+        })
+        .collect();
+    let coverage = compute_coverage_gaps(&CoverageGapInput {
+        graph,
+        test_coverage,
+        file_paths: input.file_paths,
+        module_by_id: &module_by_id,
+        unused_exports: &unused_exports,
+        root: input.root,
+        mocked_seams: input.mocked_seams,
+        seam_scope: input.changed_files,
+    });
+    FileScoreCoverageSetup {
+        module_by_id,
+        coverage,
+    }
 }

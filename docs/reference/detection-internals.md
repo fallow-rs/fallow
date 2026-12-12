@@ -1070,6 +1070,62 @@ patterns keep every manual mock used, matching Jest's automatic node-module
 mocking. "Anything unproven keeps coverage credit" describes masking
 abstention only; it does not imply a credit edge exists.
 
+### Mocked seams
+
+`fallow health --coverage-gaps` lists mocked seams in
+`coverage_gaps.mocked_seams` (issue #6073). A mocked seam is a direct import
+`A -> B` where no test runs `A` with the real `B`. The graph query
+(`ModuleGraph::mocked_seams` in `crates/graph/src/graph/mocked_seams.rs`)
+reads the profile bits of the test reachability index and adds no traversal.
+An import counts when all of these are true:
+
+- `A` is not a test root, and at least one test profile reaches `A`;
+- each profile that reaches `A` masks `B`, so
+  `reachable[A] & !masked[B]` is zero in every word;
+- a profile reaches `B`, so `B` has tests of its own; a module without tests
+  is an untested file, not a seam;
+- each symbol on the edge loads through ES modules and runs code in a test,
+  because a mask never applies to a `require()` hop or to a type-only edge.
+
+A mask exists only for a closed-factory mock, so automocks, `doMock` and
+partial factories never give a seam. A capped profile build gives no seam.
+A profile groups each root with the same mask, also roots that do not reach
+`A`. The query then runs the per-root traversal of
+`test_entry_points_reaching` for the roots of the seams only, so
+`mocking_tests` names the test files that reach `A`.
+
+A mock in a Vitest setup file is a root of its own. A test file does not
+inherit the mask of a setup file, so a seam that only a setup-file mock
+creates is not reported. This errs toward fewer entries.
+
+The engine (`health/mocked_seams.rs`) then removes a seam when the mock is a
+normal test practice. It reads the source text of `B` and of each project
+file that `B` loads, up to 256 files. A larger closure gives no seam. The
+seam is removed when `B` is a UI component file (`.tsx`, `.jsx`, `.vue`,
+`.svelte`, `.astro`, `.mdx`), or when a file of the closure does one of these:
+
+- imports a Node.js I/O module, a database client, a network client, a
+  process or message-queue client, a cloud SDK, a log or telemetry package,
+  Electron, or a random-identifier package;
+- calls a global effect function (`fetch`, `WebSocket`, `EventSource`,
+  `sendBeacon`, `Date.now`, `Math.random`, `randomUUID` or `Bun.spawn`, with
+  optional spaces or type arguments before the call), or names
+  `XMLHttpRequest`, browser storage, `new Date()`, `process.env` or
+  `import.meta.env`.
+
+A seam is also removed when a mocking test file calls `doUnmock`,
+`resetModules` or `isolateModules`. The index ignores these calls, but after
+one of them a later `import()` can load the importer with the real module.
+
+A text match in a comment also removes a seam, so the filter errs toward
+fewer entries. The entries are advisory: they do not change the exit code,
+the gate, the health score, SARIF or CodeClimate output. The scope is the
+coverage-gap file scope keyed on `A`, so `--changed-since` lists the seams of
+changed importers. The seams run only when the run reports coverage gaps.
+The `mocked_only` note of an untested export covers a different case: an
+export that only mocking tests reference. A seam covers an importer that
+tests do run, but only against a mock.
+
 ## Script indirection crediting
 
 `crates/core/src/scripts/` credits dependencies, config files, and entry files

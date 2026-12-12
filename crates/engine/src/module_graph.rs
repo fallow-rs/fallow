@@ -193,6 +193,27 @@ impl<'a> StaticTestCoverage<'a> {
                     == GraphExportTestReach::MockedOnly
             })
     }
+
+    /// The mocked seams of the coverage graph whose importer is one of
+    /// `importers`, with that graph. The file ids of each seam belong to the
+    /// returned graph. `None` when no test root declares a closed-factory
+    /// mock.
+    pub(crate) fn mocked_seams(
+        self,
+        importers: &[FileId],
+    ) -> Option<(&'a ModuleGraph, Vec<fallow_graph::graph::MockedSeam>)> {
+        if self.graph.test_masking_state() != GraphTestMaskingState::Active {
+            return None;
+        }
+        let in_scope: FxHashSet<FileId> = importers
+            .iter()
+            .filter_map(|&file_id| self.graph_file_id(file_id))
+            .collect();
+        let seams = self
+            .graph
+            .mocked_seams(&|importer| in_scope.contains(&importer));
+        Some((self.graph, seams))
+    }
 }
 
 impl From<ModuleGraph> for RetainedModuleGraph {

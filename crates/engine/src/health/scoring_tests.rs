@@ -196,6 +196,7 @@ fn compute_file_scores_default(
             },
             with_static_links: false,
             test_reach: None,
+            mocked_seams: false,
         },
         analysis_output,
     )
@@ -2416,6 +2417,7 @@ fn compute_file_scores_discloses_override_exemption_on_row() {
             },
             with_static_links: false,
             test_reach: None,
+            mocked_seams: false,
         },
         output,
     )
@@ -2486,6 +2488,7 @@ fn compute_file_scores_raised_global_omits_row_threshold() {
             },
             with_static_links: false,
             test_reach: None,
+            mocked_seams: false,
         },
         output,
     )

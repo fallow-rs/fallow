@@ -866,6 +866,7 @@ fn health_codeclimate_includes_coverage_gaps() {
                 file_coverage_pct: 0.0,
                 untested_files: 1,
                 untested_exports: 1,
+                mocked_seams: 0,
             },
             files: vec![UntestedFileFinding::with_actions(
                 UntestedFile {
@@ -883,6 +884,7 @@ fn health_codeclimate_includes_coverage_gaps() {
                 },
                 &root,
             )],
+            mocked_seams: Vec::new(),
         }),
         ..Default::default()
     };
@@ -1352,6 +1354,7 @@ fn untested_file_singular_export_count() {
                 file_coverage_pct: 0.0,
                 untested_files: 1,
                 untested_exports: 0,
+                mocked_seams: 0,
             },
             files: vec![UntestedFileFinding::with_actions(
                 UntestedFile {
@@ -1361,6 +1364,7 @@ fn untested_file_singular_export_count() {
                 &root,
             )],
             exports: vec![],
+            mocked_seams: Vec::new(),
         }),
         ..Default::default()
     };
@@ -1387,6 +1391,7 @@ fn untested_file_plural_export_count() {
                 file_coverage_pct: 0.0,
                 untested_files: 1,
                 untested_exports: 0,
+                mocked_seams: 0,
             },
             files: vec![UntestedFileFinding::with_actions(
                 UntestedFile {
@@ -1396,6 +1401,7 @@ fn untested_file_plural_export_count() {
                 &root,
             )],
             exports: vec![],
+            mocked_seams: Vec::new(),
         }),
         ..Default::default()
     };

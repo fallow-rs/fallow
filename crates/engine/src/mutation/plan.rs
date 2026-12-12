@@ -61,30 +61,6 @@ pub(super) const RESPONSE_SHAPING_ROWS: [&str; 7] = [
     "remix-open-redirect",
 ];
 
-/// Import sources of database clients, ORMs and query builders. A subpath
-/// such as `drizzle-orm/libsql` matches its package.
-const DATABASE_PACKAGES: [&str; 19] = [
-    "@libsql/client",
-    "@neondatabase/serverless",
-    "@planetscale/database",
-    "@prisma/client",
-    "@vercel/postgres",
-    "better-sqlite3",
-    "drizzle-orm",
-    "knex",
-    "kysely",
-    "libsql",
-    "mongodb",
-    "mongoose",
-    "mysql",
-    "mysql2",
-    "pg",
-    "postgres",
-    "sequelize",
-    "sqlite3",
-    "typeorm",
-];
-
 /// One file that the scope selects.
 struct Candidate<'a> {
     file_id: FileId,
@@ -1488,7 +1464,7 @@ fn database_files(graph: &ModuleGraph) -> FxHashSet<FileId> {
         .package_usage
         .iter()
         .filter(|(package, _)| {
-            DATABASE_PACKAGES
+            super::DATABASE_PACKAGES
                 .iter()
                 .any(|database| fallow_security::import_source_matches(package, database))
         })

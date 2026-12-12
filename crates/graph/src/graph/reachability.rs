@@ -26,8 +26,8 @@ const PROFILE_COUNT_SAFETY_CAP: usize = 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct TestReachabilityProfile {
-    masked_targets: Vec<FileId>,
-    roots: Vec<FileId>,
+    pub(super) masked_targets: Vec<FileId>,
+    pub(super) roots: Vec<FileId>,
 }
 
 pub(super) enum TestReachabilityPlan<'roots> {
@@ -168,7 +168,7 @@ impl TestReachability {
 ///
 /// Only `index` and `all_reachable` survive the pass. Pending deltas, queue
 /// membership, and the target-sparse mask map remain local to propagation.
-struct ProfileWorklist {
+pub(super) struct ProfileWorklist {
     index: TestReachabilityIndex,
     masked_profiles: FxHashMap<FileId, Vec<u64>>,
     all_reachable: FixedBitSet,
@@ -179,7 +179,7 @@ struct ProfileWorklist {
 }
 
 impl ProfileWorklist {
-    fn new(profiles: &[TestReachabilityProfile], total_capacity: usize) -> Self {
+    pub(super) fn new(profiles: &[TestReachabilityProfile], total_capacity: usize) -> Self {
         let profile_count = profiles.len();
         let mut index = TestReachabilityIndex::new(total_capacity, profile_count);
         index.profile_roots = profiles
@@ -243,7 +243,10 @@ impl ProfileWorklist {
         worklist
     }
 
-    fn run(mut self, graph: &ModuleGraph) -> (FixedBitSet, TestReachabilityIndex, usize) {
+    pub(super) fn run(
+        mut self,
+        graph: &ModuleGraph,
+    ) -> (FixedBitSet, TestReachabilityIndex, usize) {
         let words_per_file = self.index.words_per_file;
 
         while let Some((file_id, word_index)) = self.queue.pop_front() {
@@ -454,65 +457,10 @@ impl ModuleGraph {
             module.set_test_reachable(test_visited.as_ref().is_some_and(|tv| tv.contains(idx)));
         }
     }
-
-    /// The test entry points that reach each file of `files`, sorted by id.
-    ///
-    /// Each test entry point has its own traversal with its own `vi.mock`
-    /// replacement mask, so a test that replaces the file, or a module on
-    /// each import path to it, does not reach it. The traversal is the same
-    /// profiled pass that sets [`ModuleGraph::is_test_reachable`], with one
-    /// profile for each test entry point. A file is test-reachable exactly
-    /// when its list is not empty. When the profile count of the graph build
-    /// exceeded its safety cap, the masks are off, as in that build.
-    ///
-    /// The query runs one pass over the graph for each 64 test entry points.
-    #[must_use]
-    pub fn test_entry_points_reaching(&self, files: &[FileId]) -> FxHashMap<FileId, Vec<FileId>> {
-        let mut reaching: FxHashMap<FileId, Vec<FileId>> =
-            files.iter().map(|&file| (file, Vec::new())).collect();
-        let total_capacity = self.modules.len();
-        let mut roots: Vec<FileId> = self
-            .test_entry_points
-            .iter()
-            .copied()
-            .filter(|root| (root.0 as usize) < total_capacity)
-            .collect();
-        if files.is_empty() || roots.is_empty() {
-            return reaching;
-        }
-        roots.sort_unstable_by_key(|root| root.0);
-        let mut masks = self.test_reachability_index.root_masks();
-        for batch in roots.chunks(u64::BITS as usize) {
-            let profiles: Vec<TestReachabilityProfile> = batch
-                .iter()
-                .map(|&root| TestReachabilityProfile {
-                    masked_targets: masks.remove(&root).unwrap_or_default(),
-                    roots: vec![root],
-                })
-                .collect();
-            let (_, index, _) = ProfileWorklist::new(&profiles, total_capacity).run(self);
-            for (&file, entries) in &mut reaching {
-                let Some(&word) = index
-                    .profiles_for(&index.reachable_profiles, file)
-                    .and_then(|words| words.first())
-                else {
-                    continue;
-                };
-                entries.extend(
-                    batch
-                        .iter()
-                        .enumerate()
-                        .filter(|&(bit, _)| word & (1_u64 << bit) != 0)
-                        .map(|(_, &root)| root),
-                );
-            }
-        }
-        reaching
-    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::PathBuf;
 
     use rustc_hash::FxHashSet;
@@ -581,18 +529,18 @@ mod tests {
         build_reachability_graph_with_edges(file_count, &edges, runtime_eps, test_eps, replacements)
     }
 
-    struct ReachabilityEdge {
-        source: u32,
-        target: u32,
-        is_commonjs: bool,
-        is_type_only: bool,
+    pub(in crate::graph) struct ReachabilityEdge {
+        pub(in crate::graph) source: u32,
+        pub(in crate::graph) target: u32,
+        pub(in crate::graph) is_commonjs: bool,
+        pub(in crate::graph) is_type_only: bool,
     }
 
     #[expect(
         clippy::cast_possible_truncation,
         reason = "test file counts are trivially small"
     )]
-    fn build_reachability_graph_with_edges(
+    pub(in crate::graph) fn build_reachability_graph_with_edges(
         file_count: usize,
         edges_spec: &[ReachabilityEdge],
         runtime_eps: &[u32],

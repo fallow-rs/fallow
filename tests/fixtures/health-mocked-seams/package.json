@@ -1,0 +1,9 @@
+{
+  "name": "health-mocked-seams",
+  "private": true,
+  "type": "module",
+  "main": "src/entry.ts",
+  "devDependencies": {
+    "vitest": "^3.2.4"
+  }
+}

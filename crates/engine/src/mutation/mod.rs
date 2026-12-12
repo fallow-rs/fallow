@@ -886,3 +886,27 @@ fn config_file_globs(patterns: &[String]) -> globset::GlobSet {
         .build()
         .unwrap_or_else(|_| globset::GlobSet::empty())
 }
+
+/// Import sources of database clients, ORMs and query builders. A subpath
+/// such as `drizzle-orm/libsql` matches its package.
+pub(crate) const DATABASE_PACKAGES: [&str; 19] = [
+    "@libsql/client",
+    "@neondatabase/serverless",
+    "@planetscale/database",
+    "@prisma/client",
+    "@vercel/postgres",
+    "better-sqlite3",
+    "drizzle-orm",
+    "knex",
+    "kysely",
+    "libsql",
+    "mongodb",
+    "mongoose",
+    "mysql",
+    "mysql2",
+    "pg",
+    "postgres",
+    "sequelize",
+    "sqlite3",
+    "typeorm",
+];

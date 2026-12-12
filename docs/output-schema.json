@@ -4727,6 +4727,13 @@
             "$ref": "#/definitions/UntestedExportFinding"
           },
           "description": "Runtime exports with no test-reachable reference chain. Each entry\ncarries its own `actions` array via [`UntestedExportFinding`]."
+        },
+        "mocked_seams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MockedSeamFinding"
+          },
+          "description": "Imports that every test which reaches the importer replaces with a\nmock. Advisory: these entries do not change the exit code or the\ngate. Each entry carries its own `actions` array via\n[`MockedSeamFinding`]."
         }
       },
       "required": [
@@ -4756,6 +4763,10 @@
         "untested_exports": {
           "type": "integer",
           "description": "Runtime exports with no test-reachable reference chain."
+        },
+        "mocked_seams": {
+          "type": "integer",
+          "description": "Imports that every reaching test replaces with a mock. Advisory.\nAbsent when the run finds none."
         }
       },
       "required": [
@@ -45544,6 +45555,138 @@
         "sites"
       ],
       "description": "A site of the head files that shows a loss of a policy finding."
+    },
+    "MockedSeam": {
+      "type": "object",
+      "properties": {
+        "importer": {
+          "type": "string",
+          "description": "Absolute path of the module that holds the import."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the import statement in `importer`."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based column of the import statement in `importer`."
+        },
+        "mocked_module": {
+          "type": "string",
+          "description": "Absolute path of the imported module that the tests mock."
+        },
+        "mocking_tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Absolute paths of the test files that reach `importer`. Each of them\nmocks `mocked_module`."
+        }
+      },
+      "required": [
+        "importer",
+        "line",
+        "col",
+        "mocked_module",
+        "mocking_tests"
+      ],
+      "description": "A direct import that every test which reaches the importer replaces with\na mock. No test runs the importer with the real module. The entry is\nadvisory: it does not change the exit code or the gate."
+    },
+    "MockedSeamFinding": {
+      "type": "object",
+      "properties": {
+        "importer": {
+          "type": "string",
+          "description": "Absolute path of the module that holds the import."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the import statement in `importer`."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based column of the import statement in `importer`."
+        },
+        "mocked_module": {
+          "type": "string",
+          "description": "Absolute path of the imported module that the tests mock."
+        },
+        "mocking_tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Absolute paths of the test files that reach `importer`. Each of them\nmocks `mocked_module`."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MockedSeamAction"
+          },
+          "description": "Suggested next steps: an `add-integration-test` primary and a\n`suppress-file` secondary."
+        }
+      },
+      "required": [
+        "importer",
+        "line",
+        "col",
+        "mocked_module",
+        "mocking_tests",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for a [`MockedSeam`] entry with a typed `actions`\narray."
+    },
+    "MockedSeamAction": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Action type identifier.",
+          "$ref": "#/definitions/MockedSeamActionType"
+        },
+        "auto_fixable": {
+          "type": "boolean",
+          "description": "Whether `fallow fix` can apply this action. Both variants are manual."
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable description of the action."
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why no test runs the import with the real module. Present on\n`add-integration-test`."
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The file-level comment to insert in the importer. Present on\n`suppress-file`."
+        }
+      },
+      "required": [
+        "type",
+        "auto_fixable",
+        "description"
+      ],
+      "description": "Suggested action attached to a mocked-seam coverage-gap entry.\n\nEach entry has two actions: an `add-integration-test` primary action and\na `suppress-file` action (`// fallow-ignore-file coverage-gaps` in the\nimporter). The `note` field is set on `add-integration-test`, and the\n`comment` field is set on `suppress-file`."
+    },
+    "MockedSeamActionType": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "add-integration-test",
+          "description": "Add a test that runs the importer with the real mocked module."
+        },
+        {
+          "type": "string",
+          "const": "suppress-file",
+          "description": "Suppress coverage-gap reporting for the importer with a file-level\ncomment."
+        }
+      ],
+      "description": "Discriminant for [`MockedSeamAction::kind`]."
     }
   }
 }

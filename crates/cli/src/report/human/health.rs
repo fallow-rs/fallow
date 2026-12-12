@@ -12,6 +12,7 @@ use super::health_crap_notes::{
 };
 use super::health_hotspots::{render_change_coupling, render_hotspots};
 use super::health_large_functions::render_large_functions;
+use super::health_mocked_seams::{push_coverage_gaps_header, push_mocked_seams};
 use super::health_runtime::render_runtime_coverage;
 use super::health_status::{functions_above_after_baseline, print_health_final_status};
 use super::health_targets::render_refactoring_targets;
@@ -82,7 +83,9 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
     let has_findings = !report.findings.is_empty()
         || !report.styling_findings.is_empty()
         || report.coverage_gaps.as_ref().is_some_and(|gaps| {
-            gaps.summary.untested_files > 0 || gaps.summary.untested_exports > 0
+            gaps.summary.untested_files > 0
+                || gaps.summary.untested_exports > 0
+                || !gaps.mocked_seams.is_empty()
         })
         || report
             .runtime_coverage
@@ -2329,37 +2332,12 @@ fn render_coverage_gaps(
     push_coverage_gaps_header(lines, gaps);
     push_coverage_gap_files(lines, gaps, root);
     push_coverage_gap_exports(lines, gaps, root);
+    push_mocked_seams(lines, gaps, root);
     push_docs_footer(
         lines,
         "Static test dependency gaps (not line-level coverage)",
         &format!("{DOCS_HEALTH}#coverage-gaps"),
     );
-    lines.push(String::new());
-}
-
-fn push_coverage_gaps_header(lines: &mut Vec<String>, gaps: &fallow_output::CoverageGaps) {
-    lines.push(format!(
-        "{} {}",
-        "\u{25cf}".yellow(),
-        format!(
-            "Coverage gaps ({} untested {}, {} untested {}, {:.1}% file coverage)",
-            gaps.summary.untested_files,
-            if gaps.summary.untested_files == 1 {
-                "file"
-            } else {
-                "files"
-            },
-            gaps.summary.untested_exports,
-            if gaps.summary.untested_exports == 1 {
-                "export"
-            } else {
-                "exports"
-            },
-            gaps.summary.file_coverage_pct,
-        )
-        .yellow()
-        .bold()
-    ));
     lines.push(String::new());
 }
 

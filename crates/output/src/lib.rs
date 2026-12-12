@@ -301,8 +301,8 @@ pub use health_change_coupling::{
 };
 pub use health_coverage::{CoverageInputFormat, CoverageModel};
 pub use health_coverage_gaps::{
-    CoverageGapSummary, CoverageGaps, UntestedExport, UntestedExportFinding, UntestedFile,
-    UntestedFileFinding,
+    CoverageGapSummary, CoverageGaps, MockedSeam, MockedSeamFinding, UntestedExport,
+    UntestedExportFinding, UntestedFile, UntestedFileFinding,
 };
 pub use health_coverage_intelligence::{
     CoverageIntelligenceAction, CoverageIntelligenceConfidence, CoverageIntelligenceEvidence,

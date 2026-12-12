@@ -1034,6 +1034,7 @@ mod tests {
                 root,
             )],
             exports: vec![],
+            mocked_seams: Vec::new(),
         }
     }
 

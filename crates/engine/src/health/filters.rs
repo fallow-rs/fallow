@@ -158,6 +158,9 @@ pub(super) fn filter_coverage_gaps(
     runtime_paths.retain(|path| keep(path));
     coverage_gaps.files.retain(|item| keep(&item.file.path));
     coverage_gaps.exports.retain(|item| keep(&item.export.path));
+    coverage_gaps
+        .mocked_seams
+        .retain(|item| keep(&item.seam.importer));
 
     runtime_paths.sort();
     runtime_paths.dedup();
@@ -170,6 +173,7 @@ pub(super) fn filter_coverage_gaps(
         covered_files,
         untested_files,
         coverage_gaps.exports.len(),
+        coverage_gaps.mocked_seams.len(),
     );
 }
 
