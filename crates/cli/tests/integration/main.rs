@@ -195,6 +195,7 @@ mod lean_json_tests;
 mod legacy_glob_warning_tests;
 mod license_refresh_tests;
 mod line_free_baseline_tests;
+mod list_entry_weight_base_tests;
 mod list_tests;
 mod logging_tests;
 mod low_signal_test_tests;

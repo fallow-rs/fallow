@@ -152,6 +152,23 @@ pub fn critical_entry_side(
     CriticalEntrySide { entries }
 }
 
+/// Root-relative paths of the runtime entry points of `graph`, sorted. A
+/// declaration file is not in the list, because nothing loads it.
+#[must_use]
+pub fn runtime_entry_paths(graph: &RetainedModuleGraph, root: &Path) -> Vec<String> {
+    let graph = graph.as_graph();
+    let mut paths: Vec<String> = graph
+        .runtime_entry_points
+        .iter()
+        .filter_map(|&id| graph.module(id))
+        .filter(|module| !is_declaration_file_path(&module.path))
+        .map(|module| relative_key_path(&module.path, root))
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+}
+
 /// The 1-based line of `byte_offset` in the file at the root-relative `path`.
 /// `None` when the file cannot be read.
 #[must_use]

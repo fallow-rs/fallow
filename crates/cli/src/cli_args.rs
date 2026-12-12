@@ -733,6 +733,12 @@ pub enum Command {
         /// startup path, and single imports that keep the most bytes eager.
         /// Source bytes include types and comments; imports without the `type`
         /// keyword count as eager even if TypeScript erases them at build time.
+        ///
+        /// With `--base <REF>`, the listing also compares the eager closure of
+        /// each runtime entry with the merge base of REF and HEAD, by module
+        /// path. Fallow then also analyzes that commit in a temporary git
+        /// worktree, which adds the time of a second analysis and of the
+        /// checkout.
         #[arg(long)]
         entry_weight: bool,
 

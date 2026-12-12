@@ -18,6 +18,7 @@ use fallow_output::{
 use fallow_types::discover::{DiscoveredFile, EntryPoint, FileId};
 use rustc_hash::FxHashMap;
 
+use crate::module_graph::RetainedModuleGraph;
 use crate::session::AnalysisSession;
 
 /// Dominating imports reported per entry.
@@ -29,7 +30,9 @@ const STYLESHEET_EXTENSIONS: &[&str] = &["css", "scss", "sass", "less"];
 /// Label for an entry whose declaring source is not known.
 const UNKNOWN_ENTRY_SOURCE: &str = "entry point";
 
-/// Compute the startup import weight of every runtime entry point.
+/// Compute the startup import weight of every runtime entry point. The
+/// module graph of the analysis comes back with the listing, so the caller
+/// can compare the eager closures with another revision.
 ///
 /// `entry_points` gives the declaring source of each entry, as the listing
 /// reports it. Entries are sorted by `eager_bytes` (heaviest first), then by
@@ -41,18 +44,18 @@ const UNKNOWN_ENTRY_SOURCE: &str = "entry point";
 pub fn compute_entry_weight(
     session: &AnalysisSession,
     entry_points: &[EntryPoint],
-) -> crate::EngineResult<EntryWeightListing> {
+) -> crate::EngineResult<(EntryWeightListing, RetainedModuleGraph)> {
     let artifacts = session.analyze_dead_code_with_shared_artifacts(false, true)?;
     let graph = artifacts
         .graph
-        .as_ref()
         .ok_or_else(|| crate::EngineError::new("entry weight requires a retained module graph"))?;
-    Ok(entry_weight_listing(
+    let listing = entry_weight_listing(
         graph.as_graph(),
         session.files(),
         entry_points,
         session.root(),
-    ))
+    );
+    Ok((listing, graph))
 }
 
 /// Build the listing from a module graph and the discovered files.
@@ -107,6 +110,7 @@ fn entry_weight_listing(
         entry_count: entries.len(),
         entries,
         regression: None,
+        base_comparison: None,
     }
 }
 
