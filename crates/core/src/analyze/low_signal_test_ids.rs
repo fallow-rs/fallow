@@ -15,6 +15,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// The separator between the suite and test titles of a full name.
 const NAME_SEPARATOR: &str = " > ";
 
+/// The most tests that one file can name. Nested `.each` tables multiply
+/// their rows, so a file can declare more tests than fallow can list. The
+/// tests after the limit get no name.
+const MAX_SLOTS: usize = 100_000;
+
 /// The title text of a test or suite call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TitleText {
@@ -99,7 +104,20 @@ impl NameTree {
         }
         let mut slots = Vec::new();
         let mut parts = Vec::new();
-        expand(&self.roots, &mut parts, Inherited::default(), &mut slots);
+        if !expand(&self.roots, &mut parts, Inherited::default(), &mut slots) {
+            // The tests after the limit can repeat any name before it.
+            slots.push(Slot {
+                name: None,
+                known_prefix: Vec::new(),
+                approximate: false,
+                unknown_count: false,
+                many: false,
+                inherited_many: false,
+                later_copy: true,
+                start: 0,
+                row: None,
+            });
+        }
         number(&slots)
     }
 }
@@ -166,12 +184,14 @@ struct Slot {
     row: Option<u32>,
 }
 
+/// Lists the tests of `nodes` in collection order. Gives `false` when the
+/// list reaches `MAX_SLOTS`.
 fn expand(
     nodes: &[NameNode],
     parts: &mut Vec<Option<String>>,
     inherited: Inherited,
     out: &mut Vec<Slot>,
-) {
+) -> bool {
     for node in nodes {
         let (text, title_approximate) = match &node.title {
             TitleText::Literal(text) => (
@@ -190,6 +210,10 @@ fn expand(
         let approximate = inherited.approximate || title_approximate;
         parts.push(text);
         for copy in 0..copies {
+            if out.len() >= MAX_SLOTS {
+                parts.pop();
+                return false;
+            }
             let later_copy = inherited.later_copy || (node.is_suite && copy > 0);
             if !node.is_suite {
                 out.push(slot(
@@ -209,10 +233,14 @@ fn expand(
                 many: inherited.many || many,
                 later_copy: later_copy || (!node.is_suite && copy > 0),
             };
-            expand(&node.children, parts, child, out);
+            if !expand(&node.children, parts, child, out) {
+                parts.pop();
+                return false;
+            }
         }
         parts.pop();
     }
+    true
 }
 
 #[expect(
@@ -245,17 +273,17 @@ fn slot(
 }
 
 /// Gives each named slot its ` (n)` suffix, as the runner does in collection
-/// order. An approximate name gets no suffix. A name loses `exact` when an earlier slot with the same name has an
-/// unknown count, or when an earlier slot with an unknown title can have the
-/// same name.
+/// order. An approximate name gets no suffix. A name loses `exact` when an
+/// earlier slot with the same name has an unknown count, or when an earlier
+/// slot with an unknown title can have the same name.
 fn number(slots: &[Slot]) -> TestNames {
     let mut counts: FxHashMap<&str, u32> = FxHashMap::default();
     let mut uncertain: FxHashSet<&str> = FxHashSet::default();
-    let mut unknown_prefixes: Vec<String> = Vec::new();
+    let mut unknown_prefixes: FxHashSet<String> = FxHashSet::default();
     let mut names = TestNames::default();
     for slot in slots {
         let Some(name) = slot.name.as_deref() else {
-            unknown_prefixes.push(slot.known_prefix.join(NAME_SEPARATOR));
+            unknown_prefixes.insert(slot.known_prefix.join(NAME_SEPARATOR));
             continue;
         };
         // The runner formats an approximate title per row, so the source
@@ -272,13 +300,7 @@ fn number(slots: &[Slot]) -> TestNames {
         } else {
             format!("{name} ({count})")
         };
-        let shifted = uncertain.contains(name)
-            || unknown_prefixes.iter().any(|prefix| {
-                prefix.is_empty()
-                    || name
-                        .strip_prefix(prefix.as_str())
-                        .is_some_and(|rest| rest.starts_with(NAME_SEPARATOR))
-            });
+        let shifted = uncertain.contains(name) || has_unknown_prefix(name, &unknown_prefixes);
         if slot.unknown_count {
             uncertain.insert(name);
         }
@@ -302,6 +324,19 @@ fn number(slots: &[Slot]) -> TestNames {
             .or_insert_with(|| TestName { name: full, exact });
     }
     names
+}
+
+/// True when a test with an unknown title under one of `prefixes` can have
+/// the full name `name`: a prefix is empty, or it is the part of `name` before
+/// a separator.
+fn has_unknown_prefix(name: &str, prefixes: &FxHashSet<String>) -> bool {
+    if prefixes.is_empty() {
+        return false;
+    }
+    prefixes.contains("")
+        || name
+            .match_indices(NAME_SEPARATOR)
+            .any(|(index, _)| prefixes.contains(&name[..index]))
 }
 
 /// True when the runner formats the title of a `.each` row: a `printf`
@@ -393,6 +428,20 @@ mod tests {
         assert!(names.whole_test(5).is_none());
         assert_eq!(name(&names, 6), ("suite > after".to_owned(), false));
         assert_eq!(name(&names, 7), ("outside".to_owned(), true));
+    }
+
+    #[test]
+    fn nested_each_tables_stop_at_the_slot_limit() {
+        let mut tree = NameTree::new();
+        tree.open(literal("outer"), Rows::Table(10_000), 0, true);
+        tree.open(literal("inner"), Rows::Table(10_000), 1, true);
+        leaf(&mut tree, literal("case"), Rows::Table(10_000), 2);
+        tree.close();
+        tree.close();
+        leaf(&mut tree, literal("after"), Rows::One, 3);
+        let names = tree.assign();
+        assert_eq!(name(&names, 2), ("outer > inner > case".to_owned(), false));
+        assert!(names.whole_test(3).is_none());
     }
 
     #[test]
