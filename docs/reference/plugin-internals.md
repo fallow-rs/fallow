@@ -526,6 +526,39 @@ the default include only for `enabled: true`. `enabled: false` or an empty
 directory as `test.include`, and they stay when a `test.include` replaces the
 defaults.
 
+A package script that runs Vitest with `--typecheck`, `--typecheck.enabled`
+or `--typecheck.only` enables the type tests of the config that it uses. That
+config is the `--config` file, else the config that Vitest finds in the
+package directory. Vitest tries `vitest.config` before `vite.config`, and the
+extensions in the order `ts`, `mts`, `cts`, `js`, `mjs`, `cjs`. It does not
+look in the parent directories. The config read of the plugin reads the
+`package.json` next to the config to find these scripts. The flag overrides
+`enabled: false`. The last value of the flag wins, and a `--` ends the
+options. A `--typecheck.include` value replaces the include of the config.
+Without a config, the plugin registers the default include, or the
+`--typecheck.include` values, below the package directory. Vitest does not
+pass the flag to a test project, so a config with `test.projects` gets no
+type tests from the flag.
+
+The flag path has these known limits. Each one makes the plugin register
+more type tests than Vitest runs, except the last one:
+
+- A `cd` before the command, `--root` and `--dir` do not change the base of
+  the globs.
+- `typecheck.exclude` and a negated include entry do not remove type tests.
+- A `--typecheck=false` of one script does not remove the type tests that
+  the config enables.
+- A `--config` value without an extension does not resolve. The plugin then
+  registers no type tests for that config.
+
+An inline project of `test.projects` reads `typecheck.enabled` and
+`typecheck.include` with the same rules as a config file. It merges them with
+its base config, as for `test.include`. The plugin registers the type test
+globs below the directory of the project. `test.exclude` does not apply to
+type tests. A project `typecheck.include` counts also without `enabled`, as
+for a config file. Vitest runs those files only when `enabled` is true, so
+this credit is conservative.
+
 A config without a root `test.include` also replaces the defaults when each
 entry of `test.projects` is an inline object. The plugin then registers the
 globs of every project, with the default include for a project that sets no

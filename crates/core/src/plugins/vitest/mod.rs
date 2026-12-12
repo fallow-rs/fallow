@@ -6,7 +6,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use fallow_config::JsxImportSourceRule;
+use fallow_config::{JsxImportSourceRule, PackageJson};
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
 
 use super::config_parser;
@@ -150,6 +150,20 @@ impl Plugin for VitestPlugin {
         self.resolve_config_in_project(config_path, source, root, root)
     }
 
+    /// A script that runs `vitest --typecheck` without a config runs the
+    /// default type tests.
+    fn resolve_package_json(&self, pkg: &PackageJson, root: &Path) -> PluginResult {
+        let mut result = PluginResult::default();
+        let scripts: Vec<&str> = pkg
+            .scripts
+            .iter()
+            .flat_map(|scripts| scripts.values())
+            .map(String::as_str)
+            .collect();
+        typecheck::add_configless_type_tests(&mut result, &scripts, root);
+        result
+    }
+
     fn resolve_config_in_project(
         &self,
         config_path: &Path,
@@ -161,6 +175,7 @@ impl Plugin for VitestPlugin {
         let read = ConfigRead {
             run_dir: &run_dir,
             replaces: !is_ancestor_config(config_path, root),
+            typecheck: typecheck::script_switch(config_path, &run_dir, project_root),
         };
         resolve_followed_config(config_path, source, root, project_root, &read)
     }
@@ -175,6 +190,7 @@ impl Plugin for VitestPlugin {
         let read = ConfigRead {
             run_dir: root,
             replaces: true,
+            typecheck: typecheck::script_switch(config_path, root, project_root),
         };
         resolve_followed_config(config_path, source, root, project_root, &read)
     }
@@ -197,6 +213,8 @@ struct ConfigRead<'a> {
     /// Whether the `test.include` of the config can replace the default
     /// test patterns.
     replaces: bool,
+    /// Whether a package script enables the type tests of the config.
+    typecheck: typecheck::TypecheckSwitch,
 }
 
 /// Read a Vitest config, or the config that it re-exports as its default
@@ -249,7 +267,13 @@ fn resolve_vitest_config(
             inherit_by_default: !source.contains("projects")
                 || vitest_inherits_by_default(config_path, root),
         };
-        let includes = apply_vitest_includes(&mut result, source, config_path, root, &dirs);
+        let includes = apply_vitest_includes(
+            &mut result,
+            source,
+            config_path,
+            root,
+            (&dirs, &read.typecheck),
+        );
         let projects_cover_run = add_inline_project_includes(
             &mut result,
             source,
@@ -324,12 +348,12 @@ fn apply_vitest_includes(
     source: &str,
     config_path: &Path,
     root: &Path,
-    dirs: &VitestDirs,
+    (dirs, typecheck): (&VitestDirs, &typecheck::TypecheckSwitch),
 ) -> Option<ConfigIncludes> {
     // Every result accumulates, so a replacing config keeps the patterns of
     // the configs below `root` that the registry merged before it.
     result.accumulate_config_entry_patterns = true;
-    push_config_includes(result, source, config_path, root, dirs)
+    push_config_includes(result, source, config_path, root, (dirs, typecheck))
 }
 
 /// Replace the static entry patterns of the plugin when the config runs in
@@ -407,7 +431,7 @@ fn push_config_includes(
     source: &str,
     config_path: &Path,
     root: &Path,
-    dirs: &VitestDirs,
+    (dirs, typecheck): (&VitestDirs, &typecheck::TypecheckSwitch),
 ) -> Option<ConfigIncludes> {
     let prefix = dir_prefix(&dirs.include, root)?;
     let has_test_include = source.contains("include") && source.contains("test");
@@ -427,7 +451,7 @@ fn push_config_includes(
     };
     push_vitest_include_entries(result, &test_includes, &prefix, root);
     push_vitest_include_entries(result, &bench_includes, &prefix, root);
-    let typecheck_includes = typecheck::typecheck_includes(source, config_path);
+    let typecheck_includes = typecheck::typecheck_includes(source, config_path, typecheck);
     push_vitest_include_entries(result, &typecheck_includes, &prefix, root);
     Some(ConfigIncludes {
         prefix,
@@ -508,6 +532,15 @@ fn add_inline_project_includes(
             covers_run = false;
             continue;
         };
+        // `test.exclude` does not apply to the type tests.
+        if let Some(dir) = scope.include_dir(base) {
+            let dir = if dir.is_empty() {
+                prefix.clone()
+            } else {
+                prefixed_glob(&prefix, &dir)
+            };
+            push_vitest_include_entries(result, &scope.typecheck.include(), &dir, root);
+        }
         for (includes, excludes) in groups {
             let excludes: Vec<String> = excludes
                 .iter()
@@ -812,6 +845,8 @@ struct ProjectScope {
     root: Option<String>,
     /// `test.dir`, relative to the root.
     dir: Option<String>,
+    /// The `test.typecheck` values that decide the type tests.
+    typecheck: typecheck::ProjectTypecheck,
     /// Whether the plugin read every value above that decides the test files
     /// of the project. A spread, or a value held in a variable, gives `false`.
     complete: bool,
@@ -834,6 +869,7 @@ impl ProjectScope {
                 .and_then(|test| config_parser::property_string(test, "root"))
                 .or_else(|| config_parser::property_string(config, "root")),
             dir: test.and_then(|test| config_parser::property_string(test, "dir")),
+            typecheck: typecheck::ProjectTypecheck::read(test),
             complete,
         }
     }
@@ -853,6 +889,7 @@ impl ProjectScope {
             exclude: concat(&base.exclude, self.exclude),
             root: self.root.or_else(|| base.root.clone()),
             dir: self.dir.or_else(|| base.dir.clone()),
+            typecheck: self.typecheck.over(&base.typecheck),
             complete: self.complete && base.complete,
         }
     }
@@ -884,17 +921,26 @@ impl ProjectScope {
         Some(groups)
     }
 
-    /// The include globs, with their extglob groups, and the rewritten
-    /// exclude globs, relative to `config_dir`. An exclude glob never matches
-    /// more files than Vitest excludes, so an exclude with a negated group
-    /// is dropped.
-    fn globs(&self, config_dir: &Path) -> Option<(Vec<String>, Vec<String>)> {
+    /// The directory that the globs of the project are relative to:
+    /// `test.dir` below the root of the project, relative to `config_dir`.
+    /// `None` when that directory is outside `config_dir`.
+    fn include_dir(&self, config_dir: &Path) -> Option<String> {
         let mut base = lexical_join(config_dir, self.root.as_deref().unwrap_or("."));
         if let Some(dir) = &self.dir {
             base = lexical_join(&base, dir);
         }
         // A glob needs forward slashes, also on Windows.
-        let prefix = config_parser::path_to_config_string(base.strip_prefix(config_dir).ok()?);
+        Some(config_parser::path_to_config_string(
+            base.strip_prefix(config_dir).ok()?,
+        ))
+    }
+
+    /// The include globs, with their extglob groups, and the rewritten
+    /// exclude globs, relative to `config_dir`. An exclude glob never matches
+    /// more files than Vitest excludes, so an exclude with a negated group
+    /// is dropped.
+    fn globs(&self, config_dir: &Path) -> Option<(Vec<String>, Vec<String>)> {
+        let prefix = self.include_dir(config_dir)?;
         let scoped = |pattern: &str| scoped_glob(&prefix, pattern, config_dir);
 
         // Vitest reads a negated include entry as an exclude.
@@ -1259,8 +1305,13 @@ fn add_project_file_includes(result: &mut PluginResult, source: &str, path: &Pat
         return;
     };
     let dirs = VitestDirs::read(source, path, project_dir);
-    if let Some(includes) = push_config_includes(result, source, path, root, &dirs)
-        && includes.is_empty()
+    if let Some(includes) = push_config_includes(
+        result,
+        source,
+        path,
+        root,
+        (&dirs, &typecheck::TypecheckSwitch::Config),
+    ) && includes.is_empty()
     {
         push_vitest_include_entries(result, &[VITEST_DEFAULT_INCLUDE], &includes.prefix, root);
     }
@@ -1633,6 +1684,7 @@ fn add_vitest_browser_dependency(result: &mut PluginResult, source: &str, config
 }
 
 mod reexport;
+mod script_flags;
 mod typecheck;
 
 #[cfg(test)]

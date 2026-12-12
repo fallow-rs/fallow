@@ -1,0 +1,3 @@
+### Fixed
+
+- **Treat Vitest type test files of `--typecheck` scripts and inline projects as entry points.** A package script such as `vitest run --typecheck` runs the type test files of its config, also when the config does not enable them. An inline project in `test.projects` can enable type tests with its own `typecheck` block. Fallow reported the type test files of both cases as unused. The Vitest plugin now registers the type test include of the config that such a script uses, and the type test include of each inline project below the directory of that project. (Closes [#6267](https://github.com/fallow-rs/fallow/issues/6267), closes [#6268](https://github.com/fallow-rs/fallow/issues/6268))
