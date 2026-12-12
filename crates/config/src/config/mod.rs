@@ -41,7 +41,8 @@ pub use audit_weakening::{FailOnWeakening, WeakeningKind};
 pub use banned_dependencies::{
     BannedDependenciesConfig, BannedDependencyEntry, BannedDependencyPattern, BannedDependencyRule,
     BannedDependencySection, BannedDependencyWorkspaceIndex, BannedPatternSpecificity,
-    CompiledBannedDependencies, CompiledBannedDependencyRule, validate_banned_dependency_zones,
+    CompiledBannedDependencies, CompiledBannedDependencyRule,
+    canonicalize_banned_dependencies_value, validate_banned_dependency_zones,
 };
 pub use baselines_config::BaselinesConfig;
 pub use boundaries::{

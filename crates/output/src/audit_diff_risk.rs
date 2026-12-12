@@ -279,7 +279,8 @@ impl PolicyChangeClassification {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PolicyChange {
     /// `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
-    /// `sealed`, `boundaries`, `bannedDependencies` or `rulePacks`.
+    /// `sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or
+    /// `overrides`.
     pub key: String,
     /// The base config file that sets the value, relative to the analysis
     /// root with forward slashes. A file in a parent directory of the root

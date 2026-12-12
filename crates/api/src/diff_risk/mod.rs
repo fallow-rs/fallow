@@ -462,7 +462,8 @@ fn detect_config_changes(
         .chain(head.opaque_entries())
         .filter_map(|entry| policy_change::npm_package(entry))
         .collect();
-    let packages_changed = manifests_name_a_package(input, source, &packages);
+    let packages_changed = manifests_name_a_package(input, source, &packages)
+        || npm_source::linked_package_changed(&root, &git_root, &packages, input.changed_files);
     let policy_changes = policy_change::policy_changes(&base, &head, &root, packages_changed);
     let policy_plan = policy_witness::plan(
         &policy_witness::PlanInput {
@@ -470,13 +471,13 @@ fn detect_config_changes(
             head: &head,
             root: &root,
             git_root: &git_root,
+            changed_files: input.changed_files,
             packages_changed,
         },
         &mut |abs| match source.read(abs) {
             BaseRead::Content(text) => Some(text),
             BaseRead::Missing | BaseRead::Error => None,
         },
-        &mut |abs| self::read_head(&git_root, abs).ok().flatten(),
     );
     let sides = ConfigSides { base, head };
     if !sides.touched_by(input.changed_files) {

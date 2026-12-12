@@ -503,6 +503,12 @@ pub fn canonicalize_remote_value(
         .map_err(|msg| miette::miette!("invalid remote config {display}: {msg}"))
 }
 
+/// Turn each list or text form of `bannedDependencies` in a config value into
+/// the object form, so the `extends` merge combines the bans of all sources.
+///
+/// # Errors
+///
+/// Returns a message when the value has an invalid form.
 pub fn canonicalize_banned_dependencies_value(value: &mut serde_json::Value) -> Result<(), String> {
     let Some(root) = value.as_object_mut() else {
         return Ok(());

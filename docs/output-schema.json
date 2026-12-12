@@ -45099,7 +45099,7 @@
       "properties": {
         "key": {
           "type": "string",
-          "description": "`audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,\n`sealed`, `boundaries`, `bannedDependencies` or `rulePacks`."
+          "description": "`audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,\n`sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or\n`overrides`."
         },
         "base_path": {
           "type": [

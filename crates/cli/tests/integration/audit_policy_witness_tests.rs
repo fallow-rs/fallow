@@ -219,6 +219,8 @@ fn a_removed_ban_relaxes_with_the_import_site() {
     assert_eq!(code, 1, "{json}");
     let change = records(&json, "bannedDependencies")[0];
     assert_eq!(change["classification"], "relaxed", "{json}");
+    // The record gives the value as the config file spells it.
+    assert_eq!(change["before"]["moment"], "Too large.", "{json}");
     assert_eq!(change["witness"]["rule"], "policy-violation");
     assert_eq!(change["witness"]["line"], 2, "{json}");
 }
@@ -293,4 +295,102 @@ fn an_unchanged_policy_gives_no_record() {
     let (code, json) = audit_json(tmp.path());
     assert_eq!(code, 0, "{json}");
     assert!(json.get("policy_changes").is_none(), "{json}");
+}
+
+#[test]
+fn a_reorder_of_overlapping_overrides_lowers_the_severity_of_a_site() {
+    let config = |first: &str, second: &str| {
+        let mut value: serde_json::Value = serde_json::from_str(&layers_config("")).unwrap();
+        value["overrides"] = serde_json::from_str(&format!("[{first}, {second}]")).unwrap();
+        value.to_string()
+    };
+    let wide = r#"{"files": ["src/**"], "rules": {"boundary-violation": "warn"}}"#;
+    let narrow = r#"{"files": ["src/ui/**"], "rules": {"boundary-violation": "error"}}"#;
+    let tmp = fixture(&config(wide, narrow), LAYERS);
+    // A later entry wins, so `src/ui/view.ts` goes from `error` to `warn`.
+    write(tmp.path(), ".fallowrc.json", &config(narrow, wide));
+    let (code, json) = audit_json(tmp.path());
+    assert_eq!(code, 1, "{json}");
+    let change = records(&json, "overrides");
+    assert_eq!(change.len(), 1, "{json}");
+    assert_eq!(change[0]["classification"], "relaxed", "{json}");
+    assert_eq!(change[0]["witness"]["path"], "src/ui/view.ts");
+    assert_eq!(change[0]["witness"]["base_severity"], "error");
+    assert_eq!(change[0]["witness"]["head_severity"], "warn");
+}
+
+#[test]
+fn a_first_ban_is_an_edit() {
+    let tmp = fixture("{}", LEGACY);
+    write(
+        tmp.path(),
+        ".fallowrc.json",
+        r#"{"bannedDependencies": {"moment": "Too large."}}"#,
+    );
+    let (_, json) = audit_json(tmp.path());
+    let change = records(&json, "bannedDependencies");
+    assert_eq!(change.len(), 1, "{json}");
+    assert_eq!(change[0]["classification"], "edited", "{json}");
+}
+
+#[test]
+fn a_ban_removed_from_a_parent_list_relaxes() {
+    let files = [
+        LEGACY[0],
+        ("shared.json", r#"{"bannedDependencies": ["moment"]}"#),
+    ];
+    let tmp = fixture(
+        r#"{"extends": "./shared.json", "bannedDependencies": ["lodash"]}"#,
+        &files,
+    );
+    write(tmp.path(), "shared.json", r#"{"bannedDependencies": []}"#);
+    let (code, json) = audit_json(tmp.path());
+    assert_eq!(code, 1, "{json}");
+    let change = records(&json, "bannedDependencies")[0];
+    assert_eq!(change["classification"], "relaxed", "{json}");
+    assert_eq!(change["witness"]["line"], 2, "{json}");
+}
+
+#[test]
+fn a_call_that_a_pack_still_forbids_is_no_loss() {
+    let config = |forbidden: &str| {
+        format!(
+            r#"{{"boundaries": {{"zones": [{{"name": "app", "patterns": ["src/**"]}}], "rules": [], "calls": {{"forbidden": [{forbidden}]}}}}, "rulePacks": ["policy.json"]}}"#
+        )
+    };
+    let pack = r#"{"version": 1, "name": "p", "rules": [{"id": "no-now", "kind": "banned-call", "callees": ["Date.now"], "severity": "error"}]}"#;
+    let files = [
+        ("src/index.ts", "export const now = () => Date.now();\n"),
+        ("policy.json", pack),
+    ];
+    let tmp = fixture(&config(r#"{"from": "app", "callee": "Date.now"}"#), &files);
+    write(tmp.path(), ".fallowrc.json", &config(""));
+    let (code, json) = audit_json(tmp.path());
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(records(&json, "boundaries")[0]["classification"], "edited");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_pack_with_a_source_edit_gives_no_record() {
+    let mut files = CONSOLE.to_vec();
+    let error = pack("error");
+    files.push(("packs/p.json", error.as_str()));
+    let tmp = fixture(r#"{"rulePacks": ["policy.json"]}"#, &files);
+    std::os::unix::fs::symlink("packs/p.json", tmp.path().join("policy.json")).unwrap();
+    commit_all(tmp.path(), "link the pack");
+    write(
+        tmp.path(),
+        "src/index.ts",
+        "export const log = () => console.log(2);\n",
+    );
+    let (code, json) = audit_json(tmp.path());
+    assert_eq!(code, 0, "{json}");
+    assert!(json.get("policy_changes").is_none(), "{json}");
+
+    // An edit of the target lowers the rule.
+    write(tmp.path(), "packs/p.json", &pack("warn"));
+    let (code, json) = audit_json(tmp.path());
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(records(&json, "rulePacks")[0]["classification"], "relaxed");
 }
