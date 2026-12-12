@@ -96,6 +96,7 @@ mod circular_dependencies_allow_tests;
 mod circular_dependency_edge_tests;
 mod claude_code_hint_tests;
 mod cli_small_defects_tests;
+mod cloud_login_key_type_tests;
 #[cfg(target_os = "linux")]
 mod cloud_login_linux_keychain_tests;
 mod codeowners_tests;

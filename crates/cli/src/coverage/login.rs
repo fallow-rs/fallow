@@ -1,14 +1,17 @@
 //! `fallow cloud login` and `fallow cloud logout`.
 //!
 //! `login` runs the Fallow Cloud device flow. The CLI asks for a device code
-//! and a read-only API key, shows the user code and the URL, and polls until
-//! a user confirms the code in the dashboard. The cloud then mints one
-//! `fallow_read_k1_` key for that user and organization. The CLI stores the
-//! key with [`crate::coverage::credentials::store_api_key`] and never prints it.
+//! and an API key of one type (`read` by default), shows the user code and the
+//! URL, and polls until a user confirms the code in the dashboard. The cloud
+//! then mints one key for that user and organization. The CLI stores a `read`
+//! key with [`crate::coverage::credentials::store_api_key`], or writes the key
+//! to the new file of `--key-out`. The CLI never prints a key.
 //!
 //! `logout` removes the stored key from the keychain and from the credentials
 //! file. The key stays valid in the cloud until a user revokes it in Settings.
 
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -36,11 +39,162 @@ const MAX_MACHINE_NAME_UNITS: usize = 64;
 /// Machine name when the host name is not known.
 const FALLBACK_MACHINE_NAME: &str = "fallow-cli";
 
+/// Longest key name the cloud accepts, in UTF-16 code units.
+const MAX_KEY_NAME_UNITS: usize = 64;
+
+/// The type of the API key that `fallow cloud login` asks for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum KeyType {
+    /// A read-only key for `fallow inspect --cloud` and coding agents.
+    #[default]
+    Read,
+    /// A full-access key for uploads (inventory, source maps, deployments).
+    Live,
+    /// A publishable key for the browser beacon.
+    Ingest,
+    /// A secret key for a server beacon.
+    #[value(name = "server_ingest")]
+    ServerIngest,
+}
+
+impl KeyType {
+    /// The `keyType` value of the device flow request.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Live => "live",
+            Self::Ingest => "ingest",
+            Self::ServerIngest => "server_ingest",
+        }
+    }
+
+    /// The key with an article, for example "a live API key".
+    const fn described(self) -> &'static str {
+        match self {
+            Self::Read => "a read-only API key",
+            Self::Live => "a live API key",
+            Self::Ingest => "an ingest API key",
+            Self::ServerIngest => "a server ingest API key",
+        }
+    }
+
+    /// The token prefix of a key of this type.
+    const fn token_prefix(self) -> &'static str {
+        match self {
+            Self::Read => "fallow_read_k1_",
+            Self::Live => "fallow_live_k1_",
+            Self::Ingest => "fallow_pub_k1_",
+            Self::ServerIngest => "fallow_srv_k1_",
+        }
+    }
+}
+
 /// Arguments of `fallow cloud login`.
 #[derive(Debug, Clone, Default)]
 pub struct LoginArgs {
     pub machine_name: Option<String>,
+    pub key_type: KeyType,
+    pub key_name: Option<String>,
+    pub key_out: Option<PathBuf>,
     pub api_url: Option<String>,
+}
+
+/// The validated key request of one login.
+struct KeyRequest<'a> {
+    kind: KeyType,
+    name: Option<String>,
+    out: Option<&'a Path>,
+}
+
+impl KeyRequest<'_> {
+    /// The name that Fallow Cloud gives the key, as `deviceApiKeyName` in the
+    /// cloud builds it. The revoke hint uses this name.
+    fn cloud_key_name(&self, machine_name: &str) -> String {
+        let key_type = self.kind.as_str();
+        match (&self.name, self.kind) {
+            (Some(name), _) => format!("{name} (fallow cloud login, {key_type})"),
+            (None, KeyType::Read) => format!("fallow cloud login ({machine_name})"),
+            (None, _) => format!("fallow cloud login ({machine_name}, {key_type})"),
+        }
+    }
+}
+
+/// Checks the key flags before the first request, so that a refusal does not
+/// leave a key in the cloud that this machine cannot store.
+fn key_request(args: &LoginArgs) -> Result<KeyRequest<'_>, String> {
+    let key_name = args.key_name.as_deref().map(key_name).transpose()?;
+    let key_out = args.key_out.as_deref();
+    match key_out {
+        Some(path) => check_key_out(path)?,
+        None if args.key_type != KeyType::Read => {
+            return Err(format!(
+                "--key-type {} needs --key-out <PATH>: the CLI stores only a read key and never prints a key",
+                args.key_type.as_str()
+            ));
+        }
+        None => {}
+    }
+    Ok(KeyRequest {
+        kind: args.key_type,
+        name: key_name,
+        out: key_out,
+    })
+}
+
+/// The `--key-name` value as the cloud accepts it: 1 to 64 UTF-16 code units
+/// without control characters.
+fn key_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Err("--key-name must contain 1 to 64 printable characters".to_owned());
+    }
+    if name.encode_utf16().count() > MAX_KEY_NAME_UNITS {
+        return Err("--key-name must not be longer than 64 characters".to_owned());
+    }
+    Ok(name.to_owned())
+}
+
+/// Refuses a `--key-out` path that exists, or whose folder does not exist.
+fn check_key_out(path: &Path) -> Result<(), String> {
+    if path.symlink_metadata().is_ok() {
+        return Err(format!(
+            "--key-out {} already exists. Fallow does not overwrite a key file. Choose a new path.",
+            path.display()
+        ));
+    }
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    if !parent.is_dir() {
+        return Err(format!(
+            "the folder of --key-out {} does not exist",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Writes `key` and a newline to the new file `path`, with mode 0600 on Unix.
+/// The open fails when the path exists, also when a symbolic link takes the
+/// path after [`check_key_out`].
+fn write_key_file(path: &Path, key: &str) -> Result<(), String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|err| format!("cannot create {}: {err}", path.display()))?;
+    if let Err(err) = file.write_all(format!("{key}\n").as_bytes()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(format!("cannot write {}: {err}", path.display()));
+    }
+    Ok(())
 }
 
 /// A `fallow cloud` subcommand.
@@ -222,10 +376,11 @@ fn settings_location(base_url: &str, dashboard_url: Option<&str>) -> String {
     DASHBOARD_SETTINGS_PAGE.to_owned()
 }
 
-/// Revoke steps for a key that the cloud created but this machine did not store.
-fn orphan_key_hint(machine_name: &str, settings_location: &str) -> String {
+/// Revoke steps for a key that the cloud created but this machine did not
+/// save. `key_name` is the name of the key in the cloud key list.
+fn orphan_key_hint(key_name: &str, settings_location: &str) -> String {
     format!(
-        "Revoke the key \"fallow cloud login ({machine_name})\" {settings_location}, then run `fallow cloud login` again."
+        "Revoke the key \"{key_name}\" {settings_location}, then run `fallow cloud login` again."
     )
 }
 
@@ -235,11 +390,15 @@ fn run_login(args: &LoginArgs, output: OutputFormat, json_style: JsonStyle) -> E
         Ok(name) => name,
         Err(message) => return emit_input_error(&message, output),
     };
+    let request = match key_request(args) {
+        Ok(request) => request,
+        Err(message) => return emit_input_error(&message, output),
+    };
     let agent = match try_api_agent_with_timeout(CONNECT_TIMEOUT_SECS, REQUEST_TIMEOUT_SECS) {
         Ok(agent) => agent,
         Err(err) => return emit_input_error(&err.to_string(), output),
     };
-    let start = match start_device_flow(&agent, &base_url, &machine_name) {
+    let start = match start_device_flow(&agent, &base_url, &machine_name, &request) {
         Ok(start) => start,
         Err(message) => return emit_input_error(&message, output),
     };
@@ -248,58 +407,87 @@ fn run_login(args: &LoginArgs, output: OutputFormat, json_style: JsonStyle) -> E
         printable(&start.verification_uri),
         printable(&start.user_code)
     );
-    eprintln!("This creates a read-only API key for \"{machine_name}\". Waiting for approval...");
+    eprintln!(
+        "This creates {} for \"{machine_name}\". Waiting for approval...",
+        request.kind.described()
+    );
 
     let settings_location = settings_location(&base_url, Some(&start.verification_uri));
-    let token = match poll_for_key(&agent, &base_url, &start, &machine_name, &settings_location) {
+    let hint = orphan_key_hint(&request.cloud_key_name(&machine_name), &settings_location);
+    let token = match poll_for_key(&agent, &base_url, &start, &hint) {
         Ok(token) => token,
         Err(message) => return emit_input_error(&message, output),
     };
     let Some(issued) = token.api_key else {
         return emit_input_error(
-            &no_key_message(token.api_key_error.as_ref(), &settings_location),
+            &no_key_message(
+                token.api_key_error.as_ref(),
+                request.kind,
+                &settings_location,
+            ),
             output,
         );
     };
-    let source = match credentials::store_api_key(&base_url, &issued.key) {
-        Ok(source) => source,
-        Err(message) => {
-            return emit_input_error(
-                &format!(
-                    "failed to store the API key: {message}. {}",
-                    orphan_key_hint(&machine_name, &settings_location)
-                ),
-                output,
-            );
-        }
+    let saved = match request.out {
+        Some(path) => write_key_file(path, &issued.key).map(|()| SavedTo::KeyOut(path)),
+        None => credentials::store_api_key(&base_url, &issued.key).map(SavedTo::Store),
     };
-    report_login(&issued, source, &base_url, output, json_style)
+    match saved {
+        Ok(saved) => report_login(&issued, request.kind, saved, &base_url, output, json_style),
+        Err(message) => emit_input_error(
+            &format!("failed to save the API key: {message}. {hint}"),
+            output,
+        ),
+    }
+}
+
+/// Where the login saved the key.
+#[derive(Clone, Copy)]
+enum SavedTo<'a> {
+    Store(KeySource),
+    KeyOut(&'a Path),
 }
 
 fn report_login(
     issued: &IssuedKey,
-    source: KeySource,
+    key_type: KeyType,
+    saved: SavedTo<'_>,
     base_url: &str,
     output: OutputFormat,
     json_style: JsonStyle,
 ) -> ExitCode {
-    let store = store_name(source);
     if matches!(output, OutputFormat::Json) {
+        let (store, key_out) = match saved {
+            SavedTo::Store(source) => (store_name(source), None),
+            SavedTo::KeyOut(path) => ("key_out", Some(path.display().to_string())),
+        };
         let value = json!({
             "kind": "cloud-login",
             "status": "logged_in",
             "api_url": base_url,
+            "key_type": key_type.as_str(),
             "key_prefix": issued.prefix,
             "key_name": issued.name,
             "store": store,
+            "key_out": key_out,
         });
         return crate::report::emit_report_json(&value, "cloud-login", json_style);
     }
-    let prefix = issued.prefix.as_deref().unwrap_or("fallow_read_k1_");
-    eprintln!(
-        "Logged in. Stored the read-only key {prefix}... in {}.",
-        source.label()
-    );
+    let prefix = issued
+        .prefix
+        .as_deref()
+        .map_or_else(|| key_type.token_prefix().to_owned(), printable);
+    let described = key_type.described();
+    match saved {
+        SavedTo::Store(source) => eprintln!(
+            "Logged in. Stored {described} {prefix}... in {}.",
+            source.label()
+        ),
+        SavedTo::KeyOut(path) => eprintln!(
+            "Logged in. Wrote {described} {prefix}... to {} (mode 0600).",
+            path.display()
+        ),
+    }
     ExitCode::SUCCESS
 }
 
@@ -358,15 +546,28 @@ fn incomplete_logout_message(base_url: &str, removed_from_file: bool) -> String 
     )
 }
 
+/// The body of `POST /v1/auth/device`.
+fn device_request_body(machine_name: &str, request: &KeyRequest<'_>) -> serde_json::Value {
+    let mut body = json!({
+        "keyType": request.kind.as_str(),
+        "machineName": machine_name,
+    });
+    if let Some(name) = &request.name {
+        body["keyName"] = json!(name);
+    }
+    body
+}
+
 fn start_device_flow(
     agent: &ureq::Agent,
     base_url: &str,
     machine_name: &str,
+    request: &KeyRequest<'_>,
 ) -> Result<DeviceStart, String> {
     let url = format!("{base_url}/v1/auth/device");
     let mut response = agent
         .post(&url)
-        .send_compact_json(&json!({ "keyType": "read", "machineName": machine_name }))
+        .send_compact_json(&device_request_body(machine_name, request))
         .map_err(|err| sanitize_network_error(&format!("failed to start the login: {err}")))?;
     let status = response.status().as_u16();
     let body = response
@@ -382,16 +583,21 @@ fn start_device_flow(
 }
 
 /// The message of a sign-in that the cloud approved without a key.
-fn no_key_message(error: Option<&ApiKeyError>, settings_location: &str) -> String {
+fn no_key_message(
+    error: Option<&ApiKeyError>,
+    key_type: KeyType,
+    settings_location: &str,
+) -> String {
+    let key = key_type.described();
     let Some(error) = error else {
         return format!(
-            "Fallow Cloud approved the login but returned no API key. The cloud may not support `fallow cloud login` yet. Create a read-only key {settings_location} and set FALLOW_API_KEY."
+            "Fallow Cloud approved the login but returned no API key. The cloud may not support `fallow cloud login` yet. Create {key} {settings_location} and set FALLOW_API_KEY."
         );
     };
     // The CLI states the owner rule itself, so it does not repeat the cloud text.
     if error.code.as_deref() == Some("owner_required") {
         return format!(
-            "You signed in, but Fallow Cloud did not create an API key: only an organization owner can approve a key. Ask an owner to approve the code, or to create a read-only key {settings_location}. Set that key as FALLOW_API_KEY. No key was stored."
+            "You signed in, but Fallow Cloud did not create an API key: only an organization owner can approve a key. Ask an owner to approve the code, or to create {key} {settings_location}. Set that key as FALLOW_API_KEY. No key was stored."
         );
     }
     let reason = error
@@ -405,12 +611,13 @@ fn no_key_message(error: Option<&ApiKeyError>, settings_location: &str) -> Strin
     )
 }
 
+/// Polls until the cloud answers. `orphan_hint` names the revoke steps for a
+/// key that the cloud created but whose answer did not arrive.
 fn poll_for_key(
     agent: &ureq::Agent,
     base_url: &str,
     start: &DeviceStart,
-    machine_name: &str,
-    settings_location: &str,
+    orphan_hint: &str,
 ) -> Result<DeviceToken, String> {
     let deadline = Instant::now() + Duration::from_secs(start.expires_in);
     let mut interval = Duration::from_secs(start.interval);
@@ -425,14 +632,13 @@ fn poll_for_key(
                 if lost >= MAX_TRANSIENT_POLLS {
                     return Err(format!(
                         "{message}. If you approved the code, {}",
-                        lowercase_first(&orphan_key_hint(machine_name, settings_location))
+                        lowercase_first(orphan_hint)
                     ));
                 }
             }
             PollOutcome::AlreadyClaimed => {
                 return Err(format!(
-                    "the login was approved, but the API key did not reach this machine. {}",
-                    orphan_key_hint(machine_name, settings_location)
+                    "the login was approved, but the API key did not reach this machine. {orphan_hint}"
                 ));
             }
             PollOutcome::Failed(message) => return Err(message),
@@ -590,6 +796,7 @@ mod tests {
         assert!(token.api_key.is_none());
         let message = no_key_message(
             token.api_key_error.as_ref(),
+            KeyType::Read,
             "at https://fallow.cloud/settings#api-keys",
         );
         assert_eq!(
@@ -613,6 +820,7 @@ mod tests {
                 code: Some("acknowledgement_required".to_owned()),
                 message: Some("Confirm the key in the dashboard.".to_owned()),
             }),
+            KeyType::Read,
             "at https://fallow.cloud/settings#api-keys",
         );
         assert!(
@@ -708,7 +916,7 @@ mod tests {
 
     #[test]
     fn orphan_and_owner_messages_use_the_given_location() {
-        let hint = orphan_key_hint("ci-box", DASHBOARD_SETTINGS_PAGE);
+        let hint = orphan_key_hint("fallow cloud login (ci-box)", DASHBOARD_SETTINGS_PAGE);
         assert!(
             hint.contains("\"fallow cloud login (ci-box)\" in the Fallow Cloud dashboard"),
             "{hint}"
@@ -718,6 +926,7 @@ mod tests {
                 code: Some("owner_required".to_owned()),
                 message: None,
             }),
+            KeyType::Read,
             DASHBOARD_SETTINGS_PAGE,
         );
         assert!(message.contains("only an organization owner"), "{message}");
@@ -734,6 +943,104 @@ mod tests {
         assert_eq!(
             message,
             "failed to start the login (HTTP 429): Too many requests"
+        );
+    }
+
+    fn request(key_type: KeyType, key_name: Option<&str>) -> KeyRequest<'static> {
+        KeyRequest {
+            kind: key_type,
+            name: key_name.map(str::to_owned),
+            out: None,
+        }
+    }
+
+    #[test]
+    fn the_device_request_names_the_key_type_and_the_key_name() {
+        for (key_type, wire) in [
+            (KeyType::Read, "read"),
+            (KeyType::Live, "live"),
+            (KeyType::Ingest, "ingest"),
+            (KeyType::ServerIngest, "server_ingest"),
+        ] {
+            assert_eq!(
+                device_request_body("ci-box", &request(key_type, None)),
+                json!({ "keyType": wire, "machineName": "ci-box" })
+            );
+            assert_eq!(
+                device_request_body("ci-box", &request(key_type, Some("deploy"))),
+                json!({ "keyType": wire, "machineName": "ci-box", "keyName": "deploy" })
+            );
+        }
+    }
+
+    #[test]
+    fn the_revoke_hint_uses_the_name_that_the_cloud_gives_the_key() {
+        assert_eq!(
+            request(KeyType::Read, None).cloud_key_name("ci-box"),
+            "fallow cloud login (ci-box)"
+        );
+        assert_eq!(
+            request(KeyType::ServerIngest, None).cloud_key_name("ci-box"),
+            "fallow cloud login (ci-box, server_ingest)"
+        );
+        assert_eq!(
+            request(KeyType::Live, Some("deploy")).cloud_key_name("ci-box"),
+            "deploy (fallow cloud login, live)"
+        );
+    }
+
+    #[test]
+    fn a_key_name_must_fit_the_cloud_limits() {
+        assert_eq!(key_name("  deploy ").unwrap(), "deploy");
+        assert!(key_name("   ").is_err());
+        assert!(key_name("de\u{7}ploy").is_err());
+        assert!(key_name(&"a".repeat(64)).is_ok());
+        assert!(key_name(&"a".repeat(65)).is_err());
+        assert!(key_name(&"\u{1F600}".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn only_a_read_key_may_go_to_the_credential_store() {
+        for key_type in [KeyType::Live, KeyType::Ingest, KeyType::ServerIngest] {
+            let args = LoginArgs {
+                key_type,
+                ..LoginArgs::default()
+            };
+            let Err(message) = key_request(&args) else {
+                panic!("{key_type:?} without --key-out must fail");
+            };
+            assert!(message.contains("--key-out"), "{message}");
+        }
+        assert!(key_request(&LoginArgs::default()).is_ok());
+    }
+
+    #[test]
+    fn the_key_file_is_new_and_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live.key");
+        check_key_out(&path).unwrap();
+        write_key_file(&path, "fallow_live_k1_x").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "fallow_live_k1_x\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(check_key_out(&path).unwrap_err().contains("already exists"));
+        assert!(write_key_file(&path, "fallow_live_k1_y").is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "fallow_live_k1_x\n"
+        );
+        let missing = dir.path().join("missing/live.key");
+        assert!(
+            check_key_out(&missing)
+                .unwrap_err()
+                .contains("does not exist")
         );
     }
 }
