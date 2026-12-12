@@ -321,6 +321,7 @@ fn type_member_and_dependency_results(root: &Path) -> AnalysisResults {
                 package_name: "zod".to_string(),
                 path: package_json.clone(),
                 line: 12,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     results
@@ -1154,6 +1155,7 @@ fn annotate_dead_code_json_marks_members_and_dependencies_correctly() {
                 package_name: "zod".to_string(),
                 path: pkg.clone(),
                 line: 9,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     results

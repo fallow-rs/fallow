@@ -1130,6 +1130,34 @@ fn root_dep_label_without_room_for_the_declaring_workspaces_stays_bare() {
 }
 
 #[test]
+fn root_dep_label_keeps_a_short_workspace_list_that_fits_in_full() {
+    let workspaces = ["packages/app".to_string()];
+    let name = "@aws-sdk/client-dynamodb";
+    let budget = DEP_LINE_WIDTH - name.len() - DEP_LINE_DECORATION;
+    // `package.json; declared and imported in packages/app` is exactly this
+    // budget wide, so the row fits in DEP_LINE_WIDTH without elision.
+    assert_eq!(
+        dep_label(
+            ROOT_MANIFEST,
+            WorkspaceClause::DeclaredAndImportedIn,
+            &workspaces,
+            budget
+        )
+        .as_deref(),
+        Some("package.json; declared and imported in packages/app")
+    );
+    assert_eq!(
+        dep_label(
+            ROOT_MANIFEST,
+            WorkspaceClause::DeclaredAndImportedIn,
+            &workspaces,
+            budget - 1
+        ),
+        None
+    );
+}
+
+#[test]
 fn dep_label_is_dropped_when_the_package_name_consumes_the_line() {
     let manifest = "packages/platform/design-system/package.json";
     let workspaces = ["packages/platform/web-application".to_string()];
@@ -1601,6 +1629,7 @@ fn type_only_deps_section_title_includes_suggestion() {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let rules = RulesConfig::default();

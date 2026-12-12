@@ -15,8 +15,7 @@ use fallow_config::{RulesConfig, Severity};
 use fallow_engine::test_paths::is_test_path;
 use fallow_types::output_dead_code::*;
 use fallow_types::results::{
-    AnalysisResults, DuplicateExport, TestOnlyDependency, TypeOnlyDependency, UnusedDependency,
-    UnusedExport, UnusedMember,
+    AnalysisResults, DuplicateExport, UnusedDependency, UnusedExport, UnusedMember,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -38,6 +37,8 @@ mod final_status;
 use final_status::emit_grouped_final_status;
 #[path = "check_members.rs"]
 mod members;
+#[path = "check_named_pkg_dep.rs"]
+mod named_pkg_dep;
 use members::build_unused_member_sections;
 
 #[path = "check_config_quality.rs"]
@@ -674,8 +675,8 @@ const DECLARED_AND_IMPORTED_IN: &str = "declared and imported in ";
 enum WorkspaceClause {
     /// The workspaces import the package, but the declaring manifest does not.
     ImportedIn,
-    /// The workspaces declare the package and import it, so the root
-    /// declaration of the finding stays unused.
+    /// The workspaces declare the package and import it. These imports do
+    /// not count for the root declaration of the finding.
     DeclaredAndImportedIn,
 }
 
@@ -826,9 +827,13 @@ fn dep_label(
         }
         None => String::new(),
     };
+    // A list narrower than `MIN_WORKSPACE_LIST_WIDTH` still renders when it
+    // fits in full, because it then needs no elision and no `+N more`.
+    let full_list_width = workspaces.iter().map(|w| w.chars().count()).sum::<usize>()
+        + ", ".len() * workspaces.len().saturating_sub(1);
     let Some(list_budget) = budget
         .checked_sub(head.chars().count() + clause_width)
-        .filter(|width| *width >= MIN_WORKSPACE_LIST_WIDTH)
+        .filter(|width| *width >= MIN_WORKSPACE_LIST_WIDTH.min(full_list_width))
     else {
         // The root manifest names nothing without its clause.
         return (!head.is_empty() && head != ROOT_MANIFEST).then_some(head);
@@ -891,108 +896,6 @@ trait NamedPkgDep {
     /// answers the question from a manifest rather than from the import graph.
     fn caveats(&self) -> &[ReachabilityCaveat] {
         &[]
-    }
-}
-
-impl NamedPkgDep for UnusedDependency {
-    fn pkg_name(&self) -> &str {
-        &self.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.path
-    }
-    fn workspace_context(&self) -> (WorkspaceClause, &[PathBuf]) {
-        unused_dependency_context(self)
-    }
-}
-
-impl NamedPkgDep for TypeOnlyDependency {
-    fn pkg_name(&self) -> &str {
-        &self.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl NamedPkgDep for TestOnlyDependency {
-    fn pkg_name(&self) -> &str {
-        &self.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl NamedPkgDep for UnusedDependencyFinding {
-    fn pkg_name(&self) -> &str {
-        &self.dep.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.dep.path
-    }
-    fn workspace_context(&self) -> (WorkspaceClause, &[PathBuf]) {
-        unused_dependency_context(&self.dep)
-    }
-    fn caveats(&self) -> &[ReachabilityCaveat] {
-        &self.reachability_caveats
-    }
-}
-
-impl NamedPkgDep for UnusedDevDependencyFinding {
-    fn pkg_name(&self) -> &str {
-        &self.dep.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.dep.path
-    }
-    fn workspace_context(&self) -> (WorkspaceClause, &[PathBuf]) {
-        unused_dependency_context(&self.dep)
-    }
-    fn caveats(&self) -> &[ReachabilityCaveat] {
-        &self.reachability_caveats
-    }
-}
-
-impl NamedPkgDep for UnusedOptionalDependencyFinding {
-    fn pkg_name(&self) -> &str {
-        &self.dep.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.dep.path
-    }
-    fn workspace_context(&self) -> (WorkspaceClause, &[PathBuf]) {
-        unused_dependency_context(&self.dep)
-    }
-    fn caveats(&self) -> &[ReachabilityCaveat] {
-        &self.reachability_caveats
-    }
-}
-
-impl NamedPkgDep for TypeOnlyDependencyFinding {
-    fn pkg_name(&self) -> &str {
-        &self.dep.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.dep.path
-    }
-}
-
-impl NamedPkgDep for TestOnlyDependencyFinding {
-    fn pkg_name(&self) -> &str {
-        &self.dep.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.dep.path
-    }
-}
-
-impl NamedPkgDep for DevDependencyInProductionFinding {
-    fn pkg_name(&self) -> &str {
-        &self.dep.package_name
-    }
-    fn pkg_path(&self) -> &Path {
-        &self.dep.path
     }
 }
 

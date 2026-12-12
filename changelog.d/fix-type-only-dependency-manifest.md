@@ -1,0 +1,7 @@
+### Added
+
+- **A root `type-only-dependencies` finding now names the workspaces that declare the package and import it.** An import counts only for the nearest `package.json` that installs the package. When a workspace declares the package and imports it at runtime, that import does not count for the root declaration. Before, the root finding said "only type imports are used" and did not name that workspace, so the finding looked like a claim about the full project. JSON output now has `declared_and_imported_in` on each `type_only_dependencies` finding, with the same meaning as on `unused_dependencies`. Human output and the SARIF message name these workspaces, and the SARIF message and the JSON fix note then refer to the root declaration only. `fallow dead-code --production --trace-dependency <name>` now has a `type_only_in` field with the manifests that the type-only check flags, and human output adds a note. `fallow explain type-only-dependency` describes the nearest-manifest rule. (Closes [#6180](https://github.com/fallow-rs/fallow/issues/6180))
+
+### Fixed
+
+- **Human output keeps a short workspace list after a long package name.** A root dependency finding with a long package name, for example `@aws-sdk/client-dynamodb`, showed only the package name, also when the full `(package.json; declared and imported in packages/app)` label fit in 80 columns. Fallow now shows the label when the full workspace list fits.

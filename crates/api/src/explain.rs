@@ -894,7 +894,7 @@ fn source_dead_code_rule_guide(id: &str) -> Option<RuleGuide> {
         },
         "fallow/type-only-dependency" => RuleGuide {
             example: "`zod` is listed in `dependencies` but appears only in `import type` statements.",
-            how_to_fix: "Move the package to `devDependencies` unless runtime code imports it as a value.",
+            how_to_fix: "Move the package to `devDependencies` unless runtime code imports it as a value. An import counts only for the nearest `package.json` that installs the package. When a workspace declares the package and imports it at runtime, that import does not count for the root declaration: the finding names that workspace in `declared_and_imported_in`, and the root entry can still move to `devDependencies`.",
         },
         "fallow/test-only-dependency" => RuleGuide {
             example: "`vitest` is listed in `dependencies`, but only test files import it.",

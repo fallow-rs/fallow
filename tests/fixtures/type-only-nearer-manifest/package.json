@@ -1,0 +1,8 @@
+{
+  "name": "type-only-nearer-manifest",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "zod": "^3.0.0"
+  }
+}

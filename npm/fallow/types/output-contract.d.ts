@@ -6244,6 +6244,12 @@ path: string
  */
 line: number
 /**
+ * Workspace roots whose package.json declares this package for the files
+ * that import it. These imports use the nearer workspace declaration, so
+ * their runtime use does not count for the root declaration.
+ */
+declared_and_imported_in?: string[]
+/**
  * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
  * `~<k>` suffix when several findings of one type share an identity.
  * Line and column are not inputs, so the id survives line shifts,
@@ -15261,6 +15267,15 @@ tooling_without_evidence?: string[]
  * manifest is flagged.
  */
 unused_in?: string[]
+/**
+ * The manifests that the type-only-dependency check flags for this name,
+ * relative to the project root and sorted. Only a `--production` run
+ * reports type-only dependencies. An import counts only for the nearest
+ * manifest that installs the package, so a runtime import in a workspace
+ * that declares the package does not count for the root manifest. Absent
+ * when no manifest is flagged.
+ */
+type_only_in?: string[]
 /**
  * How the code uses each imported name of the dependency. Present on
  * `fallow trace --dependency`, and on the MCP `trace_dependency` tool

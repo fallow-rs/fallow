@@ -799,6 +799,7 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
                 package_name: "type-only".to_string(),
                 path: "/pkg.json".into(),
                 line: 9,
+                declared_and_imported_in: Vec::new(),
             }),
         ],
         circular_dependencies: vec![CircularDependencyFinding::with_actions(

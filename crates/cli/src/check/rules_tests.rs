@@ -1092,6 +1092,7 @@ fn has_error_type_only_deps_warn_by_default() {
                 package_name: "zod".into(),
                 path: PathBuf::from("/project/package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let rules = RulesConfig::default();

@@ -713,6 +713,7 @@ fn apply_unused_deps_clears_optional_and_type_only() {
                 package_name: "zod".into(),
                 path: PathBuf::from("/project/package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ),
     );

@@ -695,6 +695,7 @@ fn json_type_only_deps_snapshot() {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     results
@@ -704,6 +705,7 @@ fn json_type_only_deps_snapshot() {
                 package_name: "@types/react".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let elapsed = Duration::from_millis(10);
@@ -1672,6 +1674,7 @@ fn codeclimate_type_only_deps_snapshot() {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let cc =
@@ -2287,6 +2290,7 @@ fn sarif_type_only_deps_snapshot() {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let sarif = build_sarif(&results, &root, &RulesConfig::default());
@@ -2305,6 +2309,7 @@ fn compact_type_only_deps_snapshot() {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let lines = build_compact_lines(&results, &root);
@@ -2659,6 +2664,7 @@ fn markdown_type_only_deps_only_snapshot() {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     let output = build_markdown(&results, &root);

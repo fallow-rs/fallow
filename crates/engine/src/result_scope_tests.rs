@@ -601,6 +601,7 @@ fn push_manifest_findings(results: &mut AnalysisResults, root: &Path) {
                 package_name: "zod".to_owned(),
                 path: manifest.clone(),
                 line: REAL_LINE,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     results

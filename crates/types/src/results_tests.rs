@@ -181,6 +181,7 @@ fn results_total_counts_all_types() {
                 package_name: "type-only".to_string(),
                 path: PathBuf::from("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         )],
         test_only_dependencies: vec![TestOnlyDependencyFinding::with_actions(
@@ -617,6 +618,7 @@ fn sort_type_only_dependencies() {
                 package_name: "zod".to_string(),
                 path: PathBuf::from("package.json"),
                 line: 10,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     r.type_only_dependencies
@@ -625,6 +627,7 @@ fn sort_type_only_dependencies() {
                 package_name: "ajv".to_string(),
                 path: PathBuf::from("package.json"),
                 line: 5,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     r.sort();

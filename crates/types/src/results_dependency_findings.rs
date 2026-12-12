@@ -230,4 +230,27 @@ pub struct TypeOnlyDependency {
     pub path: PathBuf,
     /// 1-based line number of the dependency entry in package.json.
     pub line: u32,
+    /// Workspace roots whose package.json declares this package for the files
+    /// that import it. These imports use the nearer workspace declaration, so
+    /// their runtime use does not count for the root declaration.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    #[cfg_attr(feature = "schema", schemars(default))]
+    pub declared_and_imported_in: Vec<PathBuf>,
+}
+
+impl TypeOnlyDependency {
+    /// The note of the `move-to-dev` action. With workspaces in
+    /// `declared_and_imported_in`, the note is about the root declaration
+    /// only, because those workspaces import the package at runtime.
+    pub(crate) const fn move_to_dev_note(&self) -> &'static str {
+        if self.declared_and_imported_in.is_empty() {
+            "Type imports are erased at runtime so this dependency is not needed in production"
+        } else {
+            "Type imports are erased at runtime so this declaration is not needed in production. The workspaces in declared_and_imported_in declare the package for their own imports"
+        }
+    }
 }

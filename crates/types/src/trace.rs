@@ -823,7 +823,7 @@ pub struct TracedReExport {
 }
 
 /// Result of tracing a dependency: where it is used.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DependencyTrace {
     /// The dependency name being traced.
@@ -881,6 +881,18 @@ pub struct DependencyTrace {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub unused_in: Vec<PathBuf>,
+    /// The manifests that the type-only-dependency check flags for this name,
+    /// relative to the project root and sorted. Only a `--production` run
+    /// reports type-only dependencies. An import counts only for the nearest
+    /// manifest that installs the package, so a runtime import in a workspace
+    /// that declares the package does not count for the root manifest. Absent
+    /// when no manifest is flagged.
+    #[serde(
+        default,
+        serialize_with = "serde_path::serialize_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub type_only_in: Vec<PathBuf>,
     /// How the code uses each imported name of the dependency. Present on
     /// `fallow trace --dependency`, and on the MCP `trace_dependency` tool
     /// when a usage parameter is set. Absent on
@@ -891,8 +903,9 @@ pub struct DependencyTrace {
 }
 
 impl DependencyTrace {
-    /// Record the manifests that the unused-dependency report flags for this
-    /// name, so the trace names each declaration that the report lists.
+    /// Record the manifests that the unused-dependency and
+    /// type-only-dependency reports flag for this name, so the trace names
+    /// each declaration that the reports list.
     pub fn apply_unused_declarations(
         &mut self,
         results: &crate::results::AnalysisResults,
@@ -924,6 +937,21 @@ impl DependencyTrace {
         self.unused_in.extend(flagged);
         self.unused_in.sort();
         self.unused_in.dedup();
+
+        let type_only = results
+            .type_only_dependencies
+            .iter()
+            .map(|finding| &finding.dep)
+            .filter(|dep| dep.package_name == self.package_name)
+            .map(|dep| {
+                dep.path
+                    .strip_prefix(root)
+                    .unwrap_or(&dep.path)
+                    .to_path_buf()
+            });
+        self.type_only_in.extend(type_only);
+        self.type_only_in.sort();
+        self.type_only_in.dedup();
     }
 
     /// Attach the tooling credit of an otherwise unused dependency and count

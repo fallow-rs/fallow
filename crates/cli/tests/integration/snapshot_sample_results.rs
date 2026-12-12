@@ -135,6 +135,7 @@ pub(super) fn sample_results(root: &Path) -> AnalysisResults {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     r.test_only_dependencies

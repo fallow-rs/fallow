@@ -3282,10 +3282,7 @@ impl TypeOnlyDependencyFinding {
                 kind: FixActionType::MoveToDev,
                 auto_fixable: false,
                 description: "Move to devDependencies (only type imports are used)".to_string(),
-                note: Some(
-                    "Type imports are erased at runtime so this dependency is not needed in production"
-                        .to_string(),
-                ),
+                note: Some(dep.move_to_dev_note().to_string()),
                 available_in_catalogs: None,
                 suggested_target: None,
             }),

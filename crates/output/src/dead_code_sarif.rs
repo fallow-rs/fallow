@@ -11,6 +11,8 @@ use crate::{
 use fallow_config::{RulesConfig, Severity};
 #[path = "dead_code_sarif_members.rs"]
 mod members;
+#[path = "dead_code_sarif_type_only.rs"]
+mod type_only;
 use fallow_types::{
     issue_meta::issue_sarif_rule_description,
     output_dead_code::*,
@@ -20,13 +22,14 @@ use fallow_types::{
         DuplicatePropShape, DynamicSegmentNameConflict, InvalidClientExport, MisplacedDirective,
         MixedClientServerBarrel, PolicyViolation, PolicyViolationSeverity, PrivateTypeLeak,
         PropDrillingChain, RouteCollision, StaleSuppression, TestOnlyDependency, ThinWrapper,
-        TypeOnlyDependency, UnproducedCatchTag, UnprovidedInject, UnrenderedComponent,
-        UnresolvedImport, UnusedComponentEmit, UnusedComponentInput, UnusedComponentOutput,
-        UnusedComponentProp, UnusedDependency, UnusedEffectLayer, UnusedExport, UnusedFile,
-        UnusedMember, UnusedServerAction, UnusedSvelteEvent, UnusedTaggedError,
+        UnproducedCatchTag, UnprovidedInject, UnrenderedComponent, UnresolvedImport,
+        UnusedComponentEmit, UnusedComponentInput, UnusedComponentOutput, UnusedComponentProp,
+        UnusedDependency, UnusedEffectLayer, UnusedExport, UnusedFile, UnusedMember,
+        UnusedServerAction, UnusedSvelteEvent, UnusedTaggedError,
     },
 };
 use members::push_member_sarif_results;
+use type_only::sarif_type_only_dep_fields;
 
 #[path = "dead_code_sarif_component_framework.rs"]
 mod component_framework;
@@ -279,30 +282,6 @@ fn sarif_unused_file_fields(file: &UnusedFile, root: &Path, level: &'static str)
         uri: relative_uri(&file.path, root),
         region: None,
         source_path: None,
-        properties: None,
-    }
-}
-
-fn sarif_type_only_dep_fields(
-    dep: &TypeOnlyDependency,
-    root: &Path,
-    level: &'static str,
-    col: u32,
-) -> SarifFields {
-    SarifFields {
-        rule_id: "fallow/type-only-dependency",
-        level,
-        message: format!(
-            "Package '{}' is only imported via type-only imports (consider moving to devDependencies)",
-            dep.package_name
-        ),
-        uri: relative_uri(&dep.path, root),
-        region: if dep.line > 0 {
-            Some((dep.line, col))
-        } else {
-            None
-        },
-        source_path: (dep.line > 0).then(|| dep.path.clone()),
         properties: None,
     }
 }

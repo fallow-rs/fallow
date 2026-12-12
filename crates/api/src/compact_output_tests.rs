@@ -566,6 +566,7 @@ fn compact_dependency_lines_include_package_manifest_locations() {
                 package_name: "zod".to_string(),
                 path: root.join("package.json"),
                 line: 8,
+                declared_and_imported_in: Vec::new(),
             },
         ));
     results
