@@ -4,10 +4,12 @@
 // The script resolves the conflicts that have one mechanical answer (cache
 // version constants and generated contract files), stops on any other
 // conflict, and then checks that the rebase kept every change and every
-// version bump of the branch.
+// version bump of the branch. When the branch and the base both change a
+// generated contract file, the script regenerates the contract files before
+// the push.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { branchVersionBumps } from "./check-version-bumps.mjs";
@@ -18,7 +20,9 @@ import {
   fetchShipRefs,
   git,
   leasePushArgs,
+  pushCargoEnv,
   run,
+  shellCommand,
   shipBranch,
   shipMain,
   worktreeCommand,
@@ -30,6 +34,18 @@ import {
   versionKeys,
 } from "./version-constants.mjs";
 
+/**
+ * The commands that regenerate the contract files in a fresh worktree. The
+ * worktree has no `node_modules`, so the installs run first.
+ */
+const REGENERATE_COMMANDS = [
+  ["pnpm", "install", "--frozen-lockfile"],
+  ["pnpm", "--dir", "editors/vscode", "install", "--frozen-lockfile"],
+  ["npm", "run", "generate:contracts"],
+];
+
+const REGENERATE_SUBJECT = "chore: regenerate the contract files after the rebase";
+
 const USAGE = `Usage: node scripts/ship-rebase.mjs (--pr <number> | --branch <name>) [options]
 
 Rebase a pull request branch on the base branch. Resolve the conflicts
@@ -39,6 +55,15 @@ that have one mechanical answer, and stop on any other conflict:
     rebase lost to the base value + 1.
   - A generated contract file: take the base side. The script then stops
     before the push and prints the regeneration steps.
+
+When the branch and the base both change a generated contract file without
+a conflict, the generated part of the merged file can be stale. When all
+other checks pass, the script then regenerates the contract files in the
+worktree and commits the changed files:
+  ${REGENERATE_COMMANDS.map(shellCommand).join("\n  ")}
+The script stops before the push and prints the manual steps when a step
+fails, when a step changes a file that is not a generated file, or when the
+branch comes from another repository (a fork).
 
 Options:
   --pr <number>     Read the head branch of this pull request with gh.
@@ -279,7 +304,7 @@ const regenerateSteps = ({ remote, branch, oldTip, worktree }) =>
   [
     `The temporary worktree ${worktree} holds the rebased branch. Regenerate there:`,
     `  1. ${worktreeCommand(worktree, ["status"])} must be clean. Then, in that directory:`,
-    "     pnpm install && pnpm --dir editors/vscode install && npm run generate:contracts",
+    `     ${REGENERATE_COMMANDS.map(shellCommand).join(" && ")}`,
     "  2. Commit the regenerated files.",
     "  3. Push the worktree HEAD with a lease on the old branch tip:",
     `       ${worktreeCommand(worktree, leasePushArgs({ remote, branch, oldTip }))}`,
@@ -292,12 +317,102 @@ const OTHER_PROBLEMS_FIRST =
   "Fix the other problems first. After a push of the result, the next run cannot find them, because it compares the pushed result with itself.";
 
 /**
- * Generated files that took the base side lack the change of the branch
- * until a regeneration, so the run must not push them as they are. The
- * regeneration steps end with a push, so they are printed only when `alone`
- * is true: when these files are the only problem of the run.
+ * mise refuses the `mise.toml` of a new directory until the user trusts it,
+ * so a `cargo` or `node` shim of mise fails in the temporary worktree. The
+ * script regenerates only a branch of the base repository, and the
+ * regeneration builds and runs the code of that branch, so a trust of its
+ * `mise.toml` gives that code no new access.
  */
-const generatedProblems = (paths, alone, target) =>
+const miseTrustEnv = (env, worktree) => ({
+  MISE_TRUSTED_CONFIG_PATHS: [env.MISE_TRUSTED_CONFIG_PATHS, worktree]
+    .filter((path) => path !== undefined && path !== "")
+    .join(delimiter),
+});
+
+/**
+ * Run one regeneration step. Returns `{ failure, stdout }`, with `failure`
+ * null on success. A command that is not installed is a failure too.
+ */
+const runStep = (cwd, env, step) => {
+  const [command, ...args] = step;
+  const name = shellCommand(step);
+  try {
+    const result = run(command, args, { cwd, env, allowFailure: true });
+    const output = `${result.stderr}${result.stdout}`.trim();
+    return {
+      failure: result.status === 0 ? null : `${name} (exit ${result.status})\n${output}`,
+      stdout: result.stdout,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { failure: `${name}: ${message}`, stdout: "" };
+  }
+};
+
+/** The paths that `npm run generate:contracts` reports as regenerated. */
+const reportedPaths = (output) =>
+  output
+    .split("\n")
+    .map((line) => /^regenerated: (?<path>\S+)$/u.exec(line.trim())?.groups.path)
+    .filter((path) => path !== undefined);
+
+/**
+ * Regenerate the contract files in the temporary worktree `cwd` and commit
+ * the changed files. A changed path that is not a generated file and that
+ * the generator does not report fails the run, because the tree check did
+ * not see it. Returns null on success, or the reason of the failure.
+ */
+const regenerate = (cwd, log, { top, hooks }) => {
+  const env = { ...pushCargoEnv(process.env, top), ...miseTrustEnv(process.env, cwd) };
+  const owned = new Set(GENERATED);
+  for (const step of REGENERATE_COMMANDS) {
+    log(`Regeneration: ${shellCommand(step)}`);
+    const { failure, stdout } = runStep(cwd, env, step);
+    if (failure !== null) {
+      return `Regeneration failed: ${failure}`;
+    }
+    for (const path of reportedPaths(stdout)) {
+      owned.add(path);
+    }
+  }
+  git(cwd, ["add", "--all"]);
+  const changed = git(cwd, ["diff", "--cached", "--name-only", "-z"])
+    .split("\0")
+    .filter((path) => path !== "");
+  if (changed.length === 0) {
+    log("Regeneration: the generated files are up to date.");
+    return null;
+  }
+  const unexpected = changed.filter((path) => !owned.has(path));
+  if (unexpected.length > 0) {
+    return formatProblem("Regeneration changed files that are not generated files", unexpected);
+  }
+  const { failure } = runStep(cwd, env, [
+    "git",
+    ...hooks,
+    "commit",
+    "-s",
+    "--quiet",
+    "-m",
+    REGENERATE_SUBJECT,
+  ]);
+  if (failure !== null) {
+    return `Regeneration failed: ${failure}`;
+  }
+  log(
+    `Regeneration: a new commit holds the changed files, new head ${git(cwd, ["rev-parse", "HEAD"])}.`,
+  );
+  return null;
+};
+
+/**
+ * Generated files that took the base side in a conflict lack the change of
+ * the branch. Some of these files also hold authored text that a
+ * regeneration does not restore, so the run stops and prints the manual
+ * steps. The regeneration steps end with a push, so they are printed only
+ * when `alone` is true: when these files are the only problem of the run.
+ */
+const conflictProblems = (paths, alone, target) =>
   paths.length === 0
     ? []
     : [
@@ -305,6 +420,33 @@ const generatedProblems = (paths, alone, target) =>
           alone ? regenerateSteps(target) : OTHER_PROBLEMS_FIRST
         }`,
       ];
+
+/**
+ * Generated files that the branch and the base both change, without a
+ * conflict. The text merge keeps the authored text of both sides, but the
+ * generated part can be stale. When these files are the only problem of the
+ * run, the script regenerates them. It does not run the code of a branch
+ * from another repository, for example a fork: then it prints the steps.
+ */
+const mergedProblems = (cwd, log, paths, { alone, external, target }) => {
+  if (paths.length === 0) {
+    return [];
+  }
+  const label = formatProblem(
+    "Generated files that both sides change and need a regeneration",
+    paths,
+  );
+  if (!alone) {
+    return [`${label}\n  ${OTHER_PROBLEMS_FIRST}`];
+  }
+  if (external) {
+    return [
+      `${label}\n  The branch comes from ${target.remote}, so the script does not run its code.\n  ${regenerateSteps(target)}`,
+    ];
+  }
+  const failure = regenerate(cwd, log, target);
+  return failure === null ? [] : [`${label}\n  ${failure}\n  ${regenerateSteps(target)}`];
+};
 
 /**
  * Run the checks of the rebase result in the temporary worktree `cwd`.
@@ -318,16 +460,28 @@ const checkResult = (cwd, log, options, rebased, state) => {
     log(`Cache version: ${file}: ${name} set to the base value + 1 in a new commit.`);
   }
   const generated = [...state.generated].toSorted();
+  const merged = bothChangedGenerated(cwd, rebased).filter((path) => !state.generated.has(path));
   return checkRebase(cwd, log, options, rebased, {
     ignored: [...generated, ...state.cacheFiles, ...state.bumped.map(({ file }) => file)],
     // A cache version line takes the base value + 1, so only that line of
-    // a cache file can differ from the branch.
-    hunks: { ignored: generated, dropLine: isCacheVersionDiffLine },
+    // a cache file can differ from the branch. The regeneration rewrites
+    // the generated files that both sides change.
+    hunks: { ignored: [...generated, ...merged], dropLine: isCacheVersionDiffLine },
     checks: (tips, treeProblems) => {
       const others = checkVersions(versionChanges(cwd, oldBase, oldTip), versionsAfter);
-      const target = { ...tips, remote: rebased.remote };
+      const target = { ...tips, remote: rebased.remote, top: state.top, hooks: state.hooks };
       const alone = treeProblems.length === 0 && others.length === 0;
-      return [...generatedProblems(generated, alone, target), ...others];
+      const conflicts = conflictProblems(generated, alone, target);
+      const external = rebased.remote !== options.remote;
+      return [
+        ...conflicts,
+        ...others,
+        ...mergedProblems(cwd, log, merged, {
+          alone: alone && conflicts.length === 0,
+          external,
+          target,
+        }),
+      ];
     },
     passed: [],
   });
@@ -406,10 +560,11 @@ const shipRebase = (cwd, options, log = console.log) => {
   if (skipped !== null) {
     return skipped;
   }
-  const state = { generated: new Set(), cacheFiles: new Set(), bumped: [] };
+  const state = { generated: new Set(), cacheFiles: new Set(), bumped: [], top: cwd, hooks: [] };
   return shipBranch(cwd, log, options, {
     resolveConflicts: (worktree) => resolveMechanical(worktree, state),
     afterRebase: (worktree, refs) => {
+      state.hooks = refs.hooks;
       state.bumped = restoreCacheBumps(worktree, refs);
     },
     check: (worktree, rebased) => checkResult(worktree, log, options, rebased, state),

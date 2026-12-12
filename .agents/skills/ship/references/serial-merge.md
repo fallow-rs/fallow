@@ -20,6 +20,17 @@ request, one at a time:
    - A generated contract file: it takes the side of `main`. Then it does
      not push and prints the regeneration steps for the kept worktree.
 
+   When the branch and `main` both change a generated contract file
+   without a conflict, the generated part of the merged file can be stale.
+   After the other checks pass, the script runs the installs and
+   `npm run generate:contracts` in the worktree. It commits the changed
+   files before the push. The script does not push and prints the manual
+   steps in these cases:
+   - A step fails.
+   - A step changes a file that is not a generated file.
+   - The branch comes from a fork. The script does not run the code of a
+     fork.
+
    Git rerere is off for the rebase. The script pushes only when these
    checks pass:
    - The result is the same as a merge of the branch into `main`. A

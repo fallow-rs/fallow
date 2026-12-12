@@ -595,12 +595,13 @@ const keptWorktreeReport = ({ top, worktree, remote, branch, oldTip }, { push })
 };
 
 /**
- * Extra environment for the pre-push hook in the temporary worktree. A
- * Cargo hook would otherwise build into a new, empty `target` directory of
- * the worktree. The `target` directory of the checkout keeps the build
- * cache. A `CARGO_TARGET_DIR` that the user set stays as it is.
+ * Extra environment for a Cargo build in the temporary worktree, for
+ * example in the pre-push hook. Cargo would otherwise build into a new,
+ * empty `target` directory of the worktree. The `target` directory of the
+ * checkout keeps the build cache. A `CARGO_TARGET_DIR` that the user set
+ * stays as it is.
  */
-const pushCargoEnv = (env, top) => {
+export const pushCargoEnv = (env, top) => {
   const target = join(top, "target");
   if (env.CARGO_TARGET_DIR || !existsSync(target) || !statSync(target).isDirectory()) {
     return {};
@@ -764,7 +765,9 @@ export const shipBranch = (
       return code;
     }
     pushing = true;
-    pushIfAsked(worktree, log, { ...target, newTip, waitChecks });
+    // The check can add a commit, for example the regenerated files.
+    const pushTip = git(worktree, ["rev-parse", "HEAD"]);
+    pushIfAsked(worktree, log, { ...target, newTip: pushTip, waitChecks });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`${message}\n${keptWorktreeReport(target, { push: pushing })}`, {
