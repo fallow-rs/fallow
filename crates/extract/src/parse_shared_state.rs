@@ -268,18 +268,7 @@ pub(super) fn local_callee_roots(
         if !names.contains(scoping.symbol_name(symbol)) {
             continue;
         }
-        // A TypeScript declaration merge can add a declaration to an import
-        // binding. The binding stays the import.
-        let binds_import = scoping.symbol_declarations(symbol).any(|declaration| {
-            matches!(
-                nodes.kind(declaration),
-                AstKind::ImportSpecifier(_)
-                    | AstKind::ImportDefaultSpecifier(_)
-                    | AstKind::ImportNamespaceSpecifier(_)
-                    | AstKind::TSImportEqualsDeclaration(_)
-            )
-        });
-        if binds_import {
+        if binds_import(semantic, symbol) {
             continue;
         }
         local.extend(
@@ -296,4 +285,23 @@ pub(super) fn local_callee_roots(
         );
     }
     local
+}
+
+/// Whether an import declaration declares the symbol. A TypeScript
+/// declaration merge can add a declaration to an import binding, and the
+/// binding stays the import.
+fn binds_import(semantic: &oxc_semantic::Semantic<'_>, symbol: oxc_semantic::SymbolId) -> bool {
+    let nodes = semantic.nodes();
+    semantic
+        .scoping()
+        .symbol_declarations(symbol)
+        .any(|declaration| {
+            matches!(
+                nodes.kind(declaration),
+                AstKind::ImportSpecifier(_)
+                    | AstKind::ImportDefaultSpecifier(_)
+                    | AstKind::ImportNamespaceSpecifier(_)
+                    | AstKind::TSImportEqualsDeclaration(_)
+            )
+        })
 }
