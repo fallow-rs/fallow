@@ -298,8 +298,9 @@ pub struct SinkSite {
     /// intermediate local binding.
     pub arg_source_paths: Vec<String>,
     /// Whether every value that the captured argument reads is a record
-    /// identifier field, such as `id`, `input.userId` or `ids` (issue #5400).
-    /// False for a non-identifier field, a credential name such as
+    /// identifier field, such as `id`, `input.userId` or `ids` (issue #5400),
+    /// or a metadata field, such as `type`, `version`, `from` or `isPublic`
+    /// (issue #6310). False for any other field, a credential name such as
     /// `sessionId`, a call, a computed member, an expression shape that the
     /// extractor does not classify, and every sink other than a non-literal
     /// argument of a call whose method is in [`LOG_SINK_METHODS`]. The `secret-pii-log` category does not report such an
