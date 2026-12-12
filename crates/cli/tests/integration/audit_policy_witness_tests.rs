@@ -394,3 +394,18 @@ fn a_symlinked_pack_with_a_source_edit_gives_no_record() {
     assert_eq!(code, 1, "{json}");
     assert_eq!(records(&json, "rulePacks")[0]["classification"], "relaxed");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_pack_in_a_symlinked_folder_reads_its_real_file() {
+    let mut files = CONSOLE.to_vec();
+    let error = pack("error");
+    files.push(("shared/p.json", error.as_str()));
+    let tmp = fixture(r#"{"rulePacks": ["packs/p.json"]}"#, &files);
+    std::os::unix::fs::symlink("shared", tmp.path().join("packs")).unwrap();
+    commit_all(tmp.path(), "link the pack folder");
+    write(tmp.path(), "shared/p.json", &pack("warn"));
+    let (code, json) = audit_json(tmp.path());
+    assert_eq!(code, 1, "{json}");
+    assert_eq!(records(&json, "rulePacks")[0]["classification"], "relaxed");
+}
