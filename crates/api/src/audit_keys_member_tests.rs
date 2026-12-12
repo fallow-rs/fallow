@@ -81,6 +81,8 @@ pub(super) fn low_signal_test_results(root: &Path) -> AnalysisResults {
                     Some("checkout".to_string()),
                     Some("applies the discount".to_string()),
                 ],
+                test_id: None,
+                table_row: None,
             },
         ),
     );

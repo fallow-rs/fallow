@@ -5,7 +5,7 @@ use std::path::Path;
 
 use fallow_config::{ResolvedConfig, Severity};
 use fallow_types::output_dead_code::LowSignalTestFinding;
-use fallow_types::results::{LowSignalTest, LowSignalTestCategory};
+use fallow_types::results::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
 use globset::{GlobSet, GlobSetBuilder};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -83,6 +83,13 @@ pub(super) fn run_low_signal_test_detector(
             {
                 continue;
             }
+            let test_id =
+                raw.test_name
+                    .zip(test_id_file(&config.root, path))
+                    .map(|(name, file)| LowSignalTestId {
+                        id: format!("{file}::{}", name.name),
+                        exact: name.exact,
+                    });
             findings.push(LowSignalTestFinding::with_actions(LowSignalTest {
                 path: path.to_path_buf(),
                 line: raw.line,
@@ -90,6 +97,8 @@ pub(super) fn run_low_signal_test_detector(
                 category: raw.category,
                 evidence: raw.evidence,
                 title_path: raw.title_path,
+                test_id,
+                table_row: raw.table_row,
             }));
         }
     }
@@ -111,6 +120,18 @@ pub(super) fn run_low_signal_test_detector(
             ))
     });
     findings
+}
+
+/// The file part of a test ID: the path relative to the project root, with
+/// its components joined by `/`, as the mutation runner companion writes it.
+/// `None` for a file outside the root.
+fn test_id_file(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let parts: Vec<_> = relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect();
+    Some(parts.join("/"))
 }
 
 fn resolve_categories(config: &ResolvedConfig) -> CategorySet {
@@ -184,4 +205,32 @@ fn build_glob_set(patterns: &[String]) -> Option<GlobSet> {
         }
     }
     builder.build().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::test_id_file;
+
+    #[test]
+    fn the_file_part_is_relative_to_the_root() {
+        assert_eq!(
+            test_id_file(Path::new("/repo"), Path::new("/repo/src/a.test.ts")).as_deref(),
+            Some("src/a.test.ts")
+        );
+        assert_eq!(
+            test_id_file(Path::new("/repo"), Path::new("/shared/a.test.ts")),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_in_a_unix_file_name_stays() {
+        assert_eq!(
+            test_id_file(Path::new("/repo"), Path::new("/repo/odd\\name.test.ts")).as_deref(),
+            Some("odd\\name.test.ts")
+        );
+    }
 }

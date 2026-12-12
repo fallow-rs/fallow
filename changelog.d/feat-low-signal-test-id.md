@@ -1,0 +1,3 @@
+### Added
+
+- **JSON output for `low-signal-tests` now includes `test_id`, `test_id_exact`, and `table_row` fields.** Each finding includes a `test_id` (`<file>::<suite> > <test>`) that matches `fallow mutation`, with ` (2)` and ` (3)` suffixes for repeated names. `test_id_exact` is `false` when the test ID covers multiple tests or can differ from the runner (for example in branches, loops, or helpers). Fallow omits both fields when a title is not a literal or a template literal. `duplicate-table-case` findings also include a 1-based `table_row`, and for a `test.each` row the `test_id` is the test ID of that row. Thanks [@cr101](https://github.com/cr101) for the report. (Closes [#6273](https://github.com/fallow-rs/fallow/issues/6273))

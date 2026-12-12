@@ -44892,6 +44892,21 @@
           },
           "description": "Enclosing suite titles from outside in, then the test title.\nNon-literal titles are `null`."
         },
+        "test_id": {
+          "type": "string",
+          "description": "`<file>::<suite> > <test>`, the test ID that `fallow mutation`\nreports for the test. `<file>` is relative to the project root. A\nrepeated full name gets a ` (n)` suffix in source order. With more\nthan one Vitest project, mutation adds a `<project>::` prefix that\nthis ID does not have. A finding on a `.each` test gives the ID of\nits first row. A `duplicate-table-case` finding gives the ID of the\nrepeated row, and no ID for a row of a `describe.each` table."
+        },
+        "test_id_exact": {
+          "type": "boolean",
+          "description": "`false` when the ID can differ from the runner ID (apart from the\nVitest project prefix), or when the finding covers more than one\ntest: a title that the runner formats (an `.each` placeholder such\nas `%s` or `$name`, or a template literal, given as source text), a\n`.each` test, a test in a `.each` suite, a test in a loop, a branch,\na skipped suite or a function that is not a test or suite callback,\nor a ` (n)` number that such a test or a computed title before it\ncan change."
+        },
+        "table_row": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based row of the `.each` table that repeats an earlier row, as in\n`evidence`. Only on `duplicate-table-case`."
+        },
         "finding_id": {
           "type": [
             "string",

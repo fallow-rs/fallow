@@ -16,6 +16,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use doubles::{double_factory_names, is_function_double, received_in_body, received_in_program};
 
+use super::low_signal_test_ids::{NameTree, Rows, TestName, TitleText};
+
 /// Bitset of enabled classifier categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CategorySet(u8);
@@ -74,6 +76,15 @@ pub struct RawLowSignalTest {
     pub evidence: String,
     /// Enclosing suite titles from outside in, then the test title.
     pub title_path: Vec<Option<String>>,
+    /// The test name without the file part, as mutation testing names the
+    /// test.
+    pub test_name: Option<TestName>,
+    /// 1-based row of a `duplicate-table-case` finding.
+    pub table_row: Option<u32>,
+    /// Byte offset of the test or suite call of the finding.
+    call_start: u32,
+    /// The finding is on a row of a `describe.each` table.
+    suite_table: bool,
 }
 
 /// Classify all low-signal test patterns in `source`.
@@ -118,9 +129,21 @@ pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLo
             suite_titles: Vec::new(),
             context_params: Vec::new(),
             findings: Vec::new(),
+            names: NameTree::new(),
+            skipped_depth: 0,
+            uncertain_depth: 0,
         };
         collector.visit_program(&parsed.program);
-        collector.findings
+        let names = collector.names.assign();
+        let mut findings = collector.findings;
+        for finding in &mut findings {
+            finding.test_name = match finding.table_row {
+                Some(_) if finding.suite_table => None,
+                Some(row) => names.row(finding.call_start, row),
+                None => names.whole_test(finding.call_start),
+            };
+        }
+        findings
     })
 }
 
@@ -371,27 +394,68 @@ impl<'a> Visit<'a> for DirectAssertionFinder<'_> {
     }
 }
 
+/// The `.each` table of a test or suite call.
+#[derive(Clone, Copy)]
+enum Each<'b, 'a> {
+    /// A plain call.
+    No,
+    /// `.each` over an array literal.
+    Table(&'b oxc_ast::ast::ArrayExpression<'a>),
+    /// `.each` over another expression.
+    Opaque,
+}
+
+impl<'b, 'a> Each<'b, 'a> {
+    const fn table(self) -> Option<&'b oxc_ast::ast::ArrayExpression<'a>> {
+        match self {
+            Self::Table(table) => Some(table),
+            Self::No | Self::Opaque => None,
+        }
+    }
+
+    /// The number of tests or suites that the call registers. The runner
+    /// skips the holes of a table, and a spread row has an unknown length.
+    fn rows(self) -> Rows {
+        match self {
+            Self::No => Rows::One,
+            Self::Opaque => Rows::Unknown,
+            Self::Table(table) => {
+                let mut rows = 0u32;
+                for elem in &table.elements {
+                    match elem {
+                        ArrayExpressionElement::Elision(_) => {}
+                        ArrayExpressionElement::SpreadElement(_) => return Rows::Unknown,
+                        _ => rows += 1,
+                    }
+                }
+                Rows::Table(rows)
+            }
+        }
+    }
+}
+
 enum TestOrSuiteKind<'b, 'a> {
-    Suite {
-        each_table: Option<&'b oxc_ast::ast::ArrayExpression<'a>>,
-    },
-    Test {
-        each_table: Option<&'b oxc_ast::ast::ArrayExpression<'a>>,
-    },
-    Skipped,
+    Suite { each: Each<'b, 'a> },
+    Test { each: Each<'b, 'a> },
+    Skipped { is_suite: bool, each: Each<'b, 'a> },
     Hook,
 }
 
 fn classify_call_kind<'b, 'a>(call: &'b CallExpression<'a>) -> Option<TestOrSuiteKind<'b, 'a>> {
     let kind = classify_call_kind_by_callee(call)?;
-    if matches!(
-        kind,
-        TestOrSuiteKind::Test { .. } | TestOrSuiteKind::Suite { .. }
-    ) && has_skip_option(call)
-    {
-        return Some(TestOrSuiteKind::Skipped);
+    match kind {
+        TestOrSuiteKind::Test { each } if has_skip_option(call) => Some(TestOrSuiteKind::Skipped {
+            is_suite: false,
+            each,
+        }),
+        TestOrSuiteKind::Suite { each } if has_skip_option(call) => {
+            Some(TestOrSuiteKind::Skipped {
+                is_suite: true,
+                each,
+            })
+        }
+        kind => Some(kind),
     }
-    Some(kind)
 }
 
 /// `node:test` skips a test or suite whose options object sets `skip` or
@@ -420,7 +484,7 @@ fn has_skip_option(call: &CallExpression<'_>) -> bool {
 fn classify_call_kind_by_callee<'b, 'a>(
     call: &'b CallExpression<'a>,
 ) -> Option<TestOrSuiteKind<'b, 'a>> {
-    let (chain, each_table) = extract_callee_chain_and_each(call)?;
+    let (chain, each) = extract_callee_chain_and_each(call)?;
     let root = *chain.first()?;
 
     if matches!(root, "beforeEach" | "afterEach" | "beforeAll" | "afterAll") && chain.len() == 1 {
@@ -431,7 +495,10 @@ fn classify_call_kind_by_callee<'b, 'a>(
         root,
         "xdescribe" | "xcontext" | "xsuite" | "xit" | "xtest" | "xspecify"
     ) {
-        return Some(TestOrSuiteKind::Skipped);
+        return Some(TestOrSuiteKind::Skipped {
+            is_suite: matches!(root, "xdescribe" | "xcontext" | "xsuite"),
+            each,
+        });
     }
 
     let modifiers = &chain[1..];
@@ -443,7 +510,10 @@ fn classify_call_kind_by_callee<'b, 'a>(
             root,
             "describe" | "context" | "suite" | "it" | "test" | "specify"
         ) {
-            return Some(TestOrSuiteKind::Skipped);
+            return Some(TestOrSuiteKind::Skipped {
+                is_suite: matches!(root, "describe" | "context" | "suite"),
+                each,
+            });
         }
         return None;
     }
@@ -457,7 +527,7 @@ fn classify_call_kind_by_callee<'b, 'a>(
                 "only" | "serial" | "parallel" | "concurrent" | "sequential" | "shuffle"
             )
         }) {
-            return Some(TestOrSuiteKind::Suite { each_table });
+            return Some(TestOrSuiteKind::Suite { each });
         }
         return None;
     }
@@ -467,7 +537,7 @@ fn classify_call_kind_by_callee<'b, 'a>(
             .iter()
             .all(|m| matches!(*m, "only" | "concurrent" | "sequential" | "shuffle"))
         {
-            return Some(TestOrSuiteKind::Suite { each_table });
+            return Some(TestOrSuiteKind::Suite { each });
         }
         return None;
     }
@@ -477,7 +547,7 @@ fn classify_call_kind_by_callee<'b, 'a>(
             .iter()
             .all(|m| matches!(*m, "only" | "concurrent" | "sequential" | "fails"))
         {
-            return Some(TestOrSuiteKind::Test { each_table });
+            return Some(TestOrSuiteKind::Test { each });
         }
         return None;
     }
@@ -487,21 +557,21 @@ fn classify_call_kind_by_callee<'b, 'a>(
 
 fn extract_callee_chain_and_each<'b, 'a>(
     call: &'b CallExpression<'a>,
-) -> Option<(Vec<&'b str>, Option<&'b oxc_ast::ast::ArrayExpression<'a>>)> {
+) -> Option<(Vec<&'b str>, Each<'b, 'a>)> {
     if let Expression::CallExpression(inner) = call.callee.without_parentheses() {
         let mut inner_chain = collect_member_chain(&inner.callee)?;
         if inner_chain.last() == Some(&"each") {
             inner_chain.pop();
-            let table = inner.arguments.first().and_then(|arg| match arg {
-                Argument::ArrayExpression(arr) => Some(arr.as_ref()),
-                _ => None,
-            });
-            return Some((inner_chain, table));
+            let each = match inner.arguments.first() {
+                Some(Argument::ArrayExpression(arr)) => Each::Table(arr.as_ref()),
+                _ => Each::Opaque,
+            };
+            return Some((inner_chain, each));
         }
         return None;
     }
     let chain = collect_member_chain(&call.callee)?;
-    Some((chain, None))
+    Some((chain, Each::No))
 }
 
 fn collect_member_chain<'b>(expr: &'b Expression<'_>) -> Option<Vec<&'b str>> {
@@ -535,6 +605,46 @@ fn extract_title(call: &CallExpression<'_>) -> Option<String> {
                 .map_or_else(|| q.value.raw.to_string(), |c| c.text().into_owned())
         }),
         _ => None,
+    }
+}
+
+/// The title of a test or suite call for its test name. A template literal
+/// with expressions gives its source text.
+/// The runner replaces a lone UTF-16 surrogate with U+FFFD.
+fn title_text(call: &CallExpression<'_>, source: &str) -> TitleText {
+    match call
+        .arguments
+        .first()
+        .and_then(Argument::as_expression)
+        .map(Expression::without_parentheses)
+    {
+        Some(Expression::StringLiteral(literal)) => TitleText::Literal(well_formed(literal.value)),
+        Some(Expression::TemplateLiteral(template)) if template.expressions.is_empty() => {
+            template.quasis.first().map_or(TitleText::Unknown, |quasi| {
+                TitleText::Literal(
+                    quasi
+                        .value
+                        .cooked
+                        .map_or_else(|| quasi.value.raw.to_string(), well_formed),
+                )
+            })
+        }
+        Some(Expression::TemplateLiteral(template)) => source
+            .get(template.span.start as usize + 1..template.span.end as usize - 1)
+            .map_or(TitleText::Unknown, |text| {
+                TitleText::Source(text.to_owned())
+            }),
+        _ => TitleText::Unknown,
+    }
+}
+
+/// The text of a string value, with U+FFFD for each lone surrogate, as
+/// `String.prototype.toWellFormed` gives it.
+fn well_formed(value: oxc_str::JSStr<'_>) -> String {
+    if value.has_lone_surrogate() {
+        String::from_utf16_lossy(&value.encode_utf16().collect::<Vec<u16>>())
+    } else {
+        value.text().into_owned()
     }
 }
 
@@ -588,6 +698,15 @@ struct FileCollector<'a> {
     /// `t.test(..)` calls are subtests.
     context_params: Vec<String>,
     findings: Vec<RawLowSignalTest>,
+    /// The declared tests and suites, for the test names.
+    names: NameTree,
+    /// The depth of skipped suites around the current call. A test in a
+    /// skipped suite gets a name but no finding.
+    skipped_depth: u32,
+    /// The depth of loops, branches, functions and callbacks of other calls
+    /// around the current call. A test in them can register zero times,
+    /// more than once, or out of source order.
+    uncertain_depth: u32,
 }
 
 impl<'a> FileCollector<'a> {
@@ -595,10 +714,13 @@ impl<'a> FileCollector<'a> {
         &mut self,
         table: &oxc_ast::ast::ArrayExpression<'_>,
         title_path: &[Option<String>],
+        call_start: u32,
+        suite_table: bool,
     ) {
-        if !self
-            .categories
-            .contains(LowSignalTestCategory::DuplicateTableCase)
+        if self.skipped_depth > 0
+            || !self
+                .categories
+                .contains(LowSignalTestCategory::DuplicateTableCase)
         {
             return;
         }
@@ -619,6 +741,10 @@ impl<'a> FileCollector<'a> {
                     category: LowSignalTestCategory::DuplicateTableCase,
                     evidence: format!("row {row_num} repeats row {first_row}"),
                     title_path: title_path.to_vec(),
+                    test_name: None,
+                    table_row: u32::try_from(row_num).ok(),
+                    call_start,
+                    suite_table,
                 });
             } else {
                 seen.insert(normalized, row_num);
@@ -626,11 +752,29 @@ impl<'a> FileCollector<'a> {
         }
     }
 
-    fn analyze_test_call(
-        &mut self,
-        call: &CallExpression<'a>,
-        each_table: Option<&oxc_ast::ast::ArrayExpression<'a>>,
-    ) {
+    /// The number of tests or suites that a call with `each` registers.
+    fn rows(&self, each: Each<'_, '_>) -> Rows {
+        if self.uncertain_depth > 0 {
+            Rows::Unknown
+        } else {
+            each.rows()
+        }
+    }
+
+    fn analyze_test_call(&mut self, call: &CallExpression<'a>, each: Each<'_, 'a>) {
+        self.names.open(
+            title_text(call, self.source),
+            self.rows(each),
+            call.span.start,
+            false,
+        );
+        if self.skipped_depth == 0 {
+            self.analyze_test_body(call, each);
+        }
+        self.names.close();
+    }
+
+    fn analyze_test_body(&mut self, call: &CallExpression<'a>, each: Each<'_, 'a>) {
         let Some((body, context_param)) = extract_callback_with_context(call) else {
             return;
         };
@@ -686,11 +830,15 @@ impl<'a> FileCollector<'a> {
                 category,
                 evidence,
                 title_path: title_path.clone(),
+                test_name: None,
+                table_row: None,
+                call_start: call.span.start,
+                suite_table: false,
             });
         }
 
-        if let Some(table) = each_table {
-            self.check_duplicate_table_rows(table, &title_path);
+        if let Some(table) = each.table() {
+            self.check_duplicate_table_rows(table, &title_path, call.span.start, false);
         }
 
         if let Some(context) = context_param {
@@ -751,8 +899,76 @@ impl<'a> FileCollector<'a> {
         matches
     }
 
+    fn visit_suite(&mut self, call: &CallExpression<'a>, each: Each<'_, 'a>) {
+        self.names.open(
+            title_text(call, self.source),
+            self.rows(each),
+            call.span.start,
+            true,
+        );
+        self.suite_titles.push(extract_title(call));
+        if let Some(table) = each.table() {
+            let title_path = self.suite_titles.clone();
+            self.check_duplicate_table_rows(table, &title_path, call.span.start, true);
+        }
+        if let Some(body) = extract_callback(call) {
+            match body {
+                CallbackBody::Function(f) => self.visit_function_body(f),
+                CallbackBody::Arrow(a) => self.visit_arrow_function_body(a),
+            }
+        }
+        self.suite_titles.pop();
+        self.names.close();
+    }
+
     fn is_subtest_call(&self, call: &CallExpression<'_>) -> bool {
         is_subtest_of(call, self.context_params.last().map(String::as_str))
+    }
+}
+
+/// True for a call with a title that starts from a test or suite function
+/// but that `classify_call_kind` does not read, for example
+/// `test.skipIf(cond)("title", fn)`.
+fn is_unread_test_registration(call: &CallExpression<'_>) -> bool {
+    let has_title = call.arguments.first().is_some_and(|argument| {
+        matches!(
+            argument
+                .as_expression()
+                .map(Expression::without_parentheses),
+            Some(Expression::StringLiteral(_) | Expression::TemplateLiteral(_))
+        )
+    });
+    if !has_title {
+        return false;
+    }
+    let mut current = call.callee.without_parentheses();
+    loop {
+        match current {
+            Expression::Identifier(id) => {
+                return matches!(
+                    id.name.as_str(),
+                    "it" | "test"
+                        | "specify"
+                        | "describe"
+                        | "context"
+                        | "suite"
+                        | "xit"
+                        | "xtest"
+                        | "xspecify"
+                        | "xdescribe"
+                        | "xcontext"
+                        | "xsuite"
+                );
+            }
+            Expression::StaticMemberExpression(member) => {
+                current = member.object.without_parentheses();
+            }
+            Expression::CallExpression(inner) => current = inner.callee.without_parentheses(),
+            Expression::TaggedTemplateExpression(tagged) => {
+                current = tagged.tag.without_parentheses();
+            }
+            _ => return false,
+        }
     }
 }
 
@@ -765,38 +981,95 @@ fn is_subtest_of(call: &CallExpression<'_>, context: Option<&str>) -> bool {
         .is_some_and(|chain| chain.len() == 2 && chain[0] == context && chain[1] == "test")
 }
 
+/// Visit methods that walk a node in which a test call can run zero times,
+/// more than once, or later than its place in the source: a loop, a branch,
+/// or a function body that is not the callback of a test or suite.
+macro_rules! uncertain_walk {
+    ($($visit:ident, $walk:ident, $node:ident;)*) => {
+        $(
+            fn $visit(&mut self, node: &oxc_ast::ast::$node<'a>) {
+                self.uncertain_depth += 1;
+                walk::$walk(self, node);
+                self.uncertain_depth -= 1;
+            }
+        )*
+    };
+}
+
 impl<'a> Visit<'a> for FileCollector<'a> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         if self.is_subtest_call(call) {
-            if !has_skip_option(call) {
-                self.analyze_test_call(call, None);
+            if has_skip_option(call) {
+                self.skipped_depth += 1;
+                self.analyze_test_call(call, Each::No);
+                self.skipped_depth -= 1;
+            } else {
+                self.analyze_test_call(call, Each::No);
             }
             return;
         }
         match classify_call_kind(call) {
-            Some(TestOrSuiteKind::Skipped | TestOrSuiteKind::Hook) => {}
-            Some(TestOrSuiteKind::Suite { each_table }) => {
-                let title = extract_title(call);
-                self.suite_titles.push(title);
-                if let Some(table) = each_table {
-                    let title_path = self.suite_titles.clone();
-                    self.check_duplicate_table_rows(table, &title_path);
+            Some(TestOrSuiteKind::Hook) => {}
+            Some(TestOrSuiteKind::Skipped { is_suite, each }) => {
+                self.skipped_depth += 1;
+                if is_suite {
+                    // Vitest collects the tests of a skipped suite, and
+                    // `node:test` does not run the suite callback.
+                    self.uncertain_depth += 1;
+                    self.visit_suite(call, each);
+                    self.uncertain_depth -= 1;
+                } else {
+                    self.analyze_test_call(call, each);
                 }
-                if let Some(body) = extract_callback(call) {
-                    match body {
-                        CallbackBody::Function(f) => self.visit_function_body(f),
-                        CallbackBody::Arrow(a) => self.visit_arrow_function_body(a),
-                    }
-                }
-                self.suite_titles.pop();
+                self.skipped_depth -= 1;
             }
-            Some(TestOrSuiteKind::Test { each_table }) => {
-                self.analyze_test_call(call, each_table);
+            Some(TestOrSuiteKind::Suite { each }) => self.visit_suite(call, each),
+            Some(TestOrSuiteKind::Test { each }) => {
+                self.analyze_test_call(call, each);
             }
             None => {
+                // A test call that the rule does not read, such as
+                // `test.skipIf(cond)(title, fn)` or `test.for(rows)(title, fn)`,
+                // still registers an unknown number of tests.
+                if is_unread_test_registration(call) {
+                    self.names.open(
+                        title_text(call, self.source),
+                        Rows::Unknown,
+                        call.span.start,
+                        false,
+                    );
+                    self.names.close();
+                }
+                // A callback of another call, such as `forEach`, can
+                // register the tests in it more than once.
+                self.uncertain_depth += 1;
                 walk::walk_call_expression(self, call);
+                self.uncertain_depth -= 1;
             }
         }
+    }
+
+    uncertain_walk! {
+        visit_for_statement, walk_for_statement, ForStatement;
+        visit_for_in_statement, walk_for_in_statement, ForInStatement;
+        visit_for_of_statement, walk_for_of_statement, ForOfStatement;
+        visit_while_statement, walk_while_statement, WhileStatement;
+        visit_do_while_statement, walk_do_while_statement, DoWhileStatement;
+        visit_if_statement, walk_if_statement, IfStatement;
+        visit_switch_statement, walk_switch_statement, SwitchStatement;
+        visit_conditional_expression, walk_conditional_expression, ConditionalExpression;
+        visit_logical_expression, walk_logical_expression, LogicalExpression;
+        visit_arrow_function_expression, walk_arrow_function_expression, ArrowFunctionExpression;
+    }
+
+    fn visit_function(
+        &mut self,
+        func: &oxc_ast::ast::Function<'a>,
+        flags: oxc_syntax::scope::ScopeFlags,
+    ) {
+        self.uncertain_depth += 1;
+        walk::walk_function(self, func, flags);
+        self.uncertain_depth -= 1;
     }
 }
 
@@ -889,7 +1162,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             Some(
                 TestOrSuiteKind::Suite { .. }
                     | TestOrSuiteKind::Test { .. }
-                    | TestOrSuiteKind::Skipped
+                    | TestOrSuiteKind::Skipped { .. }
             )
         ) {
             return;

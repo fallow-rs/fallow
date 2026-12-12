@@ -27,6 +27,7 @@ mod inline_loaders;
 mod invalid_client_exports;
 mod jsx_runtime_credits;
 mod low_signal_test_classifier;
+mod low_signal_test_ids;
 mod low_signal_tests;
 mod members;
 mod misplaced_directive;
