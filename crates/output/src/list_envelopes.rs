@@ -30,6 +30,9 @@ pub struct ListOutput<Boundaries, Diagnostic> {
     /// `--entry-weight`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_weight: Option<crate::EntryWeightListing>,
+    /// Advisory test selection for a diff; present for `--affected-tests`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affected_tests: Option<crate::AffectedTestsListing>,
     /// Number of workspace packages; present for `--workspaces`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_count: Option<usize>,

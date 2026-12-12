@@ -7,6 +7,8 @@ use crate::report::format_display_path;
 use fallow_api::{BoundaryData, ListJsonEnvelope, ListJsonOutputInput};
 use fallow_output::{WorkspaceInfo, display_text};
 
+#[path = "list_affected_tests.rs"]
+mod affected_tests;
 #[path = "list_entry_weight_base.rs"]
 mod entry_weight_base;
 
@@ -26,6 +28,9 @@ pub struct ListOptions<'a> {
     /// `--base <REF>` of `--entry-weight`: compare the eager closure of each
     /// runtime entry with this git ref. `None` skips the comparison.
     pub entry_weight_base: Option<&'a str>,
+    /// The `--base` ref of `--affected-tests`. `Some` exactly when the run
+    /// lists the affected tests.
+    pub affected_tests_base: Option<&'a str>,
     /// The resolved run of the command. `None` in a benchmark hook, which
     /// loads the config without production mode.
     pub run: crate::cli_production::DeadCodeRun<'a>,
@@ -46,6 +51,7 @@ struct ListData {
     boundary_data: Option<BoundaryData>,
     entry_weight: Option<fallow_output::EntryWeightListing>,
     workspace_data: Option<WorkspaceData>,
+    affected_tests: Option<fallow_engine::affected_tests::AffectedTests>,
 }
 
 pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
@@ -85,6 +91,7 @@ pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
             entry_points: data.entry_points.as_deref(),
             boundary_data: data.boundary_data.as_ref(),
             entry_weight: data.entry_weight.as_ref(),
+            affected_tests: data.affected_tests.as_ref(),
             workspace_data: data.workspace_data.as_ref(),
         })
         .map_or_else(|code| code, |()| gate_exit(gate_failed)),
@@ -97,6 +104,7 @@ pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
                 entry_points: data.entry_points.as_deref(),
                 boundary_data: data.boundary_data.as_ref(),
                 entry_weight: data.entry_weight.as_ref(),
+                affected_tests: data.affected_tests.as_ref(),
                 workspace_data: data.workspace_data.as_ref(),
             });
             gate_exit(gate_failed)
@@ -125,6 +133,7 @@ pub fn benchmark_list_json(
         entry_weight: false,
         entry_weight_gate: None,
         entry_weight_base: None,
+        affected_tests_base: None,
         run: crate::cli_production::DeadCodeRun::resolved(&run),
         scope: None,
     };
@@ -164,6 +173,7 @@ pub fn benchmark_list_boundaries_json(
         entry_weight: false,
         entry_weight_gate: None,
         entry_weight_base: None,
+        affected_tests_base: None,
         run: crate::cli_production::DeadCodeRun::resolved(&run),
         scope: None,
     };
@@ -206,6 +216,7 @@ fn benchmark_list_data_json(opts: &ListOptions<'_>) -> Result<(ListData, usize),
         entry_points: data.entry_points.as_deref(),
         boundary_data: data.boundary_data.as_ref(),
         entry_weight: data.entry_weight.as_ref(),
+        affected_tests: data.affected_tests.as_ref(),
         workspace_data: data.workspace_data.as_ref(),
     })
     .map_err(|err| {
@@ -228,7 +239,8 @@ fn collect_list_data(
 
     let need_plugin_result = opts.plugins || opts.entry_points || opts.entry_weight || show_all;
     let need_files = needs_file_discovery(opts.files, show_all, opts.entry_points, opts.boundaries)
-        || opts.entry_weight;
+        || opts.entry_weight
+        || opts.affected_tests_base.is_some();
     // The workspace listing opens the session for its source walk too: the
     // walk records `skipped-source-dotdir` and the other walk diagnostics,
     // which degrade the analysis as much as an undeclared workspace does.
@@ -275,6 +287,10 @@ fn collect_list_data(
         )?),
         _ => None,
     };
+    let affected_tests = match (opts.affected_tests_base, session.as_ref()) {
+        (Some(base), Some(session)) => Some(affected_tests::collect(opts, session, base)?),
+        _ => None,
+    };
     let entry_points = if opts.entry_points || show_all {
         all_entry_points.map(|entries| scoped_entry_points(entries, opts.scope.as_deref()))
     } else {
@@ -306,6 +322,7 @@ fn collect_list_data(
         boundary_data,
         entry_weight,
         workspace_data,
+        affected_tests,
     })
 }
 
@@ -433,6 +450,7 @@ const fn should_show_all(opts: &ListOptions<'_>) -> bool {
         && !opts.boundaries
         && !opts.workspaces
         && !opts.entry_weight
+        && opts.affected_tests_base.is_none()
 }
 
 /// Determine whether file discovery is needed.
@@ -480,6 +498,7 @@ struct ListJsonInput<'a> {
     entry_points: Option<&'a [fallow_engine::discover::EntryPoint]>,
     boundary_data: Option<&'a BoundaryData>,
     entry_weight: Option<&'a fallow_output::EntryWeightListing>,
+    affected_tests: Option<&'a fallow_engine::affected_tests::AffectedTests>,
     workspace_data: Option<&'a WorkspaceData>,
 }
 
@@ -642,6 +661,9 @@ fn build_list_json_output_input(
         entry_points,
         boundaries: input.boundary_data.map(fallow_api::boundary_data_to_output),
         entry_weight: input.entry_weight.cloned(),
+        affected_tests: input
+            .affected_tests
+            .map(|affected| affected.listing.clone()),
         workspaces: input
             .workspace_data
             .map(|workspaces| workspace_data_to_output(opts.root, workspaces)),
@@ -688,6 +710,7 @@ struct ListHumanInput<'a> {
     entry_points: Option<&'a [fallow_engine::discover::EntryPoint]>,
     boundary_data: Option<&'a BoundaryData>,
     entry_weight: Option<&'a fallow_output::EntryWeightListing>,
+    affected_tests: Option<&'a fallow_engine::affected_tests::AffectedTests>,
     workspace_data: Option<&'a WorkspaceData>,
 }
 
@@ -736,6 +759,10 @@ fn print_list_human(input: &ListHumanInput<'_>) {
 
     if let Some(weight) = input.entry_weight {
         print_entry_weight_human(weight);
+    }
+
+    if let Some(affected) = input.affected_tests {
+        affected_tests::print_human(affected);
     }
 
     if let Some(ws) = workspace_data {
@@ -1128,6 +1155,7 @@ mod tests {
             entry_weight: false,
             entry_weight_gate: None,
             entry_weight_base: None,
+            affected_tests_base: None,
             run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
                 &crate::cli_production::crate_dir(),
                 fallow_config::CommandKind::List,

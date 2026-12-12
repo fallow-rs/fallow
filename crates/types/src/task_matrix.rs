@@ -114,6 +114,14 @@ pub const TASK_MATRIX: &[TaskRow] = &[
         probe: &["health", "--coverage-gaps"],
     },
     TaskRow {
+        task: "run only the tests a change affects",
+        command: "fallow list --affected-tests --base <ref>",
+        note: Some(
+            "Advisory: stdout lists every test file when the diff needs a full run. Keep the full suite in CI.",
+        ),
+        probe: &["list", "--affected-tests", "--base", "main"],
+    },
+    TaskRow {
         task: "improve or check the tests of a change",
         command: "fallow mutation --plan --base <ref>",
         note: Some(

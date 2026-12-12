@@ -42,6 +42,7 @@ This file gives coding agents project-specific context. Keep it short and update
 | prioritize refactoring | `fallow health --hotspots --targets` |
 | ask who owns code | `fallow health --ownership` |
 | check untested-but-reachable code | `fallow health --coverage-gaps` |
+| run only the tests a change affects | `fallow list --affected-tests --base <ref>` (Advisory: stdout lists every test file when the diff needs a full run. Keep the full suite in CI.) |
 | improve or check the tests of a change | `fallow mutation --plan --base <ref>` (The plan runs no code. Without `--plan`, the command runs the project tests against each mutant, so ask the user first.) |
 | consolidate duplication | `fallow dupes --trace dup:<fingerprint>` |
 | find feature flags | `fallow flags` |

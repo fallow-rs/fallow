@@ -330,13 +330,13 @@
       "section": "commands",
       "row": "list",
       "column": "Key Flags",
-      "seed": "`--entry-points`, `--files`, `--plugins`, `--boundaries`, `--workspaces`, `--entry-weight`, `path`"
+      "seed": "`--entry-points`, `--files`, `--plugins`, `--boundaries`, `--workspaces`, `--entry-weight`, `--affected-tests`, `path`"
     },
     {
       "section": "commands",
       "row": "list",
       "column": "Purpose",
-      "seed": "List discovered entry points, files, plugins, boundaries, workspaces, and startup import weight"
+      "seed": "List discovered entry points, files, plugins, boundaries, workspaces, startup import weight, and the tests that a diff affects"
     },
     {
       "section": "commands",

@@ -702,27 +702,27 @@ pub enum Command {
     Recommend,
 
     /// List discovered entry points, files, plugins, boundaries, workspaces,
-    /// and startup import weight.
+    /// startup import weight, and the tests that a diff affects.
     List {
         /// Show discovered entry points.
-        #[arg(long)]
+        #[arg(long, help_heading = "Sections")]
         entry_points: bool,
 
         /// Show all discovered files.
-        #[arg(long)]
+        #[arg(long, help_heading = "Sections")]
         files: bool,
 
         /// Show active plugins.
-        #[arg(long)]
+        #[arg(long, help_heading = "Sections")]
         plugins: bool,
 
         /// Show architecture boundary zones, rules, and file counts per zone.
-        #[arg(long)]
+        #[arg(long, help_heading = "Sections")]
         boundaries: bool,
 
         /// Show monorepo workspaces and discovery diagnostics (malformed
         /// `package.json`, unmatched globs, or missing `tsconfig` references).
-        #[arg(long)]
+        #[arg(long, help_heading = "Sections")]
         workspaces: bool,
 
         /// Show the startup import weight of each runtime entry point in source
@@ -739,8 +739,22 @@ pub enum Command {
         /// path. Fallow then also analyzes that commit in a temporary git
         /// worktree, which adds the time of a second analysis and of the
         /// checkout.
-        #[arg(long)]
+        #[arg(long, help_heading = "Sections")]
         entry_weight: bool,
+
+        /// List the test files that reach a file changed since `--base <REF>`
+        /// through imports.
+        ///
+        /// A fast advisory subset for a local run or a pre-push check, not a
+        /// replacement for the full suite in CI. Stdout gets one test path per
+        /// line, for `vitest run`, `node --test`, or `bun test`. When the diff
+        /// touches a lockfile, a `package.json`, a runner config, a setup file,
+        /// a `.env` file, a deleted source file, or a source file with an
+        /// unresolved import, stdout gets every test file and stderr names the
+        /// reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never
+        /// listed. Requires `--base`; the other listing flags are refused.
+        #[arg(long, help_heading = "Sections", conflicts_with_all = ["entry_points", "files", "plugins", "boundaries", "workspaces", "entry_weight"])]
+        affected_tests: bool,
 
         /// Limit listed files, entry points, and entry weights to this file or
         /// directory (default: whole project). Fallow still builds the full

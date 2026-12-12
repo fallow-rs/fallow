@@ -27,6 +27,8 @@ use std::fmt;
 #[cfg(test)]
 use std::path::Path;
 
+/// Advisory test selection for a diff (`fallow list --affected-tests`).
+pub mod affected_tests;
 mod api_entry_points;
 /// In-memory delta base snapshot helpers for `fallow audit`.
 pub mod audit_delta;
