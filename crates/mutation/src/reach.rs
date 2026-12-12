@@ -47,12 +47,26 @@ pub fn probe_slots(key: &str) -> String {
     format!("{PROBE_SLOTS}{key}")
 }
 
-/// The prelude function that reports a body entry to the runtime (see
-/// [`probe_prelude`]).
-pub const PROBE_REPORT_FUNCTION: &str = "__fallow_m_q";
+/// The name prefix of the prelude function that reports a body entry to the
+/// runtime (see [`probe_prelude`]).
+const PROBE_REPORT: &str = "__fallow_m_q_";
 
-/// The prelude function that does nothing (see [`probe_prelude`]).
-pub const PROBE_SKIP_FUNCTION: &str = "__fallow_m_n";
+/// The name prefix of the prelude function that does nothing (see
+/// [`probe_prelude`]).
+const PROBE_SKIP: &str = "__fallow_m_n_";
+
+/// The report function of the text with the probe key `key`. The name holds
+/// the key, so the function of one classic script never replaces a global of
+/// another script.
+pub fn probe_report(key: &str) -> String {
+    format!("{PROBE_REPORT}{key}")
+}
+
+/// The function that does nothing, of the text with the probe key `key`. The
+/// name holds the key for the same reason as [`probe_report`].
+pub fn probe_skip(key: &str) -> String {
+    format!("{PROBE_SKIP}{key}")
+}
 
 /// The prelude part of the entry probes for a text with `bodies` outer
 /// function bodies, and the module probe. It follows the other prelude
@@ -66,14 +80,16 @@ pub const PROBE_SKIP_FUNCTION: &str = "__fallow_m_n";
 /// epoch.
 ///
 /// The probe function only reads values and then calls one of two
-/// functions: [`PROBE_SKIP_FUNCTION`] when the slot already holds the epoch,
-/// else [`PROBE_REPORT_FUNCTION`]. The probe function has no branch with a
-/// call or a store. V8 inlines the probe into a hot function. A branch that
-/// calls or stores, and that ran one time, then stays in the optimized loop
-/// of the caller. In a loop that V8 optimizes on stack replacement, that
-/// branch makes V8 allocate a heap number for each number outside the small
-/// integer range, in each iteration. A loop of a small hash function then
-/// ran 5 times slower (issue 6298).
+/// functions: [`probe_skip`] when the slot already holds the epoch, else
+/// [`probe_report`] with the runtime that it read. The probe function has no
+/// branch with a call or a store. V8 can inline the probe into a hot
+/// function. A branch that calls or stores, and that ran one time, then
+/// stays in the optimized code of the caller. In a hash loop that V8
+/// optimized on stack replacement, such a branch made V8 allocate a heap
+/// number in each iteration, and the loop ran 5 times slower (issue 6298).
+///
+/// The checks use truthiness, not a compare with `undefined`, because the
+/// probed module can declare its own `undefined` binding.
 ///
 /// A call with another key comes from a body that runs out of its own text:
 /// a body whose source another module evaluates, or a body of another
@@ -88,9 +104,11 @@ pub const PROBE_SKIP_FUNCTION: &str = "__fallow_m_n";
 /// of bodies. The text stays short, because each worker compiles it.
 pub fn probe_prelude(key: &str, bodies: usize) -> String {
     let slots = probe_slots(key);
+    let report = probe_report(key);
+    let skip = probe_skip(key);
     let module = module_probe(key);
     format!(
-        " var {slots};function {PROBE_FUNCTION}(i,k){{var m=globalThis.__fallowMutation,s={slots};(m!==undefined&&k===\"{key}\"&&s!==undefined&&s[i]===m.g?{PROBE_SKIP_FUNCTION}:{PROBE_REPORT_FUNCTION})(i,k)}}function {PROBE_SKIP_FUNCTION}(){{}}function {PROBE_REPORT_FUNCTION}(i,k){{var m=globalThis.__fallowMutation,s;if(!m)return;if(k!==\"{key}\"){{if(typeof m.r===\"function\")m.r(\"r\"+k+\".\"+i);return}}s={slots}||({slots}=new Int32Array({bodies}));if(s[i]!==m.g){{s[i]=m.g;if(typeof m.r===\"function\")m.r(\"r{key}.\"+i)}}}}{{let m=globalThis.__fallowMutation;if(m&&typeof m.r===\"function\")m.r(\"{module}\")}}"
+        " var {slots};function {PROBE_FUNCTION}(i,k){{var m=globalThis.__fallowMutation,s={slots};(m&&k===\"{key}\"&&s&&s[i]===m.g?{skip}:{report})(i,k,m)}}function {skip}(){{}}function {report}(i,k,m){{var s;if(!m)return;if(k!==\"{key}\"){{if(typeof m.r===\"function\")m.r(\"r\"+k+\".\"+i);return}}s={slots}||({slots}=new Int32Array({bodies}));if(s[i]!==m.g){{s[i]=m.g;if(typeof m.r===\"function\")m.r(\"r{key}.\"+i)}}}}{{let m=globalThis.__fallowMutation;if(m&&typeof m.r===\"function\")m.r(\"{module}\")}}"
     )
 }
 

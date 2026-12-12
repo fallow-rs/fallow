@@ -194,6 +194,41 @@ fn a_null_runtime_does_not_change_the_program() {
     assert_eq!((out.trim(), status), ("2", Some(0)), "{code}");
 }
 
+/// The slot array exists from the first call, so the second call reads it
+/// with no runtime.
+#[test]
+fn a_runtime_removed_after_a_probe_does_not_change_the_program() {
+    let source = "function f(a) { return a + 1; }\nconsole.log(f(1));\n";
+    let (code, _) = probed(source, SourceKind::Js, &no_mutants());
+    let Some((out, status)) = run_node(&format!(
+        "globalThis.__fallowMutation = {{ g: 1, r() {{}} }};\n{code}\nglobalThis.__fallowMutation = null;\nconsole.log(f(2));"
+    )) else {
+        return;
+    };
+    assert_eq!((out.trim(), status), ("2\n3", Some(0)), "{code}");
+}
+
+/// A module can declare its own `undefined` binding, also after the first
+/// call of a probe.
+#[test]
+fn a_module_binding_named_undefined_does_not_change_the_probes() {
+    let source = "function f(a) { return a + 1; }\nconsole.log(f(1));\nconst undefined = 42;\nconsole.log(f(2));\n";
+    let (code, _) = probed(source, SourceKind::Js, &no_mutants());
+    let Some(lines) = probe_calls(&format!("(() => {{\n{code}\n}})();"), "") else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "2".to_owned(),
+            "3".to_owned(),
+            format!("{} 1", probe("0")),
+            format!("{} 1", probe("m")),
+        ],
+        "{code}"
+    );
+}
+
 #[test]
 fn a_body_that_another_module_evaluates_keeps_its_probe() {
     let a_path = "src/a.js";
@@ -372,8 +407,8 @@ fn a_source_with_the_probe_name_is_refused() {
     let key = probe_key(PATH);
     for name in [
         "__fallow_m_r".to_owned(),
-        "__fallow_m_q".to_owned(),
-        "__fallow_m_n".to_owned(),
+        format!("__fallow_m_q_{key}"),
+        format!("__fallow_m_n_{key}"),
         format!("__fallow_m_s_{key}"),
     ] {
         let error = instrument_with_probes(

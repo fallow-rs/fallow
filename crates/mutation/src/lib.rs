@@ -914,8 +914,8 @@ fn reserved_binding(program: &oxc_ast::ast::Program<'_>, probe: Option<&str>) ->
     let probe_names = probe.map_or_else(Default::default, |key| {
         [
             PROBE_FUNCTION.to_owned(),
-            reach::PROBE_REPORT_FUNCTION.to_owned(),
-            reach::PROBE_SKIP_FUNCTION.to_owned(),
+            reach::probe_report(key),
+            reach::probe_skip(key),
             reach::probe_slots(key),
         ]
     });
