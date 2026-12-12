@@ -30,6 +30,7 @@ rayon = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 schemars = { workspace = true, optional = true }
 sha2 = { workspace = true }
 xxhash-rust = { workspace = true }

@@ -283,6 +283,67 @@ fn resolve_base_side(
     })
 }
 
+/// The policy that a policy pass evaluates in place of the policy of the
+/// head config.
+pub struct PolicySource<'a> {
+    /// The config that gives `boundaries`, `bannedDependencies` and
+    /// `rulePacks`.
+    pub config: &'a FallowConfig,
+    /// The root from which the pass reads the `rulePacks` files.
+    pub rule_pack_root: &'a Path,
+}
+
+/// Resolve a policy pass of `head`: a dead-code run on the head root with
+/// the head config, except `boundaries`, `bannedDependencies` and
+/// `rulePacks`, which come from `policy`. `None` keeps the head policy. The
+/// pass keeps the production mode of the head dead-code analysis, so two
+/// passes differ only in the policy.
+///
+/// # Errors
+///
+/// Returns a [`ResolveError`] when the policy does not validate, or as
+/// [`resolve_run`] does.
+pub fn resolve_policy_run(
+    head: &ResolvedRun,
+    policy: Option<&PolicySource<'_>>,
+) -> Result<ResolvedRun, ResolveError> {
+    let mut file = head.file.clone();
+    let rule_pack_root = policy.map(|policy| {
+        file.boundaries.clone_from(&policy.config.boundaries);
+        file.banned_dependencies
+            .clone_from(&policy.config.banned_dependencies);
+        file.rule_packs.clone_from(&policy.config.rule_packs);
+        policy.rule_pack_root
+    });
+    let origin = Origin::Flag("--base");
+    let mut inputs = (*head.inputs).clone();
+    keep_head_decisions(&mut inputs, head, origin);
+    inputs.selection = SelectionInput::Options {
+        dead_code: Some(true),
+        duplication: Some(false),
+        health: Some(false),
+        origin,
+    };
+    inputs.config_path = None;
+    inputs.config_fallback = ConfigFallback::Fail;
+    inputs.quiet = true;
+    let config_file = head.config_file.clone();
+    resolve_with(&inputs, rule_pack_root, |ctx, _| {
+        steps::validate_command_config(
+            ctx.inputs.command,
+            ctx.root,
+            ctx.rule_pack_root,
+            &file,
+            AnalysisSnapshot::Current,
+        )
+        .map_err(|err| ResolveError::ConfigInvalid {
+            file: config_file.value().clone(),
+            message: err.to_string(),
+        })?;
+        ctx.decide(file, config_file, false)
+    })
+}
+
 /// Give `inputs` the plan and the production modes of `head` as inputs of
 /// `origin`.
 fn keep_head_decisions(inputs: &mut RunInputs, head: &ResolvedRun, origin: Origin) {
