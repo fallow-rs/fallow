@@ -766,7 +766,6 @@ impl<'a> Worker<'a> {
         let attempt = match link.request(&request, watchdog) {
             Ok(Response::Run(result)) => match self.memo.modes.classified(job, tests, &result) {
                 Ok((status, killed_by)) => {
-                    self.note_partial_passes(tests, &result);
                     load_kill = is_load_kill(&result, status, killed_by.as_ref());
                     if bail && status == MutantStatus::Timeout {
                         loop_rest = loop_rest::unrun_after_loop(tests, &result);

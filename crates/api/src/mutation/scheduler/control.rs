@@ -257,10 +257,6 @@ pub(super) struct ControlMemo {
     /// The control result of each killer of a run of part of a test file,
     /// in a run of only that killer. See [`super::partial_kill`].
     partial: Mutex<FxHashMap<String, PartialCell>>,
-    /// For each test, the sets of earlier tests of its file that a mutant run
-    /// left out while the test passed. Each set is sorted, and no set holds
-    /// another set of the same test.
-    passed_without: Mutex<FxHashMap<String, Vec<Vec<String>>>>,
     pub(super) modes: super::modes::WorkerModeTally,
     pub(super) checks: super::worker_checks::WorkerChecks,
     pub(super) load: super::error_kill::LoadTracker,
@@ -299,37 +295,6 @@ impl ControlMemo {
             return Arc::new(Mutex::new(None));
         };
         Arc::clone(entries.entry(killer.to_owned()).or_default())
-    }
-
-    /// Keeps each test that passed without its left-out earlier tests.
-    pub(super) fn note_passes_without<'t>(
-        &self,
-        passes: impl Iterator<Item = (&'t str, Vec<String>)>,
-    ) {
-        let Ok(mut known) = self.passed_without.lock() else {
-            return;
-        };
-        for (test, mut missing) in passes {
-            missing.sort_unstable();
-            let sets = known.entry(test.to_owned()).or_default();
-            if sets.iter().any(|set| holds_all(set, &missing)) {
-                continue;
-            }
-            sets.retain(|set| !holds_all(&missing, set));
-            sets.push(missing);
-        }
-    }
-
-    /// True when `test` passed in a mutant run that left out each test of
-    /// `missing`, and maybe more.
-    pub(super) fn passed_without(&self, test: &str, missing: &[String]) -> bool {
-        let mut missing = missing.to_vec();
-        missing.sort_unstable();
-        self.passed_without.lock().is_ok_and(|known| {
-            known
-                .get(test)
-                .is_some_and(|sets| sets.iter().any(|set| holds_all(set, &missing)))
-        })
     }
 
     /// Marks `tests` as failed for `reason`. The first message of a test
@@ -382,11 +347,6 @@ impl ControlMemo {
             .map(|failed| failed.clone())
             .unwrap_or_default()
     }
-}
-
-/// True when the sorted `set` holds each test of the sorted `tests`.
-fn holds_all(set: &[String], tests: &[String]) -> bool {
-    tests.iter().all(|test| set.binary_search(test).is_ok())
 }
 
 /// Records `test` as a baseline failure of a restarted companion that

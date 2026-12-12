@@ -77,52 +77,51 @@ fn a_kill_by_the_first_test_of_its_file_needs_no_control_run() {
     .with_control(|_, run| Ok(order_dependent_control(run)));
     let outcome = run_schedule(&spawner, &plan(&["m0"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m0"), MutantStatus::Killed);
-    assert!(
-        spawner
-            .controls()
-            .iter()
-            .all(|(_, run)| run.test_ids == vec![tid("t1")]),
-        "only the check of the run path runs t1 with no mutant"
+    let controls: Vec<Vec<String>> = spawner
+        .controls()
+        .into_iter()
+        .map(|(_, run)| run.test_ids)
+        .collect();
+    assert_eq!(
+        controls,
+        vec![vec![tid("t1")]],
+        "only the check of the run path runs a test with no mutant"
     );
 }
 
 #[test]
-fn a_killer_that_passed_without_the_same_earlier_tests_needs_no_control_run() {
-    // m3 and m1 have the same covering test t2. m3 runs first and survives,
-    // so t2 passed without t1. The kill of m1 by t2 then keeps its status
-    // with no control run.
+fn a_left_out_test_that_the_companion_does_not_know_is_not_added_again() {
+    // The first companion exits during the run of m1. In the dry run of the
+    // second companion t1 fails, so that companion does not know t1. The
+    // kill of m1 by t2 cannot run with t1, so it stays after one run.
     let spawner = FakeSpawner::new(script(
-        |_| DryRunResult {
-            hits: BTreeMap::from([(tid("t2"), vec!["m3".to_owned(), "m1".to_owned()])]),
-            ..ordered_dry()
+        |index| {
+            let mut dry = ordered_dry();
+            if index > 0 {
+                dry.tests[0].status = TestStatus::Fail;
+            }
+            dry
         },
-        |_, run| {
-            Ok(if run.mutant_id.as_deref() == Some("m3") {
-                run_result(run, RunStatus::Survived, None)
-            } else {
-                run_result(run, RunStatus::Killed, Some(&tid("t2")))
-            })
+        |index, run| {
+            if index == 0 {
+                return Err(LinkFault::Protocol("the companion exited".to_owned()));
+            }
+            Ok(order_dependent_run(run))
         },
-    ));
-    let outcome = run_schedule(&spawner, &plan(&["m3", "m1"]), &config(1)).expect("run");
+    ))
+    .with_control(|index, run| {
+        Ok(if index == 0 {
+            passing_control(run)
+        } else {
+            order_dependent_control(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
-    let first_runs: Vec<Option<String>> = spawner
+    let runs = spawner
         .runs()
         .into_iter()
-        .map(|(_, run)| run.mutant_id)
-        .take(2)
-        .collect();
-    assert_eq!(
-        first_runs,
-        vec![Some("m3".to_owned()), Some("m1".to_owned())]
-    );
-    assert!(
-        spawner
-            .controls()
-            .iter()
-            .filter(|(_, run)| run.test_ids == vec![tid("t2")])
-            .count()
-            == 1,
-        "only the check of the run path runs t2 with no mutant"
-    );
+        .filter(|(index, _)| *index > 0)
+        .count();
+    assert_eq!(runs, 1, "one run of m1 in the second companion");
 }
