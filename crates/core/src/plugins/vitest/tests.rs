@@ -1822,7 +1822,9 @@ fn entry_globs(result: &PluginResult) -> Vec<&str> {
 }
 
 #[test]
-fn test_root_and_dir_prefix_the_includes() {
+fn test_dir_prefixes_the_includes_below_the_run_directory() {
+    // Vitest uses `test.dir` as it is, so a relative `dir` is relative to
+    // the directory that Vitest runs in, also next to a `test.root`.
     let result = resolve_at(
         "/project/vitest.config.ts",
         r#"export default {
@@ -1833,8 +1835,8 @@ fn test_root_and_dir_prefix_the_includes() {
     assert_eq!(
         entry_globs(&result),
         vec![
-            "app/tests/**/*.check.ts",
-            "app/tests/**/*.{bench,benchmark}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"
+            "tests/**/*.check.ts",
+            "tests/**/*.{bench,benchmark}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"
         ]
     );
 }
