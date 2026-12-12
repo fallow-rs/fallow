@@ -1420,6 +1420,9 @@ exception (see [Timeouts](#timeouts)).
   most one control run, so the check costs at most one run of one test for
   each distinct killing test. A test that passes alone needs no earlier
   test of its file, and the kill stays. When the test fails alone, the
+  scheduler runs it after each earlier test of its file, with no active
+  mutant, one time for each killing test. When it fails there too, it is a
+  baseline failure, and the mutant runs again without it. Otherwise the
   mutant runs again with the left-out earlier tests of the file, and that
   run decides the status. The test stays a covering test of each other
   mutant. A control run that times out or gives no result keeps the kill.
@@ -1897,7 +1900,9 @@ at least `--setup-timeout`. The scheduler uses control runs in two places:
      before it in the dry run of its file is no baseline failure (issue
      #6262). It can depend on the state of that earlier test, so it stays
      a covering test, and the check of a kill in a run of part of a test
-     file decides each of its kills. When this leaves each mutant without a test result,
+     file decides each of its kills. A run with `--kill-matrix-for`
+     targets keeps such a test as a baseline failure, because a target run
+     has no such check. When this leaves each mutant without a test result,
      the run exits `2` with `FALLOW_MUTATION_BASELINE_FAILED` (see Exit
      codes).
    - When tests ran and none failed, but the result is still not a pass

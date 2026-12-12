@@ -58,6 +58,10 @@ pub(super) enum PartialCheck {
     /// The attempt of the run with the left-out tests. Its own run already
     /// had each kill check.
     Rerun(Attempt),
+    /// The killer fails with no active mutant also after each earlier test
+    /// of its file. It is a baseline failure now, and the mutant runs again
+    /// without it.
+    Dropped,
 }
 
 impl Worker<'_> {
@@ -92,6 +96,9 @@ impl Worker<'_> {
             .collect();
         if missing.is_empty() || !self.fails_alone(killer, job, caps)? {
             return Ok(PartialCheck::Kept(attempt));
+        }
+        if self.fails_after_earlier(facts, killer, job, caps)? {
+            return Ok(PartialCheck::Dropped);
         }
         if reserve::expired(self.config) {
             return Ok(PartialCheck::Rerun(Attempt::decided(
@@ -142,17 +149,92 @@ impl Worker<'_> {
         }
         Ok(failed)
     }
+
+    /// True when `killer` fails in a control run of the tests that passed
+    /// before it in the dry run of its file, and `killer`. The killer is
+    /// then a baseline failure: it does not pass with no active mutant in
+    /// the order of the dry run. The memo gives each killer at most one such
+    /// control run. A fault, a timeout or a run with no result gives false.
+    fn fails_after_earlier(
+        &mut self,
+        facts: &DryRunFacts,
+        killer: &str,
+        job: &Job,
+        caps: Capabilities,
+    ) -> Result<bool, ScheduleError> {
+        let memo = self.memo;
+        let mut prefix: Vec<String> = facts
+            .left_out_before(&FxHashSet::default(), killer, |test| memo.is_failed(test))
+            .into_iter()
+            .filter(|test| self.known_tests.contains(test))
+            .collect();
+        prefix.push(killer.to_owned());
+        let cell = memo.prefix_cell(killer);
+        let Ok(mut known) = cell.lock() else {
+            return Ok(false);
+        };
+        if let Some(failed) = *known {
+            return Ok(failed);
+        }
+        if reserve::expired(self.config) {
+            return Ok(false);
+        }
+        let (outcome, ran) = self.control_run_in(&prefix, job, caps, false)?;
+        let failure = match &outcome {
+            ControlOutcome::Failed(fault) => fault
+                .failed_tests
+                .iter()
+                .find(|test| test.test_id == killer)
+                .cloned(),
+            ControlOutcome::Passed | ControlOutcome::Fault(_) | ControlOutcome::TimedOut(_) => None,
+        };
+        let decided = !matches!(outcome, ControlOutcome::Fault(_));
+        if decided && ran == prefix {
+            *known = Some(failure.is_some());
+        }
+        let failed = failure.is_some();
+        if let Some(failure) = failure {
+            memo.mark_failed(&[failure], CONTROL_RUN_FAILURE);
+        }
+        Ok(failed)
+    }
+
+    /// `tests` with the tests that passed before each of them in the dry run
+    /// of its file, that this companion knows, and that `tests` left out.
+    /// The added tests come first. A control run of the result runs each
+    /// test after the same tests as in the dry run.
+    pub(super) fn with_left_out(&self, tests: Vec<String>) -> Vec<String> {
+        let Some(facts) = self.facts else {
+            return tests;
+        };
+        let memo = self.memo;
+        let ran: FxHashSet<&str> = tests.iter().map(String::as_str).collect();
+        let mut added: Vec<String> = Vec::new();
+        for test in &tests {
+            for earlier in facts.left_out_before(&ran, test, |test| memo.is_failed(test)) {
+                if self.known_tests.contains(&earlier) && !added.contains(&earlier) {
+                    added.push(earlier);
+                }
+            }
+        }
+        added.extend(tests);
+        added
+    }
 }
 
-/// `job` with `missing` added to its tests, and a timeout and a loop budget
-/// for the added dry-run time.
+/// `job` with `missing` added before its tests, and a timeout and a loop
+/// budget for the added dry-run time. The added tests come first, so a
+/// control run of a prefix of the tests keeps them.
 fn widened(facts: &DryRunFacts, job: &Job, missing: Vec<String>) -> Job {
     let added: f64 = missing
         .iter()
         .filter_map(|test| facts.passing.get(test).map(|(_, duration)| *duration))
         .sum();
     let mut wide = job.clone();
-    wide.tests.extend(missing);
+    wide.tests = missing
+        .into_iter()
+        .chain(job.tests.iter().cloned())
+        .collect();
     wide.timeout_ms = job.timeout_ms.saturating_add(timeout_ms(added));
     wide.loop_budget_ms = loop_budget_ms(wide.timeout_ms);
     wide.estimate_ms = job.estimate_ms.saturating_add(timeout_ms(added));

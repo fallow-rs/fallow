@@ -841,6 +841,9 @@ impl<'a> Worker<'a> {
             .filter(|test| !self.memo.is_failed(test))
             .cloned()
             .collect();
+        // A test can depend on an earlier test of its file that the run left
+        // out, so the control runs each test after its earlier tests.
+        let tests = self.with_left_out(tests);
         if tests.is_empty() {
             let mut dropped = attempt.dropped_tests;
             dropped.extend(

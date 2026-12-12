@@ -142,3 +142,34 @@ fn a_test_that_fails_in_the_self_check_without_an_earlier_test_still_covers_its_
     assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
     assert!(outcome.baseline_failures.is_empty());
 }
+
+#[test]
+fn a_killer_that_fails_also_after_its_earlier_tests_is_a_baseline_failure() {
+    // t2 fails in each run after the dry run, also after t1. The self-check
+    // runs t2 without t1 and keeps it, but the control run of t1 and t2
+    // fails too, so t2 decides no kill.
+    let spawner = FakeSpawner::new(script(
+        |_| ordered_dry(),
+        |_, run| Ok(run_result(run, RunStatus::Killed, Some(&tid("t2")))),
+    ))
+    .with_control(|_, run| {
+        if !run.test_ids.contains(&tid("t2")) {
+            return Ok(passing_control(run));
+        }
+        let Response::Run(result) = run_result(run, RunStatus::Killed, Some(&tid("t2"))) else {
+            unreachable!("run_result gives a run response")
+        };
+        Ok(Response::Run(RunResult {
+            mutant_id: None,
+            ..result
+        }))
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
+    assert_eq!(status(&outcome, "m1"), MutantStatus::NoCoverage);
+    let failed: Vec<Option<String>> = outcome
+        .baseline_failures
+        .iter()
+        .map(|failure| failure.test_id.clone())
+        .collect();
+    assert_eq!(failed, vec![Some(tid("t2"))]);
+}

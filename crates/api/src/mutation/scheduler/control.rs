@@ -257,6 +257,9 @@ pub(super) struct ControlMemo {
     /// The control result of each killer of a run of part of a test file,
     /// in a run of only that killer. See [`super::partial_kill`].
     partial: Mutex<FxHashMap<String, PartialCell>>,
+    /// The control result of each such killer after each test that passed
+    /// before it in the dry run of its file.
+    prefix: Mutex<FxHashMap<String, PartialCell>>,
     pub(super) modes: super::modes::WorkerModeTally,
     pub(super) checks: super::worker_checks::WorkerChecks,
     pub(super) load: super::error_kill::LoadTracker,
@@ -295,6 +298,22 @@ impl ControlMemo {
             return Arc::new(Mutex::new(None));
         };
         Arc::clone(entries.entry(killer.to_owned()).or_default())
+    }
+
+    /// The cell of a killer after each earlier test of its file.
+    pub(super) fn prefix_cell(&self, killer: &str) -> PartialCell {
+        let Ok(mut entries) = self.prefix.lock() else {
+            return Arc::new(Mutex::new(None));
+        };
+        Arc::clone(entries.entry(killer.to_owned()).or_default())
+    }
+
+    /// Notes that `test` failed with no active mutant in a run without an
+    /// earlier test of its file, as a failed control run of `test` alone.
+    pub(super) fn note_fails_without_earlier(&self, test: &str) {
+        if let Ok(mut known) = self.partial_cell(test).lock() {
+            *known = Some(true);
+        }
     }
 
     /// Marks `tests` as failed for `reason`. The first message of a test

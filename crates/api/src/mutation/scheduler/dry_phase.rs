@@ -718,7 +718,16 @@ pub(super) fn checked_jobs(
     let links = with_known(links, facts);
     let files = phase_files(&jobs);
     let (links, failed) = self_check(runner, (&files, facts), context.ready, &jobs, links)?;
-    let failed = without_order_dependent(facts, jobs.first(), failed);
+    // A target job keeps its kills without the check of a kill in a run of
+    // part of a test file, so a failed test of a run with targets is dropped.
+    let first = jobs
+        .first()
+        .filter(|_| jobs.iter().all(|job| job.targets.is_empty()));
+    let (failed, kept) = split_order_dependent(facts, first, failed);
+    for test in &kept {
+        runner.memo.note_fails_without_earlier(&test.test_id);
+    }
+    runner.memo.mark_failed(&failed, CONTROL_RUN_FAILURE);
     let (jobs, links) = if failed.is_empty() {
         outcome.results.extend(first_jobs.results);
         outcome.cache_keys.extend(first_jobs.cache_keys);
@@ -743,28 +752,26 @@ pub(super) fn checked_jobs(
     Ok((jobs, files, links))
 }
 
-/// The tests of `failed` that ran in the self-check with each test that
-/// passed before them in the dry run of their file. A test that ran without
-/// such an earlier test can depend on its state, so its failure is no fact
-/// about the test (issue #6262). It stays a covering test, and the check of
-/// a kill in a run of part of a test file decides each of its kills.
-fn without_order_dependent(
+/// Splits `failed` into the tests that ran in the self-check with each test
+/// that passed before them in the dry run of their file, and the others. A
+/// test that ran without such an earlier test can depend on its state, so
+/// its failure is no fact about the test (issue #6262). It stays a covering
+/// test, and the check of a kill in a run of part of a test file decides
+/// each of its kills. With no `job`, each test is in the first list.
+fn split_order_dependent(
     facts: &DryRunFacts,
     job: Option<&Job>,
     failed: Vec<FailedTest>,
-) -> Vec<FailedTest> {
+) -> (Vec<FailedTest>, Vec<FailedTest>) {
     let Some(job) = job else {
-        return failed;
+        return (failed, Vec::new());
     };
     let ran: FxHashSet<&str> = job.tests.iter().map(String::as_str).collect();
-    failed
-        .into_iter()
-        .filter(|test| {
-            facts
-                .left_out_before(&ran, &test.test_id, |_| false)
-                .is_empty()
-        })
-        .collect()
+    failed.into_iter().partition(|test| {
+        facts
+            .left_out_before(&ran, &test.test_id, |_| false)
+            .is_empty()
+    })
 }
 
 /// The dry-run facts and the `--kill-matrix-for` test ids of the dry run,
