@@ -53,7 +53,7 @@ pub use fallow_mutation::{
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
 pub use probes::{PlanProbes, ProbedFile, outline_source};
-pub(crate) use runner_entry::runner_runs_test_entry;
+pub(crate) use runner_entry::{has_test_file_marker, runner_runs_test_entry};
 pub use skipped_tests::{SkipKind, SkippedTest};
 
 use crate::EngineError;

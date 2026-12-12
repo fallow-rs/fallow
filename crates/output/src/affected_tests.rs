@@ -17,8 +17,9 @@ pub struct AffectedTestsListing {
     pub base: String,
     /// True when the diff touches a file that can change the result of any
     /// test: a lockfile, a `package.json`, a test runner config, a test setup
-    /// file, a `.env` file, a deleted source file, or a source file with an
-    /// import that does not resolve. Run the full suite when this is true.
+    /// file, a module that a runner config or a setup file imports, a `.env`
+    /// file, a deleted source file, or a source file with an import that the
+    /// graph cannot follow. Run the full suite when this is true.
     pub full_run_required: bool,
     /// One row for each changed file that sets `full_run_required`.
     pub full_run_reasons: Vec<FullRunReasonOutput>,
@@ -29,9 +30,11 @@ pub struct AffectedTestsListing {
     pub tests: Vec<AffectedTestOutput>,
     /// Changed files that no selected test reaches, sorted by path.
     pub untested_changes: Vec<UntestedChangeOutput>,
-    /// Number of end-to-end spec files (Playwright, Cypress, WebdriverIO) in
-    /// the project. These specs test the app through a browser or a server,
-    /// not through imports, so the selection never includes them.
+    /// Number of end-to-end spec files in the project: tests of a Playwright,
+    /// Cypress, or WebdriverIO plugin that import that framework or sit below
+    /// an `e2e`, `cypress`, or `playwright` directory. These specs test the
+    /// app through a browser or a server, not through imports, so the
+    /// selection never includes them.
     pub e2e_spec_count: usize,
 }
 
@@ -62,16 +65,19 @@ pub enum FullRunReason {
     Lockfile,
     /// A `package.json` changed: dependencies, scripts, or `exports`.
     PackageManifest,
-    /// A test runner, bundler, or TypeScript config changed.
+    /// A test runner, bundler, or TypeScript config changed, or a module
+    /// that a runner config imports.
     RunnerConfig,
-    /// A setup file of the test runner changed. Each test loads it.
+    /// A setup or preload file of the test runner changed, or a module that
+    /// one imports. Each test loads it.
     SetupFile,
     /// A `.env` file changed. Tests can read it at run time.
     EnvFile,
     /// A source file was deleted. A test that imported it now fails to load.
     DeletedSource,
-    /// A changed source file has an import that does not resolve, so the
-    /// graph cannot tell which tests reach its target.
+    /// A changed source file has an import that does not resolve, or an
+    /// `import()` or `require()` with a computed specifier, so the graph
+    /// cannot tell which tests reach its target.
     UnresolvedImport,
 }
 

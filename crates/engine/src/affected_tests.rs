@@ -12,47 +12,18 @@ use std::path::{Path, PathBuf};
 
 use fallow_graph::graph::ModuleGraph;
 use fallow_output::{
-    AffectedTestOutput, AffectedTestsListing, FullRunReason, FullRunReasonOutput,
-    UntestedChangeOutput, UntestedChangeReason,
+    AffectedTestOutput, AffectedTestsListing, FullRunReasonOutput, UntestedChangeOutput,
+    UntestedChangeReason,
 };
 use fallow_types::discover::{EntryPoint, EntryPointSource, FileId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::session::AnalysisSession;
 
-/// Plugins whose test entry points are end-to-end specs. They test the app
-/// through a browser or a server, so an import path to a changed file says
-/// little about them.
-const E2E_PLUGINS: &[&str] = &["cypress", "playwright", "webdriverio"];
+#[path = "affected_tests_support.rs"]
+mod support;
 
-/// File names of package manager lockfiles.
-const LOCKFILE_NAMES: &[&str] = &[
-    "package-lock.json",
-    "npm-shrinkwrap.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lock",
-    "bun.lockb",
-];
-
-/// File-name stems of test runner and bundler configs. A file whose name is
-/// one of these stems followed by an extension is a runner config.
-const RUNNER_CONFIG_STEMS: &[&str] = &[
-    "vitest.config",
-    "vitest.workspace",
-    "vitest.projects",
-    "vite.config",
-    "jest.config",
-    "babel.config",
-];
-
-/// Exact file names of runner configs.
-const RUNNER_CONFIG_NAMES: &[&str] = &["bunfig.toml", ".babelrc", ".swcrc"];
-
-/// Extensions of the source files that the module graph reads.
-const SOURCE_EXTENSIONS: &[&str] = &[
-    "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "astro",
-];
+use support::{ChangedFile, RunnerSupport};
 
 /// The inputs of [`affected_tests_listing`].
 struct AffectedTestsInput<'a> {
@@ -64,9 +35,12 @@ struct AffectedTestsInput<'a> {
     entry_points: &'a [EntryPoint],
     /// Absolute paths of the changed files.
     changed: &'a [PathBuf],
-    /// The setup files of the test runner configs, absolute or relative to
-    /// `root`, with or without an extension.
+    /// The setup and preload files of the test runners, absolute or relative
+    /// to `root`, with or without an extension.
     setup_files: &'a [PathBuf],
+    /// The import specifiers of each module, when the analysis kept the
+    /// parsed modules.
+    imports: &'a FxHashMap<FileId, Vec<String>>,
     /// Files that hold an import that does not resolve.
     unresolved_import_files: &'a FxHashSet<PathBuf>,
     /// The test entry patterns that a test runner reads, when the plugin
@@ -104,6 +78,25 @@ pub fn affected_tests_for_session(
         .map_err(|error| crate::EngineError::new(error.message()))?;
     let mut setup_files = inventory.plugins.backend().setup_files();
     setup_files.extend(crate::core_backend::bun_preload_files(session.root()));
+    for workspace in session.workspaces() {
+        setup_files.extend(crate::core_backend::bun_preload_files(&workspace.root));
+    }
+    let imports: FxHashMap<FileId, Vec<String>> = artifacts
+        .modules
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|module| {
+            (
+                module.file_id,
+                module
+                    .imports
+                    .iter()
+                    .map(|import| import.source.clone())
+                    .collect(),
+            )
+        })
+        .collect();
     let test_includes = inventory.plugins.backend().test_includes();
     let unresolved_import_files: FxHashSet<PathBuf> = artifacts
         .results
@@ -117,6 +110,7 @@ pub fn affected_tests_for_session(
         entry_points: inventory.entry_points.as_deref().unwrap_or_default(),
         changed,
         setup_files: &setup_files,
+        imports: &imports,
         unresolved_import_files: &unresolved_import_files,
         test_includes: Some(&test_includes),
         base,
@@ -133,22 +127,35 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
         .map(|module| (module.path.as_path(), module.file_id))
         .collect();
     let sources = entry_sources(input.entry_points);
-    let (runner_tests, e2e_spec_count) = runner_tests(input, &ids_by_path);
+    let support = RunnerSupport::collect(graph, input.root, input.entry_points, input.setup_files);
+    let (runner_tests, e2e_spec_count) = runner_tests(input, &support);
 
-    let mut changed: Vec<&PathBuf> = input.changed.iter().collect();
+    // A changed file outside the root, such as a sibling package of the git
+    // repository, is not part of this project.
+    let mut changed: Vec<&PathBuf> = input
+        .changed
+        .iter()
+        .filter(|path| path.starts_with(input.root))
+        .collect();
     changed.sort();
     let mut full_run_reasons = Vec::new();
     let mut changed_modules: Vec<FileId> = Vec::new();
     let mut not_in_graph: Vec<&PathBuf> = Vec::new();
     for path in changed {
-        if let Some(reason) = full_run_reason(input, path) {
+        let module = ids_by_path.get(path.as_path()).copied();
+        let changed_file = ChangedFile {
+            path,
+            module,
+            unresolved_import: input.unresolved_import_files.contains(path.as_path()),
+        };
+        if let Some(reason) = support::full_run_reason(&support, &changed_file) {
             full_run_reasons.push(FullRunReasonOutput {
                 path: relative(path, input.root),
                 reason,
             });
         }
-        match ids_by_path.get(path.as_path()) {
-            Some(&id) => changed_modules.push(id),
+        match module {
+            Some(id) => changed_modules.push(id),
             None => not_in_graph.push(path),
         }
     }
@@ -200,43 +207,50 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
     }
 }
 
-/// The test entry points that a test runner runs, without end-to-end specs,
-/// and the number of end-to-end specs.
+/// The test entry points that a test runner runs, without end-to-end specs
+/// and without the setup files of the runners, and the number of end-to-end
+/// specs.
 fn runner_tests(
     input: &AffectedTestsInput<'_>,
-    ids_by_path: &FxHashMap<&Path, FileId>,
+    support: &RunnerSupport,
 ) -> (FxHashSet<FileId>, usize) {
     let graph = input.graph;
-    // An E2E plugin also seeds its config file as an entry point, so only
-    // its test entry points are specs.
-    let e2e: FxHashSet<&Path> = input
-        .entry_points
-        .iter()
-        .filter(|entry| is_e2e_source(&entry.source))
-        .map(|entry| entry.path.as_path())
-        .filter(|path| {
-            ids_by_path
-                .get(path)
-                .is_some_and(|id| graph.test_entry_points.contains(id))
-        })
-        .collect();
-    let runner_tests: FxHashSet<FileId> = graph
-        .test_entry_points
-        .iter()
-        .copied()
-        .filter(|&entry| {
-            graph
-                .module(entry)
-                .is_some_and(|module| !e2e.contains(module.path.as_path()))
-                && crate::mutation::runner_runs_test_entry(
-                    graph,
-                    input.root,
-                    input.test_includes,
-                    entry,
-                )
-        })
-        .collect();
-    (runner_tests, e2e.len())
+    let mut entries_by_path: FxHashMap<&Path, Vec<&EntryPoint>> = FxHashMap::default();
+    for entry in input.entry_points {
+        entries_by_path
+            .entry(entry.path.as_path())
+            .or_default()
+            .push(entry);
+    }
+    let mut e2e_spec_count = 0;
+    let mut runner_tests = FxHashSet::default();
+    for &entry in &graph.test_entry_points {
+        let Some(module) = graph.module(entry) else {
+            continue;
+        };
+        let declared = entries_by_path
+            .get(module.path.as_path())
+            .map_or(&[][..], Vec::as_slice);
+        if support::is_e2e_spec(
+            declared,
+            &module.path,
+            input.imports.get(&entry).map(Vec::as_slice),
+        ) {
+            e2e_spec_count += 1;
+            continue;
+        }
+        if !support.covers(entry)
+            && crate::mutation::runner_runs_test_entry(
+                graph,
+                input.root,
+                input.test_includes,
+                entry,
+            )
+        {
+            runner_tests.insert(entry);
+        }
+    }
+    (runner_tests, e2e_spec_count)
 }
 
 /// The runner tests that reach a changed module, sorted by path. A changed
@@ -248,6 +262,7 @@ fn selected_tests(
     changed_modules: &[FileId],
 ) -> Vec<AffectedTestOutput> {
     let reaching = input.graph.test_entry_points_reaching(changed_modules);
+    let masks = input.graph.test_entry_point_masks();
     let mut changed_by_test: FxHashMap<FileId, Vec<FileId>> = FxHashMap::default();
     for &changed_id in changed_modules {
         if runner_tests.contains(&changed_id) {
@@ -268,7 +283,11 @@ fn selected_tests(
         .filter_map(|(test, mut changed_ids)| {
             changed_ids.sort_unstable_by_key(|id| id.0);
             changed_ids.dedup();
-            affected_test(input, sources, test, &changed_ids)
+            let blocked: FxHashSet<FileId> = masks
+                .get(&test)
+                .map(|targets| targets.iter().copied().collect())
+                .unwrap_or_default();
+            affected_test(input, sources, test, &changed_ids, &blocked)
         })
         .collect();
     tests.sort_by(|a, b| a.path.cmp(&b.path));
@@ -293,10 +312,6 @@ fn entry_sources(entry_points: &[EntryPoint]) -> FxHashMap<&Path, String> {
     sources
 }
 
-fn is_e2e_source(source: &EntryPointSource) -> bool {
-    matches!(source, EntryPointSource::Plugin { name } if E2E_PLUGINS.contains(&name.as_str()))
-}
-
 /// One row of the selection: the test, the changed files that it reaches,
 /// and the shortest import chain to one of them.
 fn affected_test(
@@ -304,13 +319,15 @@ fn affected_test(
     sources: &FxHashMap<&Path, String>,
     test: FileId,
     changed_ids: &[FileId],
+    blocked: &FxHashSet<FileId>,
 ) -> Option<AffectedTestOutput> {
     let graph = input.graph;
     let module = graph.module(test)?;
-    // The import chain ignores `vi.mock` masks, so it can name a route that
-    // a mock replaces. The selection itself honours the masks.
+    // The chain never enters a module that the test replaces with a mock,
+    // the same rule as the selection.
+    let targets: FxHashSet<FileId> = changed_ids.iter().copied().collect();
     let mut chain = vec![test];
-    if let Some((_, hops)) = graph.shortest_import_path_to_any(test, changed_ids) {
+    if let Some((_, hops)) = graph.shortest_import_path_to_any(test, &targets, blocked) {
         chain.extend(hops.iter().map(|hop| hop.to));
     }
     let chain = chain
@@ -335,105 +352,15 @@ fn affected_test(
     })
 }
 
-/// Why a changed file requires the full suite, if it does.
-fn full_run_reason(input: &AffectedTestsInput<'_>, path: &Path) -> Option<FullRunReason> {
-    let name = path.file_name()?.to_str()?;
-    let lower = name.to_ascii_lowercase();
-    if LOCKFILE_NAMES.contains(&lower.as_str()) {
-        return Some(FullRunReason::Lockfile);
-    }
-    if lower == "package.json" {
-        return Some(FullRunReason::PackageManifest);
-    }
-    if lower == ".env" || lower.starts_with(".env.") {
-        return Some(FullRunReason::EnvFile);
-    }
-    if is_runner_config_name(&lower) {
-        return Some(FullRunReason::RunnerConfig);
-    }
-    if is_setup_file(input, path) {
-        return Some(FullRunReason::SetupFile);
-    }
-    let is_source = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension));
-    if is_source && !path.exists() {
-        return Some(FullRunReason::DeletedSource);
-    }
-    if input.unresolved_import_files.contains(path) {
-        return Some(FullRunReason::UnresolvedImport);
-    }
-    None
-}
-
-fn is_runner_config_name(lower: &str) -> bool {
-    if RUNNER_CONFIG_NAMES.contains(&lower) {
-        return true;
-    }
-    if lower.starts_with("tsconfig")
-        && Path::new(lower)
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
-    {
-        return true;
-    }
-    RUNNER_CONFIG_STEMS.iter().any(|stem| {
-        lower
-            .strip_prefix(stem)
-            .is_some_and(|rest| rest.starts_with('.') && !rest[1..].contains('/'))
-    })
-}
-
-/// True when `path` is a setup file of a test runner config. A setup file
-/// can be listed without its extension.
-fn is_setup_file(input: &AffectedTestsInput<'_>, path: &Path) -> bool {
-    let without_extension = path.with_extension("");
-    input.setup_files.iter().any(|setup| {
-        let setup = if setup.is_absolute() {
-            setup.clone()
-        } else {
-            input.root.join(setup)
-        };
-        let setup = normalize(&setup);
-        setup == path || setup == without_extension || setup.with_extension("") == without_extension
-    })
-}
-
-/// Remove `.` segments, so `root/./setup.ts` matches `root/setup.ts`.
-fn normalize(path: &Path) -> PathBuf {
-    path.components()
-        .filter(|component| !matches!(component, std::path::Component::CurDir))
-        .collect()
-}
-
+/// The root-relative path with `/` separators. A backslash in a file name
+/// on Unix stays, because it is part of the name.
 fn relative(path: &Path, root: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_runner_config_name;
-
-    #[test]
-    fn runner_config_names() {
-        for name in [
-            "vitest.config.ts",
-            "vitest.config.mts",
-            "vite.config.js",
-            "jest.config.cjs",
-            "vitest.workspace.ts",
-            "bunfig.toml",
-            "tsconfig.json",
-            "tsconfig.build.json",
-        ] {
-            assert!(is_runner_config_name(name), "{name}");
-        }
-        for name in ["vitest.ts", "config.ts", "vite.configs", "tsconfig.ts"] {
-            assert!(!is_runner_config_name(name), "{name}");
-        }
-    }
+    let Ok(relative) = path.strip_prefix(root) else {
+        return path.to_string_lossy().into_owned();
+    };
+    let segments: Vec<String> = relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    segments.join("/")
 }

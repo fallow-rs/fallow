@@ -61,7 +61,10 @@ pub struct FileImportBindings {
     pub reference_counts: FxHashMap<String, usize>,
 }
 
-fn parse_program<T: Send>(
+/// Parse `source` inside the nesting bound and run `f` on the program.
+/// Returns `None` when the source is too deep to parse safely or does not
+/// parse.
+pub(crate) fn parse_program<T: Send>(
     source: &str,
     source_type: SourceType,
     f: impl FnOnce(&Program<'_>) -> T + Send,

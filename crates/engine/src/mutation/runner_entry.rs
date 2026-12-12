@@ -63,7 +63,7 @@ fn is_bench_path(path: &str) -> bool {
 
 /// True when a lowercase file name matches a default test pattern of a
 /// supported runner.
-fn has_test_file_marker(name: &str) -> bool {
+pub fn has_test_file_marker(name: &str) -> bool {
     has_name_marker(name)
         || TEST_FILE_PREFIXES
             .iter()

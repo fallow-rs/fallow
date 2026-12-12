@@ -218,3 +218,112 @@ fn affected_tests_without_base_is_an_input_error() {
         output.stderr
     );
 }
+
+fn reasons(listing: &Value) -> Vec<(&str, &str)> {
+    listing["full_run_reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["path"].as_str().unwrap(),
+                row["reason"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_renamed_source_file_requires_a_full_run() {
+    let tmp = project();
+    git(tmp.path(), &["mv", "src/other.ts", "src/renamed.ts"]);
+    let listing = listing(tmp.path());
+    assert_eq!(
+        reasons(&listing),
+        [("src/other.ts", "deleted-source")],
+        "{listing}"
+    );
+}
+
+#[test]
+fn a_module_that_a_setup_file_imports_requires_a_full_run() {
+    let tmp = project();
+    write(
+        tmp.path(),
+        "vitest.config.ts",
+        "export default { test: { include: ['tests/**/*.test.ts'], setupFiles: ['./test/setup.ts'] } };\n",
+    );
+    write(tmp.path(), "test/setup.ts", "import './boot';\n");
+    write(tmp.path(), "test/boot.ts", "export const ready = true;\n");
+    commit_all(tmp.path(), "setup");
+    write(tmp.path(), "test/boot.ts", "export const ready = false;\n");
+    let listing = listing(tmp.path());
+    assert_eq!(
+        reasons(&listing),
+        [("test/boot.ts", "setup-file")],
+        "{listing}"
+    );
+}
+
+#[test]
+fn a_computed_dynamic_import_requires_a_full_run() {
+    let tmp = project();
+    write(
+        tmp.path(),
+        "src/other.ts",
+        "export const other = 1;\nexport const load = (name: string) => import(name);\n",
+    );
+    let listing = listing(tmp.path());
+    assert_eq!(
+        reasons(&listing),
+        [("src/other.ts", "unresolved-import")],
+        "{listing}"
+    );
+}
+
+#[test]
+fn production_mode_in_the_config_keeps_the_tests() {
+    let tmp = project();
+    write(tmp.path(), ".fallowrc.json", r#"{"production": true}"#);
+    commit_all(tmp.path(), "production");
+    write(tmp.path(), "src/other.ts", "export const other = 2;\n");
+    let listing = listing(tmp.path());
+    assert_eq!(test_paths(&listing), ["tests/other.test.ts"], "{listing}");
+}
+
+#[test]
+fn the_chain_avoids_a_module_that_the_test_mocks() {
+    let tmp = project();
+    write(tmp.path(), "src/base.ts", "export const base = 1;\n");
+    write(tmp.path(), "src/mid.ts", "export { base } from './base';\n");
+    write(
+        tmp.path(),
+        "src/long1.ts",
+        "export { base } from './long2';\n",
+    );
+    write(
+        tmp.path(),
+        "src/long2.ts",
+        "export { base } from './base';\n",
+    );
+    write(
+        tmp.path(),
+        "tests/base.test.ts",
+        "import { test, expect, vi } from 'vitest';\nimport { base as a } from '../src/mid';\n\
+         import { base as b } from '../src/long1';\nvi.mock('../src/mid', () => ({ base: 1 }));\n\
+         test('base', () => expect(a + b).toBe(2));\n",
+    );
+    commit_all(tmp.path(), "mocked route");
+    write(tmp.path(), "src/base.ts", "export const base = 2;\n");
+    let listing = listing(tmp.path());
+    assert_eq!(test_paths(&listing), ["tests/base.test.ts"], "{listing}");
+    assert_eq!(
+        listing["tests"][0]["chain"],
+        serde_json::json!([
+            "tests/base.test.ts",
+            "src/long1.ts",
+            "src/long2.ts",
+            "src/base.ts"
+        ])
+    );
+}

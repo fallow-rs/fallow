@@ -31,7 +31,15 @@ pub(super) fn collect(
             opts.output,
         )
     })?;
-    let changed: Vec<std::path::PathBuf> = changed.into_iter().collect();
+    // The name-only diff lists a renamed file under its new path. A test that
+    // still imports the old path breaks, so the old path counts as changed
+    // too: it no longer exists, which requires a full run.
+    let renamed =
+        fallow_engine::changed_files::try_get_renamed_files(opts.root, base).unwrap_or_default();
+    let mut changed: Vec<std::path::PathBuf> = changed.into_iter().collect();
+    changed.extend(renamed.into_iter().map(|rename| rename.from));
+    changed.sort();
+    changed.dedup();
     fallow_engine::affected_tests::affected_tests_for_session(session, &changed, base).map_err(
         |err| crate::error::emit_input_error(&format!("Analysis error: {err}"), opts.output),
     )

@@ -21,7 +21,7 @@ use std::collections::VecDeque;
 
 use fallow_types::discover::FileId;
 use fixedbitset::FixedBitSet;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::ModuleGraph;
 
@@ -119,25 +119,39 @@ impl ModuleGraph {
         to: FileId,
         eager_only: bool,
     ) -> Option<Vec<ImportPathHop>> {
+        if from == to {
+            return Some(Vec::new());
+        }
         if to.0 as usize >= self.modules.len() {
             return None;
         }
-        self.shortest_import_path_until(from, eager_only, |file| file == to)
+        self.shortest_import_path_until(from, eager_only, |file| file == to, |_| false)
             .map(|(_, hops)| hops)
     }
 
     /// The shortest import path from `from` to the nearest module of
-    /// `targets`, with that module. The search and its tie-break are those of
-    /// [`Self::shortest_import_path`], so among the nearest targets the one
-    /// on the lexicographically smallest `FileId` route wins. Returns `None`
-    /// when no target is reachable from `from`.
+    /// `targets`, with that module. The route never enters a module of
+    /// `blocked`, for example a module that a test replaces with a mock. The
+    /// search and its tie-break are those of [`Self::shortest_import_path`],
+    /// so among the nearest targets the one on the lexicographically smallest
+    /// `FileId` route wins. Returns `None` when no target is reachable from
+    /// `from`.
     #[must_use]
     pub fn shortest_import_path_to_any(
         &self,
         from: FileId,
-        targets: &[FileId],
+        targets: &FxHashSet<FileId>,
+        blocked: &FxHashSet<FileId>,
     ) -> Option<(FileId, Vec<ImportPathHop>)> {
-        self.shortest_import_path_until(from, false, |file| targets.contains(&file))
+        if from.0 as usize >= self.modules.len() {
+            return None;
+        }
+        self.shortest_import_path_until(
+            from,
+            false,
+            |file| targets.contains(&file),
+            |file| blocked.contains(&file),
+        )
     }
 
     fn shortest_import_path_until(
@@ -145,6 +159,7 @@ impl ModuleGraph {
         from: FileId,
         eager_only: bool,
         is_target: impl Fn(FileId) -> bool,
+        is_blocked: impl Fn(FileId) -> bool,
     ) -> Option<(FileId, Vec<ImportPathHop>)> {
         if is_target(from) {
             return Some((from, Vec::new()));
@@ -163,7 +178,7 @@ impl ModuleGraph {
         while let Some(current) = queue.pop_front() {
             for hop in self.ordered_outgoing_hops(current, eager_only) {
                 let idx = hop.to.0 as usize;
-                if idx >= capacity || visited.contains(idx) {
+                if idx >= capacity || visited.contains(idx) || is_blocked(hop.to) {
                     continue;
                 }
                 visited.insert(idx);

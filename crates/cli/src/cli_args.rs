@@ -748,10 +748,10 @@ pub enum Command {
         /// A fast advisory subset for a local run or a pre-push check, not a
         /// replacement for the full suite in CI. Stdout gets one test path per
         /// line, for `vitest run`, `node --test`, or `bun test`. When the diff
-        /// touches a lockfile, a `package.json`, a runner config, a setup file,
-        /// a `.env` file, a deleted source file, or a source file with an
-        /// unresolved import, stdout gets every test file and stderr names the
-        /// reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never
+        /// touches a lockfile, a `package.json`, a runner config, a setup file
+        /// or a module that one of them imports, a `.env` file, a deleted
+        /// source file, or a source file with an unresolved or computed import,
+        /// stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never
         /// listed. Requires `--base`; the other listing flags are refused.
         #[arg(long, help_heading = "Sections", conflicts_with_all = ["entry_points", "files", "plugins", "boundaries", "workspaces", "entry_weight"])]
         affected_tests: bool,

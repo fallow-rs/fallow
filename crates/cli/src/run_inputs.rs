@@ -352,6 +352,18 @@ pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
             );
         }
     }
+    // `list --affected-tests` reads the test files, which production mode
+    // removes, so the listing always analyzes the whole project.
+    if matches!(
+        cli.command,
+        Some(Command::List {
+            affected_tests: true,
+            ..
+        })
+    ) {
+        inputs.production = Some(given(false, "--affected-tests"));
+        inputs.production_dead_code = None;
+    }
     if cli.dupes_baseline.is_some() {
         inputs.analysis_flags.push((
             PlannedAnalysis::Duplication,
