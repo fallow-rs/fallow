@@ -89,6 +89,7 @@ pub fn collect_entry_points(
             plugin_result,
             config,
             discovered,
+            workspaces,
         ));
     }
     entries

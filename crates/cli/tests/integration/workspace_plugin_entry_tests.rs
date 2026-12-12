@@ -139,6 +139,86 @@ fn ignore_plugin_entries_keeps_files_that_an_import_reaches() {
     );
 }
 
+/// A root with Vitest, the workspace `packages/a`, and the nested workspace
+/// `packages/a/nested`. Each has a helper in `__tests__/` that nothing
+/// imports.
+fn nested_monorepo(root_package: &str, config: &str) -> TempDir {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(root, "package.json", root_package);
+    write(
+        root,
+        "packages/a/package.json",
+        r#"{ "name": "a", "main": "src/index.js", "workspaces": ["nested"], "devDependencies": { "vitest": "3.0.0" } }"#,
+    );
+    write(root, "packages/a/src/index.js", "export const a = 1;\n");
+    write(
+        root,
+        "packages/a/src/__tests__/one.js",
+        "export const one = 1;\n",
+    );
+    write(
+        root,
+        "packages/a/nested/package.json",
+        r#"{ "name": "nested", "main": "src/index.js" }"#,
+    );
+    write(
+        root,
+        "packages/a/nested/src/index.js",
+        "export const n = 1;\n",
+    );
+    write(
+        root,
+        "packages/a/nested/src/__tests__/one.js",
+        "export const one = 1;\n",
+    );
+    write(root, ".fallowrc.json", config);
+    dir
+}
+
+const NESTED_ROOT: &str = r#"{ "name": "mono", "private": true, "workspaces": ["packages/a", "packages/a/nested"], "devDependencies": { "vitest": "3.0.0" } }"#;
+
+#[test]
+fn a_parent_key_does_not_reach_a_nested_workspace_without_a_key() {
+    let dir = nested_monorepo(
+        NESTED_ROOT,
+        r#"{ "workspaces": { "settings": { "packages/a": { "ignorePluginEntries": ["**/__tests__/**"] } } } }"#,
+    );
+    assert_eq!(
+        unused_files(dir.path()),
+        vec!["packages/a/src/__tests__/one.js".to_string()]
+    );
+}
+
+#[test]
+fn a_nested_workspace_removes_a_pattern_of_its_parent_plugin_pass() {
+    let dir = nested_monorepo(
+        r#"{ "name": "mono", "private": true, "workspaces": ["packages/a", "packages/a/nested"] }"#,
+        r#"{ "workspaces": { "settings": { "packages/a/nested": { "ignorePluginEntries": ["**/__tests__/**"] } } } }"#,
+    );
+    assert_eq!(
+        unused_files(dir.path()),
+        vec!["packages/a/nested/src/__tests__/one.js".to_string()]
+    );
+}
+
+#[test]
+fn a_config_include_equal_to_a_default_pattern_stays() {
+    let dir = monorepo(
+        r#"{ "workspaces": { "settings": { "packages/a": { "ignorePluginEntries": ["*"] } } } }"#,
+    );
+    write(
+        dir.path(),
+        "vitest.config.ts",
+        "export default { test: { include: ['**/__tests__/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}'] } };\n",
+    );
+    let unused = unused_files(dir.path());
+    assert!(
+        !unused.contains(&"packages/a/src/__tests__/leftover.js".to_string()),
+        "{unused:?}"
+    );
+}
+
 fn run_with_default_log(root: &Path) -> CommandOutput {
     let mut cmd = std::process::Command::new(fallow_bin());
     cmd.env("NO_COLOR", "1")
@@ -161,7 +241,7 @@ fn an_item_that_removes_no_plugin_entry_warns() {
     let output = run_with_default_log(dir.path());
     assert!(
         output.stderr.contains(
-            "workspaces.settings['packages/a'].ignorePluginEntries item '**/__test__/**' removed no plugin entry point"
+            "workspaces.settings['packages/a'].ignorePluginEntries item '**/__test__/**' named no built-in plugin pattern"
         ),
         "stderr: {}",
         output.stderr

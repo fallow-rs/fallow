@@ -3,8 +3,10 @@
 //!
 //! A plugin that runs at the project root gives unprefixed patterns, such as
 //! `**/__tests__/**/*.{js,ts}`, which also match files inside each workspace.
-//! So the filter checks each matched file against the names of its deepest
-//! workspace, not the patterns of one workspace plugin pass.
+//! So the filter checks each matched file against the items of its deepest
+//! workspace, not the patterns of one workspace plugin pass. A rule carries
+//! the name that its plugin declares, before any workspace prefix, so the
+//! comparison does not depend on which pass gave the rule.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,9 +24,6 @@ pub(super) struct IgnoredPluginEntry {
 #[derive(Debug)]
 struct FilteredWorkspace {
     root: PathBuf,
-    /// The project-root-relative root with a trailing `/`, such as
-    /// `packages/a/`. A workspace plugin pass gives patterns with this prefix.
-    prefix: String,
     items: Vec<usize>,
 }
 
@@ -47,25 +46,23 @@ pub struct PluginEntryScope<'f> {
 }
 
 impl PluginEntryFilter {
-    /// Build the filter, or `None` when no selected workspace has an item.
-    /// `workspaces` holds each workspace root, its project-root-relative
-    /// path, and the items of the keys that select it.
+    /// Build the filter, or `None` when no workspace has an item.
+    /// `workspaces` holds each discovered workspace root with the items of
+    /// the keys that select it.
+    ///
+    /// A workspace without items stays in the ownership index, so a nested
+    /// workspace that no key selects never gets the items of its parent.
     pub(super) fn new(
         items: Vec<IgnoredPluginEntry>,
-        workspaces: Vec<(PathBuf, String, Vec<usize>)>,
+        workspaces: Vec<(PathBuf, Vec<usize>)>,
     ) -> Option<Self> {
-        let workspaces: Vec<FilteredWorkspace> = workspaces
-            .into_iter()
-            .filter(|(_, _, items)| !items.is_empty())
-            .map(|(root, relative, items)| FilteredWorkspace {
-                root,
-                prefix: format!("{relative}/"),
-                items,
-            })
-            .collect();
-        if workspaces.is_empty() {
+        if workspaces.iter().all(|(_, items)| items.is_empty()) {
             return None;
         }
+        let workspaces: Vec<FilteredWorkspace> = workspaces
+            .into_iter()
+            .map(|(root, items)| FilteredWorkspace { root, items })
+            .collect();
         let owners = WorkspaceOwners::from_roots(
             workspaces.iter().map(|workspace| workspace.root.as_path()),
         );
@@ -79,21 +76,23 @@ impl PluginEntryFilter {
     }
 
     /// The items for the file at `path`, from the deepest workspace that
-    /// holds it. A nested workspace does not get the items of its parent.
+    /// holds it, or `None` when that workspace has no item. A nested
+    /// workspace does not get the items of its parent.
     #[must_use]
     pub fn scope_of(&self, path: &Path) -> Option<PluginEntryScope<'_>> {
         let workspace = self
             .owners
             .owner_of(path)
-            .and_then(|index| self.workspaces.get(index))?;
+            .and_then(|index| self.workspaces.get(index))
+            .filter(|workspace| !workspace.items.is_empty())?;
         Some(PluginEntryScope {
             filter: self,
             workspace,
         })
     }
 
-    /// Warn once for each item that removed no plugin entry point in this
-    /// pass, for example a misspelled pattern.
+    /// Warn once for each item that named no rule that matched a file of its
+    /// workspace in this pass, for example a misspelled pattern.
     pub fn warn_unused(&self) {
         for (index, (item, hit)) in self.items.iter().zip(&self.hits).enumerate() {
             let selected = self
@@ -102,9 +101,8 @@ impl PluginEntryFilter {
                 .any(|workspace| workspace.items.contains(&index));
             if selected && !hit.load(Ordering::Relaxed) {
                 super::workspace_settings::warn_once(&format!(
-                    "workspaces.settings['{}'].ignorePluginEntries item '{}' removed no \
-                     plugin entry point. No built-in plugin pattern of the workspace has \
-                     this name, or a plugin config file replaced the pattern.",
+                    "workspaces.settings['{}'].ignorePluginEntries item '{}' named no \
+                     built-in plugin pattern that matched a file of the workspace.",
                     item.key, item.name
                 ));
             }
@@ -113,18 +111,13 @@ impl PluginEntryFilter {
 }
 
 impl PluginEntryScope<'_> {
-    /// Whether an item of this workspace names the plugin `pattern`.
-    ///
-    /// A pattern of a workspace plugin pass starts with the workspace root,
-    /// so the comparison drops that prefix first.
+    /// Whether an item of this workspace names the plugin pattern `name`, as
+    /// the plugin declares it before any workspace prefix.
     #[must_use]
-    pub fn removes(&self, pattern: &str) -> bool {
-        let pattern = pattern
-            .strip_prefix(self.workspace.prefix.as_str())
-            .unwrap_or(pattern);
+    pub fn removes(&self, name: &str) -> bool {
         let mut removed = false;
         for &index in &self.workspace.items {
-            if names_pattern(&self.filter.items[index].name, pattern) {
+            if names_pattern(&self.filter.items[index].name, name) {
                 self.filter.hits[index].store(true, Ordering::Relaxed);
                 removed = true;
             }
@@ -162,25 +155,27 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_prefix_is_dropped_before_the_comparison() {
+    fn a_nested_workspace_without_items_keeps_every_rule() {
         let filter = PluginEntryFilter::new(
             vec![IgnoredPluginEntry {
-                key: "packages/*".to_string(),
+                key: "packages/a".to_string(),
                 name: "**/fixtures/**".to_string(),
             }],
-            vec![(
-                PathBuf::from("/p/packages/a"),
-                "packages/a".to_string(),
-                vec![0],
-            )],
+            vec![
+                (PathBuf::from("/p/packages/a"), vec![0]),
+                (PathBuf::from("/p/packages/a/nested"), vec![]),
+            ],
         )
         .unwrap();
         let scope = filter
             .scope_of(Path::new("/p/packages/a/test/fixtures/x.js"))
             .unwrap();
-        assert!(scope.removes("packages/a/**/fixtures/**/*.{ts,js}"));
         assert!(scope.removes("**/fixtures/**/*.{ts,js}"));
-        assert!(!scope.removes("packages/a/src/**/*.test.ts"));
+        assert!(
+            filter
+                .scope_of(Path::new("/p/packages/a/nested/test/fixtures/x.js"))
+                .is_none()
+        );
         assert!(filter.scope_of(Path::new("/p/packages/b/x.js")).is_none());
     }
 }

@@ -1309,14 +1309,18 @@ global list did not hide.
 (`crates/core/src/discover/plugin_entries.rs`). A plugin at the project root
 gives unprefixed patterns that also match files in each workspace, so
 `ResolvedWorkspaceSettings::plugin_entry_filter` gives each matched file the
-items of its deepest workspace. An item names a plugin pattern by its full
-text or its folder part (`**/__tests__/**` for
-`**/__tests__/**/*.{js,ts}`), after the workspace prefix of the pattern is
-dropped. A named entry or fixture rule does not seed the file. The other
-rules that match the file still do, so a test file in `__tests__/` stays an
-entry point. Only the static entry and fixture patterns of a built-in plugin
-are removable (`mark_builtin_rules`). A pattern from a plugin config file,
-`alwaysUsed` rules and setup files are never removed. The filter uses the workspaces of the pass directly, because entry
+items of its deepest workspace. A workspace without items stays in the
+ownership index, so a nested workspace never gets the items of its parent.
+`collect_static_plugin_rules` records the declared pattern of each static
+entry rule in `PathRule::default_name`, and of each static fixture pattern in
+the third element of `fixture_patterns`. The workspace prefix does not change
+that name. An item names a rule by that full name or by its folder part
+(`**/__tests__/**` for `**/__tests__/**/*.{js,ts}`). A named rule does not
+seed the file. The other rules that match the file still do, so a test file
+in `__tests__/` stays an entry point. A rule from a plugin config file, an
+`alwaysUsed` rule and a setup file have no name, so they are never removed,
+also when their pattern text equals a static pattern. The filter uses the
+workspaces of the pass directly, because entry
 discovery runs before the dead-code pass binds the keys.
 
 `includeEntryExports` also changes the graph. A plain `export *` of an entry

@@ -928,8 +928,14 @@ pub(crate) fn discover_plugin_entry_points(
     plugin_result: &crate::plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
+    workspaces: &[WorkspaceInfo],
 ) -> Vec<EntryPoint> {
-    crate::core_backend::discover_plugin_entry_points(plugin_result.backend(), config, files)
+    crate::core_backend::discover_plugin_entry_points(
+        plugin_result.backend(),
+        config,
+        files,
+        workspaces,
+    )
 }
 
 #[cfg(test)]

@@ -116,7 +116,7 @@ fn plugin_entry_points_carry_correct_plugin_name() {
         .expect("external plugin registry should run");
 
     let entries =
-        fallow_core::discover::discover_plugin_entry_points(&plugin_result, &config, &files);
+        fallow_core::discover::discover_plugin_entry_points(&plugin_result, &config, &files, &[]);
 
     let home_entry = entries
         .iter()

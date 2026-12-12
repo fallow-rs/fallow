@@ -295,8 +295,14 @@ pub fn discover_plugin_entry_points(
     plugin_result: &BackendAggregatedPluginResult,
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
+    workspaces: &[WorkspaceInfo],
 ) -> Vec<EntryPoint> {
-    fallow_core::discover::discover_plugin_entry_points(&plugin_result.inner, config, files)
+    fallow_core::discover::discover_plugin_entry_points(
+        &plugin_result.inner,
+        config,
+        files,
+        workspaces,
+    )
 }
 
 pub fn prepare_dead_code_backend_prelude<'a>(

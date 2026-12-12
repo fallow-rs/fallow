@@ -43,14 +43,18 @@ pub fn discover_plugin_entry_points(
     plugin_result: &crate::plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
+    workspaces: &[WorkspaceInfo],
 ) -> Vec<EntryPoint> {
-    discover_plugin_entry_point_sets(plugin_result, config, files).all
+    discover_plugin_entry_point_sets_timed(plugin_result, config, files, workspaces)
+        .entries
+        .all
 }
 
 /// Discover plugin-derived entry points with runtime/test/support roles preserved.
 ///
 /// No workspace is known here, so `workspaces.settings[].ignorePluginEntries`
 /// removes nothing.
+#[cfg(test)]
 #[must_use]
 pub fn discover_plugin_entry_point_sets(
     plugin_result: &crate::plugins::AggregatedPluginResult,
@@ -88,17 +92,13 @@ pub fn discover_plugin_entry_point_sets_timed(
     let build_start = std::time::Instant::now();
     let relative_paths = relative_paths_for(files, &config.root);
     let production_skip = production_skipped_plugins(config);
-    let (glob_index, mut glob_meta) =
-        build_plugin_glob_meta(plugin_result, production_skip.as_ref());
+    let (glob_index, glob_meta) = build_plugin_glob_meta(plugin_result, production_skip.as_ref());
     let build_ms = build_start.elapsed().as_secs_f64() * 1000.0;
 
     let match_start = std::time::Instant::now();
     let filter = config
         .workspace_settings
         .plugin_entry_filter(&config.root, workspaces);
-    if filter.is_some() {
-        mark_builtin_rules(&mut glob_meta);
-    }
     if !glob_index.is_empty() {
         match_plugin_entry_files(
             &mut entries,
@@ -198,22 +198,22 @@ fn build_plugin_glob_meta<'a>(
         .discovered_always_used
         .iter()
         .chain(plugin_result.always_used.iter())
-        .map(|rule| (rule, ExportCheck::Public));
+        .map(|(pattern, pname)| (pattern, pname, None, ExportCheck::Public));
     let fixture_patterns = plugin_result
         .fixture_patterns
         .iter()
-        .map(|rule| (rule, ExportCheck::Fixture));
+        .map(|(pattern, pname, name)| (pattern, pname, name.as_deref(), ExportCheck::Fixture));
     let support_rules: Vec<_> = support_patterns.chain(fixture_patterns).collect();
     let support_globs: Vec<_> = support_rules
         .par_iter()
-        .map(|((pattern, _), _)| {
+        .map(|(pattern, _, _, _)| {
             (
                 fallow_config::compile_path_glob(pattern),
                 crate::plugins::entry_rule_glob(pattern),
             )
         })
         .collect();
-    for (((pattern, pname), export_check), (path_glob, entry_glob)) in
+    for ((pattern, pname, default_name, export_check), (path_glob, entry_glob)) in
         support_rules.into_iter().zip(support_globs)
     {
         let Ok(glob) = path_glob else {
@@ -253,8 +253,7 @@ fn build_plugin_glob_meta<'a>(
             plugin_name: pname,
             role: EntryPointRole::Support,
             production_excluded: false,
-            pattern: pattern.as_str(),
-            removable: false,
+            default_name,
             export_check,
         });
     }
@@ -262,36 +261,6 @@ fn build_plugin_glob_meta<'a>(
         PrefixGlobIndex::build(globs, "plugin entry pattern"),
         glob_meta,
     )
-}
-
-/// Mark each rule whose pattern is a static entry or fixture pattern of its
-/// built-in plugin as removable.
-///
-/// `ignorePluginEntries` turns off only these defaults. A pattern from a
-/// plugin config file, such as a Vitest `test.include`, describes the real
-/// setup of the project. `alwaysUsed` rules name config files and setup
-/// conventions. Neither is removable. A workspace plugin pass gives a static
-/// pattern behind a literal workspace prefix, such as
-/// `packages/a/**/__tests__/**/*.{js,ts}`.
-fn mark_builtin_rules(glob_meta: &mut [CompiledEntryRule<'_>]) {
-    let builtin = crate::plugins::registry::builtin_entry_and_fixture_patterns();
-    for rule in glob_meta {
-        rule.removable = builtin.get(rule.plugin_name).is_some_and(|patterns| {
-            patterns
-                .iter()
-                .any(|pattern| is_pattern_or_prefixed(rule.pattern, pattern))
-        });
-    }
-}
-
-/// Whether `candidate` is `pattern`, or `pattern` behind a workspace prefix
-/// without glob characters.
-fn is_pattern_or_prefixed(candidate: &str, pattern: &str) -> bool {
-    candidate == pattern
-        || candidate
-            .strip_suffix(pattern)
-            .and_then(|head| head.strip_suffix('/'))
-            .is_some_and(|head| !head.is_empty() && !head.contains(['*', '?', '[', '{']))
 }
 
 /// The compiled plugin globs of one pass and the `ignorePluginEntries`
@@ -321,8 +290,9 @@ fn match_plugin_entry_files(
                 .and_then(|filter| filter.scope_of(&files[idx].path))
             {
                 matches.retain(|&match_idx| {
-                    let rule = &glob_meta[match_idx];
-                    !(rule.removable && scope.removes(rule.pattern))
+                    glob_meta[match_idx]
+                        .default_name
+                        .is_none_or(|name| !scope.removes(name))
                 });
             }
             (!matches.is_empty()).then_some((idx, matches))
@@ -484,12 +454,10 @@ struct CompiledEntryRule<'a> {
     /// A user `support` entry rule in production mode. See
     /// [`production_skipped_plugins`].
     production_excluded: bool,
-    /// The pattern of the rule, as the plugin gave it.
-    pattern: &'a str,
-    /// A static entry or fixture pattern of a built-in plugin, which
-    /// `workspaces.settings[].ignorePluginEntries` can remove. See
-    /// [`mark_builtin_rules`].
-    removable: bool,
+    /// The name of a static entry or fixture pattern of a built-in plugin,
+    /// which `workspaces.settings[].ignorePluginEntries` can remove. See
+    /// [`crate::plugins::PathRule::default_name`].
+    default_name: Option<&'a str>,
     export_check: ExportCheck,
 }
 
@@ -559,8 +527,7 @@ fn compile_entry_rule<'a>(
         plugin_name,
         role,
         production_excluded: false,
-        pattern: rule.pattern.as_str(),
-        removable: false,
+        default_name: rule.default_name.as_deref(),
         export_check: if rule.fixture_like {
             ExportCheck::FixtureLike
         } else {

@@ -104,7 +104,8 @@ fn collect_static_plugin_rules(
     pname: &str,
     result: &mut AggregatedPluginResult,
 ) {
-    for rule in plugin.entry_pattern_rules() {
+    for mut rule in plugin.entry_pattern_rules() {
+        rule.default_name = Some(rule.pattern.clone());
         result.entry_patterns.push((rule, pname.to_string()));
     }
     for pat in plugin.config_patterns() {
@@ -148,9 +149,11 @@ fn collect_static_plugin_rules(
         .framework_class_member_contracts
         .extend(plugin.framework_class_member_contracts());
     for pat in plugin.fixture_glob_patterns() {
-        result
-            .fixture_patterns
-            .push(((*pat).to_string(), pname.to_string()));
+        result.fixture_patterns.push((
+            (*pat).to_string(),
+            pname.to_string(),
+            Some((*pat).to_string()),
+        ));
     }
 }
 
@@ -1015,7 +1018,7 @@ fn merge_plugin_result_fields(
         plugin_result
             .fixture_patterns
             .into_iter()
-            .map(|p| (p, pname.to_string())),
+            .map(|p| (p, pname.to_string(), None)),
     );
     result
         .scss_include_paths

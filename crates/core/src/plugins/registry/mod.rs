@@ -42,25 +42,6 @@ pub fn builtin_plugin_names() -> Vec<&'static str> {
         .collect()
 }
 
-/// The static entry and fixture patterns of each built-in plugin, by plugin
-/// name. A plugin config file can add other patterns, and
-/// `workspaces.settings[].ignorePluginEntries` does not remove those.
-#[must_use]
-pub(crate) fn builtin_entry_and_fixture_patterns() -> FxHashMap<&'static str, Vec<&'static str>> {
-    builtin::create_builtin_plugins()
-        .iter()
-        .map(|plugin| {
-            let patterns = plugin
-                .entry_patterns()
-                .iter()
-                .chain(plugin.fixture_glob_patterns())
-                .copied()
-                .collect();
-            (plugin.name(), patterns)
-        })
-        .collect()
-}
-
 /// Config file globs that any built-in framework plugin can read, sorted and
 /// without duplicates. A pattern is relative to the directory the plugin
 /// searches, so a caller that matches root-relative paths also tries it
@@ -562,8 +543,11 @@ pub struct AggregatedPluginResult {
     /// package where it is active: an empty string for the root project, the
     /// workspace prefix for a workspace package.
     pub active_plugin_scopes: Vec<(String, String)>,
-    /// Test fixture glob patterns from active plugins: (pattern, plugin_name).
-    pub fixture_patterns: Vec<(String, String)>,
+    /// Test fixture glob patterns from active plugins: (pattern, plugin_name,
+    /// default name). The default name is the static pattern of a built-in
+    /// plugin before a workspace prefix, and `None` for a pattern from a
+    /// config file. See [`PathRule::default_name`].
+    pub fixture_patterns: Vec<(String, String, Option<String>)>,
     /// Absolute directories contributed by plugins that should be searched
     /// when resolving SCSS/Sass `@import`/`@use` specifiers. Populated from
     /// Angular's `stylePreprocessorOptions.includePaths` and equivalent
@@ -702,7 +686,7 @@ impl AggregatedPluginResult {
         for (pat, _) in &mut self.discovered_always_used {
             *pat = prefix_if_needed(pat, ws_prefix);
         }
-        for (pat, _) in &mut self.fixture_patterns {
+        for (pat, _, _) in &mut self.fixture_patterns {
             *pat = prefix_if_needed(pat, ws_prefix);
         }
         for rule in &mut self.used_exports {

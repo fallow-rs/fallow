@@ -382,7 +382,7 @@ impl ResolvedWorkspaceSettings {
                         first_item[index]..first_item[index] + key.ignore_plugin_entries.len()
                     })
                     .collect();
-                Some((workspace.root.clone(), relative, indices))
+                Some((workspace.root.clone(), indices))
             })
             .collect();
         PluginEntryFilter::new(items, bound)
