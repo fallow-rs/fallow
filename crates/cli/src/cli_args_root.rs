@@ -165,7 +165,8 @@ pub struct Cli {
     /// Report only findings in files changed since this git ref (for example `main` or `HEAD~5`).
     ///
     /// Replaces any per-package refs configured under `workspaces.changedSince`
-    /// for this run.
+    /// for this run. On `fallow list --entry-weight`, compares the eager
+    /// closure of each runtime entry with this ref instead.
     #[arg(long, visible_alias = "base", global = true, help_heading = "Scope")]
     pub changed_since: Option<String>,
 

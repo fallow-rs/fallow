@@ -7,6 +7,9 @@ use crate::report::format_display_path;
 use fallow_api::{BoundaryData, ListJsonEnvelope, ListJsonOutputInput};
 use fallow_output::{WorkspaceInfo, display_text};
 
+#[path = "list_entry_weight_base.rs"]
+mod entry_weight_base;
+
 pub struct ListOptions<'a> {
     pub root: &'a std::path::Path,
     pub output: OutputFormat,
@@ -20,6 +23,9 @@ pub struct ListOptions<'a> {
     pub entry_weight: bool,
     /// Regression baseline flags for `--entry-weight`; `None` ignores them.
     pub entry_weight_gate: Option<crate::regression::EntryWeightGate<'a>>,
+    /// `--base <REF>` of `--entry-weight`: compare the eager closure of each
+    /// runtime entry with this git ref. `None` skips the comparison.
+    pub entry_weight_base: Option<&'a str>,
     /// The resolved run of the command. `None` in a benchmark hook, which
     /// loads the config without production mode.
     pub run: crate::cli_production::DeadCodeRun<'a>,
@@ -118,6 +124,7 @@ pub fn benchmark_list_json(
         workspaces: false,
         entry_weight: false,
         entry_weight_gate: None,
+        entry_weight_base: None,
         run: crate::cli_production::DeadCodeRun::resolved(&run),
         scope: None,
     };
@@ -156,6 +163,7 @@ pub fn benchmark_list_boundaries_json(
         workspaces: false,
         entry_weight: false,
         entry_weight_gate: None,
+        entry_weight_base: None,
         run: crate::cli_production::DeadCodeRun::resolved(&run),
         scope: None,
     };
@@ -260,6 +268,8 @@ fn collect_list_data(
     let entry_weight = match (opts.entry_weight, session.as_ref()) {
         (true, Some(session)) => Some(collect_entry_weight(
             opts,
+            config,
+            run,
             session,
             all_entry_points.as_deref().unwrap_or_default(),
         )?),
@@ -301,20 +311,38 @@ fn collect_list_data(
 
 /// Compute the startup import weight of each runtime entry point. The
 /// positional scope keeps the entries inside it; the graph stays whole.
+///
+/// With `--base`, the listing also compares the eager closure of each
+/// runtime entry with the base revision.
 fn collect_entry_weight(
     opts: &ListOptions<'_>,
+    config: &fallow_config::ResolvedConfig,
+    run: fallow_engine::resolved_run::Runnable<'_>,
     session: &fallow_engine::session::AnalysisSession,
     entry_points: &[fallow_engine::discover::EntryPoint],
 ) -> Result<fallow_output::EntryWeightListing, ExitCode> {
-    let mut listing = fallow_engine::entry_weight::compute_entry_weight(session, entry_points)
-        .map_err(|err| {
-            crate::error::emit_input_error(&format!("Analysis error: {err}"), opts.output)
-        })?;
+    let (mut listing, graph) =
+        fallow_engine::entry_weight::compute_entry_weight(session, entry_points).map_err(
+            |err| crate::error::emit_input_error(&format!("Analysis error: {err}"), opts.output),
+        )?;
+    if let Some(base_ref) = opts.entry_weight_base {
+        let input = entry_weight_base::BaseComparisonInput {
+            head_run: run.run(),
+            config,
+            head_graph: &graph,
+            base_ref,
+        };
+        let comparison = entry_weight_base::compare_with_base(&input)
+            .map_err(|message| crate::error::emit_input_error(&message, opts.output))?;
+        listing.base_comparison = Some(comparison);
+    }
     if let Some(scope) = opts.scope.as_deref() {
-        listing
-            .entries
-            .retain(|entry| crate::scope_path::scope_covers(scope, &opts.root.join(&entry.path)));
+        let covers = |path: &str| crate::scope_path::scope_covers(scope, &opts.root.join(path));
+        listing.entries.retain(|entry| covers(&entry.path));
         listing.entry_count = listing.entries.len();
+        if let Some(comparison) = listing.base_comparison.as_mut() {
+            comparison.entries.retain(|entry| covers(&entry.selector));
+        }
     }
     Ok(listing)
 }
@@ -785,6 +813,35 @@ fn print_entry_weight_human(weight: &fallow_output::EntryWeightListing) {
     if let Some(regression) = &weight.regression {
         print_entry_weight_regression_human(regression);
     }
+    if let Some(comparison) = &weight.base_comparison {
+        print_entry_weight_base_human(comparison);
+    }
+}
+
+/// Human-mode render for the comparison with `--base`. An entry without an
+/// eager change counts in one closing line.
+fn print_entry_weight_base_human(comparison: &fallow_output::EntryWeightBaseComparison) {
+    eprintln!(
+        "Eager closure change since {} (project modules, static imports)",
+        display_text(&comparison.base_ref)
+    );
+    let unchanged = |entry: &&fallow_output::CriticalEntry| {
+        entry.status == fallow_output::CriticalEntryStatus::Measured
+            && entry.added_eager_count == Some(0)
+            && entry.removed_eager_count == Some(0)
+    };
+    for entry in comparison.entries.iter().filter(|entry| !unchanged(entry)) {
+        for line in crate::audit::critical_entries::entry_lines(entry, "") {
+            crate::report::sink::stdoutln!("{}", display_text(&line));
+        }
+    }
+    let quiet = comparison.entries.iter().filter(unchanged).count();
+    if quiet > 0 {
+        crate::report::sink::stdoutln!(
+            "{quiet} {} with no eager change",
+            if quiet == 1 { "entry" } else { "entries" }
+        );
+    }
 }
 
 /// Human-mode render for the entry weight regression comparison.
@@ -1070,6 +1127,7 @@ mod tests {
             workspaces: false,
             entry_weight: false,
             entry_weight_gate: None,
+            entry_weight_base: None,
             run: crate::cli_production::DeadCodeRun::resolved(crate::cli_production::test_run(
                 &crate::cli_production::crate_dir(),
                 fallow_config::CommandKind::List,

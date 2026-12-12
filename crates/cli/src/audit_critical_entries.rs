@@ -90,17 +90,17 @@ pub(super) fn base_selectors(
 }
 
 /// The inputs of one comparison.
-pub(super) struct CompareInput<'a> {
-    pub(super) selectors: &'a [String],
+pub struct CompareInput<'a> {
+    pub selectors: &'a [String],
     /// The head side. `None` when the audit ran no analysis.
-    pub(super) head: Option<&'a CriticalEntrySide>,
+    pub head: Option<&'a CriticalEntrySide>,
     /// The primary base side and the side of each inherited base. `None`
     /// when the audit has no base snapshot.
-    pub(super) base: Option<(&'a CriticalEntrySide, &'a [Option<CriticalEntrySide>])>,
+    pub base: Option<(&'a CriticalEntrySide, &'a [Option<CriticalEntrySide>])>,
     /// Root-relative paths of the changed files.
-    pub(super) changed: &'a FxHashSet<String>,
+    pub changed: &'a FxHashSet<String>,
     /// Root of the head checkout, to read the import lines of the witnesses.
-    pub(super) root: &'a Path,
+    pub root: &'a Path,
 }
 
 /// The report of an audit, or `None` off the brief path or without
@@ -137,7 +137,7 @@ pub(super) fn report(
 }
 
 /// Compare the head side with the base sides, one row per selector.
-pub(super) fn compare(input: &CompareInput<'_>) -> CriticalEntriesReport {
+pub fn compare(input: &CompareInput<'_>) -> CriticalEntriesReport {
     let entries = input
         .selectors
         .iter()
@@ -367,25 +367,32 @@ pub fn human_lines(report: Option<&CriticalEntriesReport>) -> Vec<String> {
     };
     let mut lines = vec!["  critical entries:".to_string()];
     for entry in &report.entries {
-        lines.push(format!("    {}", summary_line(entry)));
-        for module in entry.added_eager.iter().flatten() {
-            let via = module.new_edge.as_ref().map_or_else(String::new, |edge| {
-                let line = edge
-                    .line
-                    .map_or_else(String::new, |line| format!(":{line}"));
-                format!("  via {}{line}", edge.importer)
-            });
-            lines.push(format!("      + {}{via}", module.path));
-        }
-        for module in entry.removed_eager.iter().flatten() {
-            lines.push(format!("      - {}", module.path));
-        }
-        let shown = entry.added_eager.as_ref().map_or(0, Vec::len)
-            + entry.removed_eager.as_ref().map_or(0, Vec::len);
-        let total = entry.added_eager_count.unwrap_or(0) + entry.removed_eager_count.unwrap_or(0);
-        if total > shown {
-            lines.push(format!("      ... {} more not listed", total - shown));
-        }
+        lines.extend(entry_lines(entry, "    "));
+    }
+    lines
+}
+
+/// The human lines of one entry: the summary line, then one line for each
+/// listed added and removed module. Each line starts with `indent`.
+pub fn entry_lines(entry: &CriticalEntry, indent: &str) -> Vec<String> {
+    let mut lines = vec![format!("{indent}{}", summary_line(entry))];
+    for module in entry.added_eager.iter().flatten() {
+        let via = module.new_edge.as_ref().map_or_else(String::new, |edge| {
+            let line = edge
+                .line
+                .map_or_else(String::new, |line| format!(":{line}"));
+            format!("  via {}{line}", edge.importer)
+        });
+        lines.push(format!("{indent}  + {}{via}", module.path));
+    }
+    for module in entry.removed_eager.iter().flatten() {
+        lines.push(format!("{indent}  - {}", module.path));
+    }
+    let shown = entry.added_eager.as_ref().map_or(0, Vec::len)
+        + entry.removed_eager.as_ref().map_or(0, Vec::len);
+    let total = entry.added_eager_count.unwrap_or(0) + entry.removed_eager_count.unwrap_or(0);
+    if total > shown {
+        lines.push(format!("{indent}  ... {} more not listed", total - shown));
     }
     lines
 }

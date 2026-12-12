@@ -97,6 +97,22 @@ pub(super) fn worktree_run(
     side_run(head, root, opts, origin, AnalysisSnapshot::Base)
 }
 
+/// The run of a base worktree at `root` outside an audit: the inputs of
+/// `head` on `root`, with the config file of the head run. `fallow list
+/// --entry-weight --base` uses it. The run keeps its caches in the cache
+/// directory of the worktree.
+///
+/// # Errors
+///
+/// Returns the resolve error of the base run.
+pub fn base_worktree_run(
+    head: &ResolvedRun,
+    root: &Path,
+    no_cache: bool,
+) -> Result<ResolvedRun, ResolveError> {
+    worktree_side_run(head, root, no_cache, "--base", AnalysisSnapshot::Base)
+}
+
 /// The run of the staged side of `audit --staged`. The staged side holds the
 /// change, so it is validated as the current revision.
 ///

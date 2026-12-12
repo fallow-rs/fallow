@@ -12,7 +12,7 @@ Inspect discovered files, entry points, detected frameworks, and architecture bo
 | `--plugins` | `bool` | `false` | Show active plugins |
 | `--boundaries` | `bool` | `false` | Show architecture boundary zones, rules, and file counts per zone |
 | `--workspaces` | `bool` | `false` | Show monorepo workspaces and discovery diagnostics (malformed `package.json`, unmatched globs, or missing `tsconfig` references) |
-| `--entry-weight` | `bool` | `false` | Show the startup import weight of each runtime entry point in source bytes (not bundle size). Reports modules and source bytes loaded eagerly before the entry point runs, modules behind `import()` or workers, packages on the startup path, and single imports that keep the most bytes eager. Source bytes include types and comments; imports without the `type` keyword count as eager even if TypeScript erases them at build time. |
+| `--entry-weight` | `bool` | `false` | Show the startup import weight of each runtime entry point in source bytes (not bundle size). Reports modules and source bytes loaded eagerly before the entry point runs, modules behind `import()` or workers, packages on the startup path, and single imports that keep the most bytes eager. Source bytes include types and comments; imports without the `type` keyword count as eager even if TypeScript erases them at build time. With `--base <REF>`, the listing also compares the eager closure of each runtime entry with the merge base of REF and HEAD, by module path. Fallow then also analyzes that commit in a temporary git worktree, which adds the time of a second analysis and of the checkout. |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md).
 <!-- generated:flags:list:end -->

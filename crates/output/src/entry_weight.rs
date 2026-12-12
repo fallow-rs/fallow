@@ -34,6 +34,28 @@ pub struct EntryWeightListing {
     /// with entry weights was loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regression: Option<EntryWeightRegression>,
+    /// Comparison of the eager closure of each entry with a base revision;
+    /// present when the run has `--base <REF>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_comparison: Option<EntryWeightBaseComparison>,
+}
+
+/// `entry_weight.base_comparison` of `fallow list --entry-weight --base <REF>`.
+///
+/// Each row compares the eager closure of one runtime entry on the base
+/// revision with the eager closure on the working tree, by root-relative
+/// path. The rows cover the runtime entries of both revisions. The
+/// comparison reports static reachability of project modules only and never
+/// changes the exit code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct EntryWeightBaseComparison {
+    /// The git ref of the base revision, as the command line gave it.
+    pub base_ref: String,
+    /// One row for each runtime entry, sorted by `selector`. `selector` is
+    /// the root-relative path of the entry on the working tree, or on the
+    /// base revision for an entry that only the base has.
+    pub entries: Vec<crate::CriticalEntry>,
 }
 
 /// Startup import weight of one runtime entry point.

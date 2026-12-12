@@ -248,6 +248,7 @@ mod tests {
             entry_count: entries.len(),
             entries,
             regression: None,
+            base_comparison: None,
         }
     }
 

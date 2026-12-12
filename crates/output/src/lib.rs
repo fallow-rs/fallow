@@ -264,8 +264,8 @@ pub use dupes::{
     write_dupes_json_output,
 };
 pub use entry_weight::{
-    DominatingImportOutput, EagerPackageOutput, EntryWeightDelta, EntryWeightListing,
-    EntryWeightOutput, EntryWeightRegression, EntryWeightUnit,
+    DominatingImportOutput, EagerPackageOutput, EntryWeightBaseComparison, EntryWeightDelta,
+    EntryWeightListing, EntryWeightOutput, EntryWeightRegression, EntryWeightUnit,
 };
 pub use fallow_report_protocol::ErrorOutput;
 pub use fallow_report_protocol::exit_code;

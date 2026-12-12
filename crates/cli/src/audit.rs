@@ -342,7 +342,7 @@ use dead_code::{CheckPass, run_audit_check_and_dupes, validate_audit_type_aware_
 mod in_memory_base;
 use in_memory_base::run_audit_head_analyses;
 #[path = "audit_runs.rs"]
-mod runs;
+pub mod runs;
 
 #[path = "audit_manifest_deltas.rs"]
 pub mod manifest_deltas;

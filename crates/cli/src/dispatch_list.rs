@@ -90,6 +90,14 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
     } else {
         None
     };
+    // `--base` (`--changed-since`) compares the entry weights with a base
+    // revision. The other listings have no use for it.
+    let entry_weight_base = cli.changed_since.as_deref().filter(|_| args.entry_weight);
+    if cli.changed_since.is_some() && !args.entry_weight && !args.workspaces {
+        eprintln!(
+            "Warning: `fallow list` uses --base only with --entry-weight; the listing ignores it"
+        );
+    }
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
@@ -110,6 +118,7 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         workspaces: args.workspaces,
         entry_weight: args.entry_weight,
         entry_weight_gate,
+        entry_weight_base,
         run: DeadCodeRun::new(&quiet, &pending),
         scope: args.scope.clone(),
     })
