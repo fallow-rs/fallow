@@ -36,9 +36,9 @@ impl Job {
     /// callers give a `limit_ms` of at least [`Job::watchdog_ms`], so the
     /// timeout does not get shorter.
     fn within(&self, limit_ms: u64) -> Self {
-        let fixed = self.setup_ms + WATCHDOG_GRACE_MS;
+        let per_pass = limit_ms.saturating_sub(WATCHDOG_GRACE_MS) / self.run_passes();
         Self {
-            timeout_ms: limit_ms.saturating_sub(fixed),
+            timeout_ms: per_pass.saturating_sub(self.setup_ms),
             ..self.clone()
         }
     }
@@ -58,6 +58,8 @@ impl Job {
         if self.watchdog_ms() <= left {
             return Some(self.clone());
         }
+        // The window below is for one pass of the tests.
+        let left = left.saturating_sub(WATCHDOG_GRACE_MS) / self.run_passes() + WATCHDOG_GRACE_MS;
         let base_watchdog = base_timeout
             .saturating_add(base_setup)
             .saturating_add(WATCHDOG_GRACE_MS);
@@ -202,6 +204,7 @@ mod tests {
             load_widened_from: None,
             error_kill_retry: false,
             partial_stages: false,
+            isolate_passing_batches: false,
         }
     }
 

@@ -67,6 +67,13 @@ pub struct RunRequest {
     /// tests. `None` sends no field: each test file gets its own worker.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker_mode: Option<RunWorkerMode>,
+    /// When a process of more than one test file passes with the mutant
+    /// active, the companion runs each of these files again in a process of
+    /// its own, and these runs decide. An earlier file can leave global
+    /// state that hides a kill in a later file (issue #6280). `false` sends
+    /// no field. A runner that runs each file alone ignores it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub isolate_passing_batches: bool,
 }
 
 /// The body of a `check_workers` request: run `test_ids` with no active
@@ -396,6 +403,11 @@ pub struct RunResult {
     /// has one mode leaves it out.
     #[serde(default)]
     pub worker_mode: Option<RunWorkerMode>,
+    /// True when a process of more than one test file passed and the status
+    /// comes from the runs of each file alone that `isolate_passing_batches`
+    /// asked for.
+    #[serde(default)]
+    pub isolated_after_pass: bool,
 }
 
 /// How a run used worker processes.
@@ -884,6 +896,7 @@ mod tests {
             loop_budget_ms: Some(650),
             bail: true,
             worker_mode: None,
+            isolate_passing_batches: false,
         })
         .to_line(1, 3);
         assert_eq!(
@@ -897,6 +910,7 @@ mod tests {
             loop_budget_ms: None,
             bail: true,
             worker_mode: None,
+            isolate_passing_batches: false,
         })
         .to_line(1, 4);
         assert_eq!(

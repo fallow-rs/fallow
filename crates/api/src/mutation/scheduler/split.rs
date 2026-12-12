@@ -333,6 +333,7 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
         load_widened_from: None,
         error_kill_retry: job.error_kill_retry,
         partial_stages: job.partial_stages,
+        isolate_passing_batches: job.isolate_passing_batches,
     }
 }
 
@@ -555,6 +556,7 @@ mod tests {
             load_widened_from: None,
             error_kill_retry: false,
             partial_stages: false,
+            isolate_passing_batches: false,
         }
     }
 

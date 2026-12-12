@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow mutation` no longer reports a false survivor when an earlier `bun test` file hides a kill.** The `bun test` adapter runs the covering files of a mutant in one process. An earlier file could leave global state, for example an environment variable, that made a later test pass with the mutant active. The mutant was then `survived` in one file order and `killed` in another. Now the retry of each survivor and the target-first run of `--kill-matrix-for` check a process of more than one file that passes: each file of that process runs again alone, and these runs decide. A kill in these runs is `killed` when the tests of its file pass alone with no active mutant. (Closes [#6280](https://github.com/fallow-rs/fallow/issues/6280))

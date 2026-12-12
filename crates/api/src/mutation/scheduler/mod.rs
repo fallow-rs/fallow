@@ -33,6 +33,7 @@ mod dry_facts;
 mod dry_phase;
 mod dry_store;
 mod error_kill;
+mod isolated_kill;
 mod issues;
 mod jobs;
 mod kill_order;
@@ -492,6 +493,12 @@ struct Job {
     /// True when `--mutant-time-cap` stopped this job before all covering
     /// tests ran, so its `tests` are a strict subset of its covering tests.
     partial_stages: bool,
+    /// The run asks the companion to run each test file alone when a
+    /// process of more than one file passes (issue #6280). Set for the retry
+    /// of a survivor and for the target run of the target-first mode. A
+    /// static survivor gets no retry, so it keeps the result of its batches:
+    /// the runs of each file alone cost as much as its first run again.
+    isolate_passing_batches: bool,
 }
 
 impl Job {
@@ -507,8 +514,16 @@ impl Job {
     }
 
     /// The watchdog wait: `timeout_ms`, the file setup time and the grace.
+    /// A run with `isolate_passing_batches` can run its tests twice: once in
+    /// a process of more files and once with each file alone, so it gets the
+    /// test and setup time twice.
     fn watchdog_ms(&self) -> u64 {
-        self.timeout_ms + self.setup_ms + WATCHDOG_GRACE_MS
+        (self.timeout_ms + self.setup_ms).saturating_mul(self.run_passes()) + WATCHDOG_GRACE_MS
+    }
+
+    /// How many times one run can run the tests of the job.
+    const fn run_passes(&self) -> u64 {
+        if self.isolate_passing_batches { 2 } else { 1 }
     }
 
     /// The job for the retry of a timeout, with twice the test and setup
@@ -525,6 +540,7 @@ impl Job {
     /// set, when the job has one. The test files and the cache key stay the
     /// same, because the set has only tests of the same files.
     fn for_confirmation(mut self) -> Self {
+        self.isolate_passing_batches = true;
         if let Some((tests, timeout_ms)) = self.confirmation.take() {
             self.first_tests = std::mem::replace(&mut self.tests, tests);
             let extra = self.retry_extra_ms.saturating_mul(3).div_ceil(2);
@@ -576,6 +592,9 @@ struct Attempt {
     synthetic_survivor: bool,
     /// The cap facts when `--mutant-time-cap` left the mutant `pending`.
     capped: Option<Box<CappedMutant>>,
+    /// True when the runs of each test file alone decided the status after a
+    /// process of more than one file passed (issue #6280).
+    isolated_after_pass: bool,
     /// True when the attempt ended in a timeout without running each covering
     /// test of the job (for example when the time budget skipped the post-loop
     /// follow-up). Such a timeout is not cached under the full key.
@@ -751,6 +770,7 @@ impl<'a> Worker<'a> {
             loop_budget_ms: Some(job.loop_budget_ms),
             bail,
             worker_mode,
+            isolate_passing_batches: job.isolate_passing_batches,
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let Some(link) = self.link.as_mut() else {
@@ -929,7 +949,7 @@ impl<'a> Worker<'a> {
                 let mut fault = Attempt::runtime_error(
                     job,
                     format!(
-                        "the run killed the mutant with a test that the first run did not execute, and the control run of the same tests gave no result: {detail}"
+                        "the run killed the mutant in a context that the first run did not have, and the control run of the same tests gave no result: {detail}"
                     ),
                     None,
                 );
@@ -1069,6 +1089,7 @@ impl<'a> Worker<'a> {
             loop_budget_ms: None,
             bail: false,
             worker_mode: None,
+            isolate_passing_batches: false,
         });
         let watchdog = Duration::from_millis(timeout_ms + job.setup_ms + WATCHDOG_GRACE_MS);
         let Some(link) = self.link.as_mut() else {

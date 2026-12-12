@@ -1083,6 +1083,7 @@ fn execute_adopted_attempt(
         loop_budget_ms: None,
         bail: true,
         worker_mode: None,
+        isolate_passing_batches: false,
     });
     let run_deadline = Instant::now().checked_add(remaining_cap(config, watchdog));
     match link.request_until(&run_req, watchdog, run_deadline) {

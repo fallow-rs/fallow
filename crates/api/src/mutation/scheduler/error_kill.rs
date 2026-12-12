@@ -145,6 +145,11 @@ impl Worker<'_> {
                 self.confirm_load_kill(job, tests, caps, attempt)?,
             ));
         }
+        if attempt.status == MutantStatus::Killed && attempt.isolated_after_pass {
+            return Ok(ErrorKillCheck::Kept(
+                self.confirm_isolated_kill(job, tests, caps, attempt)?,
+            ));
+        }
         if attempt.status == MutantStatus::Killed && job.is_new_killer(attempt.killed_by.as_ref()) {
             return Ok(ErrorKillCheck::Kept(
                 self.confirm_new_killer(job, tests, caps, attempt)?,
