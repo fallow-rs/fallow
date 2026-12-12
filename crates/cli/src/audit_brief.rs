@@ -396,6 +396,9 @@ fn build_partition_facts(result: &AuditResult) -> PartitionFacts {
 
 #[path = "audit_brief_branching.rs"]
 mod branching;
+#[cfg(test)]
+use branching::branching_human_lines;
+use branching::print_branching_human;
 #[path = "audit_brief_deltas_human.rs"]
 pub mod deltas_human;
 use deltas_human::print_deltas_human;
@@ -457,6 +460,7 @@ pub fn build_brief_output_with_diff(
         routing: result.routing.clone().unwrap_or_default(),
         ownership: result.ownership.clone(),
         decisions: result.decision_surface.clone().unwrap_or_default(),
+        critical_entries: result.critical_entries.clone(),
     }
 }
 
@@ -568,6 +572,9 @@ fn print_brief_human(
         crate::audit::cleared_complexity::print_brief(brief.cleared_complexity.as_ref());
         print_partition_human(&brief.partition);
         print_impact_closure_human(&brief.impact_closure);
+        for line in crate::audit::critical_entries::human_lines(brief.critical_entries.as_ref()) {
+            eprintln!("{line}");
+        }
         for line in test_reach_lines(brief.test_reach.as_ref()) {
             eprintln!("{line}");
         }
@@ -582,41 +589,6 @@ fn print_brief_human(
     // when the underlying verdict is a fail. Headers stay off (the brief owns its
     // own header line above).
     crate::audit::print_audit_findings(result, quiet, explain, false);
-}
-
-/// The brief lines naming the files that split in place, or `None` when none
-/// did.
-///
-/// Split out from the printer so the wording and the width are testable: every
-/// line has to hold under 80 columns, and the brief has no other place where a
-/// reader meets the phrase "branch point".
-fn branching_human_lines(report: Option<&fallow_output::BranchingReport>) -> Option<Vec<String>> {
-    let report = report.filter(|report| report.is_reportable())?;
-    // States what was measured. Concluding "this was split" would overclaim:
-    // the peak is a file-level maximum, so it can also fall because the largest
-    // function left the file while other functions arrived.
-    let mut lines =
-        vec!["  branching: branching about level, more functions, smaller peak".to_string()];
-    for split in report.split_in_place.iter().take(2) {
-        lines.push(format!("         {}", elide_path(&split.path, 71)));
-        lines.push(format!(
-            "           {} to {} branch points, {} to {} functions, peak {} to {}",
-            split.branch_points_before,
-            split.branch_points_after,
-            split.functions_before,
-            split.functions_after,
-            split.peak_before,
-            split.peak_after,
-        ));
-    }
-    let remaining = report.split_in_place.len().saturating_sub(2);
-    if remaining > 0 {
-        lines.push(format!(
-            "         and {remaining} more file{}",
-            crate::report::plural(remaining)
-        ));
-    }
-    Some(lines)
 }
 
 /// Shorten a path from the left, keeping the file name, so a deep path cannot
@@ -634,19 +606,6 @@ fn elide_path(path: &str, budget: usize) -> String {
         .rev()
         .collect();
     format!(".../{tail}")
-}
-
-/// Print branching conservation on the human brief. Caller has already gated on
-/// `!quiet`. Renders nothing unless a file demonstrably split in place: the set
-/// totals are context, and every sibling section is silent when it has nothing
-/// to say.
-fn print_branching_human(report: Option<&fallow_output::BranchingReport>) {
-    let Some(lines) = branching_human_lines(report) else {
-        return;
-    };
-    for line in lines {
-        eprintln!("{line}");
-    }
 }
 
 /// Print the Stage 2 partition + order on the human brief: the by-module units

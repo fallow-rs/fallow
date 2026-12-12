@@ -90,6 +90,19 @@ impl ModuleGraph {
         }
     }
 
+    /// The modules that a runtime entry point loads at runtime, on any
+    /// thread, in ascending `FileId` order. Unlike the runtime-reachable
+    /// flag of a module, a type-only import never counts, because it loads
+    /// nothing.
+    #[must_use]
+    pub fn runtime_loaded_modules(&self) -> Vec<FileId> {
+        let mut seeds: Vec<FileId> = self.runtime_entry_points.iter().copied().collect();
+        seeds.sort_unstable_by_key(|id| id.0);
+        set_members(&self.symbol_closure(&seeds, |symbol| {
+            !symbol.is_type_only && symbol.loads_target() && symbol.load_kind().runs_at_runtime()
+        }))
+    }
+
     /// The import edges that each keep a subtree of the eager closure eager,
     /// ordered by exclusive weight (heaviest first), then exclusive module
     /// count, then importer and target `FileId`.

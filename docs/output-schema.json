@@ -21759,6 +21759,17 @@
             }
           ],
           "description": "How tests reach the value exports that the diff changes. Advisory,\nnever gates. Absent when the diff changes no value export or no diff\nis known."
+        },
+        "critical_entries": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CriticalEntriesReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Changes of the eager closure of each entry that `--critical-entry`\nselects. Advisory, never gates. Absent without the flag."
         }
       },
       "required": [
@@ -24678,6 +24689,17 @@
             }
           ],
           "description": "How tests reach the value exports that the diff changes. Advisory,\nnever gates. Absent when the diff changes no value export or no diff\nis known."
+        },
+        "critical_entries": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CriticalEntriesReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Changes of the eager closure of each entry that `--critical-entry`\nselects. Advisory, never gates. Absent without the flag."
         },
         "kind": {
           "type": "string",
@@ -45205,6 +45227,262 @@
         }
       ],
       "description": "How a change of a gate setting or a seal affects the gates."
+    },
+    "CriticalEntriesReport": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CriticalEntry"
+          },
+          "description": "One row for each selector, in the order of the flags."
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "description": "The brief section of `--critical-entry`."
+    },
+    "CriticalEntry": {
+      "type": "object",
+      "properties": {
+        "selector": {
+          "type": "string",
+          "description": "The selector as the run normalized it: a path relative to the project\nroot, with forward slashes."
+        },
+        "status": {
+          "description": "How the selector matched the two revisions.",
+          "$ref": "#/definitions/CriticalEntryStatus"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CriticalEntryNotMeasuredReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the run did not compare the entry. Present only when `status` is\n`not_measured`."
+        },
+        "base_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The module that the selector matched on the base revision, after the\nrename map of the change."
+        },
+        "head_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The module that the selector matched on the head revision."
+        },
+        "base_eager_modules": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Modules in the eager closure on the base revision, the entry included."
+        },
+        "head_eager_modules": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Modules in the eager closure on the head revision, the entry included."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The modules that match the selector without an extension. Present\nonly when `status` is `ambiguous`. Sorted."
+        },
+        "added_eager_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of modules that are eager on head and not eager on base.\nPresent only when `status` is `measured`."
+        },
+        "added_eager": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/AddedEagerModule"
+          },
+          "description": "The first `CRITICAL_ENTRY_LIST_CAP` added modules, sorted by path."
+        },
+        "removed_eager_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of modules that are eager on base and not eager on head.\nPresent only when `status` is `measured`."
+        },
+        "removed_eager": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/EagerModule"
+          },
+          "description": "The first `CRITICAL_ENTRY_LIST_CAP` removed modules, sorted by path."
+        },
+        "changed_eager_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of changed files that are eager on both revisions. Present\nonly when `status` is `measured`."
+        },
+        "changed_eager": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/EagerModule"
+          },
+          "description": "The first `CRITICAL_ENTRY_LIST_CAP` changed eager modules, sorted by\npath."
+        }
+      },
+      "required": [
+        "selector",
+        "status"
+      ],
+      "description": "The result of one selector."
+    },
+    "CriticalEntryStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "measured",
+          "description": "One module matches on each revision, and a runtime entry point\nloads it at runtime on head. The module lists compare the two closures."
+        },
+        {
+          "type": "string",
+          "const": "added_entry",
+          "description": "The module matches on head only."
+        },
+        {
+          "type": "string",
+          "const": "removed_entry",
+          "description": "The module matches on base only."
+        },
+        {
+          "type": "string",
+          "const": "unresolved",
+          "description": "No module matches on either revision."
+        },
+        {
+          "type": "string",
+          "const": "unreachable",
+          "description": "One module matches on head, but no runtime entry point loads it. A\nroute over type-only imports loads nothing."
+        },
+        {
+          "type": "string",
+          "const": "ambiguous",
+          "description": "More than one module matches the selector without an extension."
+        },
+        {
+          "type": "string",
+          "const": "not_measured",
+          "description": "The run has no module graph for one revision."
+        }
+      ],
+      "description": "How one selector matched the two revisions."
+    },
+    "CriticalEntryNotMeasuredReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "no_analysis",
+          "description": "The change has no changed file, so the audit ran no analysis."
+        },
+        {
+          "type": "string",
+          "const": "no_base",
+          "description": "The audit has no base snapshot, for example because the base pass was\nskipped or failed."
+        }
+      ],
+      "description": "Why the run did not compare an entry."
+    },
+    "AddedEagerModule": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Root-relative path."
+        },
+        "witness": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One shortest eager import chain on head, from the entry to the module.\nEach item is a root-relative path. The first item is the entry."
+        },
+        "new_edge": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NewEagerEdge"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The import after the last module on the witness that a base loads\neagerly. Its importer was eager on base and its target was not, so\nthis import brought the target into the closure."
+        }
+      },
+      "required": [
+        "path",
+        "witness"
+      ],
+      "description": "A module that is eager on head and was not eager on base."
+    },
+    "NewEagerEdge": {
+      "type": "object",
+      "properties": {
+        "importer": {
+          "type": "string",
+          "description": "Root-relative path of the importing module."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based line of the import in `importer`. Absent for an import without\na binding span, such as `export * from`."
+        },
+        "target": {
+          "type": "string",
+          "description": "Root-relative path of the imported module."
+        }
+      },
+      "required": [
+        "importer",
+        "target"
+      ],
+      "description": "One import that brought a module into the eager closure."
+    },
+    "EagerModule": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Root-relative path."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "description": "A module that is eager on one revision."
     }
   }
 }

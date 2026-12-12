@@ -649,6 +649,10 @@ pub struct ReviewBriefOutput<Focus, Weakening, Routing, Decisions> {
     /// is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_reach: Option<crate::TestReachFacts>,
+    /// Changes of the eager closure of each entry that `--critical-entry`
+    /// selects. Advisory, never gates. Absent without the flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_entries: Option<crate::CriticalEntriesReport>,
 }
 
 /// The standard audit brief payload shape used by the CLI, schema emitter,
@@ -797,6 +801,10 @@ pub struct ReviewBriefWireOutput<
     /// is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_reach: Option<crate::TestReachFacts>,
+    /// Changes of the eager closure of each entry that `--critical-entry`
+    /// selects. Advisory, never gates. Absent without the flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_entries: Option<crate::CriticalEntriesReport>,
 }
 
 /// CLI-built audit subreports that are embedded in the audit brief envelope.
@@ -877,6 +885,7 @@ where
         branching: brief.branching,
         cleared_complexity: brief.cleared_complexity,
         test_reach: brief.test_reach,
+        critical_entries: brief.critical_entries,
     })
 }
 
@@ -952,6 +961,7 @@ mod tests {
             branching,
             cleared_complexity: None,
             test_reach: None,
+            critical_entries: None,
             schema_version: ReviewBriefSchemaVersion::default(),
             version: "1.2.3".to_string(),
             command: "audit-brief".to_string(),

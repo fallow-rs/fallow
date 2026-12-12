@@ -141,6 +141,8 @@ fn populate_head_brief_facts(
         opts.root,
     ));
     check.partition_order = compute_brief_partition_order(opts.root, check, changed_files);
+    check.critical_entries =
+        super::critical_entries::side_from_check(check, opts.critical_entries, true);
     check.focus_facts = compute_brief_focus_facts(opts.root, check, changed_files);
     check.export_lines = compute_brief_export_lines(opts.root, check, changed_files);
     let diff_evidence = changed_since
@@ -595,6 +597,7 @@ fn compute_in_memory_base_snapshot(
         config: base_config,
         public_api: base_public_api,
         public_api_consumers: base_public_api_consumers,
+        critical_entries: base_critical_entries,
         unscoped_keys: base_unscoped_keys,
         shared_parse,
     } = prepare_base_dead_code(opts, &base_opts, base_dead_code, ws_roots.as_ref(), focus);
@@ -629,6 +632,7 @@ fn compute_in_memory_base_snapshot(
             public_api_signatures_fell_back: false,
             own_config_unused_code: None,
             unscoped_keys: Some(&base_unscoped_keys),
+            critical_entries: base_critical_entries.as_ref(),
         }),
         duplication: base_dupes.as_ref().map(|analysis| DuplicationView {
             clone_groups: analysis.report.clone_groups.iter().collect(),
@@ -648,6 +652,7 @@ struct PreparedBaseDeadCode {
     config: fallow_config::ResolvedConfig,
     public_api: Option<FxHashSet<String>>,
     public_api_consumers: Option<rustc_hash::FxHashMap<String, Vec<String>>>,
+    critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
     unscoped_keys: UnscopedKeys,
     shared_parse: Option<fallow_engine::health::HealthSharedParseData>,
 }
@@ -700,6 +705,14 @@ fn prepare_base_dead_code(
             &config.root,
         )
     });
+    let critical_entries = (opts.brief && !opts.critical_entries.is_empty()).then(|| {
+        fallow_engine::critical_entries::critical_entry_side(
+            &base_dead_code.graph,
+            &config.root,
+            opts.critical_entries,
+            false,
+        )
+    });
     let shared_parse = opts
         .analyses
         .health
@@ -722,6 +735,7 @@ fn prepare_base_dead_code(
         config,
         public_api,
         public_api_consumers,
+        critical_entries,
         unscoped_keys,
         shared_parse,
     }

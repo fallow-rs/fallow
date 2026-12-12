@@ -39,6 +39,7 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
         mark_viewed,
         show_cleared,
         show_deprioritized,
+        critical_entry,
         path,
         ..
     } = command
@@ -49,6 +50,11 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
     // The walkthrough flags imply the brief path (the guide digest + the
     // graph-snapshot pin are brief-path data).
     let brief = brief || walkthrough_guide || walkthrough || walkthrough_file.is_some();
+
+    let critical_entries = match critical_entry_selectors(&critical_entry, brief, dispatch.output) {
+        Ok(selectors) => selectors,
+        Err(code) => return code,
+    };
 
     let scope = match crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)
     {
@@ -87,6 +93,7 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
         mark_viewed,
         show_cleared,
         show_deprioritized,
+        critical_entries,
         scope,
         staged_host: None,
     };
@@ -94,4 +101,40 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
         return super::audit_staged::dispatch_staged_audit(dispatch, args);
     }
     dispatch_audit(dispatch, &args)
+}
+
+/// The normalized `--critical-entry` selectors.
+///
+/// # Errors
+///
+/// Gives exit code 2 for a selector outside the review brief, and for an
+/// empty selector.
+fn critical_entry_selectors(
+    raw: &[String],
+    brief: bool,
+    output: fallow_config::OutputFormat,
+) -> Result<Vec<String>, ExitCode> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !brief {
+        return Err(crate::error::emit_input_error(
+            "--critical-entry needs the review brief: add --brief, or run fallow review",
+            output,
+        ));
+    }
+    let mut selectors = Vec::with_capacity(raw.len());
+    for selector in raw {
+        let normalized = fallow_engine::critical_entries::normalize_critical_entry(selector);
+        if normalized.is_empty() {
+            return Err(crate::error::emit_input_error(
+                "--critical-entry needs a file path relative to the project root",
+                output,
+            ));
+        }
+        if !selectors.contains(&normalized) {
+            selectors.push(normalized);
+        }
+    }
+    Ok(selectors)
 }

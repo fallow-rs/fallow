@@ -441,6 +441,9 @@ pub struct CheckResult {
     /// Boundary-edge and cycle keys captured before an audit base pass scopes
     /// `results` to the focus set.
     pub unscoped_base_keys: Option<fallow_api::audit_run::UnscopedKeys>,
+    /// The match and eager closure of each `--critical-entry` selector of an
+    /// audit on the brief path. `None` elsewhere.
+    pub critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
     /// Impact closure for the review brief: the transitive
     /// affected-but-not-in-diff set plus coordination gaps. Populated by the
     /// audit brief path from the retained graph against the changed-file set;
@@ -934,6 +937,10 @@ struct CheckCompletionInput<'a> {
     health_results: Option<AnalysisResults>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line per `CheckResult` field; the length tracks the field count"
+)]
 fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
     let CheckCompletionInput {
         package_baselines,
@@ -1021,6 +1028,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         explain_skipped: opts.explain_skipped,
         syntactic_dead_code_keys,
         unscoped_base_keys: None,
+        critical_entries: None,
         impact_closure: None,
         co_change_gaps: Vec::new(),
         brief_churn: None,

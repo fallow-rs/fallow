@@ -26,6 +26,7 @@ use crate::base_worktree::{
 };
 use crate::error::emit_input_error;
 use crate::runtime_support::{load_config_file, loaded_config};
+use fallow_engine::critical_entries::{CriticalEntryMatch, CriticalEntrySide, FoundEntry};
 use fallow_engine::project_config::{ConfigFile, ConfigFileOptions};
 use fallow_engine::resolved_run::ResolvedRun;
 
@@ -106,7 +107,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// workspace packages in the materialized context key (#6122). A version-33
 /// snapshot was keyed without those files, so editing an ignored build output
 /// could reuse a stale base snapshot.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 34;
+/// Version 35 stores the eager closure of each `--critical-entry` selector
+/// (#6140).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 35;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -172,6 +175,58 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) accepted_dupe_groups: Vec<CachedAcceptedCloneGroup>,
     /// Unused-code keys of the base under its own config, sorted.
     pub(super) own_config_unused_code: Option<Vec<String>>,
+    /// The match of each `--critical-entry` selector, in selector order.
+    /// `None` when the base pass had no selector.
+    pub(super) critical_entries: Option<Vec<CachedCriticalEntry>>,
+}
+
+/// The match of one `--critical-entry` selector in the cached snapshot.
+#[derive(bitcode::Encode, bitcode::Decode)]
+pub(super) enum CachedCriticalEntry {
+    Missing,
+    Ambiguous(Vec<String>),
+    Found {
+        path: String,
+        reachable: bool,
+        eager: Vec<String>,
+    },
+}
+
+fn cached_critical_entries(side: &CriticalEntrySide) -> Vec<CachedCriticalEntry> {
+    side.entries
+        .iter()
+        .map(|entry| match entry {
+            CriticalEntryMatch::Missing => CachedCriticalEntry::Missing,
+            CriticalEntryMatch::Ambiguous(paths) => CachedCriticalEntry::Ambiguous(paths.clone()),
+            CriticalEntryMatch::Found(found) => CachedCriticalEntry::Found {
+                path: found.path.clone(),
+                reachable: found.reachable,
+                eager: found.eager.clone(),
+            },
+        })
+        .collect()
+}
+
+fn critical_entries_from_cached(entries: Vec<CachedCriticalEntry>) -> CriticalEntrySide {
+    CriticalEntrySide {
+        entries: entries
+            .into_iter()
+            .map(|entry| match entry {
+                CachedCriticalEntry::Missing => CriticalEntryMatch::Missing,
+                CachedCriticalEntry::Ambiguous(paths) => CriticalEntryMatch::Ambiguous(paths),
+                CachedCriticalEntry::Found {
+                    path,
+                    reachable,
+                    eager,
+                } => CriticalEntryMatch::Found(FoundEntry {
+                    path,
+                    reachable,
+                    eager,
+                    reached_by: Vec::new(),
+                }),
+            })
+            .collect(),
+    }
 }
 
 /// The signature evidence of one published entry point in the cached
@@ -358,6 +413,8 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         own_config_unused_code: cached
             .own_config_unused_code
             .map(|keys| keys.into_iter().collect()),
+        critical_entries: cached.critical_entries.map(critical_entries_from_cached),
+        inherited_critical_entries: Vec::new(),
     })
 }
 
@@ -433,6 +490,10 @@ pub(super) fn cached_from_snapshot(
             })
             .collect(),
         own_config_unused_code: snapshot.own_config_unused_code.as_ref().map(sorted_keys),
+        critical_entries: snapshot
+            .critical_entries
+            .as_ref()
+            .map(cached_critical_entries),
     })
 }
 
@@ -1056,6 +1117,11 @@ pub(super) fn audit_base_snapshot_cache_key(
     // base pass computes the public-export set of the snapshot, and the
     // workspace scope of the head run reaches the base run.
     .brief(opts.brief)
+    .critical_entries(if opts.brief {
+        opts.critical_entries.to_vec()
+    } else {
+        Vec::new()
+    })
     .scope(
         base.workspace.map(<[String]>::to_vec),
         opts.changed_workspaces.map(str::to_string),
