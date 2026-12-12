@@ -14,9 +14,11 @@
 //!   pnpm hook file, a Yarn PnP file, or a file in a `patches` or `.yarn`
 //!   directory.
 //!
-//! A file that the detector cannot read counts as a change.
+//! A file that the detector cannot read counts as a change. A package that a
+//! link installs from the repository, such as a workspace package, changes
+//! with each changed file in its folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -56,6 +58,31 @@ fn install_file(path: &Path) -> Option<InstallFile> {
         _ if in_dir("patches") || in_dir(".yarn") => Some(InstallFile::Global),
         _ => None,
     }
+}
+
+/// Whether a changed file lies in the repository folder of one of
+/// `packages`. The loader finds an `npm:` source in a `node_modules` folder
+/// of `root` or of a parent up to `stop`. A link there to a folder of the
+/// repository installs the current files of that folder, so a change of such
+/// a file changes the package without a manifest change.
+pub fn linked_package_changed(
+    root: &Path,
+    stop: &Path,
+    packages: &[&str],
+    changed: &rustc_hash::FxHashSet<PathBuf>,
+) -> bool {
+    packages.iter().any(|package| {
+        root.ancestors()
+            .take_while(|dir| dir.starts_with(stop))
+            .filter_map(|dir| dunce::canonicalize(dir.join("node_modules").join(package)).ok())
+            .filter(|target| {
+                target.starts_with(stop)
+                    && !target
+                        .components()
+                        .any(|component| component.as_os_str() == "node_modules")
+            })
+            .any(|target| changed.iter().any(|file| file.starts_with(&target)))
+    })
 }
 
 /// Whether one of `changed` can install other content for one of

@@ -286,16 +286,17 @@ fn resolve_base_side(
 /// The policy that a policy pass evaluates in place of the policy of the
 /// head config.
 pub struct PolicySource<'a> {
-    /// The config that gives `boundaries`, `bannedDependencies` and
-    /// `rulePacks`.
+    /// The config that gives `boundaries`, `bannedDependencies`,
+    /// `rulePacks`, `rules` and `overrides`.
     pub config: &'a FallowConfig,
     /// The root from which the pass reads the `rulePacks` files.
     pub rule_pack_root: &'a Path,
 }
 
 /// Resolve a policy pass of `head`: a dead-code run on the head root with
-/// the head config, except `boundaries`, `bannedDependencies` and
-/// `rulePacks`, which come from `policy`. `None` keeps the head policy. The
+/// the head config, except `boundaries`, `bannedDependencies`, `rulePacks`,
+/// `rules` and `overrides`, which come from `policy`. The last two set the
+/// severity of a policy finding. `None` keeps the head policy. The
 /// pass keeps the production mode of the head dead-code analysis, so two
 /// passes differ only in the policy.
 ///
@@ -313,6 +314,8 @@ pub fn resolve_policy_run(
         file.banned_dependencies
             .clone_from(&policy.config.banned_dependencies);
         file.rule_packs.clone_from(&policy.config.rule_packs);
+        file.rules.clone_from(&policy.config.rules);
+        file.overrides.clone_from(&policy.config.overrides);
         policy.rule_pack_root
     });
     let origin = Origin::Flag("--base");

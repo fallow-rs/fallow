@@ -1,9 +1,10 @@
 //! Changes of `boundaries`, `bannedDependencies` and `rulePacks`.
 //!
 //! A static comparison of two policies cannot tell whether a change allows
-//! more: zones overlap, the first matching zone wins, and one ban can cover
-//! the package of another. So the audit evaluates the base policy and the
-//! head policy on the same head files, and compares the findings:
+//! more: zones overlap, the first matching zone wins, an override wins by its
+//! order, and one ban can cover the package of another. So the audit
+//! evaluates the base policy and the head policy on the same head files, and
+//! compares the findings:
 //!
 //! - `relaxed`: a site of the head files has a finding under the base policy
 //!   and no finding, or a finding of a lower severity, under the head
@@ -12,12 +13,18 @@
 //!   loss. The check covers only the files that exist, not future files.
 //! - `unknown`: an input of the evaluation is not available, for example a
 //!   base rule pack that the base does not have, or an `extends` source that
-//!   Fallow cannot read.
+//!   Fallow cannot read and that the change can alter.
 //!
-//! A change of a rule pack file counts also when the config file does not
-//! change. The audit compares the parsed JSON of each listed pack, so a
-//! format change of a pack gives no record. A base policy that no source
-//! sets gives no record: no change can make it less strict.
+//! The base pass also takes the `boundary-violation` and `policy-violation`
+//! severities of `rules` and `overrides` from the base. A change of these
+//! severities triggers the evaluation when the base has a policy, and gives
+//! a `rules` or `overrides` record only when a site shows a loss.
+//!
+//! A change of a listed rule pack file counts also when the config file does
+//! not change. The audit compares the parsed JSON of each changed pack, so a
+//! format change gives no record. A policy key that the base does not set
+//! cannot lose a finding, so its change gives an `edited` record without an
+//! evaluation.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -28,14 +35,28 @@ use fallow_engine::resolved_run::{AnalysisSlot, PolicySource, ResolvedRun, resol
 use fallow_output::{PolicyChange, PolicyChangeClassification, PolicyWitness};
 use fallow_types::results::{AnalysisResults, PolicyViolationSeverity};
 use fallow_types::suppress::BANNED_DEPENDENCIES_PACK;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
 
 use super::config_chain::{ConfigChain, Lookup};
 use super::config_change::rel_path;
 
 /// The policy keys, in record order.
-const KEYS: [&str; 3] = ["boundaries", "bannedDependencies", "rulePacks"];
+const POLICY_KEYS: [&str; 3] = ["boundaries", "bannedDependencies", "rulePacks"];
+
+/// The keys that set the severity of a policy finding.
+const SEVERITY_KEYS: [&str; 2] = ["rules", "overrides"];
+
+/// The rule names of the policy findings, in both spellings of the loader.
+const POLICY_RULES: [&str; 4] = [
+    "boundary-violation",
+    "boundaryViolation",
+    "policy-violation",
+    "policyViolation",
+];
+
+/// The file extensions of a rule pack.
+const PACK_EXTENSIONS: [&str; 2] = ["json", "jsonc"];
 
 /// The surface that runs a policy pass on the head files.
 pub trait PolicyEvaluator {
@@ -90,7 +111,7 @@ impl PolicyEvaluator for RunPolicyEvaluator<'_> {
     }
 }
 
-/// The family of a policy finding. It selects the record that a witness
+/// The family of a policy finding. It selects the records that a witness
 /// belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SiteFamily {
@@ -116,25 +137,15 @@ impl SiteFamily {
         }
     }
 
-    /// The group of families whose findings can stand for each other: a
-    /// banned import stays forbidden when a rule pack reports it in place of
-    /// `bannedDependencies`.
-    const fn group(self) -> u8 {
-        match self {
-            Self::BoundaryImport => 0,
-            Self::BoundaryCall => 1,
-            Self::BoundaryCoverage => 2,
-            Self::BannedDependency | Self::RulePack => 3,
-        }
-    }
-
-    /// The policy keys that can cause a loss in this family, most likely
-    /// first. A rule pack rule with a `zones` scope depends on the zones.
+    /// The keys whose change can remove a finding of this family. A rule
+    /// pack rule with a `zones` scope depends on the zones.
     const fn keys(self) -> &'static [&'static str] {
         match self {
-            Self::BoundaryImport | Self::BoundaryCall | Self::BoundaryCoverage => &["boundaries"],
-            Self::BannedDependency => &["bannedDependencies", "rulePacks", "boundaries"],
-            Self::RulePack => &["rulePacks", "bannedDependencies", "boundaries"],
+            Self::BoundaryImport | Self::BoundaryCall | Self::BoundaryCoverage => {
+                &["boundaries", "rules", "overrides"]
+            }
+            Self::BannedDependency => &["bannedDependencies", "rules", "overrides"],
+            Self::RulePack => &["rulePacks", "boundaries", "rules", "overrides"],
         }
     }
 }
@@ -150,15 +161,24 @@ pub struct PolicySite {
     pub line: u32,
     /// The 0-based column of the site.
     pub col: u32,
-    /// The import, the call or the dependency.
+    /// The import specifier, the callee, the binding or the package that the
+    /// finding reports. Findings of other families with the same site and
+    /// target stand for each other: the site stays forbidden.
+    pub target: String,
+    /// The finding in short form, for the record.
     pub detail: String,
     /// `true` for `error`, `false` for `warn`.
     pub error: bool,
 }
 
 impl PolicySite {
-    fn key(&self) -> (u8, &str, u32, u32) {
-        (self.family.group(), self.path.as_str(), self.line, self.col)
+    fn key(&self) -> (&str, u32, u32, &str) {
+        (
+            self.path.as_str(),
+            self.line,
+            self.col,
+            self.target.as_str(),
+        )
     }
 }
 
@@ -176,6 +196,7 @@ pub fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<P
             path: relative_key_path(&violation.from_path, root),
             line: violation.line,
             col: violation.col,
+            target: violation.import_specifier.clone(),
             detail: format!(
                 "import of `{}` ({} -> {})",
                 violation.import_specifier, violation.from_zone, violation.to_zone
@@ -190,6 +211,7 @@ pub fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<P
             path: relative_key_path(&violation.path, root),
             line: violation.line,
             col: violation.col,
+            target: violation.callee.clone(),
             detail: format!("call of `{}` in zone {}", violation.callee, violation.zone),
             error: boundary_error(&violation.path),
         });
@@ -201,6 +223,7 @@ pub fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<P
             path: relative_key_path(&violation.path, root),
             line: violation.line,
             col: violation.col,
+            target: String::new(),
             detail: "file outside every zone".to_owned(),
             error: boundary_error(&violation.path),
         });
@@ -217,6 +240,7 @@ pub fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<P
             path: relative_key_path(&violation.path, root),
             line: violation.line,
             col: violation.col,
+            target: violation.matched.clone(),
             detail: format!(
                 "`{}` ({}/{})",
                 violation.matched, violation.pack, violation.rule_id
@@ -227,43 +251,73 @@ pub fn policy_sites(results: &AnalysisResults, config: &ResolvedConfig) -> Vec<P
     sites
 }
 
-/// The value of one policy key on one side.
+/// The value of one key on one side.
 struct KeySide {
     /// `false` when a source that Fallow cannot read can set the key.
     known: bool,
-    /// The value merged over the readable sources. `None` when no readable
-    /// source sets the key.
+    /// The value merged over the readable sources, for a severity key only
+    /// the parts that set a policy severity. `None` when no readable source
+    /// sets the key.
     value: Option<Value>,
     /// The last readable source that sets the key.
     file: Option<PathBuf>,
+    /// The value as that source spells it, for the record.
+    written: Option<Value>,
 }
 
 impl KeySide {
     fn of(chain: &ConfigChain, key: &str) -> Self {
-        let file = chain
+        let last = chain
             .local_sources()
             .rev()
-            .find(|(_, map)| map.contains_key(key))
-            .map(|(path, _)| path.to_path_buf());
+            .find_map(|(path, map)| Some((path.to_path_buf(), map.get(key)?.clone())));
+        let (file, written) = last.unzip();
+        let value = merged_local(chain, key);
+        let value = match key {
+            "rules" => value.and_then(|rules| policy_rules(&rules)),
+            "overrides" => value.and_then(|overrides| policy_overrides(&overrides)),
+            _ => value,
+        };
         Self {
             known: chain.opaque_entries().is_empty(),
-            value: merged_local(chain, key),
+            value,
             file,
+            written,
         }
+    }
+
+    /// Whether the side can have a policy: a readable source sets the key,
+    /// or a source that Fallow cannot read can set it.
+    const fn can_be_set(&self) -> bool {
+        !self.known || self.value.is_some()
     }
 }
 
-/// The value of `key` merged over the readable sources in merge order:
-/// objects merge key by key, and another value replaces the earlier value.
+/// The value of `key` merged over the readable sources in merge order, as
+/// the loader merges them: objects merge key by key, and another value
+/// replaces the earlier value. The loader turns each list or text form of
+/// `bannedDependencies` into an object before the merge.
 fn merged_local(chain: &ConfigChain, key: &str) -> Option<Value> {
     let mut merged: Option<Value> = None;
     for (_, map) in chain.local_sources() {
-        if let Some(value) = map.get(key) {
-            merged = Some(match merged {
-                Some(earlier) => merge(earlier, value),
-                None => value.clone(),
-            });
-        }
+        let Some(value) = map.get(key) else {
+            continue;
+        };
+        let value = if key == "bannedDependencies" {
+            let mut wrapper = Value::Object(Map::from_iter([(key.to_owned(), value.clone())]));
+            // A value that the loader rejects stays as it is, and the base
+            // load then reports the error.
+            let _ = fallow_config::canonicalize_banned_dependencies_value(&mut wrapper);
+            wrapper
+                .get_mut(key)
+                .map_or_else(|| value.clone(), Value::take)
+        } else {
+            value.clone()
+        };
+        merged = Some(match merged {
+            Some(earlier) => merge(earlier, &value),
+            None => value,
+        });
     }
     merged
 }
@@ -284,28 +338,63 @@ fn merge(earlier: Value, later: &Value) -> Value {
     }
 }
 
-/// One policy key that changed.
+/// The policy severities of a `rules` object.
+fn policy_rules(rules: &Value) -> Option<Value> {
+    let kept: Map<String, Value> = rules
+        .as_object()?
+        .iter()
+        .filter(|(name, _)| POLICY_RULES.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    (!kept.is_empty()).then_some(Value::Object(kept))
+}
+
+/// The entries of an `overrides` list that set a policy severity, in their
+/// order, with only those severities.
+fn policy_overrides(overrides: &Value) -> Option<Value> {
+    let kept: Vec<Value> = overrides
+        .as_array()?
+        .iter()
+        .filter_map(|entry| {
+            let rules = policy_rules(entry.get("rules")?)?;
+            let files = entry.get("files").cloned().unwrap_or(Value::Null);
+            Some(Value::Object(Map::from_iter([
+                ("files".to_owned(), files),
+                ("rules".to_owned(), rules),
+            ])))
+        })
+        .collect();
+    (!kept.is_empty()).then_some(Value::Array(kept))
+}
+
+/// One key that changed.
 struct KeyChange {
     key: &'static str,
     base: KeySide,
     head: KeySide,
     evidence: String,
+    /// The base does not set the key, so the change cannot lose a finding.
+    added: bool,
 }
 
-/// The policy keys that changed, with the base files that the evaluation
-/// needs.
+/// The base text of a changed rule pack file, by its absolute head path.
+/// `None` is a file that the base does not have.
+type BasePacks = FxHashMap<PathBuf, Option<String>>;
+
+/// The keys that changed, with the base files that the evaluation needs.
 pub struct PolicyPlan {
     changes: Vec<KeyChange>,
-    /// The text of each base config file and rule pack file, by absolute
-    /// head path.
-    base_files: Vec<(PathBuf, String)>,
+    /// The text of each base config file, by absolute head path.
+    base_configs: Vec<(PathBuf, String)>,
+    /// The base text of each changed pack file.
+    base_packs: BasePacks,
     git_root: PathBuf,
     root: PathBuf,
     base_config: Option<PathBuf>,
     /// An `extends` source that Fallow cannot read differs between the
-    /// sides, or a package change can give it other content. The copy of the
-    /// base config would then read the head content of that source, so the
-    /// plan gives `unknown` records without an evaluation.
+    /// sides, or the change can give it other content. The copy of the base
+    /// config would then read the head content of that source, so the plan
+    /// gives `unknown` records without an evaluation.
     opaque_changed: bool,
 }
 
@@ -316,90 +405,91 @@ pub(super) struct PlanInput<'a> {
     /// The canonical analysis root.
     pub(super) root: &'a Path,
     pub(super) git_root: &'a Path,
-    /// Whether the change can install other content for an `npm:` source.
+    /// The absolute paths of the changed files.
+    pub(super) changed_files: &'a FxHashSet<PathBuf>,
+    /// Whether the change can give an `npm:` source other content.
     pub(super) packages_changed: bool,
 }
 
-/// The plan of the policy evaluation, or `None` when no policy key changed.
-/// `read_base` and `read_head` read a file of one side; `None` is a file
-/// that the side does not have.
+/// The plan of the policy evaluation, or `None` when no key changed.
+/// `read_base` reads the base text of a file; `None` is a file that the base
+/// does not have.
 pub(super) fn plan(
     input: &PlanInput<'_>,
     read_base: &mut dyn FnMut(&Path) -> Option<String>,
-    read_head: &mut dyn FnMut(&Path) -> Option<String>,
 ) -> Option<PolicyPlan> {
     let PlanInput {
         base,
         head,
         root,
         git_root,
+        changed_files,
         packages_changed,
     } = *input;
     let same_opaque = !packages_changed && base.opaque_entries() == head.opaque_entries();
     let mut changes = Vec::new();
-    let mut base_packs: Vec<(PathBuf, Option<String>)> = Vec::new();
-    for key in KEYS {
+    let mut base_packs = BasePacks::default();
+    for key in POLICY_KEYS {
         let base_side = KeySide::of(base, key);
         let head_side = KeySide::of(head, key);
-        // A base policy that no source sets is the least strict policy.
-        if base_side.known && base_side.value.is_none() {
-            continue;
-        }
         let mut parts = value_changes(key, base_side.value.as_ref(), head_side.value.as_ref());
         if key == "rulePacks" {
-            let packs = |side: &KeySide| -> Vec<String> {
-                side.value
-                    .as_ref()
-                    .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(|item| item.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            };
-            let (base_list, head_list) = (packs(&base_side), packs(&head_side));
-            for pack in &base_list {
-                let abs = normalize(&root.join(pack));
-                let base_text = read_base(&abs);
-                if head_list.contains(pack)
-                    && !same_pack(base_text.as_deref(), read_head(&abs).as_deref())
-                {
-                    parts.push(format!("`{pack}` edited"));
-                }
-                base_packs.push((abs, base_text));
+            let packs = changed_packs(PackScan {
+                lists: [&base_side, &head_side],
+                root,
+                changed_files,
+                read_base: &mut *read_base,
+            });
+            for (abs, base_text) in packs {
+                parts.push(format!("`{}` edited", rel_path(&abs, root)));
+                base_packs.insert(abs, base_text);
             }
         }
-        let opaque = !same_opaque && (!base_side.known || !head_side.known);
-        if opaque {
+        if !same_opaque && (!base_side.known || !head_side.known) {
             parts.push("an `extends` source that Fallow cannot read changed".to_owned());
         }
-        if parts.is_empty() {
+        if parts.is_empty() || (!base_side.can_be_set() && !head_side.can_be_set()) {
             continue;
         }
         changes.push(KeyChange {
             key,
             evidence: format!("{key}: {}", parts.join(", ")),
+            added: !base_side.can_be_set(),
             base: base_side,
             head: head_side,
         });
     }
+    let base_has_policy = POLICY_KEYS
+        .iter()
+        .any(|key| KeySide::of(base, key).can_be_set());
+    if base_has_policy {
+        for key in SEVERITY_KEYS {
+            let base_side = KeySide::of(base, key);
+            let head_side = KeySide::of(head, key);
+            let parts = value_changes(key, base_side.value.as_ref(), head_side.value.as_ref());
+            if parts.is_empty() {
+                continue;
+            }
+            changes.push(KeyChange {
+                key,
+                evidence: format!("{key}: {}", parts.join(", ")),
+                added: false,
+                base: base_side,
+                head: head_side,
+            });
+        }
+    }
     if changes.is_empty() {
         return None;
     }
-    let mut base_files: Vec<(PathBuf, String)> = base
+    let base_configs: Vec<(PathBuf, String)> = base
         .files()
         .filter_map(|file| Some((file.to_path_buf(), base.text(file)?.to_owned())))
         .collect();
-    base_files.extend(
-        base_packs
-            .into_iter()
-            .filter_map(|(abs, text)| Some((abs, text?))),
-    );
     Some(PolicyPlan {
         changes,
-        base_files,
+        base_configs,
+        base_packs,
         git_root: git_root.to_path_buf(),
         root: root.to_path_buf(),
         base_config: base.root().map(Path::to_path_buf),
@@ -408,8 +498,104 @@ pub(super) fn plan(
     })
 }
 
-/// The changed parts of one policy value: the changed member names of an
-/// object, else the key itself.
+/// The inputs of [`changed_packs`].
+struct PackScan<'a, 'r> {
+    /// The `rulePacks` sides of the base and the head.
+    lists: [&'a KeySide; 2],
+    root: &'a Path,
+    changed_files: &'a FxHashSet<PathBuf>,
+    read_base: &'r mut dyn FnMut(&Path) -> Option<String>,
+}
+
+/// The rule pack files whose content the change edits, with their base
+/// text. A pack is a file that a readable source lists. When a source that
+/// Fallow cannot read can list packs, each changed JSON file that holds a
+/// rule pack is a pack too. Only a changed file can differ, so an unchanged
+/// pack costs no read.
+fn changed_packs(scan: PackScan<'_, '_>) -> Vec<(PathBuf, Option<String>)> {
+    let mut listed: Vec<PathBuf> = scan
+        .lists
+        .iter()
+        .filter_map(|side| side.value.as_ref()?.as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|pack| normalize(&scan.root.join(pack)))
+        .collect();
+    let lists_unknown = scan.lists.iter().any(|side| !side.known);
+    if lists_unknown {
+        let mut extra: Vec<PathBuf> = scan
+            .changed_files
+            .iter()
+            .filter(|file| file.starts_with(scan.root) && has_pack_extension(file))
+            .cloned()
+            .collect();
+        extra.sort_unstable();
+        listed.extend(extra);
+    }
+    listed.sort_unstable();
+    listed.dedup();
+    let read_base = scan.read_base;
+    let mut packs = Vec::new();
+    for abs in listed {
+        // A symlink in the head tree reads its target, and git stores the
+        // link text. The base text then comes from the target path.
+        let target = std::fs::symlink_metadata(&abs)
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+            .then(|| dunce::canonicalize(&abs).ok())
+            .flatten()
+            .filter(|target| target.starts_with(scan.root));
+        let source = target.as_deref().unwrap_or(&abs);
+        if !scan.changed_files.contains(&abs) && !scan.changed_files.contains(source) {
+            continue;
+        }
+        let head_text = std::fs::read_to_string(&abs).ok();
+        let base_text = read_base(source);
+        let is_pack = |text: &Option<String>| {
+            text.as_deref()
+                .and_then(parse_json)
+                .is_some_and(|value| looks_like_pack(&value))
+        };
+        if lists_unknown && !is_pack(&head_text) && !is_pack(&base_text) {
+            continue;
+        }
+        if !same_pack(base_text.as_deref(), head_text.as_deref()) {
+            packs.push((abs, base_text));
+        }
+    }
+    packs
+}
+
+fn has_pack_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| PACK_EXTENSIONS.contains(&extension))
+}
+
+/// Whether a JSON value has the shape of a rule pack: a name and a list of
+/// rules.
+fn looks_like_pack(value: &Value) -> bool {
+    value.get("name").is_some_and(Value::is_string)
+        && value.get("rules").is_some_and(Value::is_array)
+}
+
+fn parse_json(text: &str) -> Option<Value> {
+    fallow_config::jsonc::parse_to_value::<Value>(text.trim_start_matches('\u{feff}')).ok()
+}
+
+/// Whether two texts of a rule pack hold the same JSON.
+fn same_pack(base: Option<&str>, head: Option<&str>) -> bool {
+    match (base, head) {
+        (Some(base), Some(head)) => match (parse_json(base), parse_json(head)) {
+            (Some(base), Some(head)) => base == head,
+            _ => base == head,
+        },
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The changed parts of one value: the changed member names of an object,
+/// else the key itself.
 fn value_changes(key: &str, base: Option<&Value>, head: Option<&Value>) -> Vec<String> {
     if base == head {
         return Vec::new();
@@ -429,23 +615,9 @@ fn value_changes(key: &str, base: Option<&Value>, head: Option<&Value>) -> Vec<S
                 })
                 .collect()
         }
+        (None, Some(_)) => vec![format!("{key} added")],
         (_, None) => vec![format!("{key} removed")],
         _ => vec![format!("{key} edited")],
-    }
-}
-
-/// Whether two texts of a rule pack hold the same JSON.
-fn same_pack(base: Option<&str>, head: Option<&str>) -> bool {
-    let parse = |text: &str| {
-        fallow_config::jsonc::parse_to_value::<Value>(text.trim_start_matches('\u{feff}')).ok()
-    };
-    match (base, head) {
-        (Some(base), Some(head)) => match (parse(base), parse(head)) {
-            (Some(base), Some(head)) => base == head,
-            _ => base == head,
-        },
-        (None, None) => true,
-        _ => false,
     }
 }
 
@@ -467,7 +639,10 @@ fn normalize(path: &Path) -> PathBuf {
 /// The records of a plan: each changed key evaluated with `evaluator`.
 /// Without an evaluator, each record is `unknown`.
 pub fn evaluate(plan: &PolicyPlan, evaluator: Option<&dyn PolicyEvaluator>) -> Vec<PolicyChange> {
-    let outcome = if plan.opaque_changed {
+    let needs_evaluation = plan.changes.iter().any(|change| !change.added);
+    let outcome = if !needs_evaluation {
+        Ok((Vec::new(), Vec::new()))
+    } else if plan.opaque_changed {
         Err("an `extends` source that Fallow cannot read changed".to_owned())
     } else {
         evaluator
@@ -480,6 +655,15 @@ pub fn evaluate(plan: &PolicyPlan, evaluator: Option<&dyn PolicyEvaluator>) -> V
             .changes
             .iter()
             .map(|change| {
+                if change.added {
+                    return record(
+                        plan,
+                        change,
+                        PolicyChangeClassification::Edited,
+                        change.evidence.clone(),
+                        None,
+                    );
+                }
                 record(
                     plan,
                     change,
@@ -518,12 +702,15 @@ fn sites_of_both(
             .tempdir(),
     }
     .map_err(|err| format!("cannot create a folder for the base config: {err}"))?;
-    for (abs, text) in &plan.base_files {
+    let write = |abs: &Path, text: &str| -> Result<(), String> {
         let target = scratch.path().join(mirror(abs)?);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
-        std::fs::write(&target, text).map_err(|err| err.to_string())?;
+        std::fs::write(&target, text).map_err(|err| err.to_string())
+    };
+    for (abs, text) in &plan.base_configs {
+        write(abs, text)?;
     }
     let root = scratch.path().join(mirror(&plan.root)?);
     std::fs::create_dir_all(&root).map_err(|err| err.to_string())?;
@@ -543,6 +730,19 @@ fn sites_of_both(
     let loaded = load_config_file(&root, Some(&config_path), ConfigFileOptions::default())
         .map_err(|err| format!("the base config does not load: {}", in_repo(err.message())))?;
     let base: FallowConfig = loaded.config;
+    // The packs of the base list: a changed pack gets its base text, and an
+    // unchanged pack has the same text in the head tree. A pack that the
+    // base does not have stays out, so the base pass reports it as missing.
+    for pack in &base.rule_packs {
+        let abs = normalize(&plan.root.join(pack));
+        let text = match plan.base_packs.get(&abs) {
+            Some(text) => text.clone(),
+            None => std::fs::read_to_string(&abs).ok(),
+        };
+        if let Some(text) = text {
+            write(&abs, &text)?;
+        }
+    }
     let base_sites = evaluator
         .policy_sites(Some(&PolicySource {
             config: &base,
@@ -555,19 +755,24 @@ fn sites_of_both(
     Ok((base_sites, head_sites))
 }
 
+/// A site that loses its finding, with the head severity: `None` when the
+/// head policy allows the site, `Some(false)` for a `warn`.
+type Loss<'a> = (&'a PolicySite, Option<bool>);
+
 /// The record of each changed key, with the witnesses that the comparison of
-/// the sites assigns to it.
+/// the sites assigns to it. A witness goes to each changed key that can
+/// remove its finding.
 fn records(
     plan: &PolicyPlan,
     base_sites: &[PolicySite],
     head_sites: &[PolicySite],
 ) -> Vec<PolicyChange> {
-    let mut head_error: FxHashMap<(u8, &str, u32, u32), bool> = FxHashMap::default();
+    let mut head_error: FxHashMap<(&str, u32, u32, &str), bool> = FxHashMap::default();
     for site in head_sites {
         let entry = head_error.entry(site.key()).or_insert(false);
         *entry |= site.error;
     }
-    let mut lost: Vec<(&PolicySite, Option<bool>)> = base_sites
+    let mut lost: Vec<Loss<'_>> = base_sites
         .iter()
         .filter_map(|site| match head_error.get(&site.key()) {
             None => Some((site, None)),
@@ -576,62 +781,79 @@ fn records(
         })
         .collect();
     lost.sort_by(|(a, _), (b, _)| {
-        (a.path.as_str(), a.line, a.col, a.family).cmp(&(b.path.as_str(), b.line, b.col, b.family))
+        (a.key(), a.family, !a.error).cmp(&(b.key(), b.family, !b.error))
     });
     lost.dedup_by(|(a, _), (b, _)| a.key() == b.key());
-    let changed: Vec<&str> = plan.changes.iter().map(|change| change.key).collect();
-    let mut witnesses: FxHashMap<&str, Vec<(&PolicySite, Option<bool>)>> = FxHashMap::default();
+    let changed: Vec<&str> = plan
+        .changes
+        .iter()
+        .filter(|change| !change.added)
+        .map(|change| change.key)
+        .collect();
+    let mut witnesses: FxHashMap<&str, Vec<Loss<'_>>> = FxHashMap::default();
     for (site, head) in lost {
-        let owner = site
+        let owners: Vec<&str> = site
             .family
             .keys()
             .iter()
-            .find(|key| changed.contains(key))
             .copied()
-            .unwrap_or(changed[0]);
-        witnesses.entry(owner).or_default().push((site, head));
+            .filter(|key| changed.contains(key))
+            .collect();
+        let owners = if owners.is_empty() {
+            changed.first().copied().into_iter().collect()
+        } else {
+            owners
+        };
+        for owner in owners {
+            witnesses.entry(owner).or_default().push((site, head));
+        }
     }
     plan.changes
         .iter()
-        .map(|change| match witnesses.get(change.key) {
-            Some(sites) => {
-                let (site, head) = sites[0];
-                let severity = |error: bool| if error { "error" } else { "warn" }.to_owned();
-                let witness = PolicyWitness {
-                    rule: site.family.rule().to_owned(),
-                    path: site.path.clone(),
-                    line: site.line,
-                    col: site.col,
-                    detail: site.detail.clone(),
-                    base_severity: severity(site.error),
-                    head_severity: head.map(severity),
-                    sites: u32::try_from(sites.len()).unwrap_or(u32::MAX),
-                };
-                let loss = match head {
-                    None => "allows",
-                    Some(_) => "lowers the severity of",
-                };
-                let evidence = format!(
-                    "{}; the head policy {loss} {} at {}:{}",
-                    change.evidence, site.detail, site.path, site.line
-                );
-                record(
-                    plan,
-                    change,
-                    PolicyChangeClassification::Relaxed,
-                    evidence,
-                    Some(witness),
-                )
-            }
-            None => record(
+        .filter_map(|change| match witnesses.get(change.key) {
+            Some(sites) => Some(relaxed(plan, change, sites)),
+            // A severity key gives a record only for a loss: the rule
+            // severity scan reports its other changes.
+            None if SEVERITY_KEYS.contains(&change.key) => None,
+            None => Some(record(
                 plan,
                 change,
                 PolicyChangeClassification::Edited,
                 change.evidence.clone(),
                 None,
-            ),
+            )),
         })
         .collect()
+}
+
+fn relaxed(plan: &PolicyPlan, change: &KeyChange, sites: &[Loss<'_>]) -> PolicyChange {
+    let (site, head) = sites[0];
+    let severity = |error: bool| if error { "error" } else { "warn" }.to_owned();
+    let witness = PolicyWitness {
+        rule: site.family.rule().to_owned(),
+        path: site.path.clone(),
+        line: site.line,
+        col: site.col,
+        detail: site.detail.clone(),
+        base_severity: severity(site.error),
+        head_severity: head.map(severity),
+        sites: u32::try_from(sites.len()).unwrap_or(u32::MAX),
+    };
+    let loss = match head {
+        None => "allows",
+        Some(_) => "lowers the severity of",
+    };
+    let evidence = format!(
+        "{}; the head policy {loss} {} at {}:{}",
+        change.evidence, site.detail, site.path, site.line
+    );
+    record(
+        plan,
+        change,
+        PolicyChangeClassification::Relaxed,
+        evidence,
+        Some(witness),
+    )
 }
 
 fn record(
@@ -643,7 +865,7 @@ fn record(
 ) -> PolicyChange {
     let value = |side: &KeySide| {
         side.known
-            .then(|| side.value.clone())
+            .then(|| side.written.clone())
             .flatten()
             .unwrap_or(Value::Null)
     };
@@ -672,7 +894,8 @@ fn record(
 /// The `unknown` record of each policy key that the head sets, when the base
 /// chain does not resolve.
 pub(super) fn unresolved_base(head: &ConfigChain, root: &Path) -> Vec<PolicyChange> {
-    KEYS.iter()
+    POLICY_KEYS
+        .iter()
         .filter(|key| {
             !matches!(
                 head.lookup(|map: &Map<String, Value>| map.get(**key)),
@@ -686,7 +909,7 @@ pub(super) fn unresolved_base(head: &ConfigChain, root: &Path) -> Vec<PolicyChan
                 base_path: None,
                 head_path: head_side.file.as_deref().map(|file| rel_path(file, root)),
                 before: Value::Null,
-                after: head_side.value.unwrap_or(Value::Null),
+                after: head_side.written.unwrap_or(Value::Null),
                 base_known: false,
                 head_known: head_side.known,
                 classification: PolicyChangeClassification::Unknown,

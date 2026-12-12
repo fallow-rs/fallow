@@ -13,31 +13,19 @@ fn chain(files: &[(&str, &str)]) -> ConfigChain {
     ConfigChain::resolve(Path::new("/r"), Path::new("/r"), &mut read).expect("chain")
 }
 
-/// The plan of a change, with pack files `(path, base, head)`.
-fn plan_of(
-    base: &[(&str, &str)],
-    head: &[(&str, &str)],
-    packs: &[(&str, Option<&str>, Option<&str>)],
-) -> Option<PolicyPlan> {
+/// The plan of a change of the config files only.
+fn plan_of(base: &[(&str, &str)], head: &[(&str, &str)]) -> Option<PolicyPlan> {
     let (base, head) = (chain(base), chain(head));
-    // `head` picks the head text of a pack, else the base text.
-    let text = |head: bool, abs: &Path| {
-        packs
-            .iter()
-            .find(|pack| Path::new(pack.0) == abs)
-            .and_then(|pack| if head { pack.2 } else { pack.1 })
-            .map(str::to_owned)
-    };
     plan(
         &PlanInput {
             base: &base,
             head: &head,
             root: Path::new("/r"),
             git_root: Path::new("/r"),
+            changed_files: &FxHashSet::default(),
             packages_changed: false,
         },
-        &mut |abs| text(false, abs),
-        &mut |abs| text(true, abs),
+        &mut |_| None,
     )
 }
 
@@ -45,17 +33,34 @@ fn root(text: &str) -> [(&'static str, &str); 1] {
     [("/r/.fallowrc.json", text)]
 }
 
-fn evidence(plan: &PolicyPlan) -> Vec<&str> {
+/// `(key, added, evidence)` of each change.
+fn changes(plan: &PolicyPlan) -> Vec<(&str, bool, &str)> {
     plan.changes
         .iter()
-        .map(|change| change.evidence.as_str())
+        .map(|change| (change.key, change.added, change.evidence.as_str()))
         .collect()
 }
 
 #[test]
-fn a_base_without_a_policy_gives_no_plan() {
+fn a_policy_that_the_base_does_not_set_is_an_edit_without_a_pass() {
     let head = root(r#"{"bannedDependencies": {"moment": "large"}}"#);
-    assert!(plan_of(&root("{}"), &head, &[]).is_none());
+    let plan = plan_of(&root("{}"), &head).expect("plan");
+    assert_eq!(
+        changes(&plan),
+        [(
+            "bannedDependencies",
+            true,
+            "bannedDependencies: bannedDependencies added"
+        )]
+    );
+    // No evaluator is needed: the record is an edit.
+    let records = evaluate(&plan, None);
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].classification,
+        PolicyChangeClassification::Edited
+    );
+    assert!(plan_of(&root("{}"), &root("{}")).is_none());
 }
 
 #[test]
@@ -71,7 +76,7 @@ fn an_inherited_policy_merges_key_by_key() {
         ),
         shared,
     ];
-    assert!(plan_of(&base, &base, &[]).is_none());
+    assert!(plan_of(&base, &base).is_none());
     let head = [
         (
             "/r/.fallowrc.json",
@@ -79,51 +84,62 @@ fn an_inherited_policy_merges_key_by_key() {
         ),
         shared,
     ];
-    let plan = plan_of(&base, &head, &[]).expect("plan");
-    assert_eq!(evidence(&plan), ["boundaries: boundaries.rules edited"]);
+    let plan = plan_of(&base, &head).expect("plan");
+    assert_eq!(
+        changes(&plan),
+        [("boundaries", false, "boundaries: boundaries.rules edited")]
+    );
     let merged = plan.changes[0].base.value.as_ref().expect("value");
     assert!(merged.get("zones").is_some() && merged.get("rules").is_some());
 }
 
 #[test]
-fn a_pack_edit_counts_and_a_format_change_does_not() {
-    let config = root(r#"{"rulePacks": ["policy.json"]}"#);
-    let pack = r#"{"name": "p", "rules": []}"#;
-    let pretty = "{\n  \"name\": \"p\",\n  \"rules\": []\n}\n";
-    assert!(
-        plan_of(
-            &config,
-            &config,
-            &[("/r/policy.json", Some(pack), Some(pretty))]
-        )
-        .is_none()
-    );
-    let edited = r#"{"name": "p", "rules": [{"id": "x"}]}"#;
-    let plan = plan_of(
-        &config,
-        &config,
-        &[("/r/policy.json", Some(pack), Some(edited))],
-    )
-    .expect("plan");
-    assert_eq!(evidence(&plan), ["rulePacks: `policy.json` edited"]);
-    // The base text of the pack goes into the copy of the base files.
-    assert!(
-        plan.base_files
-            .iter()
-            .any(|(abs, text)| abs == Path::new("/r/policy.json") && text == pack)
+fn a_ban_list_of_a_parent_merges_with_the_ban_list_of_the_child() {
+    let child = r#"{"extends": "./shared.json", "bannedDependencies": ["lodash"]}"#;
+    let base = [
+        ("/r/.fallowrc.json", child),
+        ("/r/shared.json", r#"{"bannedDependencies": ["moment"]}"#),
+    ];
+    let head = [
+        ("/r/.fallowrc.json", child),
+        ("/r/shared.json", r#"{"bannedDependencies": []}"#),
+    ];
+    let plan = plan_of(&base, &head).expect("plan");
+    assert_eq!(
+        changes(&plan),
+        [("bannedDependencies", false, "bannedDependencies: - moment")]
     );
 }
 
 #[test]
-fn a_changed_opaque_source_makes_a_set_policy_change() {
+fn a_reorder_of_policy_overrides_counts_when_the_base_has_a_policy() {
+    let config = |first: &str, second: &str| {
+        format!(r#"{{"boundaries": {{"zones": []}}, "overrides": [{first}, {second}]}}"#)
+    };
+    let wide = r#"{"files": ["src/**"], "rules": {"boundary-violation": "warn"}}"#;
+    let narrow = r#"{"files": ["src/ui/**"], "rules": {"boundary-violation": "error", "unused-files": "off"}}"#;
+    let plan = plan_of(&root(&config(wide, narrow)), &root(&config(narrow, wide))).expect("plan");
+    assert_eq!(
+        changes(&plan),
+        [("overrides", false, "overrides: overrides edited")]
+    );
+    // An override that sets no policy severity does not count.
+    let other = r#"{"files": ["src/**"], "rules": {"unused-files": "off"}}"#;
+    assert!(plan_of(&root(&config(wide, other)), &root(&config(other, wide))).is_none());
+    // Without a base policy, a severity change cannot lose a finding.
+    let no_policy = |rules: &str| format!(r#"{{"overrides": [{rules}]}}"#);
+    assert!(plan_of(&root(&no_policy(wide)), &root(&no_policy(narrow))).is_none());
+}
+
+#[test]
+fn a_changed_opaque_source_makes_a_set_policy_unknown() {
     let base = root(r#"{"extends": "npm:@acme/a", "bannedDependencies": {"x": "y"}}"#);
     let head = root(r#"{"extends": "npm:@acme/b", "bannedDependencies": {"x": "y"}}"#);
-    let plan = plan_of(&base, &head, &[]).expect("plan");
-    assert_eq!(plan.changes.len(), 3, "{:?}", evidence(&plan));
-    assert!(!plan.changes[0].base.known);
+    let plan = plan_of(&base, &head).expect("plan");
+    assert_eq!(plan.changes.len(), 3);
+    assert!(plan.opaque_changed);
     // The copy of the base config cannot read the base content of the
     // package, so no evaluation runs.
-    assert!(plan.opaque_changed);
     let records = evaluate(&plan, None);
     assert!(
         records
@@ -132,37 +148,38 @@ fn a_changed_opaque_source_makes_a_set_policy_change() {
     );
 }
 
-fn site(family: SiteFamily, path: &str, line: u32, error: bool) -> PolicySite {
+fn site(family: SiteFamily, path: &str, line: u32, target: &str, error: bool) -> PolicySite {
     PolicySite {
         family,
         path: path.to_owned(),
         line,
         col: 0,
-        detail: format!("site {line}"),
+        target: target.to_owned(),
+        detail: format!("{target} at {line}"),
         error,
     }
 }
 
 fn changed(keys: &[&'static str]) -> PolicyPlan {
+    let side = |value: bool| KeySide {
+        known: true,
+        value: Some(Value::Bool(value)),
+        file: Some(PathBuf::from("/r/.fallowrc.json")),
+        written: Some(Value::Bool(value)),
+    };
     PolicyPlan {
         changes: keys
             .iter()
             .map(|key| KeyChange {
                 key,
-                base: KeySide {
-                    known: true,
-                    value: Some(Value::Bool(true)),
-                    file: Some(PathBuf::from("/r/.fallowrc.json")),
-                },
-                head: KeySide {
-                    known: true,
-                    value: Some(Value::Bool(false)),
-                    file: Some(PathBuf::from("/r/.fallowrc.json")),
-                },
+                base: side(true),
+                head: side(false),
                 evidence: format!("{key}: edited"),
+                added: false,
             })
             .collect(),
-        base_files: Vec::new(),
+        base_configs: Vec::new(),
+        base_packs: BasePacks::default(),
         git_root: PathBuf::from("/r"),
         root: PathBuf::from("/r"),
         base_config: Some(PathBuf::from("/r/.fallowrc.json")),
@@ -178,24 +195,54 @@ fn classes(changes: &[PolicyChange]) -> Vec<(&str, &str)> {
 }
 
 #[test]
-fn a_site_that_another_policy_family_still_reports_is_no_loss() {
-    let plan = changed(&["bannedDependencies"]);
-    let base = [site(SiteFamily::BannedDependency, "src/a.ts", 2, true)];
-    let head = [site(SiteFamily::RulePack, "src/a.ts", 2, true)];
+fn a_site_that_another_family_still_reports_is_no_loss() {
+    let plan = changed(&["boundaries", "bannedDependencies"]);
+    let base = [
+        site(SiteFamily::BannedDependency, "src/a.ts", 2, "moment", true),
+        site(SiteFamily::BoundaryCall, "src/b.ts", 1, "Date.now", true),
+    ];
+    let head = [
+        site(SiteFamily::RulePack, "src/a.ts", 2, "moment", true),
+        site(SiteFamily::RulePack, "src/b.ts", 1, "Date.now", true),
+    ];
+    assert_eq!(
+        classes(&records(&plan, &base, &head)),
+        [("boundaries", "edited"), ("bannedDependencies", "edited")]
+    );
+}
+
+#[test]
+fn another_target_at_the_same_site_does_not_hide_a_loss() {
+    let plan = changed(&["rulePacks"]);
+    // Two bindings of one `require` call share its position.
+    let base = [
+        site(SiteFamily::RulePack, "src/a.ts", 1, "Mesh", true),
+        site(SiteFamily::RulePack, "src/a.ts", 1, "Group", true),
+    ];
+    let head = [site(SiteFamily::RulePack, "src/a.ts", 1, "Group", true)];
     let records = records(&plan, &base, &head);
-    assert_eq!(classes(&records), [("bannedDependencies", "edited")]);
-    assert!(records[0].witness.is_none());
+    assert_eq!(classes(&records), [("rulePacks", "relaxed")]);
+    assert_eq!(
+        records[0].witness.as_ref().map(|witness| witness.sites),
+        Some(1)
+    );
 }
 
 #[test]
 fn a_lost_site_and_a_lower_severity_relax_with_the_first_site() {
     let plan = changed(&["boundaries", "rulePacks"]);
     let base = [
-        site(SiteFamily::BoundaryImport, "src/b.ts", 4, true),
-        site(SiteFamily::BoundaryImport, "src/a.ts", 9, true),
-        site(SiteFamily::RulePack, "src/c.ts", 1, true),
+        site(SiteFamily::BoundaryImport, "src/b.ts", 4, "../db", true),
+        site(SiteFamily::BoundaryImport, "src/a.ts", 9, "../db", true),
+        site(SiteFamily::RulePack, "src/c.ts", 1, "console.log", true),
     ];
-    let head = [site(SiteFamily::RulePack, "src/c.ts", 1, false)];
+    let head = [site(
+        SiteFamily::RulePack,
+        "src/c.ts",
+        1,
+        "console.log",
+        false,
+    )];
     let records = records(&plan, &base, &head);
     assert_eq!(
         classes(&records),
@@ -203,40 +250,35 @@ fn a_lost_site_and_a_lower_severity_relax_with_the_first_site() {
     );
     let witness = records[0].witness.as_ref().expect("witness");
     assert_eq!((witness.path.as_str(), witness.line), ("src/a.ts", 9));
-    assert_eq!(witness.sites, 2);
-    assert_eq!(witness.head_severity, None);
+    // The pack loss can come from a zone change, so it counts for both.
+    assert_eq!(witness.sites, 3);
     let lowered = records[1].witness.as_ref().expect("witness");
     assert_eq!(lowered.base_severity, "error");
     assert_eq!(lowered.head_severity.as_deref(), Some("warn"));
 }
 
 #[test]
-fn a_rule_pack_loss_from_a_zone_change_belongs_to_the_boundaries() {
-    let plan = changed(&["boundaries"]);
-    let base = [site(SiteFamily::RulePack, "src/a.ts", 1, true)];
-    let records = records(&plan, &base, &[]);
-    assert_eq!(classes(&records), [("boundaries", "relaxed")]);
+fn a_loss_of_a_key_that_did_not_change_goes_to_the_first_change() {
+    let plan = changed(&["rulePacks"]);
+    let base = [site(
+        SiteFamily::BoundaryImport,
+        "src/a.ts",
+        1,
+        "../db",
+        true,
+    )];
     assert_eq!(
-        records[0]
-            .witness
-            .as_ref()
-            .map(|witness| witness.rule.as_str()),
-        Some("policy-violation")
+        classes(&records(&plan, &base, &[])),
+        [("rulePacks", "relaxed")]
     );
 }
 
 #[test]
-fn a_higher_severity_or_a_new_site_is_no_loss() {
-    let plan = changed(&["rulePacks"]);
-    let base = [site(SiteFamily::RulePack, "src/a.ts", 1, false)];
-    let head = [
-        site(SiteFamily::RulePack, "src/a.ts", 1, true),
-        site(SiteFamily::RulePack, "src/b.ts", 1, true),
-    ];
-    assert_eq!(
-        classes(&records(&plan, &base, &head)),
-        [("rulePacks", "edited")]
-    );
+fn a_severity_key_without_a_loss_gives_no_record() {
+    let plan = changed(&["rules"]);
+    let base = [site(SiteFamily::RulePack, "src/a.ts", 1, "x", false)];
+    let head = [site(SiteFamily::RulePack, "src/a.ts", 1, "x", true)];
+    assert!(records(&plan, &base, &head).is_empty());
 }
 
 #[test]

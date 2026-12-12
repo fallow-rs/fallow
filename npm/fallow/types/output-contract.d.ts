@@ -14219,7 +14219,8 @@ security_without_reason: boolean
 export interface PolicyChange {
 /**
  * `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
- * `sealed`, `boundaries`, `bannedDependencies` or `rulePacks`.
+ * `sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or
+ * `overrides`.
  */
 key: string
 /**

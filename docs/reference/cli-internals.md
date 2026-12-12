@@ -872,22 +872,30 @@ line states exit code 0.
   `policy-relaxed` gate fails on an `unknown` record. The keys
   `boundaries`, `bannedDependencies` and `rulePacks` get no static
   comparison (`crates/api/src/diff_risk/policy_witness.rs`). The detector
-  merges each key over the readable sources and compares the parsed JSON of
-  each rule pack that both sides list. When a key changes, the audit runner
-  evaluates the policy after the head pass, so the passes do not share the
-  cache directory at the same time. It copies the base config files and the
-  base rule packs into a folder in the cache directory, loads that config,
-  and runs two dead-code passes on the head root
-  (`resolve_policy_run` in `crates/engine/src/resolved_run/resolve.rs`):
-  one with the base policy and the base packs, one with the head policy.
-  The other config keys come from the head in both passes. A finding of the
-  base pass whose site (family, file, line, column) has no finding, or only
-  a `warn` for a base `error`, in the head pass is a witness. A banned
-  dependency and a rule pack finding at one site stand for each other. The
-  first witness goes to the record of the key that can cause it, else to
-  `boundaries`, because a zone change moves the scope of a pack rule. A
-  load or validation error of the base policy gives `unknown` records. A
-  base without the key gives no record. Two scans are local to
+  merges each key over the readable sources as the loader does, with each
+  `bannedDependencies` list turned into an object first. It compares the
+  parsed JSON of each changed rule pack file. A listed pack that is a
+  symlink in the head tree reads its base text from the target path. When an
+  opaque source can list packs, each changed JSON file with the shape of a
+  pack counts. The `boundary-violation` and `policy-violation` severities of
+  `rules` and `overrides` (in the order of the list) count too, when the
+  base has a policy. When a key changes, the audit runner evaluates the
+  policy after the head pass, so the passes do not share the cache directory
+  at the same time. It copies the base config files into a folder in the
+  cache directory, loads that config, copies the packs of the loaded base
+  list (base text for a changed pack, head text for an unchanged one), and
+  runs two dead-code passes on the head root (`resolve_policy_run` in
+  `crates/engine/src/resolved_run/resolve.rs`): one with the base policy and
+  base severities, one with the head ones. The other config keys come from
+  the head in both passes. A finding of the base pass whose site (file,
+  line, column and target) has no finding, or only a `warn` for a base
+  `error`, in the head pass is a witness. A finding of another family at the
+  same site and target stands for it. Each witness goes to every changed key
+  that can remove its finding. A `rules` or `overrides` record appears only
+  with a witness. A load or validation error of the base policy gives
+  `unknown` records, and so does a changed opaque source, also a workspace
+  package that a link installs from a changed folder. A key that the base
+  does not set gives an `edited` record without the passes. Two scans are local to
   the brief
   (`crates/cli/src/audit_security_scan.rs`), and both give
   `security-check-removed` signals: the removed-security-step scan of CI
