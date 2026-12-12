@@ -100,6 +100,9 @@ pub struct AuditResult {
     /// Parsed metrics from the exact diff used by the brief path. Retained so
     /// rendering does not re-run git or consult process-global state.
     pub diff_index: Option<fallow_output::DiffIndex>,
+    /// The eager closure changes of each `--critical-entry` selector.
+    /// Populated only on the brief path with at least one selector.
+    pub critical_entries: Option<fallow_output::CriticalEntriesReport>,
 }
 
 pub struct AuditOptions<'a> {
@@ -220,6 +223,9 @@ pub struct AuditOptions<'a> {
     /// analyses, attribution, and verdict, so the whole audit reads as the
     /// scoped slice. `None` means whole-project scope.
     pub scope: Option<std::path::PathBuf>,
+    /// Normalized `--critical-entry` selectors. The review brief compares the
+    /// eager closure of each selected module on base and head.
+    pub critical_entries: &'a [String],
 }
 
 #[path = "audit_fail_on_warnings.rs"]
@@ -264,6 +270,8 @@ pub mod base_ref;
 mod cache;
 #[path = "audit_cleared_complexity.rs"]
 pub mod cleared_complexity;
+#[path = "audit_critical_entries.rs"]
+pub mod critical_entries;
 #[path = "audit_decision_surface_run.rs"]
 mod decision_surface_run;
 #[path = "audit_notes.rs"]
@@ -424,6 +432,7 @@ fn analyses_view<'a>(
             public_api_signatures_fell_back: check.public_api_signatures.fell_back(),
             own_config_unused_code: None,
             unscoped_keys: check.unscoped_base_keys.as_ref(),
+            critical_entries: check.critical_entries.as_ref(),
         }),
         duplication: dupes.map(DupesResult::audit_view),
         health: health.map(HealthResult::audit_view),
@@ -663,6 +672,8 @@ fn run_audit_base_analyses(
         check.public_api_consumers = Some(review_deltas::public_api_consumers_from_check(
             check, base_root,
         ));
+        check.critical_entries =
+            critical_entries::side_from_check(check, opts.critical_entries, false);
     }
     let shared_parse = if share_dead_code_parse_with_health {
         check.as_mut().and_then(|r| r.shared_parse.take())
@@ -725,6 +736,7 @@ struct AuditResultParts {
     graph_snapshot_hash: Option<String>,
     change_anchors: Vec<crate::audit_walkthrough::ChangeAnchor>,
     diff_index: Option<fallow_output::DiffIndex>,
+    critical_entries: Option<fallow_output::CriticalEntriesReport>,
 }
 
 #[derive(Default)]
@@ -1187,6 +1199,12 @@ fn finish_audit_result(
         brief_diff_evidence,
         own_config_unused_code: _,
     } = analyses;
+    let critical_entries = critical_entries::report(
+        opts,
+        check.as_ref(),
+        outcome.base_snapshot.as_ref(),
+        &changed_files,
+    );
     let brief = build_brief(AuditBriefDataInput {
         opts,
         rule_packs: input.rule_packs,
@@ -1247,6 +1265,7 @@ fn finish_audit_result(
         graph_snapshot_hash: brief.graph_snapshot_hash,
         change_anchors: brief.change_anchors,
         diff_index: brief.diff_index,
+        critical_entries,
     })
 }
 
@@ -1843,6 +1862,7 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         graph_snapshot_hash: parts.graph_snapshot_hash,
         change_anchors: parts.change_anchors,
         diff_index: parts.diff_index,
+        critical_entries: parts.critical_entries,
     }
 }
 

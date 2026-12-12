@@ -50,6 +50,7 @@ pub mod clock;
 pub mod code_routes;
 pub mod codeowners;
 mod core_backend;
+pub mod critical_entries;
 pub mod cross_reference;
 pub mod dead_code;
 mod dead_code_export_hints;

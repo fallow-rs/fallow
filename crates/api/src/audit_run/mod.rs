@@ -101,6 +101,9 @@ pub struct DeadCodeView<'a> {
     /// Keys of the whole side captured before change scoping, when the surface
     /// captured them. `None` makes the snapshot read these keys from `results`.
     pub unscoped_keys: Option<&'a UnscopedKeys>,
+    /// The match and eager closure of each `--critical-entry` selector, when
+    /// the surface computed them (see [`AuditKeySnapshot::critical_entries`]).
+    pub critical_entries: Option<&'a fallow_engine::critical_entries::CriticalEntrySide>,
 }
 
 /// Keys of a whole base side whose identities do not contain the use-site file

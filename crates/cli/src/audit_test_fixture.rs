@@ -54,5 +54,6 @@ pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult 
         graph_snapshot_hash: None,
         change_anchors: Vec::new(),
         diff_index: None,
+        critical_entries: None,
     }
 }

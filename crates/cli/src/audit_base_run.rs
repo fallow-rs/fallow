@@ -99,6 +99,7 @@ impl BaseRunInputs {
             show_cleared: false,
             walkthrough_file: None,
             show_deprioritized: false,
+            critical_entries: &[],
             // Deliberately unscoped: the base pass runs in another worktree whose
             // path spelling differs, so a head-root scope would narrow the base
             // focus to empty and misattribute everything as introduced. The head

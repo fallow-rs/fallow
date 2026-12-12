@@ -81,5 +81,6 @@ pub(super) fn empty_audit_result(
         graph_snapshot_hash,
         change_anchors: Vec::new(),
         diff_index: None,
+        critical_entries: critical_entries::report(opts, None, None, &FxHashSet::default()),
     }
 }

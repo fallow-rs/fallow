@@ -916,6 +916,7 @@ impl AuditAnalyses for StubAnalyses {
                 public_api_signatures_fell_back: false,
                 own_config_unused_code: None,
                 unscoped_keys: None,
+                critical_entries: None,
             }),
             ..AuditAnalysesView::default()
         }
@@ -1635,6 +1636,7 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
                 cycles: cycles.clone(),
                 dead_code: dead_code.clone(),
             }),
+            critical_entries: None,
         }),
         ..AuditAnalysesView::default()
     });

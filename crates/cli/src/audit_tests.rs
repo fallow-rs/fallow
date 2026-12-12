@@ -3050,6 +3050,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
     let key = AuditBaseSnapshotCacheKey {
@@ -3080,6 +3081,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         public_api_consumers: vec![],
         public_api_signatures: None,
         own_config_unused_code: None,
+        critical_entries: None,
     };
     let cache_dir = audit_base_snapshot_cache_dir(&cache_root);
     ensure_audit_base_snapshot_cache_dir(&cache_dir).expect("cache dir should be created");
@@ -3161,6 +3163,7 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -3257,6 +3260,7 @@ fn audit_gate_all_skips_base_snapshot() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -3373,6 +3377,7 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -3490,6 +3495,7 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -3606,6 +3612,7 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -3793,6 +3800,7 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -3924,6 +3932,7 @@ fn audit_dupes_falls_back_to_own_discovery_when_health_off() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -4036,6 +4045,7 @@ fn audit_gate_new_only_inherits_pre_existing_duplicates_in_focused_files() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -4196,6 +4206,7 @@ export function App() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -4301,6 +4312,7 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -4404,6 +4416,7 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -4449,6 +4462,10 @@ fn audit_base_current_config_attribution_survives_cache_hit() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test fixture; the inline `AuditOptions` has one line per field"
+)]
 fn audit_dupes_only_materializes_groups_touching_changed_files() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     // The audit names files under the `dunce` spelling of the root, without
@@ -4540,6 +4557,7 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
 
@@ -4647,6 +4665,10 @@ fn security_step_scan_skips_permission_denied_head_file() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test fixture; the inline `AuditOptions` has one line per field"
+)]
 fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let root = tmp.path();
@@ -4724,6 +4746,7 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     };
     let mut result = execute_audit(&opts).expect("audit should execute");

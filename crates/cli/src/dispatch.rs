@@ -66,7 +66,10 @@ mod audit_staged;
 
 #[path = "dispatch_mutation.rs"]
 mod mutation_dispatch;
+#[path = "dispatch_rule_pack.rs"]
+mod rule_pack_dispatch;
 use mutation_dispatch::{dispatch_mutation_command, dispatch_similar_code};
+use rule_pack_dispatch::dispatch_rule_pack_command;
 
 #[expect(
     clippy::too_many_lines,
@@ -1072,39 +1075,6 @@ fn dispatch_guard_command(dispatch: &DispatchContext<'_>, files: &[String]) -> E
     })
 }
 
-fn dispatch_rule_pack_command(dispatch: &DispatchContext<'_>, subcommand: RulePackCli) -> ExitCode {
-    let ctx = rule_pack::RulePackContext {
-        root: dispatch.root,
-        config_path: &dispatch.cli.config,
-        output: dispatch.output,
-        json_style: dispatch.json_style,
-        threads: Some(dispatch.threads),
-        resolve: Some(&|| dispatch.resolve_run()),
-    };
-    rule_pack::run(&map_rule_pack_subcommand(subcommand), &ctx)
-}
-
-fn map_rule_pack_subcommand(subcommand: RulePackCli) -> rule_pack::RulePackSubcommand {
-    match subcommand {
-        RulePackCli::Init {
-            name,
-            template,
-            dir,
-            no_config,
-        } => rule_pack::RulePackSubcommand::Init(rule_pack::InitArgs {
-            name,
-            template,
-            dir,
-            no_config,
-        }),
-        RulePackCli::List => rule_pack::RulePackSubcommand::List,
-        RulePackCli::Test { pack } => {
-            rule_pack::RulePackSubcommand::Test(rule_pack::TestArgs { pack })
-        }
-        RulePackCli::Schema => rule_pack::RulePackSubcommand::Schema,
-    }
-}
-
 fn map_license_subcommand(sub: LicenseCli) -> license::LicenseSubcommand {
     match sub {
         LicenseCli::Activate {
@@ -1627,6 +1597,8 @@ struct AuditDispatchArgs {
     show_cleared: bool,
     /// Expand the de-prioritized units in the human focus map.
     show_deprioritized: bool,
+    /// Normalized `--critical-entry` selectors.
+    critical_entries: Vec<String>,
     scope: Option<PathBuf>,
     /// The checkout of `--staged`. The dispatch root is then the temporary
     /// worktree that holds the staged index.
@@ -1756,6 +1728,7 @@ fn run_resolved_audit(
             show_cleared: args.show_cleared,
             walkthrough_file: args.walkthrough_file.as_deref(),
             show_deprioritized: args.show_deprioritized,
+            critical_entries: &args.critical_entries,
             scope: args.scope.clone(),
         },
         &inputs.run,

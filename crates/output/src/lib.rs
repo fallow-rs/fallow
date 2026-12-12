@@ -24,6 +24,7 @@ mod analysis_sarif;
 mod audit_branching;
 mod audit_brief;
 mod audit_cleared_complexity;
+mod audit_critical_entries;
 mod audit_decision_surface;
 mod audit_diff_risk;
 mod audit_focus;
@@ -167,6 +168,10 @@ pub use audit_brief::{
 pub use audit_cleared_complexity::{
     ClearedComplexity, ClearedComplexityMetric, ClearedComplexityReport,
     DEFAULT_COUPLED_HELPER_PARAMETERS, DEFAULT_FLAT_TOTAL_PERCENT, NewHelper, SplitSnapshot,
+};
+pub use audit_critical_entries::{
+    AddedEagerModule, CRITICAL_ENTRY_LIST_CAP, CriticalEntriesReport, CriticalEntry,
+    CriticalEntryNotMeasuredReason, CriticalEntryStatus, EagerModule, NewEagerEdge,
 };
 pub use audit_decision_surface::{
     DECISION_SURFACE_SCHEMA_VERSION, Decision, DecisionAction, DecisionActionType,

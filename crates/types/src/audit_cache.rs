@@ -190,6 +190,11 @@ pub struct AuditCacheKeyPayload {
     /// Whether the base pass ran for the review brief (`--brief`). Only a
     /// brief base pass computes the public-export set of the snapshot.
     pub brief: bool,
+    /// Normalized `--critical-entry` selectors of a brief base pass. A base
+    /// pass records the eager closure of each one. An empty list stays out
+    /// of the key bytes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub critical_entries: Vec<String>,
     /// CRAP threshold override.
     pub max_crap: Option<f64>,
     /// Coverage input fingerprint.
@@ -254,6 +259,7 @@ impl AuditCacheKeyBuilder {
                 include_entry_exports: false,
                 show_cascade: false,
                 brief: false,
+                critical_entries: Vec::new(),
                 max_crap: None,
                 coverage: None,
                 coverage_root: None,
@@ -313,6 +319,13 @@ impl AuditCacheKeyBuilder {
     #[must_use]
     pub const fn brief(mut self, brief: bool) -> Self {
         self.payload.brief = brief;
+        self
+    }
+
+    /// Set the `--critical-entry` selectors of a brief base pass.
+    #[must_use]
+    pub fn critical_entries(mut self, selectors: Vec<String>) -> Self {
+        self.payload.critical_entries = selectors;
         self
     }
 

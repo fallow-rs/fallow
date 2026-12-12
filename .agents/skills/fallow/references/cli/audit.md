@@ -42,6 +42,7 @@ Audits changed files for dead code, complexity, duplication, and styling. Return
 | `--mark-viewed` | `string` | - | Mark one or more changed files as viewed in `.fallow/walkthrough-state.json` before rendering the walkthrough (repeatable). Already-viewed unchanged files collapse into the Cleared panel; stale entries from earlier edits are ignored on render. Applies only with `--walkthrough` |
 | `--show-cleared` | `bool` | `false` | Expand the Cleared panel in the walkthrough output to list every deprioritized and already-viewed file. Applies only with `--walkthrough` |
 | `--show-deprioritized` | `bool` | `false` | Expand deprioritized files in the human focus map of the review brief (`--brief` or `fallow review`). JSON output always includes the `deprioritized` list |
+| `--critical-entry` | `string` | - | Compare the eager startup closure of this entry module on base and head (repeatable). The review brief lists the project modules that the change made eager, each with one import chain, and the modules that left the closure. The path is relative to the project root; a path without an extension also matches `main.ts` or `main.js`. Needs `--brief` or `fallow review` |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--diff-file`](global-flags.md), [`--diff-stdin`](global-flags.md), [`--workspace`](global-flags.md), [`--changed-workspaces`](global-flags.md), [`--group-by`](global-flags.md), [`--output-file`](global-flags.md).
 <!-- generated:flags:audit:end -->

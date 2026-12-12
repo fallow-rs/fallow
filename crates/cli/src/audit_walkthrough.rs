@@ -926,6 +926,7 @@ mod tests {
             branching: None,
             cleared_complexity: None,
             test_reach: None,
+            critical_entries: None,
             schema_version: ReviewBriefSchemaVersion::default(),
             version: "test".to_string(),
             command: "audit-brief".to_string(),

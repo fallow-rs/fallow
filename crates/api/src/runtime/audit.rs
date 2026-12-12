@@ -346,6 +346,7 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
                 public_api_signatures_fell_back: false,
                 own_config_unused_code: self.own_config_unused_code.as_ref(),
                 unscoped_keys: unscoped_keys.as_ref(),
+                critical_entries: None,
             }),
             duplication: duplication.as_ref().map(|duplication| DuplicationView {
                 ignored_groups: &duplication.ignored_clone_groups,

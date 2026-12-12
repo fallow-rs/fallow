@@ -129,6 +129,7 @@ fn test_audit_options<'a>(
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     }
 }

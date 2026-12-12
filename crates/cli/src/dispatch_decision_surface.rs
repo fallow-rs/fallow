@@ -66,6 +66,7 @@ pub(super) fn decision_surface_audit_options<'a>(
         show_cleared: false,
         walkthrough_file: None,
         show_deprioritized: false,
+        critical_entries: &[],
         scope: None,
     }
 }
@@ -105,6 +106,7 @@ pub(super) fn decision_surface_audit_args(max_decisions: usize) -> AuditDispatch
         mark_viewed: Vec::new(),
         show_cleared: false,
         show_deprioritized: false,
+        critical_entries: Vec::new(),
         scope: None,
     }
 }

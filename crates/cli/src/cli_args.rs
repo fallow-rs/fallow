@@ -1482,6 +1482,15 @@ pub enum Command {
         #[arg(long, help_heading = "Review")]
         show_deprioritized: bool,
 
+        /// Compare the eager startup closure of this entry module on base and
+        /// head (repeatable). The review brief lists the project modules that
+        /// the change made eager, each with one import chain, and the modules
+        /// that left the closure. The path is relative to the project root;
+        /// a path without an extension also matches `main.ts` or `main.js`.
+        /// Needs `--brief` or `fallow review`.
+        #[arg(long, value_name = "PATH", help_heading = "Review")]
+        critical_entry: Vec<String>,
+
         /// Limit reported findings to this file or directory (default: whole project).
         /// Fallow still builds the full project graph and narrows only the reported findings.
         #[arg(value_name = "PATH")]

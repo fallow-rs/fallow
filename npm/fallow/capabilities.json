@@ -5388,6 +5388,12 @@
           ]
         },
         {
+          "name": "--critical-entry",
+          "type": "string",
+          "required": false,
+          "description": "Compare the eager startup closure of this entry module on base and head (repeatable). The review brief lists the project modules that the change made eager, each with one import chain, and the modules that left the closure. The path is relative to the project root; a path without an extension also matches `main.ts` or `main.js`. Needs `--brief` or `fallow review`"
+        },
+        {
           "name": "path",
           "type": "string",
           "required": false,

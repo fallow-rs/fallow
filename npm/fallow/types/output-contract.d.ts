@@ -1968,6 +1968,14 @@ export type TestReachClass = ("mocked-only" | "none" | "none-file" | "transitive
  */
 export type ExportChange = ("modified" | "new")
 /**
+ * How one selector matched the two revisions.
+ */
+export type CriticalEntryStatus = ("measured" | "added_entry" | "removed_entry" | "unresolved" | "unreachable" | "ambiguous" | "not_measured")
+/**
+ * Why the run did not compare an entry.
+ */
+export type CriticalEntryNotMeasuredReason = ("no_analysis" | "no_base")
+/**
  * Independently-versioned wire-version newtype. Serializes as the integer
  * [`DECISION_SURFACE_SCHEMA_VERSION`].
  */
@@ -20705,6 +20713,11 @@ cleared_complexity?: (ClearedComplexityReport | null)
  */
 test_reach?: (TestReachFacts | null)
 /**
+ * Changes of the eager closure of each entry that `--critical-entry`
+ * selects. Advisory, never gates. Absent without the flag.
+ */
+critical_entries?: (CriticalEntriesReport | null)
+/**
  * Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "audit-brief"
@@ -22040,6 +22053,128 @@ test_changed?: (boolean | null)
 mocked_targets?: (string[] | null)
 }
 /**
+ * The brief section of `--critical-entry`.
+ */
+export interface CriticalEntriesReport {
+/**
+ * One row for each selector, in the order of the flags.
+ */
+entries: CriticalEntry[]
+}
+/**
+ * The result of one selector.
+ */
+export interface CriticalEntry {
+/**
+ * The selector as the run normalized it: a path relative to the project
+ * root, with forward slashes.
+ */
+selector: string
+status: CriticalEntryStatus
+/**
+ * Why the run did not compare the entry. Present only when `status` is
+ * `not_measured`.
+ */
+reason?: (CriticalEntryNotMeasuredReason | null)
+/**
+ * The module that the selector matched on the base revision, after the
+ * rename map of the change.
+ */
+base_path?: (string | null)
+/**
+ * The module that the selector matched on the head revision.
+ */
+head_path?: (string | null)
+/**
+ * Modules in the eager closure on the base revision, the entry included.
+ */
+base_eager_modules?: (number | null)
+/**
+ * Modules in the eager closure on the head revision, the entry included.
+ */
+head_eager_modules?: (number | null)
+/**
+ * The modules that match the selector without an extension. Present
+ * only when `status` is `ambiguous`. Sorted.
+ */
+candidates?: string[]
+/**
+ * Number of modules that are eager on head and not eager on base.
+ * Present only when `status` is `measured`.
+ */
+added_eager_count?: (number | null)
+/**
+ * The first `CRITICAL_ENTRY_LIST_CAP` added modules, sorted by path.
+ */
+added_eager?: (AddedEagerModule[] | null)
+/**
+ * Number of modules that are eager on base and not eager on head.
+ * Present only when `status` is `measured`.
+ */
+removed_eager_count?: (number | null)
+/**
+ * The first `CRITICAL_ENTRY_LIST_CAP` removed modules, sorted by path.
+ */
+removed_eager?: (EagerModule[] | null)
+/**
+ * Number of changed files that are eager on both revisions. Present
+ * only when `status` is `measured`.
+ */
+changed_eager_count?: (number | null)
+/**
+ * The first `CRITICAL_ENTRY_LIST_CAP` changed eager modules, sorted by
+ * path.
+ */
+changed_eager?: (EagerModule[] | null)
+}
+/**
+ * A module that is eager on head and was not eager on base.
+ */
+export interface AddedEagerModule {
+/**
+ * Root-relative path.
+ */
+path: string
+/**
+ * One shortest eager import chain on head, from the entry to the module.
+ * Each item is a root-relative path. The first item is the entry.
+ */
+witness: string[]
+/**
+ * The first import on the witness whose target was not eager on base.
+ * Its importer was eager on base, so this import brought the target
+ * into the closure.
+ */
+new_edge?: (NewEagerEdge | null)
+}
+/**
+ * One import that brought a module into the eager closure.
+ */
+export interface NewEagerEdge {
+/**
+ * Root-relative path of the importing module.
+ */
+importer: string
+/**
+ * 1-based line of the import in `importer`. Absent for an import without
+ * a binding span, such as `export * from`.
+ */
+line?: (number | null)
+/**
+ * Root-relative path of the imported module.
+ */
+target: string
+}
+/**
+ * A module that is eager on one revision.
+ */
+export interface EagerModule {
+/**
+ * Root-relative path.
+ */
+path: string
+}
+/**
  * The separable `decision-surface` envelope: the single call that puts taste-
  * decisions in front of a human, callable without the full pipeline (the
  * `decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus
@@ -22261,6 +22396,11 @@ cleared_complexity?: (ClearedComplexityReport | null)
  * is known.
  */
 test_reach?: (TestReachFacts | null)
+/**
+ * Changes of the eager closure of each entry that `--critical-entry`
+ * selects. Advisory, never gates. Absent without the flag.
+ */
+critical_entries?: (CriticalEntriesReport | null)
 }
 /**
  * The review direction artifact: the order to review in, the coherent units,

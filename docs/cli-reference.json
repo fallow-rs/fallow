@@ -12434,6 +12434,33 @@
           "conflicts_with": [],
           "negates": null,
           "negated_by": null
+        },
+        {
+          "id": "critical_entry",
+          "long": "--critical-entry",
+          "short": null,
+          "aliases": [],
+          "value_name": "PATH",
+          "value_names": [
+            "PATH"
+          ],
+          "value_optional": false,
+          "action": "append",
+          "takes_value": true,
+          "multiple": true,
+          "possible_values": [],
+          "default": null,
+          "env": null,
+          "help": "Compare the eager startup closure of this entry module on base and head (repeatable). The review brief lists the project modules that the change made eager, each with one import chain, and the modules that left the closure. The path is relative to the project root; a path without an extension also matches `main.ts` or `main.js`. Needs `--brief` or `fallow review`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Review",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
         }
       ],
       "subcommands": []

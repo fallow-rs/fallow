@@ -73,6 +73,46 @@ impl ModuleGraph {
         self.shortest_import_path_over(from, to, true)
     }
 
+    /// One shortest eager import route from `entry` to every module of its
+    /// eager closure, as a tree: the hop that first reached each module, in
+    /// discovery order. The entry has no hop. A declaration file is never a
+    /// target, the same as in [`Self::entry_load_closure`], so the tree
+    /// covers exactly the eager closure.
+    ///
+    /// The search and its tie-break are those of
+    /// [`Self::shortest_eager_import_path`].
+    #[must_use]
+    pub fn eager_import_tree(&self, entry: FileId) -> Vec<ImportPathHop> {
+        let capacity = self.modules.len();
+        if entry.0 as usize >= capacity {
+            return Vec::new();
+        }
+        let mut visited = FixedBitSet::with_capacity(capacity);
+        visited.insert(entry.0 as usize);
+        let mut tree = Vec::new();
+        let mut queue: VecDeque<FileId> = VecDeque::new();
+        queue.push_back(entry);
+        while let Some(current) = queue.pop_front() {
+            for mut hop in self.ordered_outgoing_hops(current, true) {
+                let idx = hop.to.0 as usize;
+                if idx >= capacity
+                    || visited.contains(idx)
+                    || super::is_declaration_file_path(&self.modules[idx].path)
+                {
+                    continue;
+                }
+                visited.insert(idx);
+                if hop.import_span_start.is_none() {
+                    hop.import_span_start = self.modules[hop.from.0 as usize]
+                        .re_export_span_start(hop.to, hop.all_type_only);
+                }
+                tree.push(hop);
+                queue.push_back(hop.to);
+            }
+        }
+        tree
+    }
+
     fn shortest_import_path_over(
         &self,
         from: FileId,

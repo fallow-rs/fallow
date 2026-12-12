@@ -115,6 +115,15 @@ pub struct AuditKeySnapshot {
     /// config cannot prove that such code was in use. `None` when the change
     /// did not touch the config, or when the base config turns either rule off.
     pub own_config_unused_code: Option<FxHashSet<String>>,
+    /// The match and eager closure of each `--critical-entry` selector on
+    /// this side. `None` when the run selected no entry or kept no module
+    /// graph. The eager paths follow the rename map; the matched path stays
+    /// the base path.
+    pub critical_entries: Option<fallow_engine::critical_entries::CriticalEntrySide>,
+    /// The critical-entry side of each inherited base. The cache does not
+    /// store it, because the audit absorbs the inherited bases after the
+    /// cache load.
+    pub inherited_critical_entries: Vec<Option<fallow_engine::critical_entries::CriticalEntrySide>>,
 }
 
 impl AuditKeySnapshot {
@@ -161,6 +170,7 @@ impl AuditKeySnapshot {
             snapshot.public_api_signatures = dead_code.public_api_signatures.cloned();
             snapshot.public_api_signatures_fell_back = dead_code.public_api_signatures_fell_back;
             snapshot.own_config_unused_code = dead_code.own_config_unused_code.cloned();
+            snapshot.critical_entries = dead_code.critical_entries.cloned();
         }
         if let Some(health) = view.health.as_ref() {
             snapshot.health = complexity_baseline(health.report, health.root);
@@ -295,6 +305,10 @@ impl AuditKeySnapshot {
             .extend(inherited.inherited_public_api_signatures);
         self.inherited_health.push(inherited.health);
         self.inherited_health.extend(inherited.inherited_health);
+        self.inherited_critical_entries
+            .push(inherited.critical_entries);
+        self.inherited_critical_entries
+            .extend(inherited.inherited_critical_entries);
     }
 
     /// Treat the head findings of each collection that this side could not
@@ -369,6 +383,9 @@ impl AuditKeySnapshot {
             .collect();
         if let Some(signatures) = self.public_api_signatures.as_mut() {
             signatures.remap_for_renames(&rename_map);
+        }
+        if let Some(side) = self.critical_entries.as_mut() {
+            side.remap_eager_paths(&rename_map);
         }
         // The branching payload is keyed by a bare path, not by an opaque key
         // string, so it needs its own remap.
