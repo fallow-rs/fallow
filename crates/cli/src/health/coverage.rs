@@ -33,7 +33,9 @@ use crate::health::optimization_target::{
     FunctionStart, InnerIterationIndex, InnerIterations, StaticCost, StaticTarget,
     attach_optimization_targets,
 };
-use crate::health::runtime_static_signals::{StaticSignalIndex, build_static_signal_index};
+use crate::health::runtime_static_signals::{
+    StaticSignalIndex, build_static_signal_index, function_static_used, function_test_covered,
+};
 use crate::health::scoring::IstanbulCoverage;
 use fallow_engine::health::RuntimeCoverageOptions;
 use fallow_engine::health::coverage_v8::source_map_cache::{
@@ -559,7 +561,7 @@ fn static_function(input: StaticFunctionInput<'_>) -> StaticFunction {
     )
 }
 
-fn build_request(
+pub(super) fn build_request(
     options: &RuntimeCoverageOptions,
     input: &RuntimeCoverageAnalysisInput<'_>,
     static_signals: &StaticSignalIndex,
@@ -583,7 +585,9 @@ fn build_static_files(
 ) -> (Vec<StaticFile>, FunctionLocations) {
     let mut files = Vec::new();
     let mut locations = FxHashMap::default();
-    let graph = input.analysis_output.graph.as_ref();
+    let callers = super::coverage_callers::CallerIndex::new(input, |module, path, relative| {
+        module_is_eligible(input, module, path, relative)
+    });
     let codeowners = crate::codeowners::CodeOwners::load(input.root, input.codeowners_path).ok();
     for module in input.modules {
         let Some(&path) = input.file_paths.get(&module.file_id) else {
@@ -596,8 +600,6 @@ fn build_static_files(
         let canonical_path = input
             .istanbul_coverage
             .map(|_| dunce::canonicalize(path).unwrap_or_else(|_| path.clone()));
-        let caller_count = graph.map_or(0_usize, |g| g.direct_importer_count(module.file_id));
-        let caller_count = u32::try_from(caller_count).unwrap_or(u32::MAX);
         let owner_count = codeowners
             .as_ref()
             .map(|co| co.owner_count_of(relative).unwrap_or(0));
@@ -623,7 +625,7 @@ fn build_static_files(
                     static_signals,
                     istanbul_coverage: input.istanbul_coverage,
                     relative_posix: &relative_posix,
-                    caller_count,
+                    caller_count: callers.caller_count(module.file_id, &relative_posix, function),
                     owner_count,
                 })
             })
@@ -723,68 +725,6 @@ fn assemble_request(
             instances_observed: None,
         },
     }
-}
-
-fn function_static_used(
-    path: &Path,
-    function: &fallow_types::extract::FunctionComplexity,
-    static_signals: &StaticSignalIndex,
-) -> bool {
-    if static_signals.unused_files.contains(path) {
-        return false;
-    }
-    if !function_matches_export(path, function, static_signals) {
-        return true;
-    }
-    !static_signals
-        .unused_export_names
-        .get(path)
-        .is_some_and(|names| names.contains(function.identity_name()))
-        && !static_signals
-            .unused_export_lines
-            .get(path)
-            .is_some_and(|lines| lines.contains(&function.line))
-}
-
-fn function_test_covered(
-    path: &Path,
-    canonical_path: Option<&Path>,
-    function: &fallow_types::extract::FunctionComplexity,
-    static_signals: &StaticSignalIndex,
-    istanbul_coverage: Option<&IstanbulCoverage>,
-) -> bool {
-    if let Some(coverage) = istanbul_coverage
-        && let Some(canonical_path) = canonical_path
-        && let Some(coverage_pct) = coverage
-            .get(canonical_path)
-            .and_then(|file| file.lookup_function(function))
-    {
-        return coverage_pct > 0.0;
-    }
-
-    static_signals
-        .test_referenced_export_names
-        .get(path)
-        .is_some_and(|names| names.contains(function.identity_name()))
-        || static_signals
-            .test_referenced_export_lines
-            .get(path)
-            .is_some_and(|lines| lines.contains(&function.line))
-}
-
-fn function_matches_export(
-    path: &Path,
-    function: &fallow_types::extract::FunctionComplexity,
-    static_signals: &StaticSignalIndex,
-) -> bool {
-    static_signals
-        .exported_names
-        .get(path)
-        .is_some_and(|names| names.contains(function.identity_name()))
-        || static_signals
-            .exported_lines
-            .get(path)
-            .is_some_and(|lines| lines.contains(&function.line))
 }
 
 fn mark_ambiguous_function_line(

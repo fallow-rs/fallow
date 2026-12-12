@@ -45,6 +45,7 @@ pub use upload_source_maps::UploadSourceMapsArgs;
 pub use upload_static_findings::UploadStaticFindingsArgs;
 
 mod analyze;
+pub mod caller_attribution;
 mod cloud_client;
 mod cloud_context_ids;
 mod cloud_join;
@@ -63,6 +64,7 @@ mod setup_recipe;
 mod source_map_sources;
 pub mod upload_common;
 mod upload_inventory;
+pub use upload_inventory::extension_supported as inventory_walks_extension;
 mod upload_source_maps;
 pub use upload_source_maps::UPLOAD_INCOMPLETE_EXIT_CODE;
 mod upload_static_findings;

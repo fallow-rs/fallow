@@ -797,7 +797,12 @@ pub struct RuntimeCoverageBlastRadiusEntry {
     pub function: String,
     /// 1-indexed line number the function starts on.
     pub line: u32,
-    /// Count of the files that import the function's file. `0` when
+    /// Count of the production files that import the function: files that
+    /// import the export that binds the function. A test file does not count:
+    /// a `.test`, `.spec` or `.stories` file, or a file in a `__tests__`,
+    /// `__mocks__`, `test`, `tests` or `e2e` folder. A file outside the
+    /// function inventory also does not count, for example a script with no
+    /// function or a Vue file. Fallow Cloud counts the same files. `0` when
     /// `risk_band` is `unknown`: the count is then not known.
     pub caller_count: u32,
     /// Production runtime hits in the importer files of the function: the sum

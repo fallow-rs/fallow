@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::health::scoring::IstanbulCoverage;
+
 /// Static signals per file for the runtime coverage request.
 #[derive(Default)]
 pub(super) struct StaticSignalIndex {
@@ -115,4 +117,69 @@ fn index_graph_value_export(
                 .insert(line);
         }
     }
+}
+
+/// Whether the static analysis sees a use of the function.
+pub(super) fn function_static_used(
+    path: &Path,
+    function: &fallow_types::extract::FunctionComplexity,
+    static_signals: &StaticSignalIndex,
+) -> bool {
+    if static_signals.unused_files.contains(path) {
+        return false;
+    }
+    if !function_matches_export(path, function, static_signals) {
+        return true;
+    }
+    !static_signals
+        .unused_export_names
+        .get(path)
+        .is_some_and(|names| names.contains(function.identity_name()))
+        && !static_signals
+            .unused_export_lines
+            .get(path)
+            .is_some_and(|lines| lines.contains(&function.line))
+}
+
+/// Whether a test covers the function: the Istanbul data when it has the
+/// function, else a test reference to its export.
+pub(super) fn function_test_covered(
+    path: &Path,
+    canonical_path: Option<&Path>,
+    function: &fallow_types::extract::FunctionComplexity,
+    static_signals: &StaticSignalIndex,
+    istanbul_coverage: Option<&IstanbulCoverage>,
+) -> bool {
+    if let Some(coverage) = istanbul_coverage
+        && let Some(canonical_path) = canonical_path
+        && let Some(coverage_pct) = coverage
+            .get(canonical_path)
+            .and_then(|file| file.lookup_function(function))
+    {
+        return coverage_pct > 0.0;
+    }
+
+    static_signals
+        .test_referenced_export_names
+        .get(path)
+        .is_some_and(|names| names.contains(function.identity_name()))
+        || static_signals
+            .test_referenced_export_lines
+            .get(path)
+            .is_some_and(|lines| lines.contains(&function.line))
+}
+
+fn function_matches_export(
+    path: &Path,
+    function: &fallow_types::extract::FunctionComplexity,
+    static_signals: &StaticSignalIndex,
+) -> bool {
+    static_signals
+        .exported_names
+        .get(path)
+        .is_some_and(|names| names.contains(function.identity_name()))
+        || static_signals
+            .exported_lines
+            .get(path)
+            .is_some_and(|lines| lines.contains(&function.line))
 }

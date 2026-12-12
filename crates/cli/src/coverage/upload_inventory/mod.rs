@@ -15,7 +15,7 @@
 //! This subcommand is a paid-tier workflow. It runs only when the user
 //! invokes it explicitly; no other fallow command touches the network.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::process::ExitCode;
@@ -36,6 +36,9 @@ use crate::report::colorize::Colorize as _;
 
 use crate::api::{SendCompactJson, try_api_agent_with_timeout};
 use crate::api_retry::{Replay, RetryPolicy, UploadRetry, retry_upload};
+use crate::coverage::caller_attribution::{
+    CalleeFunction, ImporterEdge, MAX_CALLER_SITES_PER_FN, attribute_importers, merge_same_identity,
+};
 use crate::coverage::upload_common::{
     self, UploadError, display_endpoint_url, format_count, to_posix_string,
 };
@@ -72,14 +75,6 @@ const INVENTORY_BLOB_VERSION_WITH_CALLERS: u8 = 3;
 /// Wire version once the payload also carries entry routes (`routes` plus the
 /// per-function `routeIds`). Same additive contract as version 3.
 const INVENTORY_BLOB_VERSION_WITH_ROUTES: u8 = 4;
-
-/// Cap on importer sites recorded per function. Mirrors the server's per-callee
-/// cap so a pathological fan-in (a barrel re-exported everywhere) cannot bloat
-/// the payload or trip the server bound. Truncation is deterministic: sites are
-/// ordered by importer path before the cut, and the cap travels in the blob
-/// header ([`CallerEdgeLimits`]) so a reader can tell a fan-in of exactly the
-/// cap apart from an untruncated one.
-const MAX_CALLER_SITES_PER_FN: usize = 500;
 
 /// Cap on imported symbol names recorded per importer site. Mirrors the server's
 /// per-site bound. The attribution records exactly one symbol per site today
@@ -397,9 +392,6 @@ fn collect_inventory(
     path_prefix: Option<&str>,
 ) -> Vec<InventoryFunction> {
     let config = session.config();
-    // (filePath, name, line) -> index in `out`. Two functions with one key
-    // share one stable_id, so the upload keeps one entry for both.
-    let mut seen: FxHashMap<(String, String, u32), usize> = FxHashMap::default();
     let mut out: Vec<InventoryFunction> = Vec::new();
     for file in session.files() {
         let rel = file
@@ -429,20 +421,7 @@ fn collect_inventory(
             None => repo_relative.clone(),
         };
         let (entries, complexity) = walk_source_with_complexity(&file.path, &source);
-        for entry in entries {
-            let dedupe_key = (posix_path.clone(), entry.name.clone(), entry.line);
-            if let Some(&index) = seen.get(&dedupe_key) {
-                // `f(() => 1); export function f() {}` on one line: the kept
-                // entry must also carry the binding of the export, else an
-                // import of `f` finds no function.
-                let kept = &mut out[index];
-                kept.is_callback &= entry.is_callback;
-                if kept.module_binding.is_none() {
-                    kept.module_binding = entry.module_binding;
-                }
-                continue;
-            }
-            seen.insert(dedupe_key, out.len());
+        for entry in merge_same_identity(entries) {
             // Complexity is paired by `source_hash`, which both the inventory
             // walker and the complexity visitor derive from the identical
             // full-span slice over the same parse, so the lookup is exact.
@@ -564,7 +543,7 @@ fn normalize_path_prefix(raw: Option<&str>) -> Result<Option<String>, UploadErro
 
 /// Whether the inventory walker can parse this file. Shared with the cloud
 /// analyze path, which walks the same tree to index instrumenter names.
-pub(super) fn extension_supported(path: &Path) -> bool {
+pub fn extension_supported(path: &Path) -> bool {
     if is_typescript_declaration(path) {
         return false;
     }
@@ -772,72 +751,20 @@ struct CallerSitePayload {
     symbols: Vec<String>,
 }
 
-/// A raw importer edge discovered from the module graph: `importer_file` imports
-/// `symbol` from `callee_file`. All paths are repo-relative posix. Intermediate
-/// shape so the symbol-name -> function attribution stays a pure, testable step
-/// independent of the graph walk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ImporterEdge {
-    callee_file: String,
-    importer_file: String,
-    symbol: String,
-}
-
-/// Attribute raw importer edges to callee functions, producing the
-/// `callerEdges` map keyed by callee `stable_id` plus the truncation
-/// bookkeeping the blob header reports.
-///
-/// An imported symbol first matches the module-scope binding of a function in
-/// the callee file (`export function f`, `export const f = () => {}`,
-/// `export default function`). A function name can differ from its binding
-/// (`const f = function inner() {}`), and a nested function or a callback can
-/// have the same name as an export, so the binding is the exact match.
-///
-/// When no binding matches, the symbol matches the name of a function that
-/// has no binding and is not a callback, for example a method of an exported
-/// object. A callback that the walker names after its callee never matches:
-/// no other file can import it.
-///
-/// Import-edge granularity, best-effort: `*` / side-effect imports and any
-/// symbol that names no inventory function contribute nothing. Pure: no graph
-/// or IO, so it is unit-tested directly.
+/// Attribute raw importer edges to callee functions (see
+/// [`attribute_importers`]), producing the `callerEdges` map keyed by callee
+/// `stable_id` plus the truncation bookkeeping the blob header reports.
 fn attribute_caller_edges(functions: &[InventoryFunction], edges: &[ImporterEdge]) -> CallerEdges {
-    // (callee repo-relative file, name) -> stable_ids. identity.file is
-    // repo-relative, matching the edge callee_file shape.
-    let mut by_binding: FxHashMap<(&str, &str), Vec<&str>> = FxHashMap::default();
-    let mut by_name: FxHashMap<(&str, &str), Vec<&str>> = FxHashMap::default();
-    for func in functions {
-        let file = func.identity.file.as_str();
-        let stable_id = func.identity.stable_id.as_str();
-        if let Some(binding) = &func.module_binding {
-            by_binding
-                .entry((file, binding.as_str()))
-                .or_default()
-                .push(stable_id);
-        } else if !func.is_callback {
-            by_name
-                .entry((file, func.function_name.as_str()))
-                .or_default()
-                .push(stable_id);
-        }
-    }
-
-    // callee stable_id -> importer file -> imported symbols (BTree for dedup +
-    // deterministic ordering of both sites and symbols).
-    let mut acc: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
-    for edge in edges {
-        let key = (edge.callee_file.as_str(), edge.symbol.as_str());
-        let Some(stable_ids) = by_binding.get(&key).or_else(|| by_name.get(&key)) else {
-            continue;
-        };
-        for stable_id in stable_ids {
-            acc.entry((*stable_id).to_owned())
-                .or_default()
-                .entry(edge.importer_file.clone())
-                .or_default()
-                .insert(edge.symbol.clone());
-        }
-    }
+    let acc = attribute_importers(
+        functions.iter().map(|func| CalleeFunction {
+            file: &func.identity.file,
+            stable_id: &func.identity.stable_id,
+            name: &func.function_name,
+            module_binding: func.module_binding.as_deref(),
+            is_callback: func.is_callback,
+        }),
+        edges,
+    );
 
     let mut truncated_functions = 0_usize;
     let by_callee = acc
