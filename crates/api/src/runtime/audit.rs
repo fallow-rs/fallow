@@ -178,6 +178,17 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
         self.options.analysis.config_path.as_deref()
     }
 
+    fn policy_evaluator(
+        &self,
+    ) -> Option<Box<dyn crate::diff_risk::policy_witness::PolicyEvaluator + '_>> {
+        Some(Box::new(
+            crate::diff_risk::policy_witness::RunPolicyEvaluator::new(
+                self.run,
+                Some(&self.config.cache_dir),
+            ),
+        ))
+    }
+
     fn run_head(
         &self,
         changed_files: &FxHashSet<PathBuf>,

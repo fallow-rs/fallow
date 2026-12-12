@@ -21,8 +21,8 @@ mod view;
 
 pub use audit_base::{AuditBaseDecision, decide_audit_base};
 pub use resolve::{
-    BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, ResolveError, resolve_base_run,
-    resolve_base_run_with_head_decisions, resolve_run,
+    BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
+    resolve_base_run, resolve_base_run_with_head_decisions, resolve_policy_run, resolve_run,
 };
 pub use type_aware::{TypeAwareConfigInput, TypeAwareSettings, decide_type_aware};
 
