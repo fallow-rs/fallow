@@ -9,6 +9,7 @@ When the agent is about to...
   prioritize refactoring                   fallow health --hotspots --targets
   ask who owns code                        fallow health --ownership
   check untested-but-reachable code        fallow health --coverage-gaps
+  run only the tests a change affects      fallow list --affected-tests --base <ref>
   improve or check the tests of a change   fallow mutation --plan --base <ref>
   consolidate duplication                  fallow dupes --trace dup:<fingerprint>
   find feature flags                       fallow flags

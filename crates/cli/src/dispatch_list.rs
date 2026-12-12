@@ -13,6 +13,7 @@ pub(super) fn dispatch_list_command(command: &Command, dispatch: &DispatchContex
             boundaries,
             workspaces,
             entry_weight,
+            affected_tests,
             path,
         } => {
             let scope = match crate::scope_path::resolve_command_scope(
@@ -32,6 +33,7 @@ pub(super) fn dispatch_list_command(command: &Command, dispatch: &DispatchContex
                     boundaries: *boundaries,
                     workspaces: *workspaces,
                     entry_weight: *entry_weight,
+                    affected_tests: *affected_tests,
                     scope,
                 },
             )
@@ -48,6 +50,7 @@ struct ListDispatchArgs {
     boundaries: bool,
     workspaces: bool,
     entry_weight: bool,
+    affected_tests: bool,
     scope: Option<std::path::PathBuf>,
 }
 
@@ -60,6 +63,7 @@ impl ListDispatchArgs {
             boundaries: false,
             workspaces: true,
             entry_weight: false,
+            affected_tests: false,
             scope: None,
         }
     }
@@ -93,9 +97,17 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
     // `--base` (`--changed-since`) compares the entry weights with a base
     // revision. The other listings have no use for it.
     let entry_weight_base = cli.changed_since.as_deref().filter(|_| args.entry_weight);
-    if cli.changed_since.is_some() && !args.entry_weight && !args.workspaces {
+    let affected_tests_base = cli.changed_since.as_deref().filter(|_| args.affected_tests);
+    if args.affected_tests && affected_tests_base.is_none() {
+        return emit_input_error(
+            "list --affected-tests requires --base <REF>, the git ref to compare with (for example `--base main`)",
+            dispatch.output,
+        );
+    }
+    if cli.changed_since.is_some() && !args.entry_weight && !args.affected_tests && !args.workspaces
+    {
         eprintln!(
-            "Warning: `fallow list` uses --base only with --entry-weight; the listing ignores it"
+            "Warning: `fallow list` uses --base only with --entry-weight or --affected-tests; the listing ignores it"
         );
     }
     let pending = match dispatch.begin_run() {
@@ -119,6 +131,7 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         entry_weight: args.entry_weight,
         entry_weight_gate,
         entry_weight_base,
+        affected_tests_base,
         run: DeadCodeRun::new(&quiet, &pending),
         scope: args.scope.clone(),
     })

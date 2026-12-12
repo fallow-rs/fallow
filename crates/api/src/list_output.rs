@@ -27,6 +27,8 @@ pub struct ListJsonOutputInput<Boundaries, Diagnostic> {
     pub boundaries: Option<Boundaries>,
     /// Startup import weight per runtime entry; `None` omits the section.
     pub entry_weight: Option<fallow_output::EntryWeightListing>,
+    /// Advisory test selection for a diff; `None` omits the section.
+    pub affected_tests: Option<fallow_output::AffectedTestsListing>,
     /// Workspace listing whose count, members, and diagnostics are flattened
     /// into the output body; `None` omits all three fields.
     pub workspaces: Option<WorkspacesOutput<Diagnostic>>,
@@ -73,6 +75,7 @@ pub fn build_list_json_output<Boundaries, Diagnostic>(
         entry_points: input.entry_points,
         boundaries: input.boundaries,
         entry_weight: input.entry_weight,
+        affected_tests: input.affected_tests,
         workspace_count,
         workspaces,
         workspace_diagnostics,
@@ -125,6 +128,7 @@ mod tests {
                 }]),
                 boundaries: None,
                 entry_weight: None,
+                affected_tests: None,
                 workspaces: None,
                 plugin_diagnostics: Vec::new(),
             },
@@ -148,6 +152,7 @@ mod tests {
                 entry_points: None,
                 boundaries: Some(json!({"configured": false})),
                 entry_weight: None,
+                affected_tests: None,
                 workspaces: None,
                 plugin_diagnostics: Vec::new(),
             },

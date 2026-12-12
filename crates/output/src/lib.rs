@@ -20,6 +20,7 @@
     )
 )]
 
+mod affected_tests;
 mod analysis_sarif;
 mod audit_branching;
 mod audit_brief;
@@ -146,6 +147,10 @@ mod unified_diff;
 mod verdict_facts;
 mod walkthrough_render;
 
+pub use affected_tests::{
+    AffectedTestOutput, AffectedTestsListing, FullRunReason, FullRunReasonOutput,
+    UntestedChangeOutput, UntestedChangeReason,
+};
 pub use analysis_sarif::{
     DuplicationSarifInput, annotate_sarif_results, build_duplication_sarif,
     build_grouped_duplication_sarif, build_health_sarif, extend_sarif_runs_with_duplication,

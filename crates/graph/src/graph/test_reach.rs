@@ -6,7 +6,7 @@
 
 use fallow_types::discover::FileId;
 use fallow_types::extract::ModuleLoadMechanism;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::{
     ReferencePathId, ReferencePathNode, ReferenceRouteGraphId, ReferenceRouteNodeId,
@@ -65,6 +65,14 @@ struct MaskedBits {
 }
 
 impl ModuleGraph {
+    /// The modules that each test entry point replaces with a mock, so that
+    /// its traversal does not enter them. Empty when the profile count of
+    /// the graph build exceeded its safety cap, as in that build.
+    #[must_use]
+    pub fn test_entry_point_masks(&self) -> FxHashMap<FileId, Vec<FileId>> {
+        self.test_reachability_index.root_masks()
+    }
+
     /// Report whether test reachability applies replacement masks.
     #[must_use]
     pub fn test_masking_state(&self) -> TestMaskingState {

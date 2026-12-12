@@ -166,7 +166,9 @@ pub struct Cli {
     ///
     /// Replaces any per-package refs configured under `workspaces.changedSince`
     /// for this run. On `fallow list --entry-weight`, compares the eager
-    /// closure of each runtime entry with this ref instead.
+    /// closure of each runtime entry with this ref instead. On
+    /// `fallow list --affected-tests`, selects the tests for the files changed
+    /// since this ref.
     #[arg(long, visible_alias = "base", global = true, help_heading = "Scope")]
     pub changed_since: Option<String>,
 
