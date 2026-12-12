@@ -596,7 +596,7 @@ fn self_check(
         worker.unproven = warm.unproven;
     }
     let outcome = worker
-        .control_run(&job.tests, job, runner.caps)
+        .control_run_in(&job.tests, job, runner.caps, false)
         .map(|(outcome, _)| outcome);
     let kept = |worker: &mut Worker<'_>| {
         let link = worker.link.take()?;
@@ -703,7 +703,7 @@ pub(super) type CheckedJobs = (Vec<Job>, Vec<String>, Vec<WarmLink>);
 /// Builds the jobs and runs the self-check on the first job. A test that
 /// fails in the self-check is a baseline failure, the same as a test that
 /// fails in the dry run: it covers no mutant, so the jobs are built again
-/// without it. The test files of the phase are the test files of the jobs:
+/// without it. A test that ran without an earlier test of its file stays. The test files of the phase are the test files of the jobs:
 /// a companion that starts later dry-runs only these files.
 pub(super) fn checked_jobs(
     runner: PhaseRunner<'_>,
@@ -718,6 +718,7 @@ pub(super) fn checked_jobs(
     let links = with_known(links, facts);
     let files = phase_files(&jobs);
     let (links, failed) = self_check(runner, (&files, facts), context.ready, &jobs, links)?;
+    let failed = without_order_dependent(facts, jobs.first(), failed);
     let (jobs, links) = if failed.is_empty() {
         outcome.results.extend(first_jobs.results);
         outcome.cache_keys.extend(first_jobs.cache_keys);
@@ -740,6 +741,30 @@ pub(super) fn checked_jobs(
     mark_unreached_pending(plan, facts, context, runner.caps, outcome);
     let files = phase_files(&jobs);
     Ok((jobs, files, links))
+}
+
+/// The tests of `failed` that ran in the self-check with each test that
+/// passed before them in the dry run of their file. A test that ran without
+/// such an earlier test can depend on its state, so its failure is no fact
+/// about the test (issue #6262). It stays a covering test, and the check of
+/// a kill in a run of part of a test file decides each of its kills.
+fn without_order_dependent(
+    facts: &DryRunFacts,
+    job: Option<&Job>,
+    failed: Vec<FailedTest>,
+) -> Vec<FailedTest> {
+    let Some(job) = job else {
+        return failed;
+    };
+    let ran: FxHashSet<&str> = job.tests.iter().map(String::as_str).collect();
+    failed
+        .into_iter()
+        .filter(|test| {
+            facts
+                .left_out_before(&ran, &test.test_id, |_| false)
+                .is_empty()
+        })
+        .collect()
 }
 
 /// The dry-run facts and the `--kill-matrix-for` test ids of the dry run,

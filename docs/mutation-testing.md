@@ -1893,7 +1893,11 @@ at least `--setup-timeout`. The scheduler uses control runs in two places:
    - When tests ran and some of them failed, the run continues. Each failed
      test is a baseline failure, the same as a test that fails in the dry
      run: it covers no mutant. A mutant with no covering test left is
-     `no_coverage`. When this leaves each mutant without a test result,
+     `no_coverage`. A failed test that ran without a test that passed
+     before it in the dry run of its file is no baseline failure (issue
+     #6262). It can depend on the state of that earlier test, so it stays
+     a covering test, and the check of a kill in a run of part of a test
+     file decides each of its kills. When this leaves each mutant without a test result,
      the run exits `2` with `FALLOW_MUTATION_BASELINE_FAILED` (see Exit
      codes).
    - When tests ran and none failed, but the result is still not a pass

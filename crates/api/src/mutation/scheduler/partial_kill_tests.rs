@@ -125,3 +125,20 @@ fn a_left_out_test_that_the_companion_does_not_know_is_not_added_again() {
         .count();
     assert_eq!(runs, 1, "one run of m1 in the second companion");
 }
+
+#[test]
+fn a_test_that_fails_in_the_self_check_without_an_earlier_test_still_covers_its_mutants() {
+    // The first job runs t2 without t1, so t2 fails in the self-check. t2
+    // passed after t1 in the dry run, so it stays a covering test, and the
+    // check of each kill decides the status (issue #6262).
+    let spawner = FakeSpawner::new(script(
+        |_| ordered_dry(),
+        |_, run| Ok(order_dependent_run(run)),
+    ))
+    .with_control(|_, run| Ok(order_dependent_control(run)));
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config(1)).expect("run");
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Killed);
+    assert_eq!(outcome.results["m2"].killed_by, Some(tid("t2")));
+    assert!(outcome.baseline_failures.is_empty());
+}
