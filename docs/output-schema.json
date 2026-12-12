@@ -3104,7 +3104,7 @@
         },
         "caller_count": {
           "type": "integer",
-          "description": "Count of the production files that import the function: files that\nimport the export that binds the function. Test, mock, story, fixture\nand benchmark files do not count. A file with no function also does\nnot count. Fallow Cloud counts the same files. `0` when `risk_band` is\n`unknown`: the count is then not known."
+          "description": "Count of the production files that import the function: files that\nimport the export that binds the function. A test file does not count:\na `.test`, `.spec` or `.stories` file, or a file in a `__tests__`,\n`__mocks__`, `test`, `tests` or `e2e` folder. A file outside the\nfunction inventory also does not count, for example a script with no\nfunction or a Vue file. Fallow Cloud counts the same files. `0` when\n`risk_band` is `unknown`: the count is then not known."
         },
         "caller_count_weighted_by_traffic": {
           "type": [

@@ -36,7 +36,9 @@ use crate::report::colorize::Colorize as _;
 
 use crate::api::{SendCompactJson, try_api_agent_with_timeout};
 use crate::api_retry::{Replay, RetryPolicy, UploadRetry, retry_upload};
-use crate::coverage::caller_attribution::{CalleeFunction, ImporterEdge, attribute_importers};
+use crate::coverage::caller_attribution::{
+    CalleeFunction, ImporterEdge, MAX_CALLER_SITES_PER_FN, attribute_importers, merge_same_identity,
+};
 use crate::coverage::upload_common::{
     self, UploadError, display_endpoint_url, format_count, to_posix_string,
 };
@@ -73,14 +75,6 @@ const INVENTORY_BLOB_VERSION_WITH_CALLERS: u8 = 3;
 /// Wire version once the payload also carries entry routes (`routes` plus the
 /// per-function `routeIds`). Same additive contract as version 3.
 const INVENTORY_BLOB_VERSION_WITH_ROUTES: u8 = 4;
-
-/// Cap on importer sites recorded per function. Mirrors the server's per-callee
-/// cap so a pathological fan-in (a barrel re-exported everywhere) cannot bloat
-/// the payload or trip the server bound. Truncation is deterministic: sites are
-/// ordered by importer path before the cut, and the cap travels in the blob
-/// header ([`CallerEdgeLimits`]) so a reader can tell a fan-in of exactly the
-/// cap apart from an untruncated one.
-const MAX_CALLER_SITES_PER_FN: usize = 500;
 
 /// Cap on imported symbol names recorded per importer site. Mirrors the server's
 /// per-site bound. The attribution records exactly one symbol per site today
@@ -398,9 +392,6 @@ fn collect_inventory(
     path_prefix: Option<&str>,
 ) -> Vec<InventoryFunction> {
     let config = session.config();
-    // (filePath, name, line) -> index in `out`. Two functions with one key
-    // share one stable_id, so the upload keeps one entry for both.
-    let mut seen: FxHashMap<(String, String, u32), usize> = FxHashMap::default();
     let mut out: Vec<InventoryFunction> = Vec::new();
     for file in session.files() {
         let rel = file
@@ -430,20 +421,7 @@ fn collect_inventory(
             None => repo_relative.clone(),
         };
         let (entries, complexity) = walk_source_with_complexity(&file.path, &source);
-        for entry in entries {
-            let dedupe_key = (posix_path.clone(), entry.name.clone(), entry.line);
-            if let Some(&index) = seen.get(&dedupe_key) {
-                // `f(() => 1); export function f() {}` on one line: the kept
-                // entry must also carry the binding of the export, else an
-                // import of `f` finds no function.
-                let kept = &mut out[index];
-                kept.is_callback &= entry.is_callback;
-                if kept.module_binding.is_none() {
-                    kept.module_binding = entry.module_binding;
-                }
-                continue;
-            }
-            seen.insert(dedupe_key, out.len());
+        for entry in merge_same_identity(entries) {
             // Complexity is paired by `source_hash`, which both the inventory
             // walker and the complexity visitor derive from the identical
             // full-span slice over the same parse, so the lookup is exact.

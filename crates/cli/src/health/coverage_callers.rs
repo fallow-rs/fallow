@@ -2,14 +2,16 @@
 //!
 //! `caller_count` of a function is the number of production files that import
 //! that function. Fallow Cloud derives the same count from the `callerEdges`
-//! of the inventory upload, so this module applies the same three rules:
+//! of the inventory upload, so this module follows the same steps:
 //!
-//! 1. An import edge counts only for the function that the imported name binds
-//!    (see [`attribute_importers`]).
-//! 2. A test, mock, story, fixture or benchmark importer does not count.
-//! 3. An importer with no function does not count. Such a file has no
-//!    inventory function and no runtime row, so the cloud classifies it as a
-//!    file that does not run in production (a script or a build config).
+//! 1. Attribute each import edge to the function that the imported name binds
+//!    (see [`attribute_importers`]), on the inventory entries of the file.
+//! 2. Keep the first [`MAX_CALLER_SITES_PER_FN`] importer files in path order,
+//!    as the upload does.
+//! 3. Count the production files among them. A test file (the test paths of
+//!    Fallow Cloud) does not count. A file outside the inventory does not
+//!    count: the cloud classifies it as a file that does not run in
+//!    production, for example a script or a build config.
 
 use std::path::Path;
 
@@ -17,19 +19,43 @@ use fallow_cov_protocol::function_identity_id;
 use fallow_engine::module_graph::RetainedModuleGraph;
 use fallow_types::discover::FileId;
 use fallow_types::extract::{FunctionComplexity, ModuleInfo, is_synthetic_module_unit};
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::coverage::RuntimeCoverageAnalysisInput;
-use crate::coverage::caller_attribution::{CalleeFunction, ImporterEdge, attribute_importers};
+use crate::coverage::caller_attribution::{
+    CalleeFunction, ImporterEdge, MAX_CALLER_SITES_PER_FN, attribute_importers, merge_same_identity,
+};
 use crate::coverage::inventory_walks_extension;
 
 /// The production importer counts of the functions of the request modules.
 pub(super) struct CallerIndex {
-    /// Per module, the count of each function keyed by its `stable_id`. A
-    /// function with no entry has no production importer.
-    counts: FxHashMap<FileId, FxHashMap<String, u32>>,
+    modules: FxHashMap<FileId, ModuleCallers>,
+}
+
+/// The production importer counts of the functions of one module.
+#[derive(Default)]
+struct ModuleCallers {
+    /// Count per inventory `stable_id`. A function with no entry has no
+    /// production importer.
+    by_stable_id: FxHashMap<String, u32>,
+    /// Inventory `stable_id` per (line, source hash). The inventory walker and
+    /// the complexity walker can give one function different names (for
+    /// example `exports.f = () => {}`), but they hash the same source. `None`
+    /// when two inventory entries with different ids share the key.
+    stable_id_by_source: FxHashMap<(u32, String), Option<String>>,
+    /// Count for every function of a file that the inventory walker cannot
+    /// parse (for example a Vue file). The cloud has no inventory function
+    /// for such a file, so its rows get no count from the cloud.
+    file_level: Option<u32>,
+}
+
+/// The project files that import edges can name.
+struct ImporterFiles {
+    /// Repo-relative posix path of each module.
+    paths: FxHashMap<FileId, String>,
+    /// The production files: inventory files that are not test files.
+    production: FxHashSet<String>,
 }
 
 impl CallerIndex {
@@ -42,30 +68,24 @@ impl CallerIndex {
     ) -> Self {
         let Some(graph) = input.analysis_output.graph.as_ref() else {
             return Self {
-                counts: FxHashMap::default(),
+                modules: FxHashMap::default(),
             };
         };
-        let production_files = production_files(input);
-        let counts = input
+        let files = importer_files(input);
+        let modules = input
             .modules
             .par_iter()
             .filter_map(|module| {
                 let path = input.file_paths.get(&module.file_id)?;
-                let relative = path.strip_prefix(input.root).unwrap_or(path);
-                if !eligible(module, path, relative) {
+                let relative = files.paths.get(&module.file_id)?;
+                if !eligible(module, path, path.strip_prefix(input.root).unwrap_or(path)) {
                     return None;
                 }
-                let counts = module_counts(
-                    graph,
-                    &production_files,
-                    module.file_id,
-                    path,
-                    &posix(relative),
-                );
-                (!counts.is_empty()).then_some((module.file_id, counts))
+                let callers = module_callers(graph, &files, module.file_id, path, relative)?;
+                Some((module.file_id, callers))
             })
             .collect();
-        Self { counts }
+        Self { modules }
     }
 
     /// The `caller_count` of one function of a module.
@@ -75,56 +95,61 @@ impl CallerIndex {
         relative_posix: &str,
         function: &FunctionComplexity,
     ) -> u32 {
-        let Some(counts) = self.counts.get(&file_id) else {
+        let Some(callers) = self.modules.get(&file_id) else {
             return 0;
         };
-        let stable_id =
-            function_identity_id(relative_posix, function.identity_name(), function.line);
-        counts
-            .get(&stable_id)
-            .or_else(|| counts.get(FILE_LEVEL_KEY))
-            .copied()
-            .unwrap_or(0)
+        if let Some(count) = callers.file_level {
+            return count;
+        }
+        let by_source = function.source_hash.as_ref().and_then(|hash| {
+            callers
+                .stable_id_by_source
+                .get(&(function.line, hash.clone()))
+                .and_then(Option::as_ref)
+        });
+        let stable_id = by_source.cloned().unwrap_or_else(|| {
+            function_identity_id(relative_posix, function.identity_name(), function.line)
+        });
+        callers.by_stable_id.get(&stable_id).copied().unwrap_or(0)
     }
 }
 
-/// Repo-relative posix path of each production importer file: a file that is
-/// not a test file and holds at least one function.
-fn production_files(input: &RuntimeCoverageAnalysisInput<'_>) -> FxHashMap<FileId, String> {
-    let test_files = test_file_globs();
-    input
-        .modules
-        .iter()
-        .filter(|module| {
-            module
+fn importer_files(input: &RuntimeCoverageAnalysisInput<'_>) -> ImporterFiles {
+    let mut paths = FxHashMap::default();
+    let mut production = FxHashSet::default();
+    for module in input.modules {
+        let Some(path) = input.file_paths.get(&module.file_id) else {
+            continue;
+        };
+        let relative = posix(path.strip_prefix(input.root).unwrap_or(path));
+        let in_inventory = inventory_walks_extension(path)
+            && module
                 .complexity
                 .iter()
-                .any(|function| !is_synthetic_module_unit(&function.name))
-        })
-        .filter_map(|module| {
-            let path = input.file_paths.get(&module.file_id)?;
-            let relative = posix(path.strip_prefix(input.root).unwrap_or(path));
-            (!test_files.is_match(&relative)).then_some((module.file_id, relative))
-        })
-        .collect()
+                .any(|function| !is_synthetic_module_unit(&function.name));
+        if in_inventory && !is_cloud_test_path(&relative) {
+            production.insert(relative.clone());
+        }
+        paths.insert(module.file_id, relative);
+    }
+    ImporterFiles { paths, production }
 }
 
-/// The production importer count of each function of one module.
-fn module_counts(
+/// The importer counts of one module, or `None` when no file imports a
+/// symbol of it.
+fn module_callers(
     graph: &RetainedModuleGraph,
-    production_files: &FxHashMap<FileId, String>,
+    files: &ImporterFiles,
     file_id: FileId,
     path: &Path,
     relative_posix: &str,
-) -> FxHashMap<String, u32> {
-    let mut importers = FxHashSet::default();
+) -> Option<ModuleCallers> {
     let mut edges = Vec::new();
     for summary in graph.direct_importer_summaries(file_id) {
-        let Some(importer_file) = production_files.get(&summary.source) else {
+        let Some(importer_file) = files.paths.get(&summary.source) else {
             continue;
         };
         for symbol in summary.symbols.iter().filter(|symbol| !symbol.type_only) {
-            importers.insert(summary.source);
             edges.push(ImporterEdge {
                 callee_file: relative_posix.to_owned(),
                 importer_file: importer_file.clone(),
@@ -133,18 +158,37 @@ fn module_counts(
         }
     }
     if edges.is_empty() {
-        return FxHashMap::default();
+        return None;
     }
     if !inventory_walks_extension(path) {
-        return FxHashMap::from_iter([(
-            FILE_LEVEL_KEY.to_owned(),
-            saturating_u32(importers.len()),
-        )]);
+        let production: FxHashSet<&str> = edges
+            .iter()
+            .map(|edge| edge.importer_file.as_str())
+            .filter(|file| files.production.contains(*file))
+            .collect();
+        return Some(ModuleCallers {
+            file_level: Some(saturating_u32(production.len())),
+            ..ModuleCallers::default()
+        });
     }
-    let Ok(source) = std::fs::read_to_string(path) else {
-        return FxHashMap::default();
-    };
+    let source = std::fs::read_to_string(path).ok()?;
     let entries = fallow_engine::source::inventory::walk_source(path, &source);
+    let mut stable_id_by_source: FxHashMap<(u32, String), Option<String>> = FxHashMap::default();
+    for entry in &entries {
+        let Some(hash) = &entry.source_hash else {
+            continue;
+        };
+        let stable_id = function_identity_id(relative_posix, &entry.name, entry.line);
+        stable_id_by_source
+            .entry((entry.line, hash.clone()))
+            .and_modify(|known| {
+                if known.as_ref() != Some(&stable_id) {
+                    *known = None;
+                }
+            })
+            .or_insert_with(|| Some(stable_id.clone()));
+    }
+    let entries = merge_same_identity(entries);
     let stable_ids: Vec<String> = entries
         .iter()
         .map(|entry| function_identity_id(relative_posix, &entry.name, entry.line))
@@ -159,25 +203,46 @@ fn module_counts(
             module_binding: entry.module_binding.as_deref(),
             is_callback: entry.is_callback,
         });
-    attribute_importers(functions, &edges)
+    let by_stable_id = attribute_importers(functions, &edges)
         .into_iter()
-        .map(|(stable_id, files)| (stable_id, saturating_u32(files.len())))
-        .collect()
+        .map(|(stable_id, importers)| {
+            let production = importers
+                .keys()
+                .take(MAX_CALLER_SITES_PER_FN)
+                .filter(|file| files.production.contains(*file))
+                .count();
+            (stable_id, saturating_u32(production))
+        })
+        .collect();
+    Some(ModuleCallers {
+        by_stable_id,
+        stable_id_by_source,
+        file_level: None,
+    })
 }
 
-/// Key of the count for every function of a file that the inventory walker
-/// cannot parse (for example a Vue or Svelte file). The cloud has no
-/// inventory function for such a file, so the count stays at file level.
-const FILE_LEVEL_KEY: &str = "";
+/// Whether Fallow Cloud calls a repo-relative path a test, mock or story
+/// file: a folder `__tests__`, `__mocks__`, `test`, `tests` or `e2e`, or a
+/// `.test`, `.spec` or `.stories` file with an extension `[cm]?[jt]sx?`.
+fn is_cloud_test_path(relative_posix: &str) -> bool {
+    let (folders, file) = relative_posix
+        .rsplit_once('/')
+        .unwrap_or(("", relative_posix));
+    folders
+        .split('/')
+        .any(|folder| matches!(folder, "__tests__" | "__mocks__" | "test" | "tests" | "e2e"))
+        || is_cloud_test_file(file)
+}
 
-fn test_file_globs() -> GlobSet {
-    let mut builder = GlobSetBuilder::new();
-    for pattern in fallow_engine::discover::test_file_patterns() {
-        if let Ok(glob) = GlobBuilder::new(pattern).literal_separator(true).build() {
-            builder.add(glob);
-        }
-    }
-    builder.build().unwrap_or_else(|_| GlobSet::empty())
+fn is_cloud_test_file(file: &str) -> bool {
+    let Some((stem, extension)) = file.rsplit_once('.') else {
+        return false;
+    };
+    let extension = extension.strip_prefix(['c', 'm']).unwrap_or(extension);
+    matches!(extension, "js" | "ts" | "jsx" | "tsx")
+        && [".test", ".spec", ".stories"]
+            .iter()
+            .any(|suffix| stem.ends_with(suffix))
 }
 
 fn posix(relative: &Path) -> String {

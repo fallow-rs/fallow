@@ -7,7 +7,42 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fallow_engine::source::inventory::InventoryEntry;
 use rustc_hash::FxHashMap;
+
+/// Cap on importer sites recorded per function. Mirrors the server's per-callee
+/// cap so a pathological fan-in (a barrel re-exported everywhere) cannot bloat
+/// the payload or trip the server bound. Truncation is deterministic: sites are
+/// ordered by importer path before the cut, and the cap travels in the blob
+/// header of the upload so a reader can tell a fan-in of exactly the cap apart
+/// from an untruncated one.
+pub const MAX_CALLER_SITES_PER_FN: usize = 500;
+
+/// Merge the inventory entries of one file that have one name and one line.
+/// Such entries share one `stable_id`, so the upload keeps one entry for them.
+///
+/// The kept entry is the first one. It is a callback only when every merged
+/// entry is a callback, and it takes the first binding of the merged entries:
+/// in `f(() => 1); export function f() {}` an import of `f` must find the
+/// export.
+pub fn merge_same_identity(entries: Vec<InventoryEntry>) -> Vec<InventoryEntry> {
+    let mut index_of: FxHashMap<(String, u32), usize> = FxHashMap::default();
+    let mut kept: Vec<InventoryEntry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let key = (entry.name.clone(), entry.line);
+        if let Some(&index) = index_of.get(&key) {
+            let first = &mut kept[index];
+            first.is_callback &= entry.is_callback;
+            if first.module_binding.is_none() {
+                first.module_binding = entry.module_binding;
+            }
+            continue;
+        }
+        index_of.insert(key, kept.len());
+        kept.push(entry);
+    }
+    kept
+}
 
 /// A raw importer edge from the module graph: `importer_file` imports
 /// `symbol` from `callee_file`. Both paths are repo-relative posix paths.
