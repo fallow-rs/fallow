@@ -33,7 +33,9 @@ use crate::health::optimization_target::{
     FunctionStart, InnerIterationIndex, InnerIterations, StaticCost, StaticTarget,
     attach_optimization_targets,
 };
-use crate::health::runtime_static_signals::{StaticSignalIndex, build_static_signal_index};
+use crate::health::runtime_static_signals::{
+    StaticSignalIndex, build_static_signal_index, function_static_used, function_test_covered,
+};
 use crate::health::scoring::IstanbulCoverage;
 use fallow_engine::health::RuntimeCoverageOptions;
 use fallow_engine::health::coverage_v8::source_map_cache::{
@@ -723,68 +725,6 @@ fn assemble_request(
             instances_observed: None,
         },
     }
-}
-
-fn function_static_used(
-    path: &Path,
-    function: &fallow_types::extract::FunctionComplexity,
-    static_signals: &StaticSignalIndex,
-) -> bool {
-    if static_signals.unused_files.contains(path) {
-        return false;
-    }
-    if !function_matches_export(path, function, static_signals) {
-        return true;
-    }
-    !static_signals
-        .unused_export_names
-        .get(path)
-        .is_some_and(|names| names.contains(function.identity_name()))
-        && !static_signals
-            .unused_export_lines
-            .get(path)
-            .is_some_and(|lines| lines.contains(&function.line))
-}
-
-fn function_test_covered(
-    path: &Path,
-    canonical_path: Option<&Path>,
-    function: &fallow_types::extract::FunctionComplexity,
-    static_signals: &StaticSignalIndex,
-    istanbul_coverage: Option<&IstanbulCoverage>,
-) -> bool {
-    if let Some(coverage) = istanbul_coverage
-        && let Some(canonical_path) = canonical_path
-        && let Some(coverage_pct) = coverage
-            .get(canonical_path)
-            .and_then(|file| file.lookup_function(function))
-    {
-        return coverage_pct > 0.0;
-    }
-
-    static_signals
-        .test_referenced_export_names
-        .get(path)
-        .is_some_and(|names| names.contains(function.identity_name()))
-        || static_signals
-            .test_referenced_export_lines
-            .get(path)
-            .is_some_and(|lines| lines.contains(&function.line))
-}
-
-fn function_matches_export(
-    path: &Path,
-    function: &fallow_types::extract::FunctionComplexity,
-    static_signals: &StaticSignalIndex,
-) -> bool {
-    static_signals
-        .exported_names
-        .get(path)
-        .is_some_and(|names| names.contains(function.identity_name()))
-        || static_signals
-            .exported_lines
-            .get(path)
-            .is_some_and(|lines| lines.contains(&function.line))
 }
 
 fn mark_ambiguous_function_line(
