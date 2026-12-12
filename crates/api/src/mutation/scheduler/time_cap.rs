@@ -99,22 +99,24 @@ fn kept_count(facts: &DryRunFacts, tests: &[String], budget_ms: u64) -> usize {
     kept
 }
 
-/// Splits `rest` into the next stage, the first tests whose estimate fits in
-/// `budget_ms`, and the tests after it. A runner without a test filter runs
-/// whole test files, so with `whole_files` the stage grows to each test of
-/// its files.
+/// Splits `rest` into the next stage and the tests after it. The stage
+/// holds whole test files: the files of the first tests whose estimate fits
+/// in `budget_ms`, with each test of `rest` in these files.
+///
+/// The run order is not the order of the tests in their file, and each stage
+/// runs in new test processes. A stage that held part of a file could run a
+/// test without an earlier test of its file, in the same stage or in an
+/// earlier one. A test can depend on the state of such an earlier test, and
+/// it then fails with no active mutant (issue #6271). With whole files, the
+/// covering tests of a file never span two stages, so each test runs after
+/// the earlier covering tests of its file, as in the dry run. A runner
+/// without a test filter runs whole files in any case.
 fn next_stage(
     facts: &DryRunFacts,
     rest: Vec<String>,
     budget_ms: u64,
-    whole_files: bool,
 ) -> (Vec<String>, Vec<String>) {
     let count = kept_count(facts, &rest, budget_ms);
-    if !whole_files {
-        let mut stage = rest;
-        let after = stage.split_off(count);
-        return (stage, after);
-    }
     let file_of = |test: &String| facts.passing.get(test).map(|(file, _)| file.clone());
     let files: FxHashSet<String> = rest[..count].iter().filter_map(file_of).collect();
     let (stage, after): (Vec<String>, Vec<String>) = rest
@@ -216,7 +218,6 @@ impl Phase<'_> {
         worker: &mut Worker<'_>,
         job: &Job,
     ) -> Result<(Job, Attempt), ScheduleError> {
-        let whole_files = !self.caps.test_filter;
         let (mut ran, mut rest) = (Vec::new(), job.tests.clone());
         let (mut spent_ms, mut survived) = (0_u64, false);
         let mut merged = Attempt::decided(MutantStatus::NoCoverage, None, None);
@@ -224,7 +225,7 @@ impl Phase<'_> {
         let mut budget_ms = cap.cap_ms;
         let mut capped = None;
         loop {
-            let (stage, after) = next_stage(self.facts, rest, budget_ms, whole_files);
+            let (stage, after) = next_stage(self.facts, rest, budget_ms);
             rest = after;
             let stage_job = narrowed(self.facts, job, stage);
             let started = Instant::now();
@@ -389,7 +390,7 @@ mod tests {
     #[test]
     fn a_stage_of_whole_files_with_an_unknown_first_test_still_makes_progress() {
         let facts = facts(&[("b", "f.test.ts", 10.0)]);
-        let (stage, rest) = next_stage(&facts, ids(&["unknown", "b"]), 1, true);
+        let (stage, rest) = next_stage(&facts, ids(&["unknown", "b"]), 1);
         assert_eq!(stage, ids(&["unknown"]));
         assert_eq!(rest, ids(&["b"]));
     }
@@ -401,9 +402,25 @@ mod tests {
             ("b", "g.test.ts", 10.0),
             ("c", "f.test.ts", 10.0),
         ]);
-        let (stage, rest) = next_stage(&facts, ids(&["a", "b", "c"]), 1, true);
+        let (stage, rest) = next_stage(&facts, ids(&["a", "b", "c"]), 1);
         assert_eq!(stage, ids(&["a", "c"]));
         assert_eq!(rest, ids(&["b"]));
+    }
+
+    #[test]
+    fn a_stage_takes_the_slow_earlier_test_of_its_file() {
+        // In the dry run of f.test.ts, `setup` runs before `check`, and
+        // `check` can depend on its state. The fast `check` fits the budget
+        // and the slow `setup` does not. The stage holds the whole file, so
+        // `check` does not run without `setup` (issue #6271).
+        let facts = facts(&[
+            ("check", "f.test.ts", 1.0),
+            ("other", "g.test.ts", 1.0),
+            ("setup", "f.test.ts", 100.0),
+        ]);
+        let (stage, rest) = next_stage(&facts, ids(&["check", "other", "setup"]), 1);
+        assert_eq!(stage, ids(&["check", "setup"]));
+        assert_eq!(rest, ids(&["other"]));
     }
 
     #[test]

@@ -3,18 +3,28 @@
 
 use super::*;
 
-/// t1 (2 ms), t2 (50 ms) and t3 (100 ms) hit m1. Only t1 hits m2.
+/// The id of t3, the test of the second file of `wide_dry`.
+fn t3() -> String {
+    "test/b.test.ts::t3".to_owned()
+}
+
+/// t1 (2 ms), t2 (50 ms) and t3 (100 ms) hit m1. Only t1 hits m2. t3 is in
+/// a second file, because a stage holds whole test files.
 fn wide_dry() -> DryRunResult {
     DryRunResult {
         tests: vec![
             test("t1", 2.0, TestStatus::Pass),
             test("t2", 50.0, TestStatus::Pass),
-            test("t3", 100.0, TestStatus::Pass),
+            DryTest {
+                test_id: t3(),
+                file: "test/b.test.ts".to_owned(),
+                ..test("t3", 100.0, TestStatus::Pass)
+            },
         ],
         hits: BTreeMap::from([
             (tid("t1"), vec!["m1".to_owned(), "m2".to_owned()]),
             (tid("t2"), vec!["m1".to_owned()]),
-            (tid("t3"), vec!["m1".to_owned()]),
+            (t3(), vec!["m1".to_owned()]),
         ]),
         ..standard_dry()
     }
@@ -82,7 +92,7 @@ fn a_mutant_whose_first_stage_reaches_the_cap_is_pending_and_gets_no_retry() {
     assert_eq!(outcome.results["m1"].duration_ms, Some(100));
     assert_eq!(
         outcome.results["m1"].covering_tests,
-        [tid("t1"), tid("t2"), tid("t3")],
+        [tid("t1"), tid("t2"), t3()],
         "the report lists each covering test"
     );
 }
@@ -97,14 +107,14 @@ fn a_wide_mutant_whose_stages_end_inside_the_cap_survives() {
     let runs = runs_of(&spawner, "m1");
     assert_eq!(
         runs[..2],
-        [vec![tid("t1"), tid("t2")], vec![tid("t3")]],
+        [vec![tid("t1"), tid("t2")], vec![t3()]],
         "the first stage fits the estimate in the cap, the second gets the rest"
     );
     assert_eq!(status(&outcome, "m1"), MutantStatus::Survived);
     assert!(outcome.capped.is_empty());
     assert_eq!(
         runs[2..],
-        [vec![tid("t1"), tid("t2"), tid("t3")]],
+        [vec![tid("t1"), tid("t2"), t3()]],
         "the survivor retry runs each covering test"
     );
 }
@@ -134,8 +144,8 @@ fn a_kill_in_a_later_stage_is_a_kill() {
     let spawner = FakeSpawner::new(script(
         |_| wide_dry(),
         |_, run| {
-            if run.test_ids.contains(&tid("t3")) {
-                Ok(run_result(run, RunStatus::Killed, Some(&tid("t3"))))
+            if run.test_ids.contains(&t3()) {
+                Ok(run_result(run, RunStatus::Killed, Some(&t3())))
             } else {
                 Ok(timed_result(run, RunStatus::Survived, 10.0))
             }
@@ -232,7 +242,7 @@ fn a_capped_timeout_lists_each_covering_test_and_retries_its_kept_tests() {
     );
     assert_eq!(
         outcome.results["m1"].covering_tests,
-        [tid("t1"), tid("t2"), tid("t3")]
+        [tid("t1"), tid("t2"), t3()]
     );
     assert!(outcome.capped.is_empty(), "a timeout is no cap pending");
     assert!(
@@ -244,8 +254,8 @@ fn a_capped_timeout_lists_each_covering_test_and_retries_its_kept_tests() {
 
 #[test]
 fn a_runner_without_a_test_filter_keeps_whole_test_files() {
-    // t1, t2 and t3 are in one file. The runner runs whole files, so the
-    // cap cannot cut inside the file, and m1 runs each covering test.
+    // The runner runs whole files, and each stage holds whole files, so m1
+    // runs each covering test.
     let caps = Capabilities {
         test_filter: false,
         ..VITEST_CAPS
@@ -288,7 +298,16 @@ fn a_capped_static_mutant_stays_out_of_the_journal_and_resumes_as_pending() {
     let mut first_config = budgeted_config(&clock, Duration::from_secs(5));
     first_config.mutant_time_cap = Some(Duration::from_millis(100));
     first_config.journal = Some(Arc::clone(&first_journal) as Arc<dyn OutcomeJournal>);
-    let first = run_schedule(&spawner, &plan(&["m1", "m2", "m3"]), &first_config).expect("first");
+    // The static mutants load in both test files of `wide_dry`.
+    let static_plan = || {
+        let mut plan = plan(&["m1", "m2", "m3"]);
+        plan.test_files.push("test/b.test.ts".to_owned());
+        for files in plan.file_test_files.values_mut() {
+            files.push("test/b.test.ts".to_owned());
+        }
+        plan
+    };
+    let first = run_schedule(&spawner, &static_plan(), &first_config).expect("first");
 
     assert_eq!(status(&first, "m2"), MutantStatus::Killed);
     assert_eq!(status(&first, "m1"), MutantStatus::Pending);
@@ -316,8 +335,7 @@ fn a_capped_static_mutant_stays_out_of_the_journal_and_resumes_as_pending() {
     }));
     let mut resume_config = capped_config();
     resume_config.journal = Some(Arc::clone(&resume_journal) as Arc<dyn OutcomeJournal>);
-    let resumed =
-        run_schedule(&resume_spawner, &plan(&["m1", "m2", "m3"]), &resume_config).expect("resume");
+    let resumed = run_schedule(&resume_spawner, &static_plan(), &resume_config).expect("resume");
 
     assert_eq!(status(&resumed, "m2"), MutantStatus::Killed);
     assert!(resumed.results["m2"].resumed);
@@ -413,7 +431,7 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
     let m1 = &outcome.results["m1"];
     assert_eq!(m1.status, MutantStatus::Killed);
     assert_eq!(m1.killing_tests, [tid("t1")]);
-    assert_eq!(m1.covering_tests, [tid("t1"), tid("t2"), tid("t3")]);
+    assert_eq!(m1.covering_tests, [tid("t1"), tid("t2"), t3()]);
     assert!(
         !m1.kill_matrix_complete,
         "a retry over partial stages must not mark kill_matrix_complete true"
