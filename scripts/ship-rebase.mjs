@@ -100,6 +100,25 @@ or a check fails, 2 for invalid input or a failed command.`;
 /** Generated contract files. A rebase takes the base side; a regeneration fixes them. */
 const GENERATED = new Set(contractSurfacePaths());
 
+/** Paths that `from..to` changes. */
+const changedPaths = (cwd, from, to) =>
+  new Set(
+    git(cwd, ["diff", "--name-only", "--no-renames", "-z", from, to])
+      .split("\0")
+      .filter((path) => path !== ""),
+  );
+
+/**
+ * The generated files that the branch and the base both change. A text
+ * merge of two generated outputs is not always the output of the merged
+ * sources.
+ */
+const bothChangedGenerated = (cwd, { oldBase, oldTip, baseTip }) => {
+  const branchPaths = changedPaths(cwd, oldBase, oldTip);
+  const basePaths = changedPaths(cwd, oldBase, baseTip);
+  return [...GENERATED].filter((path) => branchPaths.has(path) && basePaths.has(path));
+};
+
 const CACHE_DECL =
   /^(?<head>\s*(?:pub(?:\([^)]*\))?\s+)?const\s+(?<name>[A-Z0-9_]*CACHE_VERSION)\s*:\s*(?:u8|u16|u32|u64|u128|usize)\s*=\s*)(?<value>\d+)(?<tail>\s*;.*)$/u;
 
@@ -317,14 +336,6 @@ const checkResult = (cwd, log, options, rebased, state) => {
 // `git merge-tree` exits with 1 when the merge has conflicts.
 const MERGE_TREE_CONFLICT_EXIT = 1;
 
-/** Paths that `from..to` changes. */
-const changedPaths = (cwd, from, to) =>
-  new Set(
-    git(cwd, ["diff", "--name-only", "--no-renames", "-z", from, to])
-      .split("\0")
-      .filter((path) => path !== ""),
-  );
-
 /**
  * The reasons why a squash merge of the old branch tip into the base is not
  * safe without a rebase. An empty list means that the merge has no
@@ -346,9 +357,7 @@ const rebaseReasons = (cwd, { oldBase, oldTip, baseTip }) => {
   }
   const mergeTree = merge.stdout.trim().split("\n")[0];
   const reasons = [];
-  const branchPaths = changedPaths(cwd, oldBase, oldTip);
-  const basePaths = changedPaths(cwd, oldBase, baseTip);
-  const generated = [...GENERATED].filter((path) => branchPaths.has(path) && basePaths.has(path));
+  const generated = bothChangedGenerated(cwd, { oldBase, oldTip, baseTip });
   if (generated.length > 0) {
     reasons.push(
       formatProblem("Generated files that the branch and the base both change", generated),
