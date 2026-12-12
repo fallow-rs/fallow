@@ -23,16 +23,22 @@ pub enum WeakeningKind {
     /// Such a file holds a trusted proof or brand factory, so each edit
     /// needs a review.
     TrustedFileEdited,
+    /// A change of the config relaxed a gate setting: it removed a kind from
+    /// `audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,
+    /// turned off `audit.failOnWarnings`, or removed the `sealed` flag of a
+    /// config source.
+    PolicyRelaxed,
 }
 
 impl WeakeningKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::TestWeakened,
         Self::ThresholdLowered,
         Self::SuppressionAdded,
         Self::SecurityCheckRemoved,
         Self::TrustedFileEdited,
+        Self::PolicyRelaxed,
     ];
 
     /// The kebab-case name of the kind, as the config and the output spell it.
@@ -44,6 +50,7 @@ impl WeakeningKind {
             Self::SuppressionAdded => "suppression-added",
             Self::SecurityCheckRemoved => "security-check-removed",
             Self::TrustedFileEdited => "trusted-file-edited",
+            Self::PolicyRelaxed => "policy-relaxed",
         }
     }
 }

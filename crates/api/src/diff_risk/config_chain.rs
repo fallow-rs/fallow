@@ -52,6 +52,10 @@ pub struct ConfigChain {
     texts: FxHashMap<PathBuf, String>,
     /// The root config file, `None` when the side has no config file.
     root: Option<PathBuf>,
+    /// A label of each opaque source in the order of resolution: the
+    /// `extends` entry of a package or a URL, else the absolute path. The
+    /// order is kept, because a later source wins the merge.
+    opaque: Vec<String>,
 }
 
 /// The value of one key across the chain.
@@ -79,6 +83,7 @@ impl ConfigChain {
             active: FxHashSet::default(),
             texts: FxHashMap::default(),
             root: None,
+            opaque: Vec::new(),
         }
     }
 
@@ -91,19 +96,12 @@ impl ConfigChain {
         stop: &Path,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
     ) -> Option<Self> {
-        let mut chain = Self::empty();
         let mut dir = Some(root);
         while let Some(current) = dir {
             for name in fallow_config::CONFIG_FILE_NAMES {
                 let abs = current.join(name);
                 match read(&abs) {
-                    ConfigRead::Content(text) => {
-                        let value = parse_object(&text)?;
-                        chain.texts.insert(abs.clone(), text);
-                        chain.root = Some(abs.clone());
-                        chain.order = chain.file_order(abs, value, read, 0)?;
-                        return Some(chain);
-                    }
+                    ConfigRead::Content(text) => return Self::from_root(abs, text, read),
                     ConfigRead::Missing => {}
                     ConfigRead::Unreadable => return None,
                 }
@@ -112,6 +110,29 @@ impl ConfigChain {
                 .then(|| current.parent())
                 .flatten();
         }
+        Some(Self::empty())
+    }
+
+    /// Resolve the chain of a config file that the run names explicitly
+    /// (`--config`). A side without the file has no config file.
+    pub fn resolve_file(abs: &Path, read: &mut dyn FnMut(&Path) -> ConfigRead) -> Option<Self> {
+        match read(abs) {
+            ConfigRead::Content(text) => Self::from_root(abs.to_path_buf(), text, read),
+            ConfigRead::Missing => Some(Self::empty()),
+            ConfigRead::Unreadable => None,
+        }
+    }
+
+    fn from_root(
+        abs: PathBuf,
+        text: String,
+        read: &mut dyn FnMut(&Path) -> ConfigRead,
+    ) -> Option<Self> {
+        let mut chain = Self::empty();
+        let value = parse_object(&text)?;
+        chain.texts.insert(abs.clone(), text);
+        chain.root = Some(abs.clone());
+        chain.order = chain.file_order(abs, value, read, 0)?;
         Some(chain)
     }
 
@@ -123,6 +144,7 @@ impl ConfigChain {
         let mut chain = Self::empty();
         if !extends.is_empty() {
             chain.order.push(None);
+            chain.opaque = extends;
         }
         chain.order.push(Some(0));
         chain.values.push((abs.to_path_buf(), value));
@@ -169,33 +191,43 @@ impl ConfigChain {
         read: &mut dyn FnMut(&Path) -> ConfigRead,
         depth: usize,
     ) -> Vec<Option<usize>> {
-        let opaque = vec![None];
         let local = is_relative_entry(entry)
             .then(|| normalize(&dir.join(entry)))
             .filter(|_| depth < MAX_EXTENDS_DEPTH);
         let Some(abs) = local else {
-            return opaque;
+            return self.opaque(entry.to_owned());
         };
         if let Some(id) = self.index.get(&abs).copied() {
             if self.active.contains(&id) {
-                return opaque;
+                return self.opaque(abs.display().to_string());
             }
-            return self.resolved.get(&id).cloned().unwrap_or(opaque);
+            if let Some(order) = self.resolved.get(&id) {
+                return order.clone();
+            }
+            return self.opaque(abs.display().to_string());
         }
         let text = match read(&abs) {
             ConfigRead::Content(text) => text,
-            ConfigRead::Missing | ConfigRead::Unreadable => return opaque,
+            ConfigRead::Missing | ConfigRead::Unreadable => {
+                return self.opaque(abs.display().to_string());
+            }
         };
         let Some(value) = parse_object(&text) else {
-            return opaque;
+            return self.opaque(abs.display().to_string());
         };
         match self.file_order(abs.clone(), value, read, depth) {
             Some(order) => {
                 self.texts.insert(abs, text);
                 order
             }
-            None => opaque,
+            None => self.opaque(abs.display().to_string()),
         }
+    }
+
+    /// The merge order of an opaque source, with its label recorded.
+    fn opaque(&mut self, label: String) -> Vec<Option<usize>> {
+        self.opaque.push(label);
+        vec![None]
     }
 
     /// The value of the key that `get` reads from one source object.
@@ -228,6 +260,40 @@ impl ConfigChain {
     pub fn root(&self) -> Option<&Path> {
         self.root.as_deref()
     }
+
+    /// The labels of the opaque sources, in the order of resolution.
+    pub fn opaque_entries(&self) -> &[String] {
+        &self.opaque
+    }
+
+    /// The path and the value, without `extends`, of each readable source,
+    /// in merge order.
+    pub fn local_sources(&self) -> impl DoubleEndedIterator<Item = (&Path, &Map<String, Value>)> {
+        self.order
+            .iter()
+            .flatten()
+            .filter_map(|id| self.values.get(*id))
+            .map(|(abs, value)| (abs.as_path(), value))
+    }
+}
+
+/// The path of `abs` with every component below the git root as written. A
+/// symlink in the head tree must not move the base read to another file, so
+/// only the part of the path up to the git root resolves. A path outside the
+/// git root resolves in full.
+pub fn literal_path(abs: &Path, git_root: &Path) -> PathBuf {
+    let abs = normalize(abs);
+    // The shallowest ancestor wins: a symlink below the git root that points
+    // back to it must stay a literal component.
+    let ancestors: Vec<&Path> = abs.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        if dunce::canonicalize(ancestor).is_ok_and(|canonical| canonical == git_root)
+            && let Ok(rest) = abs.strip_prefix(ancestor)
+        {
+            return git_root.join(rest);
+        }
+    }
+    dunce::canonicalize(&abs).unwrap_or(abs)
 }
 
 /// Append `source` and drop its earlier copy.
@@ -417,6 +483,18 @@ mod tests {
         let chain = ConfigChain::resolve(Path::new("/repo/app"), Path::new("/repo"), &mut read)
             .expect("chain");
         assert_eq!(rule(&chain, "x"), Some("unset"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_back_to_the_git_root_stays_literal() {
+        let tmp = tempfile::TempDir::new().expect("temp dir");
+        let git_root = dunce::canonicalize(tmp.path()).expect("canonical");
+        std::os::unix::fs::symlink(".", git_root.join("cfg")).expect("symlink");
+        assert_eq!(
+            literal_path(&git_root.join("cfg/ci.json"), &git_root),
+            git_root.join("cfg/ci.json")
+        );
     }
 
     #[test]

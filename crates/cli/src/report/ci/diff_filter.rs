@@ -246,6 +246,15 @@ fn loaded_from_text(text: String, label: &str, quiet: bool) -> LoadedDiff {
 /// filter. In every path, the diff filter is strictly opt-in.
 static SHARED_DIFF: OnceLock<Option<LoadedDiff>> = OnceLock::new();
 
+/// The opt-in shared diff (`--diff-file`, `--diff-stdin`, `$FALLOW_DIFF_FILE`)
+/// of this run, when one is active.
+pub(crate) fn shared_diff() -> Option<fallow_api::audit_run::SharedDiff<'static>> {
+    shared_diff_index().map(|index| fallow_api::audit_run::SharedDiff {
+        index,
+        label: shared_diff_source_label().unwrap_or("shared diff"),
+    })
+}
+
 /// What became of this run's diff-filter request, for the envelope's
 /// `request_outcomes`.
 ///
@@ -371,7 +380,7 @@ pub(crate) fn shared_diff_raw() -> Option<&'static str> {
 /// `--diff-file pr.diff` or `--diff-stdin`). `None` when no shared diff was
 /// loaded.
 #[must_use]
-pub(crate) fn shared_diff_source_label() -> Option<&'static str> {
+fn shared_diff_source_label() -> Option<&'static str> {
     SHARED_DIFF
         .get()
         .and_then(|v| v.as_ref())

@@ -4295,7 +4295,7 @@
           ]
         },
         "failOnWeakening": {
-          "description": "Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).\n\n`true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), and `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-tests` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "description": "Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).\n\n`true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), and `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnWarnings`, or removes the `sealed` flag of a config source). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-tests` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
           "anyOf": [
             {
               "$ref": "#/$defs/FailOnWeakening"
@@ -4474,6 +4474,11 @@
           "description": "A file that a proof producer rule names in `allowedFiles` changed.\nSuch a file holds a trusted proof or brand factory, so each edit\nneeds a review.",
           "type": "string",
           "const": "trusted-file-edited"
+        },
+        {
+          "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnWarnings`, or removed the `sealed` flag of a\nconfig source.",
+          "type": "string",
+          "const": "policy-relaxed"
         }
       ]
     },

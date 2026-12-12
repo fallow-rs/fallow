@@ -9,7 +9,7 @@ use serde_json::Value;
 ///
 /// Version 17 tracks the embedded dead-code contract: `PolicyRuleKind` adds
 /// the value `proof-producer`.
-pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 18;
+pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 19;
 
 /// Maximum number of affected-but-not-in-diff paths sampled into
 /// [`ImpactClosureFacts::affected_not_shown`].

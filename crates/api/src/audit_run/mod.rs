@@ -381,6 +381,13 @@ pub trait AuditBackend: Sync {
         None
     }
 
+    /// The config file that the run names explicitly, such as `--config`.
+    /// `None` makes the diff-risk scan compare the config file that the
+    /// loader finds from the root.
+    fn explicit_config_file(&self) -> Option<&Path> {
+        None
+    }
+
     /// Attempt to run HEAD and resolve or compute the base snapshot in memory
     /// without creating a base worktree.
     ///
@@ -598,6 +605,7 @@ fn early_diff_risk<B: AuditBackend>(
         rules,
         base_clone_groups: None,
         head_clone_groups: Vec::new(),
+        config_file: backend.explicit_config_file(),
     }))
 }
 
@@ -883,10 +891,13 @@ pub fn run<B: AuditBackend>(
                 diff_risk_of(
                     &analyses,
                     &outcome,
-                    root,
-                    base_ref,
-                    &changed_files,
-                    &renames,
+                    DiffRiskScope {
+                        root,
+                        base_ref,
+                        changed_files: &changed_files,
+                        renames: &renames,
+                        config_file: backend.explicit_config_file(),
+                    },
                 )
             });
             outcome.apply_diff_risk(diff_risk);
@@ -1075,11 +1086,15 @@ fn annotate_introductions<A: AuditAnalyses>(analyses: &mut A, comparison: &Audit
 fn diff_risk_of<A: AuditAnalyses>(
     analyses: &A,
     outcome: &AuditOutcome,
-    root: &Path,
-    base_ref: &str,
-    changed_files: &FxHashSet<PathBuf>,
-    renames: &[RenamedFile],
+    scope: DiffRiskScope<'_>,
 ) -> fallow_output::DiffRiskReport {
+    let DiffRiskScope {
+        root,
+        base_ref,
+        changed_files,
+        renames,
+        config_file,
+    } = scope;
     let view = analyses.view();
     let default_rules = RulesConfig::default();
     let rules = if let Some(dead_code) = view.dead_code.as_ref() {
@@ -1117,7 +1132,18 @@ fn diff_risk_of<A: AuditAnalyses>(
         rules,
         base_clone_groups,
         head_clone_groups,
+        config_file,
     })
+}
+
+/// The change that [`diff_risk_of`] scans.
+#[derive(Clone, Copy)]
+struct DiffRiskScope<'a> {
+    root: &'a Path,
+    base_ref: &'a str,
+    changed_files: &'a FxHashSet<PathBuf>,
+    renames: &'a [RenamedFile],
+    config_file: Option<&'a Path>,
 }
 
 /// Take the snapshot of each inherited base, with its keys on head paths.

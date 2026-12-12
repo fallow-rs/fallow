@@ -848,7 +848,28 @@ line states exit code 0.
   there; a renamed file reads its base text under the old path. A changed
   Fallow config file gives the signal when the head config has a proof rule,
   or when its merge-base version loads a pack whose base text names one. A config change that switches `policy-violation` off gives a
-  `threshold-lowered` signal. Two scans are local to
+  `threshold-lowered` signal. The same pass compares the gate settings and
+  seals of the config chain (`crates/api/src/diff_risk/policy_change.rs`):
+  `audit.failOnWeakening` as a set of armed kinds, `audit.gate`,
+  `audit.failOnWarnings`, and the `sealed` flag of each source. The loader
+  reads `sealed` per source and does not merge it, so the detector pairs
+  sources by path. The head root pairs with the base root only when the
+  base root left the head chain. The records go to the top-level
+  `policy_changes` array of the audit JSON, not to `diff_risk`, and they do
+  not depend on a rule severity. The comparison runs on every audit, also
+  when `--scope` drops the config file from the changed files, and it reads
+  the file of an explicit `--config`. A `relaxed` record gives a
+  `policy-relaxed` signal. A key that an opaque `extends` source can set
+  gives an `unknown` record, unless the opaque labels (in resolution order)
+  and the readable values are the same on both sides, the base value is the
+  default, or the head value is the most strict value. An `npm:` source
+  counts as changed when a changed install file can give it other content
+  (`crates/api/src/diff_risk/npm_source.rs`): a `package.json` or lockfile
+  entry of the package, or any change of a file that changes every install,
+  such as `.npmrc`, `pnpm-workspace.yaml` or a patch. The detector reads a
+  `--config` path without following a symlink at that path. An opaque base source that leaves the chain or changes gives an
+  `unknown` seal record, because it can hold a seal. An armed
+  `policy-relaxed` gate fails on an `unknown` record. Two scans are local to
   the brief
   (`crates/cli/src/audit_security_scan.rs`), and both give
   `security-check-removed` signals: the removed-security-step scan of CI

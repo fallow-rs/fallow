@@ -357,6 +357,7 @@ pub mod manifest_deltas;
 #[path = "audit_routing.rs"]
 pub mod routing;
 
+use crate::report::ci::diff_filter::shared_diff;
 use fallow_api::audit_run::{
     AuditAnalyses, AuditAnalysesView, AuditBackend, AuditManifestDeltas, AuditRun, AuditRunInput,
     BaseCheckout, DeadCodeView, SharedDiff,
@@ -472,6 +473,10 @@ impl AuditBackend for CliAuditBackend<'_> {
     type Checkout = BaseWorktree;
     type CacheKey = AuditBaseSnapshotCacheKey;
     type Error = ExitCode;
+
+    fn explicit_config_file(&self) -> Option<&Path> {
+        self.opts.config_path.as_deref()
+    }
 
     fn prepare(&self) {
         // Sweep only once audit does real changed-code work. A clean tree
@@ -603,15 +608,6 @@ impl AuditBackend for CliAuditBackend<'_> {
     ) -> fallow_api::audit_run::InMemoryBaseResult<Self::Analyses, Self::CacheKey, ExitCode> {
         in_memory_base::run_head_with_in_memory_base(self, input)
     }
-}
-
-/// The opt-in shared diff (`--diff-file`, `--diff-stdin`, `$FALLOW_DIFF_FILE`)
-/// of this run, when one is active.
-fn shared_diff() -> Option<SharedDiff<'static>> {
-    crate::report::ci::diff_filter::shared_diff_index().map(|index| SharedDiff {
-        index,
-        label: crate::report::ci::diff_filter::shared_diff_source_label().unwrap_or("shared diff"),
-    })
 }
 
 /// The roots of one base pass.

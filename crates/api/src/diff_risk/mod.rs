@@ -20,6 +20,8 @@
 pub mod clones;
 mod config_chain;
 mod config_change;
+mod npm_source;
+mod policy_change;
 pub mod rule_severity;
 pub mod text;
 mod thresholds;
@@ -87,6 +89,9 @@ pub struct DiffRiskInput<'a> {
     pub base_clone_groups: Option<&'a [BaseCloneGroup]>,
     /// Instance locations of every head clone group.
     pub head_clone_groups: Vec<Vec<CloneSpan>>,
+    /// The config file that the run names explicitly (`--config`). `None`
+    /// compares the config file that the loader finds from the root.
+    pub config_file: Option<&'a Path>,
 }
 
 /// The instance locations of a clone group, relative to `root`.
@@ -187,14 +192,17 @@ pub fn detect(input: &DiffRiskInput<'_>) -> DiffRiskReport {
         }
         detect_file(input.root, file, &rules, workspaces.as_ref(), &mut raw);
     }
-    detect_config_changes(input, &mut base, &mut raw);
+    let policy_changes = detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
     if let Some(base_groups) = input.base_clone_groups {
         detect_diverged_clones(input, &mut base, base_groups, &files, &mut raw);
     }
 
     let findings = finalize(input, &files, raw);
-    DiffRiskReport { findings }
+    DiffRiskReport {
+        findings,
+        policy_changes,
+    }
 }
 
 /// Base-side text access: one `git cat-file --batch` reader at the merge
@@ -388,11 +396,17 @@ fn is_tool_config(rel: &str) -> bool {
 /// Changes of the Fallow config chain that make the analysis less strict.
 /// The finding keeps the base `weakened-tests` severity as its lowest
 /// severity, so a change that turns off `weakened-tests` still reports.
+///
+/// Returns the changes of the gate settings and seals. They do not depend on
+/// a rule severity, so a protected CI job can gate on them whatever the head
+/// config says. The comparison runs also when no changed file is a config
+/// file: `--scope` can drop the config file from the changed files, and a
+/// `package.json` edit can change the content of an `npm:` extends source.
 fn detect_config_changes(
     input: &DiffRiskInput<'_>,
     source: &mut BaseSource,
     raw: &mut Vec<RawFinding>,
-) {
+) -> Vec<fallow_output::PolicyChange> {
     // The config chain can reach above the analysis root, up to the git root.
     let git_root = source.git_root.clone();
     let mut read_head = |abs: &Path| match read_head(&git_root, abs) {
@@ -404,20 +418,37 @@ fn detect_config_changes(
     // must start at the canonical analysis root to match them.
     let root = dunce::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf());
     let stop = source.git_root.clone();
-    let Some(head) = ConfigChain::resolve(&root, &stop, &mut read_head) else {
-        return;
+    // The CLI reads a relative `--config` path from the working directory.
+    let config_file = input.config_file.map(|file| {
+        let abs = std::env::current_dir().map_or_else(|_| root.join(file), |cwd| cwd.join(file));
+        config_chain::literal_path(&abs, &source.git_root)
+    });
+    let resolve = |read: &mut dyn FnMut(&Path) -> ConfigRead| match &config_file {
+        Some(file) => ConfigChain::resolve_file(file, read),
+        None => ConfigChain::resolve(&root, &stop, read),
+    };
+    let Some(head) = resolve(&mut read_head) else {
+        return Vec::new();
     };
     let mut read_base = |abs: &Path| match source.read(abs) {
         BaseRead::Content(text) => ConfigRead::Content(text),
         BaseRead::Missing => ConfigRead::Missing,
         BaseRead::Error => ConfigRead::Unreadable,
     };
-    let Some(base) = ConfigChain::resolve(&root, &stop, &mut read_base) else {
-        return;
+    let Some(base) = resolve(&mut read_base) else {
+        return policy_change::unresolved_base(&head, &root);
     };
+    let packages: Vec<&str> = base
+        .opaque_entries()
+        .iter()
+        .chain(head.opaque_entries())
+        .filter_map(|entry| policy_change::npm_package(entry))
+        .collect();
+    let packages_changed = manifests_name_a_package(input, source, &packages);
+    let policy_changes = policy_change::policy_changes(&base, &head, &root, packages_changed);
     let sides = ConfigSides { base, head };
     if !sides.touched_by(input.changed_files) {
-        return;
+        return policy_changes;
     }
     // An opaque base source can set `weakened-tests`. `Off` keeps the head
     // severity and still marks the finding as one that no head comment hides.
@@ -438,6 +469,28 @@ fn detect_config_changes(
             min_severity: Some(min_severity),
         });
     }
+    policy_changes
+}
+
+/// Whether a changed file can install other content for one of `packages`
+/// (see [`npm_source`]).
+fn manifests_name_a_package(
+    input: &DiffRiskInput<'_>,
+    source: &mut BaseSource,
+    packages: &[&str],
+) -> bool {
+    let git_root = source.git_root.clone();
+    let mut paths: Vec<&Path> = input.changed_files.iter().map(PathBuf::as_path).collect();
+    paths.sort_unstable();
+    npm_source::packages_changed(paths, packages, &mut |abs| {
+        let head = read_head(&git_root, abs).ok()?.unwrap_or_default();
+        let base = match source.read(abs) {
+            BaseRead::Content(text) => text,
+            BaseRead::Missing => String::new(),
+            BaseRead::Error => return None,
+        };
+        Some((base, head))
+    })
 }
 
 fn detect_file(

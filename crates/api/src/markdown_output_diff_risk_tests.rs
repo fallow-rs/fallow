@@ -49,6 +49,7 @@ fn diff_risk_markdown_lists_each_finding_in_a_table() {
                 DiffRiskSeverity::Error,
             ),
         ],
+        ..Default::default()
     };
     assert_eq!(
         build_diff_risk_markdown(&report),
