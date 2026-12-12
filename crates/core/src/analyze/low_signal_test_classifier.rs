@@ -14,6 +14,8 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, SourceType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use doubles::{double_factory_names, is_function_double, received_in_body, received_in_program};
+
 /// Bitset of enabled classifier categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CategorySet(u8);
@@ -89,7 +91,7 @@ pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLo
             return Vec::new();
         }
         let line_offsets = compute_line_offsets(source);
-        let mut file_facts = collect_file_facts(&parsed.program);
+        let mut file_facts = collect_file_facts(&parsed.program, categories);
         file_facts.comments = parsed
             .program
             .comments
@@ -139,8 +141,14 @@ struct FileFacts {
     uses_set_system_time: bool,
     assertion_helpers: FxHashSet<String>,
     /// Names that the file binds to a function double of its own, see
-    /// [`is_callback_double`].
+    /// [`is_function_double`].
     callback_doubles: FxHashSet<String>,
+    /// Same-file functions that return a function double, see
+    /// [`double_factory_names`].
+    double_factories: FxHashSet<String>,
+    /// Names that some code in the file receives outside the tests, see
+    /// [`received_in_program`].
+    received: FxHashSet<String>,
     /// Local names that the file imports from an assertion module, see
     /// [`assertion_import_names`].
     assert_imports: FxHashSet<String>,
@@ -151,21 +159,36 @@ struct FileFacts {
     type_assertion_comments: Vec<u32>,
 }
 
-fn collect_file_facts(program: &Program<'_>) -> FileFacts {
+fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFacts {
     let assert_imports = assertion_import_names(program);
+    // Only `mock-call-mirror` reads the doubles of the file.
+    let mirror = categories.contains(LowSignalTestCategory::MockCallMirror);
+    let double_factories = if mirror {
+        double_factory_names(program)
+    } else {
+        FxHashSet::default()
+    };
     let mut scanner = FileFactScanner {
         uses_fake_timers: false,
         uses_set_system_time: false,
         assertion_helpers: FxHashSet::default(),
         callback_doubles: FxHashSet::default(),
         assert_imports: &assert_imports,
+        double_factories: &double_factories,
     };
     scanner.visit_program(program);
+    let received = if mirror {
+        received_in_program(program)
+    } else {
+        FxHashSet::default()
+    };
     FileFacts {
         uses_fake_timers: scanner.uses_fake_timers,
         uses_set_system_time: scanner.uses_set_system_time,
         assertion_helpers: scanner.assertion_helpers,
         callback_doubles: scanner.callback_doubles,
+        double_factories,
+        received,
         assert_imports,
         comments: Vec::new(),
         type_assertion_comments: Vec::new(),
@@ -206,6 +229,7 @@ struct FileFactScanner<'f> {
     assertion_helpers: FxHashSet<String>,
     callback_doubles: FxHashSet<String>,
     assert_imports: &'f FxHashSet<String>,
+    double_factories: &'f FxHashSet<String>,
 }
 
 impl<'a> Visit<'a> for FileFactScanner<'_> {
@@ -241,7 +265,7 @@ impl<'a> Visit<'a> for FileFactScanner<'_> {
             if expr_function_has_direct_assertion(init, self.assert_imports) {
                 self.assertion_helpers.insert(id.name.to_string());
             }
-            if is_callback_double(init) {
+            if is_function_double(init, self.double_factories) {
                 self.callback_doubles.insert(id.name.to_string());
             }
         }
@@ -250,7 +274,7 @@ impl<'a> Visit<'a> for FileFactScanner<'_> {
 
     fn visit_assignment_expression(&mut self, assign: &oxc_ast::ast::AssignmentExpression<'a>) {
         if let oxc_ast::ast::AssignmentTarget::AssignmentTargetIdentifier(id) = &assign.left
-            && is_callback_double(&assign.right)
+            && is_function_double(&assign.right, self.double_factories)
         {
             self.callback_doubles.insert(id.name.to_string());
         }
@@ -262,31 +286,6 @@ impl<'a> Visit<'a> for FileFactScanner<'_> {
 enum CallbackBody<'b, 'a> {
     Function(&'b FunctionBody<'a>),
     Arrow(&'b ArrowFunctionBody<'a>),
-}
-
-/// A function double that the test creates and hands to the code under test:
-/// `vi.fn()`, `jest.fn()`, `sinon.fake()`, or `sinon.spy()` / `sinon.stub()`
-/// with no argument, also with configuration calls such as
-/// `vi.fn().mockReturnValue(1)`. A call assertion on such a double checks an
-/// output of the code (a callback, a query function), not a mirror of its
-/// calls to a collaborator. A spy on an existing object (`vi.spyOn`) is not
-/// a callback double.
-fn is_callback_double(expr: &Expression<'_>) -> bool {
-    let mut current = expr.without_parentheses();
-    while let Expression::CallExpression(call) = current {
-        if let Some(chain) = collect_member_chain(&call.callee) {
-            match chain.as_slice() {
-                ["vi" | "jest", "fn"] | ["sinon", "fake"] => return true,
-                ["sinon", "spy" | "stub"] => return call.arguments.is_empty(),
-                _ => {}
-            }
-        }
-        let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
-            return false;
-        };
-        current = member.object.without_parentheses();
-    }
-    false
 }
 
 fn expr_function_has_direct_assertion(
@@ -644,6 +643,16 @@ impl<'a> FileCollector<'a> {
             assertion_helpers: &self.file_facts.assertion_helpers,
             assert_imports: &self.file_facts.assert_imports,
             callback_doubles: &self.file_facts.callback_doubles,
+            double_factories: &self.file_facts.double_factories,
+            file_received: &self.file_facts.received,
+            body_received: if self
+                .categories
+                .contains(LowSignalTestCategory::MockCallMirror)
+            {
+                received_in_body(body)
+            } else {
+                FxHashSet::default()
+            },
             context_param: context_param.map(str::to_string),
             assertions: Vec::new(),
             has_subtests: false,
@@ -805,15 +814,20 @@ struct TestBodyAnalyzer<'a> {
     source: &'a str,
     assertion_helpers: &'a FxHashSet<String>,
     assert_imports: &'a FxHashSet<String>,
-    /// File-wide names bound to a callback double, see [`is_callback_double`].
+    /// File-wide names bound to a function double, see [`is_function_double`].
     callback_doubles: &'a FxHashSet<String>,
+    double_factories: &'a FxHashSet<String>,
+    /// Names that some code in the file receives outside the tests.
+    file_received: &'a FxHashSet<String>,
+    /// Names that some code in the test receives.
+    body_received: FxHashSet<String>,
     /// The first parameter of the test callback, see
     /// [`extract_callback_with_context`].
     context_param: Option<String>,
     assertions: Vec<AssertionKind>,
     /// The test holds `node:test` subtests (`t.test(..)`).
     has_subtests: bool,
-    /// Names that the test declares as a callback double.
+    /// Names that the test declares as a function double.
     local_doubles: FxHashSet<String>,
     /// Names that the test declares with another value. Such a declaration
     /// shadows a file-wide callback double of the same name.
@@ -826,13 +840,16 @@ struct TestBodyAnalyzer<'a> {
 }
 
 impl TestBodyAnalyzer<'_> {
-    /// Whether `name` in the test refers to a callback double: a declaration
-    /// in the test decides first, then the file-wide bindings.
+    /// Whether `name` in the test refers to a callback double: a function
+    /// double that the code receives. A declaration in the test decides
+    /// first, then the file-wide bindings.
     fn is_callback_double_name(&self, name: &str) -> bool {
         if self.local_doubles.contains(name) {
-            return true;
+            return self.body_received.contains(name);
         }
-        !self.local_values.contains(name) && self.callback_doubles.contains(name)
+        !self.local_values.contains(name)
+            && self.callback_doubles.contains(name)
+            && (self.file_received.contains(name) || self.body_received.contains(name))
     }
 }
 
@@ -847,7 +864,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
                 } else if is_elapsed_subtraction(init, &self.clock_vars) {
                     self.elapsed_vars.insert(id.name.to_string());
                 }
-                if is_callback_double(init) {
+                if is_function_double(init, self.double_factories) {
                     self.local_doubles.insert(id.name.to_string());
                 } else {
                     self.local_values.insert(id.name.to_string());
@@ -906,7 +923,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             let subject_is_callback_double =
                 parsed
                     .subject
-                    .is_some_and(|subject| match subject.without_parentheses() {
+                    .is_some_and(|subject| match subject.get_inner_expression() {
                         Expression::Identifier(id) => self.is_callback_double_name(&id.name),
                         _ => false,
                     });
@@ -1528,6 +1545,9 @@ impl<'a> Visit<'a> for LiteralSpans {
         self.0.push((literal.span.start, literal.span.end));
     }
 }
+
+#[path = "low_signal_test_doubles.rs"]
+mod doubles;
 
 #[cfg(test)]
 #[path = "low_signal_test_classifier_tests.rs"]
