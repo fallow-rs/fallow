@@ -51,13 +51,7 @@ const discoverTestFiles = (root, patterns) =>
 
 const listedTestFiles = (init) => init.options?.test_files ?? [];
 
-const assertTestFilesExist = (root, files) => {
-  const missing = files.find((file) => !existsSync(resolve(root, file)));
-  if (missing !== undefined) {
-    throw new CompanionError("test-file-missing", `test file not found: ${missing}`);
-  }
-  return files;
-};
+const existingFiles = (root, files) => files.filter((file) => existsSync(resolve(root, file)));
 
 /**
  * Removes the leading dots of each directory segment, so that a default
@@ -94,11 +88,12 @@ const acceptedExtraFiles = (root, extras, patterns) =>
  * Gives the test files of `init`: the `options.test_files` list when it is
  * not empty. Otherwise it gives the files that the default patterns match,
  * together with the accepted `options.extra_test_files`. A listed file that
- * does not exist is an error. An extra file that is not accepted is dropped.
+ * does not exist is dropped, as a glob does not find it: a test of an earlier
+ * companion can delete it. An extra file that is not accepted is dropped.
  */
 export const initTestFiles = (root, init, patterns) => {
   const listed = listedTestFiles(init);
-  if (listed.length > 0) return assertTestFilesExist(root, sortedPaths(listed));
+  if (listed.length > 0) return existingFiles(root, sortedPaths(listed));
   const extras = acceptedExtraFiles(root, init.options?.extra_test_files ?? [], patterns);
   return sortedPaths([...discoverTestFiles(root, patterns), ...extras]);
 };

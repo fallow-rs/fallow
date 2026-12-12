@@ -53,18 +53,26 @@ pub(super) fn start_primary(
 /// gets the test files of the first companion in `options.test_files`. A later
 /// companion, also a restarted one, then does not glob again. The glob can
 /// take minutes in a project with a large ignored folder (issue #6281).
-pub(super) fn with_listed_test_files<'a>(
+/// `ready` is `None` when no companion started.
+pub fn with_listed_test_files<'a>(
     config: &'a ScheduleConfig,
-    ready: &Ready,
+    ready: Option<&Ready>,
 ) -> Cow<'a, ScheduleConfig> {
     let globs = [Runner::BunTest, Runner::NodeTest]
         .iter()
         .any(|runner| runner.name() == config.init.runner);
-    if !globs || ready.test_files.is_empty() || !config.init.options.test_files.is_empty() {
+    let Some(ready) = ready.filter(|ready| globs && !ready.test_files.is_empty()) else {
+        return Cow::Borrowed(config);
+    };
+    if !config.init.options.test_files.is_empty() {
         return Cow::Borrowed(config);
     }
     let mut shared = config.clone();
-    shared.init.options.test_files.clone_from(&ready.test_files);
+    let options = &mut shared.init.options;
+    options.test_files.clone_from(&ready.test_files);
+    // The list already holds each accepted extra file, and an adapter reads
+    // the extra files only when the list is empty.
+    options.extra_test_files.clear();
     Cow::Owned(shared)
 }
 
