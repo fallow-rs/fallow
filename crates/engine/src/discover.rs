@@ -13,7 +13,7 @@ pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, F
 /// Discovery vocabulary shared with the analysis backend: file extensions,
 /// production-exclusion globs, and the hidden directories traversal allows.
 pub use crate::core_backend::{
-    ALLOWED_HIDDEN_DIRS, PRODUCTION_EXCLUDE_PATTERNS, SOURCE_EXTENSIONS, test_file_patterns,
+    ALLOWED_HIDDEN_DIRS, PRODUCTION_EXCLUDE_PATTERNS, SOURCE_EXTENSIONS,
 };
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
