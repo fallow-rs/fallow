@@ -1,7 +1,8 @@
-//! Identifier-only sink arguments (issue #5400).
+//! Identifier-only sink arguments (issues #5400 and #6310).
 //!
-//! A log call that writes only record identifiers, such as
-//! `logger.info({ input: { id } })`, writes no secret and no personal data.
+//! A log call that writes only record identifiers and metadata, such as
+//! `logger.info({ input: { id, type } })`, writes no secret and no personal
+//! data.
 //! The check is syntactic and fails closed: each expression shape that it does
 //! not classify counts as a non-identifier value.
 
@@ -120,16 +121,16 @@ const SENSITIVE_NAME_PARTS: &[&str] = &[
     "tax", "birth", "phone",
 ];
 
-/// Whether a read path (`id`, `input.payload.folderId`) names an identifier
-/// field: its last segment has an identifier shape, and no segment names a
-/// credential or personal data (`req.session.id`, `input.nationalId`).
+/// Whether a read path (`id`, `input.payload.folderId`) names a safe field:
+/// its last segment is an identifier or a metadata name, and no segment
+/// names a credential or personal data (`req.session.id`, `input.nationalId`).
 fn is_identifier_path(path: &str) -> bool {
     let has_sensitive_segment = path.split('.').any(|segment| {
         let lower = segment.to_ascii_lowercase();
         SENSITIVE_NAME_PARTS.iter().any(|part| lower.contains(part))
     });
     let field = path.rsplit_once('.').map_or(path, |(_, field)| field);
-    !has_sensitive_segment && is_identifier_name(field)
+    !has_sensitive_segment && (is_identifier_name(field) || is_metadata_name(field))
 }
 
 /// Whether a field name has the shape of a record identifier: `id`, `_id`,
@@ -146,11 +147,90 @@ fn is_identifier_name(name: &str) -> bool {
     let snake = ["_ids", "_id", "_uuids", "_uuid"]
         .iter()
         .find_map(|suffix| name.strip_suffix(suffix));
-    [camel, snake].into_iter().flatten().any(|stem| {
-        stem.chars()
-            .last()
-            .is_some_and(|last| last.is_ascii_lowercase() || last.is_ascii_digit())
-    })
+    [camel, snake].into_iter().flatten().any(has_lower_case_end)
+}
+
+/// Metadata nouns that name an enum, a version or a count, such as `type`,
+/// `status` or `version`. Each also matches as a camel-case suffix
+/// (`envelopeType`) or a snake-case suffix (`envelope_type`), in the singular
+/// or the plural.
+const METADATA_NOUNS: &[&str] = &[
+    "type", "kind", "mode", "status", "role", "version", "count", "counter",
+];
+
+/// Names of a date range or of a page window. Only the exact name matches:
+/// `sendTo` and `replyTo` name an address, not a range end.
+const RANGE_NAMES: &[&str] = &[
+    "range", "from", "to", "period", "limit", "offset", "page", "perPage", "per_page",
+];
+
+/// Prefixes of a boolean flag, such as `isPublic` or `sendEmail`.
+const FLAG_PREFIXES: &[&str] = &["is", "has", "send", "notify"];
+
+/// Whether a field name names an enum, a date range, a page window, a
+/// version, a count or a boolean flag (issue #6310). A log of such a value
+/// writes no secret and no personal data. `event` is not one: a serverless
+/// handler names the whole request `event`.
+fn is_metadata_name(name: &str) -> bool {
+    RANGE_NAMES.contains(&name)
+        || METADATA_NOUNS
+            .iter()
+            .any(|noun| has_noun_suffix(name, noun))
+        || is_flag_name(name)
+}
+
+/// Whether `name` is `noun`, or ends in `noun` as a camel-case or snake-case
+/// word, with an optional plural `s` or `es`.
+fn has_noun_suffix(name: &str, noun: &str) -> bool {
+    let singular = name
+        .strip_suffix("es")
+        .filter(|stem| stem.to_ascii_lowercase().ends_with(noun))
+        .or_else(|| name.strip_suffix('s'))
+        .filter(|stem| stem.to_ascii_lowercase().ends_with(noun))
+        .unwrap_or(name);
+    if singular == noun {
+        return true;
+    }
+    let camel = singular
+        .len()
+        .checked_sub(noun.len())
+        .filter(|&split| singular.is_char_boundary(split))
+        .map(|split| singular.split_at(split))
+        .filter(|(stem, word)| {
+            word.starts_with(|c: char| c.is_ascii_uppercase())
+                && word.eq_ignore_ascii_case(noun)
+                && has_lower_case_end(stem)
+        });
+    let snake = singular
+        .strip_suffix(noun)
+        .and_then(|stem| stem.strip_suffix('_'))
+        .filter(|stem| has_lower_case_end(stem));
+    camel.is_some() || snake.is_some()
+}
+
+/// Whether `name` is a boolean flag name: a flag prefix and then an upper-case
+/// letter (`isPublic`, `hasAccess`, `sendEmail`). A name that ends in an
+/// address word, such as `sendTo` or `notifyAddress`, is not a flag.
+fn is_flag_name(name: &str) -> bool {
+    let Some(rest) = FLAG_PREFIXES
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    let starts_with_word = rest.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+    let names_address = ["To", "Address", "Addresses", "Recipient", "Recipients"]
+        .iter()
+        .any(|suffix| rest.ends_with(suffix));
+    starts_with_word && !names_address
+}
+
+/// Whether the last character of a name stem is a lower-case letter or a
+/// digit, so that the suffix after it starts a new camel-case word.
+fn has_lower_case_end(stem: &str) -> bool {
+    stem.chars()
+        .last()
+        .is_some_and(|last| last.is_ascii_lowercase() || last.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -200,6 +280,64 @@ mod tests {
             "input.id.email",
         ] {
             assert!(!is_identifier_path(path), "{path} is not an identifier");
+        }
+    }
+
+    #[test]
+    fn metadata_paths() {
+        for path in [
+            "type",
+            "types",
+            "envelopeType",
+            "envelope_type",
+            "status",
+            "statuses",
+            "documentStatus",
+            "role",
+            "roles",
+            "mode",
+            "kind",
+            "version",
+            "input.version",
+            "recipientCount",
+            "counter",
+            "range",
+            "from",
+            "to",
+            "period",
+            "limit",
+            "offset",
+            "page",
+            "perPage",
+            "isPublic",
+            "hasAccess",
+            "sendEmail",
+            "notifyOwner",
+        ] {
+            assert!(is_identifier_path(path), "{path} is metadata");
+        }
+        for path in [
+            "event",
+            "webhookEvent",
+            "sendTo",
+            "replyTo",
+            "notifyAddress",
+            "sendRecipients",
+            "island",
+            "issue",
+            "hash",
+            "sender",
+            "Type",
+            "prototype",
+            "subtype",
+            "toEmail",
+            "fromAddress",
+            "pages",
+            "req.session.status",
+            "input.token.type",
+            "user.phoneType",
+        ] {
+            assert!(!is_identifier_path(path), "{path} is not metadata");
         }
     }
 }

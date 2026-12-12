@@ -15,9 +15,23 @@ interface Input {
   email: string;
   sessionId: string;
   nationalId: string;
-  session: { id: string };
+  session: { id: string; status: string };
   profile: { name: string };
   payload: { folderId: string };
+  teamId: string;
+  range: string;
+  from: string;
+  to: string;
+  envelopeIds: string[];
+  envelopeType: string;
+  folderId: string;
+  version: number;
+  perPage: number;
+  isPublic: boolean;
+  sendEmail: boolean;
+  type: string;
+  event: unknown;
+  sendTo: string;
 }
 
 declare function findUser(id: string): { email: string };
@@ -91,4 +105,39 @@ export const logNationalId = t.procedure.input(schema).mutation(({ input, ctx })
 export const logRenamedField = t.procedure.input(schema).mutation(({ input, ctx }) => {
   const { email: id } = input;
   ctx.logger.info({ id });
+});
+
+// Metadata fields with identifiers (issue #6310): none of these log calls fire.
+export const getStats = t.procedure.input(schema).mutation(({ input, ctx }) => {
+  const { teamId, range, from, to } = input;
+  ctx.logger.info({ input: { teamId, range, from, to } });
+});
+
+export const moveEnvelopes = t.procedure.input(schema).mutation(({ input, ctx }) => {
+  const { envelopeIds, envelopeType, folderId, version, perPage } = input;
+  ctx.logger.info({ input: { envelopeIds, envelopeType, folderId, version, perPage } });
+});
+
+export const sendDocument = t.procedure.input(schema).mutation(({ input, ctx }) => {
+  ctx.logger.info({ id: input.id, isPublic: input.isPublic, sendEmail: input.sendEmail });
+});
+
+// A metadata field next to another field, a whole event object or an
+// address flag: each log call fires.
+export const logTypeAndEmail = t.procedure.input(schema).mutation(({ input, ctx }) => {
+  const { type, email } = input;
+  ctx.logger.info({ type, email });
+});
+
+export const logEvent = t.procedure.input(schema).mutation(({ input, ctx }) => {
+  const { event } = input;
+  ctx.logger.info({ event });
+});
+
+export const logSendTo = t.procedure.input(schema).mutation(({ input, ctx }) => {
+  ctx.logger.info({ sendTo: input.sendTo });
+});
+
+export const logSessionStatus = t.procedure.input(schema).mutation(({ input, ctx }) => {
+  ctx.logger.info({ status: input.session.status });
 });

@@ -1633,7 +1633,7 @@ fn open_redirect_origin_only_guard_still_fires() {
     );
 }
 
-// ── secret-pii-log: identifier-only logs (issue #5400) ──────────────────────
+// ── secret-pii-log: identifier and metadata logs (issues #5400, #6310) ──────────────────────
 
 #[test]
 fn secret_pii_log_skips_identifier_only_values() {
@@ -1647,7 +1647,7 @@ fn secret_pii_log_skips_identifier_only_values() {
     lines.sort_unstable();
     assert_eq!(
         lines,
-        vec![52, 56, 60, 64, 69, 74, 78, 82, 86],
+        vec![66, 70, 74, 78, 83, 88, 92, 96, 100, 129, 134, 138, 142],
         "only the logs of a non-identifier field or of the whole input fire"
     );
 }
