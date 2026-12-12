@@ -107,7 +107,7 @@ fn reached(graph: &ModuleGraph, starts: &[FileId], seen: &mut [bool]) -> Vec<usi
 
 /// The graph indices that `starts` reach through the targets that `edges`
 /// gives for each file, including `starts`. See [`reached`] for `seen`.
-fn reached_through(
+pub(super) fn reached_through(
     starts: &[FileId],
     seen: &mut [bool],
     edges: impl Fn(FileId) -> Vec<FileId>,
@@ -147,8 +147,14 @@ fn relative_paths(graph: &ModuleGraph, root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The reach of each test file of `test_files`, without the test file.
-pub(super) fn test_reach(graph: &ModuleGraph, root: &Path, test_files: &[String]) -> TestReach {
+/// The reach of each test file of `test_files`, without the test file. The
+/// reach of a test file includes the reach of its child roots.
+pub(super) fn test_reach(
+    graph: &ModuleGraph,
+    root: &Path,
+    test_files: &[String],
+    child_roots: &FxHashMap<FileId, Vec<FileId>>,
+) -> TestReach {
     if test_files.is_empty() {
         return TestReach::default();
     }
@@ -169,7 +175,9 @@ pub(super) fn test_reach(graph: &ModuleGraph, root: &Path, test_files: &[String]
                 return (test, Vec::new(), BTreeSet::new());
             };
             let start = FileId(u32::try_from(index).unwrap_or(u32::MAX));
-            let mut reach = reached(graph, &[start], &mut seen);
+            let mut starts = vec![start];
+            starts.extend(child_roots.get(&start).into_iter().flatten().copied());
+            let mut reach = reached(graph, &starts, &mut seen);
             let external = external_files(graph, root, &canonical_root, &reach);
             reach.retain(|&other| other != index);
             (test, reach, external)

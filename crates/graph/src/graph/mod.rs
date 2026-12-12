@@ -1472,6 +1472,23 @@ impl ModuleGraph {
         self.edges[range.clone()].iter().map(|e| e.target).collect()
     }
 
+    /// The target `FileId`s of the outgoing edges of a module that run target
+    /// code in a test. An edge whose every symbol is type-only does not count,
+    /// because the build erases it before the test runs.
+    #[must_use]
+    pub fn test_runtime_edges_for(&self, file_id: FileId) -> Vec<FileId> {
+        let idx = file_id.0 as usize;
+        if idx >= self.modules.len() {
+            return Vec::new();
+        }
+        let range = &self.modules[idx].edge_range;
+        self.edges[range.clone()]
+            .iter()
+            .filter(|edge| edge.runs_target_code_in_tests())
+            .map(|edge| edge.target)
+            .collect()
+    }
+
     /// Iterate the outgoing edges of `file_id` with full per-symbol data.
     ///
     /// `fallow trace` needs the raw `ImportedSymbol` set on each edge in

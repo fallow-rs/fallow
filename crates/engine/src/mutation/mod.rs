@@ -19,6 +19,7 @@
 
 mod authored;
 mod build_tool;
+mod child_roots;
 mod constant_condition;
 mod database_write;
 mod function_scope;

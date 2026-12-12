@@ -8,6 +8,8 @@ use crate::session::AnalysisSession;
 
 #[path = "build_tool_tests.rs"]
 mod build_tool;
+#[path = "child_roots_tests.rs"]
+mod child_roots;
 #[path = "data_file_tests.rs"]
 mod data_file;
 
