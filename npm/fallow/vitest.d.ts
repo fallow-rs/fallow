@@ -10,10 +10,22 @@ export interface FallowMutationOptions {
 }
 
 /**
+ * One Vite plugin. The shape is the part of the Vite `Plugin` type that each
+ * Vite version requires, so the result of {@link fallowMutation} fits the
+ * `plugins` list of each Vitest config with no dependency on Vite here.
+ */
+export interface FallowMutationPlugin {
+  name: string;
+  // Other hooks of the Vite plugin API. A list of these plugins then also
+  // takes a plugin of the project with its own hooks.
+  [hook: string]: any;
+}
+
+/**
  * The plugins of a test run that `fallow mutation test-run` starts: they let
  * the run write the dry-run facts of the mutation plan. An empty list in each
  * other run. Add the result to `plugins` of the Vitest config.
  */
 export declare const fallowMutation: (
   options?: FallowMutationOptions,
-) => unknown[] | Promise<unknown[]>;
+) => FallowMutationPlugin[] | Promise<FallowMutationPlugin[]>;
