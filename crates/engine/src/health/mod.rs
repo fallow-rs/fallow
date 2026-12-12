@@ -50,6 +50,7 @@ mod findings;
 mod findings_pipeline;
 mod framework_health;
 mod grouping;
+mod mocked_seams;
 pub use grouping::validate_group_filter;
 mod health_error;
 mod hotspots;

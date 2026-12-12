@@ -6,8 +6,8 @@ use fallow_output::{DirectCallerEvidence, DirectCallerSymbolEvidence, FileHealth
 
 use crate::module_graph::StaticTestCoverage;
 
-use super::coverage_gaps::compute_coverage_gaps;
 pub(super) use super::coverage_gaps::{CoverageGapData, build_coverage_summary};
+use super::coverage_gaps::{FileScoreCoverageSetup, prepare_file_score_coverage_setup};
 use super::coverage_input::{CoverageInput, read_coverage_input};
 use super::threshold_overrides::ThresholdOverrideResolver;
 use super::{subset_filter::SubsetFilter, test_reach::build_test_referenced_exports};
@@ -2581,6 +2581,8 @@ pub(super) struct FileScoreComputeInput<'a> {
     pub(super) with_static_links: bool,
     /// Full-project graph for test reachability in production mode.
     pub(super) test_reach: Option<&'a super::test_reach::TestReachGraph>,
+    /// Compute the mocked seams of the coverage gaps.
+    pub(super) mocked_seams: bool,
 }
 
 /// Compute per-file health scores from a pre-computed dead-code analysis output.
@@ -2613,14 +2615,7 @@ pub(super) fn compute_file_scores(
     let FileScoreCoverageSetup {
         module_by_id,
         coverage,
-    } = prepare_file_score_coverage_setup(
-        input.modules,
-        input.file_paths,
-        results,
-        graph,
-        test_coverage,
-        input.root,
-    );
+    } = prepare_file_score_coverage_setup(&input, results, graph, test_coverage);
 
     let template_inherit =
         build_template_inherit_contexts(graph, test_coverage, &module_by_id, input.file_paths);
@@ -3111,45 +3106,6 @@ fn record_per_function_crap(
 ) {
     if !per_function.is_empty() {
         per_function_crap.insert(path.to_path_buf(), per_function);
-    }
-}
-
-struct FileScoreCoverageSetup<'a> {
-    module_by_id: rustc_hash::FxHashMap<crate::discover::FileId, &'a crate::source::ModuleInfo>,
-    coverage: CoverageGapData,
-}
-
-fn prepare_file_score_coverage_setup<'a>(
-    modules: &'a [crate::source::ModuleInfo],
-    file_paths: &rustc_hash::FxHashMap<crate::discover::FileId, &std::path::PathBuf>,
-    results: &crate::results::AnalysisResults,
-    graph: &fallow_graph::graph::ModuleGraph,
-    test_coverage: StaticTestCoverage<'_>,
-    root: &std::path::Path,
-) -> FileScoreCoverageSetup<'a> {
-    let module_by_id: rustc_hash::FxHashMap<_, _> =
-        modules.iter().map(|m| (m.file_id, m)).collect();
-    let unused_exports: rustc_hash::FxHashSet<(&std::path::Path, String)> = results
-        .unused_exports
-        .iter()
-        .map(|export| {
-            (
-                export.export.path.as_path(),
-                export.export.export_name.clone(),
-            )
-        })
-        .collect();
-    let coverage = compute_coverage_gaps(
-        graph,
-        test_coverage,
-        file_paths,
-        &module_by_id,
-        &unused_exports,
-        root,
-    );
-    FileScoreCoverageSetup {
-        module_by_id,
-        coverage,
     }
 }
 

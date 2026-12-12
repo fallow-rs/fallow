@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use fallow_types::output_health::{
-    UntestedExportAction, UntestedExportActionType, UntestedFileAction, UntestedFileActionType,
+    MockedSeamAction, MockedSeamActionType, UntestedExportAction, UntestedExportActionType,
+    UntestedFileAction, UntestedFileActionType,
 };
 use fallow_types::serde_path;
 
@@ -125,6 +126,79 @@ impl UntestedExportFinding {
     }
 }
 
+/// A direct import that every test which reaches the importer replaces with
+/// a mock. No test runs the importer with the real module. The entry is
+/// advisory: it does not change the exit code or the gate.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MockedSeam {
+    /// Absolute path of the module that holds the import.
+    #[serde(serialize_with = "serde_path::serialize")]
+    pub importer: PathBuf,
+    /// 1-based line of the import statement in `importer`.
+    pub line: u32,
+    /// 0-based column of the import statement in `importer`.
+    pub col: u32,
+    /// Absolute path of the imported module that the tests mock.
+    #[serde(serialize_with = "serde_path::serialize")]
+    pub mocked_module: PathBuf,
+    /// Absolute paths of the test files that reach `importer`. Each of them
+    /// mocks `mocked_module`.
+    #[serde(serialize_with = "serde_path::serialize_vec")]
+    pub mocking_tests: Vec<PathBuf>,
+}
+
+/// Wire-shape envelope for a [`MockedSeam`] entry with a typed `actions`
+/// array.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MockedSeamFinding {
+    /// The underlying mocked-seam entry.
+    #[serde(flatten)]
+    pub seam: MockedSeam,
+    /// Suggested next steps: an `add-integration-test` primary and a
+    /// `suppress-file` secondary.
+    pub actions: Vec<MockedSeamAction>,
+}
+
+impl MockedSeamFinding {
+    /// Build the wrapper from a raw [`MockedSeam`] and the project root.
+    #[must_use]
+    pub fn with_actions(seam: MockedSeam, root: &Path) -> Self {
+        let importer = relative_display(&seam.importer, root);
+        let mocked = relative_display(&seam.mocked_module, root);
+        let actions = vec![
+            MockedSeamAction {
+                kind: MockedSeamActionType::AddIntegrationTest,
+                auto_fixable: false,
+                description: format!(
+                    "Add a test that runs `{importer}` without a mock of `{mocked}`"
+                ),
+                note: Some(format!(
+                    "Every test that reaches `{importer}` replaces `{mocked}` with a mock factory"
+                )),
+                comment: None,
+            },
+            MockedSeamAction {
+                kind: MockedSeamActionType::SuppressFile,
+                auto_fixable: false,
+                description: format!("Suppress coverage gap reporting for `{importer}`"),
+                note: None,
+                comment: Some("// fallow-ignore-file coverage-gaps".to_string()),
+            },
+        ];
+        Self { seam, actions }
+    }
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes the field by reference"
+)]
+const fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 fn relative_display(path: &Path, root: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
@@ -146,6 +220,10 @@ pub struct CoverageGapSummary {
     pub untested_files: usize,
     /// Runtime exports with no test-reachable reference chain.
     pub untested_exports: usize,
+    /// Imports that every reaching test replaces with a mock. Advisory.
+    /// Absent when the run finds none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub mocked_seams: usize,
 }
 
 /// Static test coverage gaps derived from the module graph. Shows runtime files
@@ -165,11 +243,18 @@ pub struct CoverageGaps {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "schema", schemars(default))]
     pub exports: Vec<UntestedExportFinding>,
+    /// Imports that every test which reaches the importer replaces with a
+    /// mock. Advisory: these entries do not change the exit code or the
+    /// gate. Each entry carries its own `actions` array via
+    /// [`MockedSeamFinding`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(default))]
+    pub mocked_seams: Vec<MockedSeamFinding>,
 }
 
 impl CoverageGaps {
-    /// True when no untested files or exports were found; callers omit the
-    /// section from output in that case.
+    /// True when no untested files or exports were found. The gate reads
+    /// this check. Mocked seams are advisory, so they do not count.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.files.is_empty() && self.exports.is_empty()

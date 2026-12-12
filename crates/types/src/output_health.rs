@@ -428,3 +428,41 @@ pub enum UntestedExportActionType {
     /// file-level comment.
     SuppressFile,
 }
+
+/// Suggested action attached to a mocked-seam coverage-gap entry.
+///
+/// Each entry has two actions: an `add-integration-test` primary action and
+/// a `suppress-file` action (`// fallow-ignore-file coverage-gaps` in the
+/// importer). The `note` field is set on `add-integration-test`, and the
+/// `comment` field is set on `suppress-file`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MockedSeamAction {
+    /// Action type identifier.
+    #[serde(rename = "type")]
+    pub kind: MockedSeamActionType,
+    /// Whether `fallow fix` can apply this action. Both variants are manual.
+    pub auto_fixable: bool,
+    /// Human-readable description of the action.
+    pub description: String,
+    /// Why no test runs the import with the real module. Present on
+    /// `add-integration-test`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The file-level comment to insert in the importer. Present on
+    /// `suppress-file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+/// Discriminant for [`MockedSeamAction::kind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum MockedSeamActionType {
+    /// Add a test that runs the importer with the real mocked module.
+    AddIntegrationTest,
+    /// Suppress coverage-gap reporting for the importer with a file-level
+    /// comment.
+    SuppressFile,
+}

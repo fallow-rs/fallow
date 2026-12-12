@@ -12,9 +12,11 @@ mod effective_exports;
 mod effective_re_exports;
 mod entry_load;
 mod entry_marks;
+mod entry_reach;
 mod fan_io;
 mod impact_closure;
 mod import_elision;
+mod mocked_seams;
 mod namespace_aliases;
 mod namespace_escapes;
 mod namespace_indexes;
@@ -62,6 +64,7 @@ pub use impact_closure::{
     CoordinationGap, CoordinationGapPaths, ImpactClosure, ImpactClosurePaths,
 };
 pub use import_elision::{DecoratorMetadata, ImportElision, MetadataEmit};
+pub use mocked_seams::MockedSeam;
 pub use namespace_escapes::{NamespaceEscape, NamespaceEscapeReason};
 pub use partition_order::{PartitionOrder, PartitionOrderPaths, ReviewUnit, ReviewUnitPaths};
 pub use public_exports::PublicExportOrigin;

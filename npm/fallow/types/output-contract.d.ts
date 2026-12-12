@@ -1296,6 +1296,10 @@ export type UntestedFileActionType = ("add-tests" | "suppress-file")
  */
 export type UntestedExportActionType = ("add-test-import" | "suppress-file")
 /**
+ * Discriminant for [`MockedSeamAction::kind`].
+ */
+export type MockedSeamActionType = ("add-integration-test" | "suppress-file")
+/**
  * Churn trend indicator based on comparing recent vs older halves of the
  * analysis period.
  */
@@ -10977,6 +10981,13 @@ files?: UntestedFileFinding[]
  * carries its own `actions` array via [`UntestedExportFinding`].
  */
 exports?: UntestedExportFinding[]
+/**
+ * Imports that every test which reaches the importer replaces with a
+ * mock. Advisory: these entries do not change the exit code or the
+ * gate. Each entry carries its own `actions` array via
+ * [`MockedSeamFinding`].
+ */
+mocked_seams?: MockedSeamFinding[]
 }
 /**
  * Aggregate coverage-gap counters for the current analysis scope.
@@ -11002,6 +11013,11 @@ untested_files: number
  * Runtime exports with no test-reachable reference chain.
  */
 untested_exports: number
+/**
+ * Imports that every reaching test replaces with a mock. Advisory.
+ * Absent when the run finds none.
+ */
+mocked_seams?: number
 }
 /**
  * Wire-shape envelope for an [`UntestedFile`] finding. Carries the bare
@@ -11122,6 +11138,67 @@ note?: (string | null)
  * The file-level comment to insert. Present on `suppress-file`
  * (`// fallow-ignore-file coverage-gaps`). Absent on
  * `add-test-import`.
+ */
+comment?: (string | null)
+}
+/**
+ * Wire-shape envelope for a [`MockedSeam`] entry with a typed `actions`
+ * array.
+ */
+export interface MockedSeamFinding {
+/**
+ * Absolute path of the module that holds the import.
+ */
+importer: string
+/**
+ * 1-based line of the import statement in `importer`.
+ */
+line: number
+/**
+ * 0-based column of the import statement in `importer`.
+ */
+col: number
+/**
+ * Absolute path of the imported module that the tests mock.
+ */
+mocked_module: string
+/**
+ * Absolute paths of the test files that reach `importer`. Each of them
+ * mocks `mocked_module`.
+ */
+mocking_tests: string[]
+/**
+ * Suggested next steps: an `add-integration-test` primary and a
+ * `suppress-file` secondary.
+ */
+actions: MockedSeamAction[]
+}
+/**
+ * Suggested action attached to a mocked-seam coverage-gap entry.
+ *
+ * Each entry has two actions: an `add-integration-test` primary action and
+ * a `suppress-file` action (`// fallow-ignore-file coverage-gaps` in the
+ * importer). The `note` field is set on `add-integration-test`, and the
+ * `comment` field is set on `suppress-file`.
+ */
+export interface MockedSeamAction {
+type: MockedSeamActionType
+/**
+ * Whether `fallow fix` can apply this action. Both variants are manual.
+ */
+auto_fixable: boolean
+/**
+ * Human-readable description of the action.
+ */
+description: string
+/**
+ * Why no test runs the import with the real module. Present on
+ * `add-integration-test`.
+ */
+note?: (string | null)
+/**
+ * The file-level comment to insert in the importer. Present on
+ * `suppress-file`.
  */
 comment?: (string | null)
 }

@@ -185,6 +185,8 @@ struct SavedCoverageGapSummary {
     untested_files: usize,
     #[serde(default)]
     untested_exports: usize,
+    #[serde(default)]
+    mocked_seams: usize,
 }
 
 #[derive(Deserialize)]
@@ -380,6 +382,7 @@ impl From<SavedCoverageGaps> for CoverageGaps {
             summary: saved.summary.into(),
             files: saved.files.into_iter().map(Into::into).collect(),
             exports: saved.exports.into_iter().map(Into::into).collect(),
+            mocked_seams: Vec::new(),
         }
     }
 }
@@ -392,6 +395,7 @@ impl From<SavedCoverageGapSummary> for CoverageGapSummary {
             file_coverage_pct: saved.file_coverage_pct,
             untested_files: saved.untested_files,
             untested_exports: saved.untested_exports,
+            mocked_seams: saved.mocked_seams,
         }
     }
 }

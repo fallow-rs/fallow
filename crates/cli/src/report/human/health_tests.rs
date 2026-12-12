@@ -1155,6 +1155,7 @@ fn health_coverage_gaps_render_section() {
             file_coverage_pct: 0.0,
             untested_files: 1,
             untested_exports: 1,
+            mocked_seams: 0,
         },
         files: vec![UntestedFileFinding::with_actions(
             UntestedFile {
@@ -1172,6 +1173,7 @@ fn health_coverage_gaps_render_section() {
             },
             &root,
         )],
+        mocked_seams: Vec::new(),
     });
 
     let lines = build_health_human_lines(&report, &root);

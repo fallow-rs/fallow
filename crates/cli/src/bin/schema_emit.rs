@@ -54,16 +54,17 @@ use fallow_output::{
     HotspotSummary, ImpactCounts, ImpactReport, ImpactReportSchemaVersion, ImpactTrendDirection,
     InspectEvidence, InspectEvidenceScope, InspectEvidenceSection, InspectFileIdentity,
     InspectIdentity, InspectOutput, InspectSectionStatus, InspectSymbolIdentity,
-    InspectTargetDescriptor, LargeFunctionEntry, OwnershipMetrics, RecommendationCategory,
-    RefactoringTarget, RefactoringTargetFinding, RejectedJudgment, RequestName, ResolutionEvent,
-    ReviewBriefSchemaVersion, ReviewCheckConclusion, ReviewComment, ReviewDirection, ReviewEffort,
-    ReviewEnvelopeEvent, ReviewEnvelopeSchema, ReviewEnvelopeSummary, ReviewEnvelopeWireOutput,
-    ReviewProvider, ReviewReconcileOutput, ReviewReconcileSchema, RiskClass, RiskProfile,
-    RuntimeCoverageReport, SecurityBlindSpotFile, SecurityBlindSpotGroup, SecurityBlindSpotsOutput,
-    SecurityBlindSpotsSchemaVersion, SecurityBlindSpotsSummary, SecurityGateVerdict,
-    SecurityReachabilityCounts, SecurityRuntimeStateCounts, SecuritySchemaVersion,
-    SecuritySeverityCounts, SecuritySummary, SecuritySurvivor, SecuritySurvivorsOutput,
-    SecuritySurvivorsSchemaVersion, SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
+    InspectTargetDescriptor, LargeFunctionEntry, MockedSeam, MockedSeamFinding, OwnershipMetrics,
+    RecommendationCategory, RefactoringTarget, RefactoringTargetFinding, RejectedJudgment,
+    RequestName, ResolutionEvent, ReviewBriefSchemaVersion, ReviewCheckConclusion, ReviewComment,
+    ReviewDirection, ReviewEffort, ReviewEnvelopeEvent, ReviewEnvelopeSchema,
+    ReviewEnvelopeSummary, ReviewEnvelopeWireOutput, ReviewProvider, ReviewReconcileOutput,
+    ReviewReconcileSchema, RiskClass, RiskProfile, RuntimeCoverageReport, SecurityBlindSpotFile,
+    SecurityBlindSpotGroup, SecurityBlindSpotsOutput, SecurityBlindSpotsSchemaVersion,
+    SecurityBlindSpotsSummary, SecurityGateVerdict, SecurityReachabilityCounts,
+    SecurityRuntimeStateCounts, SecuritySchemaVersion, SecuritySeverityCounts, SecuritySummary,
+    SecuritySurvivor, SecuritySurvivorsOutput, SecuritySurvivorsSchemaVersion,
+    SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
     SecurityUnresolvedCalleeReasonCount, SecurityUnresolvedCalleeSample,
     SecurityUnresolvedCalleeTopFile, SecurityVerifierVerdict, SecurityVerifierVerdictStatus,
     StandardReviewBriefOutput as ReviewBriefOutput, StandardWalkthroughGuide as WalkthroughGuide,
@@ -105,8 +106,9 @@ use fallow_types::output_dead_code::{
 };
 use fallow_types::output_health::{
     HealthFindingAction, HealthFindingActionType, HotspotAction, HotspotActionHeuristic,
-    HotspotActionType, RefactoringTargetAction, RefactoringTargetActionType, UntestedExportAction,
-    UntestedExportActionType, UntestedFileAction, UntestedFileActionType,
+    HotspotActionType, MockedSeamAction, MockedSeamActionType, RefactoringTargetAction,
+    RefactoringTargetActionType, UntestedExportAction, UntestedExportActionType,
+    UntestedFileAction, UntestedFileActionType,
 };
 use fallow_types::results::{
     AnalysisResults, BoundaryViolation, CircularDependency, DependencyLocation,
@@ -333,6 +335,8 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "RuntimeCoverageReport",
     "TargetThresholds",
     "TrendCount",
+    "MockedSeam",
+    "MockedSeamFinding",
     "UntestedExport",
     "UntestedExportFinding",
     "UntestedFile",
@@ -342,6 +346,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "HealthFindingAction",
     "HotspotAction",
     "RefactoringTargetAction",
+    "MockedSeamAction",
     "UntestedExportAction",
     "UntestedFileAction",
     "AuditIntroduced",
@@ -873,6 +878,8 @@ fn register_health_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<UntestedFileFinding>();
     let _ = generator.subschema_for::<UntestedExport>();
     let _ = generator.subschema_for::<UntestedExportFinding>();
+    let _ = generator.subschema_for::<MockedSeam>();
+    let _ = generator.subschema_for::<MockedSeamFinding>();
     let _ = generator.subschema_for::<HealthScore>();
     let _ = generator.subschema_for::<HealthScorePenalties>();
     let _ = generator.subschema_for::<VitalSigns>();
@@ -1040,6 +1047,8 @@ fn register_health_action_definitions(generator: &mut schemars::SchemaGenerator)
     let _ = generator.subschema_for::<UntestedFileActionType>();
     let _ = generator.subschema_for::<UntestedExportAction>();
     let _ = generator.subschema_for::<UntestedExportActionType>();
+    let _ = generator.subschema_for::<MockedSeamAction>();
+    let _ = generator.subschema_for::<MockedSeamActionType>();
 }
 
 /// Register per-command envelope structs.

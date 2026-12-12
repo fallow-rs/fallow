@@ -3244,6 +3244,7 @@ fn health_report_with_coverage_gaps(root: &Path) -> HealthReport {
             file_coverage_pct: 62.5,
             untested_files: 2,
             untested_exports: 1,
+            mocked_seams: 0,
         },
         files: vec![
             UntestedFileFinding::with_actions(
@@ -3270,6 +3271,7 @@ fn health_report_with_coverage_gaps(root: &Path) -> HealthReport {
             },
             root,
         )],
+        mocked_seams: Vec::new(),
     });
     report
 }

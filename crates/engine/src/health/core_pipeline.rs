@@ -216,6 +216,7 @@ fn prepare_health_analysis_prelude<R>(
         threshold_resolver: input.threshold_resolver,
         enforce_crap: input.scope.enforce_crap,
         changed_crap_only,
+        mocked_seams: report_coverage_gaps,
     })?;
 
     Ok(HealthAnalysisPrelude {

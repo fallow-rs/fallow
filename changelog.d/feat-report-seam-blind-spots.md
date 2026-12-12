@@ -1,0 +1,3 @@
+### Added
+
+- **`fallow health --coverage-gaps` lists mocked seams.** A mocked seam is an import `A -> B` where each test that reaches `A` replaces `B` with a `vi.mock` or `jest.mock` factory, and `B` has tests of its own. No test then runs `A` with the real `B`. The JSON report lists each seam in the new `coverage_gaps.mocked_seams` array, with the importer, the import line, the mocked module and the mocking tests. The new `coverage_gaps.summary.mocked_seams` field gives the count. A mock of a UI component, or of a module that does I/O, reads the clock, the environment or browser storage, is a normal test practice and is not listed. The list is advisory: it does not change the exit code, the gate or the score. ([#6073](https://github.com/fallow-rs/fallow/issues/6073))
