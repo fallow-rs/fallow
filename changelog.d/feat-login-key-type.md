@@ -1,0 +1,3 @@
+### Added
+
+- **`fallow cloud login --key-type` requests a `live`, `ingest` or `server_ingest` key through the device flow.** Before, `login` could only create a read-only key, and a key for uploads or the beacon needed the Settings page in a browser. `--key-name` sets the name of the key in the key list. `--key-out <PATH>` writes the key to a new file with mode 0600 and refuses a path that exists. Every type except `read` needs `--key-out`, and the CLI checks this before it calls the API. The CLI never prints a key. The JSON report adds `key_type` and `key_out`, and `store` is `key_out` when the key went to the file. ([#6297](https://github.com/fallow-rs/fallow/issues/6297))

@@ -19984,7 +19984,7 @@
           "path": "cloud login",
           "aliases": [],
           "help_group": null,
-          "about": "Log in with the device flow and save a read-only API key",
+          "about": "Log in with the device flow and save a read-only API key, or write a key of another type to a file",
           "long_about": null,
           "hidden": false,
           "usage": "fallow cloud login [OPTIONS]",
@@ -20009,6 +20009,112 @@
               "default": null,
               "env": null,
               "help": "Label for this machine shown in the Fallow Cloud dashboard. Defaults to the host name",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "key_type",
+              "long": "--key-type",
+              "short": null,
+              "aliases": [],
+              "value_name": "TYPE",
+              "value_names": [
+                "TYPE"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [
+                {
+                  "name": "read",
+                  "aliases": [],
+                  "help": "A read-only key for `fallow inspect --cloud` and coding agents",
+                  "hidden": false
+                },
+                {
+                  "name": "live",
+                  "aliases": [],
+                  "help": "A full-access key for uploads (inventory, source maps, deployments)",
+                  "hidden": false
+                },
+                {
+                  "name": "ingest",
+                  "aliases": [],
+                  "help": "A publishable key for the browser beacon",
+                  "hidden": false
+                },
+                {
+                  "name": "server_ingest",
+                  "aliases": [],
+                  "help": "A secret key for a server beacon",
+                  "hidden": false
+                }
+              ],
+              "default": "read",
+              "env": null,
+              "help": "Type of the API key. `read` is stored for the CLI. `live`, `ingest` and `server_ingest` need `--key-out`",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "key_name",
+              "long": "--key-name",
+              "short": null,
+              "aliases": [],
+              "value_name": "NAME",
+              "value_names": [
+                "NAME"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Name of the key in the Fallow Cloud key list, 1 to 64 characters. Fallow Cloud adds `(fallow cloud login, <type>)` to the name",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "key_out",
+              "long": "--key-out",
+              "short": null,
+              "aliases": [],
+              "value_name": "PATH",
+              "value_names": [
+                "PATH"
+              ],
+              "value_optional": false,
+              "action": "set",
+              "takes_value": true,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Write the key to this new file (mode 0600 on Unix), instead of the credential store. Refuses a path that exists. The CLI creates the file before it contacts Fallow Cloud",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

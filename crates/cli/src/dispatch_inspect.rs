@@ -54,9 +54,15 @@ fn map_cloud_subcommand(sub: CloudCli) -> cloud_login::CloudCommand {
     match sub {
         CloudCli::Login {
             machine_name,
+            key_type,
+            key_name,
+            key_out,
             api_url,
         } => cloud_login::CloudCommand::Login(cloud_login::LoginArgs {
             machine_name,
+            key_type,
+            key_name,
+            key_out,
             api_url,
         }),
         CloudCli::Logout { api_url } => cloud_login::CloudCommand::Logout { api_url },
