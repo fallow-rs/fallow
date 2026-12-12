@@ -642,7 +642,9 @@ The run directory is not always the base of the globs. The Vitest root is
 that names a top-level array binding gives the array values and the values
 that top-level `push`, `unshift` and `splice` calls add, also in an `if` or
 `try` statement, so a `globalSetup` file that a condition adds counts. The include
-globs are relative to `test.dir` below the Vitest root, else to the root. A
+globs are relative to `test.dir`, else to the root. Vitest does not resolve
+`test.dir` against the root, so a relative `dir` is relative to the run
+directory. A
 config whose include directory is outside the plugin root adds no entries.
 An inline project in `test.projects` goes through `ProjectScope`: it merges
 its base config, gets its own `root` and `dir`, and runs the default include

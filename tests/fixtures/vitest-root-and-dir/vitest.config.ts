@@ -1,7 +1,7 @@
 export default {
   test: {
     root: 'app',
-    dir: 'tests',
+    dir: 'app/tests',
     include: ['**/*.check.ts'],
     setupFiles: ['./setup.ts'],
   },

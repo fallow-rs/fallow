@@ -383,8 +383,9 @@ struct VitestDirs {
     /// directory that Vitest runs in. `setupFiles` and reporter paths are
     /// relative to it.
     root: PathBuf,
-    /// `test.dir` against the root, else the root. The include globs are
-    /// relative to it.
+    /// `test.dir` against the directory that Vitest runs in, else the root.
+    /// Vitest does not resolve `test.dir` against the root. The include
+    /// globs are relative to it.
     include: PathBuf,
 }
 
@@ -402,7 +403,7 @@ impl VitestDirs {
         } else {
             None
         }
-        .map_or_else(|| root.clone(), |dir| lexical_join(&root, &dir));
+        .map_or_else(|| root.clone(), |dir| lexical_join(run_dir, &dir));
         Self { root, include }
     }
 }

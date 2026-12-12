@@ -60,8 +60,9 @@ fn vitest_root_and_dir_set_the_base_of_includes_and_setup_files() {
     assert_eq!(
         unused_files("vitest-root-and-dir"),
         vec!["app/other/outside.check.ts", "app/src/other.ts"],
-        "`test.include` is relative to `test.dir` below `test.root`, and \
-         `setupFiles` is relative to `test.root`"
+        "`test.include` is relative to `test.dir`, which is relative to the \
+         directory that Vitest runs in, and `setupFiles` is relative to \
+         `test.root`"
     );
 }
 
