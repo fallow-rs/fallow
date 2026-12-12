@@ -52,7 +52,7 @@ mod test_only_export;
 pub use test_only_export::TestOnlyExport;
 #[path = "results_low_signal_test.rs"]
 mod low_signal_test;
-pub use low_signal_test::{LowSignalTest, LowSignalTestCategory};
+pub use low_signal_test::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
 #[path = "results_trace_hop.rs"]
 mod trace_hop;
 pub use trace_hop::{TraceHop, TraceHopRole, TraceSecretRead};

@@ -93,6 +93,39 @@ pub struct LowSignalTest {
     /// Enclosing suite titles from outside in, then the test title.
     /// Non-literal titles are `null`.
     pub title_path: Vec<Option<String>>,
+    /// The test ID in the format of mutation testing, with
+    /// `test_id_exact`. Both fields are absent when a title in the path is
+    /// not a literal and not a template literal.
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub test_id: Option<LowSignalTestId>,
+    /// 1-based row of the `.each` table that repeats an earlier row, as in
+    /// `evidence`. Only on `duplicate-table-case`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_row: Option<u32>,
+}
+
+/// The test ID of a low-signal test finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LowSignalTestId {
+    /// `<file>::<suite> > <test>`, the test ID that `fallow mutation`
+    /// reports for the test. `<file>` is relative to the project root. A
+    /// repeated full name gets a ` (n)` suffix in source order. With more
+    /// than one Vitest project, mutation adds a `<project>::` prefix that
+    /// this ID does not have. A finding on a `.each` test gives the ID of
+    /// its first row. A `duplicate-table-case` finding gives the ID of the
+    /// repeated row, and no ID for a row of a `describe.each` table.
+    #[serde(rename = "test_id")]
+    pub id: String,
+    /// `false` when the ID can differ from the runner ID, or when the
+    /// finding covers more than one test: a title that the runner formats
+    /// (an `.each` placeholder such as `%s` or `$name`, or a template
+    /// literal, given as source text), a `.each` test, a test in a
+    /// `.each` suite, a test in a loop or in a callback of another call,
+    /// or a ` (n)` number that a `.each` table of unknown length or an
+    /// earlier computed title can change.
+    #[serde(rename = "test_id_exact")]
+    pub exact: bool,
 }
 
 impl LowSignalTest {
@@ -137,6 +170,8 @@ mod tests {
                 .into_iter()
                 .map(|t| t.map(str::to_string))
                 .collect(),
+            test_id: None,
+            table_row: None,
         }
     }
 

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use fallow_config::{ResolvedConfig, Severity};
 use fallow_types::output_dead_code::LowSignalTestFinding;
-use fallow_types::results::{LowSignalTest, LowSignalTestCategory};
+use fallow_types::results::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
 use globset::{GlobSet, GlobSetBuilder};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -83,6 +83,10 @@ pub(super) fn run_low_signal_test_detector(
             {
                 continue;
             }
+            let test_id = raw.test_name.map(|name| LowSignalTestId {
+                id: format!("{}::{}", test_id_file(&config.root, path), name.name),
+                exact: name.exact,
+            });
             findings.push(LowSignalTestFinding::with_actions(LowSignalTest {
                 path: path.to_path_buf(),
                 line: raw.line,
@@ -90,6 +94,8 @@ pub(super) fn run_low_signal_test_detector(
                 category: raw.category,
                 evidence: raw.evidence,
                 title_path: raw.title_path,
+                test_id,
+                table_row: raw.table_row,
             }));
         }
     }
@@ -111,6 +117,13 @@ pub(super) fn run_low_signal_test_detector(
             ))
     });
     findings
+}
+
+/// The file part of a test ID: the path relative to the project root, with
+/// forward slashes, as the mutation runner companion writes it.
+fn test_id_file(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative.to_string_lossy().replace('\\', "/")
 }
 
 fn resolve_categories(config: &ResolvedConfig) -> CategorySet {

@@ -747,6 +747,8 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
                 category: super::editor_results::LowSignalTestCategory::Smoke,
                 evidence: "no assertion".to_string(),
                 title_path: vec![Some("suite".to_string()), Some("case".to_string())],
+                test_id: None,
+                table_row: None,
             },
         )],
         unresolved_imports: vec![

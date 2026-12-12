@@ -71,6 +71,20 @@ fn warn_rule_reports_all_five_categories_with_title_path_and_honors_suppression(
         serde_json::json!(["checkout", "applies the discount"])
     );
     assert_eq!(smoke["actions"][0]["type"], "suppress-line");
+    assert_eq!(
+        smoke["test_id"],
+        "src/price.test.ts::checkout > applies the discount"
+    );
+    assert_eq!(smoke["test_id_exact"], true);
+    assert!(smoke.get("table_row").is_none());
+
+    let duplicate = price_findings[4];
+    assert_eq!(duplicate["table_row"], 3);
+    assert_eq!(
+        duplicate["test_id"],
+        "src/price.test.ts::checkout > adds %i + %i"
+    );
+    assert_eq!(duplicate["test_id_exact"], false);
 
     assert!(
         findings.iter().any(|f| f["path"] == "src/critical.test.ts"),

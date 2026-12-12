@@ -5795,6 +5795,31 @@ evidence: string
  */
 title_path: (string | null)[]
 /**
+ * `<file>::<suite> > <test>`, the test ID that `fallow mutation`
+ * reports for the test. `<file>` is relative to the project root. A
+ * repeated full name gets a ` (n)` suffix in source order. With more
+ * than one Vitest project, mutation adds a `<project>::` prefix that
+ * this ID does not have. A finding on a `.each` test gives the ID of
+ * its first row. A `duplicate-table-case` finding gives the ID of the
+ * repeated row, and no ID for a row of a `describe.each` table.
+ */
+test_id?: string
+/**
+ * `false` when the ID can differ from the runner ID, or when the
+ * finding covers more than one test: a title that the runner formats
+ * (an `.each` placeholder such as `%s` or `$name`, or a template
+ * literal, given as source text), a `.each` test, a test in a
+ * `.each` suite, a test in a loop or in a callback of another call,
+ * or a ` (n)` number that a `.each` table of unknown length or an
+ * earlier computed title can change.
+ */
+test_id_exact?: boolean
+/**
+ * 1-based row of the `.each` table that repeats an earlier row, as in
+ * `evidence`. Only on `duplicate-table-case`.
+ */
+table_row?: (number | null)
+/**
  * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
  * `~<k>` suffix when several findings of one type share an identity.
  */

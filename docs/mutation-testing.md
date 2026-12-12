@@ -965,6 +965,12 @@ from project code, so keep the report local when the inputs are private.
   `duplicate-test-ids` names the IDs, and the human output shows it as a
   warning. The run does not stop, and the verdicts of the other tests stay
   valid. Give each test a unique title to remove the warning.
+- The `low-signal-tests` rule gives each finding the test ID of this rule,
+  from the source (`crates/core/src/analyze/low_signal_test_ids.rs`). The
+  fixture `tools/mutation-runner/test/fixtures/vitest-basic/names/low-signal-ids.json`
+  holds the IDs of a real Vitest run. The runner tests and the fallow-core
+  tests both check against it, so a change of the naming rule must change
+  both sides.
 - A test file can leave a test out of the run, for example with `it.skip`.
   Such a test runs no assertion, so it cannot kill a mutant. The run warns
   about these tests in each runner test file that the diff of the

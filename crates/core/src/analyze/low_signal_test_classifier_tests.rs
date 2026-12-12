@@ -829,3 +829,94 @@ it('smoke and timer', async () => {
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].category, LowSignalTestCategory::RealTimerWait);
 }
+
+/// The mutation runner companion names tests at run time, and its test suite
+/// checks a real Vitest run of this fixture against the same JSON file
+/// (`tools/mutation-runner/test/vitest-low-signal-ids.test.mjs`). So the
+/// low-signal test ID and the mutation test ID of each test are equal.
+#[test]
+fn test_names_match_the_ids_of_a_mutation_dry_run() {
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest dir");
+    let fixture = Path::new(&manifest_dir)
+        .join("../../tools/mutation-runner/test/fixtures/vitest-basic/names");
+    let source =
+        std::fs::read_to_string(fixture.join("low-signal-ids.test.ts")).expect("read fixture");
+    let expected: Vec<String> = serde_json::from_str(
+        &std::fs::read_to_string(fixture.join("low-signal-ids.json")).expect("read IDs"),
+    )
+    .expect("parse IDs");
+
+    let findings = classify(
+        &source,
+        Path::new("low-signal-ids.test.ts"),
+        CategorySet::all(),
+    );
+    let mut names: Vec<String> = findings
+        .iter()
+        .map(|finding| finding.test_name.clone().expect("a test name").name)
+        .collect();
+    names.sort();
+    names.dedup();
+    let mut expected_sorted = expected;
+    expected_sorted.sort();
+    assert_eq!(names, expected_sorted);
+
+    let exact = |name: &str| {
+        findings
+            .iter()
+            .filter_map(|finding| finding.test_name.as_ref())
+            .find(|test| test.name == name)
+            .map(|test| test.exact)
+    };
+    assert_eq!(exact("cart > adds (2)"), Some(true));
+    assert_eq!(exact("gone (2)"), Some(true));
+    assert_eq!(exact("row (2)"), Some(true), "the repeated row is one test");
+    assert_eq!(
+        exact("row"),
+        Some(false),
+        "a finding on a .each test covers each row"
+    );
+    assert_eq!(exact("row (3)"), Some(true));
+}
+
+#[test]
+fn a_test_in_a_loop_or_with_a_computed_title_has_no_exact_id() {
+    let src = "
+for (const n of [1, 2]) {
+  it('loops', () => {});
+}
+it('loops', () => {});
+it(`adds ${1}`, () => {});
+it(name, () => {});
+it('after', () => {});
+";
+    let names: Vec<Option<(String, bool)>> = run(src)
+        .into_iter()
+        .map(|finding| finding.test_name.map(|test| (test.name, test.exact)))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            Some(("loops".to_owned(), false)),
+            Some(("loops (2)".to_owned(), false)),
+            Some(("adds ${1}".to_owned(), false)),
+            None,
+            Some(("after".to_owned(), false)),
+        ]
+    );
+}
+
+#[test]
+fn a_describe_each_row_has_a_row_and_no_test_name() {
+    let src = "
+describe.each([[1], [1]])('suite', (n) => {
+  it('works', () => {
+    expect(n).toBe(1);
+  });
+});
+";
+    let findings = run(src);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].table_row, Some(2));
+    assert_eq!(findings[0].test_name, None);
+}
