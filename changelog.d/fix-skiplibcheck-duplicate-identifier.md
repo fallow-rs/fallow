@@ -1,0 +1,3 @@
+### Fixed
+
+- **Type-aware analysis no longer marks a project `unavailable` for a bind error in a dependency declaration file when the tsconfig sets `skipLibCheck`.** For example, `cloudflare@5.2.0` declares `FileFromPathOptions` two times in a `.d.ts` file. A project that reached those types failed `require: "complete"` with `blocking-diagnostics`, while `tsc --noEmit` passed. Fallow now skips the bind diagnostics of `.d.ts` files below `node_modules` under `skipLibCheck`, and of default library files under `skipLibCheck` or `skipDefaultLibCheck`, as `tsc` does. Syntax diagnostics in these files and bind diagnostics in project files still block. (Closes [#6367](https://github.com/fallow-rs/fallow/issues/6367))

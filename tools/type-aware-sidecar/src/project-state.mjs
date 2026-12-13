@@ -45,13 +45,37 @@ const isSuppressedByDirective = (project, diagnostic) => {
   return false;
 };
 
+// `tsc` does not report bind diagnostics of a dependency declaration file
+// under `skipLibCheck`, or of a default library file under
+// `skipDefaultLibCheck`. Such a diagnostic changes only how names of that
+// file bind, so it does not block the project either. Syntax diagnostics stay
+// blocking, because `tsc` reports them for every file.
+const isSkippedLibraryDiagnostic = (project, diagnostic) => {
+  if (!diagnostic.fileName) return false;
+  const sourceFile = project.program.getSourceFile(diagnostic.fileName);
+  if (!sourceFile) return false;
+  const options = projectCompilerOptions(project);
+  if (project.program.isSourceFileDefaultLibrary(sourceFile)) {
+    return options.skipLibCheck === true || options.skipDefaultLibCheck === true;
+  }
+  return (
+    options.skipLibCheck === true &&
+    sourceFile.isDeclarationFile === true &&
+    project.program.isSourceFileFromExternalLibrary(sourceFile)
+  );
+};
+
 const structuralDiagnostics = (project) => [
   ...project.program.getConfigFileParsingDiagnostics(),
   ...project.program.getProgramDiagnostics(),
   ...project.program.getSyntacticDiagnostics(),
   ...project.program
     .getBindDiagnostics()
-    .filter((diagnostic) => !isSuppressedByDirective(project, diagnostic)),
+    .filter(
+      (diagnostic) =>
+        !isSuppressedByDirective(project, diagnostic) &&
+        !isSkippedLibraryDiagnostic(project, diagnostic),
+    ),
 ];
 
 const isProjectLocalDiagnostic = (project, diagnostic) => {

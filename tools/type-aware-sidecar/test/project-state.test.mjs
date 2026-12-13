@@ -18,16 +18,17 @@ const write = (root, relativePath, contents) => {
   writeFileSync(fileName, contents);
 };
 
-const BASE_CONFIG = JSON.stringify({
-  compilerOptions: {
-    allowArbitraryExtensions: true,
-    module: "ESNext",
-    moduleResolution: "Bundler",
-    skipLibCheck: true,
-    strict: true,
-  },
-  include: ["src/**/*.ts"],
-});
+const projectConfig = ({ skipLibCheck = true } = {}) =>
+  JSON.stringify({
+    compilerOptions: {
+      allowArbitraryExtensions: true,
+      module: "ESNext",
+      moduleResolution: "Bundler",
+      skipLibCheck,
+      strict: true,
+    },
+    include: ["src/**/*.ts"],
+  });
 
 const AMBIENT_SVELTE_MODULE = `declare module "*.svelte" {
   const component: unknown;
@@ -35,12 +36,12 @@ const AMBIENT_SVELTE_MODULE = `declare module "*.svelte" {
 }
 `;
 
-const inspectProject = (files) => {
+const inspectProject = (files, configOptions) => {
   const root = createRoot();
   const api = createApi();
   let snapshot;
   try {
-    write(root, "tsconfig.json", BASE_CONFIG);
+    write(root, "tsconfig.json", projectConfig(configOptions));
     write(root, "src/svelte.d.ts", AMBIENT_SVELTE_MODULE);
     write(
       root,
@@ -109,15 +110,83 @@ test("classifies unproven Svelte export stars", () => {
   assert.equal(state.reasonCode, "svelte-virtual-module-exports");
 });
 
-test("keeps external declaration diagnostics blocking without a Svelte named-export gap", () => {
+test("keeps external declaration diagnostics blocking without skipLibCheck", () => {
+  const state = inspectProject(
+    {
+      ...EXTERNAL_BIND_DIAGNOSTIC,
+      "src/index.ts": [
+        'import "external";',
+        'import Button from "./button.svelte";',
+        "export { Button };",
+        "",
+      ].join("\n"),
+    },
+    { skipLibCheck: false },
+  );
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+  assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+const externalPackage = (declaration) => ({
+  "node_modules/external/index.d.ts": declaration,
+  "node_modules/external/package.json": JSON.stringify({
+    name: "external",
+    type: "module",
+    types: "index.d.ts",
+  }),
+});
+
+const DUPLICATE_TYPE_DECLARATION = [
+  "export type Options = { a: string };",
+  "export type Options = { b: string };",
+  "export declare const value: number;",
+  "",
+].join("\n");
+
+const IMPORTS_EXTERNAL = { "src/index.ts": 'export { value } from "external";\n' };
+
+// A duplicate identifier in a dependency declaration file is a bind error that
+// `tsc` does not report under `skipLibCheck`
+// (https://github.com/fallow-rs/fallow/issues/6367).
+test("ignores external declaration bind diagnostics under skipLibCheck", () => {
   const state = inspectProject({
-    ...EXTERNAL_BIND_DIAGNOSTIC,
-    "src/index.ts": [
-      'import "external";',
-      'import Button from "./button.svelte";',
-      "export { Button };",
-      "",
-    ].join("\n"),
+    ...externalPackage(DUPLICATE_TYPE_DECLARATION),
+    ...IMPORTS_EXTERNAL,
+  });
+
+  assert.equal(state.status, "complete");
+  assert.equal(state.reasonCode, null);
+  assert.equal(state.blockingDiagnosticCount, 0);
+});
+
+test("keeps external declaration bind diagnostics blocking without skipLibCheck", () => {
+  const state = inspectProject(
+    { ...externalPackage(DUPLICATE_TYPE_DECLARATION), ...IMPORTS_EXTERNAL },
+    { skipLibCheck: false },
+  );
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+  assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+test("keeps external declaration syntax diagnostics blocking under skipLibCheck", () => {
+  const state = inspectProject({
+    ...externalPackage("export declare const value: number = ;\nexport type = ;\n"),
+    ...IMPORTS_EXTERNAL,
+  });
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+  assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+test("keeps project declaration bind diagnostics blocking under skipLibCheck", () => {
+  const state = inspectProject({
+    "src/options.d.ts": DUPLICATE_TYPE_DECLARATION,
+    "src/index.ts": 'import type { Options } from "./options";\nexport type Local = Options;\n',
   });
 
   assert.equal(state.status, "unavailable");

@@ -681,7 +681,10 @@ verdict. Resolve the files named in `workspace_diagnostics[]` and re-run.
 
 The current safety policy abstains for every candidate in a TypeScript project
 when configuration, program, syntax, or bind diagnostics make its structure
-unsafe. It also abstains per candidate for decorators, dynamic computed member
+unsafe. Like `tsc`, it skips the bind diagnostics of a dependency
+declaration file under `skipLibCheck`, and of a default library file under
+`skipLibCheck` or `skipDefaultLibCheck`. Such an error changes only the names
+of that file. Syntax diagnostics block in every file. It also abstains per candidate for decorators, dynamic computed member
 access, optional contracts of the project, accessor pairs, overload sets,
 abstract declarations, or a dynamic import that can consume an export without
 an exact static property reference. Attached leading comments do not cause
