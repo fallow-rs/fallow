@@ -179,9 +179,9 @@ pub struct HealthView<'a> {
     pub report: &'a HealthReport,
     /// Root that key paths are relative to.
     pub root: &'a Path,
-    /// The top-level rules. The diff-risk report reads them when the run has
-    /// no dead-code config. A styling finding carries its own severity.
-    pub rules: &'a RulesConfig,
+    /// Resolved config for diff-risk rules, overrides, and `audit.approvedDependencies`
+    /// when the run has no dead-code config. A styling finding carries its own severity.
+    pub config: &'a ResolvedConfig,
     /// Branching totals per file, when the surface computed them.
     pub branching: Option<&'a fallow_engine::health::BranchingByFile>,
     /// Split facts per file, when the surface computed them.
@@ -1131,7 +1131,9 @@ fn diff_risk_of<A: AuditAnalyses>(
     let rules = if let Some(dead_code) = view.dead_code.as_ref() {
         crate::diff_risk::DiffRiskRules::Config(dead_code.config)
     } else if let Some(health) = view.health.as_ref() {
-        crate::diff_risk::DiffRiskRules::Rules(health.rules)
+        crate::diff_risk::DiffRiskRules::Config(health.config)
+    } else if let Some(duplication) = view.duplication.as_ref() {
+        crate::diff_risk::DiffRiskRules::Config(duplication.config)
     } else {
         crate::diff_risk::DiffRiskRules::Rules(&default_rules)
     };

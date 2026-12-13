@@ -691,7 +691,7 @@ impl HealthResult {
         fallow_api::audit_run::HealthView {
             report: &self.report,
             root: &self.config.root,
-            rules: &self.config.rules,
+            config: &self.config,
             branching: Some(&self.branching_by_file),
             split_facts: Some(&self.split_facts_by_file),
         }

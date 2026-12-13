@@ -29,7 +29,7 @@ mod thresholds;
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{ResolvedConfig, RulesConfig, Severity};
+use fallow_config::{ApprovedDependencyRule, ResolvedConfig, RulesConfig, Severity};
 use fallow_engine::changed_files::RenamedFile;
 use fallow_engine::module_graph::relative_key_path;
 use fallow_output::{
@@ -64,11 +64,18 @@ pub enum DiffRiskRules<'a> {
     Rules(&'a RulesConfig),
 }
 
-impl DiffRiskRules<'_> {
+impl<'a> DiffRiskRules<'a> {
     fn for_path(self, abs: &Path) -> RulesConfig {
         match self {
             Self::Config(config) => config.resolve_rules_for_path(abs),
             Self::Rules(rules) => rules.clone(),
+        }
+    }
+
+    fn approved_dependencies(self) -> &'a [ApprovedDependencyRule] {
+        match self {
+            Self::Config(config) => &config.audit.approved_dependencies,
+            Self::Rules(_) => &[],
         }
     }
 }
@@ -178,6 +185,7 @@ pub fn detect_with_policy(
 
     let mut workspaces: Option<crate::dependency_deltas::WorkspaceLookup> = None;
     let mut raw = Vec::new();
+    let approved = input.rules.approved_dependencies();
     for file in &files {
         let rules = input.rules.for_path(&file.abs);
         if rules.added_dependency != Severity::Off
@@ -200,7 +208,14 @@ pub fn detect_with_policy(
                 input.root,
             ));
         }
-        detect_file(input.root, file, &rules, workspaces.as_ref(), &mut raw);
+        detect_file(
+            input.root,
+            file,
+            &rules,
+            workspaces.as_ref(),
+            approved,
+            &mut raw,
+        );
     }
     let (policy_changes, policy_plan) = detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
@@ -531,6 +546,7 @@ fn detect_file(
     file: &FileTexts,
     rules: &RulesConfig,
     workspaces: Option<&crate::dependency_deltas::WorkspaceLookup>,
+    approved_dependencies: &[ApprovedDependencyRule],
     raw: &mut Vec<RawFinding>,
 ) {
     let base = file.base.as_deref().unwrap_or("");
@@ -623,7 +639,7 @@ fn detect_file(
     }
 
     if rules.added_dependency != Severity::Off && crate::dependency_deltas::is_manifest_path(rel) {
-        detect_added_dependencies(rel, base, head, workspaces, raw);
+        detect_added_dependencies(rel, base, head, workspaces, approved_dependencies, raw);
     }
 }
 
@@ -632,41 +648,75 @@ fn detect_added_dependencies(
     base: &str,
     head: &str,
     workspaces: Option<&crate::dependency_deltas::WorkspaceLookup>,
+    approved_dependencies: &[ApprovedDependencyRule],
     raw: &mut Vec<RawFinding>,
 ) {
-    let deltas = crate::dependency_deltas::manifest_dependency_deltas_with_workspaces(
-        base,
-        head,
-        workspaces.and_then(|lookup| lookup.names_for(rel)),
-    );
-    for added in deltas.added {
-        let evidence = format!("{}@{} ({})", added.name, added.to, added.section);
-        raw.push(RawFinding {
-            rule: DiffRiskRule::AddedDependency,
-            kind: None,
-            path: rel.to_owned(),
-            line: (added.line > 0).then_some(added.line),
-            message: format!("The change adds the dependency `{}`", added.name),
-            evidence,
-            related: Vec::new(),
-            min_severity: None,
-        });
+    let ws_names = workspaces.and_then(|lookup| lookup.names_for(rel));
+    let deltas =
+        crate::dependency_deltas::manifest_dependency_deltas_with_workspaces(base, head, ws_names);
+    let is_approved = |name: &str, section: &str| {
+        approved_dependencies
+            .iter()
+            .any(|rule| rule.matches(rel, name, section))
+    };
+    for (added, is_workspace) in deltas.added.into_iter().map(|entry| (entry, false)).chain(
+        deltas
+            .workspace_added
+            .into_iter()
+            .map(|entry| (entry, true)),
+    ) {
+        if !is_approved(&added.name, &added.section) {
+            raw.push(added_dependency_finding(rel, &added, is_workspace));
+            continue;
+        }
+        for (section, to, line) in
+            crate::dependency_deltas::manifest_dependency_sections(head, &added.name)
+        {
+            if section == added.section || is_approved(&added.name, &section) {
+                continue;
+            }
+            let workspace_entry =
+                crate::dependency_deltas::is_workspace_dependency(&added.name, &to, ws_names);
+            let other = crate::dependency_deltas::DependencyChange {
+                name: added.name.clone(),
+                section,
+                from: None,
+                to,
+                line,
+            };
+            raw.push(added_dependency_finding(rel, &other, workspace_entry));
+        }
     }
-    for added in deltas.workspace_added {
-        let evidence = format!("{}@{} ({}, workspace)", added.name, added.to, added.section);
-        raw.push(RawFinding {
-            rule: DiffRiskRule::AddedDependency,
-            kind: None,
-            path: rel.to_owned(),
-            line: (added.line > 0).then_some(added.line),
-            message: format!(
+}
+
+fn added_dependency_finding(
+    rel: &str,
+    entry: &crate::dependency_deltas::DependencyChange,
+    is_workspace: bool,
+) -> RawFinding {
+    let (message, evidence) = if is_workspace {
+        (
+            format!(
                 "The change adds the internal workspace dependency `{}`",
-                added.name
+                entry.name
             ),
-            evidence,
-            related: Vec::new(),
-            min_severity: None,
-        });
+            format!("{}@{} ({}, workspace)", entry.name, entry.to, entry.section),
+        )
+    } else {
+        (
+            format!("The change adds the dependency `{}`", entry.name),
+            format!("{}@{} ({})", entry.name, entry.to, entry.section),
+        )
+    };
+    RawFinding {
+        rule: DiffRiskRule::AddedDependency,
+        kind: None,
+        path: rel.to_owned(),
+        line: (entry.line > 0).then_some(entry.line),
+        message,
+        evidence,
+        related: Vec::new(),
+        min_severity: None,
     }
 }
 
@@ -1221,12 +1271,19 @@ fn suppression_actions(
     let code = rule.code();
     let markers = comment_markers(path).filter(|_| head_exists);
     let Some((open, close)) = markers else {
+        let description = if rule == DiffRiskRule::AddedDependency {
+            format!(
+                "Approve this package for `{path}` in `audit.approvedDependencies` in the Fallow config"
+            )
+        } else {
+            format!(
+                "Set `{code}` to `off` for `{path}` in an `overrides` entry of the Fallow config"
+            )
+        };
         return vec![DiffRiskAction {
             kind: DiffRiskActionType::SuppressInConfig,
             auto_fixable: false,
-            description: format!(
-                "Set `{code}` to `off` for `{path}` in an `overrides` entry of the Fallow config"
-            ),
+            description,
             comment: None,
         }];
     };
@@ -1573,7 +1630,7 @@ mod tests {
             "src/__generated__/graphql.ts",
             "src/generated/client.ts",
         ] {
-            detect_file(root, &file(rel, "", head), &rules, None, &mut raw);
+            detect_file(root, &file(rel, "", head), &rules, None, &[], &mut raw);
         }
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
         detect_file(
@@ -1581,6 +1638,7 @@ mod tests {
             &file("src/schema.ts", "", head),
             &rules,
             None,
+            &[],
             &mut raw,
         );
         assert_eq!(
@@ -1600,6 +1658,7 @@ mod tests {
             &file("test-d/hooks.ts", "", head),
             &rules,
             None,
+            &[],
             &mut raw,
         );
         detect_file(
@@ -1607,6 +1666,7 @@ mod tests {
             &file("src/a.test-d.ts", "", head),
             &rules,
             None,
+            &[],
             &mut raw,
         );
         detect_file(
@@ -1614,10 +1674,18 @@ mod tests {
             &file("src/a.test.ts", "", head),
             &rules,
             None,
+            &[],
             &mut raw,
         );
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
-        detect_file(root, &file("src/a.ts", "", head), &rules, None, &mut raw);
+        detect_file(
+            root,
+            &file("src/a.ts", "", head),
+            &rules,
+            None,
+            &[],
+            &mut raw,
+        );
         assert_eq!(
             rules_of(&raw),
             vec![(DiffRiskRule::AddedSuppression, "@ts-expect-error")]
@@ -1635,12 +1703,12 @@ mod tests {
         let head = "it.skip('a', f);\n";
         let mut raw = Vec::new();
         let rust = file("crates/cli/tests/integration/a_tests.rs", base, head);
-        detect_file(root, &rust, &rules, None, &mut raw);
+        detect_file(root, &rust, &rules, None, &[], &mut raw);
         detect_removed_tests(root, std::slice::from_ref(&rust), &mut raw);
         assert!(raw.is_empty(), "{:?}", rules_of(&raw));
 
         let js = file("src/a.test.ts", base, head);
-        detect_file(root, &js, &rules, None, &mut raw);
+        detect_file(root, &js, &rules, None, &[], &mut raw);
         detect_removed_tests(root, std::slice::from_ref(&js), &mut raw);
         assert_eq!(
             rules_of(&raw),
@@ -1666,6 +1734,7 @@ mod tests {
             &file("packages/app/package.json", base, head),
             &rules,
             None,
+            &[],
             &mut raw,
         );
         assert_eq!(raw.len(), 2);
@@ -1678,6 +1747,70 @@ mod tests {
         assert_eq!(
             raw[1].evidence,
             "@acme/shared@workspace:* (dependencies, workspace)"
+        );
+
+        let approved = [ApprovedDependencyRule {
+            package: "@acme/shared".to_owned(),
+            manifest: Some("packages/app/package.json".to_owned()),
+            section: Some(fallow_config::BannedDependencySection::Dependencies),
+            reason: Some("Shared workspace utilities".to_owned()),
+        }];
+        let mut filtered = Vec::new();
+        detect_file(
+            root,
+            &file("packages/app/package.json", base, head),
+            &rules,
+            None,
+            &approved,
+            &mut filtered,
+        );
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].evidence, "left-pad@^1.3.0 (dependencies)");
+    }
+
+    #[test]
+    fn section_scoped_approval_does_not_hide_same_package_in_other_section() {
+        let root = Path::new("/project");
+        let rules = RulesConfig {
+            added_dependency: Severity::Error,
+            ..RulesConfig::default()
+        };
+        let base = r#"{ "name": "@acme/app" }"#;
+        let head = r#"{
+  "name": "@acme/app",
+  "devDependencies": { "zod": "4.0.0", "@acme/shared": "workspace:*" },
+  "peerDependencies": { "zod": "^4.0.0", "@acme/shared": "workspace:*" }
+}"#;
+        let approved = [
+            ApprovedDependencyRule {
+                package: "zod".to_owned(),
+                manifest: Some("packages/app/package.json".to_owned()),
+                section: Some(fallow_config::BannedDependencySection::DevDependencies),
+                reason: Some("Dev schema tooling".to_owned()),
+            },
+            ApprovedDependencyRule {
+                package: "@acme/shared".to_owned(),
+                manifest: Some("packages/app/package.json".to_owned()),
+                section: Some(fallow_config::BannedDependencySection::DevDependencies),
+                reason: Some("Dev workspace helper".to_owned()),
+            },
+        ];
+        let mut raw = Vec::new();
+        detect_file(
+            root,
+            &file("packages/app/package.json", base, head),
+            &rules,
+            None,
+            &approved,
+            &mut raw,
+        );
+        let evidences: Vec<&str> = raw.iter().map(|f| f.evidence.as_str()).collect();
+        assert_eq!(
+            evidences,
+            vec![
+                "zod@^4.0.0 (peerDependencies)",
+                "@acme/shared@workspace:* (peerDependencies, workspace)",
+            ]
         );
     }
 

@@ -29423,7 +29423,7 @@
             "code": "export const orderNumber = (id: number): string => String(id).padStart(8, \"0\");\n"
           }
         ],
-        "how_to_fix": "Verify that the package exists, is actively maintained, and does not duplicate an existing dependency. Suppress via `overrides` in your fallow config file, since `package.json` does not allow comments.",
+        "how_to_fix": "Verify that the package exists, is actively maintained, and does not duplicate an existing dependency. Approve a reviewed addition in `audit.approvedDependencies` (matching exact `package`, optional `manifest`, and optional `section`, with optional `reason` review metadata) while keeping the rule enabled for other packages.",
         "docs": "https://fallow.tools/docs/rules/added-dependency/"
       },
       "display_label": "Added dependencies"

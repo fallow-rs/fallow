@@ -1,3 +1,4 @@
+mod approved_dependencies;
 mod audit_weakening;
 mod banned_dependencies;
 mod baselines_config;
@@ -37,6 +38,7 @@ mod type_aware;
 mod used_class_members;
 mod workspace_settings;
 
+pub use approved_dependencies::ApprovedDependencyRule;
 pub use audit_weakening::{FailOnWeakening, WeakeningKind};
 pub use banned_dependencies::{
     BannedDependenciesConfig, BannedDependencyEntry, BannedDependencyPattern, BannedDependencyRule,
@@ -1134,6 +1136,14 @@ pub struct AuditConfig {
     /// Override `typeAware.enabled` for `fallow audit` only. Set `false` to keep type-aware analysis enabled for cleanup commands (`dead-code`, `fix`, `health`) while keeping `fallow audit` syntactic, or `true` to enable it only for `fallow audit`. Unset inherits `typeAware.enabled`. Overridden by `--type-aware`, `--no-type-aware`, and `FALLOW_TYPE_AWARE`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_aware: Option<bool>,
+
+    /// Reviewed package additions exempted from the `added-dependency` diff-risk rule (default: `[]`).
+    ///
+    /// Each entry matches an exact `package` name and accepts optional `manifest` (project-root-relative path such as `"package.json"` or `"packages/web/package.json"`) and `section` (`"dependencies"`, `"devDependencies"`, `"peerDependencies"`, or `"optionalDependencies"`) selectors, plus an optional `reason` for review metadata. Use this to approve one reviewed package addition while keeping `added-dependency` enabled for all other packages in the same manifest.
+    ///
+    /// Entries waive `added-dependency` only and never bypass `bannedDependencies`. As with other config arrays, a child config using `extends` replaces a parent `audit.approvedDependencies` list. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_dependencies: Vec<ApprovedDependencyRule>,
 }
 
 impl AuditConfig {
@@ -1156,6 +1166,13 @@ impl AuditConfig {
             && self.cache_max_age_days.is_none()
             && self.cache_max_size_mb.is_none()
             && self.type_aware.is_none()
+            && self.approved_dependencies.is_empty()
+    }
+
+    /// Validation errors for `audit.approvedDependencies` entries.
+    #[must_use]
+    pub fn approved_dependency_errors(&self) -> Vec<String> {
+        approved_dependencies::validate_approved_dependencies(&self.approved_dependencies)
     }
 }
 

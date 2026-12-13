@@ -4461,6 +4461,13 @@
             "boolean",
             "null"
           ]
+        },
+        "approvedDependencies": {
+          "description": "Reviewed package additions exempted from the `added-dependency` diff-risk rule (default: `[]`).\n\nEach entry matches an exact `package` name and accepts optional `manifest` (project-root-relative path such as `\"package.json\"` or `\"packages/web/package.json\"`) and `section` (`\"dependencies\"`, `\"devDependencies\"`, `\"peerDependencies\"`, or `\"optionalDependencies\"`) selectors, plus an optional `reason` for review metadata. Use this to approve one reviewed package addition while keeping `added-dependency` enabled for all other packages in the same manifest.\n\nEntries waive `added-dependency` only and never bypass `bannedDependencies`. As with other config arrays, a child config using `extends` replaces a parent `audit.approvedDependencies` list. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApprovedDependencyRule"
+          }
         }
       },
       "additionalProperties": false
@@ -4549,6 +4556,45 @@
           "type": "string",
           "const": "policy-relaxed"
         }
+      ]
+    },
+    "ApprovedDependencyRule": {
+      "description": "One reviewed dependency addition exempted from the `added-dependency` diff-risk rule.",
+      "type": "object",
+      "properties": {
+        "package": {
+          "description": "Exact package name to approve (for example `\"zod\"` or `\"@acme/ui\"`).\n\nMatched by exact string equality. Wildcards, subpaths, protocols, and\nversion ranges fail config load.",
+          "type": "string"
+        },
+        "manifest": {
+          "description": "Optional project-root-relative path to the `package.json` manifest\nwhere this addition is approved (for example `\"package.json\"` or\n`\"packages/web/package.json\"`).\n\nMatched by exact path after normalizing `\\` to `/` and stripping a\nleading `./`. Omit to approve the package in any manifest. Globs,\nabsolute paths, and `..` segments fail config load.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "section": {
+          "description": "Optional `package.json` dependency section where this addition is\napproved (`\"dependencies\"`, `\"devDependencies\"`, `\"peerDependencies\"`,\nor `\"optionalDependencies\"`).\n\nOmit to approve the package in any dependency section.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BannedDependencySection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "description": "Optional human-readable review reason for approving this dependency\naddition. Stored for code review and auditability.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "package"
       ]
     },
     "BaselinesConfig": {

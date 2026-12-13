@@ -257,7 +257,7 @@ impl DuplicatesConfig {
         super::plan_run(
             super::PlanSections {
                 duplicates: self,
-                audit: &NO_AUDIT_KEYS,
+                audit: NO_AUDIT_KEYS,
             },
             super::RunRequest {
                 command: super::RunCommand::Combined,
@@ -272,7 +272,7 @@ impl DuplicatesConfig {
 }
 
 /// An `audit` section without keys. The combined plan reads no `audit` key.
-const NO_AUDIT_KEYS: super::AuditConfig = super::AuditConfig {
+const NO_AUDIT_KEYS: &super::AuditConfig = &super::AuditConfig {
     gate: super::AuditGate::NewOnly,
     worsened: super::AuditWorsened::Warn,
     fail_on_warnings: None,
@@ -289,6 +289,7 @@ const NO_AUDIT_KEYS: super::AuditConfig = super::AuditConfig {
     cache_max_age_days: None,
     cache_max_size_mb: None,
     type_aware: None,
+    approved_dependencies: Vec::new(),
 };
 
 impl Default for DuplicatesConfig {

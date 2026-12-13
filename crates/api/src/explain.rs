@@ -858,7 +858,7 @@ fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
         },
         "fallow/added-dependency" => RuleGuide {
             example: "A change adds `\"left-pad\": \"^1.3.0\"` to `dependencies`.",
-            how_to_fix: "Verify that the package exists, is actively maintained, and does not duplicate an existing dependency. Suppress via `overrides` in your fallow config file, since `package.json` does not allow comments.",
+            how_to_fix: "Verify that the package exists, is actively maintained, and does not duplicate an existing dependency. Approve a reviewed addition in `audit.approvedDependencies` (matching exact `package`, optional `manifest`, and optional `section`, with optional `reason` review metadata) while keeping the rule enabled for other packages.",
         },
         _ => return None,
     })
