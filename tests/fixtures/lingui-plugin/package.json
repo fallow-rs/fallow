@@ -1,0 +1,9 @@
+{
+  "name": "lingui-plugin",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "devDependencies": {
+    "@lingui/cli": "5.6.0",
+    "unused-control": "1.0.0"
+  }
+}
