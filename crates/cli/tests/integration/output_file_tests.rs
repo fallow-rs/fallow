@@ -602,3 +602,61 @@ fn an_input_of_the_run_is_refused_as_the_output_file() {
     );
     assert_eq!(read(&baseline), before, "the baseline stays intact");
 }
+
+/// A runtime coverage capture is an input too: the report file must not
+/// erase it, and must not land in a capture folder, where the command would
+/// read the report as one more capture.
+#[test]
+fn a_runtime_coverage_capture_is_refused_as_the_output_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let captures = dir.path().join("captures");
+    std::fs::create_dir(&captures).expect("captures dir");
+    let capture = captures.join("coverage.json");
+    std::fs::write(&capture, r#"{"result":[]}"#).expect("write capture");
+    let root = fixture_path(FIXTURE);
+    let root = root.to_str().unwrap();
+    let capture_arg = capture.to_str().unwrap();
+    let inside = captures.join("report.json");
+    let cases: [(&[&str], &str, &str); 3] = [
+        (
+            &["coverage", "analyze"],
+            capture_arg,
+            "is the same file as --runtime-coverage",
+        ),
+        (
+            &["health"],
+            capture_arg,
+            "is the same file as --runtime-coverage",
+        ),
+        (
+            &["coverage", "analyze"],
+            inside.to_str().unwrap(),
+            "is inside the folder of --runtime-coverage",
+        ),
+    ];
+    for (command, output, expected) in cases {
+        let input = if output == capture_arg {
+            capture_arg
+        } else {
+            captures.to_str().unwrap()
+        };
+        let mut args = command.to_vec();
+        args.extend(["--root", root, "--runtime-coverage", input, "-o", output]);
+        let result = run_fallow_raw(&args);
+        assert_eq!(result.code, 2, "{args:?} stderr: {}", result.stderr);
+        assert!(
+            result.stderr.contains(expected),
+            "{args:?}: {}",
+            result.stderr
+        );
+        assert_eq!(
+            read(&capture),
+            r#"{"result":[]}"#,
+            "{args:?}: capture intact"
+        );
+        assert!(
+            !inside.exists(),
+            "{args:?}: no report in the capture folder"
+        );
+    }
+}

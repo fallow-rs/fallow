@@ -14,7 +14,6 @@ use fallow_types::cloud::{CloudCommand, cloud_api_key_missing_message};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::coverage::RunContext;
 use crate::coverage::cloud_client::{
     CloudError, CloudNeverCalledSource, CloudRequest, CloudRuntimeContext, CloudRuntimeFunction,
     CloudRuntimeProvenance, CloudRuntimeWarning, CloudTrackingState, fetch_runtime_context,
@@ -22,13 +21,14 @@ use crate::coverage::cloud_client::{
 use crate::coverage::cloud_join::{
     CloudMergeEntries, UnmatchedCloudFunction, cap_for_incomplete_join, collect_cloud_merge_entries,
 };
-use crate::coverage::cloud_rows;
 use crate::coverage::upload_common::parse_git_remote_to_project_id;
 use crate::coverage::upload_inventory::extension_supported;
+use crate::coverage::{RunContext, cloud_rows};
 use crate::health::optimization_target::StaticCost;
 use crate::{
     error::{emit_error, emit_input_error},
     exit_codes::exit_invalid_input,
+    report::sink::outln,
 };
 use fallow_output::{
     RUNTIME_STALE_AFTER_DAYS, RuntimeCoverageAction, RuntimeCoverageCaptureQuality,
@@ -1615,12 +1615,12 @@ fn print_runtime_human(
 ) -> ExitCode {
     let display_limit = args.top.unwrap_or(HUMAN_DEFAULT_DISPLAY_LIMIT);
     super::partial_capture::print_runtime_summary(report);
-    println!(
+    outln!(
         "  {}",
         super::partial_capture::evidence_basis_line(&report.summary)
     );
     for finding in report.findings.iter().take(display_limit) {
-        println!("{}", human_finding_line(finding));
+        outln!("{}", human_finding_line(finding));
     }
     if args.blast_radius {
         print_runtime_blast_radius(report, display_limit);
@@ -1629,10 +1629,10 @@ fn print_runtime_human(
         print_runtime_importance(report, display_limit);
     }
     for warning in &report.warnings {
-        println!("  warning [{}]: {}", warning.code, warning.message);
+        outln!("  warning [{}]: {}", warning.code, warning.message);
     }
     if let Some(hint) = source_map_upload_hint(&report.warnings, root) {
-        println!("{hint}");
+        outln!("{hint}");
     }
     eprintln!("runtime coverage analyzed in {:.2}s", elapsed.as_secs_f64());
     ExitCode::SUCCESS
@@ -1665,9 +1665,9 @@ fn print_runtime_blast_radius(report: &RuntimeCoverageReport, display_limit: usi
     if report.blast_radius.is_empty() {
         return;
     }
-    println!("  blast radius:");
+    outln!("  blast radius:");
     for entry in report.blast_radius.iter().take(display_limit) {
-        println!(
+        outln!(
             "  {}:{} {} ({} callers, importer traffic {}, {})",
             entry.file.display(),
             entry.line,
@@ -1686,9 +1686,9 @@ fn print_runtime_importance(report: &RuntimeCoverageReport, display_limit: usize
     if report.importance.is_empty() {
         return;
     }
-    println!("  importance:");
+    outln!("  importance:");
     for entry in report.importance.iter().take(display_limit) {
-        println!(
+        outln!(
             "  {}:{} {} ({:.1}, {} invocations, cyclomatic {}, owners {}) - {}",
             entry.file.display(),
             entry.line,

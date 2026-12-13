@@ -40,6 +40,10 @@ const NOT_RUNNABLE: &[(&str, &str)] = &[
         "`coverage analyze` needs a runtime coverage source, and the other subcommands need Fallow Cloud",
     ),
     (
+        "coverage analyze",
+        "needs a runtime coverage source. `coverage_analyze_tests` checks `--output-file` with a stub Fallow Cloud server",
+    ),
+    (
         "similar-code",
         "needs the similar-code companion binary, which the test build does not have",
     ),

@@ -1,0 +1,4 @@
+### Fixed
+
+- **`fallow coverage analyze` now writes its report to the file of `--output-file`.** The help listed the option, but the command line failed with exit 2. The command now writes the JSON or the human report to the file, and stdout stays empty. Another format fails with exit 2 before the file opens. The other `coverage` subcommands still reject the option. ([#6329](https://github.com/fallow-rs/fallow/issues/6329))
+- **`--output-file` and `--json-file` no longer erase a runtime coverage capture.** `fallow health`, `audit`, `security` and `coverage analyze` now refuse a report file that is the `--runtime-coverage` file, or that is inside the `--runtime-coverage` folder. Before, the report file replaced the capture, or the run read the empty report as one more capture. ([#6329](https://github.com/fallow-rs/fallow/issues/6329))

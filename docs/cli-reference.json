@@ -2831,6 +2831,15 @@
             "command": "doctor"
           },
           {
+            "status": "supported_with_formats",
+            "formats": [
+              "json",
+              "human"
+            ],
+            "message": "`fallow coverage analyze` writes a report only with <formats>, so use one of these formats with `--output-file`.",
+            "command": "coverage analyze"
+          },
+          {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "telemetry"

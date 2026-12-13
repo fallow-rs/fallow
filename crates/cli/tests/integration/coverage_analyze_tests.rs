@@ -513,3 +513,100 @@ fn coverage_analyze_reads_production_from_the_config() {
         "{json}"
     );
 }
+
+/// `--output-file` writes the report of `coverage analyze` to the file, for
+/// both output formats, and leaves stdout empty (issue #6329).
+#[test]
+fn coverage_analyze_writes_the_report_to_output_file() {
+    for format in ["json", "human"] {
+        let (endpoint, _request, handle) = serve_once(cloud_body());
+        let dir = tempfile::tempdir().expect("temp dir");
+        let report = dir.path().join("report.out");
+        let output = std::process::Command::new(fallow_bin())
+            .args([
+                "coverage",
+                "analyze",
+                "--cloud",
+                "--repo",
+                "acme/web",
+                "--api-endpoint",
+                &endpoint,
+                "--format",
+                format,
+                "--output-file",
+            ])
+            .arg(&report)
+            .arg("--root")
+            .arg(fixture_path("coverage-gaps"))
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", "")
+            .env("FALLOW_API_KEY", "fallow_live_test")
+            .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+            .output()
+            .expect("run fallow");
+        // Check the exit code first: on a startup error the stub server
+        // waits for a request that never comes.
+        let command_output = crate::common::CommandOutput::from_process(output);
+        assert_eq!(
+            command_output.code, 0,
+            "format={format} stderr={}",
+            command_output.stderr
+        );
+        handle.join().expect("server joins");
+        assert_eq!(command_output.stdout, "", "format={format}");
+        let written = std::fs::read_to_string(&report).expect("report file exists");
+        if format == "json" {
+            let json: serde_json::Value = serde_json::from_str(&written).expect("valid JSON");
+            assert_eq!(
+                json.pointer("/runtime_coverage/findings/0/function")
+                    .and_then(serde_json::Value::as_str),
+                Some("covered")
+            );
+        } else {
+            assert!(
+                written.contains("Runtime coverage:") && written.contains("covered"),
+                "human report={written}"
+            );
+        }
+    }
+}
+
+/// `coverage analyze` has no SARIF report, so the startup check refuses
+/// `--format sarif --output-file` before it opens, and so empties, the file.
+#[test]
+fn coverage_analyze_refuses_an_unsupported_format_before_it_opens_the_output_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let report = dir.path().join("report.sarif");
+    std::fs::write(&report, "previous report").expect("write report");
+    let output = std::process::Command::new(fallow_bin())
+        .args([
+            "coverage",
+            "analyze",
+            "--runtime-coverage",
+            "coverage.json",
+            "--format",
+            "sarif",
+            "--output-file",
+        ])
+        .arg(&report)
+        .arg("--root")
+        .arg(fixture_path("coverage-gaps"))
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "")
+        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+        .output()
+        .expect("run fallow");
+    let command_output = crate::common::CommandOutput::from_process(output);
+    assert_eq!(command_output.code, 2, "stderr={}", command_output.stderr);
+    assert!(
+        command_output
+            .stderr
+            .contains("`--format json` or `--format human`"),
+        "stderr={}",
+        command_output.stderr
+    );
+    assert_eq!(
+        std::fs::read_to_string(&report).expect("report"),
+        "previous report"
+    );
+}

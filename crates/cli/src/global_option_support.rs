@@ -194,6 +194,7 @@ const FORMATS_OUTPUT_FILE_MESSAGE: &str = "`fallow <command>` writes the file of
 const NOT_READ_MESSAGE: &str =
     "`fallow <command>` does not read `<option>`, so the option has no effect.";
 const VIZ_OUTPUT_FILE_MESSAGE: &str = "`fallow viz` writes the map to the path of `--out`, so `--output-file` has no effect. Use `fallow viz --out <PATH>`.";
+const COVERAGE_ANALYZE_OUTPUT_FILE_MESSAGE: &str = "`fallow coverage analyze` writes a report only with <formats>, so use one of these formats with `--output-file`.";
 const STDOUT_REPORT_MESSAGE: &str = "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.";
 const DOCTOR_MESSAGE: &str = "<option> is not valid with `fallow doctor`.";
 const DOCTOR_OUTPUT_FILE_MESSAGE: &str = "--output-file is not valid with `fallow doctor`; doctor is read-only and writes its report to stdout";
@@ -625,6 +626,13 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             STDOUT_REPORT_COMMANDS,
             &[
                 rejected("doctor", DOCTOR_OUTPUT_FILE_MESSAGE),
+                // The `coverage` row of OUTPUT_GATE_REJECTED rejects the
+                // option for the other coverage subcommands.
+                supported_with_formats(
+                    "coverage analyze",
+                    &[Format::Json, Format::Human],
+                    COVERAGE_ANALYZE_OUTPUT_FILE_MESSAGE,
+                ),
                 rejected("telemetry", OUTPUT_GATE_MESSAGE),
                 rejected("feedback", OUTPUT_GATE_MESSAGE),
             ],
