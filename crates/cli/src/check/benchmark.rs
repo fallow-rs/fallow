@@ -70,6 +70,7 @@ pub fn benchmark_dead_code_json(
         },
         retain_modules_for_health: false,
         public_api_signatures: false,
+        keep_syntactic_results: false,
         handover: crate::check::RunHandover::default(),
         defer_performance: false,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,

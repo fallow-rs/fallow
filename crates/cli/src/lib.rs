@@ -1039,6 +1039,7 @@ fn run_combined_scoped(
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
         type_aware_require: cli.type_aware_require.map(Into::into),
+        keep_syntactic_results: false,
         explain: cli.explain,
         explain_skipped: cli.explain_skipped,
         performance: cli.performance,

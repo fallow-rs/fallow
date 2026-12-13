@@ -71,6 +71,9 @@ pub struct CombinedOptions<'a> {
     pub type_aware: Option<bool>,
     pub type_aware_projects: &'a [std::path::PathBuf],
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
+    /// Keep the findings before the type-aware pass in the dead-code result.
+    /// Only `baselines prune` sets it.
+    pub keep_syntactic_results: bool,
     pub explain: bool,
     pub explain_skipped: bool,
     pub performance: bool,
@@ -484,6 +487,7 @@ fn build_combined_check_options<'a>(
         regression_opts: opts.regression_opts,
         retain_modules_for_health: opts.run_health,
         public_api_signatures: false,
+        keep_syntactic_results: opts.keep_syntactic_results,
         defer_performance: true,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
         explain_skipped: opts.explain_skipped,
@@ -1179,6 +1183,7 @@ mod tests {
             type_aware: None,
             type_aware_projects: &[],
             type_aware_require: None,
+            keep_syntactic_results: false,
             explain: false,
             explain_skipped: false,
             performance: false,

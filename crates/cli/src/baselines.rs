@@ -121,6 +121,9 @@ pub struct BaselinesPruneOptions<'a> {
     pub only: Vec<BaselineKind>,
     pub targets: BaselineTargets,
     pub replay: PruneReplayFlags<'a>,
+    /// The `--type-aware-require` flag of this command. The run uses it with
+    /// the `--type-aware` and `--type-aware-project` flags in `replay`.
+    pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
     pub production: crate::cli_production::ProductionModes,
     /// The run of the command line. The analyses read their configs from it.
     pub run: &'a fallow_engine::resolved_run::ResolvedRun,
@@ -166,6 +169,40 @@ struct FileOutcome {
     reason_code: Option<&'static str>,
     /// The mismatch of a `scope-mismatch` refusal, which has its own remedy.
     mismatch: Option<ScopeMismatch>,
+    /// The type-aware modes of a dead-code file and of the run.
+    type_aware: TypeAwareModes,
+}
+
+/// Whether the file and the run use type-aware analysis. Only a dead-code file
+/// records the mode, so both are `false` for the other kinds.
+#[derive(Clone, Copy, Default)]
+struct TypeAwareModes {
+    saved: bool,
+    run: bool,
+}
+
+impl TypeAwareModes {
+    fn of(kind: BaselineKind, content: Option<&str>, results: &CombinedResults) -> Self {
+        use fallow_types::semantic::SemanticAnalysisMode;
+        if kind != BaselineKind::DeadCode {
+            return Self::default();
+        }
+        let saved = content
+            .and_then(fallow_engine::baseline::saved_dead_code_identity)
+            .is_some_and(|identity| identity.mode == SemanticAnalysisMode::TypeAware);
+        let run = results
+            .check
+            .as_ref()
+            .and_then(|check| check.type_aware_meta.as_ref())
+            .and_then(|meta| meta.identity.as_ref())
+            .is_some_and(|identity| identity.mode == SemanticAnalysisMode::TypeAware);
+        Self { saved, run }
+    }
+
+    /// The flag that keeps the type-aware mode of the run in a printed command.
+    const fn run_flag(self) -> &'static str {
+        if self.run { " --type-aware" } else { "" }
+    }
 }
 
 /// How the mode of a refused file differs from the run.
@@ -205,17 +242,20 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
         .targets
         .iter()
         .map(|(kind, path)| {
-            let pruned = match fallow_engine::saved_file::read_saved_file(opts.root, path) {
-                Ok(content) => prune_one(kind, &content, &results, opts),
+            let content = fallow_engine::saved_file::read_saved_file(opts.root, path);
+            let pruned = match &content {
+                Ok(content) => prune_one(kind, content, &results, opts),
                 Err(error) => Err(PruneFailure::Unreadable(error.to_string())),
             };
-            outcome_for(
+            let mut outcome = outcome_for(
                 kind,
                 path.to_path_buf(),
                 pruned,
                 opts.check,
                 run_mode(kind, &results, opts),
-            )
+            );
+            outcome.type_aware = TypeAwareModes::of(kind, content.as_deref().ok(), &results);
+            outcome
         })
         .collect();
     if !opts.check {
@@ -275,9 +315,10 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
         workspace: None,
         changed_workspaces: None,
         group_by: None,
-        type_aware: None,
-        type_aware_projects: &[],
-        type_aware_require: None,
+        type_aware: opts.replay.type_aware,
+        type_aware_projects: opts.replay.type_aware_projects,
+        type_aware_require: opts.type_aware_require,
+        keep_syntactic_results: opts.targets.dead_code.is_some(),
         explain: false,
         explain_skipped: false,
         performance: false,
@@ -329,11 +370,19 @@ fn prune_one(
                 .as_ref()
                 .and_then(|meta| meta.identity.clone())
                 .unwrap_or_default();
+            let judge = fallow_engine::baseline::dead_code_prune_judge(
+                content,
+                &fallow_engine::baseline::DeadCodePruneRun {
+                    results: &check.results,
+                    identity: &identity,
+                    syntactic_results: check.syntactic_results.as_ref(),
+                },
+            );
             fallow_engine::baseline::prune_dead_code_baseline(
                 content,
-                &check.results,
+                judge.results,
                 root,
-                &identity,
+                &judge.identity,
                 BaselineMode {
                     production: check.config.production,
                     include_entry_exports: check.config.include_entry_exports,
@@ -431,6 +480,7 @@ fn outcome_for(
                 reason: None,
                 reason_code: None,
                 mismatch: None,
+                type_aware: TypeAwareModes::default(),
             }
         }
         Err(failure) => {
@@ -468,6 +518,7 @@ fn outcome_for(
                 reason: Some(reason),
                 reason_code,
                 mismatch,
+                type_aware: TypeAwareModes::default(),
             }
         }
     }
@@ -576,7 +627,12 @@ fn append_path(command: &mut String, flag: &str, path: &Path) {
 /// The command that saves this file again. It keeps the mode of the run, so
 /// the new file records the mode that this prune compared in.
 fn save_command(outcome: &FileOutcome, root: &Path, mode: BaselineMode) -> String {
-    let mut command = format!("fallow {}{}", outcome.kind.as_str(), mode.flags());
+    let mut command = format!(
+        "fallow {}{}{}",
+        outcome.kind.as_str(),
+        mode.flags(),
+        outcome.type_aware.run_flag()
+    );
     append_path(
         &mut command,
         "--save-baseline",
@@ -586,10 +642,16 @@ fn save_command(outcome: &FileOutcome, root: &Path, mode: BaselineMode) -> Strin
 }
 
 /// The command that prunes one refused file in the mode that the file records.
-fn prune_in_saved_mode(outcome: &FileOutcome, root: &Path, saved: BaselineMode) -> String {
+fn prune_in_saved_mode(
+    outcome: &FileOutcome,
+    root: &Path,
+    saved: BaselineMode,
+    type_aware: bool,
+) -> String {
     let mut command = format!(
-        "fallow baselines prune{} --only {}",
+        "fallow baselines prune{}{} --only {}",
         saved.flags(),
+        if type_aware { " --type-aware" } else { "" },
         outcome.kind.as_str()
     );
     append_path(
@@ -657,10 +719,28 @@ fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
 /// because it can record findings that the file did not hold.
 fn mismatch_remedy(outcome: &FileOutcome, root: &Path, mismatch: ScopeMismatch) -> MismatchRemedy {
     if mismatch.run_only.is_empty() {
-        MismatchRemedy::Prune(prune_in_saved_mode(outcome, root, mismatch.saved()))
+        MismatchRemedy::Prune(prune_in_saved_mode(
+            outcome,
+            root,
+            mismatch.saved(),
+            outcome.type_aware.run,
+        ))
     } else {
         MismatchRemedy::Save(save_command(outcome, root, mismatch.resave()))
     }
+}
+
+/// The prune command for a type-aware file that a syntactic run refused. A save
+/// in the mode of the run would drop the type-aware mode of the file.
+fn type_aware_prune_remedy(
+    outcome: &FileOutcome,
+    root: &Path,
+    mode: BaselineMode,
+) -> Option<String> {
+    (outcome.reason_code == Some("incompatible-identity")
+        && outcome.type_aware.saved
+        && !outcome.type_aware.run)
+        .then(|| prune_in_saved_mode(outcome, root, mode, true))
 }
 
 enum MismatchRemedy {
@@ -807,6 +887,16 @@ fn prune_actions(
             });
             continue;
         }
+        if let Some(command) = type_aware_prune_remedy(outcome, root, mode_flags) {
+            actions.push(serde_json::json!({
+                "type": "prune-baselines",
+                "auto_fixable": false,
+                "description": "Prune this baseline with type-aware analysis, the mode that it was saved in",
+                "path": display_path(&outcome.path, root),
+                "command": command,
+            }));
+            continue;
+        }
         actions.push(serde_json::json!({
             "type": "resave-baseline",
             "auto_fixable": false,
@@ -845,9 +935,14 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
                             format!("Review the findings, then save it again with: {command}")
                         }
                     },
-                    None => format!(
-                        "Save it again with: {}",
-                        save_command(outcome, root, opts.mode_flags)
+                    None => type_aware_prune_remedy(outcome, root, opts.mode_flags).map_or_else(
+                        || {
+                            format!(
+                                "Save it again with: {}",
+                                save_command(outcome, root, opts.mode_flags)
+                            )
+                        },
+                        |command| format!("Run: {command}"),
                     ),
                 };
                 eprintln!(
@@ -993,6 +1088,7 @@ mod tests {
             reason: None,
             reason_code: None,
             mismatch: None,
+            type_aware: TypeAwareModes::default(),
         }
     }
 

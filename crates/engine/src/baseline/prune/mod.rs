@@ -23,6 +23,11 @@ use super::{
 use crate::duplicates::{CloneFingerprintSet, DuplicationReport};
 use crate::saved_file::json_error_position;
 
+mod judge;
+pub use judge::{
+    DeadCodePruneJudge, DeadCodePruneRun, dead_code_prune_judge, saved_dead_code_identity,
+};
+
 /// One baseline entry that matched no current finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrunedEntry {

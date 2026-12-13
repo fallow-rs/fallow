@@ -758,3 +758,128 @@ fn prune_refuses_a_file_with_unknown_fields() {
         ]))
     );
 }
+
+fn type_aware_identity(
+    capabilities: &[fallow_types::semantic::SemanticCapability],
+) -> SemanticAnalysisIdentity {
+    SemanticAnalysisIdentity {
+        mode: fallow_types::semantic::SemanticAnalysisMode::TypeAware,
+        semantic_schema_version: 3,
+        capabilities: capabilities.to_vec(),
+        project_config_hash: "sha256:project".to_owned(),
+        backend_family: "typescript-go".to_owned(),
+        ..SemanticAnalysisIdentity::default()
+    }
+}
+
+fn content_with_identity(
+    results: &crate::results::AnalysisResults,
+    identity: SemanticAnalysisIdentity,
+) -> String {
+    serde_json::to_string_pretty(&BaselineData::from_results_with_identity(
+        results,
+        Path::new(ROOT),
+        identity,
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_syntactic_file_is_judged_with_the_findings_before_the_type_aware_pass() {
+    use fallow_types::semantic::SemanticCapability::SymbolUse;
+    let syntactic = make_results();
+    let refined = crate::results::AnalysisResults::default();
+    let run_identity = type_aware_identity(&[SymbolUse]);
+    let content = dead_code_content(&syntactic);
+    let run = DeadCodePruneRun {
+        results: &refined,
+        identity: &run_identity,
+        syntactic_results: Some(&syntactic),
+    };
+
+    let judge = dead_code_prune_judge(&content, &run);
+    assert!(std::ptr::eq(judge.results, &raw const syntactic));
+    let pruned = prune_dead_code_baseline(
+        &content,
+        judge.results,
+        Path::new(ROOT),
+        &judge.identity,
+        fallow_output::BaselineMode::default(),
+    )
+    .unwrap();
+    assert!(pruned.removed.is_empty(), "no entry of the file is stale");
+
+    let without_syntactic = DeadCodePruneRun {
+        syntactic_results: None,
+        ..run
+    };
+    let judge = dead_code_prune_judge(&content, &without_syntactic);
+    assert_eq!(
+        prune_dead_code_baseline(
+            &content,
+            judge.results,
+            Path::new(ROOT),
+            &judge.identity,
+            fallow_output::BaselineMode::default(),
+        )
+        .unwrap_err()
+        .code(),
+        "incompatible-identity"
+    );
+}
+
+#[test]
+fn a_type_aware_file_with_fewer_capabilities_is_judged_with_the_run() {
+    use fallow_types::semantic::SemanticCapability::{ApiSurface, SymbolUse};
+    let results = make_results();
+    let run_identity = type_aware_identity(&[SymbolUse, ApiSurface]);
+    let run = DeadCodePruneRun {
+        results: &results,
+        identity: &run_identity,
+        syntactic_results: None,
+    };
+
+    let narrower = content_with_identity(&results, type_aware_identity(&[ApiSurface]));
+    let judge = dead_code_prune_judge(&narrower, &run);
+    assert!(std::ptr::eq(judge.results, &raw const results));
+    assert!(
+        prune_dead_code_baseline(
+            &narrower,
+            judge.results,
+            Path::new(ROOT),
+            &judge.identity,
+            fallow_output::BaselineMode::default(),
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_file_with_capabilities_that_the_run_lacks_is_still_refused() {
+    use fallow_types::semantic::SemanticCapability::{ApiSurface, SymbolUse};
+    let results = make_results();
+    let syntactic_run = SemanticAnalysisIdentity::syntactic();
+    let narrow_run = type_aware_identity(&[ApiSurface]);
+    let type_aware_file =
+        content_with_identity(&results, type_aware_identity(&[SymbolUse, ApiSurface]));
+    for run_identity in [&syntactic_run, &narrow_run] {
+        let run = DeadCodePruneRun {
+            results: &results,
+            identity: run_identity,
+            syntactic_results: Some(&results),
+        };
+        let judge = dead_code_prune_judge(&type_aware_file, &run);
+        assert_eq!(
+            prune_dead_code_baseline(
+                &type_aware_file,
+                judge.results,
+                Path::new(ROOT),
+                &judge.identity,
+                fallow_output::BaselineMode::default(),
+            )
+            .unwrap_err()
+            .code(),
+            "incompatible-identity"
+        );
+    }
+}

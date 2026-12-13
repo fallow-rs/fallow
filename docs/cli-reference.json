@@ -4437,6 +4437,10 @@
           },
           {
             "status": "supported",
+            "command": "baselines"
+          },
+          {
+            "status": "supported",
             "command": "decision-surface"
           },
           {
