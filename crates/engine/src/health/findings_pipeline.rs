@@ -104,19 +104,25 @@ pub(super) fn prepare_health_findings(
         baseline_scope_reasons(&input),
         &mut threshold_state_tracker,
     )?;
+    let whole_project = should_emit_no_match_threshold_overrides(
+        input.opts,
+        input.changed_files,
+        input.ws_roots,
+        input.diff_index,
+    );
     threshold_state_tracker.record_no_match_entries(
         threshold_resolver,
-        should_emit_no_match_threshold_overrides(
-            input.opts,
-            input.changed_files,
-            input.ws_roots,
-            input.diff_index,
-        ),
+        whole_project,
+        input.enforce_crap && input.score_output.is_some(),
     );
+    let mut threshold_overrides = threshold_state_tracker.into_rows();
+    // Production mode drops test, story and dev files before analysis, so an
+    // entry for such a file reads `no_match` on a project where it is in use.
+    threshold_overrides.judged = whole_project && !input.config.production;
 
     Ok(HealthFindingsData {
         findings: collected.findings,
-        threshold_overrides: threshold_state_tracker.into_rows(),
+        threshold_overrides,
         files_analyzed: collected.files_analyzed,
         total_functions: collected.total_functions,
         complexity_ms: collected.complexity_ms,

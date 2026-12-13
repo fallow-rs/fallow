@@ -366,10 +366,29 @@ pub struct HealthGateOptions {
     /// `parse-error` gate). Set from `--fail-on-parse-error`; the CLI adds the
     /// `failOnParseError` config key before the gate is evaluated.
     pub fail_on_parse_error: bool,
+    /// The `stale-threshold-override` gate. `None` leaves the choice to the
+    /// `health.failOnStaleThresholdOverride` config key; the CLI resolves the
+    /// key into this field before the gate is evaluated.
+    pub stale_threshold_override: Option<fallow_config::FailOnStaleThresholdOverride>,
     /// Raise every `warn` complexity finding to `error`, for
     /// `--fail-on-issues`. Dead-code `warn` findings are raised the same way,
     /// so every finding of such a run fails it.
     pub fail_on_issues: bool,
+}
+
+impl HealthGateOptions {
+    /// The level of the `stale-threshold-override` gate: the flag value when
+    /// a flag set one, else the `health.failOnStaleThresholdOverride` key.
+    /// `None` when the gate is off.
+    #[must_use]
+    fn stale_threshold_override_level(
+        &self,
+        health: &fallow_config::HealthConfig,
+    ) -> Option<fallow_config::StaleThresholdOverrideLevel> {
+        self.stale_threshold_override
+            .or(health.fail_on_stale_threshold_override)
+            .and_then(fallow_config::FailOnStaleThresholdOverride::level)
+    }
 }
 
 /// Input for deriving effective health sections from command-neutral flags.

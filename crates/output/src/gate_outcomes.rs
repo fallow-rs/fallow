@@ -161,6 +161,17 @@ pub enum GateName {
     /// review brief, which never fails a run. `skipped` in a shallow clone
     /// whose auto-detected base is HEAD.
     GuardrailWeakening,
+    /// `health --fail-on-stale-threshold-override` or the
+    /// `health.failOnStaleThresholdOverride` config key: a
+    /// `thresholdOverrides` entry is out of date. At level `no-match`, an
+    /// entry fails when it matches no analyzed file or function. At level
+    /// `stale`, an entry also fails when its ceilings for one threshold
+    /// dimension change no result on every unit that it matches. `observed`
+    /// is the number of failing entries, `threshold` is zero, and
+    /// `threshold_label` is the level. `threshold_overrides[]` holds the rows
+    /// of each entry. `skipped` when the run analyzed part of the project
+    /// (`--changed-since`, `--workspace`, a diff, or production mode).
+    StaleThresholdOverride,
 }
 
 impl GateName {
@@ -171,7 +182,7 @@ impl GateName {
     /// the emitter rather than against a hand-kept list. A new variant belongs
     /// here as well as in [`Self::as_str`], whose match will not compile until
     /// it is named.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::ErrorSeverityFindings,
         Self::Regression,
         Self::StaleBaseline,
@@ -192,6 +203,7 @@ impl GateName {
         Self::MutationMinScore,
         Self::MutationMinCoverage,
         Self::GuardrailWeakening,
+        Self::StaleThresholdOverride,
     ];
 
     /// The kebab-case key this gate serializes as, for prose and lookups
@@ -219,6 +231,7 @@ impl GateName {
             Self::MutationMinScore => "mutation-min-score",
             Self::MutationMinCoverage => "mutation-min-coverage",
             Self::GuardrailWeakening => "guardrail-weakening",
+            Self::StaleThresholdOverride => "stale-threshold-override",
         }
     }
 }
@@ -285,11 +298,7 @@ mod tests {
                 "{description}"
             );
         }
-        assert!(
-            description.contains(
-                "`mutation-min-score`, `mutation-min-coverage` and `guardrail-weakening`."
-            )
-        );
+        assert!(description.contains("`guardrail-weakening` and `stale-threshold-override`."));
     }
 
     #[test]

@@ -1662,6 +1662,7 @@ mod tests {
             coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
+            judged_threshold_overrides: None,
         };
         crate::health::HealthResult {
             analysis,

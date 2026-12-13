@@ -1761,6 +1761,17 @@
           "description": "Apply `fallow-override-threshold-next-line` comments in source files\n(default: `true`).\n\nThese comments set health ceilings for the function on the next line,\nfor example\n`// fallow-override-threshold-next-line maxCognitive=40 -- reason`. Set\nto `false` to require all exceptions in `thresholdOverrides`; inline\noverride comments then have no effect and appear in the report as\n`disabled`.",
           "type": "boolean",
           "default": true
+        },
+        "failOnStaleThresholdOverride": {
+          "description": "Fail `fallow health` when a `thresholdOverrides` entry is out of date\n(default: `false`).\n\n`true` or `\"no-match\"` fails the run when an entry matches no analyzed\nfile or function. `\"stale\"` also fails the run when an entry changes\nno result for a threshold dimension: on every unit that it matches, the\nunit gives the same result with the global thresholds. The\n`stale-threshold-override` entry of `gate_outcomes` reports the result.\nA run that analyzes part of the project (`--changed-since`,\n`--workspace`, a diff, or production mode) skips the gate. Inline\n`fallow-override-threshold-next-line` comments are not checked. The\n`--fail-on-stale-threshold-override` and\n`--no-fail-on-stale-threshold-override` flags override this key. Older\nfallow versions reject this key as unknown, so pair it with\n`minimumVersion`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailOnStaleThresholdOverride"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -1967,6 +1978,34 @@
         }
       },
       "additionalProperties": false
+    },
+    "FailOnStaleThresholdOverride": {
+      "description": "Value of `health.failOnStaleThresholdOverride`: `true` is the same as\n`\"no-match\"`, and `false` turns the gate off.",
+      "anyOf": [
+        {
+          "description": "`true` for the `no-match` level, `false` for no gate.",
+          "type": "boolean"
+        },
+        {
+          "description": "The level of the gate.",
+          "$ref": "#/$defs/StaleThresholdOverrideLevel"
+        }
+      ]
+    },
+    "StaleThresholdOverrideLevel": {
+      "description": "Which `thresholdOverrides` entries fail the `stale-threshold-override`\ngate.",
+      "oneOf": [
+        {
+          "description": "An entry that matches no analyzed file or function.",
+          "type": "string",
+          "const": "no-match"
+        },
+        {
+          "description": "An entry that matches no analyzed file or function, or that changes no\nresult for one of its threshold dimensions.",
+          "type": "string",
+          "const": "stale"
+        }
+      ]
     },
     "TypeAwareConfig": {
       "description": "Shared opt-in configuration for type-aware analysis.",

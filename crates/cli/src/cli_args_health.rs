@@ -38,6 +38,28 @@ impl HealthSeverityCli {
     }
 }
 
+/// CLI value of `--fail-on-stale-threshold-override`, mirroring
+/// `fallow_config::StaleThresholdOverrideLevel`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum StaleThresholdOverrideLevelArg {
+    /// Fail on an entry that matches no analyzed file or function. A bare
+    /// `--fail-on-stale-threshold-override` gives this value.
+    NoMatch,
+    /// Also fail on an entry that changes no result for one of its
+    /// threshold dimensions.
+    Stale,
+}
+
+impl StaleThresholdOverrideLevelArg {
+    /// Convert to the config level.
+    pub(crate) const fn to_config(self) -> fallow_config::StaleThresholdOverrideLevel {
+        match self {
+            Self::NoMatch => fallow_config::StaleThresholdOverrideLevel::NoMatch,
+            Self::Stale => fallow_config::StaleThresholdOverrideLevel::Stale,
+        }
+    }
+}
+
 /// Privacy mode for author emails emitted by `--ownership`.
 ///
 /// CLI mirror of [`fallow_config::EmailMode`]. Kept as a separate enum so

@@ -4897,6 +4897,27 @@
           ]
         },
         {
+          "name": "--fail-on-stale-threshold-override",
+          "type": "string",
+          "required": false,
+          "description": "Fail when a `health.thresholdOverrides` entry is out of date",
+          "long_description": "Fail when a `health.thresholdOverrides` entry is out of date.\n\n`no-match` (the default value) fails on an entry that matches no analyzed file or function. `stale` also fails on an entry that changes no result for one of its threshold dimensions. Write the value with `=`, for example `--fail-on-stale-threshold-override=stale`. The `stale-threshold-override` entry of `gate_outcomes` reports the result. A run that analyzes part of the project (`--changed-since`, `--workspace`, a diff, or production mode) skips the gate. Also configurable via `health.failOnStaleThresholdOverride`.",
+          "possible_values": [
+            "no-match",
+            "stale"
+          ]
+        },
+        {
+          "name": "--no-fail-on-stale-threshold-override",
+          "type": "bool",
+          "required": false,
+          "description": "Turn the stale-threshold-override gate off for this run, also when the config sets `health.failOnStaleThresholdOverride`",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--since",
           "type": "string",
           "required": false,

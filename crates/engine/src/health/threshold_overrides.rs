@@ -429,6 +429,10 @@ pub(super) struct ThresholdOverrideRows {
     pub(super) config: Vec<fallow_output::ThresholdOverrideState>,
     pub(super) inline: Vec<fallow_output::InlineThresholdOverrideState>,
     pub(super) inline_problems: Vec<fallow_output::InlineThresholdOverrideProblem>,
+    /// True when the run judged every config entry: it analyzed the whole
+    /// project outside production mode, so a `no_match` row means that the
+    /// entry matches no file or function of the project.
+    pub(super) judged: bool,
 }
 
 /// Dimensions a configured entry participates in, in serialization order.
@@ -791,10 +795,19 @@ impl ThresholdOverrideStateTracker {
         }
     }
 
+    /// Record a `no_match` row for each configured entry that matched no unit.
+    ///
+    /// `should_emit` is false on a run that analyzed only part of the project,
+    /// where an entry can match nothing only because its file was not
+    /// analyzed. `crap_evaluated` is false when the run computed no CRAP
+    /// score (`maxCrap: 0`, or no file scores). The CRAP recorder is then the
+    /// only path that can match a `maxCrap` entry, so the CRAP dimension
+    /// gets no `no_match` row: the run did not test it.
     pub(super) fn record_no_match_entries(
         &mut self,
         resolver: &ThresholdOverrideResolver,
         should_emit: bool,
+        crap_evaluated: bool,
     ) {
         if !should_emit {
             return;
@@ -818,7 +831,13 @@ impl ThresholdOverrideStateTracker {
                     .max_unit_size
                     .unwrap_or(resolver.global.unit_size),
             };
-            for dimension in configured_dimensions(entry.configured) {
+            for dimension in
+                configured_dimensions(entry.configured)
+                    .into_iter()
+                    .filter(|dimension| {
+                        crap_evaluated || *dimension != ThresholdOverrideDimension::Crap
+                    })
+            {
                 self.push_state(ThresholdOverrideStateInput {
                     status: fallow_output::ThresholdOverrideStatus::NoMatch,
                     override_index: entry.index,
@@ -1074,6 +1093,7 @@ impl ThresholdOverrideStateTracker {
             config: self.into_states(),
             inline,
             inline_problems,
+            judged: false,
         }
     }
 

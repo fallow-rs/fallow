@@ -7387,6 +7387,73 @@
           "negated_by": null
         },
         {
+          "id": "fail_on_stale_threshold_override",
+          "long": "--fail-on-stale-threshold-override",
+          "short": null,
+          "aliases": [],
+          "value_name": "LEVEL",
+          "value_names": [
+            "LEVEL"
+          ],
+          "value_optional": true,
+          "action": "set",
+          "takes_value": true,
+          "multiple": false,
+          "possible_values": [
+            {
+              "name": "no-match",
+              "aliases": [],
+              "help": "Fail on an entry that matches no analyzed file or function. A bare `--fail-on-stale-threshold-override` gives this value",
+              "hidden": false
+            },
+            {
+              "name": "stale",
+              "aliases": [],
+              "help": "Also fail on an entry that changes no result for one of its threshold dimensions",
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Fail when a `health.thresholdOverrides` entry is out of date",
+          "long_help": "Fail when a `health.thresholdOverrides` entry is out of date.\n\n`no-match` (the default value) fails on an entry that matches no analyzed file or function. `stale` also fails on an entry that changes no result for one of its threshold dimensions. Write the value with `=`, for example `--fail-on-stale-threshold-override=stale`. The `stale-threshold-override` entry of `gate_outcomes` reports the result. A run that analyzes part of the project (`--changed-since`, `--workspace`, a diff, or production mode) skips the gate. Also configurable via `health.failOnStaleThresholdOverride`.",
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Gates",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "no_fail_on_stale_threshold_override",
+          "long": "--no-fail-on-stale-threshold-override",
+          "short": null,
+          "aliases": [],
+          "value_name": null,
+          "value_names": [],
+          "value_optional": false,
+          "action": "set-true",
+          "takes_value": false,
+          "multiple": false,
+          "possible_values": [],
+          "default": null,
+          "env": null,
+          "help": "Turn the stale-threshold-override gate off for this run, also when the config sets `health.failOnStaleThresholdOverride`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Gates",
+          "required": false,
+          "conflicts_with": [
+            "--fail-on-stale-threshold-override"
+          ],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "since",
           "long": "--since",
           "short": null,

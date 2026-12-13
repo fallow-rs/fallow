@@ -274,6 +274,13 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     /// not narrowed by changed files. Callers size a `changed-since` scope
     /// from it.
     pub changed_files_analyzed: Option<Vec<std::path::PathBuf>>,
+    /// The `thresholdOverrides` rows of a run that judged every configured
+    /// entry, also when `--score` leaves the rows out of `report`. `None` when
+    /// the `stale-threshold-override` gate is off, and when the run analyzed
+    /// only part of the project (a changed-file set, a workspace, a diff, or
+    /// production mode). There an entry can match nothing only because its
+    /// file was not analyzed. The gate reads this field.
+    pub judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
 }
 
 impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
@@ -296,6 +303,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
             coverage_gaps_has_error_findings: self.coverage_gaps_has_error_findings,
             should_fail_on_coverage_gaps: self.should_fail_on_coverage_gaps,
             changed_files_analyzed: self.changed_files_analyzed,
+            judged_threshold_overrides: self.judged_threshold_overrides,
         }
     }
 }
@@ -340,6 +348,7 @@ mod tests {
             should_fail_on_coverage_gaps: true,
             type_aware_meta: None,
             changed_files_analyzed: None,
+            judged_threshold_overrides: None,
         };
 
         let neutral = result.without_group_resolver();
