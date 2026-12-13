@@ -1840,6 +1840,7 @@ mod drizzle;
 mod dumi;
 mod egg;
 mod electron;
+mod eleventy;
 mod ember;
 mod entry_point_roles;
 mod eslint;
