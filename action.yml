@@ -8,7 +8,7 @@ branding:
 
 inputs:
   command:
-    description: 'Command to run: dead-code (unused code), architecture (import cycles, boundaries and policy rules), dupes (code duplication), health (complexity), audit (changed-file quality gate), security (security candidates), fix (auto-remove unused code). Default runs all analyses. Legacy alias: check = dead-code.'
+    description: 'Command to run: dead-code (unused code), architecture (import cycles, boundaries and policy rules), dupes (code duplication), health (complexity), audit (changed-code check), security (security candidates), fix (auto-remove unused code). Default runs all analyses. Legacy alias: check = dead-code.'
     required: false
     default: ''
   root:
@@ -43,11 +43,11 @@ inputs:
     required: false
     default: 'false'
   fail-on-issues:
-    description: 'Exit with code 1 if issues are found. This gates on the issue count only. For dead-code, check, architecture and the dead-code part of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the issues output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-issues: false stays a reporting configuration.'
+    description: 'Exit with code 1 if fallow reports findings that fail the run. This gates on the finding count only. For dead-code, check, architecture and the dead-code part of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the `issues` output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-issues: false stays a reporting configuration.'
     required: false
     default: 'true'
   changed-since:
-    description: 'Only report issues in files changed since this git ref (requires fetch-depth: 0)'
+    description: 'Only report findings in files changed since this git ref (requires fetch-depth: 0)'
     required: false
   auto-changed-since:
     description: 'Automatically scope analysis to changed files in PR context using the base SHA (requires fetch-depth: 0). Ignored when changed-since is explicitly set.'
@@ -57,7 +57,7 @@ inputs:
     description: 'Path to baseline file for comparison. Used by dead-code, architecture, dupes, health and the combined run. On the combined run it holds the dead-code baseline only: use health-baseline and dupes-baseline for the other two analyses. The fix, audit and security commands reject it with exit 2 (audit uses dead-code-baseline, health-baseline and dupes-baseline).'
     required: false
   save-baseline:
-    description: 'Save current results as a baseline file. Used by dead-code, architecture, dupes, health and the combined run. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The fix, audit and security commands reject it with exit 2.'
+    description: 'Save the current findings as a baseline file. Used by dead-code, architecture, dupes, health and the combined run. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
     description: 'Fail the job when the loaded baseline has entries that match nothing this run. The staleness warning itself needs no input: any run that loads a baseline reports it, and a run scoped to changed files re-reads the baseline over the whole project first, because a scoped run cannot judge a whole-project baseline. This input only decides whether that verdict fails the job. A baseline that the baselines section of the fallow config names counts the same as the baseline input. On the combined run it also judges health-baseline and dupes-baseline, and the health and dupes keys of that section. When the run still cannot judge the baseline (`production`, `workspace`, `changed-workspaces`, or a positional path passed through `args`) it warns and stands down instead of passing silently. Independent of `fail-on-issues`.'
@@ -149,24 +149,24 @@ inputs:
     required: false
     default: 'mild'
   min-tokens:
-    description: 'Minimum token count for a clone (dupes command)'
+    description: 'Minimum token count for a clone group (dupes command)'
     required: false
   min-lines:
-    description: 'Minimum line count for a clone (dupes command)'
+    description: 'Minimum line count for a clone group (dupes command)'
     required: false
   threshold:
     description: 'Fail if duplication exceeds this percentage (dupes command, 0 = no limit)'
     required: false
   skip-local:
-    description: 'Only report cross-directory duplicates (dupes command). `true` passes `--skip-local`. `false` keeps the config value `duplicates.skipLocal`, which is off by default.'
+    description: 'Only report clone groups with instances in different directories (dupes command). `true` passes `--skip-local`. `false` keeps the config value `duplicates.skipLocal`, which is off by default.'
     required: false
     default: 'false'
   cross-language:
-    description: 'Strip TypeScript type annotations for TS<->JS clone matching (dupes command). `true` passes `--cross-language`. `false` keeps the config value `duplicates.crossLanguage`, which is off by default.'
+    description: 'Strip TypeScript type annotations to find clone groups across TypeScript and JavaScript files (dupes command). `true` passes `--cross-language`. `false` keeps the config value `duplicates.crossLanguage`, which is off by default.'
     required: false
     default: 'false'
   ignore-imports:
-    description: 'Exclude import declarations from clone detection (dupes command). `true` passes `--ignore-imports`. `false` keeps the config value `duplicates.ignoreImports`, which excludes imports by default.'
+    description: 'Exclude import declarations from duplication detection (dupes command). `true` passes `--ignore-imports`. `false` keeps the config value `duplicates.ignoreImports`, which excludes imports by default.'
     required: false
     default: 'false'
   # Workspace
@@ -296,18 +296,18 @@ inputs:
     required: false
   # Regression detection
   fail-on-regression:
-    description: 'Exit with code 1 if issue counts regressed compared to baseline (dead-code and architecture commands)'
+    description: 'Exit with code 1 if the total finding count is higher than the regression baseline by more than the tolerance (dead-code and architecture commands, and the combined run)'
     required: false
     default: 'false'
   tolerance:
-    description: 'Allowed regression tolerance before failing (e.g. "2%" or "5") (dead-code and architecture commands)'
+    description: 'Allowed regression tolerance before failing (e.g. "2%" or "5") (dead-code and architecture commands, and the combined run)'
     required: false
     default: '0'
   regression-baseline:
-    description: 'Path to regression baseline file for comparison (dead-code and architecture commands)'
+    description: 'Path to regression baseline file for comparison (dead-code and architecture commands, and the combined run)'
     required: false
   save-regression-baseline:
-    description: 'Save current results as a regression baseline file (dead-code and architecture commands)'
+    description: 'Save the current finding counts as a regression baseline file (dead-code and architecture commands, and the combined run)'
     required: false
   # Fix-specific inputs
   dry-run:
@@ -360,7 +360,7 @@ outputs:
     description: 'Path to SARIF results file'
     value: ${{ steps.analyze.outputs.sarif }}
   issues:
-    description: 'Number of issues (dead-code and architecture), clone groups (dupes), security candidates (security), introduced findings counted by the audit verdict (audit), or fixes proposed/applied (fix). Audit count is gate-aware: with `gate: new-only` (default) it sums attribution.*_introduced, plus attribution.complexity_worsened when `worsened: error`; with `gate: all` it sums summary.* totals. Security count is gate-aware when `security-gate` is set. For audit, prefer `outputs.verdict` for severity-aware gating.'
+    description: 'Number of findings (dead-code and architecture), clone groups (dupes), security candidates (security), findings that the audit gate counts (audit), or fixes proposed/applied (fix). Audit count is gate-aware: with `gate: new-only` (default) it sums attribution.*_introduced, plus attribution.complexity_worsened when `worsened: error`; with `gate: all` it sums summary.* totals. Security count is gate-aware when `security-gate` is set. For audit, prefer `outputs.verdict` for severity-aware gating.'
     value: ${{ steps.analyze.outputs.issues }}
   verdict:
     description: 'Audit verdict (pass/warn/fail). Empty when command is not audit. The threshold step gates on this for audit so warn-tier findings do not fail CI.'
