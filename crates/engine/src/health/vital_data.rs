@@ -369,8 +369,9 @@ fn load_health_trend_baseline(
     if !incompatible.is_empty() {
         return Err(HealthError::message(
             format!(
-                "health trend snapshot has an incompatible analysis identity ({}). {}",
+                "health trend snapshot has an incompatible analysis identity ({}).{} {}",
                 incompatible.join(", "),
+                fallow_types::semantic::incompatible_identity_advice(&incompatible),
                 trend_snapshot_repair(opts),
             ),
             2,

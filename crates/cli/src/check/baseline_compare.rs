@@ -37,8 +37,9 @@ pub(super) fn load_and_compare_baseline(
         }
         DeadCodeBaselineError::IncompatibleIdentity(fields) => emit_input_error(
             &format!(
-                "baseline analysis identity is incompatible in: {}. Regenerate it with: {}",
+                "baseline analysis identity is incompatible in: {}.{} Regenerate it with: {}",
                 fields.join(", "),
+                fallow_types::semantic::incompatible_identity_advice(&fields),
                 regenerate_command(io, baseline_path),
             ),
             io.output,
