@@ -2073,7 +2073,7 @@ fn run_plugins(
         &registry,
         config,
         root_pkg,
-        &file_paths,
+        (&file_paths, workspaces),
         candidate_index.as_ref(),
     )?;
 
@@ -2134,11 +2134,11 @@ fn run_root_plugins(
     registry: &plugins::PluginRegistry,
     config: &ResolvedConfig,
     root_pkg: Option<&PackageJson>,
-    file_paths: &[std::path::PathBuf],
+    (file_paths, workspaces): (&[std::path::PathBuf], &[fallow_config::WorkspaceInfo]),
     candidate_index: Option<&plugins::registry::ConfigCandidateIndex>,
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
     let root_config_search_roots =
-        config_search_roots::collect_config_search_roots(&config.root, file_paths);
+        config_search_roots::collect_config_search_roots(config, file_paths, workspaces);
     let root_config_search_root_refs: Vec<&Path> = root_config_search_roots
         .iter()
         .map(std::path::PathBuf::as_path)

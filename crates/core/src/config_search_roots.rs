@@ -3,10 +3,35 @@
 use std::path::{Path, PathBuf};
 
 /// The directories that the root plugin run searches for config files: the
-/// project root and each directory above a discovered file.
-pub fn collect_config_search_roots(root: &Path, file_paths: &[PathBuf]) -> Vec<PathBuf> {
+/// project root, each directory above a discovered file, and each workspace
+/// root. A workspace that holds only a manifest and a config file has no
+/// discovered file, but its config still names the packages of its manifest.
+///
+/// Production mode skips the workspace roots. It has no candidate index, so a
+/// search root is a walk of the disk that ignores `.gitignore`, and it turns
+/// the unused devDependency check off.
+pub fn collect_config_search_roots(
+    config: &fallow_config::ResolvedConfig,
+    file_paths: &[PathBuf],
+    workspaces: &[fallow_config::WorkspaceInfo],
+) -> Vec<PathBuf> {
+    let workspaces = if config.production { &[] } else { workspaces };
+    search_roots(&config.root, file_paths, workspaces)
+}
+
+fn search_roots(
+    root: &Path,
+    file_paths: &[PathBuf],
+    workspaces: &[fallow_config::WorkspaceInfo],
+) -> Vec<PathBuf> {
     let mut roots: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
     roots.insert(root.to_path_buf());
+    roots.extend(
+        workspaces
+            .iter()
+            .filter(|ws| ws.root.starts_with(root))
+            .map(|ws| ws.root.clone()),
+    );
 
     for file_path in file_paths {
         let mut current = file_path.parent();
@@ -34,12 +59,13 @@ mod tests {
     #[test]
     fn collect_config_search_roots_includes_file_ancestors_once() {
         let root = PathBuf::from("/repo");
-        let search_roots = collect_config_search_roots(
+        let search_roots = search_roots(
             &root,
             &[
                 root.join("apps/query/src/main.ts"),
                 root.join("packages/shared/lib/index.ts"),
             ],
+            &[],
         );
 
         assert_eq!(
