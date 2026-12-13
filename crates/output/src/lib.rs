@@ -349,13 +349,13 @@ pub use health_report::{CrapUnmatchedFunction, CrapUnmatchedReason, HealthReport
 pub use health_runtime_coverage::{
     OPTIMIZATION_TARGET_UNMATCHED_WARNING, RUNTIME_STALE_AFTER_DAYS, RuntimeCoverageAction,
     RuntimeCoverageBlastRadiusEntry, RuntimeCoverageCapturePolicy, RuntimeCoverageCaptureQuality,
-    RuntimeCoverageCloudContext, RuntimeCoverageConfidence, RuntimeCoverageCostBasis,
-    RuntimeCoverageDataSource, RuntimeCoverageDiscriminators, RuntimeCoverageEvidence,
-    RuntimeCoverageFinding, RuntimeCoverageHotPath, RuntimeCoverageImportanceEntry,
-    RuntimeCoverageMessage, RuntimeCoverageOptimizationTarget, RuntimeCoverageProvenance,
-    RuntimeCoverageReport, RuntimeCoverageReportVerdict, RuntimeCoverageRiskBand,
-    RuntimeCoverageSchemaVersion, RuntimeCoverageSignal, RuntimeCoverageSummary,
-    RuntimeCoverageVerdict, RuntimeCoverageWatermark,
+    RuntimeCoverageCloudContext, RuntimeCoverageConfidence, RuntimeCoverageConfidenceCap,
+    RuntimeCoverageCostBasis, RuntimeCoverageDataSource, RuntimeCoverageDiscriminators,
+    RuntimeCoverageEvidence, RuntimeCoverageFinding, RuntimeCoverageHotPath,
+    RuntimeCoverageImportanceEntry, RuntimeCoverageMessage, RuntimeCoverageOptimizationTarget,
+    RuntimeCoverageProvenance, RuntimeCoverageReport, RuntimeCoverageReportVerdict,
+    RuntimeCoverageRiskBand, RuntimeCoverageSchemaVersion, RuntimeCoverageSignal,
+    RuntimeCoverageSummary, RuntimeCoverageVerdict, RuntimeCoverageWatermark,
 };
 pub use health_scores::{
     COGNITIVE_EXTRACTION_THRESHOLD, ClockProvenance, ClockSource, ComplexityViolation,

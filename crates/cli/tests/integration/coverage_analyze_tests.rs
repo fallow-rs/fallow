@@ -13,6 +13,13 @@ use crate::common::{fallow_bin, fixture_path, parse_json};
 use crate::http_stub::{accept_expected, read_request};
 
 fn serve_once(body: &'static str) -> (String, Arc<Mutex<String>>, thread::JoinHandle<()>) {
+    serve_once_status("200 OK", body)
+}
+
+fn serve_once_status(
+    status: &'static str,
+    body: &'static str,
+) -> (String, Arc<Mutex<String>>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
     let addr = listener.local_addr().expect("mock addr");
     let request = Arc::new(Mutex::new(String::new()));
@@ -21,7 +28,7 @@ fn serve_once(body: &'static str) -> (String, Arc<Mutex<String>>, thread::JoinHa
         let mut stream = accept_expected(&listener, 1);
         *captured.lock().expect("capture lock") = read_request(&mut stream);
         let response = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}",
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}",
             body.len(),
             body
         );
@@ -608,5 +615,174 @@ fn coverage_analyze_refuses_an_unsupported_format_before_it_opens_the_output_fil
     assert_eq!(
         std::fs::read_to_string(&report).expect("report"),
         "previous report"
+    );
+}
+
+const CONFIDENCE_CAP_BODY: &str = r#"{
+  "data": {
+    "repo": "acme/web",
+    "window": { "period_days": 30 },
+    "confidence_cap": {
+      "max": "medium",
+      "reasons": ["deployment_younger_than_6h", "trace_count_below_minimum"]
+    },
+    "summary": {
+      "trace_count": 100,
+      "deployments_seen": 1,
+      "functions_tracked": 1,
+      "functions_hit": 0,
+      "functions_unhit": 1,
+      "functions_untracked": 0,
+      "coverage_percent": 0,
+      "last_received_at": "2026-12-13T10:00:00.000Z"
+    },
+    "functions": [{
+      "file_path": "src/covered.ts",
+      "function_name": "covered",
+      "line_number": 1,
+      "start_line": 1,
+      "end_line": 3,
+      "hit_count": 0,
+      "tracking_state": "never_called",
+      "never_called_source": "runtime_observed",
+      "deployments_observed": 1
+    }],
+    "warnings": []
+  }
+}"#;
+
+#[test]
+fn coverage_analyze_cloud_applies_confidence_cap_in_json() {
+    let (endpoint, _request, handle) = serve_once(CONFIDENCE_CAP_BODY);
+    let output = std::process::Command::new(fallow_bin())
+        .args([
+            "coverage",
+            "analyze",
+            "--cloud",
+            "--repo",
+            "acme/web",
+            "--api-endpoint",
+            &endpoint,
+            "--format",
+            "json",
+            "--root",
+        ])
+        .arg(fixture_path("coverage-gaps"))
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "")
+        .env("FALLOW_API_KEY", "fallow_live_test")
+        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+        .output()
+        .expect("run fallow");
+    handle.join().expect("server joins");
+    let command_output = crate::common::CommandOutput::from_process(output);
+    assert_eq!(command_output.code, 0, "stderr={}", command_output.stderr);
+    let json = parse_json(&command_output);
+    assert_eq!(
+        json.pointer("/runtime_coverage/findings/0/confidence")
+            .and_then(serde_json::Value::as_str),
+        Some("medium")
+    );
+    assert_eq!(
+        json.pointer("/runtime_coverage/findings/0/verdict")
+            .and_then(serde_json::Value::as_str),
+        Some("review_required")
+    );
+    assert_eq!(
+        json.pointer("/runtime_coverage/summary/confidence_cap/max")
+            .and_then(serde_json::Value::as_str),
+        Some("medium")
+    );
+    assert_eq!(
+        json.pointer("/runtime_coverage/cloud_context/confidence_cap/max")
+            .and_then(serde_json::Value::as_str),
+        Some("medium")
+    );
+}
+
+#[test]
+fn coverage_analyze_cloud_prints_confidence_cap_reasons_in_human_output() {
+    let (endpoint, _request, handle) = serve_once(CONFIDENCE_CAP_BODY);
+    let output = std::process::Command::new(fallow_bin())
+        .args([
+            "coverage",
+            "analyze",
+            "--cloud",
+            "--repo",
+            "acme/web",
+            "--api-endpoint",
+            &endpoint,
+            "--format",
+            "human",
+            "--root",
+        ])
+        .arg(fixture_path("coverage-gaps"))
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "")
+        .env("FALLOW_API_KEY", "fallow_live_test")
+        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+        .output()
+        .expect("run fallow");
+    handle.join().expect("server joins");
+    let command_output = crate::common::CommandOutput::from_process(output);
+    assert_eq!(command_output.code, 0, "stderr={}", command_output.stderr);
+    assert!(
+        command_output.stdout.contains(
+            "confidence capped at medium (deployment observed for less than 6h, fewer than 10,000 production observations)"
+        ),
+        "stdout={}",
+        command_output.stdout
+    );
+}
+
+#[test]
+fn coverage_analyze_cloud_displays_unknown_project_candidates() {
+    let body = r#"{
+      "error": {
+        "code": "unknown_project",
+        "legacy_code": "repo_not_found",
+        "message": "No project \"acme/wrong\" in this organization.",
+        "param": "repo",
+        "retryable": false,
+        "candidates": [
+          { "repo": "my-service-api", "last_received_at": "2026-12-13T12:40:11Z" }
+        ]
+      }
+    }"#;
+    let (endpoint, _request, handle) = serve_once_status("404 Not Found", body);
+    let output = std::process::Command::new(fallow_bin())
+        .args([
+            "coverage",
+            "analyze",
+            "--cloud",
+            "--repo",
+            "acme/wrong",
+            "--api-endpoint",
+            &endpoint,
+            "--format",
+            "human",
+            "--root",
+        ])
+        .arg(fixture_path("coverage-gaps"))
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "")
+        .env("FALLOW_API_KEY", "fallow_live_test")
+        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+        .output()
+        .expect("run fallow");
+    handle.join().expect("server joins");
+    let command_output = crate::common::CommandOutput::from_process(output);
+    assert_ne!(command_output.code, 0);
+    assert!(
+        command_output
+            .stderr
+            .contains("my-service-api (last received 2026-12-13T12:40:11Z)"),
+        "stderr={}",
+        command_output.stderr
+    );
+    assert!(
+        command_output.stderr.contains("--repo <name>"),
+        "stderr={}",
+        command_output.stderr
     );
 }

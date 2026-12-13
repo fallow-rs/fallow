@@ -377,3 +377,181 @@ fn cloud_low_untracked_share_has_no_untracked_warning() {
 
     assert!(!warning_codes(&report).contains(&"high_untracked_ratio".to_owned()));
 }
+
+#[test]
+fn cloud_confidence_cap_caps_cold_code_confidence_without_changing_verdict() {
+    let body = json!({
+        "repo": "acme/web",
+        "window": { "period_days": 7 },
+        "confidence_cap": {
+            "max": "medium",
+            "reasons": ["deployment_younger_than_6h", "trace_count_below_minimum"]
+        },
+        "summary": {
+            "trace_count": 1000, "deployments_seen": 1, "functions_tracked": 2,
+            "functions_hit": 1, "functions_unhit": 1, "functions_untracked": 0,
+            "coverage_percent": 50.0
+        },
+        "functions": [
+            {
+                "file_path": "src/a.ts", "function_name": "oldFlow",
+                "line_number": 10, "start_line": 10, "end_line": 20,
+                "hit_count": 0, "tracking_state": "never_called",
+                "never_called_source": "runtime_observed", "deployments_observed": 1
+            }
+        ]
+    });
+    let snapshot: CloudRuntimeContext = serde_json::from_value(body).expect("body parses");
+    let report = report_json(&snapshot);
+
+    assert_eq!(report["findings"][0]["verdict"], "safe_to_delete");
+    assert_eq!(report["findings"][0]["confidence"], "medium");
+    assert_eq!(report["findings"][0]["evidence"]["v8_tracking"], "tracked");
+    assert_eq!(report["summary"]["confidence_cap"]["max"], "medium");
+    assert_eq!(
+        report["summary"]["confidence_cap"]["reasons"],
+        json!(["deployment_younger_than_6h", "trace_count_below_minimum"])
+    );
+}
+
+#[test]
+fn cloud_confidence_cap_never_raises_lower_confidence_or_changes_untracked() {
+    let body = json!({
+        "repo": "acme/web",
+        "window": { "period_days": 7 },
+        "confidence_cap": {
+            "max": "medium",
+            "reasons": ["deployment_younger_than_6h"]
+        },
+        "summary": {
+            "trace_count": 1000, "deployments_seen": 1, "functions_tracked": 1,
+            "functions_hit": 0, "functions_unhit": 1, "functions_untracked": 1,
+            "coverage_percent": 0.0
+        },
+        "functions": [
+            {
+                "file_path": "src/a.ts", "function_name": "oldFlow",
+                "line_number": 10, "start_line": 10, "end_line": 20,
+                "hit_count": 0, "tracking_state": "never_called",
+                "never_called_source": "inventory_backfill", "deployments_observed": 1
+            },
+            {
+                "file_path": "src/api.ts", "function_name": "handler",
+                "line_number": 10, "start_line": 10, "end_line": 22,
+                "hit_count": null, "tracking_state": "untracked",
+                "deployments_observed": 0
+            }
+        ]
+    });
+    let snapshot: CloudRuntimeContext = serde_json::from_value(body).expect("body parses");
+    let report = report_json(&snapshot);
+
+    let findings = report["findings"].as_array().expect("findings array");
+    let backfill = findings
+        .iter()
+        .find(|finding| finding["function"] == "oldFlow")
+        .expect("backfill finding");
+    assert_eq!(backfill["verdict"], "review_required");
+    assert_eq!(backfill["confidence"], "low");
+
+    let untracked = findings
+        .iter()
+        .find(|finding| finding["function"] == "handler")
+        .expect("untracked finding");
+    assert_eq!(untracked["verdict"], "coverage_unavailable");
+    assert_eq!(untracked["confidence"], "none");
+    assert_eq!(untracked["evidence"]["v8_tracking"], "untracked");
+}
+
+#[test]
+fn cloud_confidence_cap_null_absent_or_unknown_preserves_raw_context() {
+    // Explicit null stays in cloud_context and omits summary.confidence_cap.
+    let null_body = json!({
+        "repo": "acme/web",
+        "window": { "period_days": 7 },
+        "confidence_cap": null,
+        "summary": {
+            "trace_count": 1000, "deployments_seen": 1, "functions_tracked": 1,
+            "functions_hit": 0, "functions_unhit": 1, "functions_untracked": 0,
+            "coverage_percent": 0.0
+        },
+        "functions": [{
+            "file_path": "src/a.ts", "function_name": "oldFlow",
+            "line_number": 10, "start_line": 10, "end_line": 20,
+            "hit_count": 0, "tracking_state": "never_called",
+            "never_called_source": "runtime_observed", "deployments_observed": 1
+        }]
+    });
+    let null_snapshot: CloudRuntimeContext = serde_json::from_value(null_body).expect("parses");
+    let null_report = report_json(&null_snapshot);
+    assert_eq!(null_report["findings"][0]["confidence"], "high");
+    assert_eq!(null_report["summary"].get("confidence_cap"), None);
+    assert_eq!(
+        null_report["cloud_context"].get("confidence_cap"),
+        Some(&Value::Null)
+    );
+
+    // Extension keys on a recognized cap remain in cloud_context alongside summary.confidence_cap.
+    let ext_body = json!({
+        "repo": "acme/web",
+        "window": { "period_days": 7 },
+        "confidence_cap": {
+            "max": "medium",
+            "reasons": ["deployment_younger_than_6h"],
+            "future_ext": 42
+        },
+        "summary": {
+            "trace_count": 1000, "deployments_seen": 1, "functions_tracked": 1,
+            "functions_hit": 0, "functions_unhit": 1, "functions_untracked": 0,
+            "coverage_percent": 0.0
+        },
+        "functions": [{
+            "file_path": "src/a.ts", "function_name": "oldFlow",
+            "line_number": 10, "start_line": 10, "end_line": 20,
+            "hit_count": 0, "tracking_state": "never_called",
+            "never_called_source": "runtime_observed", "deployments_observed": 1
+        }]
+    });
+    let ext_snapshot: CloudRuntimeContext = serde_json::from_value(ext_body).expect("parses");
+    let ext_report = report_json(&ext_snapshot);
+    assert_eq!(ext_report["findings"][0]["confidence"], "medium");
+    assert_eq!(ext_report["summary"]["confidence_cap"]["max"], "medium");
+    assert_eq!(
+        ext_report["cloud_context"]["confidence_cap"]["future_ext"],
+        42
+    );
+
+    // An unrecognized future ceiling is omitted from summary.confidence_cap,
+    // keeps the raw payload in cloud_context, and is reported as unsupported in human output.
+    let future_body = json!({
+        "repo": "acme/web",
+        "window": { "period_days": 7 },
+        "confidence_cap": { "max": "future_level", "reasons": ["new_reason"] },
+        "summary": {
+            "trace_count": 1000, "deployments_seen": 1, "functions_tracked": 1,
+            "functions_hit": 0, "functions_unhit": 1, "functions_untracked": 0,
+            "coverage_percent": 0.0
+        },
+        "functions": [{
+            "file_path": "src/a.ts", "function_name": "oldFlow",
+            "line_number": 10, "start_line": 10, "end_line": 20,
+            "hit_count": 0, "tracking_state": "never_called",
+            "never_called_source": "runtime_observed", "deployments_observed": 1
+        }]
+    });
+    let future_snapshot: CloudRuntimeContext = serde_json::from_value(future_body).expect("parses");
+    let merged = merge_cloud_snapshot(&future_snapshot, &index(), 100).report;
+    let future_json = serde_json::to_value(&merged).expect("serializes");
+    assert_eq!(future_json["findings"][0]["confidence"], "high");
+    assert_eq!(future_json["summary"].get("confidence_cap"), None);
+    assert_eq!(
+        future_json["cloud_context"]["confidence_cap"]["max"],
+        "future_level"
+    );
+    let line = crate::coverage::partial_capture::confidence_cap_line(&merged)
+        .expect("unsupported cap line");
+    assert!(
+        line.contains("future_level") && line.contains("not supported"),
+        "{line}"
+    );
+}

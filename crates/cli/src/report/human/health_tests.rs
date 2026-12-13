@@ -1068,6 +1068,7 @@ fn runtime_coverage_report_with_quality(
             deployments_in_period: None,
             capture_quality: quality,
             capture_policy: None,
+            confidence_cap: None,
         },
         findings: vec![],
         hot_paths: vec![],

@@ -3,7 +3,7 @@
 use crate::report::sink::outln;
 use fallow_output::{
     RuntimeCoverageCapturePolicy, RuntimeCoverageCaptureQuality, RuntimeCoverageDataSource,
-    RuntimeCoverageReport, RuntimeCoverageSummary,
+    RuntimeCoverageFinding, RuntimeCoverageReport, RuntimeCoverageSummary, RuntimeCoverageVerdict,
 };
 
 use super::cloud_client::{
@@ -44,18 +44,44 @@ pub(super) fn print_runtime_summary(report: &RuntimeCoverageReport) {
             report.summary.functions_hit,
             report.summary.functions_untracked
         );
-        return;
+    } else {
+        outln!("Runtime coverage: {}", report.verdict);
+        let total = report.summary.total_functions().unwrap_or_default();
+        outln!(
+            "  {} tracked, {} hit, {} unhit, {} untracked ({})",
+            report.summary.functions_tracked.unwrap_or_default(),
+            report.summary.functions_hit,
+            report.summary.functions_unhit.unwrap_or_default(),
+            report.summary.functions_untracked,
+            report.summary.coverage_qualifier(&total.to_string()),
+        );
     }
-    outln!("Runtime coverage: {}", report.verdict);
-    let total = report.summary.total_functions().unwrap_or_default();
-    outln!(
-        "  {} tracked, {} hit, {} unhit, {} untracked ({})",
-        report.summary.functions_tracked.unwrap_or_default(),
-        report.summary.functions_hit,
-        report.summary.functions_unhit.unwrap_or_default(),
-        report.summary.functions_untracked,
-        report.summary.coverage_qualifier(&total.to_string()),
-    );
+    outln!("  {}", evidence_basis_line(&report.summary));
+    if let Some(cap_line) = confidence_cap_line(report) {
+        outln!("  {cap_line}");
+    }
+}
+
+/// Cap each cold-code finding's confidence at the cloud `confidence_cap.max`
+/// without raising lower confidence levels or changing tracking state or verdict.
+pub(super) fn apply_confidence_cap(
+    findings: &mut [RuntimeCoverageFinding],
+    snapshot: &CloudRuntimeContext,
+) {
+    let Some(cap) = snapshot
+        .confidence_cap()
+        .and_then(|cap| cap.to_applied_output())
+    else {
+        return;
+    };
+    for finding in findings {
+        if matches!(
+            finding.verdict,
+            RuntimeCoverageVerdict::SafeToDelete | RuntimeCoverageVerdict::ReviewRequired
+        ) {
+            finding.confidence = finding.confidence.cap_at(cap.max);
+        }
+    }
 }
 
 pub(super) fn report_verdict(
@@ -106,13 +132,60 @@ pub(super) fn cloud_report_summary(
             .and_then(|window| window.deployments_in_period),
         capture_quality,
         capture_policy: positive_only.then_some(RuntimeCoverageCapturePolicy::PositiveOnly),
+        confidence_cap: snapshot
+            .confidence_cap()
+            .and_then(|cap| cap.to_applied_output()),
+    }
+}
+
+/// Human-readable explanation line for a cloud confidence cap, or `None` when
+/// no cap was sent. An unrecognized future ceiling is reported explicitly as
+/// unsupported instead of claiming a cap was applied.
+pub(super) fn confidence_cap_line(report: &RuntimeCoverageReport) -> Option<String> {
+    if let Some(cap) = report.summary.confidence_cap.as_ref() {
+        let max_label = cap.max.as_str().replace('_', " ");
+        let reasons: Vec<&str> = cap
+            .reasons
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .map(confidence_cap_reason_label)
+            .collect();
+        return if reasons.is_empty() {
+            Some(format!("confidence capped at {max_label}"))
+        } else {
+            Some(format!(
+                "confidence capped at {max_label} ({})",
+                reasons.join(", ")
+            ))
+        };
+    }
+    let raw_max = report
+        .cloud_context
+        .as_ref()
+        .and_then(|ctx| ctx.get("confidence_cap"))
+        .and_then(|cap| cap.get("max"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    Some(format!(
+        "confidence cap \"{raw_max}\" is not supported by this fallow version (no cap applied)"
+    ))
+}
+
+fn confidence_cap_reason_label(reason: &str) -> &str {
+    match reason {
+        "deployment_younger_than_6h" => "deployment observed for less than 6h",
+        "trace_count_below_minimum" => "fewer than 10,000 production observations",
+        other => other,
     }
 }
 
 /// The human line that names the evidence behind the report. The coverage
 /// window of a cloud report is one deployment, so the line names it as such
 /// and adds the deployments of the whole period when the cloud sends them.
-pub(super) fn evidence_basis_line(summary: &fallow_output::RuntimeCoverageSummary) -> String {
+fn evidence_basis_line(summary: &fallow_output::RuntimeCoverageSummary) -> String {
     let window = plural(summary.deployments_seen, "deployment", "deployments");
     let deployments = summary.deployments_in_period.map_or_else(
         || format!("{window} in the coverage window"),

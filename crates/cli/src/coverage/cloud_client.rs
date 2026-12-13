@@ -5,13 +5,14 @@
 
 use std::fmt;
 
+use fallow_output::{RuntimeCoverageConfidence, RuntimeCoverageConfidenceCap};
 use fallow_types::cloud::{CloudCommand, cloud_api_key_missing_message};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::cloud_transport::{self, CloudAuth, CloudBody, CloudHttpFailure, CloudOutcome};
 use super::upload_common::url_encode_path_segment;
-use crate::api::api_url;
+use crate::api::{ErrorCandidate, api_url};
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT, NETWORK_FAILURE, RESOURCE_UNAVAILABLE};
 
 const RUNTIME_CONTEXT_FORMAT: &str = "fallow-cloud-runtime-v1";
@@ -133,6 +134,70 @@ pub struct CloudRuntimeContext {
 pub enum CloudCapturePolicy {
     #[serde(rename = "positive_only")]
     PositiveOnly,
+}
+
+impl CloudRuntimeContext {
+    /// Parse the optional `confidence_cap` header from `extra` without removing
+    /// the raw value from `cloud_context`, so existing JSON and MCP readers keep
+    /// the exact server payload (including explicit `null` and extension keys).
+    pub fn confidence_cap(&self) -> Option<CloudConfidenceCap> {
+        let value = self.extra.get("confidence_cap")?;
+        if value.is_null() {
+            return None;
+        }
+        serde_json::from_value(value.clone()).ok()
+    }
+}
+
+/// Confidence ceiling sent in the runtime-context response header.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct CloudConfidenceCap {
+    pub max: CloudConfidenceLevel,
+    #[serde(default)]
+    pub reasons: Vec<String>,
+}
+
+impl CloudConfidenceCap {
+    /// Convert to the output summary cap when `max` is a recognized ceiling.
+    /// Returns `None` for an unrecognized future ceiling so `summary.confidence_cap`
+    /// only reports caps that were actually applied.
+    pub fn to_applied_output(&self) -> Option<RuntimeCoverageConfidenceCap> {
+        if self.max == CloudConfidenceLevel::Unknown {
+            return None;
+        }
+        Some(RuntimeCoverageConfidenceCap {
+            max: self.max.to_output(),
+            reasons: self.reasons.clone(),
+        })
+    }
+}
+
+/// Wire confidence level in [`CloudConfidenceCap`]. Unknown values from newer
+/// servers deserialize as `Unknown`, which leaves finding confidence unchanged.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CloudConfidenceLevel {
+    VeryHigh,
+    High,
+    Medium,
+    Low,
+    None,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl CloudConfidenceLevel {
+    pub const fn to_output(self) -> RuntimeCoverageConfidence {
+        match self {
+            Self::VeryHigh => RuntimeCoverageConfidence::VeryHigh,
+            Self::High => RuntimeCoverageConfidence::High,
+            Self::Medium => RuntimeCoverageConfidence::Medium,
+            Self::Low => RuntimeCoverageConfidence::Low,
+            Self::None => RuntimeCoverageConfidence::None,
+            Self::Unknown => RuntimeCoverageConfidence::Unknown,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -380,10 +445,15 @@ pub fn fetch_runtime_context(request: &CloudRequest) -> Result<CloudRuntimeConte
                     CloudError::Server(format!("malformed runtime-context response: {err}"))
                 })
         }
-        CloudOutcome::Http(failure) => Err(map_http_failure(
+        CloudOutcome::Http(failure) => Err(map_http_failure_with_project(
             &failure,
             RUNTIME_CONTEXT_OPERATION,
             &request.repo,
+            request
+                .project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty()),
         )),
     }
 }
@@ -391,15 +461,24 @@ pub fn fetch_runtime_context(request: &CloudRequest) -> Result<CloudRuntimeConte
 /// Map a non-2xx cloud answer to a [`CloudError`]. The 5xx statuses never
 /// reach this function: the transport reports them as an outage.
 pub fn map_http_failure(failure: &CloudHttpFailure, operation: &str, repo: &str) -> CloudError {
+    map_http_failure_with_project(failure, operation, repo, None)
+}
+
+fn map_http_failure_with_project(
+    failure: &CloudHttpFailure,
+    operation: &str,
+    repo: &str,
+    project_id: Option<&str>,
+) -> CloudError {
     let message = failure.message.as_str();
     match (failure.status, failure.code.as_deref()) {
         (401, _) => CloudError::Auth("Fallow API key is invalid or revoked.".to_owned()),
         (403, Some("tier_required")) => CloudError::TierRequired(
             "cloud-pull is a Team-tier feature. Start a free trial:\n\n  fallow license activate --trial --email <addr>".to_owned(),
         ),
-        (404, Some("repo_not_found")) => {
-            CloudError::NotFound(format!("Repo not accessible to your org: {repo}"))
-        }
+        (404, Some("unknown_project" | "repo_not_found")) => CloudError::NotFound(
+            format_unknown_project_error(repo, project_id, message, &failure.candidates),
+        ),
         (404, _) => CloudError::NotFound(format!("{operation}: {message}")),
         (400 | 413, Some("validation_error" | "payload_too_large")) => {
             CloudError::Validation(format!("Cloud rejected the request: {message}"))
@@ -408,6 +487,53 @@ pub fn map_http_failure(failure: &CloudHttpFailure, operation: &str, repo: &str)
             "{operation} request failed with HTTP {status}: {message}"
         )),
     }
+}
+
+fn format_unknown_project_error(
+    repo: &str,
+    project_id: Option<&str>,
+    server_message: &str,
+    candidates: &[ErrorCandidate],
+) -> String {
+    let headline = match project_id {
+        Some(id) if !server_message.trim().is_empty() => {
+            format!("Project not accessible to your org (--project-id {id}): {server_message}")
+        }
+        Some(id) => format!("Project not accessible to your org (--project-id {id})"),
+        None => format!("Repo not accessible to your org: {repo}"),
+    };
+    let known: Vec<&ErrorCandidate> = candidates
+        .iter()
+        .filter(|candidate| !candidate.repo.trim().is_empty())
+        .collect();
+    if known.is_empty() {
+        return headline;
+    }
+    let mut lines = Vec::with_capacity(known.len() + 4);
+    lines.push(headline);
+    lines.push(String::new());
+    lines.push("Known projects in your organization:".to_owned());
+    for candidate in known {
+        let name = candidate.repo.trim();
+        match candidate
+            .last_received_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|ts| !ts.is_empty())
+        {
+            Some(ts) => lines.push(format!("  {name} (last received {ts})")),
+            None => lines.push(format!("  {name}")),
+        }
+    }
+    lines.push(String::new());
+    if project_id.is_some() {
+        lines.push(
+            "Pass the exact name with --repo <name> and update or remove --project-id.".to_owned(),
+        );
+    } else {
+        lines.push("Pass the exact name with --repo <name>.".to_owned());
+    }
+    lines.join("\n")
 }
 
 fn validate_request(request: &CloudRequest) -> Result<(), CloudError> {
@@ -751,5 +877,103 @@ mod tests {
         assert_eq!(function.extra["covered_by_test"], Value::Null);
         assert!(!function.extra.contains_key("hit_count"));
         assert!(context.blast_radius[0].extra["production_callers"].is_null());
+    }
+
+    #[test]
+    fn map_http_failure_displays_unknown_project_candidates() {
+        let failure = CloudHttpFailure {
+            status: 404,
+            code: Some("unknown_project".to_owned()),
+            message: "No project \"wrong\" in this organization.".to_owned(),
+            candidates: vec![
+                ErrorCandidate {
+                    repo: "my-service-api".to_owned(),
+                    last_received_at: Some("2026-12-13T12:40:11Z".to_owned()),
+                },
+                ErrorCandidate {
+                    repo: "my-web-app".to_owned(),
+                    last_received_at: None,
+                },
+            ],
+        };
+        let err = map_http_failure(&failure, RUNTIME_CONTEXT_OPERATION, "wrong");
+        assert!(matches!(err, CloudError::NotFound(_)));
+        let message = err.message();
+        assert!(message.contains("Repo not accessible to your org: wrong"));
+        assert!(message.contains("my-service-api (last received 2026-12-13T12:40:11Z)"));
+        assert!(message.contains("my-web-app"));
+        assert!(message.contains("--repo <name>"));
+    }
+
+    #[test]
+    fn map_http_failure_names_project_id_when_supplied() {
+        let failure = CloudHttpFailure {
+            status: 404,
+            code: Some("unknown_project".to_owned()),
+            message: "No project \"missing-id\" in this organization.".to_owned(),
+            candidates: vec![ErrorCandidate {
+                repo: "my-service-api".to_owned(),
+                last_received_at: None,
+            }],
+        };
+        let err = map_http_failure_with_project(
+            &failure,
+            RUNTIME_CONTEXT_OPERATION,
+            "acme/web",
+            Some("missing-id"),
+        );
+        let message = err.message();
+        assert!(message.contains("--project-id missing-id"), "{message}");
+        assert!(message.contains("No project \"missing-id\""), "{message}");
+        assert!(
+            message.contains("update or remove --project-id"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("Repo not accessible to your org: acme/web"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn map_http_failure_does_not_overwrite_ambiguous_project_with_legacy_fallback() {
+        let envelope = crate::api::parse_error_envelope(
+            r#"{"code":"ambiguous_project","legacy_code":"repo_not_found","message":"Multiple projects match repo acme/web; pass --project-id."}"#,
+        );
+        let failure = CloudHttpFailure {
+            status: 404,
+            code: envelope.code().map(str::to_owned),
+            message: envelope.message().unwrap_or_default().to_owned(),
+            candidates: envelope.candidates().to_vec(),
+        };
+        let err = map_http_failure(&failure, RUNTIME_CONTEXT_OPERATION, "acme/web");
+        assert!(matches!(err, CloudError::NotFound(_)));
+        assert!(
+            err.message()
+                .contains("Multiple projects match repo acme/web"),
+            "{}",
+            err.message()
+        );
+        assert!(
+            !err.message().contains("Repo not accessible"),
+            "{}",
+            err.message()
+        );
+    }
+
+    #[test]
+    fn map_http_failure_handles_legacy_repo_not_found_without_candidates() {
+        let failure = CloudHttpFailure {
+            status: 404,
+            code: Some("repo_not_found".to_owned()),
+            message: "Not found".to_owned(),
+            candidates: Vec::new(),
+        };
+        let err = map_http_failure(&failure, RUNTIME_CONTEXT_OPERATION, "acme/missing");
+        assert!(matches!(err, CloudError::NotFound(_)));
+        assert_eq!(
+            err.message(),
+            "Repo not accessible to your org: acme/missing"
+        );
     }
 }

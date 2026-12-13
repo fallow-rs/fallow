@@ -173,15 +173,55 @@ fn api_url_with_base(base: Option<&str>, path: &str) -> String {
     format!("{}{path}", base.trim_end_matches('/'))
 }
 
+/// Candidate project suggested by Fallow Cloud on an `unknown_project` error.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ErrorCandidate {
+    /// Exact repository name to pass to `--repo`.
+    pub repo: String,
+    /// ISO-8601 timestamp of the newest runtime payload for this project, if known.
+    #[serde(default)]
+    pub last_received_at: Option<String>,
+}
+
 /// Structured error payload returned by Fallow Cloud on non-2xx responses.
 #[derive(Debug, Deserialize, Default)]
 pub struct ErrorEnvelope {
-    /// Machine-readable code (e.g. `rate_limit_exceeded`, `payload_too_large`).
+    /// Machine-readable code (e.g. `unknown_project`, `rate_limit_exceeded`, `payload_too_large`).
     #[serde(default)]
     pub code: Option<String>,
+    /// Legacy machine-readable code for backwards compatibility (e.g. `repo_not_found`).
+    #[serde(default)]
+    pub legacy_code: Option<String>,
     /// Human-readable message from the backend.
     #[serde(default)]
     pub message: Option<String>,
+    /// Known project candidates returned on `unknown_project` errors.
+    #[serde(default, deserialize_with = "deserialize_error_candidates")]
+    pub candidates: Vec<ErrorCandidate>,
+}
+
+/// Parse `candidates` tolerantly so unrelated error responses with a
+/// non-project `candidates` shape (for example an array of strings) still
+/// expose their `code` and `message`.
+fn deserialize_error_candidates<'de, D>(deserializer: D) -> Result<Vec<ErrorCandidate>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let Some(items) = value.as_array() else {
+        return Ok(Vec::new());
+    };
+    Ok(items
+        .iter()
+        .filter_map(|item| serde_json::from_value::<ErrorCandidate>(item.clone()).ok())
+        .collect())
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireErrorEnvelope {
+    Wrapped { error: ErrorEnvelope },
+    Flat(ErrorEnvelope),
 }
 
 /// Result of parsing a fallow-cloud error body.
@@ -195,7 +235,16 @@ pub enum ParsedErrorEnvelope {
 impl ParsedErrorEnvelope {
     pub fn code(&self) -> Option<&str> {
         match self {
-            Self::Parsed(envelope) => envelope.code.as_deref(),
+            Self::Parsed(envelope) => envelope
+                .code
+                .as_deref()
+                .filter(|code| !code.trim().is_empty())
+                .or_else(|| {
+                    envelope
+                        .legacy_code
+                        .as_deref()
+                        .filter(|code| !code.trim().is_empty())
+                }),
             Self::Malformed { .. } | Self::Missing => None,
         }
     }
@@ -204,6 +253,13 @@ impl ParsedErrorEnvelope {
         match self {
             Self::Parsed(envelope) => envelope.message.as_deref(),
             Self::Malformed { .. } | Self::Missing => None,
+        }
+    }
+
+    pub fn candidates(&self) -> &[ErrorCandidate] {
+        match self {
+            Self::Parsed(envelope) => &envelope.candidates,
+            Self::Malformed { .. } | Self::Missing => &[],
         }
     }
 
@@ -226,8 +282,10 @@ pub fn parse_error_envelope(body: &str) -> ParsedErrorEnvelope {
     if body.trim().is_empty() {
         return ParsedErrorEnvelope::Missing;
     }
-    match serde_json::from_str::<ErrorEnvelope>(body) {
-        Ok(envelope) => ParsedErrorEnvelope::Parsed(envelope),
+    match serde_json::from_str::<WireErrorEnvelope>(body) {
+        Ok(WireErrorEnvelope::Wrapped { error } | WireErrorEnvelope::Flat(error)) => {
+            ParsedErrorEnvelope::Parsed(error)
+        }
         Err(error) => ParsedErrorEnvelope::Malformed {
             body: body.to_owned(),
             error: error.to_string(),
@@ -1183,5 +1241,59 @@ mod tests {
             Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
         );
         assert!(matches!(config.root_certs(), RootCerts::Specific(_)));
+    }
+
+    #[test]
+    fn parse_error_envelope_reads_nested_unknown_project_with_candidates() {
+        let body = r#"{
+            "error": {
+                "code": "unknown_project",
+                "legacy_code": "repo_not_found",
+                "message": "No project \"wrong-repo\" in this organization.",
+                "param": "repo",
+                "retryable": false,
+                "candidates": [
+                    { "repo": "my-service-api", "last_received_at": "2026-12-13T12:40:11Z" }
+                ]
+            }
+        }"#;
+        let envelope = parse_error_envelope(body);
+        assert_eq!(envelope.code(), Some("unknown_project"));
+        assert_eq!(
+            envelope.message(),
+            Some("No project \"wrong-repo\" in this organization.")
+        );
+        assert_eq!(envelope.candidates().len(), 1);
+        assert_eq!(envelope.candidates()[0].repo, "my-service-api");
+        assert_eq!(
+            envelope.candidates()[0].last_received_at.as_deref(),
+            Some("2026-12-13T12:40:11Z")
+        );
+    }
+
+    #[test]
+    fn parse_error_envelope_falls_back_to_legacy_code() {
+        let body = r#"{
+            "error": {
+                "legacy_code": "repo_not_found",
+                "message": "No project found."
+            }
+        }"#;
+        let envelope = parse_error_envelope(body);
+        assert_eq!(envelope.code(), Some("repo_not_found"));
+        assert!(envelope.candidates().is_empty());
+    }
+
+    #[test]
+    fn parse_error_envelope_tolerates_non_project_candidates_on_unrelated_errors() {
+        let body = r#"{
+            "code": "validation_error",
+            "message": "Invalid field value.",
+            "candidates": ["a", "b"]
+        }"#;
+        let envelope = parse_error_envelope(body);
+        assert_eq!(envelope.code(), Some("validation_error"));
+        assert_eq!(envelope.message(), Some("Invalid field value."));
+        assert!(envelope.candidates().is_empty());
     }
 }

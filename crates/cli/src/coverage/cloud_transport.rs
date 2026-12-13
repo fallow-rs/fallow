@@ -26,8 +26,8 @@ use flate2::read::GzDecoder;
 
 use super::cloud_client::CloudError;
 use crate::api::{
-    SendCompactJson, parse_error_envelope, retry_delay_for_status, sanitize_network_error,
-    try_api_agent_with_timeout,
+    ErrorCandidate, SendCompactJson, parse_error_envelope, retry_delay_for_status,
+    sanitize_network_error, try_api_agent_with_timeout,
 };
 
 /// Connect timeout for a cloud read.
@@ -126,6 +126,7 @@ pub struct CloudHttpFailure {
     pub status: u16,
     pub code: Option<String>,
     pub message: String,
+    pub candidates: Vec<ErrorCandidate>,
 }
 
 /// Result of [`send`]: the answer, a failed HTTP answer, or a transport error.
@@ -252,6 +253,7 @@ fn run_attempts(
             status,
             code: envelope.code().map(str::to_owned),
             message,
+            candidates: envelope.candidates().to_vec(),
         }));
     }
 }

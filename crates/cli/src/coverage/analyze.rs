@@ -1615,10 +1615,6 @@ fn print_runtime_human(
 ) -> ExitCode {
     let display_limit = args.top.unwrap_or(HUMAN_DEFAULT_DISPLAY_LIMIT);
     super::partial_capture::print_runtime_summary(report);
-    outln!(
-        "  {}",
-        super::partial_capture::evidence_basis_line(&report.summary)
-    );
     for finding in report.findings.iter().take(display_limit) {
         outln!("{}", human_finding_line(finding));
     }

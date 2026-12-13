@@ -319,6 +319,7 @@ pub(super) fn apply_coverage_source(
     report
         .summary
         .push_high_untracked_warning(&mut report.warnings);
+    super::partial_capture::apply_confidence_cap(&mut report.findings, snapshot);
 }
 
 const fn map_cloud_risk_band(risk_band: CloudRuntimeRiskBand) -> RuntimeCoverageRiskBand {
