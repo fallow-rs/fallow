@@ -114,15 +114,5 @@ pub(super) fn build_test_referenced_exports(
     exports: &[fallow_graph::graph::ExportSymbol],
     test_coverage: StaticTestCoverage<'_>,
 ) -> rustc_hash::FxHashSet<String> {
-    let mut set = rustc_hash::FxHashSet::default();
-    for export in exports {
-        if export.is_type_only {
-            continue;
-        }
-        let has_test_ref = test_coverage.covers_any_reference(file_id, export);
-        if has_test_ref {
-            set.insert(export.name.to_string());
-        }
-    }
-    set
+    test_coverage.test_referenced_value_exports(file_id, exports)
 }

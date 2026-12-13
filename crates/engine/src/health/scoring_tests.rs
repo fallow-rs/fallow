@@ -45,7 +45,9 @@ pub(super) fn istanbul_crap_default(
         std::path::Path::new("src/test.ts"),
         &[],
     );
-    compute_crap_scores_istanbul(complexity, file_coverage, is_test_reachable, &ceilings)
+    let no_test_refs = rustc_hash::FxHashSet::default;
+    let estimate = StaticCoverageEstimate::new(is_test_reachable, &no_test_refs);
+    compute_crap_scores_istanbul(complexity, file_coverage, &estimate, &ceilings)
 }
 
 /// A coverage map that says nothing about a function is not evidence that

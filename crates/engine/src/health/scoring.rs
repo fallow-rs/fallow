@@ -3,7 +3,7 @@ mod changed;
 #[path = "scoring_crap_estimated.rs"]
 mod crap_estimated;
 pub(super) use changed::compute_changed_crap_file_scores;
-use crap_estimated::{EstimatedCrapResult, compute_crap_scores_estimated};
+use crap_estimated::{EstimatedCrapResult, StaticCoverageEstimate, compute_crap_scores_estimated};
 
 use fallow_output::{DirectCallerEvidence, DirectCallerSymbolEvidence, FileHealthScore};
 
@@ -431,14 +431,14 @@ struct IstanbulCrapResult {
 /// from the Istanbul data and applies the canonical CRAP formula:
 /// `CRAP = CC^2 * (1 - cov/100)^3 + CC`
 ///
-/// Functions not found in the coverage data fall back to the estimated model
-/// using the file's test-reachability status.
+/// Functions not found in the coverage data fall back to the static estimate
+/// that a run without coverage data uses.
 ///
 /// Returns CRAP scores and match statistics for reporting.
 fn compute_crap_scores_istanbul(
     complexity: &[fallow_types::extract::FunctionComplexity],
     file_coverage: Option<&IstanbulFileCoverage>,
-    is_test_reachable: bool,
+    estimate: &StaticCoverageEstimate<'_>,
     ceilings: &CrapCeilingLookup<'_>,
 ) -> IstanbulCrapResult {
     if complexity.is_empty() {
@@ -472,7 +472,7 @@ fn compute_crap_scores_istanbul(
         total += 1;
         let cc = f64::from(ceilings.resolver.gate_cyclomatic(f));
         let (crap, coverage_pct, tier, source) =
-            crap_for_function(f, cc, file_coverage, is_test_reachable, &mut matched);
+            crap_for_function(f, cc, file_coverage, estimate, &mut matched);
         let crap_rounded = (crap * 10.0).round() / 10.0;
         max = max.max(crap);
         ceilings.observe(f, crap_rounded, &mut signals);
@@ -509,17 +509,13 @@ const fn istanbul_unmatched_reason(
 }
 
 /// Resolve one function's `(crap, coverage_pct, tier, source)` from Istanbul
-/// coverage, falling back to the test-reachability estimate model. Increments
-/// `matched` when a real coverage value is found.
-#[expect(
-    clippy::suboptimal_flops,
-    reason = "cc * cc + cc matches the CRAP formula specification"
-)]
+/// coverage, falling back to the static estimate. Increments `matched` when a
+/// real coverage value is found.
 fn crap_for_function(
     f: &fallow_types::extract::FunctionComplexity,
     cc: f64,
     file_coverage: Option<&IstanbulFileCoverage>,
-    is_test_reachable: bool,
+    estimate: &StaticCoverageEstimate<'_>,
     matched: &mut usize,
 ) -> (
     f64,
@@ -537,21 +533,15 @@ fn crap_for_function(
             fallow_output::CoverageSource::Istanbul,
         );
     }
-    // The same static estimate the run without a coverage map would have
-    // used. A map that says nothing about this function is not evidence that
-    // it ran, so passing one must never lower its CRAP below the estimate.
-    if is_test_reachable {
-        return (
-            crap_formula(cc, INDIRECT_TEST_COVERAGE_ESTIMATE),
-            None,
-            fallow_output::CoverageTier::from_pct(INDIRECT_TEST_COVERAGE_ESTIMATE),
-            fallow_output::CoverageSource::Estimated,
-        );
-    }
+    // The same static estimate that a run without a coverage map uses. A map
+    // that says nothing about this function is not evidence that it ran, and
+    // it is not evidence that it did not run, so the score must equal the
+    // score of a run without the map.
+    let estimated_pct = estimate.coverage_pct(f);
     (
-        cc * cc + cc,
+        crap_formula(cc, estimated_pct),
         None,
-        fallow_output::CoverageTier::None,
+        fallow_output::CoverageTier::from_pct(estimated_pct),
         fallow_output::CoverageSource::Estimated,
     )
 }
@@ -2988,7 +2978,10 @@ fn compute_file_score_crap(
             compute_template_inherited_crap(module, inherit_ctx, ceilings)
         }
         CrapCoverageResolution::Istanbul { file_coverage } => {
-            compute_istanbul_file_crap(module, file_coverage, is_test_reachable, ceilings)
+            let build_test_refs =
+                || build_test_referenced_exports(node.file_id, &node.exports, ctx.test_coverage);
+            let estimate = StaticCoverageEstimate::new(is_test_reachable, &build_test_refs);
+            compute_istanbul_file_crap(module, file_coverage, &estimate, ceilings)
         }
         CrapCoverageResolution::StaticEstimated => {
             compute_static_file_crap(module, node, ctx.test_coverage, is_test_reachable, ceilings)
@@ -3013,16 +3006,11 @@ fn compute_template_inherited_crap(
 fn compute_istanbul_file_crap(
     module: &crate::source::ModuleInfo,
     file_coverage: Option<&IstanbulFileCoverage>,
-    is_test_reachable: bool,
+    estimate: &StaticCoverageEstimate<'_>,
     ceilings: &CrapCeilingLookup<'_>,
 ) -> FileScoreCrap {
     FileScoreCrap::istanbul(
-        compute_crap_scores_istanbul(
-            &module.complexity,
-            file_coverage,
-            is_test_reachable,
-            ceilings,
-        ),
+        compute_crap_scores_istanbul(&module.complexity, file_coverage, estimate, ceilings),
         file_coverage.is_some(),
     )
 }

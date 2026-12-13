@@ -1,4 +1,5 @@
-//! CRAP scores from the static coverage estimate of the module graph.
+//! The static coverage estimate of the module graph, and the CRAP scores it
+//! gives.
 
 use super::{
     CrapCeilingLookup, CrapThresholdSignals, DIRECT_TEST_COVERAGE_ESTIMATE,
@@ -53,13 +54,10 @@ pub(super) fn compute_crap_scores_estimated(
         // A context name is not an export name, also when it repeats the name
         // of the export that returns the function (`const load = () =>
         // Effect.gen(...)`), so the lookup uses the identity name.
-        let estimated_coverage = if test_referenced_exports.contains(f.identity_name()) {
-            DIRECT_TEST_COVERAGE_ESTIMATE
-        } else if is_test_reachable {
-            INDIRECT_TEST_COVERAGE_ESTIMATE
-        } else {
-            0.0
-        };
+        let estimated_coverage = estimated_coverage_pct(
+            test_referenced_exports.contains(f.identity_name()),
+            is_test_reachable,
+        );
         let crap = crap_formula(cc, estimated_coverage);
         let crap_rounded = (crap * 10.0).round() / 10.0;
         max = max.max(crap);
@@ -82,5 +80,48 @@ pub(super) fn compute_crap_scores_estimated(
         max_crap: (max * 10.0).round() / 10.0,
         signals,
         per_function,
+    }
+}
+
+/// The static coverage estimate of the functions in one file. The set of
+/// exports that tests import is built on first use, so a file whose functions
+/// the coverage map all matches does not pay for it.
+pub(super) struct StaticCoverageEstimate<'a> {
+    is_test_reachable: bool,
+    test_referenced_exports: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
+    build_test_referenced_exports: &'a dyn Fn() -> rustc_hash::FxHashSet<String>,
+}
+
+impl<'a> StaticCoverageEstimate<'a> {
+    pub(super) fn new(
+        is_test_reachable: bool,
+        build_test_referenced_exports: &'a dyn Fn() -> rustc_hash::FxHashSet<String>,
+    ) -> Self {
+        Self {
+            is_test_reachable,
+            test_referenced_exports: std::cell::OnceCell::new(),
+            build_test_referenced_exports,
+        }
+    }
+
+    /// The estimated coverage percentage of `f`.
+    pub(super) fn coverage_pct(&self, f: &fallow_types::extract::FunctionComplexity) -> f64 {
+        let referenced = self
+            .test_referenced_exports
+            .get_or_init(self.build_test_referenced_exports)
+            .contains(f.identity_name());
+        estimated_coverage_pct(referenced, self.is_test_reachable)
+    }
+}
+
+/// The static coverage estimate: 85% for an export that a test imports, 40%
+/// for other code in a file that tests reach, and 0% for the rest.
+const fn estimated_coverage_pct(test_referenced: bool, is_test_reachable: bool) -> f64 {
+    if test_referenced {
+        DIRECT_TEST_COVERAGE_ESTIMATE
+    } else if is_test_reachable {
+        INDIRECT_TEST_COVERAGE_ESTIMATE
+    } else {
+        0.0
     }
 }
