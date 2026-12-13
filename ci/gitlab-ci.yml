@@ -104,7 +104,7 @@ variables:
   FALLOW_COMMAND: ""            # dead-code, architecture, dupes, health, audit, security, fix, or empty (runs all)
   FALLOW_ROOT: "."
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
-  FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty defers to config.
+  FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
   FALLOW_PRODUCTION_DEAD_CODE: ""      # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for dead-code. Empty defers to it.
   FALLOW_PRODUCTION_HEALTH: ""         # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for health. Empty defers to it.
   FALLOW_PRODUCTION_DUPES: ""          # Combined/audit mode: "true"/"false" overrides FALLOW_PRODUCTION for duplication. Empty defers to it.
@@ -126,7 +126,7 @@ variables:
   # default, because a scope that legitimately holds no source should not break.
   FALLOW_FAIL_ON_EMPTY_ANALYSIS: "false"
   FALLOW_INCLUDE_ENTRY_EXPORTS: "false"  # Report unused exports in entry files instead of auto-marking them as used; mirrors --include-entry-exports (not applied to architecture)
-  FALLOW_TYPE_AWARE: ""                  # true/false overrides repository typeAware.enabled; empty defers to config
+  FALLOW_TYPE_AWARE: ""                  # true/false overrides typeAware.enabled; empty uses typeAware.enabled from the config file
   FALLOW_TYPE_AWARE_PROJECTS: ""         # Comma-separated tsconfig paths; empty uses automatic project discovery
   FALLOW_TYPE_AWARE_REQUIRE: ""           # best-effort or complete; empty defers to repository typeAware.require
   FALLOW_ARGS: ""               # Extra CLI arguments (space-separated)
@@ -154,7 +154,7 @@ variables:
   # updating, or deleting them.
 
   # Diff-based filtering
-  FALLOW_CHANGED_SINCE: ""      # Git ref for incremental analysis (auto-set in MR context)
+  FALLOW_CHANGED_SINCE: ""      # Git ref that scopes the run to changed files (auto-set in MR context)
   FALLOW_BASELINE: ""           # Path to a baseline file; only findings absent from it are reported. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_HEALTH_BASELINE: ""    # Bare run only (empty FALLOW_COMMAND): a baseline from fallow health --save-baseline. On the bare run FALLOW_BASELINE holds the dead-code baseline only. Other commands ignore it; audit uses FALLOW_AUDIT_HEALTH_BASELINE
@@ -167,19 +167,19 @@ variables:
 
   # Dead-code specific
   FALLOW_ISSUE_TYPES: ""        # Comma-separated. dead-code: unused-files,unused-exports,... architecture: cycles,boundaries,policy
-  FALLOW_FAIL_ON_REGRESSION: "false"
-  FALLOW_TOLERANCE: "0"
-  FALLOW_REGRESSION_BASELINE: ""
-  FALLOW_SAVE_REGRESSION_BASELINE: ""
+  FALLOW_FAIL_ON_REGRESSION: "false"   # Exit with code 1 if the total finding count is higher than the regression baseline by more than FALLOW_TOLERANCE (dead-code and architecture commands)
+  FALLOW_TOLERANCE: "0"                # Allowed regression tolerance before failing (e.g. "2%" or "5")
+  FALLOW_REGRESSION_BASELINE: ""       # Path to a regression baseline file for comparison
+  FALLOW_SAVE_REGRESSION_BASELINE: ""  # Save the current finding counts as a regression baseline file
 
   # Dupes specific
   FALLOW_DUPES_MODE: "mild"     # strict, mild, weak, semantic
-  FALLOW_MIN_TOKENS: ""
-  FALLOW_MIN_LINES: ""
+  FALLOW_MIN_TOKENS: ""         # Minimum token count for a clone group
+  FALLOW_MIN_LINES: ""          # Minimum line count for a clone group
   FALLOW_THRESHOLD: ""          # Fail if duplication exceeds this %
-  FALLOW_SKIP_LOCAL: "false"
-  FALLOW_CROSS_LANGUAGE: "false"
-  FALLOW_IGNORE_IMPORTS: "false"
+  FALLOW_SKIP_LOCAL: "false"    # Only report clone groups with instances in different directories
+  FALLOW_CROSS_LANGUAGE: "false" # Strip TypeScript type annotations to find clone groups across TypeScript and JavaScript files
+  FALLOW_IGNORE_IMPORTS: "false" # Exclude import declarations from duplication detection
 
   # Health specific
   FALLOW_MAX_CYCLOMATIC: ""
