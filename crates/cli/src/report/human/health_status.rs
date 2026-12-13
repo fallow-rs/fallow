@@ -103,4 +103,5 @@ pub(super) fn has_nothing_to_render(report: &fallow_output::HealthReport) -> boo
         && report.inline_threshold_override_problems.is_empty()
         && report.css_analytics.is_none()
         && report.shallow_directories.is_none()
+        && report.crap_unmatched.as_ref().is_none_or(Vec::is_empty)
 }

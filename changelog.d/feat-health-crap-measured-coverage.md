@@ -1,0 +1,4 @@
+### Added
+
+- **`fallow health --crap-coverage measured` gates CRAP only on measured coverage.** With a coverage map, a function that the map does not match gets no CRAP finding. Its cyclomatic and cognitive checks stay. The report lists each skipped function in `crap_unmatched`, with the reason (`file_not_in_map` or `function_not_in_map`). The config key is `health.crapCoverage`. The default stays `estimate`. ([#6346](https://github.com/fallow-rs/fallow/issues/6346))
+- **`fallow health --fail-on-unmatched-coverage` fails when the coverage map does not match a function at the CRAP threshold.** The gate also fails when no coverage map is loaded, so a broken coverage step in CI does not pass. The verdict is in `gate_outcomes["health-unmatched-coverage"]`. The config key is `health.failOnUnmatchedCoverage`. ([#6346](https://github.com/fallow-rs/fallow/issues/6346))

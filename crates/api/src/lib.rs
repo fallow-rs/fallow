@@ -1634,6 +1634,7 @@ const fn coverage_inputs_to_engine(
         coverage: coverage_inputs.coverage,
         coverage_root: coverage_inputs.coverage_root,
         coverage_relocated: coverage_inputs.coverage_relocated,
+        crap_coverage: None,
     }
 }
 

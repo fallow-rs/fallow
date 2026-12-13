@@ -75,6 +75,8 @@ pub(super) struct HealthOutputSectionInput {
     findings: Vec<ComplexityViolation>,
     /// The findings before `--top`, when a grouped run truncated them.
     group_findings: Option<Vec<ComplexityViolation>>,
+    /// The report's `crap_unmatched` list.
+    crap_unmatched: Option<Vec<fallow_output::CrapUnmatchedFunction>>,
 }
 
 struct HealthOutputSupportingParts {
@@ -98,6 +100,7 @@ pub(super) fn prepare_health_output_context<R>(
         loaded_baseline: _,
         baseline_staleness,
         group_findings,
+        crap_unmatched,
     } = input.findings_data;
 
     HealthOutputContext {
@@ -131,6 +134,7 @@ pub(super) fn prepare_health_output_context<R>(
             vital_data: input.vital_data,
             findings,
             group_findings,
+            crap_unmatched,
         },
     }
 }
@@ -150,6 +154,7 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         vital_data,
         findings,
         group_findings,
+        crap_unmatched,
     } = sections;
     let coverage_gaps_has_findings =
         health_coverage_gaps_has_findings(analysis_data.score_output.as_ref());
@@ -222,6 +227,14 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         (!cyclomatic_policy.is_standard()).then_some(cyclomatic_policy);
     report.summary.max_file_lines_threshold =
         (build.max_file_lines > 0).then_some(build.max_file_lines);
+    let measured_only = opts
+        .coverage_inputs
+        .crap_coverage
+        .unwrap_or(build.config.health.crap_coverage)
+        == fallow_config::CrapCoverage::Measured;
+    report.summary.crap_coverage = (measured_only && build.has_istanbul_coverage)
+        .then_some(fallow_config::CrapCoverage::Measured);
+    report.crap_unmatched = crap_unmatched;
 
     Ok(HealthOutputParts {
         report,

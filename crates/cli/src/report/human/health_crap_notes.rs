@@ -25,8 +25,13 @@ pub(super) fn crap_coverage_note(report: &fallow_output::HealthReport) -> Option
             report.summary.istanbul_total,
         ) {
             (Some(matched), Some(total)) if total > 0 && matched < total => {
+                let rest = if measured_only(report) {
+                    "the rest get no CRAP finding"
+                } else {
+                    "the rest fall back to the static estimate"
+                };
                 return Some(format!(
-                    "CRAP scores use {} coverage where matched ({matched}/{total} functions); the rest fall back to the static estimate.",
+                    "CRAP scores use {} coverage where matched ({matched}/{total} functions); {rest}.",
                     measured_coverage_label(report)
                 ));
             }
@@ -114,7 +119,87 @@ pub(super) fn finding_crap_line(
     };
     Some(format!(
         "         {crap_colored}{} CRAP{}",
-        super::health::breach_marker(breached),
+        breach_marker(breached),
         coverage_suffix.dimmed(),
     ))
+}
+
+/// Whether only a function that the coverage map matches can raise a CRAP
+/// finding in this run.
+fn measured_only(report: &fallow_output::HealthReport) -> bool {
+    report.summary.crap_coverage == Some(fallow_config::CrapCoverage::Measured)
+}
+
+/// The most unmatched functions that the human section lists.
+const CRAP_UNMATCHED_SHOWN: usize = 10;
+
+/// List the functions at or above the CRAP threshold that the coverage map
+/// does not match. The JSON report holds the full list in `crap_unmatched`.
+pub(super) fn render_crap_unmatched(
+    lines: &mut Vec<String>,
+    report: &fallow_output::HealthReport,
+    root: &Path,
+) {
+    let Some(unmatched) = report.crap_unmatched.as_deref() else {
+        return;
+    };
+    if unmatched.is_empty() {
+        return;
+    }
+    let title = format!(
+        "Functions at the CRAP threshold without measured coverage ({})",
+        unmatched.len()
+    );
+    lines.push(format!("{} {}", "\u{25cf}".yellow(), title.yellow().bold()));
+    let effect = if measured_only(report) {
+        "These functions get no CRAP finding, because `crapCoverage` is `measured`."
+    } else {
+        "These functions keep their CRAP finding from the static estimate."
+    };
+    lines.push(format!("  {}", effect.dimmed()));
+    for function in unmatched.iter().take(CRAP_UNMATCHED_SHOWN) {
+        let path = crate::report::format_display_path(&function.path, root);
+        lines.push(format!(
+            "  {path}:{} {}  {}",
+            function.line,
+            function.name.bold(),
+            format!(
+                "{:.1} estimated CRAP, {}",
+                function.estimated_crap,
+                unmatched_reason_text(function.reason)
+            )
+            .dimmed(),
+        ));
+    }
+    if unmatched.len() > CRAP_UNMATCHED_SHOWN {
+        lines.push(format!(
+            "  {}",
+            format!(
+                "{} more in `crap_unmatched` (--format json)",
+                unmatched.len() - CRAP_UNMATCHED_SHOWN
+            )
+            .dimmed()
+        ));
+    }
+    lines.push(String::new());
+}
+
+const fn unmatched_reason_text(reason: fallow_output::CrapUnmatchedReason) -> &'static str {
+    match reason {
+        fallow_output::CrapUnmatchedReason::FileNotInMap => "file not in the coverage map",
+        fallow_output::CrapUnmatchedReason::FunctionNotInMap => "function not in the coverage map",
+        fallow_output::CrapUnmatchedReason::TemplateInherited => {
+            "template estimate from its component"
+        }
+    }
+}
+
+/// Colour-independent marker for the dimension that actually breached.
+///
+/// Driven off `exceeded`, never a re-comparison, so human output can never
+/// disagree with the JSON discriminant. Fixed width so the metric columns stay
+/// aligned, and plain ASCII so the signal survives `NO_COLOR`, pipes, and
+/// pasted terminal logs (issue #2163).
+pub(super) fn breach_marker(breached: bool) -> &'static str {
+    if breached { " !" } else { "  " }
 }

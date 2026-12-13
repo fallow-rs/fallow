@@ -454,6 +454,7 @@ fn known_gate_label(name: &str) -> Option<&'static str> {
         "health-findings" => "Health findings",
         "health-coverage-gaps" => "Coverage gaps",
         "health-runtime-coverage" => "Runtime coverage",
+        "health-unmatched-coverage" => "Unmatched coverage",
         "security" => "Security",
         "security-advisory" => "Security advisory",
         "audit-verdict" => "Audit verdict",

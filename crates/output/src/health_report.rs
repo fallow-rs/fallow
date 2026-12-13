@@ -56,6 +56,44 @@ pub enum HealthSection {
     ShallowDirectories,
 }
 
+/// Why the coverage map gave no measured coverage for a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CrapUnmatchedReason {
+    /// The coverage map has no entry for the file. The test configuration
+    /// usually did not load or include the file.
+    FileNotInMap,
+    /// The coverage map has the file, but no entry for the function. The
+    /// source can differ from the code that the coverage run measured.
+    FunctionNotInMap,
+    /// An Angular template unit, which takes its estimate from the owning
+    /// component. A coverage map has no entry for a template unit, so the
+    /// unmatched-coverage gate does not count it.
+    TemplateInherited,
+}
+
+/// A function with an estimated CRAP score at or above the threshold that
+/// has no measured coverage.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CrapUnmatchedFunction {
+    /// File that holds the function.
+    pub path: std::path::PathBuf,
+    /// Function name.
+    pub name: String,
+    /// 1-based line of the function.
+    pub line: u32,
+    /// 0-based column of the function.
+    pub col: u32,
+    /// Cyclomatic complexity that the CRAP formula used.
+    pub cyclomatic: u16,
+    /// CRAP score from the static coverage estimate.
+    pub estimated_crap: f64,
+    /// Why the coverage map gave no measured coverage.
+    pub reason: CrapUnmatchedReason,
+}
+
 /// Result of complexity analysis for reporting.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -93,6 +131,13 @@ pub struct HealthReport {
     /// comment has no effect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inline_threshold_override_problems: Vec<crate::InlineThresholdOverrideProblem>,
+    /// Functions whose estimated CRAP score reaches the threshold, but that
+    /// the coverage map does not match. Present only when a coverage map is
+    /// loaded and `health.crapCoverage` is `measured` or the
+    /// unmatched-coverage gate is armed. An empty array then means that the
+    /// map matched every such function. Limited to the scope of the findings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crap_unmatched: Option<Vec<CrapUnmatchedFunction>>,
     /// Project-wide vital signs (always computed from available data).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vital_signs: Option<VitalSigns>,

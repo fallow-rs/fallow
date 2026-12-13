@@ -290,6 +290,8 @@ fn build_health_report_struct(
             opts,
             parts.threshold_overrides.inline_problems,
         ),
+        // Set by the caller from the CRAP merge, which owns the list.
+        crap_unmatched: None,
         vital_signs: if opts.score_only_output {
             None
         } else {
@@ -469,6 +471,7 @@ fn build_health_summary(
         functions_above_threshold: input.total_above_threshold,
         max_cyclomatic_threshold: input.max_cyclomatic,
         cyclomatic_policy: None,
+        crap_coverage: None,
         max_cognitive_threshold: input.max_cognitive,
         max_crap_threshold: input.max_crap,
         max_unit_size_threshold: input.max_unit_size,

@@ -1022,6 +1022,11 @@ pub struct HealthSummary {
     /// Whether CRAP findings mix coverage sources.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_source_consistency: Option<CoverageSourceConsistency>,
+    /// `measured` when a coverage map is loaded and `health.crapCoverage` (or
+    /// `--crap-coverage`) is `measured`: only a function that the map matches
+    /// can raise a CRAP finding. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crap_coverage: Option<fallow_config::CrapCoverage>,
     /// Functions matched against the Istanbul coverage file, in Istanbul mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub istanbul_matched: Option<usize>,
@@ -1055,6 +1060,7 @@ impl Default for HealthSummary {
             functions_above_threshold: 0,
             max_cyclomatic_threshold: 20,
             cyclomatic_policy: None,
+            crap_coverage: None,
             max_cognitive_threshold: 15,
             max_crap_threshold: 30.0,
             max_unit_size_threshold: DEFAULT_MAX_UNIT_SIZE,

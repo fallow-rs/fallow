@@ -1122,6 +1122,20 @@ pub enum Command {
         #[arg(long, value_name = "PATH", help_heading = "Coverage")]
         coverage_root: Option<PathBuf>,
 
+        /// Which coverage evidence can raise a CRAP finding when a coverage
+        /// map is loaded (overrides `health.crapCoverage`; default:
+        /// `estimate`). With `measured`, a function that the map does not
+        /// match gets no CRAP finding, and the JSON report lists it in
+        /// `crap_unmatched`. Without a coverage map, this flag has no effect.
+        #[arg(long, value_name = "MODE", value_enum, help_heading = "Coverage")]
+        crap_coverage: Option<CrapCoverageArg>,
+
+        /// Fail when the coverage map does not match a function whose
+        /// estimated CRAP score reaches `--max-crap`, or when no coverage map
+        /// is loaded. Also configurable via `health.failOnUnmatchedCoverage`.
+        #[arg(long, help_heading = "Gates")]
+        fail_on_unmatched_coverage: bool,
+
         /// File or directory containing runtime coverage input (a V8 coverage
         /// directory, a single V8 JSON file, or an Istanbul
         /// `coverage-final.json`). A single local capture is free; continuous
@@ -1924,30 +1938,10 @@ pub enum CiTemplateCli {
     },
 }
 
-/// CLI mirror of [`fallow_engine::baseline::HealthBaselineMode`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
-pub enum BaselineModeArg {
-    /// Match a saved health baseline per file and finding category.
-    #[default]
-    Count,
-    /// Match a saved health baseline per function identity and finding
-    /// category, so a new hotspot replacing an old one is still reported.
-    Identity,
-}
-
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum CiProviderArg {
     Github,
     Gitlab,
-}
-
-/// CLI mirror of [`fallow_config::TypeAwareRequire`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum TypeAwareRequireArg {
-    /// Keep conservative findings and report type-aware gaps.
-    BestEffort,
-    /// Fail the gate if a requested type-aware query is incomplete.
-    Complete,
 }
 
 #[path = "cli_args_conversions.rs"]
@@ -1987,7 +1981,7 @@ mod config_args;
 pub use config_args::{ConfigArgs, ForCommand};
 #[path = "cli_args_type_aware.rs"]
 mod type_aware_args;
-pub use type_aware_args::TypeAwareCli;
+pub use type_aware_args::{TypeAwareCli, TypeAwareRequireArg};
 
 #[cfg(test)]
 #[path = "cli_args_report_tests.rs"]

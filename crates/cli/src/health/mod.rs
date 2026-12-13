@@ -553,6 +553,9 @@ pub fn run_health(
         None
     };
     let mut execution_opts = opts.clone();
+    // The standalone run owns the unmatched-coverage gate, so the config key
+    // arms it here and not in `audit` or the combined run.
+    execution_opts.gates.fail_on_unmatched_coverage |= config.health.fail_on_unmatched_coverage;
     if let Some(identity) = semantic
         .as_ref()
         .and_then(|outcome| outcome.type_aware.meta.identity.clone())
@@ -604,7 +607,8 @@ pub fn run_health(
 /// The gate options of a standalone run, with the config keys resolved.
 ///
 /// The standalone run owns the parse-error gate and the
-/// stale-threshold-override gate. The config already holds the
+/// stale-threshold-override gate, and it arms the unmatched-coverage gate
+/// from `health.failOnUnmatchedCoverage`. The config already holds the
 /// `--fail-on-parse-error` flag and the `failOnParseError` key. The
 /// stale-threshold-override flags win over the
 /// `health.failOnStaleThresholdOverride` key.
@@ -618,6 +622,8 @@ fn standalone_gate_options(
             .gates
             .stale_threshold_override
             .or(result.config.health.fail_on_stale_threshold_override),
+        fail_on_unmatched_coverage: opts.gates.fail_on_unmatched_coverage
+            || result.config.health.fail_on_unmatched_coverage,
         ..opts.gates
     }
 }
@@ -863,6 +869,7 @@ fn health_gate_outcomes(
         type_aware_meta: result.type_aware_meta.as_ref(),
         parse_error: health_parse_error_outcome(result, options),
         stale_threshold_override: health_stale_threshold_override_outcome(result, options),
+        unmatched_coverage: unmatched_coverage_outcome(result, options),
     })
 }
 
@@ -906,6 +913,78 @@ fn stale_threshold_override_gate_failed(
     };
     stale_threshold_override::print_verdict(&verdict, &result.config.health.threshold_overrides);
     !verdict.offenders.is_empty()
+}
+
+/// The unmatched-coverage gate of a health run, `None` unless it is armed.
+/// Built with `enforced: true`; the gate builder clamps it under
+/// `--report-only`. Without a coverage map, the gate fails and compares no
+/// number.
+fn unmatched_coverage_outcome(
+    result: &HealthResult,
+    options: HealthPrintOptions<'_>,
+) -> Option<fallow_output::GateOutcome> {
+    use fallow_output::{GateOutcome, GateStatus};
+
+    if !options.gates.fail_on_unmatched_coverage {
+        return None;
+    }
+    // The engine fills `crap_unmatched` whenever the gate is armed and a
+    // coverage map is loaded, so an absent list means that no map was loaded.
+    if result.report.crap_unmatched.is_none() {
+        return Some(GateOutcome::new(GateStatus::Fail, true));
+    }
+    let unmatched = gated_unmatched_functions(&result.report).count();
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a function count never approaches the f64 integer limit"
+    )]
+    let observed = unmatched as f64;
+    Some(GateOutcome::measured(
+        crate::gates::status_of(unmatched > 0),
+        true,
+        observed,
+        0.0,
+    ))
+}
+
+/// Whether the unmatched-coverage gate fails the run. Prints the reason to
+/// stderr in the human format.
+fn unmatched_coverage_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) -> bool {
+    let failed = unmatched_coverage_outcome(result, options)
+        .as_ref()
+        .is_some_and(fallow_output::GateOutcome::fails_run);
+    if failed
+        && !options.quiet
+        && matches!(result.config.output, fallow_config::OutputFormat::Human)
+    {
+        let reason = if result.report.crap_unmatched.is_none() {
+            "no coverage map was loaded".to_owned()
+        } else {
+            let count = gated_unmatched_functions(&result.report).count();
+            let noun = if count == 1 { "function" } else { "functions" };
+            format!("the coverage map does not match {count} {noun} at the CRAP threshold")
+        };
+        eprintln!(
+            "{}",
+            crate::report::human_status_line(
+                crate::report::HumanStatus::Failure,
+                format_args!("Unmatched-coverage gate failed: {reason}.")
+            )
+        );
+    }
+    failed
+}
+
+/// The `crap_unmatched` entries that the unmatched-coverage gate counts. An
+/// Angular template unit can never match a coverage map, so it does not count.
+fn gated_unmatched_functions(
+    report: &fallow_output::HealthReport,
+) -> impl Iterator<Item = &fallow_output::CrapUnmatchedFunction> {
+    report
+        .crap_unmatched
+        .iter()
+        .flatten()
+        .filter(|function| function.reason != fallow_output::CrapUnmatchedReason::TemplateInherited)
 }
 
 /// The `parse-error` gate of a health run, `None` unless this print owns the
@@ -971,6 +1050,10 @@ fn health_exit_code(result: &HealthResult, options: HealthPrintOptions<'_>) -> u
             GateName::StaleThresholdOverride,
             stale_threshold_override_gate_failed(result, options),
         ),
+        gate_failed_exit_code(
+            GateName::HealthUnmatchedCoverage,
+            unmatched_coverage_gate_failed(result, options),
+        ),
     ]
     .into_iter()
     .max()
@@ -1001,6 +1084,30 @@ fn print_run_notes(
         &result.workspace_diagnostics,
         opts.output,
         opts.quiet,
+    );
+    warn_measured_crap_coverage_without_map(result, opts);
+}
+
+/// Say that `measured` CRAP coverage had no effect, because the run loaded no
+/// coverage map.
+fn warn_measured_crap_coverage_without_map(result: &HealthResult, opts: &HealthOptions<'_>) {
+    let measured = opts
+        .coverage_inputs
+        .crap_coverage
+        .unwrap_or(result.config.health.crap_coverage)
+        == fallow_config::CrapCoverage::Measured;
+    // The engine sets `summary.crap_coverage` only when a map is loaded.
+    if !measured || opts.quiet || result.report.summary.crap_coverage.is_some() {
+        return;
+    }
+    eprintln!(
+        "{}",
+        crate::report::human_status_line(
+            crate::report::HumanStatus::Warning,
+            format_args!(
+                "CRAP coverage `measured` has no effect: no coverage map was loaded, so CRAP scores are static estimates. Pass `--coverage <coverage-final.json>`."
+            )
+        )
     );
 }
 
@@ -1377,6 +1484,7 @@ mod tests {
                     fail_on_parse_error: false,
                     stale_threshold_override: None,
                     fail_on_issues: false,
+                    fail_on_unmatched_coverage: false,
                 },
                 baseline_path: None,
                 summary: false,

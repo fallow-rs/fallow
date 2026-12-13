@@ -285,6 +285,31 @@ pub enum CyclomaticPolicy {
     LiteralMembership,
 }
 
+/// Which coverage evidence can raise a CRAP finding.
+///
+/// Applies when a coverage map is loaded (`--coverage`, `FALLOW_COVERAGE`,
+/// `health.coverage`, or an auto-detected file). Without a map, every CRAP
+/// score is a static estimate and this setting has no effect.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CrapCoverage {
+    /// A function that the coverage map does not match uses the static
+    /// estimate, and can raise a CRAP finding.
+    #[default]
+    Estimate,
+    /// Only a function that the coverage map matches can raise a CRAP
+    /// finding. The report lists the other functions in `crap_unmatched`.
+    Measured,
+}
+
+impl CrapCoverage {
+    /// Whether this is the default `estimate` setting.
+    #[must_use]
+    pub const fn is_estimate(&self) -> bool {
+        matches!(self, Self::Estimate)
+    }
+}
+
 impl CyclomaticPolicy {
     /// Whether this is the default `standard` policy.
     #[must_use]
@@ -397,6 +422,29 @@ pub struct HealthConfig {
     /// `fallow viz`, and the MCP `audit` and `check_health` tools.
     #[serde(default)]
     pub coverage_root: Option<PathBuf>,
+
+    /// Which coverage evidence can raise a CRAP finding when a coverage map
+    /// is loaded (default: `estimate`).
+    ///
+    /// With `measured`, a function that the coverage map does not match gets
+    /// no CRAP finding. Its cyclomatic and cognitive checks stay. The JSON
+    /// report lists each skipped function in `crap_unmatched`. Without a
+    /// coverage map, this setting has no effect and fallow prints a warning.
+    /// `--crap-coverage` overrides this setting. `fallow audit` ignores it.
+    /// Older fallow versions reject this key as unknown, so pair it with
+    /// `minimumVersion`.
+    #[serde(default, skip_serializing_if = "CrapCoverage::is_estimate")]
+    pub crap_coverage: CrapCoverage,
+
+    /// Fail `fallow health` when the coverage map does not match a function
+    /// whose estimated CRAP score reaches `maxCrap` (default: `false`).
+    ///
+    /// The run also fails when no coverage map is loaded. The
+    /// `--fail-on-unmatched-coverage` flag sets the same gate. `fallow audit`
+    /// ignores this setting. Older fallow versions reject this key as unknown,
+    /// so pair it with `minimumVersion`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fail_on_unmatched_coverage: bool,
 
     /// Glob patterns for files to exclude from complexity analysis and the
     /// health score. A single `*` matches within one path segment; use `**` to
@@ -539,6 +587,8 @@ impl Default for HealthConfig {
             max_file_lines: 0,
             coverage: None,
             coverage_root: None,
+            crap_coverage: CrapCoverage::Estimate,
+            fail_on_unmatched_coverage: false,
             ignore: vec![],
             tailwind_ignore_patterns: vec![],
             threshold_overrides: vec![],
@@ -760,6 +810,8 @@ mod tests {
             }],
             coverage: None,
             coverage_root: None,
+            crap_coverage: CrapCoverage::Measured,
+            fail_on_unmatched_coverage: true,
             ownership: OwnershipConfig::default(),
             change_coupling: ChangeCouplingConfig {
                 min_degree: 0.4,
@@ -775,6 +827,8 @@ mod tests {
         let json = serde_json::to_string(&config).unwrap();
         let restored: HealthConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.max_cyclomatic, 50);
+        assert_eq!(restored.crap_coverage, CrapCoverage::Measured);
+        assert!(restored.fail_on_unmatched_coverage);
         assert_eq!(
             restored.cyclomatic_policy,
             CyclomaticPolicy::LiteralMembership

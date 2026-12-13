@@ -1697,6 +1697,14 @@
           ],
           "default": null
         },
+        "crapCoverage": {
+          "description": "Which coverage evidence can raise a CRAP finding when a coverage map\nis loaded (default: `estimate`).\n\nWith `measured`, a function that the coverage map does not match gets\nno CRAP finding. Its cyclomatic and cognitive checks stay. The JSON\nreport lists each skipped function in `crap_unmatched`. Without a\ncoverage map, this setting has no effect and fallow prints a warning.\n`--crap-coverage` overrides this setting. `fallow audit` ignores it.\nOlder fallow versions reject this key as unknown, so pair it with\n`minimumVersion`.",
+          "$ref": "#/$defs/CrapCoverage"
+        },
+        "failOnUnmatchedCoverage": {
+          "description": "Fail `fallow health` when the coverage map does not match a function\nwhose estimated CRAP score reaches `maxCrap` (default: `false`).\n\nThe run also fails when no coverage map is loaded. The\n`--fail-on-unmatched-coverage` flag sets the same gate. `fallow audit`\nignores this setting. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
+          "type": "boolean"
+        },
         "ignore": {
           "description": "Glob patterns for files to exclude from complexity analysis and the\nhealth score. A single `*` matches within one path segment; use `**` to\nmatch across directories.",
           "type": "array",
@@ -1788,6 +1796,21 @@
           "description": "Count a literal membership chain as a single predicate.\n\nChains like `kind === \"a\" || kind === \"b\" || kind === \"c\"` do not add\ncyclomatic increments for their `||` operators. Only strict equality\nchecks comparing one identifier against string, number, bigint, boolean,\nor `null` literals qualify. Member accesses, calls, mixed operators, and\ncomparisons on different operands use the standard count.",
           "type": "string",
           "const": "literal-membership"
+        }
+      ]
+    },
+    "CrapCoverage": {
+      "description": "Which coverage evidence can raise a CRAP finding.\n\nApplies when a coverage map is loaded (`--coverage`, `FALLOW_COVERAGE`,\n`health.coverage`, or an auto-detected file). Without a map, every CRAP\nscore is a static estimate and this setting has no effect.",
+      "oneOf": [
+        {
+          "description": "A function that the coverage map does not match uses the static\nestimate, and can raise a CRAP finding.",
+          "type": "string",
+          "const": "estimate"
+        },
+        {
+          "description": "Only a function that the coverage map matches can raise a CRAP\nfinding. The report lists the other functions in `crap_unmatched`.",
+          "type": "string",
+          "const": "measured"
         }
       ]
     },

@@ -331,6 +331,10 @@ pub struct HealthCoverageInputs<'a> {
     /// match in the Istanbul lookup; keep `false` for same-checkout coverage,
     /// where the bounded fuzz protects against stale data (#2347).
     pub coverage_relocated: bool,
+    /// Which coverage evidence can raise a CRAP finding. `None` reads
+    /// `health.crapCoverage`. `fallow audit` passes the default, because its
+    /// base pass loads a relocated map that matches fewer functions.
+    pub crap_coverage: Option<fallow_config::CrapCoverage>,
 }
 
 /// Validate that a coverage-data root is absolute under Unix or Windows path
@@ -374,6 +378,11 @@ pub struct HealthGateOptions {
     /// `--fail-on-issues`. Dead-code `warn` findings are raised the same way,
     /// so every finding of such a run fails it.
     pub fail_on_issues: bool,
+    /// Fail the run when the coverage map does not match a function whose
+    /// estimated CRAP score reaches the threshold, or when no map is loaded.
+    /// The CLI sets it from `--fail-on-unmatched-coverage` or
+    /// `health.failOnUnmatchedCoverage`.
+    pub fail_on_unmatched_coverage: bool,
 }
 
 impl HealthGateOptions {

@@ -15,8 +15,8 @@ use crate::check::{CheckOptions, IssueFilters, TraceOptions};
 use crate::cli_agent::{AgentCli, run_agent_command};
 use crate::cli_args::{
     AuditCacheCli, AuditGateArg, AuditWorsenedArg, BaselinesCli, CiCli, CiProviderArg,
-    CiTemplateCli, Cli, Command, CoverageCli, EffortFilter, EmailModeArg, HealthSeverityCli,
-    LicenseCli, RulePackCli, SecuritySubcommand, TypeAwareRequireArg,
+    CiTemplateCli, Cli, Command, CoverageCli, CrapCoverageArg, EffortFilter, EmailModeArg,
+    HealthSeverityCli, LicenseCli, RulePackCli, SecuritySubcommand, TypeAwareRequireArg,
 };
 use crate::cli_hooks::{run_hooks_command, run_setup_hooks_command};
 use crate::cli_impact::{ImpactCrossRepoOpts, dispatch_impact};
@@ -48,7 +48,7 @@ use type_aware_check::validate_type_aware_check_options;
 mod health_options;
 use health_options::{
     health_coverage_inputs, health_gate_options, health_threshold_overrides,
-    stale_threshold_override_choice,
+    stale_threshold_override_choice, validate_health_report_only_gate,
 };
 #[path = "dispatch_baselines.rs"]
 mod baselines_dispatch;
@@ -851,6 +851,8 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         trend_from,
         coverage,
         coverage_root,
+        crap_coverage,
+        fail_on_unmatched_coverage,
         runtime_coverage,
         mutation_report,
         min_invocations_hot,
@@ -906,6 +908,8 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         fail_on_parse_error: dispatch.cli.fail_on_parse_error,
         coverage: coverage.as_deref(),
         coverage_root: coverage_root.as_deref(),
+        crap_coverage: crap_coverage.map(CrapCoverageArg::to_config),
+        fail_on_unmatched_coverage,
         runtime_coverage: runtime_coverage.as_deref(),
         mutation_report: mutation_report.as_deref(),
         min_invocations_hot,
@@ -1707,6 +1711,8 @@ struct HealthDispatchArgs<'a> {
     trend_from: Option<&'a std::path::Path>,
     coverage: Option<&'a std::path::Path>,
     coverage_root: Option<&'a std::path::Path>,
+    crap_coverage: Option<fallow_config::CrapCoverage>,
+    fail_on_unmatched_coverage: bool,
     runtime_coverage: Option<&'a std::path::Path>,
     mutation_report: Option<&'a std::path::Path>,
     min_invocations_hot: u64,
@@ -1749,24 +1755,6 @@ pub fn resolve_coverage_inputs(
 
     fallow_api::resolve_coverage_inputs(explicit, env, config_health.as_ref())
         .map_err(|err| emit_input_error(&err.to_string(), output))
-}
-
-fn validate_health_report_only_gate(
-    report_only: bool,
-    min_score: Option<f64>,
-    min_severity: Option<fallow_output::FindingSeverity>,
-    output: fallow_config::OutputFormat,
-) -> Result<(), ExitCode> {
-    if report_only && (min_score.is_some() || min_severity.is_some()) {
-        return Err(emit_input_error(
-            "--report-only cannot be combined with --min-score or --min-severity. \
-             --report-only always exits 0; drop it to gate on score/severity, or \
-             drop the gate flags to stay advisory.",
-            output,
-        ));
-    }
-
-    Ok(())
 }
 
 fn resolve_runtime_coverage_options(
@@ -1882,7 +1870,7 @@ fn derive_health_dispatch_run<'a>(
             trend: args.trend,
             since: args.since,
             min_commits: args.min_commits,
-            coverage_inputs: health_coverage_inputs(coverage_inputs),
+            coverage_inputs: health_coverage_inputs(args, coverage_inputs),
             runtime_coverage,
         },
     );

@@ -313,6 +313,30 @@ pub(super) struct CrapFindingMergeInput<'a> {
     pub(super) complexity_breakdown: bool,
     pub(super) threshold_resolver: &'a ThresholdOverrideResolver,
     pub(super) threshold_state_tracker: &'a mut ThresholdOverrideStateTracker,
+    pub(super) unmatched: UnmatchedCrapCollector,
+}
+
+/// What the CRAP merge does with a function at or above the CRAP threshold
+/// that a loaded coverage map does not match.
+#[derive(Debug, Default)]
+pub(super) struct UnmatchedCrapCollector {
+    /// Skip the CRAP finding of such a function (`health.crapCoverage:
+    /// measured`). Always `false` when no coverage map is loaded.
+    pub(super) measured_only: bool,
+    /// The functions for `crap_unmatched`. `None` when the run does not report
+    /// them.
+    pub(super) functions: Option<Vec<fallow_output::CrapUnmatchedFunction>>,
+}
+
+impl UnmatchedCrapCollector {
+    /// Record one unmatched function. Returns `true` when the function must
+    /// get no CRAP finding.
+    fn record(&mut self, function: fallow_output::CrapUnmatchedFunction) -> bool {
+        if let Some(functions) = self.functions.as_mut() {
+            functions.push(function);
+        }
+        self.measured_only
+    }
 }
 
 type ComplexityByPosition<'a> = rustc_hash::FxHashMap<
@@ -418,6 +442,21 @@ fn process_crap_findings_for_path(input: CrapPathProcessingInput<'_, '_, '_>) {
             applied_thresholds.effective,
         );
         if pf.crap < applied_thresholds.effective.max_crap || suppressed {
+            continue;
+        }
+        if let Some(reason) = pf.unmatched
+            && merge
+                .unmatched
+                .record(fallow_output::CrapUnmatchedFunction {
+                    path: path.to_path_buf(),
+                    name: fc.name.clone(),
+                    line: pf.line,
+                    col: pf.col,
+                    cyclomatic: merge.threshold_resolver.gate_cyclomatic(fc),
+                    estimated_crap: pf.crap,
+                    reason,
+                })
+        {
             continue;
         }
 

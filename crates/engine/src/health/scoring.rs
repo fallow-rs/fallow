@@ -1,6 +1,9 @@
 #[path = "scoring_changed.rs"]
 mod changed;
+#[path = "scoring_crap_estimated.rs"]
+mod crap_estimated;
 pub(super) use changed::compute_changed_crap_file_scores;
+use crap_estimated::{EstimatedCrapResult, compute_crap_scores_estimated};
 
 use fallow_output::{DirectCallerEvidence, DirectCallerSymbolEvidence, FileHealthScore};
 
@@ -403,6 +406,9 @@ pub struct PerFunctionCrap {
     /// `templateUrl` edge. Threaded into `ComplexityViolation.coverage_source` by
     /// `merge_crap_findings`.
     pub(crate) coverage_source: fallow_output::CoverageSource,
+    /// Why a loaded coverage map gave no measured coverage for this function.
+    /// `None` for a matched function. Read only when a coverage map is loaded.
+    pub(crate) unmatched: Option<fallow_output::CrapUnmatchedReason>,
 }
 
 /// Istanbul CRAP result: CRAP scores plus match statistics.
@@ -477,6 +483,7 @@ fn compute_crap_scores_istanbul(
             coverage_pct,
             coverage_tier: tier,
             coverage_source: source,
+            unmatched: istanbul_unmatched_reason(source, file_coverage.is_some()),
         });
     }
     IstanbulCrapResult {
@@ -485,6 +492,19 @@ fn compute_crap_scores_istanbul(
         matched,
         total,
         per_function,
+    }
+}
+
+/// Why the coverage map gave no measured coverage for a function scored in
+/// the Istanbul path. `None` when the map matched the function.
+const fn istanbul_unmatched_reason(
+    source: fallow_output::CoverageSource,
+    file_in_map: bool,
+) -> Option<fallow_output::CrapUnmatchedReason> {
+    match source {
+        fallow_output::CoverageSource::Istanbul => None,
+        _ if file_in_map => Some(fallow_output::CrapUnmatchedReason::FunctionNotInMap),
+        _ => Some(fallow_output::CrapUnmatchedReason::FileNotInMap),
     }
 }
 
@@ -545,81 +565,6 @@ const DIRECT_TEST_COVERAGE_ESTIMATE: f64 = 85.0;
 /// be exercised indirectly, but with lower confidence.
 const INDIRECT_TEST_COVERAGE_ESTIMATE: f64 = 40.0;
 const MAX_DIRECT_CALLER_EVIDENCE: usize = 5;
-
-/// Compute per-function CRAP scores using graph-based coverage estimation.
-///
-/// For each function, estimates coverage from the module graph:
-/// - Function name matches an export with test-reachable references: 85%
-/// - File is test-reachable but function not directly referenced: 40%
-/// - File is not test-reachable at all: 0%
-///
-/// Applies the canonical CRAP formula with these estimates.
-/// Estimated CRAP result: score aggregates plus per-function data.
-#[derive(Debug)]
-struct EstimatedCrapResult {
-    pub max_crap: f64,
-    /// Threshold-relative counts and the lowest effective ceiling.
-    pub signals: CrapThresholdSignals,
-    pub per_function: Vec<PerFunctionCrap>,
-}
-
-fn compute_crap_scores_estimated(
-    complexity: &[fallow_types::extract::FunctionComplexity],
-    test_referenced_exports: &rustc_hash::FxHashSet<String>,
-    is_test_reachable: bool,
-    coverage_source: fallow_output::CoverageSource,
-    ceilings: &CrapCeilingLookup<'_>,
-) -> EstimatedCrapResult {
-    if complexity.is_empty() {
-        return EstimatedCrapResult {
-            max_crap: 0.0,
-            signals: CrapThresholdSignals::default(),
-            per_function: Vec::new(),
-        };
-    }
-    let mut max = 0.0_f64;
-    let mut signals = CrapThresholdSignals::default();
-    let mut per_function = Vec::with_capacity(complexity.len());
-    for f in complexity {
-        // Template-family units leave the CRAP dimension: their name never
-        // appears in `test_referenced_exports`, so the estimate could only
-        // ever restate the file's reachability as a disguised cyclomatic gate.
-        // The module-scope unit is not an export either, so it leaves too.
-        if fallow_types::extract::is_synthetic_template_unit(&f.name)
-            || fallow_types::extract::is_synthetic_module_unit(&f.name)
-        {
-            continue;
-        }
-        let cc = f64::from(ceilings.resolver.gate_cyclomatic(f));
-        // A context name is not an export name, also when it repeats the name
-        // of the export that returns the function (`const load = () =>
-        // Effect.gen(...)`), so the lookup uses the identity name.
-        let estimated_coverage = if test_referenced_exports.contains(f.identity_name()) {
-            DIRECT_TEST_COVERAGE_ESTIMATE
-        } else if is_test_reachable {
-            INDIRECT_TEST_COVERAGE_ESTIMATE
-        } else {
-            0.0
-        };
-        let crap = crap_formula(cc, estimated_coverage);
-        let crap_rounded = (crap * 10.0).round() / 10.0;
-        max = max.max(crap);
-        ceilings.observe(f, crap_rounded, &mut signals);
-        per_function.push(PerFunctionCrap {
-            line: f.line,
-            col: f.col,
-            crap: crap_rounded,
-            coverage_pct: None,
-            coverage_tier: fallow_output::CoverageTier::from_pct(estimated_coverage),
-            coverage_source,
-        });
-    }
-    EstimatedCrapResult {
-        max_crap: (max * 10.0).round() / 10.0,
-        signals,
-        per_function,
-    }
-}
 
 /// Inherited CRAP context for a synthetic `<template>` finding on an Angular
 /// `.html` template. Populated by `build_template_inherit_contexts` for every
