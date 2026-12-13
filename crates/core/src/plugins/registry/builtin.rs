@@ -5,8 +5,9 @@
 use super::super::{
     Plugin, adonis::AdonisPlugin, ag_ui::AgUiPlugin, alchemy::AlchemyPlugin,
     angular::AngularPlugin, astro::AstroPlugin, ava::AvaPlugin, babel::BabelPlugin,
-    biome::BiomePlugin, browser_extension::BrowserExtensionPlugin, browserslist::BrowserslistPlugin, bun::BunPlugin, c8::C8Plugin,
-    capacitor::CapacitorPlugin, changesets::ChangesetsPlugin, coderabbit::CodeRabbitPlugin,
+    biome::BiomePlugin, browser_extension::BrowserExtensionPlugin,
+    browserslist::BrowserslistPlugin, bun::BunPlugin, c8::C8Plugin, capacitor::CapacitorPlugin,
+    changesets::ChangesetsPlugin, coderabbit::CodeRabbitPlugin,
     commit_and_tag_version::CommitAndTagVersionPlugin, commitizen::CommitizenPlugin,
     commitlint::CommitlintPlugin, content_collections::ContentCollectionsPlugin,
     contentlayer::ContentlayerPlugin, convex::ConvexPlugin, cspell::CspellPlugin,
