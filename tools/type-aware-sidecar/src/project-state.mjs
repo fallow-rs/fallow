@@ -288,7 +288,7 @@ const stripTrailingCommas = (text) => {
   return result;
 };
 
-const readConfigDocument = (fileName) => {
+export const readConfigDocument = (fileName) => {
   try {
     const text = readFileSync(fileName, "utf8");
     return JSON.parse(stripTrailingCommas(stripJsonComments(text)));

@@ -1760,13 +1760,14 @@ const emptyRequestedAnalysis = () => ({
 });
 
 const semanticProjectSelection = (snapshot, openProjects, openFiles, allowDefaultFallback) => {
-  const explicitProjects = openProjects
+  const openedProjects = openProjects
     .map((project) => snapshot.getProject(project))
     .filter(Boolean);
+  const explicitProjects = allowDefaultFallback ? [] : openedProjects;
   if (!allowDefaultFallback && explicitProjects.length === 0)
     return { explicitProjects, selectedProjects: [] };
   const symbolProjects = openFiles
-    .map((file) => selectProjectForSymbol(snapshot, explicitProjects, file, allowDefaultFallback))
+    .map((file) => selectProjectForSymbol(snapshot, openedProjects, file, allowDefaultFallback))
     .filter(Boolean);
   const selectedProjects = [
     ...new Set([...graphProjects(snapshot, explicitProjects), ...symbolProjects]),
