@@ -682,7 +682,7 @@ impl AggregatedPluginResult {
     /// which needs no prefix to name the right file from the monorepo root.
     /// `project_root_always_used` is one too: its patterns are relative to
     /// the project root by definition.
-    pub(crate) fn apply_workspace_prefix(&mut self, ws_prefix: &str) {
+    fn apply_workspace_prefix(&mut self, ws_prefix: &str) {
         for (rule, _) in &mut self.entry_patterns {
             *rule = rule.prefixed(ws_prefix);
         }

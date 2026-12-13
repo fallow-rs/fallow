@@ -1,8 +1,34 @@
 //! The union of two aggregated plugin results.
 
-use super::{AggregatedPluginResult, extend_unique, push_missing};
+use super::{AggregatedPluginResult, PluginRegexValidationError, extend_unique, push_missing};
 
 impl AggregatedPluginResult {
+    /// Merge the result of each workspace run into `self`, with the workspace
+    /// prefix applied. A workspace run gives its result and its workspace
+    /// prefix, or its regex errors. Returns the regex errors of all runs.
+    pub(crate) fn merge_workspace_results(
+        &mut self,
+        ws_results: Vec<Result<(Self, String), Vec<PluginRegexValidationError>>>,
+    ) -> Result<(), Vec<PluginRegexValidationError>> {
+        let mut regex_errors = Vec::new();
+        for ws_result in ws_results {
+            match ws_result {
+                Ok((mut ws_result, ws_prefix)) => {
+                    ws_result.apply_workspace_prefix(&ws_prefix);
+                    ws_result.config_patterns.clear();
+                    ws_result.script_used_packages.clear();
+                    self.merge_into(ws_result);
+                }
+                Err(mut errors) => regex_errors.append(&mut errors),
+            }
+        }
+        if regex_errors.is_empty() {
+            Ok(())
+        } else {
+            Err(regex_errors)
+        }
+    }
+
     /// Merge `other` into `self`, taking the union of every field.
     ///
     /// Exhaustively destructures `Self` so adding a field to
