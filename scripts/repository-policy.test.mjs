@@ -454,6 +454,24 @@ test("NAPI package publishes its ES module entry", () => {
   assert.ok(packageJson.files.includes("loader.mjs"));
 });
 
+test("NAPI package pins every fallow-owned dependency to its own version", () => {
+  const packageJson = readJson("crates/napi/package.json");
+  const napiLock = readJson("crates/napi/package-lock.json");
+  const owned = (name) => name.startsWith("@fallow-cli/") || name.startsWith("fallow-");
+
+  assert.equal(napiLock.version, packageJson.version, "NAPI lock version");
+  for (const [field, deps] of Object.entries({
+    "package.json": packageJson.optionalDependencies,
+    "package-lock.json root": napiLock.packages[""].optionalDependencies,
+  })) {
+    const ownedDeps = Object.entries(deps ?? {}).filter(([name]) => owned(name));
+    assert.ok(ownedDeps.length > 0, `${field} must list fallow-owned optional dependencies`);
+    for (const [name, version] of ownedDeps) {
+      assert.equal(version, packageJson.version, `${field} ${name}`);
+    }
+  }
+});
+
 test("published Node packages and Action smoke tests use Node 22", () => {
   const packagePaths = ["npm/fallow/package.json", "crates/napi/package.json"];
 
