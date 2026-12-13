@@ -14,6 +14,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -21,7 +22,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -234,19 +236,70 @@ const writeRuleSample = ({ out, rule, entry, command, extraArgs, version, size, 
   console.log(`${rule}\t${entry.items.length} sampled\t${ruleDir}`);
 };
 
+const PROJECT_CONFIG_FILES = [".fallowrc.json", ".fallowrc.jsonc"];
+
+const parseEnableRules = (raw) => {
+  if (raw === undefined) return [];
+  const rules = [
+    ...new Set(
+      raw
+        .split(",")
+        .map((rule) => rule.trim())
+        .filter(Boolean),
+    ),
+  ].toSorted();
+  if (rules.length === 0) fail("--enable-rules needs at least one rule name");
+  for (const rule of rules) {
+    if (!/^[a-z0-9-]+$/.test(rule)) fail(`--enable-rules has invalid rule name "${rule}"`);
+  }
+  return rules;
+};
+
+// Writes an ephemeral config file outside the corpus checkout so config-only
+// rules can run without modifying the clean git working tree.
+const withTempRuleConfig = (dir, enableRules, run) => {
+  if (enableRules.length === 0) return run([]);
+  const tempDir = mkdtempSync(join(tmpdir(), "rule-precision-cfg-"));
+  try {
+    const config = { rules: Object.fromEntries(enableRules.map((rule) => [rule, "warn"])) };
+    const existing = PROJECT_CONFIG_FILES.map((name) => join(dir, name)).find((path) =>
+      existsSync(path),
+    );
+    if (existing) config.extends = [relative(tempDir, existing)];
+    const configPath = join(tempDir, "fallow.json");
+    writeJson(configPath, config);
+    return run(["--config", configPath]);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+};
+
 const sample = (values) => {
   const bin = resolve(values["fallow-bin"] ?? fail("sample needs --fallow-bin"));
   const corpusDir = values["corpus-dir"] ?? fail("sample needs --corpus-dir");
   const out = values.out ?? fail("sample needs --out");
   const { command } = values;
   const extraArgs = values.args ? values.args.split(" ").filter(Boolean) : [];
+  const enableRules = parseEnableRules(values["enable-rules"]);
+  if (
+    enableRules.length > 0 &&
+    extraArgs.some((arg) => arg === "--config" || arg === "-c" || arg.startsWith("--config="))
+  ) {
+    fail("--enable-rules cannot be combined with --config in --args");
+  }
+  const recordedArgs =
+    enableRules.length > 0 ? [...extraArgs, `--enable-rules=${enableRules.join(",")}`] : extraArgs;
   const size = Number(values["sample-size"]);
   if (!Number.isInteger(size) || size < 1)
     fail("--sample-size must be a whole number of 1 or more");
   if (existsSync(out) && readdirSync(out).length > 0) {
     fail(`${out} is not empty; give each sample run its own --out`);
   }
-  const wanted = values.rules ? new Set(values.rules.split(",")) : null;
+  const wanted = values.rules
+    ? new Set(values.rules.split(","))
+    : enableRules.length > 0
+      ? new Set(enableRules)
+      : null;
   const version = fallowVersion(bin);
   const perRule = new Map();
   const { corpus } = readJson(LEDGER);
@@ -260,11 +313,13 @@ const sample = (values) => {
     const dir = join(corpusDir, name);
     ensureCheckout(dir, project);
     console.error(`rule-precision: ${name}: fallow ${command}`);
-    const report = runFallow(bin, dir, command, extraArgs);
+    const report = withTempRuleConfig(dir, enableRules, (configArgs) =>
+      runFallow(bin, dir, command, [...extraArgs, ...configArgs]),
+    );
     sampleProject({ perRule, name, dir, project, report, size, wanted });
   }
   for (const [rule, entry] of perRule) {
-    writeRuleSample({ out, rule, entry, command, extraArgs, version, size, bin });
+    writeRuleSample({ out, rule, entry, command, extraArgs: recordedArgs, version, size, bin });
   }
 };
 
@@ -332,6 +387,7 @@ const parseCli = () => {
         out: { type: "string" },
         command: { type: "string", default: "dead-code" },
         args: { type: "string" },
+        "enable-rules": { type: "string" },
         rules: { type: "string" },
         projects: { type: "string" },
         "sample-size": { type: "string", default: String(DEFAULT_SAMPLE_SIZE) },
