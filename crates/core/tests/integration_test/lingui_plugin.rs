@@ -4,6 +4,9 @@ use super::common::{create_config, fixture_path};
 
 #[test]
 fn lingui_keeps_config_files_and_credits_their_packages() {
+    // The root declares `@lingui/cli`. The `web` workspace runs `lingui extract`
+    // with its own `lingui.config.ts`, and the `admin` workspace names its
+    // config with `--config`.
     let root = fixture_path("lingui-plugin");
     let config = create_config(root.clone());
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
@@ -22,9 +25,9 @@ fn lingui_keeps_config_files_and_credits_their_packages() {
         })
         .collect();
     for path in [
-        "lingui.config.ts",
-        "lib/locales.ts",
-        "config/lingui.admin.ts",
+        "packages/web/lingui.config.ts",
+        "packages/web/lib/locales.ts",
+        "packages/admin/config/lingui.admin.ts",
     ] {
         assert!(
             !unused_paths.contains(&path.to_string()),
@@ -32,23 +35,29 @@ fn lingui_keeps_config_files_and_credits_their_packages() {
         );
     }
     assert!(
-        unused_paths.contains(&"src/orphan.ts".to_string()),
+        unused_paths.contains(&"packages/web/src/orphan.ts".to_string()),
         "ordinary unused files should still report, unused files: {unused_paths:?}"
     );
 
-    let unused_dev_dependencies: Vec<&str> = results
-        .unused_dev_dependencies
+    let unused_dependencies: Vec<&str> = results
+        .unused_dependencies
         .iter()
         .map(|dep| dep.dep.package_name.as_str())
+        .chain(
+            results
+                .unused_dev_dependencies
+                .iter()
+                .map(|dep| dep.dep.package_name.as_str()),
+        )
         .collect();
-    for dep in ["@lingui/cli", "@lingui/format-po", "@lingui/format-json"] {
+    for dep in ["@lingui/cli", "@lingui/format-po", "@app/i18n-runtime"] {
         assert!(
-            !unused_dev_dependencies.contains(&dep),
-            "{dep} should be credited through the Lingui config, unused dev deps: {unused_dev_dependencies:?}"
+            !unused_dependencies.contains(&dep),
+            "{dep} should be credited through the Lingui config, unused deps: {unused_dependencies:?}"
         );
     }
     assert!(
-        unused_dev_dependencies.contains(&"unused-control"),
-        "an unreferenced dependency should still report, unused dev deps: {unused_dev_dependencies:?}"
+        unused_dependencies.contains(&"unused-control"),
+        "an unreferenced dependency should still report, unused deps: {unused_dependencies:?}"
     );
 }

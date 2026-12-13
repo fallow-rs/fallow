@@ -5,5 +5,6 @@ export default {
   sourceLocale: "en",
   locales,
   format: formatter(),
+  runtimeConfigModule: ["@app/i18n-runtime", "i18n"],
   catalogs: [{ path: "src/locales/{locale}", include: ["src"] }],
 };
