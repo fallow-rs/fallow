@@ -29,6 +29,11 @@
 //! its package. The `html-relative` mode copies only the files that an HTML
 //! page references, so the plugin does not read it.
 //!
+//! The includes directory defaults to `_includes`, relative to the input
+//! directory. The plugin reads it from `dir.includes` and from
+//! `setIncludesDirectory`. `eleventy_includes` credits the files and the
+//! packages that the templates include.
+//!
 //! The plugin reads only the calls on a function parameter, such as the
 //! `eleventyConfig` parameter of the config function or of a local plugin
 //! function. A dynamic value and an extglob pattern stay unread.
@@ -85,6 +90,8 @@ const TOOLING_DEPENDENCIES: &[&str] = &["@11ty/eleventy"];
 
 const DEFAULT_DATA_DIR: &str = "_data";
 
+const DEFAULT_INCLUDES_DIR: &str = "_includes";
+
 pub struct EleventyPlugin;
 
 impl Plugin for EleventyPlugin {
@@ -116,6 +123,27 @@ impl Plugin for EleventyPlugin {
         TOOLING_DEPENDENCIES
     }
 
+    /// A project without a config file uses the default directories, so the
+    /// plugin reads the include tags of its templates here.
+    fn resolve_package_json(&self, _pkg: &fallow_config::PackageJson, root: &Path) -> PluginResult {
+        let mut result = PluginResult::default();
+        let has_config = CONFIG_FILE_NAMES
+            .iter()
+            .any(|name| crate::discover::project_read::is_probed_file(&root.join(name)));
+        if !has_config {
+            super::eleventy_includes::credit_template_includes(
+                &mut result,
+                root,
+                &super::eleventy_includes::TemplateDirs {
+                    input: Path::new(""),
+                    includes: Some(Path::new(DEFAULT_INCLUDES_DIR)),
+                    formats: None,
+                },
+            );
+        }
+        result
+    }
+
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
         if is_shadowed_config(config_path) {
@@ -131,7 +159,18 @@ impl Plugin for EleventyPlugin {
         super::add_import_referenced_dependencies(&mut result, source, config_path);
 
         let settings = read_settings(source, config_path);
-        credit_convention_files(&mut result, &settings, root);
+        if let Some(dirs) = template_dirs(&settings, root) {
+            credit_convention_files(&mut result, &settings, &dirs);
+            super::eleventy_includes::credit_template_includes(
+                &mut result,
+                root,
+                &super::eleventy_includes::TemplateDirs {
+                    input: &dirs.input,
+                    includes: dirs.includes.as_deref(),
+                    formats: settings.formats.as_deref(),
+                },
+            );
+        }
         for copied in &settings.passthrough {
             credit_passthrough(&mut result, copied, root);
         }
@@ -158,8 +197,12 @@ fn is_shadowed_config(config_path: &Path) -> bool {
 struct EleventySettings {
     input: Option<String>,
     data: Option<String>,
+    includes: Option<String>,
     /// `false` only when the static template formats leave out `11ty.js`.
     js_templates: bool,
+    /// The template formats, or `None` when the config does not set them
+    /// or sets a value that the plugin cannot read.
+    formats: Option<Vec<String>>,
     passthrough: Vec<String>,
 }
 
@@ -168,6 +211,7 @@ struct EleventySettings {
 struct ObjectSettings {
     input: Option<String>,
     data: Option<String>,
+    includes: Option<String>,
     formats: Option<TemplateFormats>,
 }
 
@@ -176,6 +220,7 @@ impl ObjectSettings {
         Self {
             input: config_parser::object_nested_string(object, &["dir", "input"]),
             data: config_parser::object_nested_string(object, &["dir", "data"]),
+            includes: config_parser::object_nested_string(object, &["dir", "includes"]),
             formats: config_parser::property_expr(object, "templateFormats")
                 .map(TemplateFormats::from_expression),
         }
@@ -228,6 +273,25 @@ impl TemplateFormats {
     }
 }
 
+/// The formats that `formats` and each `addTemplateFormats` call give, or
+/// `None` when the config does not set them or one value is dynamic.
+fn static_formats(
+    formats: Option<&TemplateFormats>,
+    added: &[TemplateFormats],
+) -> Option<Vec<String>> {
+    let TemplateFormats::Static(base) = formats? else {
+        return None;
+    };
+    let mut all = base.clone();
+    for formats in added {
+        let TemplateFormats::Static(more) = formats else {
+            return None;
+        };
+        all.extend(more.iter().cloned());
+    }
+    Some(all)
+}
+
 fn split_formats(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -253,6 +317,7 @@ fn read_settings(source: &str, config_path: &Path) -> EleventySettings {
         // `setTemplateFormats` replaces the formats of the config objects,
         // and the `config` export wins over the returned object.
         let formats = calls.set_formats.or(exported.formats).or(returned.formats);
+        let static_formats = static_formats(formats.as_ref(), &calls.added_formats);
         let js_templates = formats
             .as_ref()
             .is_none_or(TemplateFormats::has_js_templates)
@@ -263,7 +328,9 @@ fn read_settings(source: &str, config_path: &Path) -> EleventySettings {
         Some(EleventySettings {
             input: exported.input.or(returned.input).or(calls.input),
             data: exported.data.or(returned.data).or(calls.data),
+            includes: exported.includes.or(returned.includes).or(calls.includes),
             js_templates,
+            formats: static_formats,
             passthrough: calls.passthrough,
         })
     })
@@ -386,6 +453,7 @@ struct ConfigCallCollector {
     receivers: FxHashSet<String>,
     input: Option<String>,
     data: Option<String>,
+    includes: Option<String>,
     set_formats: Option<TemplateFormats>,
     added_formats: Vec<TemplateFormats>,
     passthrough: Vec<String>,
@@ -466,6 +534,11 @@ impl<'a> Visit<'a> for ConfigCallCollector {
                         self.data = Some(value);
                     }
                 }
+                "setIncludesDirectory" => {
+                    if let Some(value) = string_argument(call) {
+                        self.includes = Some(value);
+                    }
+                }
                 "setTemplateFormats" => {
                     self.set_formats = Some(TemplateFormats::from_argument(call.arguments.first()));
                 }
@@ -495,36 +568,52 @@ fn string_argument(call: &CallExpression<'_>) -> Option<String> {
     }
 }
 
-/// Make the data files and the JavaScript templates of the configured
-/// directories entry points, in place of the static defaults.
-fn credit_convention_files(result: &mut PluginResult, settings: &EleventySettings, root: &Path) {
-    let input = settings
-        .input
-        .as_deref()
-        .map_or(Some(PathBuf::new()), |input| {
+/// The root-relative input, data and includes directories.
+struct Dirs {
+    input: PathBuf,
+    data: PathBuf,
+    /// `None` when the includes directory is outside the root.
+    includes: Option<PathBuf>,
+}
+
+/// The configured directories, or `None` when the input or the data
+/// directory is outside the root. The data and includes directories are
+/// relative to the input directory.
+fn template_dirs(settings: &EleventySettings, root: &Path) -> Option<Dirs> {
+    let input = match settings.input.as_deref() {
+        None => PathBuf::new(),
+        Some(input) => {
             let input = root_relative(root, Path::new(input))?;
             // An input that names a file uses the directory of that file.
             if !input.as_os_str().is_empty()
                 && crate::discover::project_read::is_probed_file(&root.join(&input))
             {
-                Some(input.parent().map(Path::to_path_buf).unwrap_or_default())
+                input.parent().map(Path::to_path_buf).unwrap_or_default()
             } else {
-                Some(input)
+                input
             }
-        });
-    let Some(input) = input else {
-        return;
+        }
     };
     let data = settings.data.as_deref().unwrap_or(DEFAULT_DATA_DIR);
-    let Some(data) = root_relative(root, &input.join(data)) else {
-        return;
-    };
+    let data = root_relative(root, &input.join(data))?;
+    let includes = settings.includes.as_deref().unwrap_or(DEFAULT_INCLUDES_DIR);
+    let includes = root_relative(root, &input.join(includes));
+    Some(Dirs {
+        input,
+        data,
+        includes,
+    })
+}
 
+/// Make the data files and the JavaScript templates of the configured
+/// directories entry points, in place of the static defaults.
+fn credit_convention_files(result: &mut PluginResult, settings: &EleventySettings, dirs: &Dirs) {
+    let Dirs { input, data, .. } = dirs;
     result.replace_entry_patterns = true;
     result.accumulate_config_entry_patterns = true;
-    let mut patterns = vec![under(&data, DATA_FILES), under(&input, TEMPLATE_DATA_FILES)];
+    let mut patterns = vec![under(data, DATA_FILES), under(input, TEMPLATE_DATA_FILES)];
     if settings.js_templates {
-        patterns.push(under(&input, JS_TEMPLATES));
+        patterns.push(under(input, JS_TEMPLATES));
     }
     for pattern in patterns {
         result.push_entry_export_credit(pattern.clone(), ALL_EXPORTS.iter().copied());
@@ -547,7 +636,7 @@ fn under(dir: &Path, pattern: &str) -> String {
 /// The lexical form of `path` relative to `root`. Eleventy reads a relative
 /// path against the working directory, which is the project root. `None`
 /// for a path outside the root.
-fn root_relative(root: &Path, path: &Path) -> Option<PathBuf> {
+pub(super) fn root_relative(root: &Path, path: &Path) -> Option<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -606,7 +695,7 @@ fn is_glob(value: &str) -> bool {
 
 /// The package that a path into `node_modules` names, for example
 /// `@scope/pkg` for `node_modules/@scope/pkg/dist/style.css`.
-fn node_modules_package(path: &Path) -> Option<String> {
+pub(super) fn node_modules_package(path: &Path) -> Option<String> {
     let mut segments = path
         .components()
         .filter_map(|component| match component {
