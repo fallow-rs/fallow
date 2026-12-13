@@ -52,10 +52,7 @@ pub use configuration::{
 pub use public_signatures::PublicApiSignatures;
 #[cfg(test)]
 use type_aware_summary::format_type_aware_summary;
-pub use type_aware_summary::type_aware_completeness_incomplete;
-use type_aware_summary::{
-    print_type_aware_summary, print_type_aware_warnings, type_aware_completeness_failed,
-};
+use type_aware_summary::print_type_aware_summary;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct IssueFilters {
     pub shared_state: bool,
@@ -379,10 +376,6 @@ pub struct CheckOptions<'a> {
     /// When true, the type-aware pass also asks for the signature fingerprint
     /// of each public export. Only the audit review brief reads them.
     pub public_api_signatures: bool,
-    /// When true and the type-aware pass runs, the result keeps a copy of the
-    /// findings before the pass. `baselines prune` judges a syntactic baseline
-    /// with them.
-    pub keep_syntactic_results: bool,
     /// When true, return timings without printing them. Combined mode adds
     /// later stages before it renders the table, and `run_check` renders it
     /// after the report so that the process clock covers the output. A trace
@@ -446,10 +439,6 @@ pub struct CheckResult {
     /// back to syntactic attribution when base and head semantic identities
     /// cannot be compared.
     pub syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
-    /// The findings before the type-aware pass changed `results`. Present
-    /// only when `keep_syntactic_results` was set and type-aware analysis was
-    /// on. These are the findings of the same run with type-aware analysis off.
-    pub syntactic_results: Option<AnalysisResults>,
     /// Boundary-edge and cycle keys captured before an audit base pass scopes
     /// `results` to the focus set.
     pub unscoped_base_keys: Option<fallow_api::audit_run::UnscopedKeys>,
@@ -944,7 +933,6 @@ struct CheckCompletionInput<'a> {
     type_coupling: Option<fallow_types::semantic::TypeCouplingReport>,
     public_api_signatures: PublicApiSignatures,
     syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
-    syntactic_results: Option<AnalysisResults>,
     finding_id_query: Option<fallow_output::FindingIdQuery>,
     /// The results before the architecture selection, when it narrowed them.
     health_results: Option<AnalysisResults>,
@@ -967,7 +955,6 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         type_coupling,
         public_api_signatures,
         syntactic_dead_code_keys,
-        syntactic_results,
         finding_id_query,
         health_results,
     } = input;
@@ -1041,7 +1028,6 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         discovered_file_count,
         explain_skipped: opts.explain_skipped,
         syntactic_dead_code_keys,
-        syntactic_results,
         unscoped_base_keys: None,
         critical_entries: None,
         impact_closure: None,
@@ -1174,8 +1160,6 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         .type_aware
         .enabled
         .then(|| fallow_api::audit_keys::dead_code_keys(&data.results, &config.root));
-    let syntactic_results =
-        (opts.keep_syntactic_results && config.type_aware.enabled).then(|| data.results.clone());
     let (type_aware, type_coupling, public_api_signatures) = if config.type_aware.enabled {
         let include_symbol_use = if opts.filters.any_active() {
             opts.filters.unused_exports
@@ -1344,7 +1328,6 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         type_coupling,
         public_api_signatures,
         syntactic_dead_code_keys,
-        syntactic_results,
         finding_id_query,
         health_results,
     }))
@@ -1700,6 +1683,47 @@ fn envelope_baseline_staleness(result: &CheckResult) -> Option<fallow_output::Ba
         .baseline_staleness
         .as_ref()
         .map(|loaded| loaded.to_envelope(0))
+}
+
+fn type_aware_completeness_failed(result: &CheckResult, quiet: bool) -> bool {
+    if !type_aware_completeness_incomplete(result) {
+        return false;
+    }
+    if !quiet {
+        eprintln!(
+            "{}",
+            crate::report::human_status_line(
+                crate::report::HumanStatus::Warning,
+                "Type-aware completeness gate failed because semantic analysis was unavailable or partial."
+            )
+        );
+    }
+    true
+}
+
+/// Whether the type-aware completeness gate of this dead-code result fails.
+/// When the run is not quiet, the print states the failure on its own line.
+pub fn type_aware_completeness_incomplete(result: &CheckResult) -> bool {
+    result.config.type_aware.require == fallow_config::TypeAwareRequire::Complete
+        && result
+            .type_aware_meta
+            .as_ref()
+            .is_some_and(|meta| crate::report::ci::required_type_aware_incomplete(Some(meta)))
+}
+
+fn print_type_aware_warnings(result: &CheckResult, quiet: bool) {
+    if quiet {
+        return;
+    }
+    for warning in &result.type_aware_warnings {
+        eprintln!(
+            "{}",
+            crate::report::human_status_line(
+                crate::report::HumanStatus::Warning,
+                format_args!("Type-aware: {warning}")
+            )
+        );
+    }
 }
 
 fn check_regression_failed(outcome: Option<&RegressionOutcome>, quiet: bool) -> bool {

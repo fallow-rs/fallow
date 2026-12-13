@@ -6,6 +6,7 @@ use issue_filters::{check_issue_filters_core, check_issue_filters_framework};
 #[path = "dispatch_coverage_upload.rs"]
 mod coverage_upload;
 use coverage_upload::path_from_env;
+
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -1354,7 +1355,6 @@ fn dispatch_check_run(
         ),
         retain_modules_for_health: false,
         public_api_signatures: false,
-        keep_syntactic_results: false,
         handover: crate::check::RunHandover::default(),
         defer_performance: true,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,

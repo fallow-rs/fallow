@@ -1,4 +1,4 @@
-//! The human status lines and the completeness gate of the type-aware pass.
+//! The human status line of the type-aware pass.
 
 use fallow_config::OutputFormat;
 
@@ -69,45 +69,4 @@ pub(super) fn format_type_aware_summary(meta: &fallow_types::envelope::TypeAware
 fn count_noun(count: usize, singular: &str, plural: &str) -> String {
     let noun = if count == 1 { singular } else { plural };
     format!("{count} {noun}")
-}
-
-pub(super) fn type_aware_completeness_failed(result: &super::CheckResult, quiet: bool) -> bool {
-    if !type_aware_completeness_incomplete(result) {
-        return false;
-    }
-    if !quiet {
-        eprintln!(
-            "{}",
-            crate::report::human_status_line(
-                crate::report::HumanStatus::Warning,
-                "Type-aware completeness gate failed because semantic analysis was unavailable or partial."
-            )
-        );
-    }
-    true
-}
-
-/// Whether the type-aware completeness gate of this dead-code result fails.
-/// When the run is not quiet, the print states the failure on its own line.
-pub fn type_aware_completeness_incomplete(result: &super::CheckResult) -> bool {
-    result.config.type_aware.require == fallow_config::TypeAwareRequire::Complete
-        && result
-            .type_aware_meta
-            .as_ref()
-            .is_some_and(|meta| crate::report::ci::required_type_aware_incomplete(Some(meta)))
-}
-
-pub(super) fn print_type_aware_warnings(result: &super::CheckResult, quiet: bool) {
-    if quiet {
-        return;
-    }
-    for warning in &result.type_aware_warnings {
-        eprintln!(
-            "{}",
-            crate::report::human_status_line(
-                crate::report::HumanStatus::Warning,
-                format_args!("Type-aware: {warning}")
-            )
-        );
-    }
 }

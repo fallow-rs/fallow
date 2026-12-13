@@ -178,13 +178,15 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
         "trace-error" => vec!["trace-error".into(), "src/index.ts".into()],
         "guard" => vec!["guard".into(), "src/index.ts".into()],
         "baselines" => {
-            let baseline = scratch.join("dead-code-baseline.json");
-            run_quiet(project, &["dead-code", "--save-baseline", &path(&baseline)]);
+            // A health baseline records no type-aware mode, so the prune of the
+            // base command works with and without type-aware analysis.
+            let baseline = scratch.join("health-baseline.json");
+            run_quiet(project, &["health", "--save-baseline", &path(&baseline)]);
             vec![
                 "baselines".into(),
                 "prune".into(),
                 "--check".into(),
-                "--dead-code-baseline".into(),
+                "--health-baseline".into(),
                 path(&baseline),
             ]
         }

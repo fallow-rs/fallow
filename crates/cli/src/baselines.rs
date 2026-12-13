@@ -175,33 +175,53 @@ struct FileOutcome {
 
 /// Whether the file and the run use type-aware analysis. Only a dead-code file
 /// records the mode, so both are `false` for the other kinds.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct TypeAwareModes {
     saved: bool,
     run: bool,
+    /// The `--type-aware-project` flags of this command, for a printed command.
+    project_flags: String,
 }
 
 impl TypeAwareModes {
-    fn of(kind: BaselineKind, content: Option<&str>, results: &CombinedResults) -> Self {
+    fn of(
+        kind: BaselineKind,
+        content: Option<&str>,
+        results: &CombinedResults,
+        opts: &BaselinesPruneOptions<'_>,
+    ) -> Self {
         use fallow_types::semantic::SemanticAnalysisMode;
         if kind != BaselineKind::DeadCode {
             return Self::default();
         }
         let saved = content
-            .and_then(fallow_engine::baseline::saved_dead_code_identity)
-            .is_some_and(|identity| identity.mode == SemanticAnalysisMode::TypeAware);
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok())
+            .is_some_and(|value| value["analysis_identity"]["mode"] == "type-aware");
         let run = results
             .check
             .as_ref()
             .and_then(|check| check.type_aware_meta.as_ref())
             .and_then(|meta| meta.identity.as_ref())
             .is_some_and(|identity| identity.mode == SemanticAnalysisMode::TypeAware);
-        Self { saved, run }
+        let mut project_flags = String::new();
+        for project in opts.replay.type_aware_projects {
+            append_path(&mut project_flags, "--type-aware-project", project);
+        }
+        Self {
+            saved,
+            run,
+            project_flags,
+        }
     }
 
-    /// The flag that keeps the type-aware mode of the run in a printed command.
-    const fn run_flag(self) -> &'static str {
-        if self.run { " --type-aware" } else { "" }
+    /// The flags that give a printed command a type-aware mode. `None` leaves
+    /// the mode to the config.
+    fn flags(&self, type_aware: Option<bool>) -> String {
+        match type_aware {
+            Some(true) => format!(" --type-aware{}", self.project_flags),
+            Some(false) => " --no-type-aware".to_owned(),
+            None => String::new(),
+        }
     }
 }
 
@@ -233,7 +253,8 @@ enum PruneFailure {
 }
 
 pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
-    let results = match collect_combined_results(&combined_options(opts)) {
+    let filters = saved_issue_filters(opts).unwrap_or_default();
+    let results = match collect_combined_results(&combined_options(opts), &filters) {
         Ok(results) => results,
         Err(code) => return code,
     };
@@ -254,7 +275,7 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
                 opts.check,
                 run_mode(kind, &results, opts),
             );
-            outcome.type_aware = TypeAwareModes::of(kind, content.as_deref().ok(), &results);
+            outcome.type_aware = TypeAwareModes::of(kind, content.as_deref().ok(), &results, opts);
             outcome
         })
         .collect();
@@ -279,6 +300,25 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
     }
     print_human(&outcomes, opts);
     exit
+}
+
+/// The issue-type filters of the save that wrote the dead-code file. A filtered
+/// save records `issue-type-filter`, and the non-empty categories of the file
+/// name its filters. The filters also select the opt-in rules and the
+/// type-aware capabilities of a run, so the prune run repeats them and records
+/// the same analysis identity as the save.
+fn saved_issue_filters(opts: &BaselinesPruneOptions<'_>) -> Option<crate::check::IssueFilters> {
+    let path = opts.targets.dead_code.as_deref()?;
+    let content = fallow_engine::saved_file::read_saved_file(opts.root, path).ok()?;
+    let filtered = fallow_engine::baseline::saved_scope_reasons(&content)
+        .iter()
+        .any(|reason| reason == fallow_output::ScopeReason::IssueTypeFilter.as_str());
+    if !filtered {
+        return None;
+    }
+    crate::check::IssueFilters::for_saved_categories(
+        &fallow_engine::baseline::saved_finding_categories(&content),
+    )
 }
 
 /// A quiet whole-project run of the analyses that the targets need. The
@@ -318,7 +358,6 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
         type_aware: opts.replay.type_aware,
         type_aware_projects: opts.replay.type_aware_projects,
         type_aware_require: opts.type_aware_require,
-        keep_syntactic_results: opts.targets.dead_code.is_some(),
         explain: false,
         explain_skipped: false,
         performance: false,
@@ -370,19 +409,16 @@ fn prune_one(
                 .as_ref()
                 .and_then(|meta| meta.identity.clone())
                 .unwrap_or_default();
-            let judge = fallow_engine::baseline::dead_code_prune_judge(
-                content,
-                &fallow_engine::baseline::DeadCodePruneRun {
-                    results: &check.results,
-                    identity: &identity,
-                    syntactic_results: check.syntactic_results.as_ref(),
-                },
-            );
+            if crate::check::type_aware_completeness_incomplete(check) {
+                return Err(PruneFailure::MissingAnalysis(
+                    "the type-aware analysis was not complete, and `typeAware.require` is `complete`",
+                ));
+            }
             fallow_engine::baseline::prune_dead_code_baseline(
                 content,
-                judge.results,
+                &check.results,
                 root,
-                &judge.identity,
+                &identity,
                 BaselineMode {
                     production: check.config.production,
                     include_entry_exports: check.config.include_entry_exports,
@@ -631,7 +667,9 @@ fn save_command(outcome: &FileOutcome, root: &Path, mode: BaselineMode) -> Strin
         "fallow {}{}{}",
         outcome.kind.as_str(),
         mode.flags(),
-        outcome.type_aware.run_flag()
+        outcome
+            .type_aware
+            .flags(outcome.type_aware.run.then_some(true))
     );
     append_path(
         &mut command,
@@ -646,12 +684,12 @@ fn prune_in_saved_mode(
     outcome: &FileOutcome,
     root: &Path,
     saved: BaselineMode,
-    type_aware: bool,
+    type_aware: Option<bool>,
 ) -> String {
     let mut command = format!(
         "fallow baselines prune{}{} --only {}",
         saved.flags(),
-        if type_aware { " --type-aware" } else { "" },
+        outcome.type_aware.flags(type_aware),
         outcome.kind.as_str()
     );
     append_path(
@@ -723,24 +761,26 @@ fn mismatch_remedy(outcome: &FileOutcome, root: &Path, mismatch: ScopeMismatch) 
             outcome,
             root,
             mismatch.saved(),
-            outcome.type_aware.run,
+            outcome.type_aware.run.then_some(true),
         ))
     } else {
         MismatchRemedy::Save(save_command(outcome, root, mismatch.resave()))
     }
 }
 
-/// The prune command for a type-aware file that a syntactic run refused. A save
-/// in the mode of the run would drop the type-aware mode of the file.
+/// The prune command for a dead-code file that a run in the other type-aware
+/// mode refused. A save in the mode of the run would replace the mode of the
+/// file, so the remedy prunes the file in its own mode.
 fn type_aware_prune_remedy(
     outcome: &FileOutcome,
     root: &Path,
     mode: BaselineMode,
 ) -> Option<String> {
-    (outcome.reason_code == Some("incompatible-identity")
-        && outcome.type_aware.saved
-        && !outcome.type_aware.run)
-        .then(|| prune_in_saved_mode(outcome, root, mode, true))
+    let modes = &outcome.type_aware;
+    if outcome.reason_code != Some("incompatible-identity") || modes.saved == modes.run {
+        return None;
+    }
+    Some(prune_in_saved_mode(outcome, root, mode, Some(modes.saved)))
 }
 
 enum MismatchRemedy {
@@ -891,7 +931,7 @@ fn prune_actions(
             actions.push(serde_json::json!({
                 "type": "prune-baselines",
                 "auto_fixable": false,
-                "description": "Prune this baseline with type-aware analysis, the mode that it was saved in",
+                "description": "Prune this baseline in the type-aware mode that it was saved in",
                 "path": display_path(&outcome.path, root),
                 "command": command,
             }));

@@ -15,65 +15,86 @@ impl IssueFilters {
     /// field. Mirrors [`Self::apply`]. A field with no mapping here reads as not
     /// reported, so a new field keeps the run inert on a file that holds it.
     pub fn reports_baseline_category(&self, category: &str) -> bool {
-        match category {
-            "unused_files" => self.unused_files,
-            "unused_exports" => self.unused_exports,
-            "unused_types" => self.unused_types,
-            "private_type_leaks" => self.private_type_leaks,
-            "deprecated_exports_in_use" => self.deprecated_exports_in_use,
+        self.clone()
+            .category_flag(category)
+            .is_some_and(|flag| *flag)
+    }
+
+    /// The filters that report exactly the non-empty categories of a file that
+    /// a filtered save wrote. `None` when the list is empty or holds a category
+    /// that no filter reports, because no filtered run reproduces that file.
+    pub fn for_saved_categories(categories: &[String]) -> Option<Self> {
+        if categories.is_empty() {
+            return None;
+        }
+        let mut filters = Self::default();
+        for category in categories {
+            *filters.category_flag(category)? = true;
+        }
+        Some(filters)
+    }
+
+    /// The filter flag that keeps one dead-code baseline field.
+    fn category_flag(&mut self, category: &str) -> Option<&mut bool> {
+        Some(match category {
+            "unused_files" => &mut self.unused_files,
+            "unused_exports" => &mut self.unused_exports,
+            "unused_types" => &mut self.unused_types,
+            "private_type_leaks" => &mut self.private_type_leaks,
+            "deprecated_exports_in_use" => &mut self.deprecated_exports_in_use,
             "unused_dependencies"
             | "unused_dev_dependencies"
             | "unused_optional_dependencies"
             | "type_only_dependencies"
             | "test_only_dependencies"
-            | "dev_dependencies_in_production" => self.unused_deps,
-            "unused_enum_members" => self.unused_enum_members,
-            "unused_class_members" => self.unused_class_members,
-            "unused_namespace_members" => self.unused_namespace_members,
-            "unused_protected_class_members" => self.unused_protected_class_members,
-            "namespace_escapes" => self.namespace_escapes,
-            "test_only_exports" => self.test_only_exports,
-            "low_signal_tests" => self.low_signal_tests,
-            "unused_store_members" => self.unused_store_members,
-            "unlisted_dependencies" => self.unlisted_deps,
-            "unlisted_binaries" => self.unlisted_binaries,
-            "unprovided_injects" => self.unprovided_injects,
-            "unrendered_components" => self.unrendered_components,
-            "absent_component_props" => self.absent_component_props,
-            "constant_parameters" => self.constant_parameters,
-            "unused_component_props" => self.unused_component_props,
-            "unused_component_emits" => self.unused_component_emits,
-            "unused_component_inputs" => self.unused_component_inputs,
-            "unused_component_outputs" => self.unused_component_outputs,
-            "unused_svelte_events" => self.unused_svelte_events,
-            "unused_effect_layers" => self.unused_effect_layers,
-            "unused_tagged_errors" => self.unused_tagged_errors,
-            "unproduced_catch_tags" => self.unproduced_catch_tags,
-            "unused_server_actions" => self.unused_server_actions,
-            "unused_load_data_keys" => self.unused_load_data_keys,
-            "unresolved_imports" => self.unresolved_imports,
-            "invalid_client_exports" => self.invalid_client_exports,
-            "mixed_client_server_barrels" => self.mixed_client_server_barrels,
-            "misplaced_directives" => self.misplaced_directives,
-            "route_collisions" => self.route_collisions,
-            "dynamic_segment_name_conflicts" => self.dynamic_segment_name_conflicts,
-            "duplicate_exports" => self.duplicate_exports,
-            "duplicate_export_aliases" => self.duplicate_export_aliases,
-            "circular_dependencies" => self.circular_deps,
-            "re_export_cycles" => self.re_export_cycles,
-            "package_cycles" => self.package_cycles,
+            | "dev_dependencies_in_production" => &mut self.unused_deps,
+            "unused_enum_members" => &mut self.unused_enum_members,
+            "unused_class_members" => &mut self.unused_class_members,
+            "unused_namespace_members" => &mut self.unused_namespace_members,
+            "unused_protected_class_members" => &mut self.unused_protected_class_members,
+            "namespace_escapes" => &mut self.namespace_escapes,
+            "test_only_exports" => &mut self.test_only_exports,
+            "low_signal_tests" => &mut self.low_signal_tests,
+            "unused_store_members" => &mut self.unused_store_members,
+            "unlisted_dependencies" => &mut self.unlisted_deps,
+            "unlisted_binaries" => &mut self.unlisted_binaries,
+            "unprovided_injects" => &mut self.unprovided_injects,
+            "unrendered_components" => &mut self.unrendered_components,
+            "absent_component_props" => &mut self.absent_component_props,
+            "constant_parameters" => &mut self.constant_parameters,
+            "unused_component_props" => &mut self.unused_component_props,
+            "unused_component_emits" => &mut self.unused_component_emits,
+            "unused_component_inputs" => &mut self.unused_component_inputs,
+            "unused_component_outputs" => &mut self.unused_component_outputs,
+            "unused_svelte_events" => &mut self.unused_svelte_events,
+            "unused_effect_layers" => &mut self.unused_effect_layers,
+            "unused_tagged_errors" => &mut self.unused_tagged_errors,
+            "unproduced_catch_tags" => &mut self.unproduced_catch_tags,
+            "unused_server_actions" => &mut self.unused_server_actions,
+            "unused_load_data_keys" => &mut self.unused_load_data_keys,
+            "unresolved_imports" => &mut self.unresolved_imports,
+            "invalid_client_exports" => &mut self.invalid_client_exports,
+            "mixed_client_server_barrels" => &mut self.mixed_client_server_barrels,
+            "misplaced_directives" => &mut self.misplaced_directives,
+            "route_collisions" => &mut self.route_collisions,
+            "dynamic_segment_name_conflicts" => &mut self.dynamic_segment_name_conflicts,
+            "duplicate_exports" => &mut self.duplicate_exports,
+            "duplicate_export_aliases" => &mut self.duplicate_export_aliases,
+            "circular_dependencies" => &mut self.circular_deps,
+            "re_export_cycles" => &mut self.re_export_cycles,
+            "package_cycles" => &mut self.package_cycles,
             "boundary_violations" | "boundary_coverage_violations" | "boundary_call_violations" => {
-                self.boundary_violations
+                &mut self.boundary_violations
             }
-            "policy_violations" => self.policy_violations,
-            "stale_suppressions" => self.stale_suppressions,
-            "unused_catalog_entries" => self.unused_catalog_entries,
-            "empty_catalog_groups" => self.empty_catalog_groups,
-            "unresolved_catalog_references" => self.unresolved_catalog_references,
-            "unused_dependency_overrides" => self.unused_dependency_overrides,
-            "misconfigured_dependency_overrides" => self.misconfigured_dependency_overrides,
-            _ => false,
-        }
+            "policy_violations" => &mut self.policy_violations,
+            "stale_suppressions" => &mut self.stale_suppressions,
+            "unused_catalog_entries" => &mut self.unused_catalog_entries,
+            "empty_catalog_groups" => &mut self.empty_catalog_groups,
+            "unresolved_catalog_references" => &mut self.unresolved_catalog_references,
+            "unused_dependency_overrides" => &mut self.unused_dependency_overrides,
+            "misconfigured_dependency_overrides" => &mut self.misconfigured_dependency_overrides,
+            _ => return None,
+        })
     }
 }
 

@@ -1,5 +1,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use fallow_types::extract::is_anonymous_function_name;
 use fallow_types::identity::{IdentifiedFinding, IdentityPaths};
@@ -173,11 +174,10 @@ pub use install_state::install_state_diagnostic;
 #[cfg(test)]
 pub(crate) use install_state::saved_node_modules_state;
 pub use prune::{
-    BaselinePrune, BaselinePruneRefusal, DeadCodePruneJudge, DeadCodePruneRun, PrunedEntry,
-    TightenedEntry, dead_code_prune_judge, prune_dead_code_baseline, prune_dupes_baseline,
-    prune_health_baseline, saved_dead_code_identity,
+    BaselinePrune, BaselinePruneRefusal, PrunedEntry, TightenedEntry, prune_dead_code_baseline,
+    prune_dupes_baseline, prune_health_baseline,
 };
-pub use saved_scope::{SavedBaselineComparison, compare_with_saved_baseline, saved_scope_reasons};
+pub use saved_scope::*;
 pub use staleness::health_stale_baseline_gate_trips;
 
 #[path = "legacy_key_filter.rs"]

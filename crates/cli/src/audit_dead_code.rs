@@ -239,7 +239,6 @@ fn run_audit_check<'a>(
         },
         retain_modules_for_health,
         public_api_signatures: pass.public_api_signatures,
-        keep_syntactic_results: false,
         handover: pass.handover,
         defer_performance: false,
         analysis_snapshot: pass.snapshot,
