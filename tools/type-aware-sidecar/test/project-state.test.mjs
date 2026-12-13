@@ -18,16 +18,17 @@ const write = (root, relativePath, contents) => {
   writeFileSync(fileName, contents);
 };
 
-const BASE_CONFIG = JSON.stringify({
-  compilerOptions: {
-    allowArbitraryExtensions: true,
-    module: "ESNext",
-    moduleResolution: "Bundler",
-    skipLibCheck: true,
-    strict: true,
-  },
-  include: ["src/**/*.ts"],
-});
+const projectConfig = ({ skipLibCheck = true } = {}) =>
+  JSON.stringify({
+    compilerOptions: {
+      allowArbitraryExtensions: true,
+      module: "ESNext",
+      moduleResolution: "Bundler",
+      skipLibCheck,
+      strict: true,
+    },
+    include: ["src/**/*.ts"],
+  });
 
 const AMBIENT_SVELTE_MODULE = `declare module "*.svelte" {
   const component: unknown;
@@ -35,12 +36,12 @@ const AMBIENT_SVELTE_MODULE = `declare module "*.svelte" {
 }
 `;
 
-const inspectProject = (files) => {
+const inspectProject = (files, configOptions) => {
   const root = createRoot();
   const api = createApi();
   let snapshot;
   try {
-    write(root, "tsconfig.json", BASE_CONFIG);
+    write(root, "tsconfig.json", projectConfig(configOptions));
     write(root, "src/svelte.d.ts", AMBIENT_SVELTE_MODULE);
     write(
       root,
@@ -118,6 +119,122 @@ test("keeps external declaration diagnostics blocking without a Svelte named-exp
       "export { Button };",
       "",
     ].join("\n"),
+  });
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+  assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+const externalPackage = (declaration) => ({
+  "node_modules/external/index.d.ts": declaration,
+  "node_modules/external/package.json": JSON.stringify({
+    name: "external",
+    type: "module",
+    types: "index.d.ts",
+  }),
+});
+
+const IDENTICAL_DUPLICATE = [
+  "type Pick2<A, B> = A;",
+  "export type Options = Pick2<{ a: string }, { b: string }>;",
+  "export type Options = Pick2<{ a: string }, { b: string }>;",
+  "export declare const value: number;",
+  "",
+].join("\n");
+
+// Two aliases with different targets: a project call through `choose` binds
+// to the members of one class or the other, depending on the alias order.
+const CONFLICTING_DUPLICATE = [
+  "type Target<A, B> = A;",
+  "type Target<A, B> = B;",
+  "export declare function choose<A, B>(a: A, b: B): Target<A, B>;",
+  "export declare const value: number;",
+  "",
+].join("\n");
+
+const IMPORTS_EXTERNAL = { "src/index.ts": 'export { value } from "external";\n' };
+
+const CALLS_CHOOSE = {
+  "src/index.ts": [
+    'import { choose } from "external";',
+    "export class A { run() {} }",
+    "export class B { run() {} }",
+    "choose(new A(), new B()).run();",
+    "",
+  ].join("\n"),
+};
+
+// `cloudflare@5.2.0` declares `FileFromPathOptions` two times with the same
+// text. `tsc` does not report it under `skipLibCheck`
+// (https://github.com/fallow-rs/fallow/issues/6367).
+test("ignores identical duplicate declarations in a dependency under skipLibCheck", () => {
+  const state = inspectProject({
+    ...externalPackage(IDENTICAL_DUPLICATE),
+    ...IMPORTS_EXTERNAL,
+  });
+
+  assert.equal(state.status, "complete");
+  assert.equal(state.reasonCode, null);
+  assert.equal(state.blockingDiagnosticCount, 0);
+});
+
+test("keeps identical dependency duplicates blocking without skipLibCheck", () => {
+  const state = inspectProject(
+    { ...externalPackage(IDENTICAL_DUPLICATE), ...IMPORTS_EXTERNAL },
+    { skipLibCheck: false },
+  );
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+  assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+test("keeps conflicting duplicate declarations in a dependency blocking", () => {
+  const state = inspectProject({
+    ...externalPackage(CONFLICTING_DUPLICATE),
+    ...CALLS_CHOOSE,
+  });
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+  assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+test("keeps identical duplicates in a dependency global scope blocking", () => {
+  const state = inspectProject({
+    ...externalPackage(
+      [
+        "declare global {",
+        "  type Shared = { a: string };",
+        "  type Shared = { a: string };",
+        "}",
+        "export declare const value: number;",
+        "",
+      ].join("\n"),
+    ),
+    ...IMPORTS_EXTERNAL,
+  });
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+});
+
+test("keeps external declaration syntax diagnostics blocking under skipLibCheck", () => {
+  const state = inspectProject({
+    ...externalPackage("export declare const value: number = ;\nexport type = ;\n"),
+    ...IMPORTS_EXTERNAL,
+  });
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+  assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+test("keeps project declaration bind diagnostics blocking under skipLibCheck", () => {
+  const state = inspectProject({
+    "src/options.d.ts": IDENTICAL_DUPLICATE,
+    "src/index.ts": 'import type { Options } from "./options";\nexport type Local = Options;\n',
   });
 
   assert.equal(state.status, "unavailable");

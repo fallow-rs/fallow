@@ -681,7 +681,14 @@ verdict. Resolve the files named in `workspace_diagnostics[]` and re-run.
 
 The current safety policy abstains for every candidate in a TypeScript project
 when configuration, program, syntax, or bind diagnostics make its structure
-unsafe. It also abstains per candidate for decorators, dynamic computed member
+unsafe. One exception applies under `skipLibCheck`: a duplicate identifier
+(TS2300) at the top level of a dependency module `.d.ts` file does not block
+when each declaration of that name has the same text. Each declaration then
+gives the same meaning. A duplicate with different declarations blocks,
+because it can change what a project name resolves to. `tsc` reports neither
+case under `skipLibCheck`.
+
+The policy also abstains per candidate for decorators, dynamic computed member
 access, optional contracts of the project, accessor pairs, overload sets,
 abstract declarations, or a dynamic import that can consume an export without
 an exact static property reference. Attached leading comments do not cause

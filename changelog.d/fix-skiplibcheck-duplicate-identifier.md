@@ -1,0 +1,3 @@
+### Fixed
+
+- **Type-aware analysis no longer marks a project `unavailable` for an identical duplicate declaration in a dependency `.d.ts` file under `skipLibCheck`.** For example, `cloudflare@5.2.0` declares `FileFromPathOptions` two times with the same text. A project that reached those types failed `require: "complete"` with `blocking-diagnostics`, while `tsc --noEmit` passed. Fallow now skips a duplicate identifier (TS2300) at the top level of a dependency module `.d.ts` file when each declaration of the name has the same text. A duplicate with different declarations still blocks, because it can change what a project name resolves to. (Closes [#6367](https://github.com/fallow-rs/fallow/issues/6367))
