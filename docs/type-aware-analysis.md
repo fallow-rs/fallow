@@ -1164,6 +1164,13 @@ causes in the corpus:
 - TypeScript 7 configuration incompatibility, for example
   `moduleResolution=node10` or `baseUrl`, which TypeScript 7 removed.
 
+When `blocking-diagnostics` blocks a project, the sidecar adds up to 5 entries in
+`projects[].blocking_diagnostics`. Each entry holds `kind`, optional `file` and
+`line`, `code`, and `message`. The sidecar sorts project-local errors first, then
+sorts by stage (`config`, `program`, `syntactic`, `bind`). Human output prints
+these entries below the action line. This exposes errors that `tsc --noEmit`
+hides, such as bind errors in project `.d.ts` files under `skipLibCheck`.
+
 These candidates measure the fixture environment, not semantic ability. A ratio that excludes them rises when more
 projects block, so two more gates apply:
 

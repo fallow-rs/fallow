@@ -121,6 +121,31 @@ fn collect_unsuppressed_failed_projects<'a>(
         .collect()
 }
 
+pub(super) fn from_response(project: SemanticProjectResponse) -> TypeAwareProjectMeta {
+    TypeAwareProjectMeta {
+        config: project.config,
+        source: project.source,
+        status: project.status,
+        candidate_count: 0,
+        confirmed_used_count: 0,
+        contract_preserved_count: 0,
+        no_static_references_count: 0,
+        fix_eligible_count: 0,
+        unresolved_count: 0,
+        abstained_count: 0,
+        blocking_diagnostic_count: project.blocking_diagnostic_count,
+        blocking_diagnostics: project.blocking_diagnostics,
+        source_file_count: project.source_file_count,
+        program_reused: Some(project.program_reused),
+        program_shared_across_queries: Some(project.program_reused),
+        program_reused_from_previous_snapshot: project.program_reused_from_previous_snapshot,
+        snapshot_revision: project.snapshot_revision,
+        invalidation_kind: project.invalidation_kind,
+        reason_code: project.reason_code,
+        abstain_reason: None,
+    }
+}
+
 fn baseline_project_meta(
     project: SemanticProjectResponse,
     unsuppressed_failed_projects: &BTreeSet<&str>,
@@ -150,6 +175,7 @@ fn baseline_project_meta(
         unresolved_count: 0,
         abstained_count: 0,
         blocking_diagnostic_count: project.blocking_diagnostic_count,
+        blocking_diagnostics: project.blocking_diagnostics,
         source_file_count: project.source_file_count,
         program_reused: Some(project.program_reused),
         program_shared_across_queries: Some(project.program_reused),

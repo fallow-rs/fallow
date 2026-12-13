@@ -21,6 +21,15 @@ pub(super) fn print_type_aware_summary(result: &super::CheckResult) {
                 format_type_aware_summary(meta)
             )
         );
+        let diagnostic_lines = crate::report::format_type_aware_blocking_diagnostics(meta);
+        if !diagnostic_lines.is_empty() {
+            println!(
+                "  Next: Repair structural TypeScript diagnostics in every selected project and retry."
+            );
+            for line in diagnostic_lines {
+                println!("{line}");
+            }
+        }
     }
 }
 

@@ -50,6 +50,7 @@ fn project_wire(config: &str, status: TypeAwareProjectStatus) -> SemanticProject
         status,
         reason_code: blocking.then_some(SemanticGapReason::BlockingDiagnostics),
         blocking_diagnostic_count: usize::from(blocking),
+        blocking_diagnostics: Vec::new(),
         source_file_count: 4,
         program_reused: true,
         program_reused_from_previous_snapshot: None,
@@ -538,6 +539,103 @@ fn merge_type_aware_meta_sums_all_abstention_reason_buckets() {
     );
 }
 
+#[test]
+fn merge_type_aware_meta_preserves_overlay_projects_and_blocking_diagnostics() {
+    use fallow_types::envelope::{TypeAwareBlockingDiagnostic, TypeAwareBlockingDiagnosticKind};
+
+    let sample = TypeAwareBlockingDiagnostic {
+        kind: TypeAwareBlockingDiagnosticKind::Bind,
+        file: Some("src/options.d.ts".to_string()),
+        line: Some(2),
+        code: 2300,
+        message: "Duplicate identifier 'Options'.".to_string(),
+    };
+    let mut base = TypeAwareMeta {
+        projects: vec![TypeAwareProjectMeta {
+            config: "packages/a/tsconfig.json".to_string(),
+            status: TypeAwareProjectStatus::Complete,
+            reason_code: None,
+            candidate_count: 3,
+            blocking_diagnostic_count: 0,
+            blocking_diagnostics: Vec::new(),
+            ..TypeAwareProjectMeta::default()
+        }],
+        ..TypeAwareMeta::default()
+    };
+    let overlay = TypeAwareMeta {
+        projects: vec![
+            TypeAwareProjectMeta {
+                config: "packages/a/tsconfig.json".to_string(),
+                status: TypeAwareProjectStatus::Unavailable,
+                reason_code: Some(SemanticGapReason::BlockingDiagnostics),
+                blocking_diagnostic_count: 2,
+                blocking_diagnostics: vec![sample.clone()],
+                ..TypeAwareProjectMeta::default()
+            },
+            TypeAwareProjectMeta {
+                config: "packages/b/tsconfig.json".to_string(),
+                status: TypeAwareProjectStatus::Unavailable,
+                reason_code: Some(SemanticGapReason::BlockingDiagnostics),
+                blocking_diagnostic_count: 1,
+                blocking_diagnostics: vec![sample.clone()],
+                ..TypeAwareProjectMeta::default()
+            },
+        ],
+        ..TypeAwareMeta::default()
+    };
+
+    merge_type_aware_meta(&mut base, overlay);
+
+    assert_eq!(base.projects.len(), 2);
+    assert_eq!(base.projects[0].config, "packages/a/tsconfig.json");
+    assert_eq!(base.projects[0].status, TypeAwareProjectStatus::Unavailable);
+    assert_eq!(
+        base.projects[0].reason_code,
+        Some(SemanticGapReason::BlockingDiagnostics)
+    );
+    assert_eq!(base.projects[0].candidate_count, 3);
+    assert_eq!(base.projects[0].blocking_diagnostic_count, 2);
+    assert_eq!(base.projects[0].blocking_diagnostics, vec![sample.clone()]);
+    assert_eq!(base.projects[1].config, "packages/b/tsconfig.json");
+    assert_eq!(base.projects[1].blocking_diagnostics, vec![sample.clone()]);
+
+    // Reverse order: blocked base + complete overlay keeps blocked state and sample.
+    let mut blocked_base = TypeAwareMeta {
+        projects: vec![TypeAwareProjectMeta {
+            config: "packages/a/tsconfig.json".to_string(),
+            status: TypeAwareProjectStatus::Unavailable,
+            reason_code: Some(SemanticGapReason::BlockingDiagnostics),
+            candidate_count: 1,
+            blocking_diagnostic_count: 2,
+            blocking_diagnostics: vec![sample.clone()],
+            ..TypeAwareProjectMeta::default()
+        }],
+        ..TypeAwareMeta::default()
+    };
+    let complete_overlay = TypeAwareMeta {
+        projects: vec![TypeAwareProjectMeta {
+            config: "packages/a/tsconfig.json".to_string(),
+            status: TypeAwareProjectStatus::Complete,
+            reason_code: None,
+            blocking_diagnostic_count: 0,
+            blocking_diagnostics: Vec::new(),
+            ..TypeAwareProjectMeta::default()
+        }],
+        ..TypeAwareMeta::default()
+    };
+    merge_type_aware_meta(&mut blocked_base, complete_overlay);
+    assert_eq!(
+        blocked_base.projects[0].status,
+        TypeAwareProjectStatus::Unavailable
+    );
+    assert_eq!(
+        blocked_base.projects[0].reason_code,
+        Some(SemanticGapReason::BlockingDiagnostics)
+    );
+    assert_eq!(blocked_base.projects[0].blocking_diagnostic_count, 2);
+    assert_eq!(blocked_base.projects[0].blocking_diagnostics, vec![sample]);
+}
+
 fn symbol_use_validation_response(
     projects: Option<Vec<String>>,
     failed_projects: Vec<String>,
@@ -703,6 +801,7 @@ fn suppressed_unknown_symbol_does_not_taint_healthy_sibling_owner_of_shared_quer
             status: TypeAwareProjectStatus::Unavailable,
             reason_code: Some(SemanticGapReason::UnknownSymbol),
             blocking_diagnostic_count: 0,
+            blocking_diagnostics: Vec::new(),
             source_file_count: 4,
             program_reused: true,
             program_reused_from_previous_snapshot: None,
@@ -716,6 +815,7 @@ fn suppressed_unknown_symbol_does_not_taint_healthy_sibling_owner_of_shared_quer
             status: TypeAwareProjectStatus::Unavailable,
             reason_code: Some(SemanticGapReason::UnknownSymbol),
             blocking_diagnostic_count: 0,
+            blocking_diagnostics: Vec::new(),
             source_file_count: 4,
             program_reused: true,
             program_reused_from_previous_snapshot: None,
@@ -805,6 +905,7 @@ fn unknown_symbol_project_wire(config: &str) -> SemanticProjectResponse {
         status: TypeAwareProjectStatus::Unavailable,
         reason_code: Some(SemanticGapReason::UnknownSymbol),
         blocking_diagnostic_count: 0,
+        blocking_diagnostics: Vec::new(),
         source_file_count: 4,
         program_reused: true,
         program_reused_from_previous_snapshot: None,

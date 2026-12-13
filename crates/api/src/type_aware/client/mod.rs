@@ -17,8 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use fallow_types::envelope::{
-    TypeAwareAbstentionCounts, TypeAwareInvalidationKind, TypeAwareMeta, TypeAwarePhaseTimings,
-    TypeAwareProjectMeta, TypeAwareProjectSource, TypeAwareProjectStatus,
+    TypeAwareAbstentionCounts, TypeAwareBlockingDiagnostic, TypeAwareInvalidationKind,
+    TypeAwareMeta, TypeAwarePhaseTimings, TypeAwareProjectMeta, TypeAwareProjectSource,
+    TypeAwareProjectStatus,
 };
 use fallow_types::extract::MemberKind;
 use fallow_types::output_dead_code::PrivateTypeLeakFinding;
@@ -201,6 +202,8 @@ struct SemanticProjectResponse {
     status: TypeAwareProjectStatus,
     reason_code: Option<SemanticGapReason>,
     blocking_diagnostic_count: usize,
+    #[serde(default)]
+    blocking_diagnostics: Vec<TypeAwareBlockingDiagnostic>,
     source_file_count: usize,
     program_reused: bool,
     #[serde(default)]
@@ -1047,27 +1050,8 @@ fn inspect_type_aware_outcome(
     let projects = response
         .projects
         .iter()
-        .map(|project| TypeAwareProjectMeta {
-            config: project.config.clone(),
-            source: project.source,
-            status: project.status,
-            candidate_count: 0,
-            confirmed_used_count: 0,
-            contract_preserved_count: 0,
-            no_static_references_count: 0,
-            fix_eligible_count: 0,
-            unresolved_count: 0,
-            abstained_count: 0,
-            blocking_diagnostic_count: project.blocking_diagnostic_count,
-            source_file_count: project.source_file_count,
-            program_reused: Some(project.program_reused),
-            program_shared_across_queries: Some(project.program_reused),
-            program_reused_from_previous_snapshot: project.program_reused_from_previous_snapshot,
-            snapshot_revision: project.snapshot_revision,
-            invalidation_kind: project.invalidation_kind,
-            reason_code: project.reason_code,
-            abstain_reason: None,
-        })
+        .cloned()
+        .map(project_metadata::from_response)
         .collect();
     let warnings = response.warnings.clone();
     TypeAwareOutcome {
@@ -1255,27 +1239,7 @@ fn build_coupling_outcome(
     let projects = response
         .projects
         .into_iter()
-        .map(|project| TypeAwareProjectMeta {
-            config: project.config,
-            source: project.source,
-            status: project.status,
-            candidate_count: 0,
-            confirmed_used_count: 0,
-            contract_preserved_count: 0,
-            no_static_references_count: 0,
-            fix_eligible_count: 0,
-            unresolved_count: 0,
-            abstained_count: 0,
-            blocking_diagnostic_count: project.blocking_diagnostic_count,
-            source_file_count: project.source_file_count,
-            program_reused: Some(project.program_reused),
-            program_shared_across_queries: Some(project.program_reused),
-            program_reused_from_previous_snapshot: project.program_reused_from_previous_snapshot,
-            snapshot_revision: project.snapshot_revision,
-            invalidation_kind: project.invalidation_kind,
-            reason_code: project.reason_code,
-            abstain_reason: None,
-        })
+        .map(project_metadata::from_response)
         .collect();
     let type_aware = TypeAwareOutcome {
         meta: TypeAwareMeta {
