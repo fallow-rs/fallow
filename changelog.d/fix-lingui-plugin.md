@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow dead-code` no longer reports Lingui config files as unused.** A built-in `lingui` plugin keeps `lingui.config.{js,cjs,ts,mjs}`, `.linguirc`, `.linguirc.json`, `.linguirc.ts` and `.linguirc.js` used. It also reads the `lingui` key of `package.json` and the config file that a `lingui --config` script names. The plugin credits the packages that the config imports, for example a `@lingui/format-po` formatter. It also credits the packages that `runtimeConfigModule` names. It counts `@lingui/cli` as a tooling dependency, also when only a `lingui` script uses it and `node_modules` is absent. (Closes [#6324](https://github.com/fallow-rs/fallow/issues/6324))

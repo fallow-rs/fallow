@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow mutation` with the Bun runner now gives the active mutant to a Bun process that runs with `--disallow-code-generation-from-strings=strict`.** Before, such a process exited at start with `EvalError: Code generation from strings disallowed for this context`, and its test failed in the baseline run. With this flag, Bun refuses each module whose source a plugin gives as text. Fallow now loads a copy of the instrumented file from a private folder and gives Bun its exports. In such a process, an exported `let` does not show later changes to an importer, and an import cycle back to a mutated file fails. (Closes [#6294](https://github.com/fallow-rs/fallow/issues/6294))
