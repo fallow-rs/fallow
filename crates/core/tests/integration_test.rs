@@ -975,6 +975,8 @@ mod osls_plugin;
 mod paraglide_plugin;
 #[path = "integration_test/pkg_utils_plugin.rs"]
 mod pkg_utils_plugin;
+#[path = "integration_test/pm2_root_config.rs"]
+mod pm2_root_config;
 #[path = "integration_test/railway_plugin.rs"]
 mod railway_plugin;
 #[path = "integration_test/rstest_plugin.rs"]

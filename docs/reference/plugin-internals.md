@@ -106,6 +106,19 @@ key that the reader looks for. An escape can spell a key without its text, so
 the check keeps each file that has a backslash (`\u` in JSON). Each such
 check has a test with an escaped key.
 
+## Project-root files of a workspace tool
+
+A workspace run prefixes the `always_used` patterns of a plugin with the path
+of the workspace package. Some tools read a config file at the project root,
+but only a workspace package declares the tool. For example, Directus starts
+`pm2-runtime start ecosystem.config.cjs` from a root container script, and
+only `api/package.json` declares `pm2`. `Plugin::project_root_always_used`
+holds the patterns for this case. The registry stores them in
+`AggregatedPluginResult::project_root_always_used`, and
+`apply_workspace_prefix` does not change them. Discovery matches them with
+the other always-used patterns. A config file in a sibling workspace that
+does not declare the tool stays unused. Only the PM2 plugin uses this hook.
+
 ## An active plugin is not a bundled-app signal
 
 Do not use an active bundler or framework plugin as proof that a project is a

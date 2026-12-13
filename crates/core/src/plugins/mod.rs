@@ -1241,6 +1241,18 @@ pub trait Plugin: Send + Sync {
         &[]
     }
 
+    /// Files at the project root that are always used when this plugin is
+    /// active in the project root or in any workspace package.
+    ///
+    /// A workspace pass prefixes the `always_used` patterns with the path of
+    /// the workspace. These patterns keep their project-root path. Use them
+    /// for a tool that a workspace package declares but that reads its
+    /// config file from the project root, for example a PM2 ecosystem file
+    /// that a root container script starts.
+    fn project_root_always_used(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Exports that are always considered used for matching file patterns.
     fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
         vec![]

@@ -18,6 +18,7 @@ impl AggregatedPluginResult {
     /// first-writer-wins.
     pub(crate) fn merge_into(&mut self, mut other: Self) {
         self.merge_dependency_credits(&mut other);
+        self.merge_always_used(&mut other);
         let Self {
             entry_patterns,
             // Only the config pass of one plugin run reads this field.
@@ -27,7 +28,10 @@ impl AggregatedPluginResult {
             config_used_export_patterns: _,
             entry_point_roles,
             config_patterns,
-            always_used,
+            // `merge_always_used` moved these fields.
+            always_used: _,
+            discovered_always_used: _,
+            project_root_always_used: _,
             used_exports,
             config_export_credits,
             used_class_members,
@@ -37,7 +41,6 @@ impl AggregatedPluginResult {
             package_referenced_dependencies: _,
             required_dependencies: _,
             dependency_references: _,
-            discovered_always_used,
             setup_files,
             tooling_dependencies,
             plugin_tooling,
@@ -74,7 +77,6 @@ impl AggregatedPluginResult {
             self.entry_point_roles.entry(plugin_name).or_insert(role);
         }
         self.config_patterns.extend(config_patterns);
-        self.always_used.extend(always_used);
         self.used_exports.extend(used_exports);
         self.config_export_credits.extend(config_export_credits);
         self.used_class_members.extend(used_class_members);
@@ -82,7 +84,6 @@ impl AggregatedPluginResult {
             &mut self.framework_class_member_contracts,
             framework_class_member_contracts,
         );
-        self.discovered_always_used.extend(discovered_always_used);
         self.setup_files.extend(setup_files);
         self.tooling_dependencies.extend(tooling_dependencies);
         self.plugin_tooling.extend(plugin_tooling);
@@ -133,5 +134,17 @@ impl AggregatedPluginResult {
         );
         self.dependency_references
             .append(&mut other.dependency_references);
+    }
+
+    /// Move the always-used file patterns of `other` into `self`.
+    fn merge_always_used(&mut self, other: &mut Self) {
+        self.always_used.append(&mut other.always_used);
+        self.discovered_always_used
+            .append(&mut other.discovered_always_used);
+        // Each workspace that activates the plugin gives the same patterns.
+        push_missing(
+            &mut self.project_root_always_used,
+            std::mem::take(&mut other.project_root_always_used),
+        );
     }
 }

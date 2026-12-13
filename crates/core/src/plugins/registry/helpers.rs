@@ -132,6 +132,11 @@ fn collect_static_plugin_rules(
             .always_used
             .push(((*pat).to_string(), pname.to_string()));
     }
+    for pat in plugin.project_root_always_used() {
+        result
+            .project_root_always_used
+            .push(((*pat).to_string(), pname.to_string()));
+    }
     for rule in plugin.used_export_rules() {
         result
             .used_exports
