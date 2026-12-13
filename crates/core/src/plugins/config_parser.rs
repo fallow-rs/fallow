@@ -42,7 +42,7 @@ pub(crate) use visitors::{
 };
 #[path = "config_parser_parent_relative.rs"]
 mod parent_relative;
-pub(crate) use parent_relative::parent_relative_config_path;
+pub(crate) use parent_relative::{parent_relative_config_path, parent_relative_path};
 #[path = "config_parser_vite_plugin_call.rs"]
 pub(crate) mod vite_plugin_call;
 use vite_plugin_call::{PluginImportBindings, is_plugin_binding_call};

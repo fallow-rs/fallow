@@ -1958,6 +1958,7 @@ mod velite;
 mod vercel;
 mod vite;
 mod vite_plugin_pages;
+mod vite_plugin_pwa;
 pub(crate) mod vite_plus;
 mod vite_pwa_assets_generator;
 mod vitepress;

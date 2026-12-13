@@ -1,0 +1,9 @@
+{
+  "name": "vite-plugin-pwa-inject-manifest",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "vite": "6.0.0",
+    "vite-plugin-pwa": "1.0.0"
+  }
+}

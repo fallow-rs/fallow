@@ -263,6 +263,12 @@ fn collect_plugin_calls_from_list_expr<'a>(
         Expression::CallExpression(call) if is_lazy_plugins_call(call, lazy_bindings) => {
             collect_from_lazy_plugins_call(call, lazy_bindings, scopes, depth, sites);
         }
+        Expression::CallExpression(call) => {
+            sites.push(VitePluginCallSite {
+                call,
+                scopes: scopes.clone(),
+            });
+        }
         _ => {}
     }
 }
@@ -728,7 +734,7 @@ fn string_list(expression: &Expression<'_>, object_key: &str) -> StringListOptio
     values.map_or(StringListOption::Unreadable, StringListOption::Values)
 }
 
-/// Read the options of the last call to the default export of `package` in
+/// Read the options of the last call to the export `export` of `package` in
 /// a Vite-style `plugins` list. `read` gets `None` for a call without
 /// arguments. A call whose first argument is not an object literal is
 /// skipped, because its options are unknown.
@@ -739,6 +745,21 @@ fn read_vite_plugin_call_options<T: Send>(
     export: &'static str,
     read: impl Fn(Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
 ) -> Option<T> {
+    read_each_vite_plugin_call(source, path, package, export, |_, options| read(options))?.pop()
+}
+
+/// Read the options of each call to the export `export` of `package` in a
+/// Vite-style `plugins` list, in source order. `read` gets the config object
+/// that holds the list, and `None` for a call without arguments. A call whose
+/// first argument is not an object literal is skipped, because its options
+/// are unknown. Returns `None` when no call gives a value.
+pub fn read_each_vite_plugin_call<T: Send>(
+    source: &str,
+    path: &Path,
+    package: &str,
+    export: &'static str,
+    read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
+) -> Option<Vec<T>> {
     if !source.contains(package) {
         return None;
     }
@@ -749,30 +770,40 @@ fn read_vite_plugin_call_options<T: Send>(
             let plugins = get_nested_expression(obj, &["plugins"])?;
             let sites = collect_vite_plugin_calls_with_bindings(&lazy_bindings, plugins);
             let mut cached_scope: Option<(usize, PluginImportBindings)> = None;
-            sites.into_iter().rev().find_map(|site| {
-                let imports: &PluginImportBindings = if let Some(key) = site.scope_key() {
-                    if cached_scope.as_ref().is_none_or(|(k, _)| *k != key) {
-                        let merged = merge_scoped_plugin_import_bindings(
-                            &top_imports,
-                            &site.scopes,
-                            package,
-                        );
-                        cached_scope = Some((key, merged));
+            let values: Vec<T> = sites
+                .into_iter()
+                .filter_map(|site| {
+                    let imports: &PluginImportBindings = if let Some(key) = site.scope_key() {
+                        if cached_scope.as_ref().is_none_or(|(k, _)| *k != key) {
+                            let merged = merge_scoped_plugin_import_bindings(
+                                &top_imports,
+                                &site.scopes,
+                                package,
+                            );
+                            cached_scope = Some((key, merged));
+                        }
+                        &cached_scope.as_ref()?.1
+                    } else {
+                        &top_imports
+                    };
+                    if imports.is_empty() {
+                        return None;
                     }
-                    &cached_scope.as_ref()?.1
-                } else {
-                    &top_imports
-                };
-                if imports.is_empty() {
-                    return None;
-                }
-                let call = find_plugin_binding_call(site.call, imports, 0)?;
-                match call.arguments.first().map(Argument::as_expression) {
-                    None => read(None),
-                    Some(Some(Expression::ObjectExpression(options))) => read(Some(options)),
-                    Some(_) => None,
-                }
-            })
+                    let call = find_plugin_binding_call(site.call, imports, 0)?;
+                    match call
+                        .arguments
+                        .first()
+                        .map(|argument| argument.as_expression().map(unwrap_ts_and_parens))
+                    {
+                        None => read(obj, None),
+                        Some(Some(Expression::ObjectExpression(options))) => {
+                            read(obj, Some(options))
+                        }
+                        Some(_) => None,
+                    }
+                })
+                .collect();
+            (!values.is_empty()).then_some(values)
         })
     })
 }

@@ -22,7 +22,13 @@ pub fn parent_relative_config_path(
         return None;
     }
     let directory = config_path.parent().unwrap_or(root);
-    let candidate = lexical_normalize(&directory.join(target));
+    parent_relative_path(&directory.join(target), root)
+}
+
+/// An absolute `candidate` outside `root`, as a path relative to `root` with
+/// leading `../` segments. Returns `None` for a candidate inside `root`.
+pub fn parent_relative_path(candidate: &Path, root: &Path) -> Option<String> {
+    let candidate = lexical_normalize(candidate);
     let root = lexical_normalize(root);
     let mut ancestor = root.as_path();
     let mut climbs = 0;
