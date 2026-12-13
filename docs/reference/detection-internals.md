@@ -961,6 +961,20 @@ error by suppressing a downstream detector.
   exports). Do not widen the edge to the whole namespace: a config alias
   target (`alias: { pkg: new URL("./mock.ts", import.meta.url).pathname }`)
   must keep its unused named exports reportable.
+- A string URL of a `Worker` or `SharedWorker` constructor
+  (`new Worker("worker.js")`) resolves against the URL of the document, not
+  of the script. Extraction records it as a `WorkerScriptUrl` fact.
+  `crates/graph/src/resolve/worker_script_urls.rs` resolves the URL from
+  each HTML document that runs the module: the document itself for an inline
+  script, and each document that reaches the module through static imports
+  (a `<script src>` and a `modulepreload` link count). A dynamic `import()`
+  and a worker edge do not count, because a worker runs with its own base
+  URL. Each document that resolves the URL adds an edge, which credits the
+  file and no export. A module that no known document runs gets no edge, and
+  a URL that resolves to no project file is not an `unresolved-import`.
+  A URL without a file extension, a URL with a scheme and a `Worker` binding
+  that the file declares give no fact. Do not resolve the URL from the
+  script file.
 - `createRequire(<this file>)` gives a `require` function of this file. The
   base is `import.meta.url`, `import.meta.filename`, `__filename` or
   `fileURLToPath(import.meta.url)` (`is_this_file_create_require_call`). The

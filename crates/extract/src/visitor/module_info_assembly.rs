@@ -68,6 +68,30 @@ impl ModuleInfoExtractor {
         self.import_load_kind_marks.push((span, kind));
     }
 
+    /// Drop the worker script URLs when the file declares its own `Worker` or
+    /// `SharedWorker` binding. Such a `new Worker("x.js")` call can run any
+    /// code, so the URL names no worker script.
+    fn finalize_worker_script_urls(&mut self) {
+        let declares_worker = super::visit_impl::visit_dynamic_imports::WORKER_CONSTRUCTORS
+            .iter()
+            .any(|name| self.binding_name_counts.contains_key(*name));
+        if !declares_worker {
+            return;
+        }
+        let mut dropped: Vec<u32> = Vec::new();
+        self.semantic_facts.retain(|fact| match fact {
+            SemanticFact::WorkerScriptUrl(url) => {
+                dropped.push(url.span_start);
+                false
+            }
+            _ => true,
+        });
+        if !dropped.is_empty() {
+            self.import_load_kind_marks
+                .retain(|(span, _)| !dropped.contains(&span.start));
+        }
+    }
+
     fn finalize_import_load_kinds(&mut self) {
         if self.import_load_kind_marks.is_empty() {
             return;
@@ -99,6 +123,7 @@ impl ModuleInfoExtractor {
         parsed: ParsedSuppressions,
     ) -> ModuleInfo {
         self.finalize_cjs_provenance();
+        self.finalize_worker_script_urls();
         self.finalize_import_load_kinds();
         let namespace_object_aliases = self.finalize_resolution_phase();
         let exported_factory_returns = self.collect_exported_factory_returns();
@@ -227,6 +252,7 @@ impl ModuleInfoExtractor {
             "merge_into is the SFC-script path, which skips Angular components"
         );
         self.finalize_cjs_provenance();
+        self.finalize_worker_script_urls();
         self.finalize_import_load_kinds();
         let namespace_object_aliases = self.finalize_resolution_phase();
         info.auto_import_candidates

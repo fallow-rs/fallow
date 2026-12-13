@@ -32,7 +32,56 @@ pub(in crate::visitor) struct NewUrlContext {
 }
 
 /// Constructors that run a module as a worker script.
-const WORKER_CONSTRUCTORS: &[&str] = &["Worker", "SharedWorker"];
+pub(in crate::visitor) const WORKER_CONSTRUCTORS: &[&str] = &["Worker", "SharedWorker"];
+
+/// The resolvable form of the string URL of a worker script, or `None` for a
+/// URL that names no project file: an empty URL, a URL with a scheme
+/// (`https:`, `blob:`, `data:`), a protocol-relative URL, a server template
+/// placeholder and a path without a file extension. A browser fetches the URL
+/// as written, so a path without an extension does not name `worker.js`.
+/// The query and the fragment go, and a path that does not start with `.` or
+/// `/` gets a `./` prefix: a browser reads `@app/task.js` as a relative path.
+/// Percent-encoded bytes are decoded, so `my%20worker.js` names
+/// `my worker.js`.
+fn worker_script_url_source(url: &str) -> Option<String> {
+    let url = url.trim();
+    if crate::html::is_template_placeholder(url) || url.starts_with("//") {
+        return None;
+    }
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    if path.is_empty() || path.contains(':') || path.ends_with('/') {
+        return None;
+    }
+    let path = percent_decode(path)?;
+    std::path::Path::new(&path).extension()?;
+    if path.starts_with('.') || path.starts_with('/') {
+        Some(path)
+    } else {
+        Some(format!("./{path}"))
+    }
+}
+
+/// Decode the `%XX` escapes of a URL path. `None` for an invalid escape or
+/// for a decoded path that is not UTF-8.
+fn percent_decode(path: &str) -> Option<String> {
+    if !path.contains('%') {
+        return Some(path.to_string());
+    }
+    let bytes = path.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = path.get(index + 1..index + 3)?;
+            decoded.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
 
 /// The `const` locals with a string value, such as `const pkg = 'pkg'`, that
 /// a dynamic `import(pkg)` can name. `nested` holds one frame for each frame
@@ -212,23 +261,47 @@ impl<'a> ModuleInfoExtractor {
         }
     }
 
-    /// Record each `new URL(path, import.meta.url)` passed directly to a
-    /// `Worker` or `SharedWorker` constructor, so `visit_new_expression`
-    /// credits the worker file and no export.
+    /// Record the script URL of a `Worker` or `SharedWorker` constructor.
+    ///
+    /// - A `new URL(path, import.meta.url)` argument resolves against the
+    ///   module, so `visit_new_expression` records its edge. The edge credits
+    ///   the worker file and no export.
+    /// - A string argument resolves against the URL of the document that runs
+    ///   the script. The resolver reads the `WorkerScriptUrl` fact and
+    ///   resolves the URL from each HTML document that loads the module.
     pub(super) fn record_worker_new_url_arguments(&mut self, expr: &NewExpression<'_>) {
         if !matches!(&expr.callee, Expression::Identifier(callee) if WORKER_CONSTRUCTORS.contains(&callee.name.as_str()))
         {
             return;
         }
-        if let Some(Expression::NewExpression(new_expr)) = expr
+        let Some(argument) = expr
             .arguments
             .first()
             .and_then(Argument::as_expression)
             .map(Expression::get_inner_expression)
+        else {
+            return;
+        };
+        if let Expression::NewExpression(new_expr) = argument
             && new_url_import_source(new_expr).is_some()
         {
             self.new_url_context.worker_spans.insert(new_expr.span);
+            return;
         }
+        let Some(source) =
+            const_string_value(argument).and_then(|url| worker_script_url_source(&url))
+        else {
+            return;
+        };
+        let span = argument.span();
+        self.semantic_facts.push(SemanticFact::WorkerScriptUrl(
+            fallow_types::extract::WorkerScriptUrlFact {
+                source,
+                span_start: span.start,
+                span_end: span.end,
+            },
+        ));
+        self.mark_import_load_kind(span, ImportLoadKind::OutOfThread);
     }
 
     /// Record the edge of a `new URL(path, import.meta.url)` expression.
