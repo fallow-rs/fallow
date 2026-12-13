@@ -40,6 +40,10 @@ fn add_type_aware_field_definitions(meta: &mut fallow_types::envelope::Meta) {
             "Per-project status, selection source, diagnostic count, and candidate outcomes.".to_owned(),
         ),
         (
+            "type_aware.projects[].blocking_diagnostics".to_owned(),
+            "Bounded sample of up to 5 structural TypeScript diagnostics (kind, optional file and line, code, message) when a project is blocked by diagnostics.".to_owned(),
+        ),
+        (
             "type_aware.candidate_decisions".to_owned(),
             "Per-candidate Fallow decision with bounded checker evidence, contract relations, owning projects, and guarded-edit eligibility.".to_owned(),
         ),

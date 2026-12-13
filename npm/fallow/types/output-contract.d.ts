@@ -228,6 +228,10 @@ export type TypeAwareProjectSource = ("auto" | "explicit")
  */
 export type TypeAwareProjectStatus = ("refined" | "abstained" | "complete" | "unavailable")
 /**
+ * Kind of structural TypeScript diagnostic that blocks semantic scanning.
+ */
+export type TypeAwareBlockingDiagnosticKind = ("config" | "program" | "syntactic" | "bind")
+/**
  * How a persistent semantic snapshot was refreshed.
  */
 export type TypeAwareInvalidationKind = ("full" | "incremental" | "none")
@@ -3588,6 +3592,10 @@ abstained_count: number
  */
 blocking_diagnostic_count: number
 /**
+ * Bounded sample of structural diagnostics that blocked scanning.
+ */
+blocking_diagnostics?: TypeAwareBlockingDiagnostic[]
+/**
  * Source files loaded into this TypeScript program.
  */
 source_file_count: number
@@ -3616,6 +3624,28 @@ invalidation_kind?: (TypeAwareInvalidationKind | null)
  */
 reason_code?: (SemanticGapReason | null)
 abstain_reason?: TypeAwareAbstentionReason
+}
+/**
+ * One sampled structural diagnostic that blocked a TypeScript project.
+ */
+export interface TypeAwareBlockingDiagnostic {
+kind: TypeAwareBlockingDiagnosticKind
+/**
+ * Project-relative path, `node_modules/<pkg>/...`, or omitted when fileless.
+ */
+file?: (string | null)
+/**
+ * 1-based line number when a source file and position are available.
+ */
+line?: (number | null)
+/**
+ * TypeScript numeric diagnostic code (for example `2300` for `TS2300`).
+ */
+code: number
+/**
+ * Single-line normalized diagnostic message, capped in length.
+ */
+message: string
 }
 /**
  * Semantic sidecar timings, separated from Fallow's syntactic pipeline.

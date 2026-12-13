@@ -736,6 +736,52 @@ pub struct TypeAwarePhaseTimings {
     pub symbol_scan: u64,
 }
 
+/// Kind of structural TypeScript diagnostic that blocks semantic scanning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum TypeAwareBlockingDiagnosticKind {
+    /// Diagnostic produced while parsing a TypeScript config file.
+    Config,
+    /// Program-level structural diagnostic.
+    Program,
+    /// Syntax error in a source or declaration file.
+    Syntactic,
+    /// Binding error in a source or declaration file.
+    Bind,
+}
+
+impl TypeAwareBlockingDiagnosticKind {
+    /// Wire label used in JSON and human output.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Config => "config",
+            Self::Program => "program",
+            Self::Syntactic => "syntactic",
+            Self::Bind => "bind",
+        }
+    }
+}
+
+/// One sampled structural diagnostic that blocked a TypeScript project.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TypeAwareBlockingDiagnostic {
+    /// Diagnostic stage: `config`, `program`, `syntactic`, or `bind`.
+    pub kind: TypeAwareBlockingDiagnosticKind,
+    /// Project-relative path, `node_modules/<pkg>/...`, or omitted when fileless.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// 1-based line number when a source file and position are available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// TypeScript numeric diagnostic code (for example `2300` for `TS2300`).
+    pub code: u32,
+    /// Single-line normalized diagnostic message, capped in length.
+    pub message: String,
+}
+
 /// Bounded provenance for one TypeScript project handled by the sidecar.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -762,6 +808,9 @@ pub struct TypeAwareProjectMeta {
     pub abstained_count: usize,
     /// Config, program, syntactic, and bind diagnostics that block scanning.
     pub blocking_diagnostic_count: usize,
+    /// Bounded sample of structural diagnostics that blocked scanning.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocking_diagnostics: Vec<TypeAwareBlockingDiagnostic>,
     /// Source files loaded into this TypeScript program.
     pub source_file_count: usize,
     /// Whether this Program served more than one semantic query in the batch.

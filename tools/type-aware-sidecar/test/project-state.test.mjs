@@ -58,6 +58,7 @@ const inspectProject = (files, configOptions) => {
       status: state.status,
       reasonCode: state.reason_code,
       blockingDiagnosticCount: state.blocking_diagnostic_count,
+      blockingDiagnostics: state.blocking_diagnostics,
     };
   } finally {
     snapshot?.dispose();
@@ -240,6 +241,22 @@ test("keeps project declaration bind diagnostics blocking under skipLibCheck", (
   assert.equal(state.status, "unavailable");
   assert.equal(state.reasonCode, "blocking-diagnostics");
   assert.ok(state.blockingDiagnosticCount > 0);
+  assert.deepEqual(state.blockingDiagnostics, [
+    {
+      kind: "bind",
+      file: "src/options.d.ts",
+      line: 2,
+      code: 2300,
+      message: "Duplicate identifier 'Options'.",
+    },
+    {
+      kind: "bind",
+      file: "src/options.d.ts",
+      line: 3,
+      code: 2300,
+      message: "Duplicate identifier 'Options'.",
+    },
+  ]);
 });
 
 test("does not treat a partial ambient Svelte export set as proven", () => {
@@ -454,6 +471,311 @@ test("keeps the config hash of a small config graph", () => {
   } finally {
     snapshot?.dispose();
     api.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("omits blocking_diagnostics on complete and Svelte-gap projects", () => {
+  const clean = inspectProject({
+    "src/index.ts": "export const value = 1;\n",
+  });
+  assert.equal(clean.status, "complete");
+  assert.equal(clean.blockingDiagnostics, undefined);
+
+  const svelteGap = inspectProject({
+    ...EXTERNAL_BIND_DIAGNOSTIC,
+    "src/index.ts": [
+      'import "external";',
+      'import Button, { buttonVariants } from "./button.svelte";',
+      "export { Button, buttonVariants };",
+      "",
+    ].join("\n"),
+  });
+  assert.equal(svelteGap.reasonCode, "svelte-virtual-module-exports");
+  assert.equal(svelteGap.blockingDiagnostics, undefined);
+});
+
+test("caps blocking_diagnostics at 5 in deterministic local-first and kind-first order", () => {
+  const root = createRoot();
+  const fakeProject = (entries) => {
+    const files = new Map();
+    const registerFile = (fileName, text, external = false) => {
+      files.set(fileName, {
+        fileName,
+        text,
+        external,
+        getLineAndCharacterOfPosition: (pos) => {
+          const before = text.slice(0, pos);
+          const lines = before.split("\n");
+          return { line: lines.length - 1, character: lines[lines.length - 1].length };
+        },
+      });
+    };
+    registerFile(path.join(root, "src/alpha.ts"), "line1\nline2\n");
+    registerFile(path.join(root, "src/café.ts"), "const x = ;\n");
+    registerFile(
+      "/opt/shared/node_modules/.pnpm/pkg@1.0.0/node_modules/@scope/pkg/index.d.ts",
+      "bad\n",
+      true,
+    );
+    return {
+      id: path.join(root, "tsconfig.json"),
+      configFileName: path.join(root, "tsconfig.json"),
+      program: {
+        getCompilerOptions: () => ({}),
+        getConfigFileParsingDiagnostics: () => entries.config,
+        getProgramDiagnostics: () => entries.program,
+        getSyntacticDiagnostics: () => entries.syntactic,
+        getBindDiagnostics: () => entries.bind,
+        getSourceFile: (fileName) => files.get(fileName),
+        getSourceFileNames: () => [...files.keys()],
+        isSourceFileDefaultLibrary: () => false,
+        isSourceFileFromExternalLibrary: (sourceFile) => sourceFile.external === true,
+      },
+    };
+  };
+
+  try {
+    write(root, "tsconfig.json", JSON.stringify({ compilerOptions: {} }));
+    const localAlpha = path.join(root, "src/alpha.ts");
+    const localCafe = path.join(root, "src/café.ts");
+    const externalPkg =
+      "/opt/shared/node_modules/.pnpm/pkg@1.0.0/node_modules/@scope/pkg/index.d.ts";
+
+    const forward = projectState(
+      root,
+      fakeProject({
+        config: [
+          {
+            fileName: path.join(root, "tsconfig.json"),
+            pos: -1,
+            code: 5058,
+            text: `The specified path '${path.join(root, "src/missing.ts")}' does not exist.\nCheck tsconfig.`,
+          },
+        ],
+        program: [
+          {
+            pos: 0,
+            code: 6053,
+            text: `File '${externalPkg}' not found.`,
+          },
+        ],
+        syntactic: [
+          { fileName: localCafe, pos: 0, code: 1005, text: "';' expected." },
+          { fileName: localAlpha, pos: 6, code: 1005, text: "Expression expected." },
+          { fileName: localAlpha, pos: 999, code: 1006, text: "Out of range pos." },
+        ],
+        bind: [
+          { fileName: externalPkg, pos: 0, code: 2300, text: "Duplicate identifier 'Ext'." },
+          { fileName: localAlpha, pos: 0, code: 2300, text: "Duplicate identifier 'Local'." },
+        ],
+      }),
+      "explicit",
+    );
+
+    const reversed = projectState(
+      root,
+      fakeProject({
+        config: [
+          {
+            fileName: path.join(root, "tsconfig.json"),
+            pos: -1,
+            code: 5058,
+            text: `The specified path '${path.join(root, "src/missing.ts")}' does not exist.\nCheck tsconfig.`,
+          },
+        ],
+        program: [
+          {
+            pos: 0,
+            code: 6053,
+            text: `File '${externalPkg}' not found.`,
+          },
+        ],
+        syntactic: [
+          { fileName: localAlpha, pos: 999, code: 1006, text: "Out of range pos." },
+          { fileName: localAlpha, pos: 6, code: 1005, text: "Expression expected." },
+          { fileName: localCafe, pos: 0, code: 1005, text: "';' expected." },
+        ],
+        bind: [
+          { fileName: localAlpha, pos: 0, code: 2300, text: "Duplicate identifier 'Local'." },
+          { fileName: externalPkg, pos: 0, code: 2300, text: "Duplicate identifier 'Ext'." },
+        ],
+      }),
+      "explicit",
+    );
+
+    assert.equal(forward.blocking_diagnostic_count, 7);
+    assert.equal(forward.blocking_diagnostics.length, 5);
+    assert.deepEqual(forward.blocking_diagnostics, reversed.blocking_diagnostics);
+    assert.deepEqual(forward.blocking_diagnostics, [
+      {
+        kind: "config",
+        file: "tsconfig.json",
+        code: 5058,
+        message: "The specified path 'src/missing.ts' does not exist. Check tsconfig.",
+      },
+      {
+        kind: "program",
+        code: 6053,
+        message: "File 'node_modules/@scope/pkg/index.d.ts' not found.",
+      },
+      {
+        kind: "syntactic",
+        file: "src/alpha.ts",
+        line: 2,
+        code: 1005,
+        message: "Expression expected.",
+      },
+      {
+        kind: "syntactic",
+        file: "src/alpha.ts",
+        code: 1006,
+        message: "Out of range pos.",
+      },
+      {
+        kind: "syntactic",
+        file: "src/café.ts",
+        line: 1,
+        code: 1005,
+        message: "';' expected.",
+      },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("prioritizes local bind diagnostics over external earlier-stage diagnostics and breaks line ties", () => {
+  const root = createRoot();
+  const extA = "/opt/store-a/node_modules/pkg/x.ts";
+  const extB = "/opt/store-b/node_modules/pkg/x.ts";
+  const localFile = path.join(root, "src/local.ts");
+  const makeProject = (bindDiagnostics, syntacticDiagnostics) => {
+    const files = new Map([
+      [
+        localFile,
+        {
+          fileName: localFile,
+          text: "export const x = 1;\n",
+          external: false,
+          getLineAndCharacterOfPosition: () => ({ line: 0, character: 0 }),
+        },
+      ],
+      [
+        extA,
+        {
+          fileName: extA,
+          text: "line1\nline2\nline3\n",
+          external: true,
+          getLineAndCharacterOfPosition: () => ({ line: 1, character: 0 }),
+        },
+      ],
+      [
+        extB,
+        {
+          fileName: extB,
+          text: "line1\nline2\nline3\nline4\n",
+          external: true,
+          getLineAndCharacterOfPosition: () => ({ line: 3, character: 0 }),
+        },
+      ],
+    ]);
+    return {
+      id: path.join(root, "tsconfig.json"),
+      configFileName: path.join(root, "tsconfig.json"),
+      program: {
+        getCompilerOptions: () => ({}),
+        getConfigFileParsingDiagnostics: () => [],
+        getProgramDiagnostics: () => [],
+        getSyntacticDiagnostics: () => syntacticDiagnostics,
+        getBindDiagnostics: () => bindDiagnostics,
+        getSourceFile: (fileName) => files.get(fileName),
+        getSourceFileNames: () => [...files.keys()],
+        isSourceFileDefaultLibrary: () => false,
+        isSourceFileFromExternalLibrary: (sourceFile) => sourceFile.external === true,
+      },
+    };
+  };
+
+  try {
+    write(root, "tsconfig.json", JSON.stringify({ compilerOptions: {} }));
+    const localBind = { fileName: localFile, pos: 0, code: 2300, text: "Local bind error." };
+    const extSynA = { fileName: extA, pos: 10, code: 1005, text: "Same error." };
+    const extSynB = { fileName: extB, pos: 10, code: 1005, text: "Same error." };
+
+    const first = projectState(root, makeProject([localBind], [extSynB, extSynA]), "explicit");
+    const second = projectState(root, makeProject([localBind], [extSynA, extSynB]), "explicit");
+
+    assert.deepEqual(first.blocking_diagnostics, second.blocking_diagnostics);
+    assert.deepEqual(first.blocking_diagnostics, [
+      { kind: "bind", file: "src/local.ts", line: 1, code: 2300, message: "Local bind error." },
+      {
+        kind: "syntactic",
+        file: "node_modules/pkg/x.ts",
+        line: 2,
+        code: 1005,
+        message: "Same error.",
+      },
+      {
+        kind: "syntactic",
+        file: "node_modules/pkg/x.ts",
+        line: 4,
+        code: 1005,
+        message: "Same error.",
+      },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("normalizes sibling, spaced, relative, Windows, UNC, deep paths and truncates at Unicode scalar boundary", () => {
+  const root = createRoot();
+  const sibling = path.join(path.dirname(root), "sibling/missing.ts");
+  const deepPath = `/${Array.from({ length: 40 }, (_, index) => `seg${index}`).join("/")}/leaf.ts`;
+  const astralMessage = `Duplicate identifier '${"a".repeat(214)}\u{10400}suffix'.`;
+  const project = {
+    id: path.join(root, "tsconfig.json"),
+    configFileName: path.join(root, "tsconfig.json"),
+    program: {
+      getCompilerOptions: () => ({}),
+      getConfigFileParsingDiagnostics: () => [
+        { pos: 0, code: 6053, text: `File '${sibling}' not found.` },
+        {
+          pos: 0,
+          code: 6053,
+          text: "File '/Users/My Name/ext/node_modules/pkg/index.d.ts' not found.",
+        },
+        { pos: 0, code: 6053, text: "File 'packages/a/node_modules/pkg/missing.ts' not found." },
+        {
+          pos: 0,
+          code: 6053,
+          text: "File 'C:\\Users\\alice\\ext\\win.ts' and '\\\\server\\share\\unc.ts' missing.",
+        },
+        { pos: 0, code: 2300, text: `${astralMessage} (${deepPath})` },
+      ],
+      getProgramDiagnostics: () => [],
+      getSyntacticDiagnostics: () => [],
+      getBindDiagnostics: () => [],
+      getSourceFile: () => undefined,
+      getSourceFileNames: () => [],
+      isSourceFileDefaultLibrary: () => false,
+      isSourceFileFromExternalLibrary: () => false,
+    },
+  };
+
+  try {
+    write(root, "tsconfig.json", JSON.stringify({ compilerOptions: {} }));
+    const state = projectState(root, project, "explicit");
+    const messages = new Set(state.blocking_diagnostics.map((entry) => entry.message));
+    assert.ok(messages.has("File '../sibling/missing.ts' not found."));
+    assert.ok(messages.has("File 'node_modules/pkg/index.d.ts' not found."));
+    assert.ok(messages.has("File 'packages/a/node_modules/pkg/missing.ts' not found."));
+    assert.ok(messages.has("File '<external>/win.ts' and '<external>/unc.ts' missing."));
+    const truncated = state.blocking_diagnostics.find((entry) => entry.code === 2300)?.message;
+    assert.ok(truncated && truncated.endsWith("...") && truncated.length <= 240);
+    assert.equal(truncated.isWellFormed(), true);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

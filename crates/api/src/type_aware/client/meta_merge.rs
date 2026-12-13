@@ -1,6 +1,6 @@
 //! Merge of the metadata of two semantic capability batches.
 
-use fallow_types::envelope::TypeAwareMeta;
+use fallow_types::envelope::{TypeAwareMeta, TypeAwareProjectStatus};
 use fallow_types::semantic::{
     DEFERRED_PROJECT_CONFIG_HASH, SemanticAnalysisIdentity, SemanticCompleteness,
 };
@@ -41,6 +41,34 @@ pub fn merge_type_aware_meta(base: &mut TypeAwareMeta, overlay: TypeAwareMeta) {
         }
     }
     base.selected_tsconfigs.sort();
+    for overlay_project in overlay.projects {
+        if let Some(existing) = base
+            .projects
+            .iter_mut()
+            .find(|project| project.config == overlay_project.config)
+        {
+            let existing_blocked =
+                existing.blocking_diagnostic_count > 0 || !existing.blocking_diagnostics.is_empty();
+            let overlay_blocked = overlay_project.blocking_diagnostic_count > 0
+                || !overlay_project.blocking_diagnostics.is_empty();
+            if overlay_blocked
+                && (!existing_blocked
+                    || (existing.blocking_diagnostics.is_empty()
+                        && !overlay_project.blocking_diagnostics.is_empty()))
+            {
+                existing.status = TypeAwareProjectStatus::Unavailable;
+                if overlay_project.reason_code.is_some() {
+                    existing.reason_code = overlay_project.reason_code;
+                }
+                existing.blocking_diagnostic_count = overlay_project.blocking_diagnostic_count;
+                existing.blocking_diagnostics = overlay_project.blocking_diagnostics;
+            }
+        } else {
+            base.projects.push(overlay_project);
+        }
+    }
+    base.projects
+        .sort_by(|left, right| left.config.cmp(&right.config));
     base.warning_count += overlay.warning_count;
     base.candidate_count += overlay.candidate_count;
     base.confirmed_used_count += overlay.confirmed_used_count;

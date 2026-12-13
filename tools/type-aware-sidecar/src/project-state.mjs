@@ -98,18 +98,147 @@ const isEquivalentDependencyDuplicate = (project, diagnostic) => {
   return texts.size === 1;
 };
 
+const MAX_BLOCKING_DIAGNOSTICS = 5;
+const MAX_DIAGNOSTIC_MESSAGE_LENGTH = 240;
+const DIAGNOSTIC_KIND_ORDER = {
+  config: 0,
+  program: 1,
+  syntactic: 2,
+  bind: 3,
+};
+const WINDOWS_ABSOLUTE_PATH = /^[A-Za-z]:[\\/]|^\\\\/u;
+const SINGLE_QUOTED_ABSOLUTE_PATH = /'((?:[A-Za-z]:[\\/]|\\\\|\/)[^'\r\n]+)'/gu;
+const UNQUOTED_ABSOLUTE_PATH = /(?:^|(?<=[\s([]))((?:[A-Za-z]:[\\/]|\\\\|\/)[^\s'"`()<>]+)/gu;
+
+const isAbsoluteAnyPlatform = (value) =>
+  path.isAbsolute(value) || WINDOWS_ABSOLUTE_PATH.test(value);
+
+const slashAny = (value) => value.replaceAll("\\", "/");
+
 const structuralDiagnostics = (project) => [
-  ...project.program.getConfigFileParsingDiagnostics(),
-  ...project.program.getProgramDiagnostics(),
-  ...project.program.getSyntacticDiagnostics(),
+  ...project.program
+    .getConfigFileParsingDiagnostics()
+    .map((diagnostic) => ({ kind: "config", diagnostic })),
+  ...project.program.getProgramDiagnostics().map((diagnostic) => ({ kind: "program", diagnostic })),
+  ...project.program
+    .getSyntacticDiagnostics()
+    .map((diagnostic) => ({ kind: "syntactic", diagnostic })),
   ...project.program
     .getBindDiagnostics()
     .filter(
       (diagnostic) =>
         !isSuppressedByDirective(project, diagnostic) &&
         !isEquivalentDependencyDuplicate(project, diagnostic),
-    ),
+    )
+    .map((diagnostic) => ({ kind: "bind", diagnostic })),
 ];
+
+const isInsideRoot = (relative) =>
+  !relative.startsWith("../") && relative !== ".." && !isAbsoluteAnyPlatform(relative);
+
+const formatDiagnosticFile = (root, fileName) => {
+  if (typeof fileName !== "string" || fileName.length === 0) return undefined;
+  const foreignAbsolute = !path.isAbsolute(fileName) && WINDOWS_ABSOLUTE_PATH.test(fileName);
+  if (foreignAbsolute) {
+    const normalized = slashAny(fileName);
+    const nodeModulesIndex = normalized.lastIndexOf("/node_modules/");
+    if (nodeModulesIndex >= 0) return normalized.slice(nodeModulesIndex + 1);
+    return `<external>/${path.posix.basename(normalized)}`;
+  }
+  const canonicalRelative = relativePath(root, fileName);
+  if (isInsideRoot(canonicalRelative)) return canonicalRelative || ".";
+  const lexicalRelative = slash(path.relative(path.resolve(root), path.resolve(fileName)));
+  if (isInsideRoot(lexicalRelative)) return lexicalRelative || ".";
+  const normalized = slashAny(canonicalFileIdentity(fileName));
+  const nodeModulesIndex = normalized.lastIndexOf("/node_modules/");
+  if (nodeModulesIndex >= 0) return normalized.slice(nodeModulesIndex + 1);
+  if (
+    !isAbsoluteAnyPlatform(lexicalRelative) &&
+    lexicalRelative.length < canonicalRelative.length
+  ) {
+    return lexicalRelative;
+  }
+  if (!isAbsoluteAnyPlatform(canonicalRelative)) return canonicalRelative;
+  return `<external>/${path.posix.basename(normalized)}`;
+};
+
+const truncateUnicode = (text, maxLength) => {
+  if (text.length <= maxLength) return text;
+  let end = maxLength - 3;
+  if (end > 0) {
+    const last = text.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  }
+  return `${text.slice(0, end)}...`;
+};
+
+const formatDiagnosticMessage = (root, text) => {
+  const raw = typeof text === "string" ? text : String(text ?? "");
+  let message = raw.replace(
+    SINGLE_QUOTED_ABSOLUTE_PATH,
+    (_match, candidate) => `'${formatDiagnosticFile(root, candidate) ?? candidate}'`,
+  );
+  message = message.replace(
+    UNQUOTED_ABSOLUTE_PATH,
+    (candidate) => formatDiagnosticFile(root, candidate) ?? candidate,
+  );
+  message = message.replace(/\s+/gu, " ").trim();
+  return truncateUnicode(message, MAX_DIAGNOSTIC_MESSAGE_LENGTH);
+};
+
+const diagnosticLine = (project, diagnostic) => {
+  if (!diagnostic.fileName || !Number.isInteger(diagnostic.pos) || diagnostic.pos < 0) {
+    return undefined;
+  }
+  const sourceFile = project.program.getSourceFile(diagnostic.fileName);
+  if (
+    !sourceFile ||
+    typeof sourceFile.text !== "string" ||
+    diagnostic.pos > sourceFile.text.length ||
+    typeof sourceFile.getLineAndCharacterOfPosition !== "function"
+  ) {
+    return undefined;
+  }
+  return sourceFile.getLineAndCharacterOfPosition(diagnostic.pos).line + 1;
+};
+
+const sampleBlockingDiagnostics = (root, project, entries) =>
+  entries
+    .map(({ kind, diagnostic }) => {
+      const file = formatDiagnosticFile(root, diagnostic.fileName);
+      const line = diagnosticLine(project, diagnostic);
+      const code = Number.isInteger(diagnostic.code) ? diagnostic.code : 0;
+      const message = formatDiagnosticMessage(root, diagnostic.text);
+      const pos =
+        Number.isInteger(diagnostic.pos) && diagnostic.pos >= 0
+          ? diagnostic.pos
+          : Number.MAX_SAFE_INTEGER;
+      return {
+        localRank: isProjectLocalDiagnostic(project, diagnostic) ? 0 : 1,
+        kindRank: DIAGNOSTIC_KIND_ORDER[kind],
+        pos,
+        entry: {
+          kind,
+          ...(file !== undefined ? { file } : {}),
+          ...(line !== undefined ? { line } : {}),
+          code,
+          message,
+        },
+      };
+    })
+    .toSorted(
+      (left, right) =>
+        left.localRank - right.localRank ||
+        left.kindRank - right.kindRank ||
+        compareText(left.entry.file ?? "", right.entry.file ?? "") ||
+        left.pos - right.pos ||
+        (left.entry.line ?? Number.MAX_SAFE_INTEGER) -
+          (right.entry.line ?? Number.MAX_SAFE_INTEGER) ||
+        left.entry.code - right.entry.code ||
+        compareText(left.entry.message, right.entry.message),
+    )
+    .slice(0, MAX_BLOCKING_DIAGNOSTICS)
+    .map(({ entry }) => entry);
 
 const isProjectLocalDiagnostic = (project, diagnostic) => {
   if (!diagnostic.fileName) return true;
@@ -445,7 +574,7 @@ const effectiveProjectConfigHash = (root, project) => {
 
 export const projectState = (root, project, source) => {
   const diagnostics = structuralDiagnostics(project);
-  const localDiagnosticCount = diagnostics.filter((diagnostic) =>
+  const localDiagnosticCount = diagnostics.filter(({ diagnostic }) =>
     isProjectLocalDiagnostic(project, diagnostic),
   ).length;
   const hasLocalDiagnostics = localDiagnosticCount > 0;
@@ -457,6 +586,10 @@ export const projectState = (root, project, source) => {
       : diagnostics.length > 0
         ? "blocking-diagnostics"
         : null;
+  const blockingDiagnostics =
+    reasonCode === "blocking-diagnostics"
+      ? sampleBlockingDiagnostics(root, project, diagnostics)
+      : [];
   return {
     project,
     config: configPath(root, project),
@@ -465,6 +598,7 @@ export const projectState = (root, project, source) => {
     status: reasonCode === null ? "complete" : "unavailable",
     reason_code: reasonCode,
     blocking_diagnostic_count: reasonCode === "blocking-diagnostics" ? diagnostics.length : 0,
+    ...(blockingDiagnostics.length > 0 ? { blocking_diagnostics: blockingDiagnostics } : {}),
     source_file_count: project.program.getSourceFileNames().length,
     program_reused: false,
   };

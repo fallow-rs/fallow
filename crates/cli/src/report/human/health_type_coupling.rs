@@ -66,4 +66,7 @@ pub(super) fn render_type_coupling(
     for action in &coupling.actions {
         lines.push(format!("  Next: {action}"));
     }
+    if let Some(meta) = type_aware {
+        lines.extend(crate::report::format_type_aware_blocking_diagnostics(meta));
+    }
 }

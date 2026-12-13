@@ -51,7 +51,8 @@ pub(crate) use human::health::{render_health_score, render_health_trend};
 pub(crate) use human::{build_section_header, format_path};
 pub(crate) use markdown::{print_saved_markdown, saved_markdown_unsupported};
 pub(crate) use status::{
-    HumanStatus, line as human_status_line, semantic_status, type_aware_meta_status,
+    HumanStatus, format_type_aware_blocking_diagnostics, line as human_status_line,
+    semantic_status, type_aware_meta_status,
 };
 
 /// The three line-groups of a human `fallow review --walkthrough` render: the
