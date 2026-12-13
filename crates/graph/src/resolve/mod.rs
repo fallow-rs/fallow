@@ -47,6 +47,7 @@ pub(crate) use types::multiline_statement_spans;
 mod upgrades;
 mod url_suffix;
 mod work;
+mod worker_script_urls;
 mod workspace_alias;
 
 pub use auto_imports::{UnreadableAutoImportRead, unreadable_auto_import_reads};
@@ -93,6 +94,7 @@ use specifier::{build_resolve_options, create_resolver};
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
 use types::{DenoImportMapEntry, PackageManifestInfo, ResolveContext};
 use upgrades::{ResolvedVitestMockOperation, apply_specifier_upgrades};
+use worker_script_urls::synthesize_worker_script_url_edges;
 
 /// Inputs used to resolve imports for a complete extracted project.
 pub struct ResolveAllImportsInput<'a> {
@@ -378,6 +380,8 @@ fn resolve_all_imports_inner(
     synthesize_platform_family_edges(&mut resolved, input.files, input.active_plugins);
 
     synthesize_package_import_condition_edges(&mut resolved, &ctx);
+
+    synthesize_worker_script_url_edges(&mut resolved, &ctx);
 
     synthesize_auto_import_edges(
         &mut resolved,

@@ -150,6 +150,28 @@ pub enum SemanticFact {
     /// or `new (await import('./x'))['Cls']()`.
     /// Appended because bitcode encodes enum variants by ordinal.
     NewDynamicImportMember(u32),
+    /// A string URL passed directly to a `Worker` or `SharedWorker`
+    /// constructor, as in `new Worker("worker.js")`.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    WorkerScriptUrl(WorkerScriptUrlFact),
+}
+
+/// A string URL of a worker script.
+///
+/// A browser resolves the URL against the URL of the document, not of the
+/// script that holds the call. The resolver therefore resolves the URL from
+/// each HTML document that loads the module, and records no edge when it
+/// knows no such document.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkerScriptUrlFact {
+    /// The URL. A bare file name has a `./` prefix, the same as a `src`
+    /// value of an HTML document.
+    pub source: String,
+    /// Byte offset of the start of the URL literal.
+    pub span_start: u32,
+    /// Byte offset of the end of the URL literal.
+    pub span_end: u32,
 }
 
 /// A local name that TypeScript emits in `design:type`,

@@ -517,3 +517,38 @@ fn html_subpackage_public_root_relative_assets_are_reachable() {
         "nested HTML must be analyzed and report its missing script, got: {html_unresolved:?}"
     );
 }
+
+/// A browser resolves the string URL of `new Worker("worker.js")` against the
+/// URL of the document, not the URL of the script. The worker of a page
+/// script, of a module that a page script imports, of an inline script and a
+/// root-absolute shared worker stay credited. The file with the same name
+/// next to the script stays unused, and a missing worker is not an
+/// `unresolved-import`. See issue #6321.
+#[test]
+fn html_page_credits_worker_string_url_against_document() {
+    let root = fixture_path("html-worker-string-url");
+    let config = create_config(root.clone());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let mut unused: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(&root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    unused.sort();
+    assert_eq!(unused, vec!["js/worker.js", "unused.js"]);
+
+    let unresolved: Vec<&str> = results
+        .unresolved_imports
+        .iter()
+        .map(|u| u.import.specifier.as_str())
+        .collect();
+    assert!(unresolved.is_empty(), "unresolved imports: {unresolved:?}");
+}

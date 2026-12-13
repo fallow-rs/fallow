@@ -21,7 +21,7 @@ use std::hash::{Hash, Hasher};
 
 use fallow_types::extract::{
     DynamicImportInfo, DynamicImportPattern, ImportInfo, ModuleInfo, ReExportInfo, RequireCallInfo,
-    SemanticFact, VitestModuleMockAction, VitestModuleMockOperationFact,
+    SemanticFact, VitestModuleMockAction, VitestModuleMockOperationFact, WorkerScriptUrlFact,
 };
 use oxc_span::Span;
 use xxhash_rust::xxh3::Xxh3;
@@ -48,13 +48,28 @@ pub(super) fn resolve_inputs_hash(module: &ModuleInfo) -> u64 {
     hash_list(&mut hasher, &module.re_exports, hash_re_export);
     module.jsx_runtime_from_config.hash(&mut hasher);
     let mut mock_operations = 0usize;
+    let mut worker_script_urls = 0usize;
     for fact in module.semantic_facts.iter() {
-        if let SemanticFact::VitestModuleMockOperation(operation) = fact {
-            hash_mock_operation(&mut hasher, operation);
-            mock_operations += 1;
+        match fact {
+            SemanticFact::VitestModuleMockOperation(operation) => {
+                hash_mock_operation(&mut hasher, operation);
+                mock_operations += 1;
+            }
+            SemanticFact::WorkerScriptUrl(WorkerScriptUrlFact {
+                source,
+                span_start,
+                span_end,
+            }) => {
+                source.hash(&mut hasher);
+                span_start.hash(&mut hasher);
+                span_end.hash(&mut hasher);
+                worker_script_urls += 1;
+            }
+            _ => {}
         }
     }
     mock_operations.hash(&mut hasher);
+    worker_script_urls.hash(&mut hasher);
     match hasher.finish() {
         NO_MODULE_RESOLVE_HASH => 1,
         hash => hash,
