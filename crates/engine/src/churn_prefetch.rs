@@ -48,7 +48,9 @@ pub(super) fn prefetch_window_blobs(root: &Path, cutoff_secs: Option<u64>, revis
     if ids.is_empty() {
         return;
     }
-    let Some(missing) = missing_objects(root, &ids) else {
+    let Some(missing) =
+        missing_objects(root, &ids).or_else(|| missing_objects_by_presence(root, &ids))
+    else {
         return;
     };
     if missing.is_empty() {
@@ -120,7 +122,9 @@ fn is_object_id(id: &str) -> bool {
 }
 
 /// The ids in `ids` that the object store does not hold. `--missing=print`
-/// makes git report a missing object instead of a fetch of it.
+/// makes git report a missing object instead of a fetch of it. Returns
+/// `None` when git fails. Git 2.44 and older fail with "bad object" when
+/// one of `ids` is missing.
 fn missing_objects(root: &Path, ids: &[String]) -> Option<Vec<String>> {
     let mut command = crate::git_env::git_command(root);
     command
@@ -141,6 +145,41 @@ fn missing_objects(root: &Path, ids: &[String]) -> Option<Vec<String>> {
             .lines()
             .filter_map(|line| line.strip_prefix('?'))
             .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// Number of ids in one `rev-parse` command line. The arguments of a full
+/// batch stay below the 32767 characters that Windows allows.
+const PRESENCE_BATCH: usize = 256;
+
+/// The ids in `ids` that the object store does not hold, for a Git that
+/// fails in [`missing_objects`]. `rev-parse --disambiguate=<id>` prints a
+/// full id only when the object store holds it, and it does not fetch from
+/// the promisor remote. A blob of a local commit that is not on the remote
+/// is present, so the fetch does not ask the remote for it.
+fn missing_objects_by_presence(root: &Path, ids: &[String]) -> Option<Vec<String>> {
+    let mut present = FxHashSet::default();
+    for batch in ids.chunks(PRESENCE_BATCH) {
+        let mut command = crate::git_env::git_command(root);
+        command
+            .arg("rev-parse")
+            .args(batch.iter().map(|id| format!("--disambiguate={id}")))
+            .current_dir(root);
+        let output = command.output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        present.extend(
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::to_owned),
+        );
+    }
+    Some(
+        ids.iter()
+            .filter(|id| !present.contains(*id))
+            .cloned()
             .collect(),
     )
 }
@@ -217,7 +256,67 @@ fn run_with_stdin(command: &mut Command, lines: &[String]) -> Option<std::proces
 
 #[cfg(test)]
 mod tests {
-    use super::{diff_blob_ids, promisor_remote_from_config};
+    use super::{diff_blob_ids, missing_objects_by_presence, promisor_remote_from_config};
+
+    #[cfg(unix)]
+    fn git(cwd: &std::path::Path, args: &[&str]) -> String {
+        let output = crate::git_env::git_command(cwd)
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .expect("run git");
+        assert!(output.status.success(), "git {args:?} failed");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    // The `file://` URL of a Windows path is not a plain prefix, and a clone
+    // from a plain path ignores `--filter`.
+    #[test]
+    #[cfg(unix)]
+    fn presence_lookup_keeps_local_blobs_out_of_the_missing_ids() {
+        let dir = tempfile::tempdir().expect("create folder");
+        let source = dir.path().join("source");
+        std::fs::create_dir(&source).expect("create source");
+        git(&source, &["init", "--quiet"]);
+        std::fs::write(source.join("a.ts"), "export const a = 1;\n").expect("write a.ts");
+        git(&source, &["add", "."]);
+        git(
+            &source,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "--quiet",
+                "-m",
+                "one",
+            ],
+        );
+        let remote_blob = git(&source, &["rev-parse", "HEAD:a.ts"]);
+        git(&source, &["config", "uploadpack.allowFilter", "true"]);
+        let url = format!("file://{}", source.display());
+        git(
+            dir.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--no-checkout",
+                "--filter=blob:none",
+                &url,
+                "clone",
+            ],
+        );
+        let clone = dir.path().join("clone");
+        std::fs::write(clone.join("local.ts"), "export const local = 1;\n").expect("write");
+        let local_blob = git(&clone, &["hash-object", "-w", "local.ts"]);
+        let ids = vec![local_blob, remote_blob.clone()];
+
+        assert_eq!(
+            missing_objects_by_presence(&clone, &ids),
+            Some(vec![remote_blob])
+        );
+    }
 
     #[test]
     fn config_lines_name_the_promisor_remote() {
