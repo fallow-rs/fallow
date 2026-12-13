@@ -22,6 +22,7 @@
 pub mod analyze;
 mod auto_import_layers;
 pub mod cache;
+mod config_search_roots;
 mod delta_resolve;
 pub mod discover;
 pub(crate) mod errors;
@@ -2072,7 +2073,7 @@ fn run_plugins(
         &registry,
         config,
         root_pkg,
-        &file_paths,
+        (&file_paths, workspaces),
         candidate_index.as_ref(),
     )?;
 
@@ -2133,10 +2134,11 @@ fn run_root_plugins(
     registry: &plugins::PluginRegistry,
     config: &ResolvedConfig,
     root_pkg: Option<&PackageJson>,
-    file_paths: &[std::path::PathBuf],
+    (file_paths, workspaces): (&[std::path::PathBuf], &[fallow_config::WorkspaceInfo]),
     candidate_index: Option<&plugins::registry::ConfigCandidateIndex>,
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
-    let root_config_search_roots = collect_config_search_roots(&config.root, file_paths);
+    let root_config_search_roots =
+        config_search_roots::collect_config_search_roots(config, file_paths, workspaces);
     let root_config_search_root_refs: Vec<&Path> = root_config_search_roots
         .iter()
         .map(std::path::PathBuf::as_path)
@@ -2423,40 +2425,13 @@ pub fn benchmark_bucket_files_by_workspace(
     bucket_files_by_workspace_roots(&workspace_roots, file_paths)
 }
 
-fn collect_config_search_roots(
-    root: &Path,
-    file_paths: &[std::path::PathBuf],
-) -> Vec<std::path::PathBuf> {
-    let mut roots: rustc_hash::FxHashSet<std::path::PathBuf> = rustc_hash::FxHashSet::default();
-    roots.insert(root.to_path_buf());
-
-    for file_path in file_paths {
-        let mut current = file_path.parent();
-        while let Some(dir) = current {
-            if !dir.starts_with(root) {
-                break;
-            }
-            roots.insert(dir.to_path_buf());
-            if dir == root {
-                break;
-            }
-            current = dir.parent();
-        }
-    }
-
-    let mut roots_vec: Vec<_> = roots.into_iter().collect();
-    roots_vec.sort();
-    roots_vec
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         AnalysisSession, bucket_files_by_workspace, bucket_files_by_workspace_roots,
-        collect_config_search_roots, credit_workspace_package_usage,
-        format_undeclared_workspace_warning, gate_auto_import_entry_patterns,
-        parse_analysis_modules, settings_for_entry_pattern, warn_undeclared_workspaces,
-        workspace_prefix,
+        credit_workspace_package_usage, format_undeclared_workspace_warning,
+        gate_auto_import_entry_patterns, parse_analysis_modules, settings_for_entry_pattern,
+        warn_undeclared_workspaces, workspace_prefix,
     };
     use crate::graph_cache_key::{plugin_config_hash, resolver_options_hash};
     use crate::test_config::default_config;
@@ -3070,31 +3045,6 @@ mod tests {
         assert_eq!(
             warning,
             "6 directories with package.json are not declared as workspaces: examples/a, examples/b, examples/c, examples/d, examples/e (and 1 more). Add those paths to package.json workspaces or pnpm-workspace.yaml if they should be analyzed as workspaces."
-        );
-    }
-
-    #[test]
-    fn collect_config_search_roots_includes_file_ancestors_once() {
-        let root = PathBuf::from("/repo");
-        let search_roots = collect_config_search_roots(
-            &root,
-            &[
-                root.join("apps/query/src/main.ts"),
-                root.join("packages/shared/lib/index.ts"),
-            ],
-        );
-
-        assert_eq!(
-            search_roots,
-            vec![
-                root.clone(),
-                root.join("apps"),
-                root.join("apps/query"),
-                root.join("apps/query/src"),
-                root.join("packages"),
-                root.join("packages/shared"),
-                root.join("packages/shared/lib"),
-            ]
         );
     }
 

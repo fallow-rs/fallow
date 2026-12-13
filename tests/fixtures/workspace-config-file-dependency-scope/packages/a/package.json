@@ -1,0 +1,9 @@
+{
+  "name": "a",
+  "version": "1.0.0",
+  "main": "src/index.js",
+  "devDependencies": {
+    "browserslist-config-example": "1.0.0",
+    "prettier-plugin-example": "1.0.0"
+  }
+}

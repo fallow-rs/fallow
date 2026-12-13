@@ -15,6 +15,7 @@ use crate::{discover::project_read, scripts};
 use super::{PathRule, Plugin, PluginResult, PluginUsedExportRule, ProvidedDependencyRule};
 
 pub(crate) mod builtin;
+mod config_scope;
 mod helpers;
 mod merge;
 mod plugin_diagnostics;
@@ -1119,8 +1120,14 @@ impl PluginRegistry {
                 file_result
                     .entry_point_roles
                     .insert(plugin.name().to_string(), plugin.entry_point_role());
-                let plugin_result =
+                let mut plugin_result =
                     plugin.resolve_script_config(&abs_path, &source, package_root, project_root);
+                config_scope::scope_config_dependencies(
+                    plugin,
+                    &mut plugin_result,
+                    &abs_path,
+                    project_root,
+                );
                 if let Err(errors) = process_config_result(
                     plugin.name(),
                     plugin_result,
@@ -1389,10 +1396,16 @@ fn load_workspace_filesystem_configs(input: &mut WorkspaceFsConfigInput<'_, '_>)
         else {
             continue;
         };
-        let plugin_result =
+        let mut plugin_result =
             crate::discover::project_read::with_project_root(input.project_root, || {
                 plugin.resolve_config_in_project(abs_path, &source, input.root, input.project_root)
             });
+        config_scope::scope_config_dependencies(
+            *plugin,
+            &mut plugin_result,
+            abs_path,
+            input.project_root,
+        );
         if plugin_result.is_empty() {
             continue;
         }
@@ -1544,10 +1557,16 @@ fn resolve_matching_files<'f>(
             trace.run(|| {
                 let source =
                     crate::discover::project_read::read_project_file(project_root, abs_path)?;
-                let plugin_result =
+                let mut plugin_result =
                     crate::discover::project_read::with_project_root(project_root, || {
                         plugin.resolve_config_in_project(abs_path, &source, root, project_root)
                     });
+                config_scope::scope_config_dependencies(
+                    plugin,
+                    &mut plugin_result,
+                    abs_path,
+                    project_root,
+                );
                 (!plugin_result.is_empty()).then_some((abs_path, plugin_result))
             })
         })
@@ -1597,11 +1616,12 @@ fn resolve_plugin_filesystem_config(
         "config",
         path = %abs_path.strip_prefix(root).unwrap_or(abs_path).display()
     );
-    let plugin_result = config_span.in_scope(|| {
+    let mut plugin_result = config_span.in_scope(|| {
         crate::discover::project_read::with_project_root(root, || {
             plugin.resolve_config(abs_path, &source, root)
         })
     });
+    config_scope::scope_config_dependencies(plugin, &mut plugin_result, abs_path, root);
     (!plugin_result.is_empty()).then_some(plugin_result)
 }
 
@@ -1658,16 +1678,6 @@ fn process_package_json_inline_configs(
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
     let pkg_path = input.root.join("package.json");
-    let credited_manifests: Vec<PathBuf> = if input.root == input.project_root {
-        Vec::new()
-    } else {
-        input
-            .root
-            .ancestors()
-            .take_while(|dir| dir.starts_with(input.project_root))
-            .map(|dir| dir.join("package.json"))
-            .collect()
-    };
     for plugin in input.active {
         let Some(key) = plugin.package_json_config_key() else {
             continue;
@@ -1697,15 +1707,11 @@ fn process_package_json_inline_configs(
             key = key,
             "resolved inline package.json config"
         );
-        if !credited_manifests.is_empty() {
-            for dep in std::mem::take(&mut plugin_result.referenced_dependencies) {
-                plugin_result.package_referenced_dependencies.extend(
-                    credited_manifests
-                        .iter()
-                        .map(|manifest| (manifest.clone(), dep.clone())),
-                );
-            }
-        }
+        config_scope::scope_package_dependencies(
+            &mut plugin_result,
+            input.root,
+            input.project_root,
+        );
         if let Err(mut errors) =
             process_config_result(plugin.name(), plugin_result, result, Some(&pkg_path))
         {

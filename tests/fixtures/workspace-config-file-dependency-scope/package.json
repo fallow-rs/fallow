@@ -1,0 +1,8 @@
+{
+  "name": "workspace-config-file-dependency-scope",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "devDependencies": {
+    "prettier": "^3.0.0"
+  }
+}

@@ -182,6 +182,24 @@ manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
+A config file of the `prettier` or `browserslist` plugin gets the same scope.
+`config_scope::scope_config_dependencies` finds the nearest `package.json`
+above the config file. When that manifest is not the root manifest, the
+packages that the config names count as used only in that manifest and in
+each manifest above it. A config whose nearest manifest is the root manifest
+credits its packages in every package.
+
+The list in `config_scope::scopes_config_dependencies` holds only plugins
+whose config names packages that the tool loads from the config directory,
+and that read no other config file. A plugin that follows other configs, such
+as Vitest `test.projects` or a TypeScript `extends`, can return the packages
+of a config in another workspace. Such a plugin keeps the shared credit.
+
+Outside production mode, the root run searches each workspace root for config
+files, also a workspace with no source file. Then the config file of a
+workspace that holds only a `package.json` and a config still credits the
+packages of that workspace.
+
 ## Browserslist shareable configs
 
 The `browserslist` plugin credits each package that an `extends <package>`
