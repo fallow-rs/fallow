@@ -354,7 +354,7 @@ fn repo_basename(common_or_dir: &Path) -> Option<String> {
 pub mod impact_identity;
 #[cfg(test)]
 use impact_identity::identity_paths_from;
-use impact_identity::project_identity;
+use impact_identity::{project_identity, validate_store_identity};
 
 #[cfg(test)]
 thread_local! {
@@ -750,27 +750,6 @@ fn apply_combined_record(
     }
 
     Change::Write(Ok(true))
-}
-
-fn validate_store_identity(
-    store: &ImpactStore,
-    current: &fallow_types::semantic::SemanticAnalysisIdentity,
-) -> Result<(), String> {
-    let has_history = !store.records.is_empty()
-        || !store.project_records.is_empty()
-        || !store.frontier.is_empty()
-        || !store.clone_frontier.is_empty();
-    if !has_history {
-        return Ok(());
-    }
-    let incompatible = store.analysis_identity.incompatible_fields(current);
-    if incompatible.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "impact history has an incompatible analysis identity ({}); run `fallow impact reset` before switching semantic analysis modes or capability sets",
-        incompatible.join(", ")
-    ))
 }
 
 fn compact(store: &mut ImpactStore) {

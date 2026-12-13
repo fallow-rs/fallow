@@ -94,3 +94,25 @@ pub fn warm_project_identity_from_git(
         map.insert(root.to_path_buf(), identity);
     }
 }
+
+/// Refuse a history whose analysis identity differs from the current run.
+pub(super) fn validate_store_identity(
+    store: &ImpactStore,
+    current: &fallow_types::semantic::SemanticAnalysisIdentity,
+) -> Result<(), String> {
+    let has_history = !store.records.is_empty()
+        || !store.project_records.is_empty()
+        || !store.frontier.is_empty()
+        || !store.clone_frontier.is_empty();
+    if !has_history {
+        return Ok(());
+    }
+    let incompatible = store.analysis_identity.incompatible_fields(current);
+    if incompatible.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "impact history has an incompatible analysis identity ({}); run `fallow impact reset` before switching semantic analysis modes or capability sets",
+        incompatible.join(", ")
+    ))
+}
