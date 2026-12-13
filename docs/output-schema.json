@@ -25066,6 +25066,13 @@
           "type": "integer",
           "description": "Config, program, syntactic, and bind diagnostics that block scanning."
         },
+        "blocking_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TypeAwareBlockingDiagnostic"
+          },
+          "description": "Bounded sample of structural diagnostics that blocked scanning."
+        },
         "source_file_count": {
           "type": "integer",
           "description": "Source files loaded into this TypeScript program."
@@ -45847,6 +45854,68 @@
         "max"
       ],
       "description": "Confidence ceiling applied to cold-code verdicts by Fallow Cloud when\nproduction evidence is still thin (for example, a fresh deployment or\nlow trace count)."
+    },
+    "TypeAwareBlockingDiagnostic": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Diagnostic stage: `config`, `program`, `syntactic`, or `bind`.",
+          "$ref": "#/definitions/TypeAwareBlockingDiagnosticKind"
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Project-relative path, `node_modules/<pkg>/...`, or omitted when fileless."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based line number when a source file and position are available."
+        },
+        "code": {
+          "type": "integer",
+          "description": "TypeScript numeric diagnostic code (for example `2300` for `TS2300`)."
+        },
+        "message": {
+          "type": "string",
+          "description": "Single-line normalized diagnostic message, capped in length."
+        }
+      },
+      "required": [
+        "kind",
+        "code",
+        "message"
+      ],
+      "description": "One sampled structural diagnostic that blocked a TypeScript project."
+    },
+    "TypeAwareBlockingDiagnosticKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "config",
+          "description": "Diagnostic produced while parsing a TypeScript config file."
+        },
+        {
+          "type": "string",
+          "const": "program",
+          "description": "Program-level structural diagnostic."
+        },
+        {
+          "type": "string",
+          "const": "syntactic",
+          "description": "Syntax error in a source or declaration file."
+        },
+        {
+          "type": "string",
+          "const": "bind",
+          "description": "Binding error in a source or declaration file."
+        }
+      ],
+      "description": "Kind of structural TypeScript diagnostic that blocks semantic scanning."
     }
   }
 }
