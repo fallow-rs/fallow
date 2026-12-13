@@ -1,10 +1,11 @@
-//! `--crap-coverage measured` and `--fail-on-unmatched-coverage` act on the
-//! functions that a coverage map does not match (#6346).
+//! CRAP scores of the functions that a coverage map does not match: the
+//! `--crap-coverage measured` and `--fail-on-unmatched-coverage` settings
+//! (#6346), and the static estimate that such a function keeps.
 
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{copy_fixture_tree, fixture_path, parse_json, run_fallow_in_root};
 
 /// A file with one function that the coverage map matches and one branchy
 /// function that the map does not match.
@@ -150,4 +151,74 @@ fn measured_crap_coverage_skips_and_the_gate_fails_on_unmatched_functions() {
     let gate = &json["gate_outcomes"]["health-unmatched-coverage"];
     assert_eq!(gate["status"], "fail");
     assert!(gate.get("observed").is_none());
+}
+
+/// The CRAP score and coverage tier of each finding, keyed by path and name.
+fn crap_by_function(json: &serde_json::Value) -> Vec<(String, String, serde_json::Value)> {
+    let mut rows: Vec<_> = json["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .map(|finding| {
+            (
+                finding["path"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace('\\', "/"),
+                finding["name"].as_str().unwrap_or_default().to_owned(),
+                serde_json::json!([finding["crap"], finding["coverage_tier"]]),
+            )
+        })
+        .collect();
+    rows.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+    rows
+}
+
+#[test]
+fn a_map_that_matches_no_function_keeps_every_static_estimate() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    copy_fixture_tree(&fixture_path("type-only-test-reach"), root);
+    // A map with one record for a file outside the project, the shape of a
+    // map from another checkout that the analyzed files do not join.
+    std::fs::write(
+        root.join("stale-coverage.json"),
+        serde_json::json!({
+            "/elsewhere/gone.js": {
+                "path": "/elsewhere/gone.js",
+                "statementMap": {"0": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 5}}},
+                "fnMap": {},
+                "branchMap": {},
+                "s": {"0": 1},
+                "f": {},
+                "b": {}
+            }
+        })
+        .to_string(),
+    )
+    .expect("write map");
+
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "--max-crap",
+            "1",
+            "--no-cache",
+            "--format",
+            "json",
+            "--quiet",
+        ];
+        args.extend_from_slice(extra);
+        parse_json(&run_fallow_in_root("health", root, &args))
+    };
+    let without_map = run(&[]);
+    let with_map = run(&["--coverage", "stale-coverage.json"]);
+
+    // The fixture has a test-imported export (`called`, high tier), code in a
+    // tested file and untested code, so each estimate tier is compared.
+    let expected = crap_by_function(&without_map);
+    assert!(
+        expected.iter().any(|(_, _, row)| row[1] == "high"),
+        "the fixture must hold a test-imported export: {expected:#?}"
+    );
+    assert_eq!(crap_by_function(&with_map), expected);
 }

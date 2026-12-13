@@ -106,39 +106,6 @@ fn an_unmatched_function_scores_the_same_with_and_without_a_coverage_map() {
         "a map that attributes nothing must not change the score"
     );
     assert_eq!(with_map.per_function[0].coverage_pct, None);
-
-    // An export that a test imports keeps its higher estimate too.
-    let test_refs: rustc_hash::FxHashSet<String> =
-        std::iter::once(function.identity_name().to_owned()).collect();
-    let resolver = test_crap_resolver(CRAP_THRESHOLD);
-    let ceilings = CrapCeilingLookup::new(
-        CrapScoreThresholds {
-            resolver: &resolver,
-            enforce_crap: true,
-        },
-        std::path::Path::new("src/test.ts"),
-        &[],
-    );
-    let build_test_refs = || test_refs.clone();
-    let referenced_with_map = compute_crap_scores_istanbul(
-        std::slice::from_ref(&function),
-        Some(file_coverage),
-        &StaticCoverageEstimate::new(true, &build_test_refs),
-        &ceilings,
-    );
-    let referenced_estimated = compute_crap_scores_estimated(
-        std::slice::from_ref(&function),
-        &test_refs,
-        true,
-        fallow_output::CoverageSource::Estimated,
-        &ceilings,
-    );
-    assert!(
-        (referenced_with_map.per_function[0].crap - referenced_estimated.per_function[0].crap)
-            .abs()
-            < f64::EPSILON,
-        "a test-referenced export must keep the direct estimate"
-    );
 }
 
 fn test_istanbul_file_coverage(

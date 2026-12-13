@@ -175,6 +175,42 @@ impl<'a> StaticTestCoverage<'a> {
             .is_some_and(|(_, export)| self.graph.is_any_test_reference_covered(export))
     }
 
+    /// The names of the value exports of `file_id` that a test references.
+    ///
+    /// Indexes the exports of the module in the coverage graph once, so a
+    /// module with many exports costs one pass and not one search per export.
+    pub(crate) fn test_referenced_value_exports(
+        self,
+        file_id: FileId,
+        exports: &[fallow_graph::graph::ExportSymbol],
+    ) -> FxHashSet<String> {
+        let value_exports = exports.iter().filter(|export| !export.is_type_only);
+        if self.file_map.is_none() {
+            return value_exports
+                .filter(|export| self.graph.is_any_test_reference_covered(export))
+                .map(|export| export.name.to_string())
+                .collect();
+        }
+        let Some(node) = self
+            .graph_file_id(file_id)
+            .and_then(|graph_file_id| self.graph.module(graph_file_id))
+        else {
+            return FxHashSet::default();
+        };
+        let mut by_name = FxHashMap::default();
+        for candidate in &node.exports {
+            by_name.entry(&candidate.name).or_insert(candidate);
+        }
+        value_exports
+            .filter(|export| {
+                by_name
+                    .get(&export.name)
+                    .is_some_and(|candidate| self.graph.is_any_test_reference_covered(candidate))
+            })
+            .map(|export| export.name.to_string())
+            .collect()
+    }
+
     /// Whether only tests that mock a module on the reference path reference
     /// `export`. Call it for an export without a covered reference.
     pub(crate) fn is_mocked_only(
