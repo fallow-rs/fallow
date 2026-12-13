@@ -74,13 +74,16 @@ where
     let stdout = stdout_result?;
     let stderr = stderr_result?;
     let status = status?;
-    write_result?;
     let output = Output {
         status,
         stdout,
         stderr,
     };
+    // A sidecar that fails before it reads the whole request breaks the pipe
+    // of the writer. Its exit status and stderr name the cause, so they come
+    // before the write error (fallow-rs/fallow#6343).
     validate_process_output(&output)?;
+    write_result?;
     serde_json::from_slice(&output.stdout)
         .map_err(|err| format!("failed to parse type-aware sidecar response: {err}"))
 }
@@ -210,7 +213,7 @@ pub(super) fn sanitize_search_path(root: &Path, value: &OsStr) -> Option<OsStrin
         }
         safe.push(canonical);
     }
-    std::env::join_paths(safe).ok()
+    std::env::join_paths(fallow_process::without_bun_node_dirs(safe)).ok()
 }
 
 fn write_request(mut stdin: std::process::ChildStdin, request: &[u8]) -> Result<(), String> {

@@ -5,7 +5,9 @@ import { installWindowsChildProcessPolicy } from "./src/windows-child-process.mj
 installWindowsChildProcessPolicy();
 
 try {
-  const { assertTypescriptBackendResolvable } = await import("./src/backend-preflight.mjs");
+  const { assertNodeRuntime, assertTypescriptBackendResolvable } =
+    await import("./src/backend-preflight.mjs");
+  assertNodeRuntime();
   assertTypescriptBackendResolvable();
   const { run } = await import("./src/cli.mjs");
   await run({ input: process.stdin, output: process.stdout, args: process.argv.slice(2) });

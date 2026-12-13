@@ -1127,10 +1127,20 @@ jobs:
         run: npm run check:emitted-versions
       - name: Install type-aware sidecar dependencies
         run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+      # A sidecar test starts the sidecar under Bun and checks that it stops
+      # with an error that names Bun. FALLOW_REQUIRE_BUN makes a missing Bun
+      # fail that test instead of a skip.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.x'
+          no-cache: true
       - name: Type-aware sidecar tests
+        env:
+          FALLOW_REQUIRE_BUN: '1'
         run: node scripts/check-temp-leaks.mjs -- node --test tools/type-aware-sidecar/test/*.test.mjs
       - name: Type-aware sidecar tests (tsrs backend)
         env:
+          FALLOW_REQUIRE_BUN: '1'
           FALLOW_TYPE_AWARE_BACKEND: tsrs
         run: node scripts/check-temp-leaks.mjs -- node --test tools/type-aware-sidecar/test/*.test.mjs
       - name: Type-aware sidecar package check

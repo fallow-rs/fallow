@@ -4,6 +4,24 @@ import path from "node:path";
 import { selectBackend, supportedRange, supportsVersion } from "./backend-selection.mjs";
 import { BACKEND_VERSION, BACKEND_FAMILY } from "./generated-protocol.mjs";
 
+/**
+ * Verify that the sidecar runs under Node.js.
+ *
+ * The sync API of each backend reads Node internals of a child process pipe
+ * (`child.stdout._handle.fd`), which Bun does not provide. Under Bun the API
+ * fails on the first request, so the sidecar stops before it imports the
+ * backend and names the runtime (fallow-rs/fallow#6343).
+ *
+ * @param {NodeJS.ProcessVersions} versions Versions of the running process.
+ */
+export const assertNodeRuntime = (versions = process.versions) => {
+  if (versions.bun === undefined) return;
+  throw new Error(
+    `the TypeScript API needs Node.js 20 or later, but this process runs under Bun ${versions.bun}; ` +
+      "install Node.js 20 or later on PATH",
+  );
+};
+
 const INSTALL_HINT =
   "run `npm ci` in tools/type-aware-sidecar so the sidecar resolves its own typescript install";
 

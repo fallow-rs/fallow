@@ -107,6 +107,33 @@ pub fn degrade_dead_code(
     Ok(meta)
 }
 
+/// Refuse to save a baseline from a run whose type-aware pass fell back to
+/// syntactic findings.
+///
+/// The baseline would record the syntactic mode. Each later run with a working
+/// type-aware pass then refuses that baseline for an identity mismatch, far
+/// from the warning that explains the cause (fallow-rs/fallow#6343). A run
+/// with `--no-type-aware` still saves a syntactic baseline.
+pub fn refuse_degraded_baseline_save(
+    meta: &TypeAwareMeta,
+    save_flag: &str,
+    output: OutputFormat,
+) -> ExitCode {
+    let reason = meta
+        .warnings
+        .first()
+        .map_or("the type-aware pass did not run", String::as_str);
+    crate::error::emit_input_error(
+        &format!(
+            "{save_flag} refused: the run asked for type-aware analysis, but {reason}. \
+             The baseline would record syntactic findings, and later type-aware runs \
+             cannot use it. Fix the type-aware companion and run again, or pass \
+             --no-type-aware to save a syntactic baseline"
+        ),
+        output,
+    )
+}
+
 #[expect(
     clippy::print_stderr,
     reason = "degradation notice belongs on stderr next to other CLI warnings"

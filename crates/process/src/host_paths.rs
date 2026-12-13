@@ -8,7 +8,7 @@
 //! read of these variables outside this module and outside tests.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The host folders and the search list that Fallow reads.
 ///
@@ -95,6 +95,59 @@ impl HostPaths {
     }
 }
 
+/// The file name of the Node.js executable on this platform.
+const NODE_EXECUTABLE: &str = if cfg!(windows) { "node.exe" } else { "node" };
+
+/// The prefix of the folder in which Bun puts its `node` link.
+const BUN_NODE_DIR_PREFIX: &str = "bun-node-";
+
+/// Drop each folder whose `node` is Bun, up to the first folder with another
+/// `node`.
+///
+/// `bun run` with `[run] bun = true` and `bunx --bun` put a folder first on
+/// `PATH` whose `node` starts Bun. On Unix that `node` is a link to the `bun`
+/// executable. The folder name starts with `bun-node-` on each platform. A
+/// process that needs Node.js itself, such as the type-aware companion, must
+/// skip that folder (fallow-rs/fallow#6343). The scan stops at the first
+/// folder with another `node`, so a later folder costs no file system call.
+pub fn without_bun_node_dirs(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut node_found = false;
+    dirs.into_iter()
+        .filter(|dir| {
+            if node_found {
+                return true;
+            }
+            match node_in(dir) {
+                Some(NodeKind::Bun) => false,
+                Some(NodeKind::Node) => {
+                    node_found = true;
+                    true
+                }
+                None => true,
+            }
+        })
+        .collect()
+}
+
+enum NodeKind {
+    Bun,
+    Node,
+}
+
+fn node_in(dir: &Path) -> Option<NodeKind> {
+    let target = std::fs::canonicalize(dir.join(NODE_EXECUTABLE)).ok()?;
+    let in_bun_dir = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(BUN_NODE_DIR_PREFIX));
+    let links_to_bun = target.file_stem().is_some_and(|stem| stem == "bun");
+    Some(if in_bun_dir || links_to_bun {
+        NodeKind::Bun
+    } else {
+        NodeKind::Node
+    })
+}
+
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "tests fail on a broken setup")]
 mod tests {
@@ -178,5 +231,41 @@ mod tests {
             vec![PathBuf::from("/one"), PathBuf::from("/two")]
         );
         assert_eq!(HostPaths::default().search_dirs().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bun_node_dirs_are_dropped_up_to_the_first_real_node() {
+        let bun_install = tempfile::tempdir().expect("bun install folder");
+        let bun = bun_install.path().join("bun");
+        std::fs::write(&bun, []).expect("write bun");
+        let linked = tempfile::tempdir().expect("linked shim folder");
+        std::os::unix::fs::symlink(&bun, linked.path().join("node")).expect("link node to bun");
+        let named = tempfile::Builder::new()
+            .prefix(BUN_NODE_DIR_PREFIX)
+            .tempdir()
+            .expect("named shim folder");
+        std::fs::write(named.path().join("node"), []).expect("write named shim");
+        let real = tempfile::tempdir().expect("real node folder");
+        std::fs::write(real.path().join("node"), []).expect("write real node");
+        let later = tempfile::tempdir().expect("later shim folder");
+        std::os::unix::fs::symlink(&bun, later.path().join("node")).expect("link later node");
+
+        let dirs = without_bun_node_dirs(vec![
+            linked.path().to_path_buf(),
+            bun_install.path().to_path_buf(),
+            named.path().to_path_buf(),
+            real.path().to_path_buf(),
+            later.path().to_path_buf(),
+        ]);
+
+        assert_eq!(
+            dirs,
+            [
+                bun_install.path().to_path_buf(),
+                real.path().to_path_buf(),
+                later.path().to_path_buf(),
+            ]
+        );
     }
 }

@@ -767,6 +767,14 @@ writeFileSync(
   rmSync(launchRoot, { recursive: true, force: true });
   assert.equal(launched.status, 0, launched.stderr);
   assert.equal(launched.stdout, "launched");
+  const bunCommand = typeAwareCommand(launchScript, {
+    platform: "win32",
+    execPath: "C:\\Bun\\bin\\bun.exe",
+    bunVersion: "1.4.5",
+    pathValue: "C:\\Temp\\bun-node-1a2b;C:\\Program Files\\nodejs",
+    realpath: (file) => file,
+  });
+  assert.equal(bunCommand.binary, "C:\\Program Files\\nodejs\\node.exe");
   console.log("  [PASS] type-aware companion loader");
 }
 

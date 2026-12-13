@@ -790,7 +790,10 @@ reports the resolution path as
 `setup-directory` (installed by `fallow type-aware setup`). Requests, responses, warnings,
 candidate counts, project counts, and execution time are bounded. The child
 process receives a minimal environment. Relative, missing, and project-local
-search-path entries are removed before its Node interpreter is resolved. Its
+search-path entries are removed before its Node interpreter is resolved. An
+entry whose `node` resolves to Bun is also removed: `bun run` with
+`[run] bun = true` puts such an entry first, and the sync API of the backend
+needs Node.js. The sidecar itself stops with an error when it runs under Bun. Its
 complete process group is terminated on timeout. One request may take up to two
 minutes, raised or lowered with `FALLOW_TYPE_AWARE_TIMEOUT_SECS`: a semantic
 query costs a whole-program scan, so a very large TypeScript program can need
@@ -834,6 +837,12 @@ false` and the warning in `_meta.type_aware.warnings`. `gate_outcomes` of
 entry with `status: skipped` and `enforced: false`. A sidecar that starts and
 then fails is a different case: the run keeps the configured severities and
 adds no `type-aware-fallback` entry.
+
+A `dead-code` run that falls back does not save a baseline. With
+`--save-baseline` or `--save-regression-baseline`, it exits with code 2 and
+writes no file. A baseline from such a run records the syntactic mode, so each
+later run with a working sidecar refuses it. To save a syntactic baseline on
+purpose, pass `--no-type-aware`.
 
 ## Output and integration contract
 
