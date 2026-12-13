@@ -313,6 +313,52 @@ pub(super) struct CrapFindingMergeInput<'a> {
     pub(super) complexity_breakdown: bool,
     pub(super) threshold_resolver: &'a ThresholdOverrideResolver,
     pub(super) threshold_state_tracker: &'a mut ThresholdOverrideStateTracker,
+    pub(super) unmatched: UnmatchedCrapCollector,
+}
+
+/// What the CRAP merge does with a function at or above the CRAP threshold
+/// that a loaded coverage map does not match.
+#[derive(Debug, Default)]
+pub(super) struct UnmatchedCrapCollector {
+    /// Skip the CRAP finding of such a function (`health.crapCoverage:
+    /// measured`). Always `false` when no coverage map is loaded.
+    pub(super) measured_only: bool,
+    /// The functions for `crap_unmatched`, each with its line count for the
+    /// diff filter. `None` when the run does not report them.
+    pub(super) functions: Option<Vec<(fallow_output::CrapUnmatchedFunction, u32)>>,
+}
+
+impl UnmatchedCrapCollector {
+    /// Record one unmatched function at or above the CRAP threshold.
+    fn record(
+        &mut self,
+        path: &std::path::Path,
+        pf: &scoring::PerFunctionCrap,
+        fc: &fallow_types::extract::FunctionComplexity,
+        cyclomatic: u16,
+    ) {
+        let (Some(functions), Some(reason)) = (self.functions.as_mut(), pf.unmatched) else {
+            return;
+        };
+        functions.push((
+            fallow_output::CrapUnmatchedFunction {
+                path: path.to_path_buf(),
+                name: fc.name.clone(),
+                line: pf.line,
+                col: pf.col,
+                cyclomatic,
+                estimated_crap: pf.crap,
+                reason,
+            },
+            fc.line_count,
+        ));
+    }
+
+    /// Whether the function gets no CRAP score at all: `measured` is active
+    /// and the coverage map does not match the function.
+    const fn skips(&self, pf: &scoring::PerFunctionCrap) -> bool {
+        self.measured_only && pf.unmatched.is_some()
+    }
 }
 
 type ComplexityByPosition<'a> = rustc_hash::FxHashMap<
@@ -377,15 +423,30 @@ fn process_crap_findings_for_path(input: CrapPathProcessingInput<'_, '_, '_>) {
             .threshold_resolver
             .resolve_unit(relative, &fc.name, pf.line);
         let suppressed = crap_is_suppressed(path, pf, &maps.suppressions_by_path);
+        let unit = CrapFunctionContext {
+            path,
+            function: &fc.name,
+            line: pf.line,
+            col: pf.col,
+            suppressed,
+        };
+        if merge.unmatched.skips(pf) {
+            record_skipped_crap_unit(
+                merge,
+                unit,
+                fc,
+                &matched_overrides,
+                (applied_thresholds, comment),
+            );
+            if pf.crap >= applied_thresholds.effective.max_crap && !suppressed {
+                let cyclomatic = merge.threshold_resolver.gate_cyclomatic(fc);
+                merge.unmatched.record(path, pf, fc, cyclomatic);
+            }
+            continue;
+        }
         if let Some(comment) = comment {
             merge.threshold_state_tracker.record_inline_crap(
-                CrapFunctionContext {
-                    path,
-                    function: &fc.name,
-                    line: pf.line,
-                    col: pf.col,
-                    suppressed,
-                },
+                unit,
                 (
                     merge.threshold_resolver.gate_cyclomatic(fc),
                     fc.cognitive,
@@ -401,13 +462,7 @@ fn process_crap_findings_for_path(input: CrapPathProcessingInput<'_, '_, '_>) {
         // below-threshold unit turns a glob that did match into a `no_match`
         // row (issue #2163).
         merge.threshold_state_tracker.record_crap(
-            CrapFunctionContext {
-                path,
-                function: &fc.name,
-                line: pf.line,
-                col: pf.col,
-                suppressed,
-            },
+            unit,
             MeasuredThresholdMetrics {
                 cyclomatic: merge.threshold_resolver.gate_cyclomatic(fc),
                 cognitive: fc.cognitive,
@@ -420,6 +475,8 @@ fn process_crap_findings_for_path(input: CrapPathProcessingInput<'_, '_, '_>) {
         if pf.crap < applied_thresholds.effective.max_crap || suppressed {
             continue;
         }
+        let cyclomatic = merge.threshold_resolver.gate_cyclomatic(fc);
+        merge.unmatched.record(path, pf, fc, cyclomatic);
 
         if let Some(&idx) = maps
             .finding_index
@@ -619,6 +676,38 @@ pub(super) fn record_template_crap_override_rows(input: &mut CrapFindingMergeInp
             );
         }
     }
+}
+
+/// Record the threshold state of a unit that gets no CRAP score, because
+/// `measured` is active and the coverage map does not match it. The estimate
+/// must not mark a `maxCrap` override as insufficient, so the unit records the
+/// CRAP dimension as not applicable, the same as a template unit.
+fn record_skipped_crap_unit(
+    merge: &mut CrapFindingMergeInput<'_>,
+    unit: CrapFunctionContext<'_>,
+    fc: &fallow_types::extract::FunctionComplexity,
+    matched_overrides: &[super::threshold_overrides::ThresholdOverrideMatch<'_>],
+    (applied_thresholds, comment): (
+        AppliedHealthThresholds,
+        Option<&super::threshold_overrides::CompiledInlineOverride>,
+    ),
+) {
+    let cyclomatic = merge.threshold_resolver.gate_cyclomatic(fc);
+    if let Some(comment) = comment {
+        merge.threshold_state_tracker.record_inline_crap(
+            unit,
+            (cyclomatic, fc.cognitive, None),
+            comment,
+            merge.threshold_resolver.global,
+            applied_thresholds.effective,
+        );
+    }
+    merge.threshold_state_tracker.record_crap_not_applicable(
+        unit,
+        (cyclomatic, fc.cognitive),
+        matched_overrides,
+        applied_thresholds.effective,
+    );
 }
 
 fn crap_path_in_scope(path: &std::path::Path, input: &CrapFindingMergeInput<'_>) -> bool {

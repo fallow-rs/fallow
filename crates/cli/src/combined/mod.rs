@@ -957,6 +957,7 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
             coverage_relocated: false,
+            crap_coverage: None,
         },
         performance: opts.performance,
         runtime_coverage: None,

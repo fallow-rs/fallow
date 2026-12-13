@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::report::colorize::Colorize;
 
 use super::health_crap_notes::{
-    STATIC_CRAP_ESTIMATE_EXPLAIN, STATIC_CRAP_ESTIMATE_NOTE, crap_coverage_note,
+    STATIC_CRAP_ESTIMATE_EXPLAIN, STATIC_CRAP_ESTIMATE_NOTE, breach_marker, crap_coverage_note,
     file_scores_crap_note, finding_crap_line,
 };
 use super::health_hotspots::{render_change_coupling, render_hotspots};
@@ -224,6 +224,7 @@ fn build_health_human_lines_with_explain(
     render_render_fan_in(&mut lines, report);
     render_large_functions(&mut lines, report, root);
     render_findings(&mut lines, report, root);
+    super::health_crap_notes::render_crap_unmatched(&mut lines, report, root);
     super::health_threshold_overrides::render_threshold_overrides(&mut lines, report, root);
     super::health_threshold_overrides::render_inline_threshold_overrides(&mut lines, report, root);
     render_coverage_gaps(&mut lines, report, root);
@@ -1827,16 +1828,6 @@ fn push_file_lines_rows(lines: &mut Vec<String>, finding: &fallow_output::Comple
         breach_marker(true).trim_end(),
         finding.max_file_lines.unwrap_or_default(),
     ));
-}
-
-/// Colour-independent marker for the dimension that actually breached.
-///
-/// Driven off `exceeded`, never a re-comparison, so human output can never
-/// disagree with the JSON discriminant. Fixed width so the metric columns stay
-/// aligned, and plain ASCII so the signal survives `NO_COLOR`, pipes, and
-/// pasted terminal logs (issue #2163).
-pub(super) fn breach_marker(breached: bool) -> &'static str {
-    if breached { " !" } else { "  " }
 }
 
 /// Name the ceilings a finding was actually measured against when a

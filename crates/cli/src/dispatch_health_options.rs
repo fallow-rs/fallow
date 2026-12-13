@@ -1,5 +1,9 @@
 //! The engine options that `fallow health` builds from its parsed arguments.
 
+use std::process::ExitCode;
+
+use crate::error::emit_input_error;
+
 pub(super) fn health_threshold_overrides(
     args: &super::HealthDispatchArgs<'_>,
 ) -> fallow_engine::health::HealthThresholdOverrides {
@@ -22,6 +26,7 @@ pub(super) fn health_gate_options(
         fail_on_parse_error: args.fail_on_parse_error,
         stale_threshold_override: args.stale_threshold_override,
         fail_on_issues: false,
+        fail_on_unmatched_coverage: args.fail_on_unmatched_coverage,
     }
 }
 
@@ -37,12 +42,32 @@ pub(super) fn stale_threshold_override_choice(
     level.map(|level| fallow_config::FailOnStaleThresholdOverride::Level(level.to_config()))
 }
 
-pub(super) fn health_coverage_inputs(
-    coverage_inputs: &super::ResolvedHealthCoverageInputs,
-) -> fallow_engine::health::HealthCoverageInputs<'_> {
+pub(super) fn health_coverage_inputs<'a>(
+    args: &super::HealthDispatchArgs<'_>,
+    coverage_inputs: &'a super::ResolvedHealthCoverageInputs,
+) -> fallow_engine::health::HealthCoverageInputs<'a> {
     fallow_engine::health::HealthCoverageInputs {
         coverage: coverage_inputs.coverage.as_deref(),
         coverage_root: coverage_inputs.coverage_root.as_deref(),
         coverage_relocated: false,
+        crap_coverage: args.crap_coverage,
     }
+}
+
+pub(super) fn validate_health_report_only_gate(
+    report_only: bool,
+    min_score: Option<f64>,
+    min_severity: Option<fallow_output::FindingSeverity>,
+    output: fallow_config::OutputFormat,
+) -> Result<(), ExitCode> {
+    if report_only && (min_score.is_some() || min_severity.is_some()) {
+        return Err(emit_input_error(
+            "--report-only cannot be combined with --min-score or --min-severity. \
+             --report-only always exits 0; drop it to gate on score/severity, or \
+             drop the gate flags to stay advisory.",
+            output,
+        ));
+    }
+
+    Ok(())
 }

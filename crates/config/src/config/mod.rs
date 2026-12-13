@@ -72,8 +72,8 @@ pub use glob_validation::{
     PathMatcher, always_compiles, compile_path_glob, normalize_match_path, try_compile_matcher,
 };
 pub use health::{
-    ChangeCouplingConfig, CyclomaticPolicy, EmailMode, FailOnStaleThresholdOverride, HealthConfig,
-    HealthThresholdOverride, OwnershipConfig, ShallowDirectoriesConfig,
+    ChangeCouplingConfig, CrapCoverage, CyclomaticPolicy, EmailMode, FailOnStaleThresholdOverride,
+    HealthConfig, HealthThresholdOverride, OwnershipConfig, ShallowDirectoriesConfig,
     StaleThresholdOverrideLevel,
 };
 pub use ignore_list_effect::{IgnoreExportName, IgnoreListEffect, OverrideGlob};

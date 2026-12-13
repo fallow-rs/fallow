@@ -184,6 +184,10 @@ fn build_audit_health_options<'a>(
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
             coverage_relocated,
+            // The base pass loads a relocated map that matches fewer
+            // functions, so `measured` would drop base findings and report
+            // head findings as introduced.
+            crap_coverage: Some(fallow_config::CrapCoverage::Estimate),
         },
         performance: opts.performance,
         runtime_coverage,

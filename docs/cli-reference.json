@@ -7641,6 +7641,71 @@
           "negated_by": null
         },
         {
+          "id": "crap_coverage",
+          "long": "--crap-coverage",
+          "short": null,
+          "aliases": [],
+          "value_name": "MODE",
+          "value_names": [
+            "MODE"
+          ],
+          "value_optional": false,
+          "action": "set",
+          "takes_value": true,
+          "multiple": false,
+          "possible_values": [
+            {
+              "name": "estimate",
+              "aliases": [],
+              "help": "A function that the coverage map does not match uses the static estimate",
+              "hidden": false
+            },
+            {
+              "name": "measured",
+              "aliases": [],
+              "help": "Only a function that the coverage map matches can raise a CRAP finding",
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Which coverage evidence can raise a CRAP finding when a coverage map is loaded (overrides `health.crapCoverage`; default: `estimate`). With `measured`, a function that the map does not match gets no CRAP finding, and the JSON report lists it in `crap_unmatched`. Without a coverage map, this flag has no effect",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Coverage",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
+          "id": "fail_on_unmatched_coverage",
+          "long": "--fail-on-unmatched-coverage",
+          "short": null,
+          "aliases": [],
+          "value_name": null,
+          "value_names": [],
+          "value_optional": false,
+          "action": "set-true",
+          "takes_value": false,
+          "multiple": false,
+          "possible_values": [],
+          "default": null,
+          "env": null,
+          "help": "Fail when the coverage map does not match a function whose estimated CRAP score reaches `--max-crap`, or when no coverage map is loaded. Also configurable via `health.failOnUnmatchedCoverage`",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Gates",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "runtime_coverage",
           "long": "--runtime-coverage",
           "short": null,

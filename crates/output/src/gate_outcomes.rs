@@ -110,6 +110,14 @@ pub enum GateName {
     /// A runtime-coverage finding whose verdict is `safe_to_delete`,
     /// `review_required` or `low_traffic`.
     HealthRuntimeCoverage,
+    /// `health --fail-on-unmatched-coverage` or
+    /// `health.failOnUnmatchedCoverage`: the coverage map does not match a
+    /// function whose estimated CRAP score reaches the threshold, or no
+    /// coverage map is loaded. `observed` is the number of such functions
+    /// and `threshold` is zero. Both are absent when no map is loaded.
+    /// `crap_unmatched` on the health report lists each function. Angular
+    /// template units do not count.
+    HealthUnmatchedCoverage,
     /// `security --gate`: the change introduced a new security-sink candidate.
     /// The only gate that exits 8 rather than 1.
     Security,
@@ -182,7 +190,7 @@ impl GateName {
     /// the emitter rather than against a hand-kept list. A new variant belongs
     /// here as well as in [`Self::as_str`], whose match will not compile until
     /// it is named.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::ErrorSeverityFindings,
         Self::Regression,
         Self::StaleBaseline,
@@ -194,6 +202,7 @@ impl GateName {
         Self::HealthFindings,
         Self::HealthCoverageGaps,
         Self::HealthRuntimeCoverage,
+        Self::HealthUnmatchedCoverage,
         Self::Security,
         Self::SecurityAdvisory,
         Self::AuditVerdict,
@@ -222,6 +231,7 @@ impl GateName {
             Self::HealthFindings => "health-findings",
             Self::HealthCoverageGaps => "health-coverage-gaps",
             Self::HealthRuntimeCoverage => "health-runtime-coverage",
+            Self::HealthUnmatchedCoverage => "health-unmatched-coverage",
             Self::Security => "security",
             Self::SecurityAdvisory => "security-advisory",
             Self::AuditVerdict => "audit-verdict",

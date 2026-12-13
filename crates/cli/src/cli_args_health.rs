@@ -89,3 +89,35 @@ impl EmailModeArg {
         }
     }
 }
+
+/// CLI mirror of [`fallow_config::CrapCoverage`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum CrapCoverageArg {
+    /// A function that the coverage map does not match uses the static
+    /// estimate.
+    Estimate,
+    /// Only a function that the coverage map matches can raise a CRAP finding.
+    Measured,
+}
+
+impl CrapCoverageArg {
+    /// The config value of this argument.
+    #[must_use]
+    pub const fn to_config(self) -> fallow_config::CrapCoverage {
+        match self {
+            Self::Estimate => fallow_config::CrapCoverage::Estimate,
+            Self::Measured => fallow_config::CrapCoverage::Measured,
+        }
+    }
+}
+
+/// CLI mirror of [`fallow_engine::baseline::HealthBaselineMode`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum BaselineModeArg {
+    /// Match a saved health baseline per file and finding category.
+    #[default]
+    Count,
+    /// Match a saved health baseline per function identity and finding
+    /// category, so a new hotspot replacing an old one is still reported.
+    Identity,
+}

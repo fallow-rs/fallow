@@ -1894,6 +1894,16 @@
           },
           "description": "`fallow-override-threshold-next-line` comments with a problem. Such a\ncomment has no effect."
         },
+        "crap_unmatched": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/CrapUnmatchedFunction"
+          },
+          "description": "Functions whose estimated CRAP score reaches the threshold, but that\nthe coverage map does not match. Present only when a coverage map is\nloaded and `health.crapCoverage` is `measured` or the\nunmatched-coverage gate is armed. An empty array then means that the\nmap matched every such function. Limited to the scope of the findings."
+        },
         "vital_signs": {
           "anyOf": [
             {
@@ -3306,6 +3316,16 @@
           },
           "description": "`fallow-override-threshold-next-line` comments with a problem. Such a\ncomment has no effect."
         },
+        "crap_unmatched": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/CrapUnmatchedFunction"
+          },
+          "description": "Functions whose estimated CRAP score reaches the threshold, but that\nthe coverage map does not match. Present only when a coverage map is\nloaded and `health.crapCoverage` is `measured` or the\nunmatched-coverage gate is armed. An empty array then means that the\nmap matched every such function. Limited to the scope of the findings."
+        },
         "vital_signs": {
           "anyOf": [
             {
@@ -3899,6 +3919,17 @@
             }
           ],
           "description": "Whether CRAP findings mix coverage sources."
+        },
+        "crap_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CrapCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`measured` when a coverage map is loaded and `health.crapCoverage` (or\n`--crap-coverage`) is `measured`: only a function that the map matches\ncan raise a CRAP finding. Absent otherwise."
         },
         "istanbul_matched": {
           "type": [
@@ -30562,6 +30593,11 @@
         },
         {
           "type": "string",
+          "const": "health-unmatched-coverage",
+          "description": "`health --fail-on-unmatched-coverage` or\n`health.failOnUnmatchedCoverage`: the coverage map does not match a\nfunction whose estimated CRAP score reaches the threshold, or no\ncoverage map is loaded. `observed` is the number of such functions\nand `threshold` is zero. Both are absent when no map is loaded.\n`crap_unmatched` on the health report lists each function. Angular\ntemplate units do not count."
+        },
+        {
+          "type": "string",
           "const": "security",
           "description": "`security --gate`: the change introduced a new security-sink candidate.\nThe only gate that exits 8 rather than 1."
         },
@@ -30618,7 +30654,7 @@
       "additionalProperties": {
         "$ref": "#/definitions/GateOutcome"
       },
-      "description": "The verdict of every gate that a run evaluated, keyed by gate name.\n\nEach tool defines its own gate names. The name of a gate is the JSON member\nname, and the members are in the order of the names. A tool never writes an\nempty object. When no gate ran, the member is absent.\n\nThe key set is open. A name that a consumer does not recognize means \"some\ngate\", not an error.\n\nThe names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command."
+      "description": "The verdict of every gate that a run evaluated, keyed by gate name.\n\nEach tool defines its own gate names. The name of a gate is the JSON member\nname, and the members are in the order of the names. A tool never writes an\nempty object. When no gate ran, the member is absent.\n\nThe key set is open. A name that a consumer does not recognize means \"some\ngate\", not an error.\n\nThe names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command."
     },
     "RequestOutcomes": {
       "type": "object",
@@ -42418,6 +42454,16 @@
           },
           "description": "`fallow-override-threshold-next-line` comments with a problem. Such a\ncomment has no effect."
         },
+        "crap_unmatched": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/CrapUnmatchedFunction"
+          },
+          "description": "Functions whose estimated CRAP score reaches the threshold, but that\nthe coverage map does not match. Present only when a coverage map is\nloaded and `health.crapCoverage` is `measured` or the\nunmatched-coverage gate is armed. An empty array then means that the\nmap matched every such function. Limited to the scope of the findings."
+        },
         "vital_signs": {
           "anyOf": [
             {
@@ -45692,6 +45738,84 @@
         }
       ],
       "description": "Discriminant for [`MockedSeamAction::kind`]."
+    },
+    "CrapCoverage": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "estimate",
+          "description": "A function that the coverage map does not match uses the static\nestimate, and can raise a CRAP finding."
+        },
+        {
+          "type": "string",
+          "const": "measured",
+          "description": "Only a function that the coverage map matches can raise a CRAP\nfinding. The report lists the other functions in `crap_unmatched`."
+        }
+      ],
+      "description": "Which coverage evidence can raise a CRAP finding.\n\nApplies when a coverage map is loaded (`--coverage`, `FALLOW_COVERAGE`,\n`health.coverage`, or an auto-detected file). Without a map, every CRAP\nscore is a static estimate and this setting has no effect."
+    },
+    "CrapUnmatchedFunction": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File that holds the function."
+        },
+        "name": {
+          "type": "string",
+          "description": "Function name."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the function."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based column of the function."
+        },
+        "cyclomatic": {
+          "type": "integer",
+          "description": "Cyclomatic complexity that the CRAP formula used."
+        },
+        "estimated_crap": {
+          "type": "number",
+          "description": "CRAP score from the static coverage estimate."
+        },
+        "reason": {
+          "description": "Why the coverage map gave no measured coverage.",
+          "$ref": "#/definitions/CrapUnmatchedReason"
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "line",
+        "col",
+        "cyclomatic",
+        "estimated_crap",
+        "reason"
+      ],
+      "description": "A function with an estimated CRAP score at or above the threshold that\nhas no measured coverage."
+    },
+    "CrapUnmatchedReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "file_not_in_map",
+          "description": "The coverage map has no entry for the file. The test configuration\nusually did not load or include the file."
+        },
+        {
+          "type": "string",
+          "const": "function_not_in_map",
+          "description": "The coverage map has the file, but no entry for the function. The\nsource can differ from the code that the coverage run measured."
+        },
+        {
+          "type": "string",
+          "const": "template_inherited",
+          "description": "A function in an Angular template file, which takes its estimate from\nthe owning component. A coverage map has no entry for a template file,\nso the unmatched-coverage gate does not count it."
+        }
+      ],
+      "description": "Why the coverage map gave no measured coverage for a function."
     }
   }
 }

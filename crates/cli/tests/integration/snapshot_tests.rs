@@ -2721,6 +2721,7 @@ fn sample_health_report(root: &Path) -> HealthReport {
     };
     HealthReport {
         sections: None,
+        crap_unmatched: None,
         mutation: None,
         findings: vec![fallow_output::HealthFinding::with_actions(
             ComplexityViolation {
@@ -2761,6 +2762,7 @@ fn sample_health_report(root: &Path) -> HealthReport {
             functions_above_threshold: 1,
             max_cyclomatic_threshold: 20,
             cyclomatic_policy: None,
+            crap_coverage: None,
             max_cognitive_threshold: 15,
             max_crap_threshold: 30.0,
             max_unit_size_threshold: 60,
@@ -3045,6 +3047,7 @@ fn codeclimate_health_with_coverage_intelligence_snapshot() {
 fn empty_health_report() -> HealthReport {
     HealthReport {
         sections: None,
+        crap_unmatched: None,
         mutation: None,
         findings: vec![],
         summary: HealthSummary {
@@ -3053,6 +3056,7 @@ fn empty_health_report() -> HealthReport {
             functions_above_threshold: 0,
             max_cyclomatic_threshold: 20,
             cyclomatic_policy: None,
+            crap_coverage: None,
             max_cognitive_threshold: 15,
             max_crap_threshold: 30.0,
             max_unit_size_threshold: 60,

@@ -15,8 +15,8 @@ use super::component_rollup::{
 use super::file_lines::{FileLinesInput, append_file_lines_findings};
 use super::filters::filter_complexity_findings_by_diff;
 use super::findings::{
-    CollectFindingsInput, CrapFindingMergeInput, collect_findings_with_resolver,
-    merge_crap_findings, record_template_crap_override_rows,
+    CollectFindingsInput, CrapFindingMergeInput, UnmatchedCrapCollector,
+    collect_findings_with_resolver, merge_crap_findings, record_template_crap_override_rows,
 };
 use super::threshold_overrides::{ThresholdOverrideResolver, ThresholdOverrideStateTracker};
 use super::{HealthError, HealthOptions, scoring, sort_findings};
@@ -36,6 +36,8 @@ pub(super) struct HealthFindingsData {
     /// The findings before `--top`, kept only when `--group-by` is active and
     /// `--top` removed findings, so each group applies `--top` to its own list.
     pub(super) group_findings: Option<Vec<ComplexityViolation>>,
+    /// The report's `crap_unmatched` list.
+    pub(super) crap_unmatched: Option<Vec<fallow_output::CrapUnmatchedFunction>>,
 }
 
 struct CollectedHealthFindings {
@@ -63,6 +65,8 @@ pub(super) struct HealthFindingsInput<'a> {
     /// same effective ceilings.
     pub(super) threshold_resolver: &'a ThresholdOverrideResolver,
     pub(super) score_output: Option<&'a scoring::FileScoreOutput>,
+    /// A coverage map was loaded for CRAP scoring.
+    pub(super) has_istanbul_coverage: bool,
     pub(super) source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
@@ -87,7 +91,13 @@ pub(super) fn prepare_health_findings(
         threshold_resolver,
         threshold_state_tracker: &mut threshold_state_tracker,
     };
-    apply_optional_crap_findings(input.opts, &mut collected.findings, &mut crap_ctx);
+    let crap_unmatched = apply_optional_crap_findings(
+        input.opts,
+        &mut collected.findings,
+        &mut crap_ctx,
+        unmatched_crap_collector(input),
+    )
+    .map(|functions| unmatched_in_diff(functions, input));
     let HealthFindingFinalizeResult {
         total_above_threshold,
         sev_critical,
@@ -133,7 +143,49 @@ pub(super) fn prepare_health_findings(
         loaded_baseline,
         baseline_staleness,
         group_findings,
+        crap_unmatched,
     })
+}
+
+/// Keep the unmatched functions that the diff touches, the same rule as for
+/// the complexity findings. Without a diff, keep every function.
+fn unmatched_in_diff(
+    functions: Vec<(fallow_output::CrapUnmatchedFunction, u32)>,
+    input: HealthFindingsInput<'_>,
+) -> Vec<fallow_output::CrapUnmatchedFunction> {
+    functions
+        .into_iter()
+        .filter(|(function, line_count)| {
+            input.diff_index.is_none_or(|diff_index| {
+                super::filters::unit_overlaps_diff(
+                    diff_index,
+                    &input.config.root,
+                    (&function.path, function.line, *line_count),
+                )
+            })
+        })
+        .map(|(function, _)| function)
+        .collect()
+}
+
+/// Build the collector for functions that a loaded coverage map does not
+/// match. Inactive without a map: every CRAP score is then an estimate, and
+/// `health.crapCoverage` has no effect.
+fn unmatched_crap_collector(input: HealthFindingsInput<'_>) -> UnmatchedCrapCollector {
+    if !input.has_istanbul_coverage {
+        return UnmatchedCrapCollector::default();
+    }
+    let measured_only = input
+        .opts
+        .coverage_inputs
+        .crap_coverage
+        .unwrap_or(input.config.health.crap_coverage)
+        == fallow_config::CrapCoverage::Measured;
+    let report = measured_only || input.opts.gates.fail_on_unmatched_coverage;
+    UnmatchedCrapCollector {
+        measured_only,
+        functions: report.then(Vec::new),
+    }
 }
 
 fn collect_health_findings(
@@ -192,12 +244,15 @@ struct HealthCrapMergeContext<'a> {
     threshold_state_tracker: &'a mut ThresholdOverrideStateTracker,
 }
 
+/// Merge the CRAP findings and the component rollups into `findings`.
+/// Returns the report's `crap_unmatched` list.
 fn apply_optional_crap_findings(
     opts: &HealthOptions<'_>,
     findings: &mut Vec<ComplexityViolation>,
     ctx: &mut HealthCrapMergeContext<'_>,
-) {
-    if ctx.enforce_crap
+    unmatched: UnmatchedCrapCollector,
+) -> Option<Vec<(fallow_output::CrapUnmatchedFunction, u32)>> {
+    let crap_unmatched = if ctx.enforce_crap
         && let Some(score_out) = ctx.score_output
     {
         let mut input = CrapFindingMergeInput {
@@ -212,10 +267,14 @@ fn apply_optional_crap_findings(
             complexity_breakdown: opts.complexity_breakdown,
             threshold_resolver: ctx.threshold_resolver,
             threshold_state_tracker: ctx.threshold_state_tracker,
+            unmatched,
         };
         merge_crap_findings(findings, &mut input);
         record_template_crap_override_rows(&mut input);
-    }
+        input.unmatched.functions
+    } else {
+        unmatched.functions
+    };
     let template_units = collect_component_template_units(
         ctx.modules,
         ctx.file_paths,
@@ -235,6 +294,7 @@ fn apply_optional_crap_findings(
         ctx.config_root,
         ctx.threshold_state_tracker,
     );
+    crap_unmatched
 }
 
 /// Complete each matched override row's `outstanding` list with every dimension

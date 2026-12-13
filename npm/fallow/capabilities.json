@@ -4966,6 +4966,26 @@
           "description": "Absolute path prefix to strip from coverage file paths before joining with the project root. Use this if coverage was generated in another environment (for example `--coverage-root /home/runner/work/myapp`)"
         },
         {
+          "name": "--crap-coverage",
+          "type": "string",
+          "required": false,
+          "description": "Which coverage evidence can raise a CRAP finding when a coverage map is loaded (overrides `health.crapCoverage`; default: `estimate`). With `measured`, a function that the map does not match gets no CRAP finding, and the JSON report lists it in `crap_unmatched`. Without a coverage map, this flag has no effect",
+          "possible_values": [
+            "estimate",
+            "measured"
+          ]
+        },
+        {
+          "name": "--fail-on-unmatched-coverage",
+          "type": "bool",
+          "required": false,
+          "description": "Fail when the coverage map does not match a function whose estimated CRAP score reaches `--max-crap`, or when no coverage map is loaded. Also configurable via `health.failOnUnmatchedCoverage`",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--runtime-coverage",
           "type": "string",
           "required": false,

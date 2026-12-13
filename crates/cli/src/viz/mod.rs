@@ -288,6 +288,7 @@ fn viz_health_options<'a>(
             coverage,
             coverage_root,
             coverage_relocated: false,
+            crap_coverage: None,
         },
         performance: true,
         runtime_coverage: None,

@@ -348,6 +348,7 @@ fn an_attached_crap_value_always_carries_the_crap_bit_in_exceeded() {
                 coverage_pct: None,
                 coverage_tier: fallow_output::CoverageTier::None,
                 coverage_source: fallow_output::CoverageSource::Estimated,
+                unmatched: None,
             })
             .collect(),
     );
@@ -363,6 +364,7 @@ fn an_attached_crap_value_always_carries_the_crap_bit_in_exceeded() {
         complexity_breakdown: false,
         threshold_resolver: &resolver,
         threshold_state_tracker: &mut tracker,
+        unmatched: super::super::findings::UnmatchedCrapCollector::default(),
     };
     merge_crap_findings(&mut findings, &mut merge_input);
 
@@ -1041,6 +1043,7 @@ fn merge_crap_findings_disambiguates_same_line_functions() {
                 coverage_pct: None,
                 coverage_tier: fallow_output::CoverageTier::None,
                 coverage_source: fallow_output::CoverageSource::Estimated,
+                unmatched: None,
             },
             scoring::PerFunctionCrap {
                 line: outer.line,
@@ -1049,6 +1052,7 @@ fn merge_crap_findings_disambiguates_same_line_functions() {
                 coverage_pct: None,
                 coverage_tier: fallow_output::CoverageTier::None,
                 coverage_source: fallow_output::CoverageSource::Estimated,
+                unmatched: None,
             },
         ],
     );
@@ -1067,6 +1071,7 @@ fn merge_crap_findings_disambiguates_same_line_functions() {
         complexity_breakdown: false,
         threshold_resolver: &resolver,
         threshold_state_tracker: &mut tracker,
+        unmatched: super::super::findings::UnmatchedCrapCollector::default(),
     };
     merge_crap_findings(&mut findings, &mut input);
 

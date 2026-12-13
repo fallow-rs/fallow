@@ -34,3 +34,12 @@ pub enum TypeAwareCli {
         yes: bool,
     },
 }
+
+/// CLI mirror of [`fallow_config::TypeAwareRequire`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum TypeAwareRequireArg {
+    /// Keep conservative findings and report type-aware gaps.
+    BestEffort,
+    /// Fail the gate if a requested type-aware query is incomplete.
+    Complete,
+}
