@@ -141,7 +141,10 @@ impl AggregatedPluginResult {
         self.always_used.append(&mut other.always_used);
         self.discovered_always_used
             .append(&mut other.discovered_always_used);
-        self.project_root_always_used
-            .append(&mut other.project_root_always_used);
+        // Each workspace that activates the plugin gives the same patterns.
+        push_missing(
+            &mut self.project_root_always_used,
+            std::mem::take(&mut other.project_root_always_used),
+        );
     }
 }
