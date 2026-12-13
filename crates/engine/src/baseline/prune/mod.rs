@@ -137,8 +137,9 @@ impl BaselinePruneRefusal {
                 format!("the file uses the key scheme `{scheme}`, which this version does not know")
             }
             Self::IncompatibleIdentity(fields) => format!(
-                "the file was saved with another analysis mode ({})",
-                fields.join(", ")
+                "the file was saved with another analysis mode ({}).{}",
+                fields.join(", "),
+                fallow_types::semantic::incompatible_identity_advice(fields),
             ),
             Self::SharedCloneKeys => {
                 "the file has clone keys that older versions shared between unrelated groups"

@@ -581,8 +581,9 @@ fn ensure_regression_identity(
     );
     Err(emit_input_error(
         &format!(
-            "regression baseline {source} has an incompatible analysis identity in: {}. {}",
+            "regression baseline {source} has an incompatible analysis identity in: {}.{} {}",
             incompatible.join(", "),
+            fallow_types::semantic::incompatible_identity_advice(&incompatible),
             command.save_hint("Regenerate it with", file),
         ),
         output,

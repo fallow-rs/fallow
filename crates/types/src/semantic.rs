@@ -105,6 +105,25 @@ pub struct SemanticAnalysisIdentity {
 /// as deferred until a later run has an actual semantic candidate.
 pub const DEFERRED_PROJECT_CONFIG_HASH: &str = "deferred:no-semantic-queries";
 
+/// Advice for an incompatible identity, as a leading-space sentence, or an
+/// empty string.
+///
+/// Without explicit projects, the backend selects the TypeScript projects that
+/// own a candidate, and each selected project can change the verdict of other
+/// candidates. A finding in a new project thus changes `project_config_hash`,
+/// and the stored result does not compare with the run (#6348).
+#[must_use]
+pub fn incompatible_identity_advice(fields: &[&str]) -> &'static str {
+    if fields.contains(&"project_config_hash") {
+        " A TypeScript config changed, or the set of TypeScript projects changed. \
+         Without `typeAware.projects`, fallow selects the projects that own a finding, \
+         so a finding in another project changes the set. \
+         Set `typeAware.projects` or `--type-aware-project` to use one fixed set of projects."
+    } else {
+        ""
+    }
+}
+
 impl Default for SemanticAnalysisIdentity {
     fn default() -> Self {
         Self {
@@ -871,5 +890,14 @@ mod tests {
                 .iter()
                 .all(|field| *field != "project_config_hash")
         );
+    }
+
+    #[test]
+    fn project_set_advice_names_the_fixed_project_setting() {
+        assert!(
+            incompatible_identity_advice(&["capabilities", "project_config_hash"])
+                .contains("`typeAware.projects`")
+        );
+        assert_eq!(incompatible_identity_advice(&["completeness"]), "");
     }
 }

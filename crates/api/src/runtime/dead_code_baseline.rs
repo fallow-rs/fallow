@@ -80,8 +80,9 @@ pub(super) fn apply_run_dead_code_baseline(
         .with_context("baseline"),
         DeadCodeBaselineError::IncompatibleIdentity(fields) => ProgrammaticError::new(
             format!(
-                "baseline analysis identity is incompatible in: {}. Save it again with the same analysis options",
-                fields.join(", ")
+                "baseline analysis identity is incompatible in: {}.{} Save it again with the same analysis options",
+                fields.join(", "),
+                fallow_types::semantic::incompatible_identity_advice(&fields),
             ),
             2,
         )
