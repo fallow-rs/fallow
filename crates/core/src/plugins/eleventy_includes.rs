@@ -143,7 +143,7 @@ fn ignored_pages(root: &Path, input: &Path) -> globset::GlobSet {
             };
             let pattern = config_parser::path_to_config_string(&relative);
             for glob in [pattern.clone(), format!("{pattern}/**")] {
-                if let Ok(glob) = globset::Glob::new(&glob) {
+                if let Ok(glob) = fallow_config::compile_path_glob(&glob) {
                     builder.add(glob);
                 }
             }
@@ -232,50 +232,57 @@ fn credit_include(
 fn include_paths(source: &str, engine: Engine) -> Vec<&str> {
     let mut paths = Vec::new();
     let mut rest = source;
-    while let Some(open) = rest.find('{') {
-        let after = &rest[open + 1..];
-        if let Some(output) = after.strip_prefix('{') {
-            let Some(close) = output.find("}}") else {
-                break;
-            };
-            rest = &output[close + 2..];
-            continue;
-        }
-        if engine == Engine::Nunjucks
-            && let Some(comment) = after.strip_prefix('#')
-        {
-            let Some(close) = comment.find("#}") else {
-                break;
-            };
-            rest = &comment[close + 2..];
-            continue;
-        }
-        let Some(tag) = after.strip_prefix('%') else {
-            rest = after;
-            continue;
-        };
-        let Some(close) = tag.find("%}") else {
-            break;
-        };
-        rest = &tag[close + 2..];
-        let (name, arguments) = split_tag(&tag[..close]);
+    while let Some((body, after)) = next_tag(rest, engine) {
+        rest = after;
+        let (name, arguments) = split_tag(body);
         if let Some(block) = text_block(name, engine) {
             let Some(end) = text_block_end(rest, block, engine) else {
                 break;
             };
             rest = &rest[end..];
-        } else if name == "include" {
-            paths.extend(static_paths(arguments, engine));
         } else if name == "liquid" && engine == Engine::Liquid {
             for line in arguments.lines() {
-                let (name, arguments) = split_tag(line);
-                if name == "include" {
-                    paths.extend(static_paths(arguments, engine));
-                }
+                paths.extend(include_tag_paths(split_tag(line), engine));
             }
+        } else {
+            paths.extend(include_tag_paths((name, arguments), engine));
         }
     }
     paths
+}
+
+/// The paths of one tag when it is an `include` tag.
+fn include_tag_paths<'a>((name, arguments): (&str, &'a str), engine: Engine) -> Vec<&'a str> {
+    if name == "include" {
+        static_paths(arguments, engine)
+    } else {
+        Vec::new()
+    }
+}
+
+/// The body of the next `{% %}` tag in `text` and the text after it. The
+/// scan skips output expressions and Nunjucks comments. `None` at the end
+/// of the text or at a tag that does not close.
+fn next_tag(text: &str, engine: Engine) -> Option<(&str, &str)> {
+    let mut rest = text;
+    loop {
+        let after = &rest[rest.find('{')? + 1..];
+        let skipped = if let Some(output) = after.strip_prefix('{') {
+            Some((output, "}}"))
+        } else if engine == Engine::Nunjucks {
+            after.strip_prefix('#').map(|comment| (comment, "#}"))
+        } else {
+            None
+        };
+        if let Some((inner, close)) = skipped {
+            rest = &inner[inner.find(close)? + close.len()..];
+        } else if let Some(tag) = after.strip_prefix('%') {
+            let close = tag.find("%}")?;
+            return Some((&tag[..close], &tag[close + 2..]));
+        } else {
+            rest = after;
+        }
+    }
 }
 
 /// The name and the arguments of a tag body, without whitespace control.
