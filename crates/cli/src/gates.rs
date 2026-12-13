@@ -564,6 +564,9 @@ pub struct HealthGateInputs<'a> {
     /// The `parse-error` gate, when it is armed, built with `enforced: true`.
     /// `--report-only` clamps it like every health gate.
     pub parse_error: Option<GateOutcome>,
+    /// The `stale-threshold-override` gate, when it is armed, built with
+    /// `enforced: true`. `--report-only` clamps it like every health gate.
+    pub stale_threshold_override: Option<GateOutcome>,
 }
 
 /// The gates a health run armed.
@@ -644,6 +647,13 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
     gates.insert_if(
         GateName::ParseError,
         input.parse_error.clone().map(|mut outcome| {
+            outcome.enforced &= enforced;
+            outcome
+        }),
+    );
+    gates.insert_if(
+        GateName::StaleThresholdOverride,
+        input.stale_threshold_override.clone().map(|mut outcome| {
             outcome.enforced &= enforced;
             outcome
         }),
@@ -1209,6 +1219,7 @@ mod tests {
             blocking_findings: 0,
             type_aware_meta: None,
             parse_error: parse_error_outcome(true, true, &files),
+            stale_threshold_override: None,
         })
         .expect("health always states its default rule");
         let entry = gates.get(&GateName::ParseError).expect("armed");
@@ -1235,6 +1246,7 @@ mod tests {
             blocking_findings: 0,
             type_aware_meta: Some(&partial),
             parse_error: None,
+            stale_threshold_override: None,
         })
         .expect("health always states its default rule");
         let json = serde_json::to_value(&gates).expect("gate outcomes serialize");

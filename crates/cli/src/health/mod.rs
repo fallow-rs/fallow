@@ -17,6 +17,7 @@ mod coverage_sidecar;
 pub mod mutation_report;
 pub mod optimization_target;
 mod runtime_static_signals;
+mod stale_threshold_override;
 
 /// Health scoring helpers, re-exported from the engine for CLI consumers that
 /// still address them through `crate::health::scoring`.
@@ -580,12 +581,7 @@ pub fn run_health(
     if let Some(grouping) = result.grouping.as_ref() {
         crate::requests::record_group_filter(grouping, opts.quiet);
     }
-    // The standalone run owns the parse-error gate. The config already holds
-    // the flag, and it also holds the `failOnParseError` key.
-    let gates = fallow_engine::health::HealthGateOptions {
-        fail_on_parse_error: result.config.fail_on_parse_error,
-        ..opts.gates
-    };
+    let gates = standalone_gate_options(opts, &result);
     print_health_result(
         &result,
         HealthPrintOptions {
@@ -603,6 +599,27 @@ pub fn run_health(
             exit_reason: true,
         },
     )
+}
+
+/// The gate options of a standalone run, with the config keys resolved.
+///
+/// The standalone run owns the parse-error gate and the
+/// stale-threshold-override gate. The config already holds the
+/// `--fail-on-parse-error` flag and the `failOnParseError` key. The
+/// stale-threshold-override flags win over the
+/// `health.failOnStaleThresholdOverride` key.
+fn standalone_gate_options(
+    opts: &HealthOptions<'_>,
+    result: &HealthResult,
+) -> fallow_engine::health::HealthGateOptions {
+    fallow_engine::health::HealthGateOptions {
+        fail_on_parse_error: result.config.fail_on_parse_error,
+        stale_threshold_override: opts
+            .gates
+            .stale_threshold_override
+            .or(result.config.health.fail_on_stale_threshold_override),
+        ..opts.gates
+    }
 }
 
 pub struct ResolvedTypeAwareHealthOptions {
@@ -845,7 +862,53 @@ fn health_gate_outcomes(
         blocking_findings: blocking_findings(result).count(),
         type_aware_meta: result.type_aware_meta.as_ref(),
         parse_error: health_parse_error_outcome(result, options),
+        stale_threshold_override: health_stale_threshold_override_outcome(result, options),
     })
+}
+
+/// The `stale-threshold-override` gate of a health run, `None` unless the
+/// gate is armed. Built with `enforced: true`; the gate builder clamps it
+/// under `--report-only`.
+fn health_stale_threshold_override_outcome(
+    result: &HealthResult,
+    options: HealthPrintOptions<'_>,
+) -> Option<fallow_output::GateOutcome> {
+    stale_threshold_override::outcome(
+        stale_threshold_override_level(options),
+        result.judged_threshold_overrides.as_deref(),
+        true,
+    )
+}
+
+fn stale_threshold_override_level(
+    options: HealthPrintOptions<'_>,
+) -> Option<fallow_config::StaleThresholdOverrideLevel> {
+    options
+        .gates
+        .stale_threshold_override
+        .and_then(fallow_config::FailOnStaleThresholdOverride::level)
+}
+
+/// Whether the `stale-threshold-override` gate fails the run. Prints the
+/// out-of-date entries on stderr when it does.
+fn stale_threshold_override_gate_failed(
+    result: &HealthResult,
+    options: HealthPrintOptions<'_>,
+) -> bool {
+    let Some(level) = stale_threshold_override_level(options) else {
+        return false;
+    };
+    let Some(rows) = result.judged_threshold_overrides.as_deref() else {
+        eprintln!(
+            "Note: the stale-threshold-override gate did not run: the run analyzed only part \
+             of the project, so an entry can match nothing only because its file was not \
+             analyzed."
+        );
+        return false;
+    };
+    let offenders = stale_threshold_override::offenders(rows, level);
+    stale_threshold_override::print_failure(&offenders, &result.config.health.threshold_overrides);
+    !offenders.is_empty()
 }
 
 /// The `parse-error` gate of a health run, `None` unless this print owns the
@@ -907,6 +970,10 @@ fn health_exit_code(result: &HealthResult, options: HealthPrintOptions<'_>) -> u
             result.should_fail_on_coverage_gaps && result.coverage_gaps_has_error_findings,
         ),
         gate_failed_exit_code(GateName::ParseError, parse_error_failed),
+        gate_failed_exit_code(
+            GateName::StaleThresholdOverride,
+            stale_threshold_override_gate_failed(result, options),
+        ),
     ]
     .into_iter()
     .max()
@@ -1275,6 +1342,7 @@ mod tests {
             coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
+            judged_threshold_overrides: None,
         };
         HealthResult {
             analysis,
@@ -1310,6 +1378,7 @@ mod tests {
                     report_only,
                     fail_on_stale_baseline: false,
                     fail_on_parse_error: false,
+                    stale_threshold_override: None,
                     fail_on_issues: false,
                 },
                 baseline_path: None,
@@ -1470,6 +1539,7 @@ mod tests {
             coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
+            judged_threshold_overrides: None,
         };
         HealthResult {
             analysis,

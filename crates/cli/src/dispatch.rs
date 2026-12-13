@@ -44,6 +44,12 @@ mod type_aware_check;
 mod type_aware_status;
 
 use type_aware_check::validate_type_aware_check_options;
+#[path = "dispatch_health_options.rs"]
+mod health_options;
+use health_options::{
+    health_coverage_inputs, health_gate_options, health_threshold_overrides,
+    stale_threshold_override_choice,
+};
 #[path = "dispatch_baselines.rs"]
 mod baselines_dispatch;
 use baselines_dispatch::dispatch_baselines_command;
@@ -836,6 +842,8 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         min_score,
         min_severity,
         report_only,
+        fail_on_stale_threshold_override,
+        no_fail_on_stale_threshold_override,
         since,
         min_commits,
         save_snapshot,
@@ -885,6 +893,10 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         min_score,
         min_severity: min_severity.map(HealthSeverityCli::to_health_severity),
         report_only,
+        stale_threshold_override: stale_threshold_override_choice(
+            fail_on_stale_threshold_override,
+            no_fail_on_stale_threshold_override,
+        ),
         since: since.as_deref(),
         min_commits,
         save_snapshot: save_snapshot.as_ref(),
@@ -1685,6 +1697,7 @@ struct HealthDispatchArgs<'a> {
     min_score: Option<f64>,
     min_severity: Option<fallow_output::FindingSeverity>,
     report_only: bool,
+    stale_threshold_override: Option<fallow_config::FailOnStaleThresholdOverride>,
     fail_on_stale_baseline: bool,
     fail_on_parse_error: bool,
     since: Option<&'a str>,
@@ -1880,38 +1893,6 @@ fn derive_health_dispatch_run<'a>(
         };
     }
     run
-}
-
-fn health_threshold_overrides(
-    args: &HealthDispatchArgs<'_>,
-) -> fallow_engine::health::HealthThresholdOverrides {
-    fallow_engine::health::HealthThresholdOverrides {
-        max_cyclomatic: args.max_cyclomatic,
-        max_cognitive: args.max_cognitive,
-        max_crap: args.max_crap,
-        max_file_lines: args.max_file_lines,
-    }
-}
-
-fn health_gate_options(args: &HealthDispatchArgs<'_>) -> fallow_engine::health::HealthGateOptions {
-    fallow_engine::health::HealthGateOptions {
-        min_score: args.min_score,
-        min_severity: args.min_severity,
-        report_only: args.report_only,
-        fail_on_stale_baseline: args.fail_on_stale_baseline,
-        fail_on_parse_error: args.fail_on_parse_error,
-        fail_on_issues: false,
-    }
-}
-
-fn health_coverage_inputs(
-    coverage_inputs: &ResolvedHealthCoverageInputs,
-) -> fallow_engine::health::HealthCoverageInputs<'_> {
-    fallow_engine::health::HealthCoverageInputs {
-        coverage: coverage_inputs.coverage.as_deref(),
-        coverage_root: coverage_inputs.coverage_root.as_deref(),
-        coverage_relocated: false,
-    }
 }
 
 /// Resolved inputs threaded from `dispatch_health` into the `HealthOptions`

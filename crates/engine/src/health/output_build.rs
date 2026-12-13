@@ -196,6 +196,12 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         analysis_data.framework_health_facts,
     );
 
+    // Read before the report drops the rows under `--score`, so the
+    // stale-threshold-override gate judges the same rows on every section mix.
+    let judged_threshold_overrides = build
+        .threshold_overrides
+        .judged
+        .then(|| build.threshold_overrides.config.clone());
     let cyclomatic_policy = build.config.health.cyclomatic_policy;
     let mut report = build_health_report_from_pipeline(
         opts,
@@ -220,6 +226,7 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         timings,
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
+        judged_threshold_overrides,
     })
 }
 

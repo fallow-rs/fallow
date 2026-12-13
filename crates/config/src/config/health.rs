@@ -460,6 +460,71 @@ pub struct HealthConfig {
     /// `disabled`.
     #[serde(default = "default_inline_threshold_overrides")]
     pub inline_threshold_overrides: bool,
+
+    /// Fail `fallow health` when a `thresholdOverrides` entry is out of date
+    /// (default: `false`).
+    ///
+    /// `true` or `"no-match"` fails the run when an entry matches no analyzed
+    /// file or function. `"stale"` also fails the run when an entry changes
+    /// no result for a threshold dimension: on every unit that it matches, the
+    /// unit gives the same result with the global thresholds. The
+    /// `stale-threshold-override` entry of `gate_outcomes` reports the result.
+    /// A run that analyzes part of the project (`--changed-since`,
+    /// `--workspace`, a diff, or production mode) skips the gate. Inline
+    /// `fallow-override-threshold-next-line` comments are not checked. The
+    /// `--fail-on-stale-threshold-override` and
+    /// `--no-fail-on-stale-threshold-override` flags override this key. Older
+    /// fallow versions reject this key as unknown, so pair it with
+    /// `minimumVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_on_stale_threshold_override: Option<FailOnStaleThresholdOverride>,
+}
+
+/// Value of `health.failOnStaleThresholdOverride`: `true` is the same as
+/// `"no-match"`, and `false` turns the gate off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FailOnStaleThresholdOverride {
+    /// `true` for the `no-match` level, `false` for no gate.
+    Enabled(bool),
+    /// The level of the gate.
+    Level(StaleThresholdOverrideLevel),
+}
+
+impl FailOnStaleThresholdOverride {
+    /// The level that this value arms, `None` when the gate is off.
+    #[must_use]
+    pub const fn level(self) -> Option<StaleThresholdOverrideLevel> {
+        match self {
+            Self::Enabled(true) => Some(StaleThresholdOverrideLevel::NoMatch),
+            Self::Enabled(false) => None,
+            Self::Level(level) => Some(level),
+        }
+    }
+}
+
+/// Which `thresholdOverrides` entries fail the `stale-threshold-override`
+/// gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaleThresholdOverrideLevel {
+    /// An entry that matches no analyzed file or function.
+    NoMatch,
+    /// An entry that matches no analyzed file or function, or that changes no
+    /// result for one of its threshold dimensions.
+    Stale,
+}
+
+impl StaleThresholdOverrideLevel {
+    /// The kebab-case spelling of this level, as the config and the CLI
+    /// write it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoMatch => "no-match",
+            Self::Stale => "stale",
+        }
+    }
 }
 
 impl Default for HealthConfig {
@@ -482,6 +547,7 @@ impl Default for HealthConfig {
             shallow_directories: ShallowDirectoriesConfig::default(),
             suggest_inline_suppression: default_suggest_inline_suppression(),
             inline_threshold_overrides: default_inline_threshold_overrides(),
+            fail_on_stale_threshold_override: None,
         }
     }
 }
@@ -702,6 +768,9 @@ mod tests {
             shallow_directories: ShallowDirectoriesConfig::default(),
             suggest_inline_suppression: false,
             inline_threshold_overrides: false,
+            fail_on_stale_threshold_override: Some(FailOnStaleThresholdOverride::Level(
+                StaleThresholdOverrideLevel::Stale,
+            )),
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: HealthConfig = serde_json::from_str(&json).unwrap();
@@ -723,6 +792,44 @@ mod tests {
         assert!(!restored.suggest_inline_suppression);
         assert!(!restored.inline_threshold_overrides);
         assert!(HealthConfig::default().inline_threshold_overrides);
+        assert_eq!(
+            restored.fail_on_stale_threshold_override,
+            Some(FailOnStaleThresholdOverride::Level(
+                StaleThresholdOverrideLevel::Stale
+            ))
+        );
+    }
+
+    #[test]
+    fn fail_on_stale_threshold_override_values_arm_the_expected_level() {
+        let level = |json: &str| {
+            serde_json::from_str::<HealthConfig>(&format!(
+                r#"{{"failOnStaleThresholdOverride": {json}}}"#
+            ))
+            .map(|config| {
+                config
+                    .fail_on_stale_threshold_override
+                    .and_then(FailOnStaleThresholdOverride::level)
+            })
+        };
+        assert_eq!(
+            level("true").unwrap(),
+            Some(StaleThresholdOverrideLevel::NoMatch)
+        );
+        assert_eq!(level("false").unwrap(), None);
+        assert_eq!(
+            level(r#""no-match""#).unwrap(),
+            Some(StaleThresholdOverrideLevel::NoMatch)
+        );
+        assert_eq!(
+            level(r#""stale""#).unwrap(),
+            Some(StaleThresholdOverrideLevel::Stale)
+        );
+        assert!(level(r#""unused""#).is_err());
+        assert_eq!(
+            HealthConfig::default().fail_on_stale_threshold_override,
+            None
+        );
     }
 
     #[test]

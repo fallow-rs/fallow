@@ -1924,6 +1924,9 @@ variables:
           parse-error)           printf '%s' "true" ;;
           # Same for audit.failOnWeakening and --fail-on-weakening.
           guardrail-weakening)   printf '%s' "true" ;;
+          # Same for health.failOnStaleThresholdOverride and
+          # --fail-on-stale-threshold-override.
+          stale-threshold-override) printf '%s' "true" ;;
           # FALLOW_MUTATION_MIN_SCORE, mutation.minScore, or mutation.minCoverage
           # sets the minimum. The CLI publishes each entry only when a minimum
           # applies, and always enforces it.
@@ -2013,6 +2016,14 @@ variables:
             kinds=$(read_gate_member guardrail-weakening threshold_label)
             case "$kinds" in *[!a-z,-]*) kinds="" ;; esac
             [ -n "$observed" ] && printf 'the change weakens %s guardrail(s) (kinds: %s)' "$(trim_gate_number "$observed")" "${kinds:-armed}"
+            ;;
+          stale-threshold-override)
+            # Only a JSON number and a kebab-case level reach the log.
+            local observed level
+            observed=$(jq -r '.gate_outcomes["stale-threshold-override"].observed | numbers | tostring' fallow-results.json 2> /dev/null || true)
+            level=$(read_gate_member stale-threshold-override threshold_label)
+            case "$level" in *[!a-z-]*) level="" ;; esac
+            [ -n "$observed" ] && printf '%s health.thresholdOverrides entr(ies) are out of date (level: %s)' "$(trim_gate_number "$observed")" "${level:-armed}"
             ;;
           mutation-min-score)
             # The tests of the project ran before the job read this file, so

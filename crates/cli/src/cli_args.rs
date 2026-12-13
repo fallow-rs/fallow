@@ -1034,6 +1034,36 @@ pub enum Command {
         #[arg(long, help_heading = "Gates")]
         report_only: bool,
 
+        /// Fail when a `health.thresholdOverrides` entry is out of date.
+        ///
+        /// `no-match` (the default value) fails on an entry that matches no
+        /// analyzed file or function. `stale` also fails on an entry that
+        /// changes no result for one of its threshold dimensions. Write the
+        /// value with `=`, for example `--fail-on-stale-threshold-override=stale`.
+        /// The `stale-threshold-override` entry of `gate_outcomes` reports the
+        /// result. A run that analyzes part of the project (`--changed-since`,
+        /// `--workspace`, a diff, or production mode) skips the gate. Also
+        /// configurable via `health.failOnStaleThresholdOverride`.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "LEVEL",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "no-match",
+            help_heading = "Gates"
+        )]
+        fail_on_stale_threshold_override: Option<StaleThresholdOverrideLevelArg>,
+
+        /// Turn the stale-threshold-override gate off for this run, also when
+        /// the config sets `health.failOnStaleThresholdOverride`.
+        #[arg(
+            long,
+            help_heading = "Gates",
+            conflicts_with = "fail_on_stale_threshold_override"
+        )]
+        no_fail_on_stale_threshold_override: bool,
+
         /// Git history window for hotspot analysis (default: `6m`). Accepts
         /// durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`).
         ///
@@ -1879,42 +1909,6 @@ pub enum BaselinesCli {
     },
 }
 
-#[derive(Clone, Copy, clap::Subcommand)]
-pub enum TelemetryCli {
-    /// Show effective telemetry state, precedence, and controls.
-    Status,
-    /// Enable opt-in telemetry in the user config file.
-    Enable,
-    /// Disable telemetry in the user config file.
-    Disable,
-    /// Explain inspect mode or print example payloads.
-    Inspect {
-        /// Print documented example payloads and field descriptions.
-        #[arg(long)]
-        example: bool,
-    },
-    /// Record one in-process MCP tool call. The MCP server runs this.
-    #[command(hide = true)]
-    Record(crate::telemetry::McpCall),
-    /// Claim the one-time consent form of the MCP server. The MCP server runs this.
-    #[command(hide = true)]
-    ClaimPrompt,
-}
-
-impl From<TelemetryCli> for crate::telemetry::TelemetryCommand {
-    fn from(sub: TelemetryCli) -> Self {
-        use crate::telemetry::McpCommand;
-        match sub {
-            TelemetryCli::Status => Self::Status,
-            TelemetryCli::Enable => Self::Enable,
-            TelemetryCli::Disable => Self::Disable,
-            TelemetryCli::Inspect { example } => Self::Inspect { example },
-            TelemetryCli::Record(call) => Self::Mcp(McpCommand::Record(call)),
-            TelemetryCli::ClaimPrompt => Self::Mcp(McpCommand::ClaimPrompt),
-        }
-    }
-}
-
 #[derive(clap::Subcommand)]
 pub enum CiTemplateCli {
     /// Print or vendor the GitLab CI template and MR integration helpers.
@@ -1961,6 +1955,9 @@ mod conversions;
 #[path = "cli_args_health.rs"]
 mod health_args;
 pub use health_args::*;
+#[path = "cli_args_telemetry.rs"]
+mod telemetry_args;
+pub use telemetry_args::TelemetryCli;
 #[path = "cli_args_cloud.rs"]
 mod cloud_args;
 #[path = "cli_args_rule_pack.rs"]

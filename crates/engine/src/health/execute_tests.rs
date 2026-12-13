@@ -284,11 +284,11 @@ fn threshold_override_tracker_reports_no_match_only_when_requested() {
         reason: None,
     }]);
     let mut tracker = ThresholdOverrideStateTracker::default();
-    tracker.record_no_match_entries(&resolver, false);
+    tracker.record_no_match_entries(&resolver, false, true);
     assert!(tracker.into_states().is_empty());
 
     let mut tracker = ThresholdOverrideStateTracker::default();
-    tracker.record_no_match_entries(&resolver, true);
+    tracker.record_no_match_entries(&resolver, true, true);
     let states = tracker.into_states();
     assert_eq!(states.len(), 1);
     assert!(matches!(
@@ -402,7 +402,7 @@ fn no_match_rows_name_the_dimensions_the_entry_configures() {
     let dimensions = |overrides: &[fallow_config::HealthThresholdOverride]| {
         let resolver = threshold_resolver(overrides);
         let mut tracker = ThresholdOverrideStateTracker::default();
-        tracker.record_no_match_entries(&resolver, true);
+        tracker.record_no_match_entries(&resolver, true, true);
         tracker
             .into_states()
             .iter()
@@ -2574,7 +2574,7 @@ fn a_suppressed_unit_reports_a_stale_crap_row_and_still_counts_as_matched() {
         issue_2163_globals(),
         applied.effective,
     );
-    tracker.record_no_match_entries(&resolver, true);
+    tracker.record_no_match_entries(&resolver, true, true);
 
     annotate_outstanding_dimensions(&mut tracker, &[]);
 
@@ -2621,7 +2621,7 @@ fn a_suppressed_unit_reports_a_stale_complexity_row_and_still_counts_as_matched(
         issue_2163_globals(),
         applied.effective,
     );
-    tracker.record_no_match_entries(&resolver, true);
+    tracker.record_no_match_entries(&resolver, true, true);
 
     annotate_outstanding_dimensions(&mut tracker, &[]);
 
@@ -2969,7 +2969,7 @@ fn a_component_scoped_entry_that_silences_the_rollup_is_not_reported_no_match() 
         Path::new(ROLLUP_ROOT),
         &mut tracker,
     );
-    tracker.record_no_match_entries(&resolver, true);
+    tracker.record_no_match_entries(&resolver, true, true);
 
     assert!(
         findings.iter().all(|finding| finding.name != "<component>"),
@@ -3032,7 +3032,7 @@ fn a_crap_only_component_entry_that_emits_no_row_is_still_reported_no_match() {
         Path::new(ROLLUP_ROOT),
         &mut tracker,
     );
-    tracker.record_no_match_entries(&resolver, true);
+    tracker.record_no_match_entries(&resolver, true, true);
 
     let states = tracker.into_states();
     assert_eq!(
@@ -3190,7 +3190,7 @@ fn a_unit_size_only_override_reports_a_complexity_row_when_it_matches() {
         issue_2163_globals(),
         applied.effective,
     );
-    tracker.record_no_match_entries(&resolver, true);
+    tracker.record_no_match_entries(&resolver, true, true);
 
     let states = tracker.into_states();
     assert_eq!(states.len(), 1, "one row, and not a `no_match` one");

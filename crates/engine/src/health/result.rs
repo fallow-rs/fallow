@@ -22,6 +22,7 @@ pub(super) struct HealthOutputParts {
     pub(super) timings: Option<HealthTimings>,
     pub(super) coverage_gaps_has_findings: bool,
     pub(super) coverage_gaps_has_error_findings: bool,
+    pub(super) judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
 }
 
 struct HealthReportSideEffectsInput<'a> {
@@ -71,6 +72,7 @@ struct HealthResultInput<R> {
     coverage_gaps_has_error_findings: bool,
     should_fail_on_coverage_gaps: bool,
     workspace_diagnostics: Vec<WorkspaceDiagnostic>,
+    judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
 }
 
 pub(super) fn finalize_health_result<R>(
@@ -97,6 +99,7 @@ pub(super) fn finalize_health_result<R>(
         timings,
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
+        judged_threshold_overrides,
     } = output;
 
     // The caller captured `workspace_diagnostics` before the analysis started,
@@ -155,6 +158,7 @@ pub(super) fn finalize_health_result<R>(
         coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
         workspace_diagnostics,
+        judged_threshold_overrides,
     })
 }
 
@@ -1395,6 +1399,7 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
         workspace_diagnostics,
+        judged_threshold_overrides,
     } = input;
 
     HealthAnalysisResult {
@@ -1412,6 +1417,7 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
         changed_files_analyzed: None,
+        judged_threshold_overrides,
     }
 }
 

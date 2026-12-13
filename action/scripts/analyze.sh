@@ -1426,6 +1426,9 @@ gate_input_value() {
     parse-error)           printf '%s' "true" ;;
     # Same for `audit.failOnWeakening` and `--fail-on-weakening`.
     guardrail-weakening)   printf '%s' "true" ;;
+    # Same for `health.failOnStaleThresholdOverride` and
+    # `--fail-on-stale-threshold-override`.
+    stale-threshold-override) printf '%s' "true" ;;
     # `mutation.minScore` in config also arms this gate, and then the entry
     # is enforced with no input set.
     mutation-min-score)    printf '%s' "${INPUT_MUTATION_MIN_SCORE:-${MUTATION_GATE_ENFORCED:-}}" ;;
@@ -1526,6 +1529,14 @@ gate_detail() {
       case "$kinds" in *[!a-z,-]*) kinds="" ;; esac
       [ -n "$observed" ] && printf 'the change weakens %s guardrail(s) (kinds: %s)' "$(trim_gate_number "$observed")" "${kinds:-armed}"
       ;;
+    stale-threshold-override)
+      # Only a JSON number and a kebab-case level reach the log.
+      local observed level
+      observed=$(jq_debug -r '.gate_outcomes["stale-threshold-override"].observed | numbers | tostring' "$RESULTS_FILE" 2> /dev/null || true)
+      level=$(read_gate_member stale-threshold-override threshold_label)
+      case "$level" in *[!a-z-]*) level="" ;; esac
+      [ -n "$observed" ] && printf '%s health.thresholdOverrides entr(ies) are out of date (level: %s)' "$(trim_gate_number "$observed")" "${level:-armed}"
+      ;;
   esac
   # An empty detail must not make this function return non-zero: the case
   # branches end in `&&` lists, and the caller assigns the result under
@@ -1544,6 +1555,7 @@ gate_remedy() {
     type-aware-require)    printf 'Install the semantic sidecar, or set type-aware-require: best-effort.' ;;
     parse-error)           printf 'Fix the syntax, or remove failOnParseError and --fail-on-parse-error.' ;;
     guardrail-weakening)   printf 'Restore the guardrail, or remove failOnWeakening and --fail-on-weakening.' ;;
+    stale-threshold-override) printf 'Remove or update the entries that the fallow log names, or remove failOnStaleThresholdOverride and --fail-on-stale-threshold-override.' ;;
   esac
 }
 

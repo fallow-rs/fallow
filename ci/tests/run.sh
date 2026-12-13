@@ -3168,6 +3168,24 @@ else
   fail "gitlab gate: guardrail-weakening exits 1" "got $GATE_STATUS"
 fi
 
+# #6347: no variable owns the stale-threshold-override gate either. The entry
+# exists only when health.failOnStaleThresholdOverride or
+# --fail-on-stale-threshold-override armed it.
+STALE_OVERRIDE_ENTRY='{"stale-threshold-override":{"status":"fail","enforced":true,"observed":1.0,"threshold":0.0,"threshold_label":"no-match"}}'
+ENVELOPE=$(gitlab_gate_envelope "$STALE_OVERRIDE_ENTRY")
+OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
+  MOCK_GATE_ENVELOPE="$ENVELOPE" \
+  FALLOW_COMMAND=health \
+  FALLOW_FAIL_ON_ISSUES=false)
+GATE_STATUS=$?
+assert_contains "$OUT" "ERROR: Fallow stale-threshold-override gate failed: 1 health.thresholdOverrides entr(ies) are out of date (level: no-match)." \
+  "gitlab gate: stale-threshold-override fails and names the level"
+if [ "$GATE_STATUS" = "1" ]; then
+  pass "gitlab gate: stale-threshold-override exits 1"
+else
+  fail "gitlab gate: stale-threshold-override exits 1" "got $GATE_STATUS"
+fi
+
 # A non-number observed or a label with other characters does not reach the
 # log, and the enforced failure still fails the pipeline.
 HOSTILE_WEAKENING='{"guardrail-weakening":{"status":"fail","enforced":true,"observed":"1\ninjected-line","threshold_label":"all\ninjected-label"}}'

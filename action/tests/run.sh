@@ -5375,6 +5375,20 @@ else
   fail "gate: guardrail-weakening exits 1" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 
+# #6347: no input owns the stale-threshold-override gate. The entry exists
+# only when `health.failOnStaleThresholdOverride` or
+# `--fail-on-stale-threshold-override` armed it.
+STALE_OVERRIDE_ENTRY='{"stale-threshold-override":{"status":"fail","enforced":true,"observed":2.0,"threshold":0.0,"threshold_label":"stale"}}'
+run_gate_analyze "$(gate_envelope "$STALE_OVERRIDE_ENTRY")" \
+  INPUT_COMMAND="health" INPUT_FAIL_ON_ISSUES="false"
+assert_contains "$GATE_STDOUT" "::error::Fallow stale-threshold-override gate failed: 2 health.thresholdOverrides entr(ies) are out of date (level: stale)." \
+  "gate: stale-threshold-override fails the job and names the level"
+if [ "$GATE_EXIT" = "1" ]; then
+  pass "gate: stale-threshold-override exits 1"
+else
+  fail "gate: stale-threshold-override exits 1" "got $GATE_EXIT: $GATE_STDOUT"
+fi
+
 # A non-number `observed` or a label with other characters does not reach a
 # workflow command, and the enforced failure still fails the job.
 HOSTILE_WEAKENING='{"guardrail-weakening":{"status":"fail","enforced":true,"observed":"1\n::warning::injected","threshold_label":"all\n::warning::label"}}'
