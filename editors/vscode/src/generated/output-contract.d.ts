@@ -1259,6 +1259,14 @@ export type CoverageInputFormat = ("istanbul" | "v8")
  */
 export type CoverageSourceConsistency = ("uniform" | "mixed")
 /**
+ * Which coverage evidence can raise a CRAP finding.
+ *
+ * Applies when a coverage map is loaded (`--coverage`, `FALLOW_COVERAGE`,
+ * `health.coverage`, or an auto-detected file). Without a map, every CRAP
+ * score is a static estimate and this setting has no effect.
+ */
+export type CrapCoverage = ("estimate" | "measured")
+/**
  * One health section that a run produced.
  *
  * A section is in [`HealthReport::sections`] when the run computed it and
@@ -1285,6 +1293,10 @@ export type ThresholdOverrideDimension = ("complexity" | "crap")
  * problem has no effect.
  */
 export type InlineThresholdProblemKind = ("missing_reason" | "missing_threshold" | "invalid_key" | "invalid_value" | "disabled")
+/**
+ * Why the coverage map gave no measured coverage for a function.
+ */
+export type CrapUnmatchedReason = ("file_not_in_map" | "function_not_in_map" | "template_inherited")
 /**
  * Discriminant for [`UntestedFileAction::kind`]. Mirrors the action types
  * emitted by `build_untested_file_actions`.
@@ -2544,7 +2556,7 @@ diff_risk_introduced: number
  * The key set is open. A name that a consumer does not recognize means "some
  * gate", not an error.
  *
- * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command.
+ * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `parse-error`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command.
  */
 export interface GateOutcomes {
 [k: string]: GateOutcome
@@ -9619,6 +9631,14 @@ inline_threshold_overrides?: InlineThresholdOverrideState[]
  */
 inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
 /**
+ * Functions whose estimated CRAP score reaches the threshold, but that
+ * the coverage map does not match. Present only when a coverage map is
+ * loaded and `health.crapCoverage` is `measured` or the
+ * unmatched-coverage gate is armed. An empty array then means that the
+ * map matched every such function. Limited to the scope of the findings.
+ */
+crap_unmatched?: (CrapUnmatchedFunction[] | null)
+/**
  * Project-wide vital signs (always computed from available data).
  */
 vital_signs?: (VitalSigns | null)
@@ -10316,6 +10336,12 @@ coverage_input_format?: (CoverageInputFormat | null)
  */
 coverage_source_consistency?: (CoverageSourceConsistency | null)
 /**
+ * `measured` when a coverage map is loaded and `health.crapCoverage` (or
+ * `--crap-coverage`) is `measured`: only a function that the map matches
+ * can raise a CRAP finding. Absent otherwise.
+ */
+crap_coverage?: (CrapCoverage | null)
+/**
  * Functions matched against the Istanbul coverage file, in Istanbul mode.
  */
 istanbul_matched?: (number | null)
@@ -10511,6 +10537,37 @@ problem: InlineThresholdProblemKind
  * The token with the problem, when one token has it.
  */
 token?: (string | null)
+}
+/**
+ * A function with an estimated CRAP score at or above the threshold that
+ * has no measured coverage.
+ */
+export interface CrapUnmatchedFunction {
+/**
+ * File that holds the function.
+ */
+path: string
+/**
+ * Function name.
+ */
+name: string
+/**
+ * 1-based line of the function.
+ */
+line: number
+/**
+ * 0-based column of the function.
+ */
+col: number
+/**
+ * Cyclomatic complexity that the CRAP formula used.
+ */
+cyclomatic: number
+/**
+ * CRAP score from the static coverage estimate.
+ */
+estimated_crap: number
+reason: CrapUnmatchedReason
 }
 /**
  * Project-wide vital signs: a fixed set of metrics for trend tracking.
@@ -16941,6 +16998,14 @@ inline_threshold_overrides?: InlineThresholdOverrideState[]
  */
 inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
 /**
+ * Functions whose estimated CRAP score reaches the threshold, but that
+ * the coverage map does not match. Present only when a coverage map is
+ * loaded and `health.crapCoverage` is `measured` or the
+ * unmatched-coverage gate is armed. An empty array then means that the
+ * map matched every such function. Limited to the scope of the findings.
+ */
+crap_unmatched?: (CrapUnmatchedFunction[] | null)
+/**
  * Project-wide vital signs (always computed from available data).
  */
 vital_signs?: (VitalSigns | null)
@@ -21741,6 +21806,14 @@ inline_threshold_overrides?: InlineThresholdOverrideState[]
  * comment has no effect.
  */
 inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
+/**
+ * Functions whose estimated CRAP score reaches the threshold, but that
+ * the coverage map does not match. Present only when a coverage map is
+ * loaded and `health.crapCoverage` is `measured` or the
+ * unmatched-coverage gate is armed. An empty array then means that the
+ * map matched every such function. Limited to the scope of the findings.
+ */
+crap_unmatched?: (CrapUnmatchedFunction[] | null)
 /**
  * Project-wide vital signs (always computed from available data).
  */
