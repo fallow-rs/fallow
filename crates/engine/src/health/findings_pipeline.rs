@@ -65,6 +65,8 @@ pub(super) struct HealthFindingsInput<'a> {
     /// same effective ceilings.
     pub(super) threshold_resolver: &'a ThresholdOverrideResolver,
     pub(super) score_output: Option<&'a scoring::FileScoreOutput>,
+    /// A coverage map was loaded for CRAP scoring.
+    pub(super) has_istanbul_coverage: bool,
     pub(super) source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
@@ -94,7 +96,8 @@ pub(super) fn prepare_health_findings(
         &mut collected.findings,
         &mut crap_ctx,
         unmatched_crap_collector(input),
-    );
+    )
+    .map(|functions| unmatched_in_diff(functions, input));
     let HealthFindingFinalizeResult {
         total_above_threshold,
         sev_critical,
@@ -144,14 +147,32 @@ pub(super) fn prepare_health_findings(
     })
 }
 
+/// Keep the unmatched functions that the diff touches, the same rule as for
+/// the complexity findings. Without a diff, keep every function.
+fn unmatched_in_diff(
+    functions: Vec<(fallow_output::CrapUnmatchedFunction, u32)>,
+    input: HealthFindingsInput<'_>,
+) -> Vec<fallow_output::CrapUnmatchedFunction> {
+    functions
+        .into_iter()
+        .filter(|(function, line_count)| {
+            input.diff_index.is_none_or(|diff_index| {
+                super::filters::unit_overlaps_diff(
+                    diff_index,
+                    &input.config.root,
+                    (&function.path, function.line, *line_count),
+                )
+            })
+        })
+        .map(|(function, _)| function)
+        .collect()
+}
+
 /// Build the collector for functions that a loaded coverage map does not
 /// match. Inactive without a map: every CRAP score is then an estimate, and
 /// `health.crapCoverage` has no effect.
 fn unmatched_crap_collector(input: HealthFindingsInput<'_>) -> UnmatchedCrapCollector {
-    let map_loaded = input
-        .score_output
-        .is_some_and(|output| output.coverage_input_format.is_some());
-    if !map_loaded {
+    if !input.has_istanbul_coverage {
         return UnmatchedCrapCollector::default();
     }
     let measured_only = input
@@ -230,7 +251,7 @@ fn apply_optional_crap_findings(
     findings: &mut Vec<ComplexityViolation>,
     ctx: &mut HealthCrapMergeContext<'_>,
     unmatched: UnmatchedCrapCollector,
-) -> Option<Vec<fallow_output::CrapUnmatchedFunction>> {
+) -> Option<Vec<(fallow_output::CrapUnmatchedFunction, u32)>> {
     let crap_unmatched = if ctx.enforce_crap
         && let Some(score_out) = ctx.score_output
     {

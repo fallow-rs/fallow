@@ -67,9 +67,9 @@ pub enum CrapUnmatchedReason {
     /// The coverage map has the file, but no entry for the function. The
     /// source can differ from the code that the coverage run measured.
     FunctionNotInMap,
-    /// An Angular template unit, which takes its estimate from the owning
-    /// component. A coverage map has no entry for a template unit, so the
-    /// unmatched-coverage gate does not count it.
+    /// A function in an Angular template file, which takes its estimate from
+    /// the owning component. A coverage map has no entry for a template file,
+    /// so the unmatched-coverage gate does not count it.
     TemplateInherited,
 }
 

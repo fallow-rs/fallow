@@ -47,6 +47,7 @@ struct HealthScopedFindingsInput<'a, R> {
     modules: &'a [crate::source::ModuleInfo],
     scope: &'a HealthScope<'a, R>,
     score_output: Option<&'a scoring::FileScoreOutput>,
+    has_istanbul_coverage: bool,
     threshold_resolver: &'a ThresholdOverrideResolver,
     source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
@@ -129,6 +130,7 @@ pub(super) fn prepare_health_core_sections<R>(
         modules,
         scope,
         score_output: analysis_data.score_output.as_ref(),
+        has_istanbul_coverage,
         threshold_resolver: &threshold_resolver,
         source_overrides,
     })?;
@@ -244,6 +246,7 @@ fn prepare_health_scoped_findings<R>(
         enforce_crap: input.scope.enforce_crap,
         threshold_resolver: input.threshold_resolver,
         score_output: input.score_output,
+        has_istanbul_coverage: input.has_istanbul_coverage,
         source_overrides: input.source_overrides,
     })
 }

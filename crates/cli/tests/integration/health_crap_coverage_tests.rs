@@ -122,6 +122,28 @@ fn measured_crap_coverage_skips_and_the_gate_fails_on_unmatched_functions() {
     assert_eq!(gate["status"], "fail");
     assert_eq!(gate["observed"], 1.0);
 
+    // A diff that touches only another file leaves the function out of the
+    // list and the gate, the same as the complexity findings.
+    std::fs::write(
+        root.join("entry.diff"),
+        "diff --git a/src/entry.js b/src/entry.js\n--- a/src/entry.js\n+++ b/src/entry.js\n@@ -2,0 +3,1 @@\n+// note\n",
+    )
+    .expect("write diff");
+    let (json, code) = health(
+        root,
+        &[
+            &with_map[..],
+            &["--fail-on-unmatched-coverage", "--diff-file", "entry.diff"],
+        ]
+        .concat(),
+    );
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(json["crap_unmatched"], serde_json::json!([]));
+    assert_eq!(
+        json["gate_outcomes"]["health-unmatched-coverage"]["status"],
+        "pass"
+    );
+
     // Without a coverage map, the gate fails and compares no number.
     let (json, code) = health(root, &["--fail-on-unmatched-coverage"]);
     assert_eq!(code, 1);

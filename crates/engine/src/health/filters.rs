@@ -30,15 +30,29 @@ pub(super) fn filter_complexity_findings_by_diff(
     root: &Path,
 ) {
     findings.retain(|finding| {
-        let Some(rel) = diff_index.key_for(&finding.path, root) else {
-            return true;
-        };
-        diff_index.range_overlaps_added(
-            &rel,
-            u64::from(finding.line),
-            finding_body_end_line(finding.line, finding.line_count),
+        unit_overlaps_diff(
+            diff_index,
+            root,
+            (&finding.path, finding.line, finding.line_count),
         )
     });
+}
+
+/// Whether the diff adds a line in the body of a unit, given as its path,
+/// start line and line count. A path outside the diff root is kept.
+pub(super) fn unit_overlaps_diff(
+    diff_index: &fallow_output::DiffIndex,
+    root: &Path,
+    (path, line, line_count): (&Path, u32, u32),
+) -> bool {
+    let Some(rel) = diff_index.key_for(path, root) else {
+        return true;
+    };
+    diff_index.range_overlaps_added(
+        &rel,
+        u64::from(line),
+        finding_body_end_line(line, line_count),
+    )
 }
 
 /// Drop hotspot entries whose file is not touched by the supplied diff.
