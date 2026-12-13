@@ -229,7 +229,7 @@ pub struct CombinedParams {
     /// not zero tolerance.
     pub dupes_threshold: Option<f64>,
 
-    /// Only report cross-directory duplicates in the dupes section.
+    /// Report only the clone groups with instances in two or more directories in the dupes section.
     pub dupes_skip_local: Option<bool>,
 
     /// Omit clone instances whose path is a symlink or lies under a symlinked
@@ -240,7 +240,7 @@ pub struct CombinedParams {
     /// Enable cross-language duplicate detection in the dupes section.
     pub dupes_cross_language: Option<bool>,
 
-    /// Exclude import declarations from clone detection. Defaults to the
+    /// Exclude imports, re-exports and top-level static `require` bindings from clone detection. Defaults to the
     /// project config.
     pub dupes_ignore_imports: Option<bool>,
 
@@ -301,7 +301,7 @@ pub struct ArchitectureParams {
     /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
     pub workspace: Option<String>,
 
-    /// Report only findings in files changed since this git ref.
+    /// Scope the findings to the files changed since this git ref.
     pub changed_since: Option<String>,
 
     /// Only import cycles.
@@ -589,7 +589,7 @@ pub struct FindDupesParams {
     /// config, or 0 if unset. 0 turns the gate off and is not zero tolerance.
     pub threshold: Option<f64>,
 
-    /// Only report cross-directory duplicates.
+    /// Report only the clone groups with instances in two or more directories.
     pub skip_local: Option<bool>,
 
     /// Omit clone instances whose path is a symlink or lies under a symlinked
@@ -600,9 +600,9 @@ pub struct FindDupesParams {
     /// Enable cross-language detection (strips TypeScript type annotations for TS/JS matching).
     pub cross_language: Option<bool>,
 
-    /// Exclude import declarations from clone detection. Defaults to `true`
-    /// (sorted import blocks are a formatting artifact, not copy-paste); set
-    /// `false` to count them again.
+    /// Exclude imports, re-exports and top-level static `require` bindings from clone detection. Defaults to the
+    /// project config, which excludes them when unset (sorted import blocks are
+    /// a formatting artifact, not copy-paste). Set `false` to count them again.
     pub ignore_imports: Option<bool>,
 
     /// Show a per-pattern breakdown for default duplicate ignores. `dupes`
@@ -1325,7 +1325,7 @@ pub struct TraceCloneParams {
     /// config, or 0 if unset. 0 turns the gate off and is not zero tolerance.
     pub threshold: Option<f64>,
 
-    /// Only report cross-directory duplicates.
+    /// Report only the clone groups with instances in two or more directories.
     pub skip_local: Option<bool>,
 
     /// Omit clone instances whose path is a symlink or lies under a symlinked
@@ -1336,9 +1336,9 @@ pub struct TraceCloneParams {
     /// Enable cross-language detection (strips TypeScript type annotations for TS/JS matching).
     pub cross_language: Option<bool>,
 
-    /// Exclude import declarations from clone detection. Defaults to `true`
-    /// (sorted import blocks are a formatting artifact, not copy-paste); set
-    /// `false` to count them again.
+    /// Exclude imports, re-exports and top-level static `require` bindings from clone detection. Defaults to the
+    /// project config, which excludes them when unset (sorted import blocks are
+    /// a formatting artifact, not copy-paste). Set `false` to count them again.
     pub ignore_imports: Option<bool>,
 
     /// Disable the incremental parse cache.

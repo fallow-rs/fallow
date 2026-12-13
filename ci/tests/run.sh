@@ -3634,7 +3634,7 @@ if [ "$ARCH_STATUS" = "2" ]; then
 else
   fail "gitlab architecture: a misspelled command exits 2" "got $ARCH_STATUS"
 fi
-assert_contains "$OUT" "Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (runs all)." \
+assert_contains "$OUT" "Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)." \
   "gitlab architecture: the invalid-command error lists architecture"
 
 assert_contains "$(grep -E '^  FALLOW_COMMAND:' "$DIR/../gitlab-ci.yml")" "architecture" \

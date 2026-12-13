@@ -52,7 +52,7 @@ pub struct CloneDetector {
     min_tokens: usize,
     /// Minimum clone size in lines.
     min_lines: usize,
-    /// Only report cross-directory duplicates.
+    /// Report only the clone groups with instances in two or more directories.
     skip_local: bool,
     /// Which identifier roles require a one-to-one mapping between clone instances.
     consistency_scope: ConsistencyScope,

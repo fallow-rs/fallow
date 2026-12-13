@@ -162,7 +162,12 @@ pub struct Cli {
     #[arg(short, long, global = true, help_heading = "Output")]
     pub quiet: bool,
 
-    /// Report only findings in files changed since this git ref (for example `main` or `HEAD~5`).
+    /// Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`).
+    ///
+    /// Project-level dependency findings and clone groups with one changed
+    /// instance stay in the report. With the default `new-only` gate,
+    /// `fallow audit` also keeps an unused file or export that the change made
+    /// unused.
     ///
     /// Replaces any per-package refs configured under `workspaces.changedSince`
     /// for this run. On `fallow list --entry-weight`, compares the eager
@@ -283,8 +288,9 @@ pub struct Cli {
     /// Save the current findings as a baseline file. Supported by bare
     /// `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other
     /// subcommands reject it. In bare combined mode, this saves the dead-code
-    /// baseline only; save the others with `fallow health --save-baseline` and
-    /// `fallow dupes --save-baseline`. The path must resolve inside the project
+    /// baseline only; save the others with
+    /// `fallow health --save-baseline health-baseline.json` and
+    /// `fallow dupes --save-baseline dupes-baseline.json`. The path must resolve inside the project
     /// root, its Git work tree, the CI workspace, or a temp directory.
     #[arg(
         hide_short_help = true,
@@ -655,7 +661,7 @@ pub struct Cli {
     #[arg(hide_short_help = true, long = "dupes-min-occurrences", global = true, value_parser = parse_min_occurrences, help_heading = "Duplication")]
     pub dupes_min_occurrences: Option<usize>,
 
-    /// Report only cross-directory clone groups in combined mode.
+    /// Report only the clone groups with instances in two or more directories in combined mode.
     #[arg(
         hide_short_help = true,
         long = "dupes-skip-local",
@@ -673,8 +679,8 @@ pub struct Cli {
     )]
     pub dupes_cross_language: bool,
 
-    /// Exclude imports and re-exports from duplicate detection in combined mode
-    /// (default). Pass `--dupes-no-ignore-imports` to include them.
+    /// Exclude imports, re-exports and top-level static `require` bindings
+    /// from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them.
     #[arg(
         hide_short_help = true,
         long = "dupes-ignore-imports",
@@ -683,8 +689,8 @@ pub struct Cli {
     )]
     pub dupes_ignore_imports: bool,
 
-    /// Include imports and re-exports in duplicate detection in combined mode,
-    /// overriding the default exclusion.
+    /// Include imports, re-exports and top-level static `require` bindings
+    /// in duplicate detection in combined mode, overriding the default exclusion.
     #[arg(
         hide_short_help = true,
         long = "dupes-no-ignore-imports",

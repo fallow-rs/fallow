@@ -447,7 +447,7 @@ validate_action_scalars
 
 case "$INPUT_COMMAND" in
   ""|dead-code|check|architecture|dupes|health|audit|security|fix) ;;
-  *) echo "::error::Invalid command: ${INPUT_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (runs all)."; exit 2 ;;
+  *) echo "::error::Invalid command: ${INPUT_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)."; exit 2 ;;
 esac
 
 if [ "$INPUT_COMMAND" = "audit" ] && { [ -n "${INPUT_BASELINE:-}" ] || [ -n "${INPUT_SAVE_BASELINE:-}" ]; }; then

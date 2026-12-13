@@ -93,9 +93,9 @@ Mute state is stored in the workspace, so it survives reload but does not bleed 
 | `fallow.duplication.minLines` | `5` | Minimum line count for a clone before it can be reported as duplicated code. |
 | `fallow.duplication.minOccurrences` | `2` | Minimum number of occurrences before a clone group is reported. Defaults to `2` (every duplicated pair). Raise to `3`+ to focus on widespread duplication and skip context-sensitive pairs. |
 | `fallow.duplication.mode` | `"mild"` | Detection mode: `strict`, `mild`, `weak`, or `semantic`. |
-| `fallow.duplication.skipLocal` | `false` | Only report duplicate code that appears across different directories. |
+| `fallow.duplication.skipLocal` | `false` | Report only the clone groups with instances in two or more directories. |
 | `fallow.duplication.crossLanguage` | `false` | Compare TypeScript and JavaScript files after stripping TypeScript type annotations. |
-| `fallow.duplication.ignoreImports` | `false` | Exclude import declarations from duplicate-code detection. |
+| `fallow.duplication.ignoreImports` | `true` | Exclude imports, re-exports and top-level static `require` bindings from duplicate-code detection. When unset, the project config decides. |
 | `fallow.duplication.ignoreSymlinks` | `false` | Omit clone instances whose path is a symlink or lies under a symlinked directory. When unset, the project config decides. |
 | `fallow.health.enabled` | `true` | Show the Fallow Health view (score and grade, complexity findings, hotspot candidates, refactoring candidates). When off, the Health view stays empty and no extra analysis runs. |
 | `fallow.health.hotspots` | `true` | Show git churn hotspots in the Health view. Refactoring targets still use git history when this is disabled. Hotspots require a git repository. |

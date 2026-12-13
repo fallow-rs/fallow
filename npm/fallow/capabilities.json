@@ -324,8 +324,8 @@
       "name": "--changed-since",
       "type": "string",
       "required": false,
-      "description": "Report only findings in files changed since this git ref (for example `main` or `HEAD~5`)",
-      "long_description": "Report only findings in files changed since this git ref (for example `main` or `HEAD~5`).\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run. On `fallow list --entry-weight`, compares the eager closure of each runtime entry with this ref instead. On `fallow list --affected-tests`, selects the tests for the files changed since this ref.",
+      "description": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`)",
+      "long_description": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`).\n\nProject-level dependency findings and clone groups with one changed instance stay in the report. With the default `new-only` gate, `fallow audit` also keeps an unused file or export that the change made unused.\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run. On `fallow list --entry-weight`, compares the eager closure of each runtime entry with this ref instead. On `fallow list --affected-tests`, selects the tests for the files changed since this ref.",
       "command_support": {
         "default": {
           "status": "supported"
@@ -623,7 +623,7 @@
       "name": "--save-baseline",
       "type": "string",
       "required": false,
-      "description": "Save the current findings as a baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this saves the dead-code baseline only; save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
+      "description": "Save the current findings as a baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, and `health`; other subcommands reject it. In bare combined mode, this saves the dead-code baseline only; save the others with `fallow health --save-baseline health-baseline.json` and `fallow dupes --save-baseline dupes-baseline.json`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory",
       "command_support": {
         "default": {
           "status": "rejected",
@@ -2491,7 +2491,7 @@
       "name": "--dupes-skip-local",
       "type": "bool",
       "required": false,
-      "description": "Report only cross-directory clone groups in combined mode",
+      "description": "Report only the clone groups with instances in two or more directories in combined mode",
       "possible_values": [
         "true",
         "false"
@@ -2575,7 +2575,7 @@
       "name": "--dupes-ignore-imports",
       "type": "bool",
       "required": false,
-      "description": "Exclude imports and re-exports from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them",
+      "description": "Exclude imports, re-exports and top-level static `require` bindings from duplicate detection in combined mode (default). Pass `--dupes-no-ignore-imports` to include them",
       "possible_values": [
         "true",
         "false"
@@ -2617,7 +2617,7 @@
       "name": "--dupes-no-ignore-imports",
       "type": "bool",
       "required": false,
-      "description": "Include imports and re-exports in duplicate detection in combined mode, overriding the default exclusion",
+      "description": "Include imports, re-exports and top-level static `require` bindings in duplicate detection in combined mode, overriding the default exclusion",
       "possible_values": [
         "true",
         "false"
@@ -4598,7 +4598,7 @@
           "name": "--skip-local",
           "type": "bool",
           "required": false,
-          "description": "Only report clone groups that span multiple directories",
+          "description": "Report only the clone groups with instances in two or more directories",
           "possible_values": [
             "true",
             "false"
@@ -4628,7 +4628,7 @@
           "name": "--no-ignore-imports",
           "type": "bool",
           "required": false,
-          "description": "Include imports and re-exports in clone detection, overriding the default exclusion",
+          "description": "Include imports, re-exports and top-level static `require` bindings in clone detection, overriding the default exclusion",
           "possible_values": [
             "true",
             "false"

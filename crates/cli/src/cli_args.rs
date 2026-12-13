@@ -810,7 +810,7 @@ pub enum Command {
         #[arg(long, help_heading = "Detection", value_parser = parse_min_occurrences)]
         min_occurrences: Option<usize>,
 
-        /// Only report clone groups that span multiple directories.
+        /// Report only the clone groups with instances in two or more directories.
         #[arg(long, help_heading = "Detection")]
         skip_local: bool,
 
@@ -825,8 +825,8 @@ pub enum Command {
         #[arg(long, help_heading = "Detection")]
         ignore_imports: bool,
 
-        /// Include imports and re-exports in clone detection, overriding the
-        /// default exclusion.
+        /// Include imports, re-exports and top-level static `require` bindings
+        /// in clone detection, overriding the default exclusion.
         #[arg(long, help_heading = "Detection", conflicts_with = "ignore_imports")]
         no_ignore_imports: bool,
 
