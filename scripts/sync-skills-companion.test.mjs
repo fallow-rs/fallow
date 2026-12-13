@@ -91,6 +91,20 @@ const manifestFiles = (versions) => ({
   [MANIFESTS[3]]: `{\n  "name": "fallow",\n  "version": "${versions[4] ?? versions[0]}"\n}\n`,
 });
 
+const MOD_MANIFEST = "fallow-mod/.claude-plugin/plugin.json";
+
+/** A companion that also ships the Claude-only `fallow-mod` plugin: a second marketplace entry and its manifest. */
+const addModPlugin = (skills, version = OLD_VERSION) => {
+  const marketplace = JSON.parse(readFileSync(join(skills, MANIFESTS[2]), "utf8"));
+  marketplace.plugins.push({ name: "fallow-mod", version });
+  write(skills, {
+    [MANIFESTS[2]]: `${JSON.stringify(marketplace, null, 2)}\n`,
+    [MOD_MANIFEST]: `{\n  "name": "fallow-mod",\n  "version": "${version}"\n}\n`,
+  });
+  commitAll(skills, "feat: add the mod plugin");
+  git(skills, "push", "-q", "origin", "main");
+};
+
 const versionsOf = (skills) => {
   const codex = JSON.parse(readFileSync(join(skills, MANIFESTS[0]), "utf8"));
   const claude = JSON.parse(readFileSync(join(skills, MANIFESTS[1]), "utf8"));
@@ -398,6 +412,41 @@ test(
       git(fixture.skills, "log", "-1", "--format=%s"),
     );
     assert.equal(args[args.indexOf("--title") + 1], "docs: it's $HOME `id` second line");
+  }),
+);
+
+test(
+  "a sync raises the versions of the fallow-mod plugin too",
+  withFixture((fixture) => {
+    addModPlugin(fixture.skills);
+    changeSkill(fixture, "two\n", "fix: update the reference (#42)");
+
+    const { code, output } = sync(fixture);
+    assert.equal(code, 0, output);
+
+    const skills = fixture.skills;
+    const marketplace = JSON.parse(readFileSync(join(skills, MANIFESTS[2]), "utf8"));
+    assert.deepEqual(
+      marketplace.plugins.map((plugin) => plugin.version),
+      [NEW_VERSION, NEW_VERSION],
+    );
+    assert.equal(JSON.parse(readFileSync(join(skills, MOD_MANIFEST), "utf8")).version, NEW_VERSION);
+    assert.deepEqual(versionsOf(skills), Array(5).fill(NEW_VERSION));
+    assert.equal(git(skills, "status", "--porcelain"), "");
+  }),
+);
+
+test(
+  "refuses a fallow-mod version that differs from the other manifests",
+  withFixture((fixture) => {
+    addModPlugin(fixture.skills, "1.2.0");
+    changeSkill(fixture, "two\n", "fix: update the reference (#42)");
+    const before = companionState(fixture.skills);
+
+    const { code, output } = sync(fixture);
+    assert.equal(code, 1);
+    assert.match(output, /versions differ/u);
+    assert.deepEqual(companionState(fixture.skills), before);
   }),
 );
 

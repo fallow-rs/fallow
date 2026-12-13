@@ -50,13 +50,32 @@ const ORIGIN_MAIN = "refs/remotes/origin/main";
 const SHORT_SHA_LENGTH = 12;
 const OLD_VERSION_ARG = "<old version>";
 
-/** Each companion file that holds the plugin version, with its count of version fields. */
-const VERSION_FILES = [
-  { path: "fallow/.codex-plugin/plugin.json", count: 1 },
-  { path: "fallow/.claude-plugin/plugin.json", count: 1 },
-  { path: ".claude-plugin/marketplace.json", count: 2 },
-  { path: "fallow/.cursor-plugin/plugin.json", count: 1 },
+const MARKETPLACE = ".claude-plugin/marketplace.json";
+/** The plugin manifests that each companion has. Each holds one version field. */
+const PLUGIN_MANIFESTS = [
+  "fallow/.codex-plugin/plugin.json",
+  "fallow/.claude-plugin/plugin.json",
+  "fallow/.cursor-plugin/plugin.json",
 ];
+/** The manifest of the Claude-only `fallow-mod` plugin. A companion before that plugin has none. */
+const MOD_MANIFEST = "fallow-mod/.claude-plugin/plugin.json";
+
+const readJson = (companion, path) => JSON.parse(readFileSync(join(companion, path), "utf8"));
+
+/**
+ * Each companion file that holds the plugin version, with its count of version fields. The
+ * marketplace holds its own version and one version for each plugin that it lists.
+ */
+const versionFiles = (companion) => {
+  const plugins = readJson(companion, MARKETPLACE).plugins;
+  const manifests = existsSync(join(companion, MOD_MANIFEST))
+    ? [...PLUGIN_MANIFESTS, MOD_MANIFEST]
+    : PLUGIN_MANIFESTS;
+  return [
+    ...manifests.map((path) => ({ path, count: 1 })),
+    { path: MARKETPLACE, count: 1 + (Array.isArray(plugins) ? plugins.length : 0) },
+  ];
+};
 
 /**
  * The checks of the companion validate workflow that run locally without
@@ -236,16 +255,13 @@ const checkoutPin = (git, repoRoot, pin) => {
   }
 };
 
-const readVersion = (companion) => {
-  const [codex, claude, marketplace] = VERSION_FILES.map(({ path }) =>
-    JSON.parse(readFileSync(join(companion, path), "utf8")),
-  );
-  const versions = [
-    codex.version,
-    claude.version,
-    marketplace.metadata?.version,
-    marketplace.plugins?.[0]?.version,
-  ];
+const readVersion = (companion, files) => {
+  const versions = files.flatMap(({ path }) => {
+    const json = readJson(companion, path);
+    if (path !== MARKETPLACE) return [json.version];
+    const plugins = Array.isArray(json.plugins) ? json.plugins : [];
+    return [json.metadata?.version, ...plugins.map((plugin) => plugin?.version)];
+  });
   if (new Set(versions).size !== 1) {
     throw new Refusal(
       `the companion versions differ: ${versions.join(", ")}. Make them equal first.`,
@@ -415,7 +431,8 @@ const syncCompanion = ({ options, repoRoot, env, skipChecks, log, git }) => {
       log(`${PREFIX}: nothing to sync. The companion matches ${pin}.`);
       return 0;
     }
-    const version = readVersion(companion);
+    const files = versionFiles(companion);
+    const version = readVersion(companion, files);
     const lockFile = join(companion, SOURCE_LOCK);
     const oldPin = JSON.parse(readFileSync(lockFile, "utf8")).commit;
     const message =
@@ -435,7 +452,7 @@ const syncCompanion = ({ options, repoRoot, env, skipChecks, log, git }) => {
 
     // Check every value to replace before the first write, so a refusal
     // leaves the companion clean.
-    for (const { path, count } of VERSION_FILES) {
+    for (const { path, count } of files) {
       expectValueCount(join(companion, path), "version", version.old, count);
     }
     expectValueCount(lockFile, "commit", oldPin, 1);
@@ -443,7 +460,7 @@ const syncCompanion = ({ options, repoRoot, env, skipChecks, log, git }) => {
     for (const { canonical, published } of pairs) {
       runVendor(canonical, published);
     }
-    for (const { path, count } of VERSION_FILES) {
+    for (const { path, count } of files) {
       replaceValue(join(companion, path), "version", version.old, version.next, count);
     }
     replaceValue(lockFile, "commit", oldPin, pin, 1);
@@ -453,7 +470,7 @@ const syncCompanion = ({ options, repoRoot, env, skipChecks, log, git }) => {
     // `git ls-files`, so it does not see a new file that is still untracked.
     const paths = [
       ...pairs.map(({ published }) => relative(companion, published)),
-      ...VERSION_FILES.map(({ path }) => path),
+      ...files.map(({ path }) => path),
       SOURCE_LOCK,
       ...builds,
     ];
