@@ -381,7 +381,7 @@ impl HealthGateOptions {
     /// a flag set one, else the `health.failOnStaleThresholdOverride` key.
     /// `None` when the gate is off.
     #[must_use]
-    pub fn stale_threshold_override_level(
+    fn stale_threshold_override_level(
         &self,
         health: &fallow_config::HealthConfig,
     ) -> Option<fallow_config::StaleThresholdOverrideLevel> {
