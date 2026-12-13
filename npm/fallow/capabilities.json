@@ -1725,7 +1725,12 @@
             "command": "doctor"
           },
           {
-            "status": "supported",
+            "status": "supported_with_formats",
+            "formats": [
+              "json",
+              "human"
+            ],
+            "message": "`fallow coverage analyze` writes a report only with <formats>, so use one of these formats with `--output-file`.",
             "command": "coverage analyze"
           },
           {

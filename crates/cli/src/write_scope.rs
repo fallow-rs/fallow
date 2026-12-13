@@ -129,7 +129,9 @@ fn is_existing_special_file(path: &Path) -> bool {
 
 /// `--output-file` and `--json-file` are opened, and so truncated, before the
 /// command reads its inputs. An output file that is one of those inputs would
-/// erase the input before it is parsed, so refuse it up front.
+/// erase the input before it is parsed, so refuse it up front. An output file
+/// inside an input folder, such as a folder of runtime coverage captures,
+/// would be read as one more input, so refuse that too.
 fn report_input_alias_error(cli: &Cli) -> Option<String> {
     let inputs = read_inputs(cli);
     [
@@ -140,15 +142,56 @@ fn report_input_alias_error(cli: &Cli) -> Option<String> {
     .find_map(|(output_flag, output)| {
         let output = output?;
         inputs.iter().find_map(|(flag, input)| {
-            same_file(input, output).then(|| {
-                format!(
+            if same_file(input, output) {
+                Some(format!(
                     "{output_flag} {} is the same file as {flag} {}. Write the report to another file, so that the input stays readable.",
                     output.display(),
                     input.display()
-                )
-            })
+                ))
+            } else {
+                inside_folder(input, output).then(|| format!(
+                    "{output_flag} {} is inside the folder of {flag} {}. Write the report outside that folder, so that the command does not read the report as an input.",
+                    output.display(),
+                    input.display()
+                ))
+            }
         })
     })
+}
+
+/// Whether `output` resolves to a path below the existing folder `input`.
+fn inside_folder(input: &Path, output: &Path) -> bool {
+    if !input.is_dir() {
+        return false;
+    }
+    let (Ok(folder), Ok(absolute)) = (std::fs::canonicalize(input), std::path::absolute(output))
+    else {
+        return false;
+    };
+    resolve_step_by_step(&absolute).starts_with(folder)
+}
+
+/// The `--runtime-coverage` path of the commands that read a local runtime
+/// coverage capture.
+fn runtime_coverage_input(cli: &Cli) -> Option<&Path> {
+    match cli.command.as_ref()? {
+        Command::Health {
+            runtime_coverage, ..
+        }
+        | Command::Audit {
+            runtime_coverage, ..
+        }
+        | Command::Security {
+            runtime_coverage, ..
+        }
+        | Command::Coverage {
+            subcommand:
+                crate::cli_args::CoverageCli::Analyze {
+                    runtime_coverage, ..
+                },
+        } => runtime_coverage.as_deref(),
+        _ => None,
+    }
 }
 
 /// The files that the command line names for the run to read.
@@ -162,6 +205,7 @@ fn read_inputs(cli: &Cli) -> Vec<(&'static str, &Path)> {
         ("--coverage", cli.coverage.as_deref()),
         ("--dupes-baseline", cli.dupes_baseline.as_deref()),
         ("--health-baseline", cli.health_baseline.as_deref()),
+        ("--runtime-coverage", runtime_coverage_input(cli)),
     ]
     .into_iter()
     .filter_map(|(flag, path)| Some((flag, path?)))
