@@ -71,7 +71,7 @@ pub struct DupesOverrides {
     /// (default `false`); `Some(false)` is the explicit opt-out.
     pub ignore_symlinks: Option<bool>,
     pub cross_language: bool,
-    /// Exclude import declarations from clone detection. `None` defers to the
+    /// Exclude imports, re-exports and top-level static `require` bindings from clone detection. `None` defers to the
     /// config value (which defaults to `true`); `Some(false)` is the explicit
     /// opt-out.
     pub ignore_imports: Option<bool>,

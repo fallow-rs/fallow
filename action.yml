@@ -8,7 +8,7 @@ branding:
 
 inputs:
   command:
-    description: 'Command to run: dead-code (unused code), architecture (import cycles, boundaries and policy rules), dupes (code duplication), health (complexity), audit (changed-code check), security (security candidates), fix (auto-remove unused code). Default runs all analyses. Legacy alias: check = dead-code.'
+    description: 'Selects the command that the action runs. The analysis commands are dead-code (unused code), architecture (import cycles, boundaries and policy rules), dupes (code duplication) and health (complexity). The other commands are audit (changed-code check), security (security candidates) and fix (preview or apply fixes for unused code). An empty value runs dead-code, dupes and health in one combined run. The combined run does not run audit, security or fix. The legacy alias check is the same as dead-code.'
     required: false
     default: ''
   root:
@@ -47,17 +47,17 @@ inputs:
     required: false
     default: 'true'
   changed-since:
-    description: 'Only report findings in files changed since this git ref (requires fetch-depth: 0)'
+    description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'
     required: false
   auto-changed-since:
-    description: 'Automatically scope analysis to changed files in PR context using the base SHA (requires fetch-depth: 0). Ignored when changed-since is explicitly set.'
+    description: 'In a pull request, the action uses the PR base SHA as changed-since. A shallow checkout works: the action fetches the base commit when it needs it. The action ignores this input when changed-since is set.'
     required: false
     default: 'true'
   baseline:
-    description: 'Path to baseline file for comparison. Used by dead-code, architecture, dupes, health and the combined run. On the combined run it holds the dead-code baseline only: use health-baseline and dupes-baseline for the other two analyses. The fix, audit and security commands reject it with exit 2 (audit uses dead-code-baseline, health-baseline and dupes-baseline).'
+    description: 'Path to baseline file for comparison. The dead-code, architecture, dupes and health commands and the combined run use this input. On the combined run it holds the dead-code baseline only: use health-baseline and dupes-baseline for the other two analyses. The fix, audit and security commands reject it with exit 2 (audit uses dead-code-baseline, health-baseline and dupes-baseline).'
     required: false
   save-baseline:
-    description: 'Save the current findings as a baseline file. Used by dead-code, architecture, dupes, health and the combined run. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The fix, audit and security commands reject it with exit 2.'
+    description: 'Save the current findings as a baseline file. The dead-code, architecture, dupes and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow dupes --save-baseline dupes-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
     description: 'Fail the job when the loaded baseline has entries that match nothing this run. The staleness warning itself needs no input: any run that loads a baseline reports it, and a run scoped to changed files re-reads the baseline over the whole project first, because a scoped run cannot judge a whole-project baseline. This input only decides whether that verdict fails the job. A baseline that the baselines section of the fallow config names counts the same as the baseline input. On the combined run it also judges health-baseline and dupes-baseline, and the health and dupes keys of that section. When the run still cannot judge the baseline (`production`, `workspace`, `changed-workspaces`, or a positional path passed through `args`) it warns and stands down instead of passing silently. Independent of `fail-on-issues`.'
@@ -166,7 +166,7 @@ inputs:
     required: false
     default: 'false'
   ignore-imports:
-    description: 'Exclude import declarations from duplication detection (dupes command). `true` passes `--ignore-imports`. `false` keeps the config value `duplicates.ignoreImports`, which excludes imports by default.'
+    description: 'Exclude imports, re-exports and top-level static `require` bindings from duplication detection (dupes command). `true` passes `--ignore-imports`. `false` keeps the config value `duplicates.ignoreImports`, which excludes them by default.'
     required: false
     default: 'false'
   # Workspace
@@ -236,7 +236,7 @@ inputs:
     description: 'Minimum commits for a file to appear in hotspot ranking (health command, default: 3)'
     required: false
   score:
-    description: 'Compute health score (0-100 with letter grade). Enables the health delta header in PR comments. Works with health and bare command (all analyses).'
+    description: 'Compute health score (0-100 with letter grade). Enables the health delta header in PR comments. The health command and the combined run (empty command) use this input.'
     required: false
     default: 'false'
   min-severity:
@@ -289,10 +289,10 @@ inputs:
     description: 'Path to a dead-code baseline for the audit command.'
     required: false
   health-baseline:
-    description: 'Path to a health baseline for the audit command and the combined run (empty command). Create it with `fallow health --save-baseline`. On the combined run the baseline input holds the dead-code baseline only, so pass the health baseline here. Other commands ignore it.'
+    description: 'Path to a health baseline for the audit command and the combined run (empty command). Create it with `fallow health --save-baseline health-baseline.json`. On the combined run the baseline input holds the dead-code baseline only, so pass the health baseline here. Other commands ignore it.'
     required: false
   dupes-baseline:
-    description: 'Path to a duplication baseline for the audit command and the combined run (empty command). Create it with `fallow dupes --save-baseline`. On the combined run the baseline input holds the dead-code baseline only, so pass the duplication baseline here. Other commands ignore it.'
+    description: 'Path to a duplication baseline for the audit command and the combined run (empty command). Create it with `fallow dupes --save-baseline dupes-baseline.json`. On the combined run the baseline input holds the dead-code baseline only, so pass the duplication baseline here. Other commands ignore it.'
     required: false
   # Regression detection
   fail-on-regression:

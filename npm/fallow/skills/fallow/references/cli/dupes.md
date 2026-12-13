@@ -14,10 +14,10 @@ By default, `fallow dupes` skips generated framework and tool output matching `*
 | `--min-tokens` | `string` | - | Minimum token count for a clone group. Defaults to the config file value, or `50` if unset |
 | `--min-lines` | `string` | - | Minimum line count for a clone group. Defaults to the config file value, or `5` if unset |
 | `--min-occurrences` | `string` | - | Minimum number of instances before reporting a clone group. Raise this to skip pair-only clones and focus on wider duplication. Defaults to the config file value, or `2` if unset |
-| `--skip-local` | `bool` | `false` | Only report clone groups that span multiple directories |
+| `--skip-local` | `bool` | `false` | Report only the clone groups with instances in two or more directories |
 | `--cross-language` | `bool` | `false` | Enable cross-language detection by stripping TypeScript type annotations to match TS and JS files |
 | `--ignore-imports` | `bool` | `false` | Exclude imports, re-exports, and top-level static `require` bindings from clone detection (default). Pass `--no-ignore-imports` to include them |
-| `--no-ignore-imports` | `bool` | `false` | Include imports and re-exports in clone detection, overriding the default exclusion |
+| `--no-ignore-imports` | `bool` | `false` | Include imports, re-exports and top-level static `require` bindings in clone detection, overriding the default exclusion |
 | `--ignore-symlinks` | `bool` | `false` | Exclude clone instances whose path is a symlink or inside a symlinked directory. Clone groups with fewer than two remaining instances are omitted; without this flag, JSON output marks them with `is_symlink: true` |
 | `--no-ignore-symlinks` | `bool` | `false` | Include symlinked clone instances, overriding `duplicates.ignoreSymlinks: true` in the config file |
 | `--top` | `string` | - | Show only the N highest-ranked clone groups, ranked by size, instance count, and spread. `clone_families[]` narrows to the remaining groups while `stats` still covers the full project (`clone_groups_shown` and `clone_groups_omitted` report the split). Rejected with exit code 2 alongside `--group-by`, which computes per-bucket stats over all clone groups |

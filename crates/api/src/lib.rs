@@ -1020,7 +1020,7 @@ pub struct DuplicationOptions {
     /// Maximum allowed duplication percentage before the gate fails; 0 means
     /// no limit. `None` defers to the project config.
     pub threshold: Option<f64>,
-    /// Only report cross-directory duplicates. `None` defers to the project
+    /// Report only the clone groups with instances in two or more directories. `None` defers to the project
     /// config.
     pub skip_local: Option<bool>,
     /// Omit clone instances whose path is a symlink or lies under a symlinked

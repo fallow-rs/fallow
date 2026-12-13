@@ -57,7 +57,7 @@
 #       FALLOW_REVIEW: "true"
 #       FALLOW_REVIEW_GUIDANCE: "true"
 #
-#   # Incremental: only report issues in changed files
+#   # Incremental: scope the findings to the changed files
 #   fallow:
 #     extends: .fallow
 #     variables:
@@ -101,7 +101,7 @@ variables:
   # Core
   FALLOW_VERSION: ""             # Empty reads package.json fallow dependency, then falls back to latest. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
   FALLOW_SKIP_INSTALL: ""        # "true" skips `npm install -g fallow` and uses the fallow already on PATH (e.g. a pnpm-catalog pin installed by a prior `pnpm install`). Fails fast if no fallow is found. Type-aware analysis then needs `fallow-type-aware` at the same version in that install.
-  FALLOW_COMMAND: ""            # dead-code, architecture, dupes, health, audit, security, fix, or empty (runs all)
+  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, dupes, health, audit, security or fix. An empty value runs dead-code, dupes and health in one combined run, without audit, security or fix
   FALLOW_ROOT: "."
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
@@ -154,11 +154,11 @@ variables:
   # updating, or deleting them.
 
   # Diff-based filtering
-  FALLOW_CHANGED_SINCE: ""      # Git ref that scopes the run to changed files (auto-set in MR context)
+  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix
   FALLOW_BASELINE: ""           # Path to a baseline file; only findings absent from it are reported. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
-  FALLOW_HEALTH_BASELINE: ""    # Bare run only (empty FALLOW_COMMAND): a baseline from fallow health --save-baseline. On the bare run FALLOW_BASELINE holds the dead-code baseline only. Other commands ignore it; audit uses FALLOW_AUDIT_HEALTH_BASELINE
-  FALLOW_DUPES_BASELINE: ""     # Bare run only (empty FALLOW_COMMAND): a baseline from fallow dupes --save-baseline. Other commands ignore it; audit uses FALLOW_AUDIT_DUPES_BASELINE
+  FALLOW_HEALTH_BASELINE: ""    # Bare run only (empty FALLOW_COMMAND): a baseline from fallow health --save-baseline health-baseline.json. On the bare run FALLOW_BASELINE holds the dead-code baseline only. Other commands ignore it; audit uses FALLOW_AUDIT_HEALTH_BASELINE
+  FALLOW_DUPES_BASELINE: ""     # Bare run only (empty FALLOW_COMMAND): a baseline from fallow dupes --save-baseline dupes-baseline.json. Other commands ignore it; audit uses FALLOW_AUDIT_DUPES_BASELINE
   FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Fail the pipeline when FALLOW_BASELINE has entries that match nothing this run. On the bare run it also judges FALLOW_HEALTH_BASELINE and FALLOW_DUPES_BASELINE. The staleness warning needs no variable: any run that loads a baseline reports it, and a run scoped to changed files re-reads the baseline over the whole project first, because a scoped run cannot judge a whole-project baseline. This variable only decides whether that verdict fails the pipeline. A baseline that the baselines section of the fallow config names counts the same as FALLOW_BASELINE. Independent of FALLOW_FAIL_ON_ISSUES.
 
   # Workspace / monorepo
@@ -177,9 +177,9 @@ variables:
   FALLOW_MIN_TOKENS: ""         # Minimum token count for a clone group
   FALLOW_MIN_LINES: ""          # Minimum line count for a clone group
   FALLOW_THRESHOLD: ""          # Fail if duplication exceeds this %
-  FALLOW_SKIP_LOCAL: "false"    # Only report clone groups with instances in different directories
+  FALLOW_SKIP_LOCAL: "false"    # Report only the clone groups with instances in two or more directories
   FALLOW_CROSS_LANGUAGE: "false" # Strip TypeScript type annotations to find clone groups across TypeScript and JavaScript files
-  FALLOW_IGNORE_IMPORTS: "false" # Exclude import declarations from duplication detection
+  FALLOW_IGNORE_IMPORTS: "false" # Exclude imports, re-exports and top-level static `require` bindings from duplication detection
 
   # Health specific
   FALLOW_MAX_CYCLOMATIC: ""
@@ -208,8 +208,8 @@ variables:
   FALLOW_AUDIT_GATE: ""                 # new-only or all
   FALLOW_AUDIT_WORSENED: ""             # warn, error or off: effect of an inherited complexity finding that got worse
   FALLOW_AUDIT_DEAD_CODE_BASELINE: ""   # Baseline from fallow dead-code --save-baseline
-  FALLOW_AUDIT_HEALTH_BASELINE: ""      # Baseline from fallow health --save-baseline
-  FALLOW_AUDIT_DUPES_BASELINE: ""       # Baseline from fallow dupes --save-baseline
+  FALLOW_AUDIT_HEALTH_BASELINE: ""      # Baseline from fallow health --save-baseline health-baseline.json
+  FALLOW_AUDIT_DUPES_BASELINE: ""       # Baseline from fallow dupes --save-baseline dupes-baseline.json
 
   # Security specific
   FALLOW_SECURITY_GATE: ""       # new or newly-reachable
@@ -522,7 +522,7 @@ variables:
       # ── Validate inputs ──────────────────────────────────────────────
       case "$FALLOW_COMMAND" in
         ""|dead-code|check|architecture|dupes|health|audit|security|fix) ;;
-        *) echo "ERROR: Invalid command: ${FALLOW_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (runs all)."; exit 2 ;;
+        *) echo "ERROR: Invalid command: ${FALLOW_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)."; exit 2 ;;
       esac
       if [ "$FALLOW_COMMAND" = "audit" ] && { [ -n "$FALLOW_BASELINE" ] || [ -n "$FALLOW_SAVE_BASELINE" ]; }; then
         echo "ERROR: The audit command does not support FALLOW_BASELINE/FALLOW_SAVE_BASELINE. Use FALLOW_AUDIT_DEAD_CODE_BASELINE, FALLOW_AUDIT_HEALTH_BASELINE, or FALLOW_AUDIT_DUPES_BASELINE instead."

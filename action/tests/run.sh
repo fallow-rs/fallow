@@ -6254,7 +6254,7 @@ if [ "$ARCH_EXIT" -eq 2 ]; then
 else
   fail "architecture: a misspelled command exits 2" "exit $ARCH_EXIT"
 fi
-assert_contains "$ARCH_STDOUT" "Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (runs all)." \
+assert_contains "$ARCH_STDOUT" "Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)." \
   "architecture: the invalid-command error lists architecture"
 
 # Legacy jq renderers: the envelope is dead-code, so the dead-code renderers
