@@ -28,6 +28,7 @@ pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "convex",
     "docusaurus",
     "egg",
+    "eleventy",
     "electron",
     "ember",
     "eve",

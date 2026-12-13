@@ -823,6 +823,8 @@ mod issue_843_nestjs_lifecycle;
 #[path = "integration_test/nestjs_trpc_interfaces.rs"]
 mod nestjs_trpc_interfaces;
 
+#[path = "integration_test/eleventy_plugin.rs"]
+mod eleventy_plugin;
 #[path = "integration_test/external_override_class_members.rs"]
 mod external_override_class_members;
 #[path = "integration_test/flue_plugin.rs"]

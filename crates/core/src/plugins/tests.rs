@@ -364,6 +364,7 @@ fn plugins_with_resolve_config_have_config_patterns() {
         &stryker::StrykerPlugin,
         &wuchale::WuchalePlugin,
         &paraglide::ParaglidePlugin,
+        &eleventy::EleventyPlugin,
         &rollup::RollupPlugin,
         &sveltekit::SvelteKitPlugin,
         &prettier::PrettierPlugin,
@@ -391,6 +392,7 @@ fn plugin_tooling_deps_include_enabler_package() {
         &stryker::StrykerPlugin,
         &wuchale::WuchalePlugin,
         &paraglide::ParaglidePlugin,
+        &eleventy::EleventyPlugin,
         &contentlayer::ContentlayerPlugin,
     ];
     for plugin in plugins {
