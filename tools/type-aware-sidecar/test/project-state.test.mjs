@@ -110,19 +110,16 @@ test("classifies unproven Svelte export stars", () => {
   assert.equal(state.reasonCode, "svelte-virtual-module-exports");
 });
 
-test("keeps external declaration diagnostics blocking without skipLibCheck", () => {
-  const state = inspectProject(
-    {
-      ...EXTERNAL_BIND_DIAGNOSTIC,
-      "src/index.ts": [
-        'import "external";',
-        'import Button from "./button.svelte";',
-        "export { Button };",
-        "",
-      ].join("\n"),
-    },
-    { skipLibCheck: false },
-  );
+test("keeps external declaration diagnostics blocking without a Svelte named-export gap", () => {
+  const state = inspectProject({
+    ...EXTERNAL_BIND_DIAGNOSTIC,
+    "src/index.ts": [
+      'import "external";',
+      'import Button from "./button.svelte";',
+      "export { Button };",
+      "",
+    ].join("\n"),
+  });
 
   assert.equal(state.status, "unavailable");
   assert.equal(state.reasonCode, "blocking-diagnostics");
@@ -138,21 +135,42 @@ const externalPackage = (declaration) => ({
   }),
 });
 
-const DUPLICATE_TYPE_DECLARATION = [
-  "export type Options = { a: string };",
-  "export type Options = { b: string };",
+const IDENTICAL_DUPLICATE = [
+  "type Pick2<A, B> = A;",
+  "export type Options = Pick2<{ a: string }, { b: string }>;",
+  "export type Options = Pick2<{ a: string }, { b: string }>;",
+  "export declare const value: number;",
+  "",
+].join("\n");
+
+// Two aliases with different targets: a project call through `choose` binds
+// to the members of one class or the other, depending on the alias order.
+const CONFLICTING_DUPLICATE = [
+  "type Target<A, B> = A;",
+  "type Target<A, B> = B;",
+  "export declare function choose<A, B>(a: A, b: B): Target<A, B>;",
   "export declare const value: number;",
   "",
 ].join("\n");
 
 const IMPORTS_EXTERNAL = { "src/index.ts": 'export { value } from "external";\n' };
 
-// A duplicate identifier in a dependency declaration file is a bind error that
-// `tsc` does not report under `skipLibCheck`
+const CALLS_CHOOSE = {
+  "src/index.ts": [
+    'import { choose } from "external";',
+    "export class A { run() {} }",
+    "export class B { run() {} }",
+    "choose(new A(), new B()).run();",
+    "",
+  ].join("\n"),
+};
+
+// `cloudflare@5.2.0` declares `FileFromPathOptions` two times with the same
+// text. `tsc` does not report it under `skipLibCheck`
 // (https://github.com/fallow-rs/fallow/issues/6367).
-test("ignores external declaration bind diagnostics under skipLibCheck", () => {
+test("ignores identical duplicate declarations in a dependency under skipLibCheck", () => {
   const state = inspectProject({
-    ...externalPackage(DUPLICATE_TYPE_DECLARATION),
+    ...externalPackage(IDENTICAL_DUPLICATE),
     ...IMPORTS_EXTERNAL,
   });
 
@@ -161,15 +179,45 @@ test("ignores external declaration bind diagnostics under skipLibCheck", () => {
   assert.equal(state.blockingDiagnosticCount, 0);
 });
 
-test("keeps external declaration bind diagnostics blocking without skipLibCheck", () => {
+test("keeps identical dependency duplicates blocking without skipLibCheck", () => {
   const state = inspectProject(
-    { ...externalPackage(DUPLICATE_TYPE_DECLARATION), ...IMPORTS_EXTERNAL },
+    { ...externalPackage(IDENTICAL_DUPLICATE), ...IMPORTS_EXTERNAL },
     { skipLibCheck: false },
   );
 
   assert.equal(state.status, "unavailable");
   assert.equal(state.reasonCode, "blocking-diagnostics");
   assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+test("keeps conflicting duplicate declarations in a dependency blocking", () => {
+  const state = inspectProject({
+    ...externalPackage(CONFLICTING_DUPLICATE),
+    ...CALLS_CHOOSE,
+  });
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
+  assert.ok(state.blockingDiagnosticCount > 0);
+});
+
+test("keeps identical duplicates in a dependency global scope blocking", () => {
+  const state = inspectProject({
+    ...externalPackage(
+      [
+        "declare global {",
+        "  type Shared = { a: string };",
+        "  type Shared = { a: string };",
+        "}",
+        "export declare const value: number;",
+        "",
+      ].join("\n"),
+    ),
+    ...IMPORTS_EXTERNAL,
+  });
+
+  assert.equal(state.status, "unavailable");
+  assert.equal(state.reasonCode, "blocking-diagnostics");
 });
 
 test("keeps external declaration syntax diagnostics blocking under skipLibCheck", () => {
@@ -185,7 +233,7 @@ test("keeps external declaration syntax diagnostics blocking under skipLibCheck"
 
 test("keeps project declaration bind diagnostics blocking under skipLibCheck", () => {
   const state = inspectProject({
-    "src/options.d.ts": DUPLICATE_TYPE_DECLARATION,
+    "src/options.d.ts": IDENTICAL_DUPLICATE,
     "src/index.ts": 'import type { Options } from "./options";\nexport type Local = Options;\n',
   });
 

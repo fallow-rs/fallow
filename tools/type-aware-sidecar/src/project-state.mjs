@@ -14,7 +14,13 @@ import { canonicalFileIdentity } from "./file-identity.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
 const { SymbolFlags } = sync;
-const { isExportDeclaration, isImportDeclaration, isNamedExports, isNamedImports } = ast;
+const {
+  isExportDeclaration,
+  isImportDeclaration,
+  isNamedExports,
+  isNamedImports,
+  isVariableStatement,
+} = ast;
 
 const INFERRED_PROJECT = "<inferred>";
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
@@ -45,24 +51,51 @@ const isSuppressedByDirective = (project, diagnostic) => {
   return false;
 };
 
+const DUPLICATE_IDENTIFIER_CODE = 2300;
+const LEADING_TRIVIA = /^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/u;
+
+const statementText = (sourceFile, statement) =>
+  sourceFile.text.slice(statement.pos, statement.end).replace(LEADING_TRIVIA, "").trimEnd();
+
+const declaresName = (statement, name) =>
+  statement.name?.text === name ||
+  (isVariableStatement(statement) &&
+    statement.declarationList.declarations.some((item) => item.name?.text === name));
+
 // `tsc` does not report bind diagnostics of a dependency declaration file
-// under `skipLibCheck`, or of a default library file under
-// `skipDefaultLibCheck`. Such a diagnostic changes only how names of that
-// file bind, so it does not block the project either. Syntax diagnostics stay
-// blocking, because `tsc` reports them for every file.
-const isSkippedLibraryDiagnostic = (project, diagnostic) => {
-  if (!diagnostic.fileName) return false;
+// under `skipLibCheck`. A duplicate declaration can still change what a name
+// in the project resolves to, for example two aliases with different targets.
+// So a duplicate identifier does not block only when the file is a module and
+// each top-level declaration of the name has the same text. Then each
+// declaration gives the same meaning
+// (https://github.com/fallow-rs/fallow/issues/6367).
+const isEquivalentDependencyDuplicate = (project, diagnostic) => {
+  if (diagnostic.code !== DUPLICATE_IDENTIFIER_CODE || !diagnostic.fileName) return false;
+  if (projectCompilerOptions(project).skipLibCheck !== true) return false;
   const sourceFile = project.program.getSourceFile(diagnostic.fileName);
-  if (!sourceFile) return false;
-  const options = projectCompilerOptions(project);
-  if (project.program.isSourceFileDefaultLibrary(sourceFile)) {
-    return options.skipLibCheck === true || options.skipDefaultLibCheck === true;
+  if (
+    !sourceFile ||
+    sourceFile.isDeclarationFile !== true ||
+    sourceFile.externalModuleIndicator === undefined ||
+    !project.program.isSourceFileFromExternalLibrary(sourceFile) ||
+    !Number.isInteger(diagnostic.pos)
+  ) {
+    return false;
   }
-  return (
-    options.skipLibCheck === true &&
-    sourceFile.isDeclarationFile === true &&
-    project.program.isSourceFileFromExternalLibrary(sourceFile)
+  const flagged = sourceFile.statements.find(
+    (statement) =>
+      !isVariableStatement(statement) &&
+      statement.name !== undefined &&
+      statement.name.pos <= diagnostic.pos &&
+      diagnostic.pos < statement.name.end,
   );
+  if (!flagged || typeof flagged.name.text !== "string") return false;
+  const texts = new Set(
+    sourceFile.statements
+      .filter((statement) => declaresName(statement, flagged.name.text))
+      .map((statement) => statementText(sourceFile, statement)),
+  );
+  return texts.size === 1;
 };
 
 const structuralDiagnostics = (project) => [
@@ -74,7 +107,7 @@ const structuralDiagnostics = (project) => [
     .filter(
       (diagnostic) =>
         !isSuppressedByDirective(project, diagnostic) &&
-        !isSkippedLibraryDiagnostic(project, diagnostic),
+        !isEquivalentDependencyDuplicate(project, diagnostic),
     ),
 ];
 
