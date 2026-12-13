@@ -67,3 +67,29 @@ pub(super) fn save_baseline_file(
     }
     Ok(())
 }
+
+/// Refuse each baseline save of a run whose type-aware pass fell back to
+/// syntactic findings. A degraded pass has no analysis identity.
+pub(super) fn refuse_degraded_baseline_saves(
+    opts: &CheckOptions<'_>,
+    type_aware: Option<&fallow_api::TypeAwareOutcome>,
+) -> Result<(), ExitCode> {
+    let Some(outcome) = type_aware.filter(|outcome| outcome.meta.identity.is_none()) else {
+        return Ok(());
+    };
+    let save_flag = if opts.save_baseline.is_some() {
+        "--save-baseline"
+    } else if !matches!(
+        opts.regression_opts.save_target,
+        regression::SaveRegressionTarget::None
+    ) {
+        "--save-regression-baseline"
+    } else {
+        return Ok(());
+    };
+    Err(crate::type_aware_degrade::refuse_degraded_baseline_save(
+        &outcome.meta,
+        save_flag,
+        opts.output,
+    ))
+}

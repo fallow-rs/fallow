@@ -32,7 +32,7 @@ pub use filtering::resolve_workspace_scope;
 pub use filtering::resolve_workspace_scope_in;
 pub use filtering::try_get_changed_files;
 mod baseline_save;
-use baseline_save::save_baseline_file;
+use baseline_save::{refuse_degraded_baseline_saves, save_baseline_file};
 
 #[path = "baseline_compare.rs"]
 mod baseline_compare;
@@ -1272,6 +1272,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         .as_ref()
         .and_then(|outcome| outcome.meta.identity.clone())
         .unwrap_or_default();
+    refuse_degraded_baseline_saves(opts, type_aware.as_ref())?;
 
     let baseline_staleness = handle_baseline(
         &mut data.results,

@@ -572,3 +572,42 @@ fn missing_sidecar_lowers_private_type_leaks() {
         vec!["warn".to_owned()]
     );
 }
+
+/// A baseline from a degraded run records the syntactic mode, and each later
+/// run with a working companion refuses it for an identity mismatch
+/// (fallow-rs/fallow#6343). So the save fails, and `--no-type-aware` still
+/// saves a syntactic baseline.
+#[test]
+fn degraded_run_refuses_each_baseline_save() {
+    let project = crate::common::copy_fixture(FIXTURE);
+    let root = project.path();
+    let missing = root.join("missing-type-aware-companion");
+    let env = [("FALLOW_TYPE_AWARE_BIN", missing.to_str().unwrap())];
+    let run = |args: &[&str]| {
+        let mut full = vec!["dead-code", "--format", "json", "--quiet"];
+        full.extend_from_slice(args);
+        crate::common::run_fallow_raw_in_dir_with_env(root, &full, &env)
+    };
+
+    for (flag, file) in [
+        ("--save-baseline", "dead-code.json"),
+        ("--save-regression-baseline", "counts.json"),
+    ] {
+        let output = run(&["--type-aware", flag, file]);
+        assert_eq!(output.code, 2, "stdout: {}", output.stdout);
+        let message = parse_json(&output)["message"].as_str().unwrap().to_owned();
+        assert!(
+            message.starts_with(&format!("{flag} refused:"))
+                && message.contains(DEGRADED_NOTICE)
+                && message.contains("--no-type-aware"),
+            "{message}"
+        );
+        assert!(!root.join(file).exists(), "{flag} wrote {file}");
+    }
+
+    let output = run(&["--no-type-aware", "--save-baseline", "dead-code.json"]);
+    assert_ne!(output.code, 2, "stdout: {}", output.stdout);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("dead-code.json")).unwrap()).unwrap();
+    assert_eq!(saved["analysis_identity"]["mode"], "syntactic");
+}
