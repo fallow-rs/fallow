@@ -245,6 +245,7 @@ const fn staleness_decision(counts: &StalenessCounts) -> crate::baseline::Baseli
         matched: counts.matched_entries,
         current_findings: counts.current_findings,
         change_scoped: !counts.scope_reasons.is_empty(),
+        less_complete: false,
     }
 }
 

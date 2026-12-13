@@ -160,7 +160,7 @@ use legacy_key_builders::{
     baseline_catalog_keys, baseline_dependency_keys, baseline_file_export_keys,
     baseline_graph_keys, baseline_member_import_keys,
 };
-pub use staleness::LoadedBaselineFacts;
+pub use staleness::{BaselineStaleness, LoadedBaselineFacts};
 
 pub use config_keys::{
     BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline,
@@ -225,28 +225,6 @@ const STALE_WARN_PERCENT: usize = 25;
 #[must_use]
 const fn stale_share_warrants_warning(baseline_entries: usize, stale_entries: usize) -> bool {
     stale_entries > 0 && stale_entries * 100 >= baseline_entries * STALE_WARN_PERCENT
-}
-
-/// One run's view of a loaded baseline: everything needed to decide whether the
-/// baseline still describes the project.
-///
-/// Every command that accepts `--baseline` builds one of these and asks it the
-/// same two questions, so `dead-code`, `dupes` and `health` cannot answer
-/// "is this baseline stale enough to say something" three different ways.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BaselineStaleness {
-    /// Entries saved in the baseline file.
-    pub entries: usize,
-    /// Baseline entries that matched something in this run.
-    pub matched: usize,
-    /// Findings this run produced before the baseline filtered them. Zero means
-    /// there was nothing to compare, either because the project is clean or the
-    /// scope was empty, so staleness cannot be judged.
-    pub current_findings: usize,
-    /// True when this run cannot judge the loaded baseline, because its scope
-    /// differs from the scope of the file. The baseline then matches less for
-    /// reasons that are not rot.
-    pub change_scoped: bool,
 }
 
 /// Which advisory warning a loaded baseline earns, if any.
@@ -1773,6 +1751,7 @@ pub fn apply_dead_code_baseline(
                 matched: 0,
                 current_findings: results.total_issues(),
                 change_scoped,
+                less_complete: false,
             },
             saved_by,
         });
@@ -1786,10 +1765,14 @@ pub fn apply_dead_code_baseline(
             "unknown baseline identity `{scheme}`: this fallow version reads `{BASELINE_KEY_SCHEME}` and legacy baselines. Regenerate the file with --save-baseline"
         )));
     }
-    let incompatible = baseline.analysis_identity().incompatible_fields(identity);
+    let saved_identity = baseline.analysis_identity();
+    let incompatible = saved_identity.incompatible_option_fields(identity);
     if !incompatible.is_empty() {
         return Err(DeadCodeBaselineError::IncompatibleIdentity(incompatible));
     }
+    let less_complete = identity
+        .completeness
+        .is_less_complete_than(saved_identity.completeness);
     let before = baseline_finding_count(results);
     let hidden_matched = cascade_hidden_matches(results, &baseline, root);
     *results = filter_new_issues(std::mem::take(results), &baseline, root);
@@ -1799,6 +1782,7 @@ pub fn apply_dead_code_baseline(
             matched: before.saturating_sub(baseline_finding_count(results)) + hidden_matched,
             current_findings: before,
             change_scoped,
+            less_complete,
         },
         legacy_keys: baseline.identity.is_none(),
     })

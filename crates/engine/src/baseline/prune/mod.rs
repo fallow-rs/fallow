@@ -307,7 +307,17 @@ pub fn prune_dead_code_baseline(
         }
         Some(_) => {}
     }
-    let incompatible = baseline.analysis_identity().incompatible_fields(identity);
+    let saved_identity = baseline.analysis_identity();
+    let mut incompatible = saved_identity.incompatible_option_fields(identity);
+    // A run that is less complete than the saved run can miss findings, for
+    // example a stale suppression of a type-aware kind. A prune would then
+    // remove entries that are still valid (#6344).
+    if identity
+        .completeness
+        .is_less_complete_than(saved_identity.completeness)
+    {
+        incompatible.push("completeness");
+    }
     if !incompatible.is_empty() {
         return Err(BaselinePruneRefusal::IncompatibleIdentity(incompatible));
     }

@@ -130,6 +130,7 @@ const fn staleness(entries: usize, matched: usize, current_findings: usize) -> B
         matched,
         current_findings,
         change_scoped: false,
+        less_complete: false,
     }
 }
 
@@ -173,6 +174,73 @@ fn change_scoped_run_never_warns_and_never_trips_the_gate() {
     };
     assert_eq!(scoped.warning(), BaselineStalenessWarning::None);
     assert!(!scoped.trips_gate());
+}
+
+#[test]
+fn less_complete_run_never_warns_and_never_trips_the_gate() {
+    let incomplete = BaselineStaleness {
+        less_complete: true,
+        ..staleness(8, 2, 8)
+    };
+    assert_eq!(incomplete.warning(), BaselineStalenessWarning::None);
+    assert!(!incomplete.trips_gate());
+}
+
+/// Completeness is a result of one run. A baseline that a complete run saved
+/// still applies to a run whose semantic result is unavailable, and the new
+/// finding is reported (#6344).
+#[test]
+fn dead_code_baseline_applies_to_a_run_with_another_completeness() {
+    use fallow_types::semantic::{
+        SemanticAnalysisIdentity, SemanticAnalysisMode, SemanticCompleteness,
+    };
+    let root = Path::new("/project");
+    let identity = |completeness| SemanticAnalysisIdentity {
+        mode: SemanticAnalysisMode::TypeAware,
+        completeness,
+        ..SemanticAnalysisIdentity::syntactic()
+    };
+    let saved_results = make_results();
+    let saved = serde_json::to_string(&BaselineData::from_results_with_identity(
+        &saved_results,
+        root,
+        identity(SemanticCompleteness::Complete),
+    ))
+    .unwrap();
+    let mut current = make_results();
+    let mut new_file = current.unused_files[0].clone();
+    new_file.file.path = PathBuf::from("src/new.ts");
+    current.unused_files.push(new_file);
+
+    let outcome = apply_dead_code_baseline(
+        &mut current,
+        &saved,
+        root,
+        &identity(SemanticCompleteness::Unavailable),
+        false,
+    )
+    .unwrap();
+    let DeadCodeBaselineOutcome::Applied { staleness, .. } = outcome else {
+        panic!("baseline must apply");
+    };
+    assert!(staleness.less_complete);
+    assert_eq!(current.total_issues(), 1);
+    assert_eq!(
+        current.unused_files[0].file.path,
+        PathBuf::from("src/new.ts")
+    );
+
+    let mut other_mode = make_results();
+    assert_eq!(
+        apply_dead_code_baseline(
+            &mut other_mode,
+            &saved,
+            root,
+            &SemanticAnalysisIdentity::syntactic(),
+            false,
+        ),
+        Err(DeadCodeBaselineError::IncompatibleIdentity(vec!["mode"]))
+    );
 }
 
 /// The whole point of the opt-in gate: it fires where the advisory

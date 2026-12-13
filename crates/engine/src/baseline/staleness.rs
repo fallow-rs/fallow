@@ -22,6 +22,32 @@ pub struct LoadedBaselineFacts {
     pub source: Option<fallow_output::BaselineSource>,
 }
 
+/// One run's view of a loaded baseline: everything needed to decide whether the
+/// baseline still describes the project.
+///
+/// Every command that accepts `--baseline` builds one of these and asks it the
+/// same two questions, so `dead-code`, `dupes` and `health` cannot answer
+/// "is this baseline stale enough to say something" three different ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BaselineStaleness {
+    /// Entries saved in the baseline file.
+    pub entries: usize,
+    /// Baseline entries that matched something in this run.
+    pub matched: usize,
+    /// Findings this run produced before the baseline filtered them. Zero means
+    /// there was nothing to compare, either because the project is clean or the
+    /// scope was empty, so staleness cannot be judged.
+    pub current_findings: usize,
+    /// True when this run cannot judge the loaded baseline, because its scope
+    /// differs from the scope of the file. The baseline then matches less for
+    /// reasons that are not rot.
+    pub change_scoped: bool,
+    /// True when this type-aware run is less complete than the run that saved
+    /// the file. The run can miss findings that the file holds, for example a
+    /// stale suppression of a type-aware kind, so it cannot judge staleness.
+    pub less_complete: bool,
+}
+
 /// Whether the `--fail-on-stale-baseline` gate fires for a health baseline,
 /// where either an unmatched entry or a tightenable higher-severity slot trips
 /// the gate.
@@ -50,9 +76,15 @@ impl BaselineStaleness {
     /// when the run produced no findings: a cleaned project and a rotted
     /// baseline look identical from here, and the re-save advice is wrong when
     /// the right move is deleting the file.
+    /// Silent too for a type-aware run that is less complete than the run
+    /// that saved the file, because that run can miss findings the file holds.
     #[must_use]
     pub const fn warning(&self) -> BaselineStalenessWarning {
-        if self.change_scoped || self.entries == 0 || self.current_findings == 0 {
+        if self.change_scoped
+            || self.less_complete
+            || self.entries == 0
+            || self.current_findings == 0
+        {
             return BaselineStalenessWarning::None;
         }
         if self.matched == 0 {
@@ -70,11 +102,12 @@ impl BaselineStaleness {
     /// The quarter threshold exists to keep an unasked-for line from training
     /// people to ignore it, and the empty-run silence exists because an
     /// advisory cannot tell rot from success; a repository that passes the flag
-    /// has asked for both. Change-scope stays the one shared suppression,
-    /// because a narrowed run still cannot judge a whole-project baseline.
+    /// has asked for both. Change-scope and a less complete run stay the
+    /// shared suppressions, because neither run can judge the whole file.
     #[must_use]
     pub const fn trips_gate(&self) -> bool {
-        stale_baseline_gate_trips(self.entries, self.matched, self.change_scoped)
+        !self.less_complete
+            && stale_baseline_gate_trips(self.entries, self.matched, self.change_scoped)
     }
     /// This run's machine-readable view of the baseline, for the JSON envelope.
     ///

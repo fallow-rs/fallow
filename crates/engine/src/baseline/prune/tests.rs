@@ -284,6 +284,50 @@ fn dead_code_prune_never_adds_a_new_finding() {
 }
 
 #[test]
+fn dead_code_prune_refuses_a_run_less_complete_than_the_file() {
+    use fallow_types::semantic::{SemanticAnalysisMode, SemanticCompleteness};
+
+    let identity = |completeness| SemanticAnalysisIdentity {
+        mode: SemanticAnalysisMode::TypeAware,
+        completeness,
+        ..SemanticAnalysisIdentity::syntactic()
+    };
+    let saved = make_results();
+    let content = serde_json::to_string_pretty(&BaselineData::from_results_with_identity(
+        &saved,
+        Path::new(ROOT),
+        identity(SemanticCompleteness::Complete),
+    ))
+    .unwrap();
+    let mut current = make_results();
+    current.unused_files.clear();
+    let prune = |completeness| {
+        prune_dead_code_baseline(
+            &content,
+            &current,
+            Path::new(ROOT),
+            &identity(completeness),
+            fallow_output::BaselineMode::default(),
+        )
+    };
+
+    // An incomplete run can miss findings, so a prune would remove valid
+    // entries (#6344).
+    assert_eq!(
+        prune(SemanticCompleteness::Unavailable),
+        Err(BaselinePruneRefusal::IncompatibleIdentity(vec![
+            "completeness"
+        ]))
+    );
+    assert!(
+        !prune(SemanticCompleteness::Complete)
+            .unwrap()
+            .removed
+            .is_empty()
+    );
+}
+
+#[test]
 fn dead_code_prune_refuses_legacy_keys() {
     let results = make_results();
     let legacy = BaselineData::legacy_from_results(&results, Path::new(ROOT));
