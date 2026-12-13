@@ -4,6 +4,8 @@
   "main": "src/index.js",
   "devDependencies": {
     "browserslist-config-example": "1.0.0",
-    "prettier-plugin-example": "1.0.0"
+    "eslint-plugin-example": "1.0.0",
+    "prettier-plugin-example": "1.0.0",
+    "typescript-plugin-example": "1.0.0"
   }
 }

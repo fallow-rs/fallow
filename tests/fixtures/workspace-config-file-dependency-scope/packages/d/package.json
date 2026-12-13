@@ -1,0 +1,11 @@
+{
+  "name": "d",
+  "version": "1.0.0",
+  "main": "src/index.js",
+  "scripts": {
+    "format": "prettier --config ../a/.prettierrc.json src"
+  },
+  "devDependencies": {
+    "prettier-plugin-example": "1.0.0"
+  }
+}

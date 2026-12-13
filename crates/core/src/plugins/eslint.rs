@@ -16,11 +16,13 @@ const ENABLERS: &[&str] = &["eslint", "@eslint/js"];
 
 const CONFIG_PATTERNS: &[&str] = &[
     "eslint.config.{js,mjs,cjs,ts,mts,cts}",
+    ".eslintrc",
     ".eslintrc.{js,cjs,mjs,json,yaml,yml}",
 ];
 
 const ALWAYS_USED: &[&str] = &[
     "eslint.config.{js,mjs,cjs,ts,mts,cts}",
+    ".eslintrc",
     ".eslintrc.{js,cjs,mjs,json,yaml,yml}",
     ".prettierrc.{js,cjs,mjs,json,yaml,yml}",
     "prettier.config.{js,mjs,cjs,ts}",
@@ -42,6 +44,7 @@ const ESLINT_CONFIG_FILES: &[&str] = &[
     "eslint.config.ts",
     "eslint.config.mts",
     "eslint.config.cts",
+    ".eslintrc",
     ".eslintrc.js",
     ".eslintrc.cjs",
     ".eslintrc.json",
@@ -139,14 +142,25 @@ fn extract_eslint_config(
         return;
     }
 
-    let is_json = config_path.extension().is_some_and(|ext| ext == "json");
-    let (parse_source, parse_path_buf) = if is_json {
-        (
+    let (parse_source, parse_path_buf) = match legacy_data_format(config_path) {
+        Some(LegacyDataFormat::Json) => (
             config_parser::wrap_json_as_expression(source),
             config_path.with_extension("js"),
-        )
-    } else {
-        (source.to_string(), config_path.to_path_buf())
+        ),
+        Some(format @ (LegacyDataFormat::Yaml | LegacyDataFormat::CommentedYaml)) => {
+            let source = match format {
+                LegacyDataFormat::CommentedYaml => strip_js_comments(source),
+                _ => source.to_owned(),
+            };
+            let Some(json) = yaml_config_as_json(&source) else {
+                return;
+            };
+            (
+                config_parser::wrap_json_as_expression(&json),
+                config_path.with_extension("js"),
+            )
+        }
+        None => (source.to_string(), config_path.to_path_buf()),
     };
     let parse_path: &Path = &parse_path_buf;
 
@@ -170,6 +184,98 @@ fn extract_eslint_config(
         depth,
     });
     add_eslint_resolver_dependencies(result, &parse_source, parse_path);
+}
+
+/// The data format of a legacy `.eslintrc` config.
+enum LegacyDataFormat {
+    Json,
+    Yaml,
+    /// YAML after the removal of `//` and `/* */` comments. ESLint reads a
+    /// `.eslintrc` file without an extension in this format, so the file can
+    /// hold JSON with comments or YAML.
+    CommentedYaml,
+}
+
+/// The data format of `config_path`, or `None` for a script config.
+fn legacy_data_format(config_path: &Path) -> Option<LegacyDataFormat> {
+    match config_path.extension().and_then(|ext| ext.to_str()) {
+        Some("json") => Some(LegacyDataFormat::Json),
+        Some("yml" | "yaml") => Some(LegacyDataFormat::Yaml),
+        None if config_path
+            .file_name()
+            .is_some_and(|name| name == ".eslintrc") =>
+        {
+            Some(LegacyDataFormat::CommentedYaml)
+        }
+        _ => None,
+    }
+}
+
+/// Remove `//` and `/* */` comments outside double-quoted strings, as the
+/// `strip-json-comments` package that ESLint uses does.
+fn strip_js_comments(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    let mut in_string = false;
+    while let Some(ch) = chars.next() {
+        if in_string {
+            out.push(ch);
+            if ch == '\\' {
+                out.extend(chars.next());
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match (ch, chars.peek()) {
+            ('"', _) => {
+                in_string = true;
+                out.push(ch);
+            }
+            ('/', Some('/')) => while chars.next_if(|next| *next != '\n').is_some() {},
+            ('/', Some('*')) => {
+                chars.next();
+                let mut previous = '\0';
+                for next in chars.by_ref() {
+                    if previous == '*' && next == '/' {
+                        break;
+                    }
+                    previous = next;
+                }
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Convert a YAML config to JSON text, so the JSON path of the config
+/// extraction reads it. Returns `None` for a source that is not valid YAML.
+fn yaml_config_as_json(source: &str) -> Option<String> {
+    let document = fallow_config::yaml::parse(source).ok()?;
+    Some(yaml_node_as_json(document.root()).to_string())
+}
+
+fn yaml_node_as_json(node: fallow_config::yaml::YamlNode<'_>) -> serde_json::Value {
+    if let Some(mapping) = node.as_mapping() {
+        return serde_json::Value::Object(
+            mapping
+                .iter()
+                .filter_map(|(key, value)| {
+                    Some((key.scalar_text()?.to_owned(), yaml_node_as_json(value)))
+                })
+                .collect(),
+        );
+    }
+    if let Some(sequence) = node.as_sequence() {
+        return serde_json::Value::Array(sequence.map(yaml_node_as_json).collect());
+    }
+    if let Some(flag) = node.as_bool() {
+        return serde_json::Value::Bool(flag);
+    }
+    node.scalar_text().map_or(serde_json::Value::Null, |text| {
+        serde_json::Value::String(text.to_owned())
+    })
 }
 
 fn add_eslint_import_dependencies(
@@ -388,7 +494,17 @@ fn follow_chained_config(
         return false;
     };
     push_setup_file_once(result, path.to_path_buf());
+    let named_before = result.referenced_dependencies.len();
     extract_eslint_config(path, &chained_source, root, result, walk, depth + 1);
+    // ESLint loads the parser and the `extends` entries of the chained file
+    // from its folder, and the plugins from the folder of the entry config.
+    // The packages thus count for the package of each file.
+    crate::plugins::registry::credit_config_package(
+        result,
+        named_before,
+        path,
+        walk.project_root(),
+    );
     true
 }
 
@@ -688,17 +804,7 @@ fn read_package_entry(root: &Path, pkg_name: &str) -> Option<(String, PathBuf)> 
 /// - `"@typescript-eslint"` → `"@typescript-eslint/eslint-plugin"`
 /// - `"eslint-plugin-react"` → `"eslint-plugin-react"` (already full)
 fn resolve_eslint_plugin_name(name: &str) -> String {
-    if name.starts_with("eslint-plugin-") || name.contains("/eslint-plugin") {
-        name.to_string()
-    } else if let Some(scope) = name.strip_prefix('@') {
-        if scope.contains('/') {
-            name.to_string()
-        } else {
-            format!("{name}/eslint-plugin")
-        }
-    } else {
-        format!("eslint-plugin-{name}")
-    }
+    crate::resolve::extract_package_name(&normalize_eslint_package_name(name, "eslint-plugin"))
 }
 
 /// Resolve `ESLint` extends name to a package dependency.
@@ -713,13 +819,15 @@ fn resolve_eslint_plugin_name(name: &str) -> String {
 /// - `"@scope/eslint-config/base"` → `"@scope/eslint-config"`
 /// - `"@scope/strict"` → `"@scope/eslint-config-strict"`
 /// - `"plugin:react/recommended"` → `"eslint-plugin-react"`
+/// - `"plugin:@scope/name/recommended"` → `"@scope/eslint-plugin-name"`
 /// - `"eslint:recommended"` → `None` (built-in)
 fn resolve_eslint_extends_name(name: &str) -> Option<String> {
     if name.starts_with("eslint:") {
         return None;
     }
     if let Some(rest) = name.strip_prefix("plugin:") {
-        let plugin_name = rest.split('/').next()?;
+        // The config name follows the last slash: `plugin:@scope/name/config`.
+        let plugin_name = rest.rsplit_once('/').map_or(rest, |(plugin, _)| plugin);
         return Some(resolve_eslint_plugin_name(plugin_name));
     }
     let full_name = normalize_eslint_config_name(name);
@@ -731,21 +839,43 @@ const ESLINT_CONFIG_PREFIX: &str = "eslint-config";
 /// Apply the `ESLint` shareable-config prefix rules to an `extends` name.
 /// The subpath after the package name stays in place.
 fn normalize_eslint_config_name(name: &str) -> String {
+    normalize_eslint_package_name(name, ESLINT_CONFIG_PREFIX)
+}
+
+/// The package name that ESLint loads for the short name `name`, with the
+/// package prefix `prefix` (`eslint-plugin` or `eslint-config`). This follows
+/// the `normalizePackageName` rule of ESLint:
+///
+/// - `"react"` → `"eslint-plugin-react"`
+/// - `"@scope"`, `"@scope/"` and `"@scope/eslint-plugin"` →
+///   `"@scope/eslint-plugin"`
+/// - `"@scope/name"` → `"@scope/eslint-plugin-name"`
+/// - `"@scope/eslint-plugin-name"` stays as it is
+/// - a backslash counts as a slash
+fn normalize_eslint_package_name(name: &str, prefix: &str) -> String {
+    let name = name.replace('\\', "/");
+    let has_prefix = |package: &str| {
+        package
+            .strip_prefix(prefix)
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('-'))
+    };
     let Some(scoped) = name.strip_prefix('@') else {
-        if name.starts_with("eslint-config-") {
-            return name.to_string();
+        if name
+            .strip_prefix(prefix)
+            .is_some_and(|tail| tail.starts_with('-'))
+        {
+            return name;
         }
-        return format!("{ESLINT_CONFIG_PREFIX}-{name}");
+        return format!("{prefix}-{name}");
     };
     let (scope, rest) = scoped.split_once('/').unwrap_or((scoped, ""));
-    if rest.is_empty() || rest == ESLINT_CONFIG_PREFIX {
-        return format!("@{scope}/{ESLINT_CONFIG_PREFIX}");
+    if rest.is_empty() || rest == prefix {
+        return format!("@{scope}/{prefix}");
     }
-    let package = rest.split('/').next().unwrap_or(rest);
-    if package == ESLINT_CONFIG_PREFIX || package.starts_with("eslint-config-") {
-        return name.to_string();
+    if has_prefix(rest.split('/').next().unwrap_or(rest)) {
+        return name;
     }
-    format!("@{scope}/{ESLINT_CONFIG_PREFIX}-{rest}")
+    format!("@{scope}/{prefix}-{rest}")
 }
 
 /// Resolve ESLint import resolver name to a package dependency.
@@ -779,7 +909,7 @@ mod tests {
     fn plugin_scoped_with_subpath() {
         assert_eq!(
             resolve_eslint_plugin_name("@scope/some-plugin"),
-            "@scope/some-plugin"
+            "@scope/eslint-plugin-some-plugin"
         );
     }
 
@@ -886,6 +1016,109 @@ mod tests {
                 "extends entry {extends}"
             );
         }
+    }
+
+    fn legacy_data_config_deps(file: &str, source: &str) -> Vec<String> {
+        EslintPlugin
+            .resolve_config(
+                std::path::Path::new(file),
+                source,
+                std::path::Path::new("/project"),
+            )
+            .referenced_dependencies
+    }
+
+    #[test]
+    fn scoped_plugin_names_follow_eslint_naming() {
+        for (name, expected) in [
+            ("@scope", "@scope/eslint-plugin"),
+            ("@scope/name", "@scope/eslint-plugin-name"),
+            ("@scope/eslint-plugin", "@scope/eslint-plugin"),
+            ("@scope/eslint-plugin-name", "@scope/eslint-plugin-name"),
+            ("@scope/", "@scope/eslint-plugin"),
+            (
+                "@scope/eslint-pluginish",
+                "@scope/eslint-plugin-eslint-pluginish",
+            ),
+            ("@scope\\name", "@scope/eslint-plugin-name"),
+        ] {
+            assert_eq!(resolve_eslint_plugin_name(name), expected, "plugin {name}");
+        }
+        for (extends, expected) in [
+            ("plugin:@scope/recommended", "@scope/eslint-plugin"),
+            (
+                "plugin:@scope/name/recommended",
+                "@scope/eslint-plugin-name",
+            ),
+            ("plugin:react/recommended", "eslint-plugin-react"),
+        ] {
+            assert_eq!(
+                resolve_eslint_extends_name(extends).as_deref(),
+                Some(expected),
+                "extends {extends}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_config_legacy_eslintrc_data_formats() {
+        let json = r#"{
+            // A comment, as ESLint allows in JSON configs.
+            "parser": "@typescript-eslint/parser",
+            "extends": ["plugin:@tanstack/query/recommended"]
+        }"#;
+        let yaml = "parser: '@typescript-eslint/parser'\nextends:\n  - plugin:@tanstack/query/recommended\n";
+        for (file, source) in [
+            (".eslintrc", json),
+            (".eslintrc", yaml),
+            (".eslintrc.yml", yaml),
+            (".eslintrc.yaml", yaml),
+            (
+                ".eslintrc",
+                "// A leading comment.\n{\"parser\": \"@typescript-eslint/parser\", \"extends\": [\"plugin:@tanstack/query/recommended\"]}",
+            ),
+            (
+                ".eslintrc",
+                "{parser: '@typescript-eslint/parser', extends: [plugin:@tanstack/query/recommended]}",
+            ),
+        ] {
+            let deps = legacy_data_config_deps(file, source);
+            for expected in ["@typescript-eslint/parser", "@tanstack/eslint-plugin-query"] {
+                assert!(
+                    deps.iter().any(|dep| dep == expected),
+                    "{file} names {expected}, got {deps:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn extends_file_of_another_package_credits_that_package() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        for dir in ["", "packages/a", "packages/b"] {
+            std::fs::create_dir_all(root.join(dir)).expect("create dir");
+            std::fs::write(root.join(dir).join("package.json"), "{}").expect("write manifest");
+        }
+        std::fs::write(
+            root.join("packages/b/base.json"),
+            r#"{"parser": "eslint-parser-custom"}"#,
+        )
+        .expect("write base");
+        let config = root.join("packages/a/.eslintrc.json");
+        let source = r#"{"extends": "../b/base.json"}"#;
+
+        let result = EslintPlugin.resolve_config(&config, source, root);
+
+        assert!(
+            result
+                .referenced_dependencies
+                .contains(&"eslint-parser-custom".to_string())
+        );
+        assert!(result.package_referenced_dependencies.contains(&(
+            root.join("packages/b/package.json"),
+            "eslint-parser-custom".to_string()
+        )));
     }
 
     #[test]

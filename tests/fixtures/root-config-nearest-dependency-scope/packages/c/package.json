@@ -1,0 +1,10 @@
+{
+  "name": "c",
+  "main": "src/index.js",
+  "browserslist": ["defaults"],
+  "prettier": {},
+  "devDependencies": {
+    "browserslist-config-root": "1.0.0",
+    "prettier-plugin-root": "1.0.0"
+  }
+}

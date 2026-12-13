@@ -2077,24 +2077,22 @@ fn run_plugins(
         candidate_index.as_ref(),
     )?;
 
-    if workspaces.is_empty() {
-        auto_import_layers::share_auto_imports_across_layers(&mut result, config, workspaces);
-        gate_auto_import_entry_patterns(&mut result, config, workspaces);
-        record_plugin_config_diagnostics(&result, &config.root);
-        return Ok(result);
+    if !workspaces.is_empty() {
+        append_workspace_package_file_asset_patterns(&mut result, config, workspace_pkgs);
+        let ws_results = run_workspace_plugins(
+            &registry,
+            config,
+            &plugins::registry::RootPluginContext::new(root_pkg, &result.active_plugins),
+            workspace_pkgs,
+            &file_paths,
+            candidate_index.as_ref(),
+        );
+        registry
+            .merge_workspace_results(&mut result, ws_results, &config.root, workspaces)
+            .map_err(|errors| {
+                FallowError::config(plugins::registry::format_plugin_regex_errors(&errors))
+            })?;
     }
-
-    append_workspace_package_file_asset_patterns(&mut result, config, workspace_pkgs);
-
-    let ws_results = run_workspace_plugins(
-        &registry,
-        config,
-        &plugins::registry::RootPluginContext::new(root_pkg, &result.active_plugins),
-        workspace_pkgs,
-        &file_paths,
-        candidate_index.as_ref(),
-    );
-    merge_workspace_plugin_results(&mut result, ws_results)?;
 
     auto_import_layers::share_auto_imports_across_layers(&mut result, config, workspaces);
     gate_auto_import_entry_patterns(&mut result, config, workspaces);
@@ -2204,32 +2202,6 @@ fn run_workspace_plugins(
             Some(Ok((ws_result, workspace_prefix(&config.root, &ws.root))))
         })
         .collect::<Vec<_>>()
-}
-
-/// Merge per-workspace plugin results into the root result, surfacing any
-/// accumulated regex errors as a single config error.
-fn merge_workspace_plugin_results(
-    result: &mut plugins::AggregatedPluginResult,
-    ws_results: Vec<WorkspacePluginResult>,
-) -> Result<(), FallowError> {
-    let mut regex_errors = Vec::new();
-    for ws_result in ws_results {
-        match ws_result {
-            Ok((mut ws_result, ws_prefix)) => {
-                ws_result.apply_workspace_prefix(&ws_prefix);
-                ws_result.config_patterns.clear();
-                ws_result.script_used_packages.clear();
-                result.merge_into(ws_result);
-            }
-            Err(mut errors) => regex_errors.append(&mut errors),
-        }
-    }
-    if !regex_errors.is_empty() {
-        return Err(FallowError::config(
-            plugins::registry::format_plugin_regex_errors(&regex_errors),
-        ));
-    }
-    Ok(())
 }
 
 /// The project-relative prefix of a workspace root, empty for the project root

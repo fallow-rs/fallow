@@ -176,24 +176,57 @@ file among its files. The value goes through `resolve_config_in_project`
 like a config file, so its entries, setup files and entry pattern
 replacements apply to that package.
 
-A package that the root manifest's key names counts as used in every package.
+A package that the root manifest's key names counts as used in every package,
+except where a nearest-config tool does not read the root config (see below).
 A package that a workspace manifest's key names counts as used only in the
 manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
-A config file of the `prettier` or `browserslist` plugin gets the same scope.
-`config_scope::scope_config_dependencies` finds the nearest `package.json`
-above the config file. When that manifest is not the root manifest, the
-packages that the config names count as used only in that manifest and in
-each manifest above it. A config whose nearest manifest is the root manifest
-credits its packages in every package.
+A config file of the `browserslist`, `eslint`, `prettier` or `typescript`
+plugin gets the same scope. `config_scope::scope_config_dependencies` finds
+the nearest `package.json` above the config file. When that manifest is not
+the root manifest, the packages that the config names count as used only in
+that manifest and in each manifest above it. A required dependency, such as a
+plugin in `compilerOptions.plugins` of a `tsconfig.json`, gets the same scope.
+Its `credits_every_manifest` flag is then false, so the unused-dependency check
+does not credit it in every manifest.
 
 The list in `config_scope::scopes_config_dependencies` holds only plugins
-whose config names packages that the tool loads from the config directory,
-and that read no other config file. A plugin that follows other configs, such
-as Vitest `test.projects` or a TypeScript `extends`, can return the packages
-of a config in another workspace. Such a plugin keeps the shared credit.
+whose config names packages that the tool loads for the directory of the
+config. TypeScript reads the merged config of an `extends` chain, and these
+packages count for the workspace of the config that the tool runs with.
+ESLint also reads the files that a config extends. ESLint loads the parser
+and the `extends` entries of such a file from the folder of the file, and
+the plugins from the folder of the entry config. The packages of a followed
+file thus count for the package of the entry config and for the package of
+the followed file (`config_scope::credit_config_package`).
+
+A config that a package script names with `--config` also credits its
+packages in the package that runs the script and in each manifest above it
+(`config_scope::credit_script_config_package`). For example,
+`prettier --config ../a/.prettierrc.json` in `packages/b` credits the plugins
+of that config in `packages/b`. A plugin that follows other configs, such as
+Vitest `test.projects`, can return the packages of a config in another
+workspace, so it keeps the shared credit. A plugin whose config extraction
+misses packages also keeps the shared credit, because a scope reports each
+missed package as unused. Webpack (a loader in a variable), Babel and Vite
+(a CSS `transformer` in a server script) are such plugins on public projects.
+
+A root config, whose nearest manifest is the root manifest, credits its
+packages in every package, except for a tool that reads only the nearest
+config. Prettier and Browserslist are such tools: a workspace with its own
+config does not use the root config. After the root run and the workspace
+runs, `config_scope::scope_root_config_dependencies` moves the credit of a
+root config of these tools to the root manifest and to each workspace that
+the config applies to. A root config can also be in a folder without a
+manifest, such as `packages/prettier.config.cjs`. The config applies to a
+workspace when no folder from the workspace up to the folder of the config
+holds a config file of the same tool or a manifest with its inline config
+key. The pass scopes each reference on its own, and a package gets the union
+of the manifests of its references. A package keeps the shared credit when
+another reference credits it in every manifest, or when its root configs
+apply to every workspace.
 
 Outside production mode, the root run searches each workspace root for config
 files, also a workspace with no source file. Then the config file of a

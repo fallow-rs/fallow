@@ -38,6 +38,10 @@ pub struct RequiredDependency {
     /// Other packages that also provide the need. A manifest that lists one
     /// of them satisfies the requirement, and that package counts as used.
     pub provided_by: &'static [&'static str],
+    /// True when the requirement counts as a use in every manifest. False
+    /// when the config scope moved that credit to the manifests that the
+    /// tool resolves the package from.
+    pub credits_every_manifest: bool,
 }
 
 /// A dependency name that an active plugin credits from a config or a
@@ -78,6 +82,7 @@ impl RequiredDependency {
             col: u32::try_from(offset - line_start).unwrap_or(u32::MAX),
             dev_only,
             provided_by: &[],
+            credits_every_manifest: true,
         }
     }
 

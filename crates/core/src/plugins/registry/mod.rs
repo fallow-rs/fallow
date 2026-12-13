@@ -22,6 +22,7 @@ mod plugin_diagnostics;
 mod tooling_evidence;
 mod virtual_module;
 
+pub(crate) use config_scope::credit_config_package;
 #[cfg(test)]
 use plugin_diagnostics::PluginDiagnostic;
 use plugin_diagnostics::{
@@ -682,7 +683,7 @@ impl AggregatedPluginResult {
     /// which needs no prefix to name the right file from the monorepo root.
     /// `project_root_always_used` is one too: its patterns are relative to
     /// the project root by definition.
-    pub(crate) fn apply_workspace_prefix(&mut self, ws_prefix: &str) {
+    fn apply_workspace_prefix(&mut self, ws_prefix: &str) {
         for (rule, _) in &mut self.entry_patterns {
             *rule = rule.prefixed(ws_prefix);
         }
@@ -762,6 +763,28 @@ impl PluginRegistry {
             plugins: builtin::create_builtin_plugins(),
             external_plugins: external,
         }
+    }
+
+    /// Merge the result of each workspace run into `result`. Then move the
+    /// packages that a root config of a nearest-config tool, such as
+    /// Prettier, names to the root manifest and to each workspace without a
+    /// config of its own. Returns the regex errors of all workspace runs.
+    pub(crate) fn merge_workspace_results(
+        &self,
+        result: &mut AggregatedPluginResult,
+        ws_results: Vec<Result<(AggregatedPluginResult, String), Vec<PluginRegexValidationError>>>,
+        project_root: &Path,
+        workspaces: &[fallow_config::WorkspaceInfo],
+    ) -> Result<(), Vec<PluginRegexValidationError>> {
+        result.merge_workspace_results(ws_results)?;
+        let workspace_roots: Vec<&Path> = workspaces.iter().map(|ws| ws.root.as_path()).collect();
+        config_scope::scope_root_config_dependencies(
+            self.plugins.iter().map(AsRef::as_ref),
+            result,
+            project_root,
+            &workspace_roots,
+        );
+        Ok(())
     }
 
     /// The preload files of the `bunfig.toml` at `root`, as absolute paths.
@@ -1122,6 +1145,12 @@ impl PluginRegistry {
                     .insert(plugin.name().to_string(), plugin.entry_point_role());
                 let mut plugin_result =
                     plugin.resolve_script_config(&abs_path, &source, package_root, project_root);
+                config_scope::credit_script_config_package(
+                    plugin,
+                    &mut plugin_result,
+                    package_root,
+                    project_root,
+                );
                 config_scope::scope_config_dependencies(
                     plugin,
                     &mut plugin_result,
