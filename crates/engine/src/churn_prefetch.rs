@@ -256,7 +256,7 @@ fn run_with_stdin(command: &mut Command, lines: &[String]) -> Option<std::proces
 
 #[cfg(test)]
 mod tests {
-    use super::{diff_blob_ids, missing_objects_by_presence, promisor_remote_from_config};
+    use super::{diff_blob_ids, promisor_remote_from_config};
 
     #[cfg(unix)]
     fn git(cwd: &std::path::Path, args: &[&str]) -> String {
@@ -313,7 +313,7 @@ mod tests {
         let ids = vec![local_blob, remote_blob.clone()];
 
         assert_eq!(
-            missing_objects_by_presence(&clone, &ids),
+            super::missing_objects_by_presence(&clone, &ids),
             Some(vec![remote_blob])
         );
     }
