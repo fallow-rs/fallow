@@ -51,7 +51,10 @@ takes the same default projects.
    with install scripts off. Then it runs
    `fallow <command> <args> --format json --quiet --no-cache` in the project
    root. `--args="--css --coverage-gaps"` passes flags to fallow, for example
-   to turn on opt-in sections.
+   to turn on opt-in sections or `--type-aware`. `--enable-rules a,b` turns on
+   config-only rules at `warn` through a temporary config file outside the
+   checkout, so the checkout stays clean. Without `--rules`, `--enable-rules`
+   samples only the enabled rules.
 
    The rule of a finding comes from its finding ID (`dc1:<rule>:...`).
    `health` and `dupes` findings have no finding ID, so the script gives each
@@ -92,7 +95,8 @@ takes the same default projects.
 
    The command refuses a verdict file that misses a sampled finding, has two
    verdicts for one finding, or has a finding that is not in the sample. It
-   replaces the earlier row of the same rule and command, and writes the
+   replaces the earlier row with the same rule, command and flags, so
+   `dead-code` and `dead-code --type-aware` keep separate rows, and writes the
    summary again.
 
    For a rule where one review is not stable, give `--verdicts` once for each

@@ -482,11 +482,21 @@ export const combineReviews = (reviews) => {
   };
 };
 
-/** Replaces the row with the same rule and command, or adds the row. */
+const rowArgs = (row) => (Array.isArray(row.args) ? row.args : []);
+const rowCommand = (row) => [row.command, ...rowArgs(row)].join(" ");
+const rowKey = (row) => `${[row.command, ...rowArgs(row)].join("\0")}\0${row.rule}`;
+
+/** Replaces the row with the same command, args, and rule, or adds the row. */
 export const upsertRow = (ledger, row) => {
-  const rows = ledger.rows.filter((r) => !(r.rule === row.rule && r.command === row.command));
+  const target = rowKey(row);
+  const rows = ledger.rows.filter((r) => rowKey(r) !== target);
   rows.push(row);
-  rows.sort((a, b) => a.command.localeCompare(b.command) || a.rule.localeCompare(b.rule));
+  rows.sort(
+    (a, b) =>
+      a.command.localeCompare(b.command) ||
+      a.rule.localeCompare(b.rule) ||
+      rowCommand(a).localeCompare(rowCommand(b)),
+  );
   return { ...ledger, rows };
 };
 
@@ -578,9 +588,10 @@ export const ledgerErrors = (ledger) => {
   errors.push(...corpusErrors(corpus));
   const seen = new Set();
   for (const row of ledger.rows ?? []) {
-    const label = `${row.command} ${row.rule}`;
-    if (seen.has(label)) errors.push(`${label}: duplicate row`);
-    seen.add(label);
+    const label = `${rowCommand(row)} ${row.rule}`;
+    const key = rowKey(row);
+    if (seen.has(key)) errors.push(`${label}: duplicate row`);
+    seen.add(key);
     errors.push(...rowFieldErrors(row, label));
     for (const project of row.projects ?? []) {
       errors.push(...projectErrors(project, row, `${label} ${project.project}`, corpus));
@@ -617,10 +628,18 @@ export const renderSummary = (ledger) => {
   }
   const withNoise = ledger.rows.filter((row) => row.noise_classes.length > 0);
   if (withNoise.length > 0) {
+    const ruleCounts = new Map();
+    for (const row of withNoise) {
+      ruleCounts.set(row.rule, (ruleCounts.get(row.rule) ?? 0) + 1);
+    }
     lines.push("", "## Noise classes", "");
     for (const row of withNoise) {
       const classes = row.noise_classes.map((c) => `${c.class} (${c.count})`).join(", ");
-      lines.push(`- \`${row.rule}\`: ${classes}`);
+      const heading =
+        ruleCounts.get(row.rule) > 1
+          ? `\`${row.rule}\` (\`${rowCommand(row)}\`)`
+          : `\`${row.rule}\``;
+      lines.push(`- ${heading}: ${classes}`);
     }
   }
   lines.push("", "## Corpus", "", "| Project | Repository | Commit |", "|---|---|---|");

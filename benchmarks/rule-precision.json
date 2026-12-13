@@ -102,6 +102,99 @@
       ]
     },
     {
+      "rule": "constant-parameter",
+      "command": "dead-code",
+      "args": [
+        "--constant-parameters"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 35,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 5,
+          "sampled": 5,
+          "real": 5,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "immich",
+          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "findings": 1,
+          "sampled": 1,
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": []
+    },
+    {
+      "rule": "deprecated-export-in-use",
+      "command": "dead-code",
+      "args": [
+        "--deprecated-exports-in-use"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 4,
+          "sampled": 4,
+          "real": 4,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 19,
+          "sampled": 19,
+          "real": 19,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "immich",
+          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "react-hook-form",
+          "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": []
+    },
+    {
       "rule": "dev-dependency-in-production",
       "command": "dead-code",
       "args": [],
@@ -181,11 +274,11 @@
       "rule": "duplicate-export-alias",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "3.48.0",
-      "reviewed_on": "2026-11-25",
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
       "sample_size": 30,
-      "reviews": 2,
-      "agreement_percent": 100,
+      "reviews": 1,
+      "agreement_percent": null,
       "projects": [
         {
           "project": "documenso",
@@ -208,9 +301,9 @@
         {
           "project": "immich",
           "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 7,
-          "sampled": 7,
-          "real": 7,
+          "findings": 9,
+          "sampled": 9,
+          "real": 9,
           "noise": 0,
           "unsure": 0
         },
@@ -220,6 +313,135 @@
           "findings": 1,
           "sampled": 1,
           "real": 1,
+          "noise": 0,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": []
+    },
+    {
+      "rule": "duplicate-prop-shape",
+      "command": "dead-code",
+      "args": [
+        "--enable-rules=duplicate-prop-shape"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 17,
+          "sampled": 17,
+          "real": 17,
+          "noise": 0,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": []
+    },
+    {
+      "rule": "low-signal-test",
+      "command": "dead-code",
+      "args": [
+        "--low-signal-tests"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 96,
+          "sampled": 30,
+          "real": 22,
+          "noise": 8,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 36,
+          "sampled": 30,
+          "real": 5,
+          "noise": 25,
+          "unsure": 0
+        },
+        {
+          "project": "immich",
+          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "findings": 785,
+          "sampled": 30,
+          "real": 28,
+          "noise": 2,
+          "unsure": 0
+        },
+        {
+          "project": "react-hook-form",
+          "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
+          "findings": 142,
+          "sampled": 30,
+          "real": 11,
+          "noise": 19,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "Testing Library query",
+          "count": 28
+        },
+        {
+          "class": "boolean result check",
+          "count": 11
+        },
+        {
+          "class": "assertion in helper",
+          "count": 6
+        },
+        {
+          "class": "test-supplied callback",
+          "count": 6
+        },
+        {
+          "class": "Playwright state check",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "rule": "namespace-escape",
+      "command": "dead-code",
+      "args": [
+        "--namespace-escapes"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 2,
+          "sampled": 2,
+          "real": 2,
           "noise": 0,
           "unsure": 0
         }
@@ -254,6 +476,71 @@
       ]
     },
     {
+      "rule": "private-type-leak",
+      "command": "dead-code",
+      "args": [
+        "--type-aware",
+        "--private-type-leaks"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 466,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 1100,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "immich",
+          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "findings": 257,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "react-hook-form",
+          "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
+          "findings": 37,
+          "sampled": 30,
+          "real": 11,
+          "noise": 19,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "type already exported in the same file",
+          "count": 11
+        },
+        {
+          "class": "exported type imported from another file",
+          "count": 6
+        },
+        {
+          "class": "indirect reference to a private type in another file",
+          "count": 2
+        }
+      ]
+    },
+    {
       "rule": "test-only-dependency",
       "command": "dead-code",
       "args": [],
@@ -274,6 +561,57 @@
         }
       ],
       "noise_classes": []
+    },
+    {
+      "rule": "test-only-export",
+      "command": "dead-code",
+      "args": [
+        "--test-only-exports"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 39,
+          "sampled": 30,
+          "real": 27,
+          "noise": 3,
+          "unsure": 0
+        },
+        {
+          "project": "immich",
+          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "findings": 32,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "react-hook-form",
+          "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
+          "findings": 2,
+          "sampled": 2,
+          "real": 2,
+          "noise": 0,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "dynamic Prisma seed script",
+          "count": 2
+        },
+        {
+          "class": "generated Prisma schema import",
+          "count": 1
+        }
+      ]
     },
     {
       "rule": "unlisted-binary",
@@ -306,16 +644,16 @@
       "rule": "unlisted-dependency",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "3.48.0",
-      "reviewed_on": "2026-11-25",
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
       "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 83,
+      "reviews": 1,
+      "agreement_percent": null,
       "projects": [
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 78,
+          "findings": 79,
           "sampled": 30,
           "real": 30,
           "noise": 0,
@@ -335,18 +673,14 @@
           "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
           "findings": 15,
           "sampled": 15,
-          "real": 0,
-          "noise": 15,
+          "real": 8,
+          "noise": 7,
           "unsure": 0
         }
       ],
       "noise_classes": [
         {
-          "class": "documentation example",
-          "count": 8
-        },
-        {
-          "class": "Deno import map",
+          "class": "Deno import map alias",
           "count": 7
         }
       ]
@@ -417,8 +751,8 @@
       "rule": "unused-class-member",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "3.50.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
       "sample_size": 30,
       "reviews": 1,
       "agreement_percent": null,
@@ -435,10 +769,10 @@
         {
           "project": "plane",
           "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
-          "findings": 180,
+          "findings": 179,
           "sampled": 30,
-          "real": 24,
-          "noise": 6,
+          "real": 25,
+          "noise": 5,
           "unsure": 0
         },
         {
@@ -453,59 +787,126 @@
       ],
       "noise_classes": [
         {
-          "class": "library contract",
-          "count": 7
+          "class": "library interface",
+          "count": 11
         },
         {
-          "class": "test use",
+          "class": "test fixture",
           "count": 6
         },
         {
-          "class": "fluent builder call",
-          "count": 5
-        },
-        {
-          "class": "test fixture call",
-          "count": 4
-        },
-        {
-          "class": "framework lifecycle hook",
+          "class": "dependency injection",
           "count": 3
         },
         {
-          "class": "framework property",
+          "class": "fluent method chain",
+          "count": 3
+        },
+        {
+          "class": "global storage mock",
+          "count": 3
+        },
+        {
+          "class": "proxy access",
+          "count": 3
+        },
+        {
+          "class": "repository mock",
           "count": 2
         },
         {
-          "class": "release script",
+          "class": "typed decorator argument",
           "count": 2
         },
         {
-          "class": "test global storage implementation",
+          "class": "collection element",
+          "count": 1
+        },
+        {
+          "class": "destructured method",
+          "count": 1
+        },
+        {
+          "class": "inherited service",
+          "count": 1
+        },
+        {
+          "class": "template access",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule": "unused-class-member",
+      "command": "dead-code",
+      "args": [
+        "--type-aware"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 4,
+          "sampled": 4,
+          "real": 4,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 159,
+          "sampled": 30,
+          "real": 29,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "immich",
+          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "findings": 32,
+          "sampled": 30,
+          "real": 13,
+          "noise": 17,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "global storage mock",
+          "count": 4
+        },
+        {
+          "class": "fetch mock calls",
+          "count": 3
+        },
+        {
+          "class": "test fixture calls",
+          "count": 3
+        },
+        {
+          "class": "timeline collection calls",
+          "count": 3
+        },
+        {
+          "class": "required type member",
           "count": 2
         },
         {
-          "class": "typed test mock reference",
-          "count": 2
-        },
-        {
-          "class": "dependency injection call",
+          "class": "destructured page method",
           "count": 1
         },
         {
-          "class": "indirect receiver",
+          "class": "dynamic worker entry",
           "count": 1
         },
         {
-          "class": "instance property call",
-          "count": 1
-        },
-        {
-          "class": "serialized log metadata",
-          "count": 1
-        },
-        {
-          "class": "Svelte template use",
+          "class": "Svelte template key",
           "count": 1
         }
       ]
@@ -758,8 +1159,8 @@
       "rule": "unused-export",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "3.48.0",
-      "reviewed_on": "2026-11-25",
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
       "sample_size": 30,
       "reviews": 1,
       "agreement_percent": null,
@@ -767,7 +1168,7 @@
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 398,
+          "findings": 396,
           "sampled": 30,
           "real": 28,
           "noise": 2,
@@ -785,10 +1186,10 @@
         {
           "project": "immich",
           "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-          "findings": 84,
+          "findings": 79,
           "sampled": 30,
-          "real": 26,
-          "noise": 4,
+          "real": 28,
+          "noise": 2,
           "unsure": 0
         },
         {
@@ -803,11 +1204,67 @@
       ],
       "noise_classes": [
         {
-          "class": "used in a Svelte component",
-          "count": 4
+          "class": "Tailwind configuration property",
+          "count": 2
         },
         {
-          "class": "tooling configuration export",
+          "class": "used in a Svelte template",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "rule": "unused-export",
+      "command": "dead-code",
+      "args": [
+        "--type-aware"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 395,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 183,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "immich",
+          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "findings": 77,
+          "sampled": 30,
+          "real": 28,
+          "noise": 2,
+          "unsure": 0
+        },
+        {
+          "project": "react-hook-form",
+          "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
+          "findings": 1,
+          "sampled": 1,
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "used in a Svelte template",
           "count": 2
         }
       ]
@@ -816,19 +1273,19 @@
       "rule": "unused-file",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-26",
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
       "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 97,
+      "reviews": 1,
+      "agreement_percent": null,
       "projects": [
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 27,
-          "sampled": 27,
-          "real": 13,
-          "noise": 14,
+          "findings": 26,
+          "sampled": 26,
+          "real": 7,
+          "noise": 19,
           "unsure": 0
         },
         {
@@ -861,47 +1318,39 @@
       ],
       "noise_classes": [
         {
+          "class": "manual script entry",
+          "count": 13
+        },
+        {
           "class": "computed worker path",
+          "count": 5
+        },
+        {
+          "class": "Deno README updater",
           "count": 4
         },
         {
-          "class": "documented Deno command",
+          "class": "TypeScript test project",
           "count": 4
         },
         {
-          "class": "standalone test fixture generator",
-          "count": 4
+          "class": "dynamic seed discovery",
+          "count": 3
         },
         {
-          "class": "TypeScript test discovery",
-          "count": 4
-        },
-        {
-          "class": "Vite dependency scan entry",
-          "count": 4
-        },
-        {
-          "class": "documented direct script",
-          "count": 2
-        },
-        {
-          "class": "shell script invocation",
-          "count": 2
-        },
-        {
-          "class": "computed worker entry",
+          "class": "build placeholder",
           "count": 1
         },
         {
-          "class": "configured task command",
+          "class": "copied server entry",
           "count": 1
         },
         {
-          "class": "Prisma seed directory loader",
+          "class": "Git hook",
           "count": 1
         },
         {
-          "class": "tool-discovered configuration",
+          "class": "Prisma seed configuration",
           "count": 1
         }
       ]
@@ -938,6 +1387,35 @@
       "noise_classes": []
     },
     {
+      "rule": "unused-protected-class-member",
+      "command": "dead-code",
+      "args": [
+        "--unused-protected-class-members"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "ghostfolio",
+          "commit": "9cad9e102795aca04a6a58232a22a3fadc680383",
+          "findings": 1,
+          "sampled": 1,
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "used in a template",
+          "count": 1
+        }
+      ]
+    },
+    {
       "rule": "unused-tagged-error",
       "command": "dead-code",
       "args": [],
@@ -963,16 +1441,72 @@
       "rule": "unused-type",
       "command": "dead-code",
       "args": [],
-      "fallow_version": "3.48.0",
-      "reviewed_on": "2026-11-25",
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
       "sample_size": 30,
-      "reviews": 2,
-      "agreement_percent": 100,
+      "reviews": 1,
+      "agreement_percent": null,
       "projects": [
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 464,
+          "findings": 1146,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "plane",
+          "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
+          "findings": 342,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "immich",
+          "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
+          "findings": 53,
+          "sampled": 30,
+          "real": 30,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "react-hook-form",
+          "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
+          "findings": 1,
+          "sampled": 1,
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "used by type tests through a barrel",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "rule": "unused-type",
+      "command": "dead-code",
+      "args": [
+        "--type-aware"
+      ],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "documenso",
+          "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
+          "findings": 465,
           "sampled": 30,
           "real": 30,
           "noise": 0,
@@ -1008,7 +1542,7 @@
       ],
       "noise_classes": [
         {
-          "class": "imported by type tests",
+          "class": "used by type tests through a barrel",
           "count": 1
         }
       ]
@@ -1017,25 +1551,25 @@
       "rule": "code-duplication",
       "command": "dupes",
       "args": [],
-      "fallow_version": "3.48.0",
-      "reviewed_on": "2026-11-25",
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
       "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 84,
+      "reviews": 1,
+      "agreement_percent": null,
       "projects": [
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 984,
+          "findings": 982,
           "sampled": 30,
-          "real": 28,
-          "noise": 2,
+          "real": 30,
+          "noise": 0,
           "unsure": 0
         },
         {
           "project": "plane",
           "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
-          "findings": 615,
+          "findings": 616,
           "sampled": 30,
           "real": 30,
           "noise": 0,
@@ -1046,30 +1580,21 @@
           "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
           "findings": 336,
           "sampled": 30,
-          "real": 29,
-          "noise": 1,
+          "real": 30,
+          "noise": 0,
           "unsure": 0
         },
         {
           "project": "react-hook-form",
           "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
-          "findings": 85,
+          "findings": 89,
           "sampled": 30,
           "real": 30,
           "noise": 0,
           "unsure": 0
         }
       ],
-      "noise_classes": [
-        {
-          "class": "unrelated markup skeleton",
-          "count": 2
-        },
-        {
-          "class": "generated code",
-          "count": 1
-        }
-      ]
+      "noise_classes": []
     },
     {
       "rule": "mirrored-directory",
@@ -1318,16 +1843,16 @@
         "--shallow-directories",
         "--css"
       ],
-      "fallow_version": "3.49.0",
-      "reviewed_on": "2026-11-27",
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
       "sample_size": 30,
-      "reviews": 3,
-      "agreement_percent": 99,
+      "reviews": 1,
+      "agreement_percent": null,
       "projects": [
         {
           "project": "documenso",
           "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-          "findings": 2999,
+          "findings": 3001,
           "sampled": 30,
           "real": 29,
           "noise": 1,
@@ -1347,8 +1872,8 @@
           "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
           "findings": 265,
           "sampled": 30,
-          "real": 24,
-          "noise": 6,
+          "real": 27,
+          "noise": 3,
           "unsure": 0
         },
         {
@@ -1356,42 +1881,30 @@
           "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
           "findings": 5,
           "sampled": 5,
-          "real": 0,
-          "noise": 5,
+          "real": 1,
+          "noise": 4,
           "unsure": 0
         }
       ],
       "noise_classes": [
         {
-          "class": "build-only web export",
+          "class": "value import in type test",
+          "count": 3
+        },
+        {
+          "class": "Svelte component binding",
           "count": 2
         },
         {
-          "class": "transitive Svelte component import",
-          "count": 2
-        },
-        {
-          "class": "type test import path",
-          "count": 2
-        },
-        {
-          "class": "value binding imported by type test",
-          "count": 2
-        },
-        {
-          "class": "development-only export",
+          "class": "local helper call",
           "count": 1
         },
         {
-          "class": "package export assertion",
+          "class": "tested export alias",
           "count": 1
         },
         {
-          "class": "type-only database schema",
-          "count": 1
-        },
-        {
-          "class": "unused default export",
+          "class": "type-only use",
           "count": 1
         }
       ]
@@ -1469,6 +1982,33 @@
         {
           "class": "loopback-only transport",
           "count": 2
+        }
+      ]
+    },
+    {
+      "rule": "client-server-leak",
+      "command": "security",
+      "args": [],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "dub",
+          "commit": "6b463b4bdd9ed2fd9aa416f67b5b77d317b1471e",
+          "findings": 242,
+          "sampled": 30,
+          "real": 26,
+          "noise": 4,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "Next.js Server Action boundary",
+          "count": 4
         }
       ]
     },
@@ -1649,6 +2189,117 @@
         {
           "class": "fixed module specifiers",
           "count": 1
+        }
+      ]
+    },
+    {
+      "rule": "insecure-cookie",
+      "command": "security",
+      "args": [],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "hoppscotch",
+          "commit": "6177eae1875ea4cc8fc46604d65bf85478912d85",
+          "findings": 3,
+          "sampled": 3,
+          "real": 0,
+          "noise": 3,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "protocol-dependent secure flag",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "rule": "insecure-randomness",
+      "command": "security",
+      "args": [],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "hoppscotch",
+          "commit": "6177eae1875ea4cc8fc46604d65bf85478912d85",
+          "findings": 3,
+          "sampled": 3,
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": []
+    },
+    {
+      "rule": "insecure-temp-file",
+      "command": "security",
+      "args": [],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "uptime-kuma",
+          "commit": "d35c3fafa1da1fe42d86de55e60632255fd9a225",
+          "findings": 2,
+          "sampled": 2,
+          "real": 0,
+          "noise": 2,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "checkout-local temporary directory",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "rule": "nextjs-open-redirect",
+      "command": "security",
+      "args": [],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "dub",
+          "commit": "6b463b4bdd9ed2fd9aa416f67b5b77d317b1471e",
+          "findings": 40,
+          "sampled": 30,
+          "real": 3,
+          "noise": 27,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "workspace path",
+          "count": 20
+        },
+        {
+          "class": "configured destination",
+          "count": 4
+        },
+        {
+          "class": "unreachable branch",
+          "count": 3
         }
       ]
     },
@@ -1965,6 +2616,33 @@
       ]
     },
     {
+      "rule": "server-only-import",
+      "command": "security",
+      "args": [],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "dub",
+          "commit": "6b463b4bdd9ed2fd9aa416f67b5b77d317b1471e",
+          "findings": 53,
+          "sampled": 30,
+          "real": 0,
+          "noise": 30,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "Next.js Server Action boundary",
+          "count": 30
+        }
+      ]
+    },
+    {
       "rule": "sql-injection",
       "command": "security",
       "args": [],
@@ -2061,6 +2739,33 @@
         },
         {
           "class": "non-URL argument",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "rule": "unsafe-deserialization",
+      "command": "security",
+      "args": [],
+      "fallow_version": "3.58.0",
+      "reviewed_on": "2026-12-13",
+      "sample_size": 30,
+      "reviews": 1,
+      "agreement_percent": null,
+      "projects": [
+        {
+          "project": "hoppscotch",
+          "commit": "6177eae1875ea4cc8fc46604d65bf85478912d85",
+          "findings": 2,
+          "sampled": 2,
+          "real": 0,
+          "noise": 2,
+          "unsure": 0
+        }
+      ],
+      "noise_classes": [
+        {
+          "class": "safe default schema in js-yaml 4",
           "count": 2
         }
       ]

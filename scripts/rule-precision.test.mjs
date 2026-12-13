@@ -321,11 +321,35 @@ test("an unknown verdict and a noise verdict without a class are errors", () => 
   ]);
 });
 
-test("upsert replaces the row of the same rule and command", () => {
-  const ledger = { schema_version: 1, corpus, rows: [row([counts()])] };
-  const next = upsertRow(ledger, { ...row([counts({ real: 28, noise: 0 })]) });
-  assert.equal(next.rows.length, 1);
-  assert.equal(next.rows[0].projects[0].real, 28);
+test("upsert keys rows by command, args, and rule", () => {
+  const base = row([counts()]);
+  const typeAware = { ...row([counts({ real: 29, noise: 1, unsure: 0 })]), args: ["--type-aware"] };
+  const ledger = { schema_version: 1, corpus, rows: [base] };
+  const updated = upsertRow(ledger, { ...row([counts({ real: 28, noise: 0, unsure: 2 })]) });
+  assert.equal(updated.rows.length, 1);
+  assert.equal(updated.rows[0].projects[0].real, 28);
+  const both = upsertRow(updated, typeAware);
+  assert.equal(both.rows.length, 2);
+  assert.deepEqual(
+    both.rows.map((r) => r.args),
+    [[], ["--type-aware"]],
+  );
+  assert.deepEqual(ledgerErrors(both), []);
+  const dup = { ...both, rows: [...both.rows, typeAware] };
+  assert.deepEqual(ledgerErrors(dup), ["dead-code --type-aware unused-export: duplicate row"]);
+  const noiseSummary = renderSummary({
+    schema_version: 1,
+    corpus,
+    rows: [
+      { ...base, noise_classes: [{ class: "syntactic gap", count: 2 }] },
+      { ...typeAware, noise_classes: [{ class: "runtime reflection", count: 1 }] },
+    ],
+  });
+  assert.match(noiseSummary, /- `unused-export` \(`dead-code`\): syntactic gap \(2\)/);
+  assert.match(
+    noiseSummary,
+    /- `unused-export` \(`dead-code --type-aware`\): runtime reflection \(1\)/,
+  );
 });
 
 test("a row measured at another commit than the corpus pin is an error", () => {
@@ -511,10 +535,22 @@ const makeFixture = () => {
   writeFileSync(
     fake,
     `#!/usr/bin/env node
+import { readFileSync } from "node:fs";
 const args = process.argv.slice(2);
 if (args[0] === "--version") console.log("fallow 9.9.9");
 else if (args[0] === "explain") { if (process.env.FAKE_NO_EXPLAIN) process.exit(2); console.log("Unused exports"); }
 else if (process.env.FAKE_BAD_JSON) console.log("not json");
+else if (process.env.FAKE_CONFIG_RULE) {
+  const idx = args.indexOf("--config");
+  if (idx === -1) process.exit(2);
+  const cfg = JSON.parse(readFileSync(args[idx + 1], "utf8"));
+  if (cfg.rules?.["duplicate-prop-shape"] !== "warn") process.exit(2);
+  console.log(JSON.stringify({
+    unused_exports: [{ finding_id: "dc1:unused-export:1", path: "src/a.ts", line: 1 }],
+    duplicate_prop_shapes: [{ finding_id: "dc1:duplicate-prop-shape:1", file: "src/a.ts", line: 1 }],
+  }));
+  process.exit(1);
+}
 else if (process.env.FAKE_DIR_FINDING) {
   if (!args.includes("--css")) process.exit(2);
   console.log(JSON.stringify({ mirrored_directories: [{ dir_a: "src/", dir_b: "lib/" }] }));
@@ -662,6 +698,50 @@ test("sample passes --args to fallow and skips excerpts for directory anchors", 
     assert.deepEqual(manifest.args, ["--css", "--flag"]);
     const items = JSON.parse(readFileSync(join(out, "mirrored-directory", "review.json"), "utf8"));
     assert.equal(items[0].snippet, null);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("sample --enable-rules uses a temp config and scopes output to enabled rules", () => {
+  const fixture = makeFixture();
+  try {
+    const cli = withLedger(fixture);
+    const out = join(fixture.root, "out");
+    const corpusDir = join(fixture.root, "c");
+    const result = cli(
+      [
+        "sample",
+        "--fallow-bin",
+        fixture.fake,
+        "--corpus-dir",
+        corpusDir,
+        "--out",
+        out,
+        "--enable-rules=duplicate-prop-shape",
+      ],
+      { FAKE_CONFIG_RULE: "1" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(
+      readFileSync(join(out, "duplicate-prop-shape", "sample.json"), "utf8"),
+    );
+    assert.deepEqual(manifest.args, ["--enable-rules=duplicate-prop-shape"]);
+    assert.equal(spawnSync("test", ["-e", join(out, "unused-export")]).status, 1);
+    assert.equal(gitIn(join(corpusDir, "app"), ["status", "--porcelain"]), "");
+    const conflict = cli([
+      "sample",
+      "--fallow-bin",
+      fixture.fake,
+      "--corpus-dir",
+      corpusDir,
+      "--out",
+      join(fixture.root, "out2"),
+      "--args=--config foo.json",
+      "--enable-rules=duplicate-prop-shape",
+    ]);
+    assert.equal(conflict.status, 2);
+    assert.match(conflict.stderr, /cannot be combined/);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
