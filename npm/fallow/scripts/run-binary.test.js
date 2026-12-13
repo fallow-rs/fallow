@@ -505,3 +505,58 @@ test("childEnvironment passes the similar-code provider only to commands that us
   process.env.FALLOW_SIMILAR_CODE_PROVIDER = "/user/choice";
   assert.equal(env(["similar-code"]), "/user/choice");
 });
+
+// Under `bunx --bun` on Windows, `process.execPath` is `bun.exe`, and the
+// type-aware companion needs Node.js (issue #6343).
+test("typeAwareCommand picks a real node.exe on Windows under Bun", () => {
+  const { typeAwareCommand } = require(RUN_BINARY);
+  const links = {
+    "C:\\Temp\\bun-node-1a2b\\node.exe": "C:\\Temp\\bun-node-1a2b\\node.exe",
+    "C:\\Bun\\shim\\node.exe": "C:\\Bun\\bin\\bun.exe",
+    "C:\\work\\app\\node_modules\\.bin\\node.exe": "C:\\work\\app\\node_modules\\.bin\\node.exe",
+    "C:\\Program Files\\nodejs\\node.exe": "C:\\Program Files\\nodejs\\node.exe",
+  };
+  const realpath = (file) => {
+    if (links[file] === undefined) throw new Error(`ENOENT: ${file}`);
+    return links[file];
+  };
+  const pathValue = [
+    "C:\\Temp\\bun-node-1a2b",
+    "C:\\Bun\\shim",
+    "C:\\work\\app\\node_modules\\.bin",
+    "relative\\bin",
+    "C:\\Missing",
+    "C:\\Program Files\\nodejs",
+  ].join(";");
+  const options = {
+    platform: "win32",
+    execPath: "C:\\Bun\\bin\\bun.exe",
+    pathValue,
+    realpath,
+  };
+
+  assert.deepEqual(
+    typeAwareCommand("C:\\pkg\\fallow-type-aware.mjs", { ...options, bunVersion: "1.4.5" }),
+    {
+      binary: "C:\\Program Files\\nodejs\\node.exe",
+      script: "C:\\pkg\\fallow-type-aware.mjs",
+    },
+  );
+  assert.equal(
+    typeAwareCommand("C:\\pkg\\fallow-type-aware.mjs", {
+      ...options,
+      bunVersion: "1.4.5",
+      pathValue: "C:\\Temp\\bun-node-1a2b",
+    }).binary,
+    "C:\\Bun\\bin\\bun.exe",
+    "without another node.exe the companion runs under Bun and names it",
+  );
+  assert.equal(
+    typeAwareCommand("C:\\pkg\\fallow-type-aware.mjs", {
+      ...options,
+      execPath: "C:\\Program Files\\nodejs\\node.exe",
+      bunVersion: undefined,
+    }).binary,
+    "C:\\Program Files\\nodejs\\node.exe",
+  );
+});

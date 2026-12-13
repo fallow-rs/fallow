@@ -245,13 +245,43 @@ function usesSimilarCode(args) {
   return args.includes("similar-code") || args.includes("mcp-server");
 }
 
+// The first `node.exe` on a Windows PATH that is not Bun. `bunx --bun` runs
+// this launcher under Bun and puts its `node` in a `bun-node-*` folder, but
+// the type-aware companion needs Node.js (issue #6343). A relative folder and
+// a folder in `node_modules` are skipped, so a project cannot supply the
+// interpreter.
+function windowsNodeOnPath(pathValue, realpath = fs.realpathSync) {
+  for (const dir of (pathValue ?? "").split(path.win32.delimiter)) {
+    if (!path.win32.isAbsolute(dir) || dir.toLowerCase().split(/[\\/]/u).includes("node_modules")) {
+      continue;
+    }
+    if (path.win32.basename(dir).toLowerCase().startsWith("bun-node-")) continue;
+    const candidate = path.win32.join(dir, "node.exe");
+    let target;
+    try {
+      target = realpath(candidate);
+    } catch {
+      continue;
+    }
+    if (path.win32.basename(target).toLowerCase() === "bun.exe") continue;
+    return candidate;
+  }
+  return undefined;
+}
+
 function typeAwareCommand(
   companion,
-  { platform = process.platform, execPath = process.execPath } = {},
+  {
+    platform = process.platform,
+    execPath = process.execPath,
+    bunVersion = process.versions.bun,
+    pathValue = process.env.PATH,
+    realpath = fs.realpathSync,
+  } = {},
 ) {
-  return platform === "win32"
-    ? { binary: execPath, script: companion }
-    : { binary: companion, script: undefined };
+  if (platform !== "win32") return { binary: companion, script: undefined };
+  const node = bunVersion === undefined ? undefined : windowsNodeOnPath(pathValue, realpath);
+  return { binary: node ?? execPath, script: companion };
 }
 
 function childEnvironment(
@@ -367,4 +397,5 @@ module.exports = {
   resolveTypeAwareCompanion, // test-only
   resolveSimilarCodeProvider, // test-only
   childEnvironment, // test-only
+  typeAwareCommand, // test-only
 };

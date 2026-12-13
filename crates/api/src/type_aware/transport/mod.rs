@@ -826,6 +826,37 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn child_path_removes_the_bun_node_shim() {
+        let project = tempfile::tempdir().expect("temporary project directory");
+        let root = dunce::canonicalize(project.path()).expect("canonical project root");
+        let bun_dir = tempfile::tempdir().expect("temporary bun directory");
+        let bun = bun_dir.path().join("bun");
+        std::fs::write(&bun, []).expect("write bun fixture");
+        let shim_dir = tempfile::tempdir().expect("temporary shim directory");
+        std::os::unix::fs::symlink(&bun, shim_dir.path().join("node")).expect("link node to bun");
+        let trusted = tempfile::tempdir().expect("temporary trusted directory");
+        std::fs::write(trusted.path().join("node"), []).expect("write trusted node fixture");
+        let value = std::env::join_paths([
+            shim_dir.path().to_path_buf(),
+            bun_dir.path().to_path_buf(),
+            trusted.path().to_path_buf(),
+        ])
+        .expect("join test PATH");
+
+        let sanitized = sanitize_search_path(&root, &value).expect("sanitized PATH");
+        let entries = std::env::split_paths(&sanitized).collect::<Vec<_>>();
+
+        assert_eq!(
+            entries,
+            [
+                dunce::canonicalize(bun_dir.path()).expect("canonical bun path"),
+                dunce::canonicalize(trusted.path()).expect("canonical trusted path"),
+            ]
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_sidecar_command_cannot_resolve_a_project_root_node_shim() {
@@ -935,6 +966,58 @@ mod tests {
             error.contains(&format!("fallow-type-aware@{}", env!("CARGO_PKG_VERSION"))),
             "{error}"
         );
+    }
+
+    /// A companion that exits before it reads the request breaks the pipe of
+    /// a request larger than the pipe buffer. The error must still carry the
+    /// stderr of the companion, not only the broken pipe.
+    #[cfg(unix)]
+    #[test]
+    fn a_companion_that_exits_unread_reports_its_stderr() {
+        #[derive(Serialize)]
+        struct Request {
+            padding: String,
+        }
+
+        let _lifecycle_lock = lock_sidecar_lifecycle_tests();
+        let root = tempfile::tempdir().expect("temporary sidecar root");
+        let install = tempfile::tempdir().expect("temporary sidecar install");
+        let sidecar = install.path().join("early-exit-sidecar.sh");
+        fallow_engine::stub_executable::write_stub_executable(
+            &sidecar,
+            "#!/bin/sh\necho 'fallow-type-aware: startup failed' >&2\nexit 2\n",
+        );
+        let canonical_root = root.path().canonicalize().expect("canonical root");
+        let canonical_sidecar = sidecar.canonicalize().expect("canonical sidecar");
+        let request = Request {
+            padding: "x".repeat(2 * 1024 * 1024),
+        };
+
+        let error = run_sidecar_json::<_, serde_json::Value>(
+            &canonical_sidecar,
+            &canonical_root,
+            &request,
+            Duration::from_secs(20),
+            MAX_RESPONSE_BYTES,
+        )
+        .expect_err("the companion exits without a response");
+        assert!(error.contains("startup failed"), "{error}");
+
+        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root)
+            .expect("spawn persistent sidecar");
+        let mut session = TypeAwareSession {
+            root: canonical_root.clone(),
+            sidecar: canonical_sidecar,
+            process: Some(process),
+            request_id: 0,
+            revision: 0,
+            cancellation: None,
+        };
+        let error = session
+            .run_semantic_request::<_, serde_json::Value>(&canonical_root, &request, None)
+            .expect_err("the persistent companion exits without a response")
+            .to_string();
+        assert!(error.contains("startup failed"), "{error}");
     }
 
     #[cfg(unix)]

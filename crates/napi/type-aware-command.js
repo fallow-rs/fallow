@@ -1,11 +1,43 @@
+const fs = require("node:fs");
+const path = require("node:path");
+
+// The first `node.exe` on a Windows PATH that is not Bun. Under Bun,
+// `process.execPath` is `bun.exe`, and Bun puts its `node` in a `bun-node-*`
+// folder, but the type-aware companion needs Node.js (fallow-rs/fallow#6343).
+// A relative folder and a folder in `node_modules` are skipped, so a project
+// cannot supply the interpreter.
+const windowsNodeOnPath = (pathValue, realpath = fs.realpathSync) => {
+  for (const dir of (pathValue ?? "").split(path.win32.delimiter)) {
+    if (!path.win32.isAbsolute(dir) || dir.toLowerCase().split(/[\\/]/u).includes("node_modules")) {
+      continue;
+    }
+    if (path.win32.basename(dir).toLowerCase().startsWith("bun-node-")) continue;
+    const candidate = path.win32.join(dir, "node.exe");
+    let target;
+    try {
+      target = realpath(candidate);
+    } catch {
+      continue;
+    }
+    if (path.win32.basename(target).toLowerCase() === "bun.exe") continue;
+    return candidate;
+  }
+  return undefined;
+};
+
 const typeAwareCommand = (
   companion,
-  { platform = process.platform, execPath = process.execPath } = {},
+  {
+    platform = process.platform,
+    execPath = process.execPath,
+    bunVersion = process.versions.bun,
+    pathValue = process.env.PATH,
+    realpath = fs.realpathSync,
+  } = {},
 ) => {
-  if (platform === "win32") {
-    return { binary: execPath, script: companion };
-  }
-  return { binary: companion, script: null };
+  if (platform !== "win32") return { binary: companion, script: null };
+  const node = bunVersion === undefined ? undefined : windowsNodeOnPath(pathValue, realpath);
+  return { binary: node ?? execPath, script: companion };
 };
 
 const configureTypeAwareCommand = (companion) => {

@@ -102,10 +102,21 @@ impl TypeAwareSessionProcess {
     }
 
     fn terminate(&mut self) {
+        let _ = self.terminate_and_read_stderr();
+    }
+
+    /// End the process and return the stderr that it wrote, bounded.
+    fn terminate_and_read_stderr(&mut self) -> String {
         let _ = self.terminator.terminate();
-        if let Some(reader) = self.stderr_reader.take() {
-            let _ = join_sidecar_worker("stderr reader", reader);
-        }
+        self.stderr_reader
+            .take()
+            .and_then(|reader| join_sidecar_worker("stderr reader", reader).ok())
+            .map(|bytes| {
+                super::process::bounded_text(&bytes, MAX_STDERR_CHARS)
+                    .trim()
+                    .to_owned()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -267,15 +278,23 @@ impl TypeAwareSession {
         let process = self.process.as_mut().ok_or_else(|| {
             TypeAwareError::from("persistent type-aware process is closed".to_string())
         })?;
-        process
+        if let Err(error) = process
             .stdin
             .write_all(&bytes)
             .and_then(|()| process.stdin.flush())
-            .map_err(|error| {
-                TypeAwareError::from(format!(
-                    "failed to write persistent type-aware request: {error}"
-                ))
-            })?;
+        {
+            // A sidecar that exits at startup breaks the pipe. Its stderr
+            // names the cause (fallow-rs/fallow#6343).
+            let stderr = process.terminate_and_read_stderr();
+            let suffix = if stderr.is_empty() {
+                String::new()
+            } else {
+                format!(": {stderr}")
+            };
+            return Err(TypeAwareError::from(format!(
+                "failed to write persistent type-aware request: {error}{suffix}"
+            )));
+        }
         let timeout = SidecarTimeout::start(process.terminator.clone(), sidecar_timeout());
         let mut response_bytes = Vec::new();
         process
