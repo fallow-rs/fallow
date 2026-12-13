@@ -53,6 +53,21 @@ pub enum SemanticCompleteness {
     Unavailable,
 }
 
+impl SemanticCompleteness {
+    /// Whether `self` answered fewer queries safely than `other`.
+    #[must_use]
+    pub const fn is_less_complete_than(self, other: Self) -> bool {
+        const fn rank(completeness: SemanticCompleteness) -> u8 {
+            match completeness {
+                SemanticCompleteness::Complete => 0,
+                SemanticCompleteness::Partial => 1,
+                SemanticCompleteness::Unavailable => 2,
+            }
+        }
+        rank(self) > rank(other)
+    }
+}
+
 /// Analysis mode stored with baselines, snapshots, audit sides, and impact data.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -114,8 +129,27 @@ impl SemanticAnalysisIdentity {
     /// Name the compatibility fields that differ between two stored results.
     /// Tool, package, protocol, and exact backend versions are provenance and
     /// therefore intentionally excluded.
+    ///
+    /// Counts, trends and impact history compare whole results, so a change of
+    /// `completeness` makes them incompatible.
     #[must_use]
     pub fn incompatible_fields(&self, other: &Self) -> Vec<&'static str> {
+        let mut fields = self.incompatible_option_fields(other);
+        if self.completeness != other.completeness {
+            fields.push("completeness");
+        }
+        fields
+    }
+
+    /// Name the fields that differ in the analysis options: every field of
+    /// [`Self::incompatible_fields`] except `completeness`.
+    ///
+    /// Completeness is a result of one run, and a code change can move it.
+    /// A comparison that matches findings one by one, such as a dead-code
+    /// baseline, uses this function so that a new finding is reported and
+    /// does not reject the file (#6344).
+    #[must_use]
+    pub fn incompatible_option_fields(&self, other: &Self) -> Vec<&'static str> {
         let mut fields = Vec::new();
         if self.mode != other.mode {
             fields.push("mode");
@@ -133,9 +167,6 @@ impl SemanticAnalysisIdentity {
         }
         if self.backend_family != other.backend_family {
             fields.push("backend_family");
-        }
-        if self.completeness != other.completeness {
-            fields.push("completeness");
         }
         fields
     }
@@ -811,6 +842,25 @@ mod tests {
                 "backend_family",
                 "completeness",
             ]
+        );
+
+        let mut unavailable = type_aware.clone();
+        unavailable.completeness = SemanticCompleteness::Unavailable;
+        assert_eq!(
+            unavailable.incompatible_fields(&type_aware),
+            vec!["completeness"]
+        );
+        assert!(
+            unavailable
+                .incompatible_option_fields(&type_aware)
+                .is_empty(),
+            "completeness is a run result, not an analysis option (#6344)"
+        );
+        assert!(
+            SemanticCompleteness::Unavailable.is_less_complete_than(SemanticCompleteness::Partial)
+        );
+        assert!(
+            !SemanticCompleteness::Complete.is_less_complete_than(SemanticCompleteness::Partial)
         );
 
         let mut deferred = type_aware.clone();

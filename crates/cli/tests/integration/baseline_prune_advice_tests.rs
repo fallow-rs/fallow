@@ -15,6 +15,7 @@ fn baseline_clients_can_count_stale_entries_and_format_a_prune_command() {
         matched: 2,
         current_findings: 2,
         change_scoped: false,
+        less_complete: false,
     };
     assert_eq!(counts.stale_entries(), 3);
     let baseline = std::env::current_dir().unwrap().join("saved baseline.json");

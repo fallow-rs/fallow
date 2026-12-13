@@ -66,6 +66,7 @@ pub fn apply_duplication_baseline(
             matched,
             current_findings: before,
             change_scoped: !scope_reasons.is_empty(),
+            less_complete: false,
         },
         scope_reasons,
         saved_mode: data.saved_mode(),

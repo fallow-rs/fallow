@@ -103,6 +103,15 @@ pub fn gate_failed(
     let Some(loaded) = loaded else {
         return false;
     };
+    if loaded.staleness.less_complete && !loaded.unrecognised_format {
+        eprintln!(
+            "Note: --fail-on-stale-baseline did not run: the type-aware result of this run is \
+             less complete than the result that saved {}, so this run can miss findings that \
+             the file holds.",
+            loaded.path.display(),
+        );
+        return false;
+    }
     report_gate(&GateReport {
         entries: loaded.staleness.entries,
         matched: loaded.staleness.matched,

@@ -890,6 +890,16 @@ version-matched project companion takes its place for a project-local Fallow.
 CI integrations install the matching optional package.
 Baseline and regression comparisons include semantic mode identity so a
 syntactic run is never silently compared with a type-aware run.
+The identity also records the completeness of the run that saved the file.
+A code change can make the semantic result `partial` or `unavailable`, so the
+dead-code baseline (`--baseline`) ignores completeness when it matches
+findings: the run reports each new finding. When the run is less complete than
+the saved run, the run can miss findings that the file holds. Then
+`--fail-on-stale-baseline` does not run, and `fallow baselines prune` refuses
+the file. Regression baselines, health trend snapshots, impact history and the
+audit base still require the same completeness, because they compare whole
+results. Use `--type-aware-require complete` to fail a run whose result is
+incomplete.
 
 `fallow audit --gate new-only` compares base and head under one semantic
 identity when both sides resolve the same one. When they cannot be compared
