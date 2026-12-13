@@ -69,7 +69,8 @@ pub(super) fn extend(
 /// A required dependency counts as a use: the config needs the package, so a
 /// manifest that lists it uses it. Without this credit, a listed package is
 /// unused and an unlisted one is unlisted, and no project state is clean.
-/// A package that also provides the need gets the same credit.
+/// A package that also provides the need gets the same credit. A requirement
+/// that the config scope moved to some manifests credits only those manifests.
 pub(super) fn plugin_referenced_set(
     plugin_result: Option<&AggregatedPluginResult>,
 ) -> FxHashSet<&str> {
@@ -78,10 +79,15 @@ pub(super) fn plugin_referenced_set(
             pr.referenced_dependencies
                 .iter()
                 .map(String::as_str)
-                .chain(pr.required_dependencies.iter().flat_map(|requirement| {
-                    std::iter::once(requirement.package_name.as_str())
-                        .chain(requirement.provided_by.iter().copied())
-                }))
+                .chain(
+                    pr.required_dependencies
+                        .iter()
+                        .filter(|requirement| requirement.credits_every_manifest)
+                        .flat_map(|requirement| {
+                            std::iter::once(requirement.package_name.as_str())
+                                .chain(requirement.provided_by.iter().copied())
+                        }),
+                )
                 .collect()
         })
         .unwrap_or_default()

@@ -2087,8 +2087,8 @@ fn run_plugins(
             &file_paths,
             candidate_index.as_ref(),
         );
-        result
-            .merge_workspace_results(ws_results)
+        registry
+            .merge_workspace_results(&mut result, ws_results, &config.root, workspaces)
             .map_err(|errors| {
                 FallowError::config(plugins::registry::format_plugin_regex_errors(&errors))
             })?;

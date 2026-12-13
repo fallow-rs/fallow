@@ -1,8 +1,12 @@
 {
   "name": "workspace-config-file-dependency-scope",
   "private": true,
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "devDependencies": {
-    "prettier": "^3.0.0"
+    "eslint": "^9.0.0",
+    "prettier": "^3.0.0",
+    "typescript": "^5.0.0"
   }
 }

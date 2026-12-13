@@ -6,7 +6,11 @@
 use super::common::{create_config, fixture_path};
 
 fn unused_dev_dependencies() -> Vec<(String, String)> {
-    let root = fixture_path("workspace-config-file-dependency-scope");
+    unused_dev_dependencies_of("workspace-config-file-dependency-scope")
+}
+
+fn unused_dev_dependencies_of(fixture: &str) -> Vec<(String, String)> {
+    let root = fixture_path(fixture);
     let config = create_config(root.clone());
     let results = fallow_core::analyze(&config).expect("analysis should succeed");
     results
@@ -33,7 +37,12 @@ fn pair(name: &str, manifest: &str) -> (String, String) {
 fn workspace_config_file_credits_only_its_own_manifest() {
     let unused = unused_dev_dependencies();
 
-    for name in ["prettier-plugin-example", "browserslist-config-example"] {
+    for name in [
+        "prettier-plugin-example",
+        "browserslist-config-example",
+        "eslint-plugin-example",
+        "typescript-plugin-example",
+    ] {
         assert!(
             !unused.contains(&pair(name, "packages/a/package.json")),
             "a config file of packages/a names {name}, got {unused:?}"
@@ -54,5 +63,27 @@ fn config_file_of_workspace_without_source_files_credits_its_manifest() {
             !unused.contains(&pair(name, "packages/c/package.json")),
             "a config file of packages/c names {name}, got {unused:?}"
         );
+    }
+}
+
+#[test]
+fn root_config_credits_only_workspaces_without_their_own_config() {
+    let unused = unused_dev_dependencies_of("root-config-nearest-dependency-scope");
+
+    for name in ["prettier-plugin-root", "browserslist-config-root"] {
+        assert!(
+            !unused.contains(&pair(name, "package.json")),
+            "the root config names {name}, got {unused:?}"
+        );
+        assert!(
+            !unused.contains(&pair(name, "packages/b/package.json")),
+            "packages/b has no config, so the root config applies, got {unused:?}"
+        );
+        for manifest in ["packages/a/package.json", "packages/c/package.json"] {
+            assert!(
+                unused.contains(&pair(name, manifest)),
+                "{manifest} has its own config, so the root config does not apply, got {unused:?}"
+            );
+        }
     }
 }

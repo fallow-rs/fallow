@@ -1,0 +1,10 @@
+{
+  "name": "root-config-nearest-dependency-scope",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "devDependencies": {
+    "browserslist-config-root": "1.0.0",
+    "prettier": "3.0.0",
+    "prettier-plugin-root": "1.0.0"
+  }
+}

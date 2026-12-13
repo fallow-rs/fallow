@@ -764,6 +764,28 @@ impl PluginRegistry {
         }
     }
 
+    /// Merge the result of each workspace run into `result`. Then move the
+    /// packages that a root config of a nearest-config tool, such as
+    /// Prettier, names to the root manifest and to each workspace without a
+    /// config of its own. Returns the regex errors of all workspace runs.
+    pub(crate) fn merge_workspace_results(
+        &self,
+        result: &mut AggregatedPluginResult,
+        ws_results: Vec<Result<(AggregatedPluginResult, String), Vec<PluginRegexValidationError>>>,
+        project_root: &Path,
+        workspaces: &[fallow_config::WorkspaceInfo],
+    ) -> Result<(), Vec<PluginRegexValidationError>> {
+        result.merge_workspace_results(ws_results)?;
+        let workspace_roots: Vec<&Path> = workspaces.iter().map(|ws| ws.root.as_path()).collect();
+        config_scope::scope_root_config_dependencies(
+            self.plugins.iter().map(AsRef::as_ref),
+            result,
+            project_root,
+            &workspace_roots,
+        );
+        Ok(())
+    }
+
     /// The preload files of the `bunfig.toml` at `root`, as absolute paths.
     /// Bun runs them before the tests of each `bun test` run, also when no
     /// package enables the Bun plugin.
