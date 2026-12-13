@@ -7,7 +7,7 @@ function shard<T>(projects: T[]): T[] {
 export default defineConfig({
   testDir: ".",
   projects: [
-    ...(process.env.SMOKE ? [{ name: "smoke", testMatch: ["a/**/*.smoke.ts"] }] : []),
+    ...(process.env.SMOKE ? [{ name: "smoke", testMatch: ["smoke/**/*.smoke.ts"] }] : []),
     ...shard([{ name: "chromium" }]),
   ],
 });
