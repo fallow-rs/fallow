@@ -1841,6 +1841,7 @@ mod dumi;
 mod egg;
 mod electron;
 mod eleventy;
+mod eleventy_includes;
 mod ember;
 mod entry_point_roles;
 mod eslint;
