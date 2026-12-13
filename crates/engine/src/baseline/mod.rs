@@ -177,7 +177,7 @@ pub use prune::{
     BaselinePrune, BaselinePruneRefusal, PrunedEntry, TightenedEntry, prune_dead_code_baseline,
     prune_dupes_baseline, prune_health_baseline,
 };
-pub use saved_scope::{SavedBaselineComparison, compare_with_saved_baseline, saved_scope_reasons};
+pub use saved_scope::*;
 pub use staleness::health_stale_baseline_gate_trips;
 
 #[path = "legacy_key_filter.rs"]

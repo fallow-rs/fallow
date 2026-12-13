@@ -76,6 +76,7 @@ mod baseline_install_state_tests;
 mod baseline_prune_advice_tests;
 mod baseline_scope_comparison_tests;
 mod baselines_prune_tests;
+mod baselines_prune_type_aware_tests;
 mod boundary_preset_public_files_tests;
 mod boundary_unknown_keys_tests;
 mod cache_eviction_warning_tests;

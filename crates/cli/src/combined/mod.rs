@@ -381,10 +381,14 @@ pub struct CombinedResults {
 
 /// Run the selected analyses as `run_combined` does, but print nothing and
 /// return the results. `fallow baselines prune` reads them.
-pub fn collect_combined_results(opts: &CombinedOptions<'_>) -> Result<CombinedResults, ExitCode> {
+/// `dead_code_filters` are the issue-type filters of the dead-code analysis.
+pub fn collect_combined_results(
+    opts: &CombinedOptions<'_>,
+    dead_code_filters: &IssueFilters,
+) -> Result<CombinedResults, ExitCode> {
     let filters = IssueFilters {
         architecture_selection: opts.architecture,
-        ..IssueFilters::default()
+        ..dead_code_filters.clone()
     };
     let trace_opts = TraceOptions {
         trace_export: None,

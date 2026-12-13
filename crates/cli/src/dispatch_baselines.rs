@@ -92,6 +92,7 @@ pub(super) fn dispatch_baselines_command(
         only: only_kinds,
         targets,
         replay,
+        type_aware_require: cli.type_aware_require.map(Into::into),
         production: run.production_modes(),
         run: &run,
         mode_flags: fallow_output::BaselineMode {
