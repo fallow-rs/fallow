@@ -12173,6 +12173,7 @@
       "eve",
       "vite",
       "vite-plugin-pages",
+      "vite-plugin-pwa",
       "vscode",
       "webpack",
       "rollup",

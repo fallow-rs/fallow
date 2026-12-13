@@ -309,6 +309,8 @@ mod unreachable_exports;
 mod vercel_api_directory_functions;
 #[path = "integration_test/vite_plugin_pages_plugin.rs"]
 mod vite_plugin_pages_plugin;
+#[path = "integration_test/vite_plugin_pwa_plugin.rs"]
+mod vite_plugin_pwa_plugin;
 #[path = "integration_test/vitest_inline_projects_tests_dir.rs"]
 mod vitest_inline_projects_tests_dir;
 #[path = "integration_test/vitest_jsx_import_source.rs"]

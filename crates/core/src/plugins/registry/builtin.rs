@@ -50,10 +50,11 @@ use super::super::{
     typescript::TypeScriptPlugin, typescript_content_mapper::TypescriptContentMapperPlugin,
     unocss::UnoCssPlugin, unplugin_icons::UnpluginIconsPlugin, varlock::VarlockPlugin,
     velite::VelitePlugin, vercel::VercelPlugin, vite::VitePlugin,
-    vite_plugin_pages::VitePluginPagesPlugin, vite_plus::VitePlusPlugin,
-    vite_pwa_assets_generator::VitePwaAssetsGeneratorPlugin, vitepress::VitePressPlugin,
-    vitest::VitestPlugin, vscode::VscodePlugin, waku::WakuPlugin, webdriverio::WebdriverioPlugin,
-    webpack::WebpackPlugin, wrangler::WranglerPlugin, wuchale::WuchalePlugin, wxt::WxtPlugin,
+    vite_plugin_pages::VitePluginPagesPlugin, vite_plugin_pwa::VitePluginPwaPlugin,
+    vite_plus::VitePlusPlugin, vite_pwa_assets_generator::VitePwaAssetsGeneratorPlugin,
+    vitepress::VitePressPlugin, vitest::VitestPlugin, vscode::VscodePlugin, waku::WakuPlugin,
+    webdriverio::WebdriverioPlugin, webpack::WebpackPlugin, wrangler::WranglerPlugin,
+    wuchale::WuchalePlugin, wxt::WxtPlugin,
 };
 
 macro_rules! push_plugins {
@@ -146,6 +147,7 @@ fn add_build_and_test_plugins(plugins: &mut Vec<Box<dyn Plugin>>) {
         plugins,
         VitePlugin,
         VitePluginPagesPlugin,
+        VitePluginPwaPlugin,
         VscodePlugin,
         WebpackPlugin,
         RollupPlugin,

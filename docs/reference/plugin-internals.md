@@ -999,6 +999,32 @@ defaults. A call whose options argument is not an object literal, or whose
 each page directory, and an excluded file is not an entry point. The plugin
 also marks `vite.config.*` as always used. The entries have the runtime role.
 
+## vite-plugin-pwa service worker
+
+The `vite-plugin-pwa` plugin activates on a `vite-plugin-pwa` dependency and
+reads `vite.config.*`. It finds each `VitePWA(...)` call in the `plugins`
+array through the named import `VitePWA` of `vite-plugin-pwa`, also inside a
+wrapper call or a conditional branch. The shared reader is
+`read_each_vite_plugin_call` in `config_parser_vite_plugin_call.rs`.
+
+With `strategies: "injectManifest"`, vite-plugin-pwa builds the service
+worker from `path.resolve(root, srcDir, filename)`, and no module imports
+that file. The plugin makes that file an entry point with the runtime role:
+
+- `root` is the Vite `root` option, read from the config directory. Without
+  the option, the root is the config directory.
+- The defaults are `srcDir: "public"` and `filename: "sw.js"`.
+- An absolute `srcDir` or `filename` replaces the segments before it.
+- A path that climbs out of the workspace package becomes a parent-relative
+  entry pattern.
+
+The plugin gives no entry for a call that builds no source worker: another
+strategy, `disable` or `selfDestroying` not `false`, or `strategies` not a
+string. It also gives no entry when a value that decides the path is not
+static: a computed `root`, `srcDir` or `filename`, or a spread in the
+options. The plugin does not read the `pwa` key of a Nuxt config
+(`@vite-pwa/nuxt`).
+
 ## GNOME Shell extensions
 
 GNOME Shell loads an extension from a folder that holds `metadata.json`. It
