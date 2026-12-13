@@ -2023,7 +2023,7 @@ variables:
             observed=$(jq -r '.gate_outcomes["stale-threshold-override"].observed | numbers | tostring' fallow-results.json 2> /dev/null || true)
             level=$(read_gate_member stale-threshold-override threshold_label)
             case "$level" in *[!a-z-]*) level="" ;; esac
-            [ -n "$observed" ] && printf '%s health.thresholdOverrides entr(ies) are out of date (level: %s)' "$(trim_gate_number "$observed")" "${level:-armed}"
+            [ -n "$observed" ] && printf '%s health.thresholdOverrides entr(ies) are out of date (level: %s); run `fallow health --fail-on-stale-threshold-override=%s` to list them' "$(trim_gate_number "$observed")" "${level:-armed}" "${level:-no-match}"
             ;;
           mutation-min-score)
             # The tests of the project ran before the job read this file, so

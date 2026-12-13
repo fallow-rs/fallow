@@ -1535,7 +1535,7 @@ gate_detail() {
       observed=$(jq_debug -r '.gate_outcomes["stale-threshold-override"].observed | numbers | tostring' "$RESULTS_FILE" 2> /dev/null || true)
       level=$(read_gate_member stale-threshold-override threshold_label)
       case "$level" in *[!a-z-]*) level="" ;; esac
-      [ -n "$observed" ] && printf '%s health.thresholdOverrides entr(ies) are out of date (level: %s)' "$(trim_gate_number "$observed")" "${level:-armed}"
+      [ -n "$observed" ] && printf '%s health.thresholdOverrides entr(ies) are out of date (level: %s); run `fallow health --fail-on-stale-threshold-override=%s` to list them' "$(trim_gate_number "$observed")" "${level:-armed}" "${level:-no-match}"
       ;;
   esac
   # An empty detail must not make this function return non-zero: the case
@@ -1555,7 +1555,7 @@ gate_remedy() {
     type-aware-require)    printf 'Install the semantic sidecar, or set type-aware-require: best-effort.' ;;
     parse-error)           printf 'Fix the syntax, or remove failOnParseError and --fail-on-parse-error.' ;;
     guardrail-weakening)   printf 'Restore the guardrail, or remove failOnWeakening and --fail-on-weakening.' ;;
-    stale-threshold-override) printf 'Remove or update the entries that the fallow log names, or remove failOnStaleThresholdOverride and --fail-on-stale-threshold-override.' ;;
+    stale-threshold-override) printf 'Remove or update the listed entries, or remove failOnStaleThresholdOverride and --fail-on-stale-threshold-override.' ;;
   esac
 }
 

@@ -376,6 +376,21 @@ pub struct HealthGateOptions {
     pub fail_on_issues: bool,
 }
 
+impl HealthGateOptions {
+    /// The level of the `stale-threshold-override` gate: the flag value when
+    /// a flag set one, else the `health.failOnStaleThresholdOverride` key.
+    /// `None` when the gate is off.
+    #[must_use]
+    pub fn stale_threshold_override_level(
+        &self,
+        health: &fallow_config::HealthConfig,
+    ) -> Option<fallow_config::StaleThresholdOverrideLevel> {
+        self.stale_threshold_override
+            .or(health.fail_on_stale_threshold_override)
+            .and_then(fallow_config::FailOnStaleThresholdOverride::level)
+    }
+}
+
 /// Input for deriving effective health sections from command-neutral flags.
 #[derive(Debug, Clone)]
 pub struct HealthSectionOptions {

@@ -276,10 +276,10 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     pub changed_files_analyzed: Option<Vec<std::path::PathBuf>>,
     /// The `thresholdOverrides` rows of a run that judged every configured
     /// entry, also when `--score` leaves the rows out of `report`. `None` when
-    /// the run analyzed only part of the project (a changed-file set, a
-    /// workspace, a diff, or production mode). There an entry can match
-    /// nothing only because its file was not analyzed. The
-    /// `stale-threshold-override` gate reads this field.
+    /// the `stale-threshold-override` gate is off, and when the run analyzed
+    /// only part of the project (a changed-file set, a workspace, a diff, or
+    /// production mode). There an entry can match nothing only because its
+    /// file was not analyzed. The gate reads this field.
     pub judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
 }
 

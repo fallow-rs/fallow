@@ -3,8 +3,8 @@
 //! The engine records one row for each configured `thresholdOverrides` entry,
 //! threshold dimension and matched unit. This gate reads the rows of a run
 //! that judged every entry and names the entries that are out of date. The
-//! gate entry, the exit code and the stderr lines all read [`offenders`], so
-//! they cannot disagree.
+//! gate entry, the exit code and the stderr lines all read one [`Verdict`],
+//! so they cannot disagree.
 
 use fallow_config::{HealthThresholdOverride, StaleThresholdOverrideLevel};
 use fallow_output::{
@@ -88,6 +88,103 @@ pub fn offenders(
     result
 }
 
+/// The verdict of the gate on a run that judged every entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Verdict {
+    /// The out-of-date entries, sorted by index and dimension.
+    pub offenders: Vec<Offender>,
+    /// The entries that the gate did not judge, because a file that the
+    /// entry matches did not parse cleanly.
+    pub unjudged: Vec<Unjudged>,
+}
+
+/// An entry that the gate did not judge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unjudged {
+    /// Index of the entry in the configured array.
+    pub index: usize,
+    /// A file that the entry matches and that did not parse cleanly.
+    pub path: String,
+}
+
+/// Judge the rows at `level`.
+///
+/// A file with parse errors can lose the units that an entry names, so the
+/// entry can read `no_match` or `stale` only because of the parse errors. An
+/// entry whose file globs match such a file is therefore not judged.
+/// `degraded_paths` are the root-relative paths of the files that did not
+/// parse cleanly.
+pub fn judge(
+    rows: &[ThresholdOverrideState],
+    level: StaleThresholdOverrideLevel,
+    entries: &[HealthThresholdOverride],
+    degraded_paths: &[String],
+) -> Verdict {
+    let mut verdict = Verdict::default();
+    for offender in offenders(rows, level) {
+        let degraded = entries
+            .get(offender.index)
+            .and_then(|entry| first_matched_path(entry, degraded_paths));
+        match degraded {
+            Some(path) => {
+                if !verdict
+                    .unjudged
+                    .iter()
+                    .any(|unjudged| unjudged.index == offender.index)
+                {
+                    verdict.unjudged.push(Unjudged {
+                        index: offender.index,
+                        path: path.to_owned(),
+                    });
+                }
+            }
+            None => verdict.offenders.push(offender),
+        }
+    }
+    verdict
+}
+
+/// The verdict of a health run, `None` when the run did not judge every
+/// entry.
+pub fn result_verdict(
+    result: &super::HealthResult,
+    level: StaleThresholdOverrideLevel,
+) -> Option<Verdict> {
+    let rows = result.judged_threshold_overrides.as_deref()?;
+    let degraded: Vec<String> =
+        crate::gates::parse_degraded_files(&result.config.root, &result.workspace_diagnostics)
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+    Some(judge(
+        rows,
+        level,
+        &result.config.health.threshold_overrides,
+        &degraded,
+    ))
+}
+
+/// The first of `paths` that a file glob of `entry` matches.
+fn first_matched_path<'a>(entry: &HealthThresholdOverride, paths: &'a [String]) -> Option<&'a str> {
+    if paths.is_empty() {
+        return None;
+    }
+    let matchers: Vec<globset::GlobMatcher> = entry
+        .files
+        .iter()
+        .filter_map(|pattern| fallow_config::compile_path_glob(pattern).ok())
+        .map(|glob| glob.compile_matcher())
+        .collect();
+    paths
+        .iter()
+        .find(|path| {
+            matchers
+                .iter()
+                .any(|matcher| matcher.is_match(path.as_str()))
+        })
+        .map(String::as_str)
+}
+
 /// The gate entry: `None` when the gate is off, `skipped` when the run did
 /// not judge every entry, else `fail` or `pass`.
 ///
@@ -95,17 +192,17 @@ pub fn offenders(
 /// `threshold_label` is the level.
 pub fn outcome(
     level: Option<StaleThresholdOverrideLevel>,
-    judged_rows: Option<&[ThresholdOverrideState]>,
+    verdict: Option<&Verdict>,
     enforced: bool,
 ) -> Option<GateOutcome> {
     let level = level?;
-    let Some(rows) = judged_rows else {
+    let Some(verdict) = verdict else {
         return Some(GateOutcome {
             threshold_label: Some(level.as_str().to_owned()),
             ..GateOutcome::new(GateStatus::Skipped, false)
         });
     };
-    let entries = entry_count(&offenders(rows, level));
+    let entries = entry_count(&verdict.offenders);
     let status = if entries > 0 {
         GateStatus::Fail
     } else {
@@ -129,13 +226,24 @@ fn entry_count(offenders: &[Offender]) -> usize {
     indexes.len()
 }
 
-/// Print the stderr lines of a failed gate: one line for each out-of-date
-/// entry, with its file globs, function names and reason.
-pub fn print_failure(offenders: &[Offender], entries: &[HealthThresholdOverride]) {
-    if offenders.is_empty() {
+/// Print the stderr lines of the gate: a note for each entry that the gate
+/// did not judge, and on a failure one line for each out-of-date entry, with
+/// its file globs, function names, reason and the fix.
+pub fn print_verdict(verdict: &Verdict, entries: &[HealthThresholdOverride]) {
+    for unjudged in &verdict.unjudged {
+        eprintln!(
+            "{}",
+            fallow_output::display_text(&format!(
+                "Note: the stale-threshold-override gate did not judge thresholdOverrides[{}]: \
+                 {} did not parse cleanly.",
+                unjudged.index, unjudged.path
+            ))
+        );
+    }
+    if verdict.offenders.is_empty() {
         return;
     }
-    let count = entry_count(offenders);
+    let count = entry_count(&verdict.offenders);
     let noun = if count == 1 {
         "entry is"
     } else {
@@ -150,13 +258,62 @@ pub fn print_failure(offenders: &[Offender], entries: &[HealthThresholdOverride]
             )
         )
     );
-    for offender in offenders {
-        eprintln!("  {}", offender_line(offender, entries.get(offender.index)));
+    for offender in &verdict.offenders {
+        let entry = entries.get(offender.index);
+        let fix = fix_text(offender, entry, &verdict.offenders);
+        eprintln!("  {}", offender_line(offender, entry, &fix));
     }
-    eprintln!("  Remove each entry, or update it to match the current code.");
 }
 
-fn offender_line(offender: &Offender, entry: Option<&HealthThresholdOverride>) -> String {
+/// What to change in the config for `offender`. A stale dimension of an
+/// entry that keeps an active dimension loses only its own keys.
+fn fix_text(
+    offender: &Offender,
+    entry: Option<&HealthThresholdOverride>,
+    offenders: &[Offender],
+) -> String {
+    let OffenderKind::Stale { dimension, .. } = offender.kind else {
+        return "remove the entry, or fix its files and functions".to_owned();
+    };
+    let Some(entry) = entry else {
+        return "remove the entry".to_owned();
+    };
+    let stale = |wanted: ThresholdOverrideDimension| {
+        offenders.iter().any(|other| {
+            other.index == offender.index
+                && matches!(other.kind, OffenderKind::Stale { dimension, .. } if dimension == wanted)
+        })
+    };
+    let has_complexity = entry.max_cyclomatic.is_some()
+        || entry.max_cognitive.is_some()
+        || entry.max_unit_size.is_some()
+        || entry.max_file_lines.is_some();
+    let has_crap = entry.max_crap.is_some();
+    let every_dimension_stale = (!has_complexity || stale(ThresholdOverrideDimension::Complexity))
+        && (!has_crap || stale(ThresholdOverrideDimension::Crap));
+    if every_dimension_stale {
+        return "remove the entry".to_owned();
+    }
+    let keys: Vec<&str> = match dimension {
+        ThresholdOverrideDimension::Complexity => [
+            ("maxCyclomatic", entry.max_cyclomatic.is_some()),
+            ("maxCognitive", entry.max_cognitive.is_some()),
+            ("maxUnitSize", entry.max_unit_size.is_some()),
+            ("maxFileLines", entry.max_file_lines.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(key, set)| set.then_some(key))
+        .collect(),
+        ThresholdOverrideDimension::Crap => vec!["maxCrap"],
+    };
+    format!("remove {} from the entry", keys.join(" and "))
+}
+
+fn offender_line(
+    offender: &Offender,
+    entry: Option<&HealthThresholdOverride>,
+    fix: &str,
+) -> String {
     let scope = entry.map_or_else(String::new, |entry| {
         if entry.functions.is_empty() {
             format!(" (files: {})", entry.files.join(", "))
@@ -172,18 +329,18 @@ fn offender_line(offender: &Offender, entry: Option<&HealthThresholdOverride>) -
         OffenderKind::NoMatch => " matches no analyzed file or function".to_owned(),
         OffenderKind::Stale { dimension, units } => {
             let ceilings = match dimension {
-                ThresholdOverrideDimension::Complexity => "complexity ceilings",
-                ThresholdOverrideDimension::Crap => "maxCrap ceiling",
+                ThresholdOverrideDimension::Complexity => "complexity ceilings change",
+                ThresholdOverrideDimension::Crap => "maxCrap ceiling changes",
             };
             let unit_noun = if units == 1 { "unit" } else { "units" };
-            format!(": the {ceilings} change no result on the {units} matched {unit_noun}")
+            format!(": the {ceilings} no result on the {units} matched {unit_noun}")
         }
     };
     let reason = entry
         .and_then(|entry| entry.reason.as_deref())
         .map_or_else(String::new, |reason| format!(" (reason: {reason})"));
     let line = format!(
-        "thresholdOverrides[{}]{scope}{problem}{reason}",
+        "thresholdOverrides[{}]{scope}{problem}{reason}. Fix: {fix}.",
         offender.index
     );
     fallow_output::display_text(&line).to_string()
@@ -284,8 +441,13 @@ mod tests {
             row(1, Complexity, Stale),
             row(1, Crap, Stale),
         ];
-        let failed =
-            outcome(Some(StaleThresholdOverrideLevel::Stale), Some(&rows), true).expect("armed");
+        let verdict = judge(&rows, StaleThresholdOverrideLevel::Stale, &[], &[]);
+        let failed = outcome(
+            Some(StaleThresholdOverrideLevel::Stale),
+            Some(&verdict),
+            true,
+        )
+        .expect("armed");
         assert_eq!(failed.status, GateStatus::Fail);
         assert_eq!(failed.observed, Some(2.0));
         assert_eq!(failed.threshold, Some(0.0));
@@ -296,6 +458,85 @@ mod tests {
         assert_eq!(skipped.status, GateStatus::Skipped);
         assert!(!skipped.enforced);
 
-        assert!(outcome(None, Some(&rows), true).is_none());
+        assert!(outcome(None, Some(&verdict), true).is_none());
+    }
+
+    fn entry(
+        files: &[&str],
+        max_cyclomatic: Option<u16>,
+        max_crap: Option<f64>,
+    ) -> HealthThresholdOverride {
+        HealthThresholdOverride {
+            files: files.iter().map(|file| (*file).to_owned()).collect(),
+            functions: Vec::new(),
+            max_cyclomatic,
+            max_cognitive: None,
+            max_crap,
+            max_unit_size: None,
+            max_file_lines: None,
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn an_entry_that_matches_a_file_with_parse_errors_is_not_judged() {
+        let rows = [row(0, Complexity, NoMatch), row(1, Complexity, NoMatch)];
+        let entries = [
+            entry(&["src/**/*.js"], Some(40), None),
+            entry(&["lib/gone.js"], Some(40), None),
+        ];
+        let verdict = judge(
+            &rows,
+            StaleThresholdOverrideLevel::NoMatch,
+            &entries,
+            &["src/app.js".to_owned()],
+        );
+        assert_eq!(
+            verdict.unjudged,
+            vec![Unjudged {
+                index: 0,
+                path: "src/app.js".to_owned()
+            }]
+        );
+        assert_eq!(
+            verdict.offenders,
+            vec![Offender {
+                index: 1,
+                kind: OffenderKind::NoMatch
+            }]
+        );
+    }
+
+    #[test]
+    fn the_fix_keeps_an_active_dimension() {
+        let both = entry(&["src/app.js"], Some(40), Some(100.0));
+        let crap_stale = Offender {
+            index: 0,
+            kind: OffenderKind::Stale {
+                dimension: Crap,
+                units: 1,
+            },
+        };
+        assert_eq!(
+            fix_text(&crap_stale, Some(&both), std::slice::from_ref(&crap_stale)),
+            "remove maxCrap from the entry"
+        );
+        let complexity_stale = Offender {
+            index: 0,
+            kind: OffenderKind::Stale {
+                dimension: Complexity,
+                units: 1,
+            },
+        };
+        let all = [complexity_stale, crap_stale.clone()];
+        assert_eq!(fix_text(&crap_stale, Some(&both), &all), "remove the entry");
+        let no_match = Offender {
+            index: 0,
+            kind: OffenderKind::NoMatch,
+        };
+        assert_eq!(
+            fix_text(&no_match, Some(&both), std::slice::from_ref(&no_match)),
+            "remove the entry, or fix its files and functions"
+        );
     }
 }

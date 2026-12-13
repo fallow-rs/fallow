@@ -3178,7 +3178,7 @@ OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   FALLOW_COMMAND=health \
   FALLOW_FAIL_ON_ISSUES=false)
 GATE_STATUS=$?
-assert_contains "$OUT" "ERROR: Fallow stale-threshold-override gate failed: 1 health.thresholdOverrides entr(ies) are out of date (level: no-match)." \
+assert_contains "$OUT" "ERROR: Fallow stale-threshold-override gate failed: 1 health.thresholdOverrides entr(ies) are out of date (level: no-match); run \`fallow health --fail-on-stale-threshold-override=no-match\` to list them." \
   "gitlab gate: stale-threshold-override fails and names the level"
 if [ "$GATE_STATUS" = "1" ]; then
   pass "gitlab gate: stale-threshold-override exits 1"

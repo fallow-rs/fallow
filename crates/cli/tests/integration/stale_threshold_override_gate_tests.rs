@@ -193,3 +193,79 @@ fn a_crap_only_entry_is_not_unmatched_when_crap_is_off() {
         "pass"
     );
 }
+
+/// A parse error can drop the unit that an entry names, so an entry for a
+/// file with parse errors is not judged.
+#[test]
+fn an_entry_for_a_file_with_parse_errors_is_not_judged() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"parse-error","private":true,"type":"module"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/app.js"),
+        "export function run(x) { return x ? 123 : 456; }\nconst broken = ;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{ "entry": ["src/app.js"], "health": { "failOnStaleThresholdOverride": true, "thresholdOverrides": [ { "files": ["src/app.js"], "functions": ["run"], "maxCyclomatic": 50 } ] } }"#,
+    )
+    .unwrap();
+    let output = run_fallow_in_root("health", dir.path(), &["--format", "json", "--quiet"]);
+    let json = parse_json(&output);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(
+        json["gate_outcomes"]["stale-threshold-override"]["status"],
+        "pass"
+    );
+    assert!(
+        output
+            .stderr
+            .contains("did not judge thresholdOverrides[0]: src/app.js did not parse cleanly"),
+        "{}",
+        output.stderr
+    );
+}
+
+/// The fix of a stale dimension keeps the active dimension of the entry.
+#[test]
+fn the_fix_of_a_stale_dimension_keeps_the_active_one() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"partial","private":true,"type":"module"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/app.js"),
+        "export function run(x) { return x ? 1 : 2; }\nexport const y = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{ "entry": ["src/app.js"], "health": { "thresholdOverrides": [ { "files": ["src/app.js"], "maxFileLines": 1, "maxCrap": 100 } ] } }"#,
+    )
+    .unwrap();
+    let output = run_fallow_in_root(
+        "health",
+        dir.path(),
+        &[
+            "--fail-on-stale-threshold-override=stale",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert!(
+        output
+            .stderr
+            .contains("Fix: remove maxCrap from the entry."),
+        "{}",
+        output.stderr
+    );
+}

@@ -873,11 +873,9 @@ fn health_stale_threshold_override_outcome(
     result: &HealthResult,
     options: HealthPrintOptions<'_>,
 ) -> Option<fallow_output::GateOutcome> {
-    stale_threshold_override::outcome(
-        stale_threshold_override_level(options),
-        result.judged_threshold_overrides.as_deref(),
-        true,
-    )
+    let level = stale_threshold_override_level(options);
+    let verdict = level.and_then(|level| stale_threshold_override::result_verdict(result, level));
+    stale_threshold_override::outcome(level, verdict.as_ref(), true)
 }
 
 fn stale_threshold_override_level(
@@ -898,7 +896,7 @@ fn stale_threshold_override_gate_failed(
     let Some(level) = stale_threshold_override_level(options) else {
         return false;
     };
-    let Some(rows) = result.judged_threshold_overrides.as_deref() else {
+    let Some(verdict) = stale_threshold_override::result_verdict(result, level) else {
         eprintln!(
             "Note: the stale-threshold-override gate did not run: the run analyzed only part \
              of the project, so an entry can match nothing only because its file was not \
@@ -906,9 +904,8 @@ fn stale_threshold_override_gate_failed(
         );
         return false;
     };
-    let offenders = stale_threshold_override::offenders(rows, level);
-    stale_threshold_override::print_failure(&offenders, &result.config.health.threshold_overrides);
-    !offenders.is_empty()
+    stale_threshold_override::print_verdict(&verdict, &result.config.health.threshold_overrides);
+    !verdict.offenders.is_empty()
 }
 
 /// The `parse-error` gate of a health run, `None` unless this print owns the

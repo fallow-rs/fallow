@@ -5381,7 +5381,7 @@ fi
 STALE_OVERRIDE_ENTRY='{"stale-threshold-override":{"status":"fail","enforced":true,"observed":2.0,"threshold":0.0,"threshold_label":"stale"}}'
 run_gate_analyze "$(gate_envelope "$STALE_OVERRIDE_ENTRY")" \
   INPUT_COMMAND="health" INPUT_FAIL_ON_ISSUES="false"
-assert_contains "$GATE_STDOUT" "::error::Fallow stale-threshold-override gate failed: 2 health.thresholdOverrides entr(ies) are out of date (level: stale)." \
+assert_contains "$GATE_STDOUT" "::error::Fallow stale-threshold-override gate failed: 2 health.thresholdOverrides entr(ies) are out of date (level: stale); run \`fallow health --fail-on-stale-threshold-override=stale\` to list them." \
   "gate: stale-threshold-override fails the job and names the level"
 if [ "$GATE_EXIT" = "1" ]; then
   pass "gate: stale-threshold-override exits 1"
