@@ -31,6 +31,7 @@ impl AggregatedPluginResult {
             // `merge_always_used` moved these fields.
             always_used: _,
             discovered_always_used: _,
+            project_root_always_used: _,
             used_exports,
             config_export_credits,
             used_class_members,
@@ -140,5 +141,7 @@ impl AggregatedPluginResult {
         self.always_used.append(&mut other.always_used);
         self.discovered_always_used
             .append(&mut other.discovered_always_used);
+        self.project_root_always_used
+            .append(&mut other.project_root_always_used);
     }
 }

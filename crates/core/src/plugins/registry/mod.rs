@@ -483,6 +483,9 @@ pub struct AggregatedPluginResult {
     pub dependency_references: Vec<super::DependencyReference>,
     /// Additional always-used files discovered from config parsing: (pattern, plugin_name).
     pub discovered_always_used: Vec<(String, String)>,
+    /// Always-used file patterns relative to the project root:
+    /// (pattern, plugin_name). The workspace prefix does not change them.
+    pub project_root_always_used: Vec<(String, String)>,
     /// Setup files discovered from config parsing: (path, plugin_name).
     pub setup_files: Vec<(PathBuf, String)>,
     /// Tooling dependencies of every active plugin, whether or not the plugin
@@ -676,6 +679,8 @@ impl AggregatedPluginResult {
     /// untouched, matching the pre-#444 merge loop. `config_diagnostics` is one
     /// of those: it holds the ABSOLUTE path of the config file a plugin read,
     /// which needs no prefix to name the right file from the monorepo root.
+    /// `project_root_always_used` is one too: its patterns are relative to
+    /// the project root by definition.
     pub(crate) fn apply_workspace_prefix(&mut self, ws_prefix: &str) {
         for (rule, _) in &mut self.entry_patterns {
             *rule = rule.prefixed(ws_prefix);

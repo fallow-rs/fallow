@@ -198,6 +198,7 @@ fn build_plugin_glob_meta<'a>(
         .discovered_always_used
         .iter()
         .chain(plugin_result.always_used.iter())
+        .chain(plugin_result.project_root_always_used.iter())
         .map(|(pattern, pname)| (pattern, pname, None, ExportCheck::Public));
     let fixture_patterns = plugin_result
         .fixture_patterns
