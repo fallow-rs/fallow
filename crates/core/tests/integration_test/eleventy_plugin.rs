@@ -213,3 +213,62 @@ fn eleventy_template_includes_credit_files_and_packages() {
         "an include in a template comment credits nothing. unused_dev_deps={unused_dev_deps:?}"
     );
 }
+
+#[test]
+fn eleventy_template_includes_without_a_config_file_use_the_default_dirs() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{ "name": "eleventy-no-config", "private": true, "scripts": { "build": "eleventy" },
+            "devDependencies": { "@11ty/eleventy": "3.1.8" } }"#,
+    );
+    write(
+        root,
+        "index.njk",
+        "<style>{% include \"paint.css\" %}</style>\n",
+    );
+    write(root, "_includes/paint.css", "a { color: red; }\n");
+    write(root, "orphan.css", "a { color: blue; }\n");
+
+    let config = create_config(root.to_path_buf());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let unused_files = unused_file_paths(root, &results);
+    assert!(
+        !unused_files
+            .iter()
+            .any(|path| path == "_includes/paint.css"),
+        "index.njk includes _includes/paint.css. unused_files={unused_files:?}"
+    );
+    assert!(
+        unused_files.iter().any(|path| path == "orphan.css"),
+        "no template includes orphan.css. unused_files={unused_files:?}"
+    );
+}
+
+#[test]
+fn eleventy_includes_dir_outside_the_project_keeps_the_data_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{ "name": "eleventy-external-includes", "private": true, "type": "module",
+            "devDependencies": { "@11ty/eleventy": "3.1.8" } }"#,
+    );
+    write(
+        root,
+        "eleventy.config.js",
+        "export const config = { dir: { input: 'src', data: 'meta', includes: '../../common' } };\n",
+    );
+    write(root, "src/meta/site.js", "export default { title: 'x' };\n");
+
+    let config = create_config(root.to_path_buf());
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+    let unused_files = unused_file_paths(root, &results);
+    assert!(
+        !unused_files.iter().any(|path| path == "src/meta/site.js"),
+        "Eleventy loads the data file src/meta/site.js. unused_files={unused_files:?}"
+    );
+}

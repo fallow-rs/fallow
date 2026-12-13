@@ -123,6 +123,27 @@ impl Plugin for EleventyPlugin {
         TOOLING_DEPENDENCIES
     }
 
+    /// A project without a config file uses the default directories, so the
+    /// plugin reads the include tags of its templates here.
+    fn resolve_package_json(&self, _pkg: &fallow_config::PackageJson, root: &Path) -> PluginResult {
+        let mut result = PluginResult::default();
+        let has_config = CONFIG_FILE_NAMES
+            .iter()
+            .any(|name| crate::discover::project_read::is_probed_file(&root.join(name)));
+        if !has_config {
+            super::eleventy_includes::credit_template_includes(
+                &mut result,
+                root,
+                &super::eleventy_includes::TemplateDirs {
+                    input: Path::new(""),
+                    includes: Some(Path::new(DEFAULT_INCLUDES_DIR)),
+                    formats: None,
+                },
+            );
+        }
+        result
+    }
+
     fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
         if is_shadowed_config(config_path) {
@@ -145,7 +166,8 @@ impl Plugin for EleventyPlugin {
                 root,
                 &super::eleventy_includes::TemplateDirs {
                     input: &dirs.input,
-                    includes: &dirs.includes,
+                    includes: dirs.includes.as_deref(),
+                    formats: settings.formats.as_deref(),
                 },
             );
         }
@@ -178,6 +200,9 @@ struct EleventySettings {
     includes: Option<String>,
     /// `false` only when the static template formats leave out `11ty.js`.
     js_templates: bool,
+    /// The template formats, or `None` when the config does not set them
+    /// or sets a value that the plugin cannot read.
+    formats: Option<Vec<String>>,
     passthrough: Vec<String>,
 }
 
@@ -248,6 +273,25 @@ impl TemplateFormats {
     }
 }
 
+/// The formats that `formats` and each `addTemplateFormats` call give, or
+/// `None` when the config does not set them or one value is dynamic.
+fn static_formats(
+    formats: Option<&TemplateFormats>,
+    added: &[TemplateFormats],
+) -> Option<Vec<String>> {
+    let TemplateFormats::Static(base) = formats? else {
+        return None;
+    };
+    let mut all = base.clone();
+    for formats in added {
+        let TemplateFormats::Static(more) = formats else {
+            return None;
+        };
+        all.extend(more.iter().cloned());
+    }
+    Some(all)
+}
+
 fn split_formats(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -273,6 +317,7 @@ fn read_settings(source: &str, config_path: &Path) -> EleventySettings {
         // `setTemplateFormats` replaces the formats of the config objects,
         // and the `config` export wins over the returned object.
         let formats = calls.set_formats.or(exported.formats).or(returned.formats);
+        let static_formats = static_formats(formats.as_ref(), &calls.added_formats);
         let js_templates = formats
             .as_ref()
             .is_none_or(TemplateFormats::has_js_templates)
@@ -285,6 +330,7 @@ fn read_settings(source: &str, config_path: &Path) -> EleventySettings {
             data: exported.data.or(returned.data).or(calls.data),
             includes: exported.includes.or(returned.includes).or(calls.includes),
             js_templates,
+            formats: static_formats,
             passthrough: calls.passthrough,
         })
     })
@@ -526,11 +572,13 @@ fn string_argument(call: &CallExpression<'_>) -> Option<String> {
 struct Dirs {
     input: PathBuf,
     data: PathBuf,
-    includes: PathBuf,
+    /// `None` when the includes directory is outside the root.
+    includes: Option<PathBuf>,
 }
 
-/// The configured directories, or `None` when one is outside the root.
-/// The data and includes directories are relative to the input directory.
+/// The configured directories, or `None` when the input or the data
+/// directory is outside the root. The data and includes directories are
+/// relative to the input directory.
 fn template_dirs(settings: &EleventySettings, root: &Path) -> Option<Dirs> {
     let input = match settings.input.as_deref() {
         None => PathBuf::new(),
@@ -549,7 +597,7 @@ fn template_dirs(settings: &EleventySettings, root: &Path) -> Option<Dirs> {
     let data = settings.data.as_deref().unwrap_or(DEFAULT_DATA_DIR);
     let data = root_relative(root, &input.join(data))?;
     let includes = settings.includes.as_deref().unwrap_or(DEFAULT_INCLUDES_DIR);
-    let includes = root_relative(root, &input.join(includes))?;
+    let includes = root_relative(root, &input.join(includes));
     Some(Dirs {
         input,
         data,
