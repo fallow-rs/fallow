@@ -1,3 +1,0 @@
-### Fixed
-
-- **A Prettier or Browserslist config in a workspace no longer hides an unused dependency of a sibling workspace.** A package that such a config names, for example a plugin in `packages/a/.prettierrc.json` or an `extends` query in `packages/a/.browserslistrc`, now counts as used only in `packages/a/package.json` and in each manifest above it. Before, it counted as used in every workspace. A config at the root still credits every workspace. The config of a workspace without source files now also credits the packages of that workspace. ([#6327](https://github.com/fallow-rs/fallow/issues/6327))
