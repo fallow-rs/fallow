@@ -2611,6 +2611,17 @@
             }
           ],
           "description": "Capture policy of the runtime evidence. Absent for a full capture.\n`positive_only` means the tracked and unhit totals and the coverage\npercent are null."
+        },
+        "confidence_cap": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RuntimeCoverageConfidenceCap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Confidence ceiling applied to cold-code verdicts by Fallow Cloud when\nproduction evidence is still thin. Absent when uncapped or in local mode."
         }
       },
       "required": [
@@ -45816,6 +45827,26 @@
         }
       ],
       "description": "Why the coverage map gave no measured coverage for a function."
+    },
+    "RuntimeCoverageConfidenceCap": {
+      "type": "object",
+      "properties": {
+        "max": {
+          "description": "Highest confidence level allowed for cold-code verdicts in this report.",
+          "$ref": "#/definitions/RuntimeCoverageConfidence"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Machine-readable reasons that explain why confidence is capped\n(for example `deployment_younger_than_6h`, `trace_count_below_minimum`)."
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "description": "Confidence ceiling applied to cold-code verdicts by Fallow Cloud when\nproduction evidence is still thin (for example, a fresh deployment or\nlow trace count)."
     }
   }
 }

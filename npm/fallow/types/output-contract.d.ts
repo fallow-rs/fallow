@@ -1385,16 +1385,16 @@ export type RuntimeCoverageDataSource = ("local" | "cloud")
  */
 export type RuntimeCoverageCapturePolicy = "positive_only"
 /**
+ * Confidence level for a runtime coverage finding.
+ */
+export type RuntimeCoverageConfidence = ("very_high" | "high" | "medium" | "low" | "none" | "unknown")
+/**
  * Protocol-level per-function runtime coverage verdict derived from the
  * decision table in fallow-cov-protocol. The CLI's `runtime_coverage.findings`
  * array omits `active` entries even though the underlying enum still includes
  * it.
  */
 export type RuntimeCoverageVerdict = ("safe_to_delete" | "review_required" | "coverage_unavailable" | "low_traffic" | "active" | "unknown")
-/**
- * Confidence level for a runtime coverage finding.
- */
-export type RuntimeCoverageConfidence = ("very_high" | "high" | "medium" | "low" | "none" | "unknown")
 /**
  * The per-call cost that `optimization_target.cost_score` multiplies with
  * `invocations`.
@@ -11868,6 +11868,11 @@ capture_quality?: (RuntimeCoverageCaptureQuality | null)
  * percent are null.
  */
 capture_policy?: (RuntimeCoverageCapturePolicy | null)
+/**
+ * Confidence ceiling applied to cold-code verdicts by Fallow Cloud when
+ * production evidence is still thin. Absent when uncapped or in local mode.
+ */
+confidence_cap?: (RuntimeCoverageConfidenceCap | null)
 }
 /**
  * Quality-of-capture signals emitted by the runtime coverage add-on so the CLI can explain
@@ -11897,6 +11902,19 @@ lazy_parse_warning: boolean
  * functions, rounded to 2 decimal places.
  */
 untracked_ratio_percent: number
+}
+/**
+ * Confidence ceiling applied to cold-code verdicts by Fallow Cloud when
+ * production evidence is still thin (for example, a fresh deployment or
+ * low trace count).
+ */
+export interface RuntimeCoverageConfidenceCap {
+max: RuntimeCoverageConfidence
+/**
+ * Machine-readable reasons that explain why confidence is capped
+ * (for example `deployment_younger_than_6h`, `trace_count_below_minimum`).
+ */
+reasons?: string[]
 }
 /**
  * One per-function runtime-coverage finding in `runtime_coverage.findings`.

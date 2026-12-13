@@ -254,7 +254,7 @@ fn map_failure(status: u16, code: Option<&str>, message: &str, repo: &str) -> Fi
         (402, _) | (403, Some("tier_required")) => FileContextFailure::PlanRequired(
             "production data needs a Fallow Cloud plan".to_owned(),
         ),
-        (404, Some("repo_not_found")) => FileContextFailure::Unavailable(format!(
+        (404, Some("unknown_project" | "repo_not_found")) => FileContextFailure::Unavailable(format!(
             "repository {repo} is not in your Fallow Cloud organization; pass --repo or set FALLOW_REPO"
         )),
         _ => FileContextFailure::Unavailable(format!(

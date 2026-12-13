@@ -185,6 +185,41 @@ impl RuntimeCoverageConfidence {
             Self::Unknown => "unknown",
         }
     }
+
+    /// Cap this confidence level at `max`, never raising a lower confidence.
+    /// Returns `self` unchanged when either level is `Unknown`.
+    #[must_use]
+    pub const fn cap_at(self, max: Self) -> Self {
+        let (Some(current_rank), Some(max_rank)) = (self.rank(), max.rank()) else {
+            return self;
+        };
+        if current_rank > max_rank { max } else { self }
+    }
+
+    const fn rank(self) -> Option<u8> {
+        match self {
+            Self::None => Some(0),
+            Self::Low => Some(1),
+            Self::Medium => Some(2),
+            Self::High => Some(3),
+            Self::VeryHigh => Some(4),
+            Self::Unknown => None,
+        }
+    }
+}
+
+/// Confidence ceiling applied to cold-code verdicts by Fallow Cloud when
+/// production evidence is still thin (for example, a fresh deployment or
+/// low trace count).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RuntimeCoverageConfidenceCap {
+    /// Highest confidence level allowed for cold-code verdicts in this report.
+    pub max: RuntimeCoverageConfidence,
+    /// Machine-readable reasons that explain why confidence is capped
+    /// (for example `deployment_younger_than_6h`, `trace_count_below_minimum`).
+    #[serde(default)]
+    pub reasons: Vec<String>,
 }
 
 impl fmt::Display for RuntimeCoverageConfidence {
@@ -316,6 +351,11 @@ pub struct RuntimeCoverageSummary {
     /// percent are null.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_policy: Option<RuntimeCoverageCapturePolicy>,
+    /// Confidence ceiling applied to cold-code verdicts by Fallow Cloud when
+    /// production evidence is still thin. Absent when uncapped or in local mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(default))]
+    pub confidence_cap: Option<RuntimeCoverageConfidenceCap>,
 }
 
 /// Untracked share of all functions, in percent, above which the coverage
