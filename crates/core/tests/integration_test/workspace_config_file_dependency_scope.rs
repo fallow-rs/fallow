@@ -55,6 +55,16 @@ fn workspace_config_file_credits_only_its_own_manifest() {
 }
 
 #[test]
+fn script_config_of_sibling_workspace_credits_the_workspace_that_runs_it() {
+    let unused = unused_dev_dependencies();
+
+    assert!(
+        !unused.contains(&pair("prettier-plugin-example", "packages/d/package.json")),
+        "a script of packages/d runs prettier with the config of packages/a, got {unused:?}"
+    );
+}
+
+#[test]
 fn config_file_of_workspace_without_source_files_credits_its_manifest() {
     let unused = unused_dev_dependencies();
 

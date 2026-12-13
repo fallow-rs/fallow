@@ -10,14 +10,14 @@ const ENABLERS: &[&str] = &["prettier"];
 
 const CONFIG_PATTERNS: &[&str] = &[
     ".prettierrc",
-    ".prettierrc.{json,json5,yml,yaml,toml,js,cjs,mjs,ts,cts}",
-    "prettier.config.{js,cjs,mjs,ts,cts}",
+    ".prettierrc.{json,json5,yml,yaml,toml,js,cjs,mjs,ts,cts,mts}",
+    "prettier.config.{js,cjs,mjs,ts,cts,mts}",
 ];
 
 const ALWAYS_USED: &[&str] = &[
     ".prettierrc",
-    ".prettierrc.{json,json5,yml,yaml,toml,js,cjs,mjs,ts,cts}",
-    "prettier.config.{js,cjs,mjs,ts,cts}",
+    ".prettierrc.{json,json5,yml,yaml,toml,js,cjs,mjs,ts,cts,mts}",
+    "prettier.config.{js,cjs,mjs,ts,cts,mts}",
     ".prettierignore",
 ];
 
@@ -68,6 +68,7 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "prettier",
+    script_config_binaries: &["prettier"],
     resolve_config(config_path, source, _root) {
         let mut result = PluginResult::default();
 
@@ -93,10 +94,27 @@ define_plugin! {
             }
         }
 
-        let is_json = config_path.extension().is_some_and(|ext| ext == "json")
-            || config_path
-                .file_name()
-                .is_some_and(|name| name == ".prettierrc");
+        // Prettier reads a `.prettierrc` file without an extension as YAML,
+        // which also covers JSON. A string names a shared config package.
+        if config_path.extension().is_none() {
+            if let Some(config_package) = fallow_config::yaml::parse(source)
+                .ok()
+                .and_then(|document| document.root().as_str().map(str::to_owned))
+            {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(&config_package));
+                return result;
+            }
+            for plugin in extract_data_format_plugins(DataFormat::Yaml, source) {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(&plugin));
+            }
+            return result;
+        }
+
+        let is_json = config_path.extension().is_some_and(|ext| ext == "json");
         if is_json
             && let Ok(serde_json::Value::String(config_package)) =
                 serde_json::from_str::<serde_json::Value>(source)
@@ -135,6 +153,35 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[test]
+    fn extensionless_prettierrc_reads_yaml() {
+        let result = PrettierPlugin.resolve_config(
+            Path::new(".prettierrc"),
+            "plugins:\n  - prettier-plugin-yaml-form\n",
+            Path::new("/project"),
+        );
+        assert_eq!(
+            result.referenced_dependencies,
+            vec!["prettier-plugin-yaml-form"]
+        );
+    }
+
+    #[test]
+    fn config_patterns_match_mts_configs() {
+        let matchers: Vec<globset::GlobMatcher> = PrettierPlugin
+            .config_patterns()
+            .iter()
+            .map(|pattern| {
+                globset::Glob::new(pattern)
+                    .expect("valid pattern")
+                    .compile_matcher()
+            })
+            .collect();
+        for file in ["prettier.config.mts", ".prettierrc.mts"] {
+            assert!(matchers.iter().any(|m| m.is_match(file)), "{file}");
+        }
+    }
 
     #[test]
     fn resolve_config_json_plugins() {

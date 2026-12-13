@@ -22,6 +22,7 @@ mod plugin_diagnostics;
 mod tooling_evidence;
 mod virtual_module;
 
+pub(crate) use config_scope::credit_config_package;
 #[cfg(test)]
 use plugin_diagnostics::PluginDiagnostic;
 use plugin_diagnostics::{
@@ -1144,6 +1145,12 @@ impl PluginRegistry {
                     .insert(plugin.name().to_string(), plugin.entry_point_role());
                 let mut plugin_result =
                     plugin.resolve_script_config(&abs_path, &source, package_root, project_root);
+                config_scope::credit_script_config_package(
+                    plugin,
+                    &mut plugin_result,
+                    package_root,
+                    project_root,
+                );
                 config_scope::scope_config_dependencies(
                     plugin,
                     &mut plugin_result,
