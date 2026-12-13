@@ -42,6 +42,8 @@ pub(super) fn options_with_audit_config(
         // `type_aware_config::reject_config_type_aware` refuses this key when
         // it turns on type-aware analysis.
         type_aware: _,
+        // `diff_risk` reads approved additions directly from `ResolvedConfig::audit`.
+        approved_dependencies: _,
     } = config;
     let css = options.css != Some(false) && css.unwrap_or(true);
     let css_deep = css && options.css_deep.or(*css_deep).unwrap_or(true);

@@ -317,7 +317,10 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             return Some(crate::diff_risk::DiffRiskRules::Config(self.config));
         }
         if self.options.health != Some(false) {
-            return Some(crate::diff_risk::DiffRiskRules::Rules(&self.config.rules));
+            return Some(crate::diff_risk::DiffRiskRules::Config(self.config));
+        }
+        if self.options.duplication != Some(false) {
+            return Some(crate::diff_risk::DiffRiskRules::Config(self.config));
         }
         None
     }
@@ -376,7 +379,7 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
             health: complexity.as_ref().map(|complexity| HealthView {
                 report: &complexity.report,
                 root: &complexity.root,
-                rules: &self.config.rules,
+                config: self.config,
                 branching: None,
                 split_facts: Some(&complexity.split_facts),
             }),

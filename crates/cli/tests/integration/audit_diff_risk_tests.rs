@@ -270,6 +270,119 @@ fn added_dependency_reports_only_when_enabled() {
     assert_eq!(found[0]["actions"][0]["type"], "suppress-in-config");
 }
 
+#[test]
+fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() {
+    let tmp = fixture(Some(r#"{"rules": {"added-dependency": "error"}}"#));
+    let dir = tmp.path();
+
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{
+  "rules": { "added-dependency": "error" },
+  "audit": {
+    "approvedDependencies": [
+      {
+        "package": "zod",
+        "manifest": "package.json",
+        "section": "dependencies",
+        "reason": "Schema validation for API payloads"
+      }
+    ]
+  }
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("package.json"),
+        "{\n  \"name\": \"diff-risk\",\n  \"main\": \"src/index.ts\",\n  \"dependencies\": {\n    \"zod\": \"4.0.0\",\n    \"lodash\": \"4.17.21\"\n  }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import 'zod';\nimport 'lodash';\nexport const ok = true;\n",
+    )
+    .unwrap();
+
+    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    assert_eq!(code, 1, "unapproved lodash must still fail CI: {json}");
+    let found = findings(&json);
+    assert_eq!(found.len(), 1, "only lodash should be reported: {json}");
+    assert_eq!(found[0]["rule"], "added-dependency");
+    assert_eq!(found[0]["path"], "package.json");
+    assert!(
+        found[0]["evidence"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("lodash@"),
+        "expected lodash finding, got: {json}"
+    );
+
+    // Health-only and dupes-only runs (under both new-only and all gates) must
+    // enforce added-dependency for unapproved lodash while honoring approved zod.
+    for extra in [
+        &["--only", "health", "--no-baseline"][..],
+        &["--only", "health", "--gate", "all", "--no-baseline"][..],
+        &["--only", "dupes", "--no-baseline"][..],
+        &["--only", "dupes", "--gate", "all", "--no-baseline"][..],
+    ] {
+        let (code, json) = audit_json(dir, extra);
+        assert_eq!(code, 1, "lodash must fail under {extra:?}: {json}");
+        let found = findings(&json);
+        assert_eq!(found.len(), 1, "only lodash under {extra:?}: {json}");
+        assert!(
+            found[0]["evidence"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("lodash@"),
+            "expected lodash under {extra:?}: {json}"
+        );
+    }
+
+    fs::write(
+        dir.join("package.json"),
+        "{\n  \"name\": \"diff-risk\",\n  \"main\": \"src/index.ts\",\n  \"dependencies\": {\n    \"zod\": \"4.0.0\"\n  }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import 'zod';\nexport const ok = true;\n",
+    )
+    .unwrap();
+
+    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    assert_eq!(code, 0, "approved zod alone must pass: {json}");
+    assert_eq!(json["verdict"], "pass", "expected pass verdict: {json}");
+    assert!(findings(&json).is_empty(), "expected no findings: {json}");
+
+    // Health-only runs must also honor audit.approvedDependencies.
+    let (code, json) = audit_json(dir, &["--only", "health", "--no-baseline"]);
+    assert_eq!(code, 0, "health-only run must honor approval: {json}");
+    assert_eq!(json["verdict"], "pass", "expected pass verdict: {json}");
+    assert!(findings(&json).is_empty(), "expected no findings: {json}");
+
+    // Wrong section (devDependencies) and wrong manifest (packages/web/package.json) must fail.
+    fs::create_dir_all(dir.join("packages/web")).unwrap();
+    fs::write(
+        dir.join("packages/web/package.json"),
+        "{\n  \"name\": \"web\",\n  \"dependencies\": {\n    \"zod\": \"4.0.0\"\n  }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("package.json"),
+        "{\n  \"name\": \"diff-risk\",\n  \"main\": \"src/index.ts\",\n  \"devDependencies\": {\n    \"zod\": \"4.0.0\"\n  }\n}\n",
+    )
+    .unwrap();
+
+    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    assert_eq!(code, 1, "wrong section and manifest must fail: {json}");
+    let found = findings(&json);
+    assert_eq!(
+        found.len(),
+        2,
+        "expected findings for both wrong section and wrong manifest: {json}"
+    );
+}
+
 const CLONE: &str = "export function total(items: { price: number; quantity: number }[]): number {\n  let sum = 0;\n  for (const item of items) {\n    if (item.quantity > 0) {\n      sum += item.price * item.quantity;\n    }\n  }\n  const rounded = Math.round(sum * 100) / 100;\n  if (rounded < 0) {\n    throw new Error('negative total');\n  }\n  return rounded;\n}\n";
 
 #[test]

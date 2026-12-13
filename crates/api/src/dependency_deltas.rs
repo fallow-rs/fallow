@@ -391,6 +391,26 @@ fn leading_version(range: &str) -> Option<(u64, u64)> {
     Some((major, minor))
 }
 
+/// Every `(section, range, line)` occurrence of `name` across the dependency
+/// sections of `head`, in section precedence order.
+#[must_use]
+pub fn manifest_dependency_sections(head: &str, name: &str) -> Vec<(String, String, u32)> {
+    let Ok(Value::Object(manifest)) = serde_json::from_str::<Value>(head) else {
+        return Vec::new();
+    };
+    let mut occurrences = Vec::new();
+    for section in DEPENDENCY_SECTIONS {
+        let Some(Value::Object(deps)) = manifest.get(section) else {
+            continue;
+        };
+        if let Some(Value::String(range)) = deps.get(name) {
+            let line = entry_line(head, section, name);
+            occurrences.push((section.to_string(), range.clone(), line));
+        }
+    }
+    occurrences
+}
+
 /// Every `name -> (section, range)` pair across the dependency sections. A
 /// later section never overrides an earlier one, so a package listed as both
 /// a peer and a runtime dependency keeps its `dependencies` range.

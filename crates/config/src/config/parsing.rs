@@ -1494,6 +1494,7 @@ impl FallowConfig {
         health_errors.extend(config.circular_dependencies.allow_errors());
         health_errors.extend(config.low_signal_tests.category_errors());
         health_errors.extend(config.banned_dependencies.validate_entries());
+        health_errors.extend(config.audit.approved_dependency_errors());
         if !health_errors.is_empty() {
             return Err(invalid(health_errors));
         }

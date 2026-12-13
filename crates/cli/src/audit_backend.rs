@@ -139,8 +139,17 @@ impl AuditBackend for CliAuditBackend<'_> {
             PlannedAnalysis::Health,
             self.opts.analyses.health,
         ) {
-            return Some(fallow_api::diff_risk::DiffRiskRules::Rules(
-                &health.config().rules,
+            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
+                health.config(),
+            ));
+        }
+        if let Some(duplication) = runs::sub_analysis(
+            self.head,
+            PlannedAnalysis::Duplication,
+            self.opts.analyses.dupes,
+        ) {
+            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
+                duplication.config(),
             ));
         }
         None

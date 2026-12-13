@@ -148,8 +148,9 @@ pub enum DiffRiskActionType {
     SuppressLine,
     /// Put the `comment` at the top of the file.
     SuppressFile,
-    /// The file cannot hold a comment. Set the rule to `off` for this path in
-    /// an `overrides` entry of the Fallow config.
+    /// The file cannot hold a comment. For `added-dependency`, approve the
+    /// package in `audit.approvedDependencies`; for other rules, set the rule
+    /// to `off` for this path in an `overrides` entry of the Fallow config.
     SuppressInConfig,
 }
 

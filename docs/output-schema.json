@@ -34513,7 +34513,7 @@
         {
           "type": "string",
           "const": "suppress-in-config",
-          "description": "The file cannot hold a comment. Set the rule to `off` for this path in\nan `overrides` entry of the Fallow config."
+          "description": "The file cannot hold a comment. For `added-dependency`, approve the\npackage in `audit.approvedDependencies`; for other rules, set the rule\nto `off` for this path in an `overrides` entry of the Fallow config."
         }
       ],
       "description": "The type of a diff-risk action. Every type is a suppression."
