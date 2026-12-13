@@ -2831,6 +2831,10 @@
             "command": "doctor"
           },
           {
+            "status": "supported",
+            "command": "coverage analyze"
+          },
+          {
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "telemetry"

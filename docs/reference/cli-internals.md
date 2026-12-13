@@ -1749,7 +1749,8 @@ stdout, such as `recommend` or `impact`, rejects `--output-file`. A command
 that writes the file only with some output formats has the status
 `supported_with_formats`: `agent` and `rule-pack list` with `--format json`,
 and `fix` with `--format github-summary`. With another format, the command
-line fails with exit 2.
+line fails with exit 2. The `coverage` subcommands reject `--output-file`,
+except `coverage analyze`, which writes its JSON or human report to the file.
 
 The help of `fallow security` hides each global option that the table does
 not mark as supported for `security`. `fallow schema --cli-reference` exports

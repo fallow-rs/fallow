@@ -513,3 +513,58 @@ fn coverage_analyze_reads_production_from_the_config() {
         "{json}"
     );
 }
+
+/// `--output-file` writes the report of `coverage analyze` to the file, for
+/// both output formats, and leaves stdout empty (issue #6329).
+#[test]
+fn coverage_analyze_writes_the_report_to_output_file() {
+    for format in ["json", "human"] {
+        let (endpoint, _request, handle) = serve_once(cloud_body());
+        let dir = tempfile::tempdir().expect("temp dir");
+        let report = dir.path().join("report.out");
+        let output = std::process::Command::new(fallow_bin())
+            .args([
+                "coverage",
+                "analyze",
+                "--cloud",
+                "--repo",
+                "acme/web",
+                "--api-endpoint",
+                &endpoint,
+                "--format",
+                format,
+                "--output-file",
+            ])
+            .arg(&report)
+            .arg("--root")
+            .arg(fixture_path("coverage-gaps"))
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", "")
+            .env("FALLOW_API_KEY", "fallow_live_test")
+            .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+            .output()
+            .expect("run fallow");
+        handle.join().expect("server joins");
+        let command_output = crate::common::CommandOutput::from_process(output);
+        assert_eq!(
+            command_output.code, 0,
+            "format={format} stderr={}",
+            command_output.stderr
+        );
+        assert_eq!(command_output.stdout, "", "format={format}");
+        let written = std::fs::read_to_string(&report).expect("report file exists");
+        if format == "json" {
+            let json: serde_json::Value = serde_json::from_str(&written).expect("valid JSON");
+            assert_eq!(
+                json.pointer("/runtime_coverage/findings/0/function")
+                    .and_then(serde_json::Value::as_str),
+                Some("covered")
+            );
+        } else {
+            assert!(
+                written.contains("Runtime coverage:") && written.contains("covered"),
+                "human report={written}"
+            );
+        }
+    }
+}

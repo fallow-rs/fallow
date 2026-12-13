@@ -1,5 +1,6 @@
 //! Limit managed partial captures to positive execution evidence.
 
+use crate::report::sink::outln;
 use fallow_output::{
     RuntimeCoverageCapturePolicy, RuntimeCoverageCaptureQuality, RuntimeCoverageDataSource,
     RuntimeCoverageReport, RuntimeCoverageSummary,
@@ -37,16 +38,17 @@ pub(super) fn apply_capture_policy(context: &mut CloudRuntimeContext) {
 
 pub(super) fn print_runtime_summary(report: &RuntimeCoverageReport) {
     if report.has_positive_only_capture() {
-        println!("Runtime coverage: partial capture");
-        println!(
+        outln!("Runtime coverage: partial capture");
+        outln!(
             "  {} functions with positive execution evidence, {} untracked",
-            report.summary.functions_hit, report.summary.functions_untracked
+            report.summary.functions_hit,
+            report.summary.functions_untracked
         );
         return;
     }
-    println!("Runtime coverage: {}", report.verdict);
+    outln!("Runtime coverage: {}", report.verdict);
     let total = report.summary.total_functions().unwrap_or_default();
-    println!(
+    outln!(
         "  {} tracked, {} hit, {} unhit, {} untracked ({})",
         report.summary.functions_tracked.unwrap_or_default(),
         report.summary.functions_hit,

@@ -625,6 +625,9 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             STDOUT_REPORT_COMMANDS,
             &[
                 rejected("doctor", DOCTOR_OUTPUT_FILE_MESSAGE),
+                // The `coverage` row of OUTPUT_GATE_REJECTED rejects the
+                // option for the other coverage subcommands.
+                supported("coverage analyze"),
                 rejected("telemetry", OUTPUT_GATE_MESSAGE),
                 rejected("feedback", OUTPUT_GATE_MESSAGE),
             ],
