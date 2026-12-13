@@ -57,11 +57,7 @@ fn eleventy_config_data_files_and_templates_stay_used() {
         "_config/filters.js",
         "export default function () {}\n",
     );
-    write(
-        root,
-        "site-data/metadata.js",
-        "export default { title: 'x' };\n",
-    );
+    write(root, "site-data/metadata.js", "export const title = 'x';\n");
     write(
         root,
         "content/blog/blog.11tydata.js",
@@ -99,6 +95,16 @@ fn eleventy_config_data_files_and_templates_stay_used() {
     assert!(
         unused_files.iter().any(|path| path == "content/orphan.js"),
         "a module that Eleventy does not load stays reportable. unused_files={unused_files:?}"
+    );
+
+    let unused_exports: Vec<String> = results
+        .unused_exports
+        .iter()
+        .map(|finding| finding.export.export_name.clone())
+        .collect();
+    assert!(
+        unused_exports.is_empty(),
+        "Eleventy reads each export of a data file. unused_exports={unused_exports:?}"
     );
 
     let unused_dev_deps: Vec<&str> = results
