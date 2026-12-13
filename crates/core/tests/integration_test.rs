@@ -217,6 +217,8 @@ mod jsx_automatic_runtime;
 mod jsx_import_source_pragma;
 #[path = "integration_test/kibana_framework_plugin.rs"]
 mod kibana_framework_plugin;
+#[path = "integration_test/lingui_plugin.rs"]
+mod lingui_plugin;
 #[path = "integration_test/link_dependency_workspaces.rs"]
 mod link_dependency_workspaces;
 #[path = "integration_test/lit_unrendered_element.rs"]

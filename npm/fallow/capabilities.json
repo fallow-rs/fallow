@@ -12272,6 +12272,7 @@
       "dotenv",
       "wuchale",
       "paraglide",
+      "lingui",
       "varlock",
       "pnpm",
       "bun",

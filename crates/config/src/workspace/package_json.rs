@@ -191,6 +191,7 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "eslintConfig",
     "graphql",
     "jest",
+    "lingui",
     "mocha",
     "nodemonConfig",
     "prettier",

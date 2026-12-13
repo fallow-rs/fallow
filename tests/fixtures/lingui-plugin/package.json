@@ -1,0 +1,14 @@
+{
+  "name": "lingui-plugin",
+  "private": true,
+  "scripts": {
+    "extract": "lingui extract",
+    "extract:admin": "lingui extract --config config/lingui.admin.ts"
+  },
+  "devDependencies": {
+    "@lingui/cli": "5.6.0",
+    "@lingui/format-po": "5.6.0",
+    "@lingui/format-json": "5.6.0",
+    "unused-control": "1.0.0"
+  }
+}
