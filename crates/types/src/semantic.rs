@@ -114,6 +114,10 @@ impl SemanticAnalysisIdentity {
     /// Name the compatibility fields that differ between two stored results.
     /// Tool, package, protocol, and exact backend versions are provenance and
     /// therefore intentionally excluded.
+    ///
+    /// `completeness` is also excluded. It is a result of one run, not an
+    /// analysis option, and a code change can move it. A stored result with
+    /// another completeness stays comparable (#6344).
     #[must_use]
     pub fn incompatible_fields(&self, other: &Self) -> Vec<&'static str> {
         let mut fields = Vec::new();
@@ -133,9 +137,6 @@ impl SemanticAnalysisIdentity {
         }
         if self.backend_family != other.backend_family {
             fields.push("backend_family");
-        }
-        if self.completeness != other.completeness {
-            fields.push("completeness");
         }
         fields
     }
@@ -809,8 +810,14 @@ mod tests {
                 "capabilities",
                 "project_config_hash",
                 "backend_family",
-                "completeness",
             ]
+        );
+
+        let mut unavailable = type_aware.clone();
+        unavailable.completeness = SemanticCompleteness::Unavailable;
+        assert!(
+            unavailable.incompatible_fields(&type_aware).is_empty(),
+            "completeness is a run result, so a change of it must not reject a stored result (#6344)"
         );
 
         let mut deferred = type_aware.clone();
