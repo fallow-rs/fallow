@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow dead-code` credits a Browserslist shareable config that an `extends` query names.** A new `browserslist` plugin reads the `browserslist` key of `package.json`, `.browserslistrc` and `browserslist` files. A query such as `extends @acme/browserslist-config` now marks that package as used. Before, fallow reported the package as an unused dependency. The plugin is active when a workspace declares `browserslist` or a package with a shareable config name (`browserslist-config-*` or `@scope/browserslist-config*`), or has a Browserslist config file or key. ([#6320](https://github.com/fallow-rs/fallow/issues/6320))

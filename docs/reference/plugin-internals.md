@@ -169,6 +169,25 @@ manifests that the tool resolves the package from: that workspace manifest and
 each manifest above it, up to the root manifest. A sibling workspace that
 declares the same package gets no credit.
 
+## Browserslist shareable configs
+
+The `browserslist` plugin credits each package that an `extends <package>`
+query names. It reads the `browserslist` key of `package.json`, a
+`.browserslistrc` file and a `browserslist` file. The key can hold a query
+string, an array of queries, or an object of environments. A config file can
+hold `#` comments and `[environment]` headers. Browserslist splits a file on
+line breaks and commas before it reads a header. An `extends` keyword starts
+a query at the start of a `,` part or after `not`, `or` or `and`. The next
+word is the package specifier.
+
+Most projects get Browserslist as a transitive dependency of a build tool.
+So these conditions activate the plugin: a declared `browserslist` package, a
+declared package with a shareable config name (`browserslist-config-*`,
+`@scope/browserslist-config` or `@scope/browserslist-config-*`), a config
+file, or the `browserslist` key. The config file and the key matter for a
+config below a package of another name, such as
+`extends @acme/tools/browserslist-config`.
+
 ## Packages that a config needs installed
 
 A plugin may push a `RequiredDependency` when a config needs a package that no

@@ -1816,6 +1816,7 @@ mod ava;
 mod babel;
 mod biome;
 mod browser_extension;
+mod browserslist;
 mod bun;
 mod c8;
 mod capacitor;

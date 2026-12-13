@@ -186,6 +186,7 @@ fn manifest_location_allowed(scope: Option<&std::path::Path>, path: &std::path::
 /// ([`PackageJson::inline_tool_config`]).
 pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "babel",
+    "browserslist",
     "commit-and-tag-version",
     "eslintConfig",
     "graphql",
