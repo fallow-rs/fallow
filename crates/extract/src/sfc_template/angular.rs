@@ -24,6 +24,9 @@ use crate::template_usage::{
     TemplateSnippetKind, collect_unresolved_refs_and_accesses, named_locals,
 };
 
+use super::angular_pipes::collect_expression_refs;
+#[cfg(test)]
+use super::angular_pipes::{split_pipe_arguments, split_pipe_segments};
 use super::angular_text::{icu_message_head, mask_string_contents};
 use super::recovery::RecoveryScanner;
 use super::scanners::scan_curly_section;
@@ -60,7 +63,7 @@ impl AngularTemplateRefs {
     /// Whether the given identifier appears in this template's unresolved refs.
     #[cfg(test)]
     #[must_use]
-    fn contains(&self, name: &str) -> bool {
+    pub(super) fn contains(&self, name: &str) -> bool {
         self.identifiers.contains(name)
     }
 
@@ -1049,27 +1052,6 @@ fn handle_ng_for(
     }
 }
 
-/// Collect unresolved identifier references from an expression, handling Angular pipes.
-fn collect_expression_refs(expr: &str, locals: &[String], refs: &mut AngularTemplateRefs) {
-    if expr.is_empty() {
-        return;
-    }
-
-    let (main_expr, pipe_segments) = split_pipe_segments(expr);
-    collect_snippet_refs(main_expr, TemplateSnippetKind::Expression, locals, refs);
-
-    for segment in pipe_segments {
-        let mut parts = split_pipe_arguments(segment).into_iter();
-        let pipe_name = parts.next().unwrap_or("").trim();
-        if !pipe_name.is_empty() {
-            refs.identifiers.insert(pipe_name.to_string());
-        }
-        for argument in parts {
-            collect_snippet_refs(argument, TemplateSnippetKind::Expression, locals, refs);
-        }
-    }
-}
-
 /// Collect unresolved identifier references from a statement (event handler).
 fn collect_statement_refs(stmt: &str, locals: &[String], refs: &mut AngularTemplateRefs) {
     collect_snippet_refs(stmt, TemplateSnippetKind::Statement, locals, refs);
@@ -1079,7 +1061,7 @@ fn collect_statement_refs(stmt: &str, locals: &[String], refs: &mut AngularTempl
 /// chains to `refs`. Loop items marked with [`LOOP_ITEM_MARKER`] are not passed
 /// to the parser as locals, so their member chains stay visible, but a bare
 /// read of such an item is not a component reference.
-fn collect_snippet_refs(
+pub(super) fn collect_snippet_refs(
     snippet: &str,
     kind: TemplateSnippetKind,
     locals: &[String],
@@ -1116,50 +1098,6 @@ fn collect_snippet_refs(
     }
 }
 
-/// Split one pipe segment (`slice: start : end`) into the pipe name followed
-/// by its arguments. A `:` that closes a top-level ternary (`a ? b : c`) is
-/// part of the argument, not a separator.
-fn split_pipe_arguments(segment: &str) -> Vec<&str> {
-    let bytes = segment.as_bytes();
-    let mut parts = Vec::new();
-    let mut part_start = 0;
-    let mut depth = 0u32;
-    let mut open_ternaries = 0u32;
-    let mut in_string: Option<u8> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(quote) = in_string {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == quote {
-                in_string = None;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'\'' | b'"' | b'`' => in_string = Some(b),
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-            // `?.` and `??` are not ternaries.
-            b'?' if matches!(bytes.get(i + 1), Some(b'.' | b'?')) => i += 1,
-            b'?' if depth == 0 => open_ternaries += 1,
-            b':' if depth == 0 && open_ternaries > 0 => open_ternaries -= 1,
-            b':' if depth == 0 => {
-                parts.push(&segment[part_start..i]);
-                part_start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    parts.push(&segment[part_start..]);
-    parts
-}
-
 /// The main expression and the pipe names of `expr`, as
 /// [`collect_expression_refs`] reads them.
 #[cfg(test)]
@@ -1173,64 +1111,6 @@ fn split_pipes(expr: &str) -> (&str, Vec<&str>) {
         })
         .collect();
     (main_expr, names)
-}
-
-/// Split an Angular expression on top-level pipe operators (`|`). Returns the
-/// main expression and each pipe segment (`date:'short'`) with its arguments.
-/// Correctly distinguishes pipes from logical OR (`||`).
-fn split_pipe_segments(expr: &str) -> (&str, Vec<&str>) {
-    let bytes = expr.as_bytes();
-    let mut pipe_positions = Vec::new();
-    let mut i = 0;
-    let mut depth = 0u32; // parens/brackets/braces nesting
-    let mut in_string: Option<u8> = None;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-
-        if let Some(quote) = in_string {
-            if b == b'\\' {
-                i += 2; // skip escape
-                continue;
-            }
-            if b == quote {
-                in_string = None;
-            }
-            i += 1;
-            continue;
-        }
-
-        match b {
-            b'\'' | b'"' | b'`' => in_string = Some(b),
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-            b'|' if depth == 0 => {
-                let prev_is_pipe = i > 0 && bytes[i - 1] == b'|';
-                let next_is_pipe = i + 1 < bytes.len() && bytes[i + 1] == b'|';
-                if !prev_is_pipe && !next_is_pipe {
-                    pipe_positions.push(i);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-
-    if pipe_positions.is_empty() {
-        return (expr, Vec::new());
-    }
-
-    let main_expr = expr[..pipe_positions[0]].trim();
-    let mut segments = Vec::new();
-    for (j, &pos) in pipe_positions.iter().enumerate() {
-        let end = pipe_positions.get(j + 1).copied().unwrap_or(expr.len());
-        let pipe_part = expr[pos + 1..end].trim();
-        if !pipe_part.is_empty() {
-            segments.push(pipe_part);
-        }
-    }
-
-    (main_expr, segments)
 }
 
 #[cfg(test)]

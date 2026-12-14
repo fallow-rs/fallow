@@ -1387,35 +1387,6 @@
       "noise_classes": []
     },
     {
-      "rule": "unused-protected-class-member",
-      "command": "dead-code",
-      "args": [
-        "--unused-protected-class-members"
-      ],
-      "fallow_version": "3.58.0",
-      "reviewed_on": "2026-12-13",
-      "sample_size": 30,
-      "reviews": 1,
-      "agreement_percent": null,
-      "projects": [
-        {
-          "project": "ghostfolio",
-          "commit": "9cad9e102795aca04a6a58232a22a3fadc680383",
-          "findings": 1,
-          "sampled": 1,
-          "real": 0,
-          "noise": 1,
-          "unsure": 0
-        }
-      ],
-      "noise_classes": [
-        {
-          "class": "used in a template",
-          "count": 1
-        }
-      ]
-    },
-    {
       "rule": "unused-tagged-error",
       "command": "dead-code",
       "args": [],

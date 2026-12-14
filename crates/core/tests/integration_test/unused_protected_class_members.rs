@@ -74,3 +74,76 @@ fn production_mode_reports_protected_members_that_only_tests_read() {
         "{protected:?}"
     );
 }
+
+/// Angular templates bind `protected` component members directly, including
+/// inside parenthesized pipe expressions such as `(value | date: fmt()) ?? ''`.
+#[test]
+fn angular_template_credits_protected_class_members_including_parenthesized_pipes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "angular-protected-members",
+  "dependencies": {
+    "@angular/core": "^19.0.0"
+  }
+}
+"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join("src/main.ts"),
+        "import { CalendarComponent } from './calendar.component';\nexport const app = CalendarComponent;\n",
+    )
+    .expect("write main.ts");
+    std::fs::write(
+        root.join("src/calendar.component.ts"),
+        r"import { Component } from '@angular/core';
+
+@Component({
+  selector: 'app-calendar',
+  templateUrl: './calendar.component.html',
+})
+export class CalendarComponent {
+  protected readonly defaultDateFormat = () => 'yyyy-MM-dd';
+  protected onSelect(): void {}
+  protected unusedProtected(): void {}
+}
+",
+    )
+    .expect("write component");
+    std::fs::write(
+        root.join("src/calendar.component.html"),
+        r#"<div
+  [title]="(`2026-01-01` | date: defaultDateFormat()) ?? ''"
+  (click)="onSelect()"
+></div>
+"#,
+    )
+    .expect("write template");
+
+    let mut config = create_config(root.to_path_buf());
+    config.rules.unused_protected_class_members = Severity::Error;
+    let results = fallow_core::analyze(&config).expect("analysis should succeed");
+
+    let protected: Vec<(&str, &str)> = results
+        .unused_protected_class_members
+        .iter()
+        .map(|f| (f.member.parent_name.as_str(), f.member.member_name.as_str()))
+        .collect();
+
+    assert!(
+        !protected.contains(&("CalendarComponent", "defaultDateFormat")),
+        "defaultDateFormat is referenced in a parenthesized pipe expression: {protected:?}"
+    );
+    assert!(
+        !protected.contains(&("CalendarComponent", "onSelect")),
+        "onSelect is referenced in a template event binding: {protected:?}"
+    );
+    assert!(
+        protected.contains(&("CalendarComponent", "unusedProtected")),
+        "unusedProtected is never referenced and must be flagged: {protected:?}"
+    );
+}
