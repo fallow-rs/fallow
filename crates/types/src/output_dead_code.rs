@@ -1,31 +1,8 @@
-//! Typed envelope wrappers for the simple 1:1 dead-code findings whose
-//! actions are entirely determined by the wrapper type (no per-instance
-//! discriminants beyond what the bare finding already exposes).
+//! Dead-code findings with typed actions and optional audit metadata.
 //!
-//! Each wrapper flattens the bare finding via `#[serde(flatten)]` so the
-//! wire shape matches the previous `actions`-grafted output byte-for-byte.
-//! `actions` is populated at construction time via each wrapper's
-//! `with_actions` constructor and replaces the per-finding `inject_actions`
-//! post-pass in `crates/cli/src/report/json.rs`. `introduced` carries the optional audit
-//! breadcrumb that `crates/cli/src/audit.rs::annotate_issue_array` inserts
-//! into the JSON object via `map.insert`; the wrapper-level field stays
-//! `None` when serialized directly from Rust and is set by the audit pass
-//! only when the issue was introduced relative to the merge-base.
-//!
-//! All nine wrappers ship with `IssueAction` arrays today; they pay the
-//! `serde_json` dependency cost because `IssueAction` transitively
-//! references `AddToConfigValue::RuleObject(serde_json::Map<...>)`. The
-//! variants the wrappers actually emit (`Fix`, `SuppressLine`,
-//! `SuppressFile`, `AddToConfig`) are small, but reusing the existing enum
-//! keeps the wire-shape contract identical to the legacy post-pass.
-//!
-//! `introduced` is typed as `Option<AuditIntroduced>` (transparent newtype
-//! over `bool`) so the regenerated schema renders the field via
-//! `$ref: #/definitions/AuditIntroduced`, matching the reference the prior
-//! post-pass augmentation graft used. The audit pass continues to inject a
-//! bare bool via `map.insert("introduced", ...)`; serde reads it back into
-//! `AuditIntroduced` transparently. The field stays absent at the wire when
-//! `None` (`skip_serializing_if`).
+//! Each envelope flattens its entry. The audit pass sets `introduced`
+//! relative to the merge base. The wire format uses a boolean for
+//! [`crate::envelope::AuditIntroduced`] and omits the field when the value is absent.
 
 use serde::{Deserialize, Serialize};
 
@@ -296,807 +273,138 @@ fn withhold_caveated_mutations(actions: &mut [IssueAction], caveats: &[Reachabil
     }
 }
 
-/// Implement the gate for a finding wrapper carrying a `reachability_caveats`
-/// field alongside a typed `actions` array. A new caveated finding type adds
-/// one line here rather than a new per-surface branch.
-macro_rules! impl_caveated_finding {
-    ($($finding:ty),+ $(,)?) => {
-        $(
-            impl MutationEvidence for $finding {
-                fn reachability_caveats(&self) -> &[ReachabilityCaveat] {
-                    &self.reachability_caveats
-                }
-            }
+#[macro_use]
+#[path = "output_dead_code_envelope.rs"]
+mod envelope;
+#[path = "output_dead_code_package_actions.rs"]
+mod package_actions;
+#[path = "output_dead_code_source_actions.rs"]
+mod source_actions;
 
-            impl CaveatedFinding for $finding {
-                fn set_reachability_caveats(&mut self, caveats: Vec<ReachabilityCaveat>) {
-                    withhold_caveated_mutations(&mut self.actions, &caveats);
-                    self.reachability_caveats = caveats;
-                }
-            }
-        )+
-    };
+findings! {
+    /// Wire-shape envelope for an [`UnusedFile`] finding. The bare finding
+    /// flattens in via `#[serde(flatten)]`, with a typed `actions` array
+    /// populated at construction time and the audit-pass `introduced` flag
+    /// attached as an optional sibling.
+    UnusedFileFinding {
+        /// The underlying dead-code entry.
+        pub file: UnusedFile,
+        /// Advisory caveats on the reachability verdict behind this finding.
+        /// Sorted, deduplicated, and omitted from the wire when empty, so a run
+        /// that analyzed every discovered file is byte-identical. Never gates the
+        /// finding or the `delete-file` action, though `fallow fix` does withhold
+        /// the removal of a caveated finding as low confidence.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+    } => source_actions::unused_file();
+
+    /// Wire-shape envelope for a [`PrivateTypeLeak`] finding. Mirrors
+    /// [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+    /// `actions` array (`export-type` primary plus `suppress-line` secondary).
+    PrivateTypeLeakFinding {
+        /// The underlying dead-code entry.
+        pub leak: PrivateTypeLeak,
+    } => source_actions::private_type_leak();
+
+    /// Wire-shape envelope for a [`DeprecatedExportInUse`] finding. Carries a
+    /// manual `migrate-deprecated-export` primary action plus a `suppress-line`
+    /// secondary. Never auto-fixable: fallow does not rewrite consumers.
+    DeprecatedExportInUseFinding {
+        /// The underlying dead-code entry.
+        pub export: DeprecatedExportInUse,
+    } => source_actions::deprecated_export_in_use(&export);
+
+    /// Wire-shape envelope for an [`UnresolvedImport`] finding. Mirrors
+    /// [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+    /// `actions` array (`resolve-import` primary plus config and inline
+    /// suppression actions).
+    UnresolvedImportFinding {
+        /// The underlying dead-code entry.
+        pub import: UnresolvedImport,
+    } => source_actions::unresolved_import(&import);
+
+    /// Wire-shape envelope for a [`CircularDependency`] finding. Mirrors
+    /// [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+    /// `actions` array (`refactor-cycle` primary plus `suppress-line`
+    /// secondary).
+    CircularDependencyFinding {
+        /// The underlying dead-code entry.
+        pub cycle: CircularDependency,
+    } => source_actions::circular_dependency();
+
+    /// Wire-shape envelope for a [`PackageCycle`] finding. Mirrors
+    /// [`CircularDependencyFinding`]: flattens the bare finding and carries a
+    /// typed `actions` array (`refactor-cycle` primary plus `suppress-line`
+    /// secondary).
+    PackageCycleFinding {
+        /// The underlying dead-code entry.
+        pub cycle: PackageCycle,
+    } => source_actions::package_cycle();
 }
 
-/// Wire-shape envelope for an [`UnusedFile`] finding. The bare finding
-/// flattens in via `#[serde(flatten)]`, with a typed `actions` array
-/// populated at construction time and the audit-pass `introduced` flag
-/// attached as an optional sibling.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedFileFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub file: UnusedFile,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps: a `delete-file` primary and a `suppress-file`
-    /// secondary. Always emitted (possibly empty for forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base. `None` when serialized directly from Rust.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the reachability verdict behind this finding.
-    /// Sorted, deduplicated, and omitted from the wire when empty, so a run
-    /// that analyzed every discovered file is byte-identical. Never gates the
-    /// finding or the `delete-file` action, though `fallow fix` does withhold
-    /// the removal of a caveated finding as low confidence.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
+findings! {
+    /// Wire-shape envelope for a [`BoundaryViolation`] finding. Mirrors
+    /// [`UnusedFileFinding`]: flattens the bare finding and carries a typed
+    /// `actions` array (`refactor-boundary` primary plus `suppress-line`
+    /// secondary).
+    BoundaryViolationFinding {
+        /// The underlying dead-code entry.
+        pub violation: BoundaryViolation,
+    } => source_actions::boundary_violation(&violation);
+
+    /// Wire-shape envelope for a [`BoundaryCoverageViolation`] finding. Carries
+    /// actions for assigning the file to a zone or explicitly allowing it to stay
+    /// unmatched.
+    BoundaryCoverageViolationFinding {
+        /// The underlying coverage entry.
+        pub violation: BoundaryCoverageViolation,
+    } => source_actions::boundary_coverage_violation(&violation);
+
+    /// Wire-shape envelope for a [`BoundaryCallViolation`] finding. Carries
+    /// actions for refactoring the forbidden call out of the zone or suppressing
+    /// it with the shared `boundary-violation` token.
+    BoundaryCallViolationFinding {
+        /// The underlying forbidden-call entry.
+        pub violation: BoundaryCallViolation,
+    } => source_actions::boundary_call_violation(&violation);
 }
 
-impl UnusedFileFinding {
-    /// Build the wrapper from a raw [`UnusedFile`], computing the typed
-    /// `actions` array inline. `introduced` stays `None` and is set later
-    /// by `annotate_dead_code_json` if the audit pass runs.
-    #[must_use]
-    pub fn with_actions(file: UnusedFile) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::DeleteFile,
-                auto_fixable: false,
-                description: "Delete this file".to_string(),
-                note: Some(
-                    "File deletion may remove runtime functionality not visible to static analysis"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressFile(SuppressFileAction {
-                kind: SuppressFileKind::SuppressFile,
-                auto_fixable: false,
-                description: "Suppress with a file-level comment at the top of the file"
-                    .to_string(),
-                comment: "// fallow-ignore-file unused-file".to_string(),
-            }),
-        ];
-        Self {
-            finding_id: None,
-            file,
-            actions,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
+findings! {
+    /// Wire-shape envelope for an [`UnusedExport`] finding consumed under the
+    /// `unused_exports` key. Same Rust struct as [`UnusedTypeFinding`], with a
+    /// different fix description so consumers can tell value-export from
+    /// type-export removal at the action level.
+    UnusedExportFinding {
+        /// The underlying dead-code entry.
+        pub export: UnusedExport,
+        semantic {
+            /// Type-aware evidence for this exact candidate when requested.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub semantic: Option<SemanticCandidateDecision>,
         }
+        /// Advisory caveats on the reachability verdict behind this finding.
+        /// Sorted, deduplicated, and omitted from the wire when empty. Never gates
+        /// the finding or the `remove-export` action, though `fallow fix` does
+        /// withhold the removal of a caveated export as low confidence.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+        /// Production mode only: the test-side files that import this export. A
+        /// file is test-side when an entry point reaches it and a production
+        /// exclude pattern or a `production.ignore` glob matches it (test, story,
+        /// fixture and bench files), or when no runtime entry point reaches it (a
+        /// file that only a support entry seeds). When present,
+        /// the `remove-export` action is not auto-fixable, because the removal
+        /// breaks these imports. Absent when no such file imports the export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub test_importers: Option<TestImporters>,
     }
-}
-
-/// Wire-shape envelope for a [`PrivateTypeLeak`] finding. Mirrors
-/// [`UnusedFileFinding`]: flattens the bare finding and carries a typed
-/// `actions` array (`export-type` primary plus `suppress-line` secondary).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct PrivateTypeLeakFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub leak: PrivateTypeLeak,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl PrivateTypeLeakFinding {
-    /// Build the wrapper from a raw [`PrivateTypeLeak`].
-    #[must_use]
-    pub fn with_actions(leak: PrivateTypeLeak) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::ExportType,
-                auto_fixable: false,
-                description: "Export the referenced private type by name".to_string(),
-                note: Some(
-                    "Keep the type exported while it is part of a public signature".to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line private-type-leak".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            leak,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`DeprecatedExportInUse`] finding. Carries a
-/// manual `migrate-deprecated-export` primary action plus a `suppress-line`
-/// secondary. Never auto-fixable: fallow does not rewrite consumers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct DeprecatedExportInUseFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub export: DeprecatedExportInUse,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl DeprecatedExportInUseFinding {
-    /// Build the wrapper from a raw [`DeprecatedExportInUse`].
-    #[must_use]
-    pub fn with_actions(export: DeprecatedExportInUse) -> Self {
-        let trace_hint = format!(
-            "For the full consumer list, run `fallow dead-code --trace <path>:{}` with the `path` of this finding.",
-            export.export_name
-        );
-        let note = if export.public_api {
-            format!(
-                "This export is public API. External consumers are not visible, so do not remove it on this evidence alone. {trace_hint}"
-            )
-        } else {
-            format!(
-                "Move each consumer to the replacement that the deprecation message names, then remove the export. {trace_hint}"
-            )
-        };
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::MigrateDeprecatedExport,
-                auto_fixable: false,
-                description: "Move the consumers off the deprecated export".to_string(),
-                note: Some(note),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            suppress_line("// fallow-ignore-next-line deprecated-export-in-use"),
-        ];
-        Self {
-            finding_id: None,
-            export,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnresolvedImport`] finding. Mirrors
-/// [`UnusedFileFinding`]: flattens the bare finding and carries a typed
-/// `actions` array (`resolve-import` primary plus config and inline
-/// suppression actions).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnresolvedImportFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub import: UnresolvedImport,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnresolvedImportFinding {
-    /// Build the wrapper from a raw [`UnresolvedImport`].
-    #[must_use]
-    pub fn with_actions(import: UnresolvedImport) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::ResolveImport,
-                auto_fixable: false,
-                description: "Fix the import specifier or install the missing module".to_string(),
-                note: Some(
-                    "Verify the module path and check tsconfig paths configuration".to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::AddToConfig(AddToConfigAction {
-                kind: AddToConfigKind::AddToConfig,
-                auto_fixable: false,
-                description: format!(
-                    "Add \"{}\" to ignoreUnresolvedImports in fallow config",
-                    import.specifier
-                ),
-                config_key: "ignoreUnresolvedImports".to_string(),
-                value: AddToConfigValue::Scalar(import.specifier.clone()),
-                value_schema: Some(
-                    "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json#/properties/ignoreUnresolvedImports/items"
-                        .to_string(),
-                ),
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line unresolved-import".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            import,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`CircularDependency`] finding. Mirrors
-/// [`UnusedFileFinding`]: flattens the bare finding and carries a typed
-/// `actions` array (`refactor-cycle` primary plus `suppress-line`
-/// secondary).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct CircularDependencyFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub cycle: CircularDependency,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl CircularDependencyFinding {
-    /// Build the wrapper from a raw [`CircularDependency`].
-    #[must_use]
-    pub fn with_actions(cycle: CircularDependency) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::RefactorCycle,
-                auto_fixable: false,
-                description: "Extract shared logic into a separate module to break the cycle"
-                    .to_string(),
-                note: Some(
-                    "Circular imports can cause initialization issues and make code harder to reason about"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line circular-dependency".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            cycle,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`PackageCycle`] finding. Mirrors
-/// [`CircularDependencyFinding`]: flattens the bare finding and carries a
-/// typed `actions` array (`refactor-cycle` primary plus `suppress-line`
-/// secondary).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct PackageCycleFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub cycle: PackageCycle,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl PackageCycleFinding {
-    /// Build the wrapper from a raw [`PackageCycle`].
-    #[must_use]
-    pub fn with_actions(cycle: PackageCycle) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::RefactorCycle,
-                auto_fixable: false,
-                description: "Remove the imports on one hop of the cycle, for example by \
-                              moving the shared code to a package that both packages import"
-                    .to_string(),
-                note: Some(
-                    "Packages that import each other cannot be built in dependency order"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the import. The cycle \
-                              is gone when every import on one hop is suppressed"
-                    .to_string(),
-                comment: "// fallow-ignore-next-line package-cycle".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            cycle,
-            finding_id: None,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`BoundaryViolation`] finding. Mirrors
-/// [`UnusedFileFinding`]: flattens the bare finding and carries a typed
-/// `actions` array (`refactor-boundary` primary plus `suppress-line`
-/// secondary).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct BoundaryViolationFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub violation: BoundaryViolation,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl BoundaryViolationFinding {
-    /// Build the wrapper from a raw [`BoundaryViolation`].
-    #[must_use]
-    pub fn with_actions(violation: BoundaryViolation) -> Self {
-        let (description, note) = violation.refactor_action_text();
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::RefactorBoundary,
-                auto_fixable: false,
-                description: description.to_string(),
-                note: Some(note.to_string()),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line boundary-violation".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            violation,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`BoundaryCoverageViolation`] finding. Carries
-/// actions for assigning the file to a zone or explicitly allowing it to stay
-/// unmatched.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct BoundaryCoverageViolationFinding {
-    /// The underlying coverage entry.
-    #[serde(flatten)]
-    pub violation: BoundaryCoverageViolation,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps.
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl BoundaryCoverageViolationFinding {
-    /// Build the wrapper from a raw [`BoundaryCoverageViolation`].
-    #[must_use]
-    pub fn with_actions(violation: BoundaryCoverageViolation) -> Self {
-        let path = violation.path.to_string_lossy().replace('\\', "/");
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::RefactorBoundary,
-                auto_fixable: false,
-                description: "Add this file to a boundary zone pattern or move it under an existing zone"
-                    .to_string(),
-                note: Some(
-                    "Boundary coverage is enabled, so every analyzed source file must match a zone unless allow-listed"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::AddToConfig(AddToConfigAction {
-                kind: AddToConfigKind::AddToConfig,
-                auto_fixable: false,
-                description: format!(
-                    "Add \"{path}\" to boundaries.coverage.allowUnmatched in fallow config"
-                ),
-                config_key: "boundaries.coverage.allowUnmatched".to_string(),
-                value: AddToConfigValue::Scalar(path),
-                value_schema: Some(
-                    "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json#/properties/boundaries/properties/coverage/properties/allowUnmatched/items"
-                        .to_string(),
-                ),
-            }),
-            IssueAction::SuppressFile(SuppressFileAction {
-                kind: SuppressFileKind::SuppressFile,
-                auto_fixable: false,
-                description: "Suppress with a file-level comment at the top of the file"
-                    .to_string(),
-                comment: "// fallow-ignore-file boundary-violation".to_string(),
-            }),
-        ];
-        Self {
-            finding_id: None,
-            violation,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`BoundaryCallViolation`] finding. Carries
-/// actions for refactoring the forbidden call out of the zone or suppressing
-/// it with the shared `boundary-violation` token.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct BoundaryCallViolationFinding {
-    /// The underlying forbidden-call entry.
-    #[serde(flatten)]
-    pub violation: BoundaryCallViolation,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps.
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl BoundaryCallViolationFinding {
-    /// Build the wrapper from a raw [`BoundaryCallViolation`].
-    #[must_use]
-    pub fn with_actions(violation: BoundaryCallViolation) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::RefactorBoundary,
-                auto_fixable: false,
-                description: format!(
-                    "Move the `{}` call out of zone '{}' or behind an allowed abstraction",
-                    violation.callee, violation.zone,
-                ),
-                note: Some(format!(
-                    "`boundaries.calls.forbidden` bans callees matching `{}` from zone '{}'. The check is syntactic: it applies only to files classified into a zone and does not follow aliased or re-bound callees",
-                    violation.pattern, violation.zone,
-                )),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line boundary-violation".to_string(),
-                scope: None,
-            }),
-            IssueAction::SuppressFile(SuppressFileAction {
-                kind: SuppressFileKind::SuppressFile,
-                auto_fixable: false,
-                description: "Suppress with a file-level comment at the top of the file"
-                    .to_string(),
-                comment: "// fallow-ignore-file boundary-violation".to_string(),
-            }),
-        ];
-        Self {
-            finding_id: None,
-            violation,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-#[path = "output_policy.rs"]
-mod output_policy;
-pub use output_policy::PolicyViolationFinding;
-
-/// Wire-shape envelope for an [`UnusedExport`] finding consumed under the
-/// `unused_exports` key. Same Rust struct as [`UnusedTypeFinding`], with a
-/// different fix description so consumers can tell value-export from
-/// type-export removal at the action level.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedExportFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub export: UnusedExport,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Type-aware evidence for this exact candidate when requested.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub semantic: Option<SemanticCandidateDecision>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the reachability verdict behind this finding.
-    /// Sorted, deduplicated, and omitted from the wire when empty. Never gates
-    /// the finding or the `remove-export` action, though `fallow fix` does
-    /// withhold the removal of a caveated export as low confidence.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-    /// Production mode only: the test-side files that import this export. A
-    /// file is test-side when an entry point reaches it and a production
-    /// exclude pattern or a `production.ignore` glob matches it (test, story,
-    /// fixture and bench files), or when no runtime entry point reaches it (a
-    /// file that only a support entry seeds). When present,
-    /// the `remove-export` action is not auto-fixable, because the removal
-    /// breaks these imports. Absent when no such file imports the export.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub test_importers: Option<TestImporters>,
-}
-
-impl UnusedExportFinding {
     /// Build the wrapper. When `export.is_re_export` is true, the fix
     /// action's `note` warns about possible public-API surface; otherwise
     /// `note` is absent on the fix action.
-    #[must_use]
-    pub fn with_actions(export: UnusedExport) -> Self {
-        let note = if export.is_re_export {
-            Some(
-                "This finding originates from a re-export; verify it is not part of your public API before removing"
-                    .to_string(),
-            )
-        } else {
-            None
-        };
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::RemoveExport,
-                auto_fixable: true,
-                description: "Remove the unused export from the public API".to_string(),
-                note,
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line unused-export".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            export,
-            actions,
-            semantic: None,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
-            test_importers: None,
-        }
-    }
+    => source_actions::unused_export(&export);
+}
 
+impl UnusedExportFinding {
     /// Attach type-aware evidence and disable the syntactic fix when semantic
     /// analysis could not establish complete negative evidence.
     pub fn set_semantic_decision(&mut self, decision: SemanticCandidateDecision) {
@@ -1109,101 +417,38 @@ impl UnusedExportFinding {
     }
 }
 
-/// Wire-shape envelope for an [`UnusedExport`] finding consumed under the
-/// `unused_types` key. Wraps the same bare [`UnusedExport`] struct as
-/// [`UnusedExportFinding`] but emits a fix action targeted at type-only
-/// declarations, with the same `is_re_export`-aware note swap.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedTypeFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub export: UnusedExport,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Type-aware evidence for this exact candidate when requested.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub semantic: Option<SemanticCandidateDecision>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the reachability verdict behind this finding.
-    /// A type export rests on exactly the reachability test an
-    /// `unused_exports[]` entry does, and the LSP offers the same
-    /// remove-the-`export`-keyword quick fix for both, so the two must render
-    /// with the same confidence. Sorted, deduplicated, omitted when empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-    /// Production mode only: the test-side files that import this type. The
-    /// same rule as [`UnusedExportFinding::test_importers`] applies, and the
-    /// `remove-export` action is not auto-fixable when the field is present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub test_importers: Option<TestImporters>,
+findings! {
+    /// Wire-shape envelope for an [`UnusedExport`] finding consumed under the
+    /// `unused_types` key. Wraps the same bare [`UnusedExport`] struct as
+    /// [`UnusedExportFinding`] but emits a fix action targeted at type-only
+    /// declarations, with the same `is_re_export`-aware note swap.
+    UnusedTypeFinding {
+        /// The underlying dead-code entry.
+        pub export: UnusedExport,
+        semantic {
+            /// Type-aware evidence for this exact candidate when requested.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub semantic: Option<SemanticCandidateDecision>,
+        }
+        /// Advisory caveats on the reachability verdict behind this finding.
+        /// A type export rests on exactly the reachability test an
+        /// `unused_exports[]` entry does, and the LSP offers the same
+        /// remove-the-`export`-keyword quick fix for both, so the two must render
+        /// with the same confidence. Sorted, deduplicated, omitted when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+        /// Production mode only: the test-side files that import this type. The
+        /// same rule as [`UnusedExportFinding::test_importers`] applies, and the
+        /// `remove-export` action is not auto-fixable when the field is present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub test_importers: Option<TestImporters>,
+    }
+    /// Build the wrapper. `is_re_export` swaps the fix note the same way as
+    /// [`UnusedExportFinding::with_actions`].
+    => source_actions::unused_type(&export);
 }
 
 impl UnusedTypeFinding {
-    /// Build the wrapper. `is_re_export` swaps the fix note the same way as
-    /// [`UnusedExportFinding::with_actions`].
-    #[must_use]
-    pub fn with_actions(export: UnusedExport) -> Self {
-        let note = if export.is_re_export {
-            Some(
-                "This finding originates from a re-export; verify it is not part of your public API before removing"
-                    .to_string(),
-            )
-        } else {
-            None
-        };
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::RemoveExport,
-                auto_fixable: true,
-                description:
-                    "Remove the `export` (or `export type`) keyword from the type declaration"
-                        .to_string(),
-                note,
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line unused-type".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            export,
-            actions,
-            semantic: None,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
-            test_importers: None,
-        }
-    }
-
     /// Attach type-aware evidence and disable the syntactic fix when semantic
     /// analysis could not establish complete negative evidence.
     pub fn set_semantic_decision(&mut self, decision: SemanticCandidateDecision) {
@@ -1216,1692 +461,575 @@ impl UnusedTypeFinding {
     }
 }
 
-/// Wire-shape envelope for an [`InvalidClientExport`] finding. There is no safe
-/// auto-fix: the export itself may be a legitimate client-component value
-/// export that happens to collide with a Next.js server-only name, so removing
-/// it could break the component. Actions are a manual `move-to-server-module`
-/// fix (the real remediation) plus a line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct InvalidClientExportFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub export: InvalidClientExport,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl InvalidClientExportFinding {
+findings! {
+    /// Wire-shape envelope for an [`InvalidClientExport`] finding. There is no safe
+    /// auto-fix: the export itself may be a legitimate client-component value
+    /// export that happens to collide with a Next.js server-only name, so removing
+    /// it could break the component. Actions are a manual `move-to-server-module`
+    /// fix (the real remediation) plus a line-level suppress.
+    InvalidClientExportFinding {
+        /// The underlying dead-code entry.
+        pub export: InvalidClientExport,
+    }
     /// Build the wrapper from a raw [`InvalidClientExport`]. Emits a manual
     /// fix action (move the server-only export to a non-client module) plus a
     /// line-level suppress: there is no safe auto-fix because removing the
     /// export could break a legitimate client component.
-    #[must_use]
-    pub fn with_actions(export: InvalidClientExport) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::MoveToServerModule,
-                auto_fixable: false,
-                description: "Move the server-only export to a non-client module and import it from there"
-                    .to_string(),
-                note: Some(
-                    "A \"use client\" file cannot export a Next.js server-only or route-config name; Next.js rejects it at build time"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line invalid-client-export".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            export,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => source_actions::invalid_client_export();
+
+    /// Wire-shape envelope for a [`MixedClientServerBarrel`] finding. There is no
+    /// safe auto-fix: splitting a barrel into separate client and server modules is
+    /// a human decision (the barrel may intentionally aggregate both surfaces).
+    /// Actions are a manual `split-mixed-barrel` fix (the real remediation) plus a
+    /// line-level suppress.
+    MixedClientServerBarrelFinding {
+        /// The underlying dead-code entry.
+        pub barrel: MixedClientServerBarrel,
     }
-}
-
-/// Wire-shape envelope for a [`MixedClientServerBarrel`] finding. There is no
-/// safe auto-fix: splitting a barrel into separate client and server modules is
-/// a human decision (the barrel may intentionally aggregate both surfaces).
-/// Actions are a manual `split-mixed-barrel` fix (the real remediation) plus a
-/// line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MixedClientServerBarrelFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub barrel: MixedClientServerBarrel,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl MixedClientServerBarrelFinding {
     /// Build the wrapper from a raw [`MixedClientServerBarrel`]. Emits a manual
     /// fix action (split the barrel into separate client and server halves)
     /// plus a line-level suppress: there is no safe auto-fix because splitting
     /// the barrel is a human decision.
-    #[must_use]
-    pub fn with_actions(barrel: MixedClientServerBarrel) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::SplitMixedBarrel,
-                auto_fixable: false,
-                description: "Split the barrel so client and server-only modules are re-exported from separate files"
-                    .to_string(),
-                note: Some(
-                    "Importing one name from this barrel drags the other's directive across the client/server boundary"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line mixed-client-server-barrel".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            barrel,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => source_actions::mixed_client_server_barrel();
+
+    /// Wire-shape envelope for a [`MisplacedDirective`] finding. There is no safe
+    /// auto-fix: moving a directive to the leading prologue is a small but
+    /// judgement-bearing edit (the author may have intended the file to be a
+    /// server module after all). Actions are a manual `hoist-directive` fix (the
+    /// real remediation) plus a line-level suppress.
+    MisplacedDirectiveFinding {
+        /// The underlying dead-code entry.
+        pub directive_site: MisplacedDirective,
     }
-}
-
-/// Wire-shape envelope for a [`MisplacedDirective`] finding. There is no safe
-/// auto-fix: moving a directive to the leading prologue is a small but
-/// judgement-bearing edit (the author may have intended the file to be a
-/// server module after all). Actions are a manual `hoist-directive` fix (the
-/// real remediation) plus a line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MisplacedDirectiveFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub directive_site: MisplacedDirective,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl MisplacedDirectiveFinding {
     /// Build the wrapper from a raw [`MisplacedDirective`]. Emits a manual fix
     /// action (hoist the directive to the leading prologue) plus a line-level
     /// suppress: there is no safe auto-fix because moving a directive can
     /// change module semantics and is a human decision.
-    #[must_use]
-    pub fn with_actions(directive_site: MisplacedDirective) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::HoistDirective,
-                auto_fixable: false,
-                description: "Move the directive to the very top of the file, above all imports and statements"
-                    .to_string(),
-                note: Some(
-                    "An RSC bundler honors the directive only in the leading prologue; here it precedes other statements and is silently ignored"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line misplaced-directive".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            directive_site,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => source_actions::misplaced_directive();
+}
+
+findings! {
+    /// Wire-shape envelope for an [`UnprovidedInject`] finding. There is no safe
+    /// auto-fix: the fix is binary but judgement-bearing (add a `provide` for the
+    /// key, or delete the dead inject). Actions are manual remediation guidance
+    /// plus a line-level suppress.
+    UnprovidedInjectFinding {
+        /// The underlying finding.
+        pub inject: UnprovidedInject,
+    } => source_actions::unprovided_inject();
+
+    /// Wire-shape envelope for an [`UnusedServerAction`] finding. There is no safe
+    /// auto-fix: the fix is binary but judgement-bearing (wire the action up to a
+    /// consumer, or delete it). Actions are manual remediation guidance plus a
+    /// line-level suppress.
+    UnusedServerActionFinding {
+        /// The underlying finding.
+        pub action: UnusedServerAction,
+    } => source_actions::unused_server_action();
+
+    /// Wire-shape envelope for an [`UnusedLoadDataKey`] finding. There is no safe
+    /// auto-fix: a `load()` fetch can have side effects, so deleting the key is a
+    /// human call. Actions are manual remediation guidance plus a line-level
+    /// suppress.
+    UnusedLoadDataKeyFinding {
+        /// The underlying finding.
+        pub key: UnusedLoadDataKey,
+    } => source_actions::unused_load_data_key();
+
+    /// Wire-shape envelope for an [`UnrenderedComponent`] finding. There is no safe
+    /// auto-fix: the fix is binary but judgement-bearing (render the component
+    /// somewhere, or delete the dead component). Actions are manual remediation
+    /// guidance plus a line-level suppress.
+    UnrenderedComponentFinding {
+        /// The underlying finding.
+        pub component: UnrenderedComponent,
+    } => source_actions::unrendered_component();
+
+    /// Wire-shape envelope for an [`UnusedComponentProp`] finding. There is no safe
+    /// auto-fix: removing a declared prop is judgement-bearing (the prop may be part
+    /// of a deliberately-stable public component API). Actions are manual
+    /// remediation guidance plus a line-level suppress at the prop declaration.
+    UnusedComponentPropFinding {
+        /// The underlying finding.
+        pub prop: UnusedComponentProp,
+    } => source_actions::unused_component_prop();
+
+    /// Wire-shape envelope for an [`UnusedComponentEmit`] finding. There is no safe
+    /// auto-fix: removing a declared emit is judgement-bearing (the event may be
+    /// part of a deliberately-stable public component API). Actions are manual
+    /// remediation guidance plus a line-level suppress at the emit declaration.
+    UnusedComponentEmitFinding {
+        /// The underlying finding.
+        pub emit: UnusedComponentEmit,
+    } => source_actions::unused_component_emit();
+
+    /// Wire-shape envelope for an [`UnusedSvelteEvent`] finding. There is no safe
+    /// auto-fix: removing a dispatched event is judgement-bearing (the event may be
+    /// part of a deliberately-stable public component API, or a listener may be
+    /// added later). Actions are manual remediation guidance plus a line-level
+    /// suppress at the `dispatch` call.
+    UnusedSvelteEventFinding {
+        /// The underlying finding.
+        pub event: UnusedSvelteEvent,
+    } => source_actions::unused_svelte_event();
+
+    /// Wire-shape envelope for a [`DuplicateExportAlias`] finding. There is no
+    /// safe auto-fix: a consumer outside the project can import any of the
+    /// names. Actions are manual remediation guidance plus a line-level
+    /// suppress.
+    DuplicateExportAliasFinding {
+        /// The underlying finding.
+        pub alias: DuplicateExportAlias,
+    } => source_actions::duplicate_export_alias();
+
+    /// Wire-shape envelope for an [`UnusedEffectLayer`] finding. There is no safe auto-fix: a test or a script outside the project graph can still use the layer. Actions are manual
+    /// remediation guidance plus a line-level suppress.
+    UnusedEffectLayerFinding {
+        /// The underlying finding.
+        pub layer: UnusedEffectLayer,
+    } => source_actions::unused_effect_layer();
+
+    /// Wire-shape envelope for an [`UnusedTaggedError`] finding. There is no safe auto-fix: the error can be part of a public API contract. Actions are manual
+    /// remediation guidance plus a line-level suppress.
+    UnusedTaggedErrorFinding {
+        /// The underlying finding.
+        pub error: UnusedTaggedError,
+    } => source_actions::unused_tagged_error();
+
+    /// Wire-shape envelope for an [`UnproducedCatchTag`] finding. There is no safe auto-fix: the handler can guard against a future producer. Actions are manual
+    /// remediation guidance plus a line-level suppress.
+    UnproducedCatchTagFinding {
+        /// The underlying finding.
+        pub catch_tag: UnproducedCatchTag,
+    } => source_actions::unproduced_catch_tag();
+}
+
+findings! {
+    /// Wire-shape envelope for a [`PropDrillingChain`] finding. There is no safe
+    /// auto-fix: collapsing a drilling chain (colocate the consumer, lift to a
+    /// context, or compose the component) is a design decision. The only action is a
+    /// line-level suppress at the source hop's prop declaration. The rule defaults
+    /// to `off` (opt-in health signal), so this finding is dormant by default.
+    PropDrillingChainFinding {
+        /// The underlying located chain.
+        pub chain: PropDrillingChain,
     }
-}
-
-/// Wire-shape envelope for an [`UnprovidedInject`] finding. There is no safe
-/// auto-fix: the fix is binary but judgement-bearing (add a `provide` for the
-/// key, or delete the dead inject). Actions are manual remediation guidance
-/// plus a line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnprovidedInjectFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub inject: UnprovidedInject,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnprovidedInjectFinding {
-    /// Build the wrapper from a raw [`UnprovidedInject`]. Emits a manual fix
-    /// action plus a line-level suppress.
-    #[must_use]
-    pub fn with_actions(inject: UnprovidedInject) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::ProvideInject,
-                "Provide this injected key, or remove the inject / getContext call",
-                "Manual review required: dependency-injection keys can be provided by framework wiring, tests, or package consumers outside this project.",
-            ),
-            suppress_line("// fallow-ignore-next-line unprovided-inject"),
-        ];
-        Self {
-            finding_id: None,
-            inject,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedServerAction`] finding. There is no safe
-/// auto-fix: the fix is binary but judgement-bearing (wire the action up to a
-/// consumer, or delete it). Actions are manual remediation guidance plus a
-/// line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedServerActionFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub action: UnusedServerAction,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedServerActionFinding {
-    /// Build the wrapper from a raw [`UnusedServerAction`]. Emits a manual fix
-    /// action plus a line-level suppress.
-    #[must_use]
-    pub fn with_actions(action: UnusedServerAction) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::WireServerAction,
-                "Wire the server action to a caller or form action, or remove it",
-                "Manual review required: server actions may still be POST-able by action id or invoked reflectively outside the static project graph.",
-            ),
-            suppress_line("// fallow-ignore-next-line unused-server-action"),
-        ];
-        Self {
-            finding_id: None,
-            action,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedLoadDataKey`] finding. There is no safe
-/// auto-fix: a `load()` fetch can have side effects, so deleting the key is a
-/// human call. Actions are manual remediation guidance plus a line-level
-/// suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedLoadDataKeyFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub key: UnusedLoadDataKey,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedLoadDataKeyFinding {
-    /// Build the wrapper from a raw [`UnusedLoadDataKey`]. Emits a manual fix
-    /// action plus a line-level suppress.
-    #[must_use]
-    pub fn with_actions(key: UnusedLoadDataKey) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::UseLoadData,
-                "Read this load data key from the route UI, or remove it from the load return",
-                "Manual review required: load functions can perform real server or database work, so verify side effects before deleting the producer.",
-            ),
-            suppress_line("// fallow-ignore-next-line unused-load-data-key"),
-        ];
-        Self {
-            finding_id: None,
-            key,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnrenderedComponent`] finding. There is no safe
-/// auto-fix: the fix is binary but judgement-bearing (render the component
-/// somewhere, or delete the dead component). Actions are manual remediation
-/// guidance plus a line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnrenderedComponentFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub component: UnrenderedComponent,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnrenderedComponentFinding {
-    /// Build the wrapper from a raw [`UnrenderedComponent`]. Emits a manual
-    /// fix action plus a line-level suppress.
-    #[must_use]
-    pub fn with_actions(component: UnrenderedComponent) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::RenderComponent,
-                "Render the reachable component from project code, or remove it",
-                "Manual review required: exported library components and dynamic render registries can be intentionally reachable without static template usage.",
-            ),
-            suppress_line("// fallow-ignore-next-line unrendered-component"),
-        ];
-        Self {
-            finding_id: None,
-            component,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedComponentProp`] finding. There is no safe
-/// auto-fix: removing a declared prop is judgement-bearing (the prop may be part
-/// of a deliberately-stable public component API). Actions are manual
-/// remediation guidance plus a line-level suppress at the prop declaration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedComponentPropFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub prop: UnusedComponentProp,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedComponentPropFinding {
-    /// Build the wrapper from a raw [`UnusedComponentProp`]. Emits a manual
-    /// fix action plus a line-level suppress.
-    #[must_use]
-    pub fn with_actions(prop: UnusedComponentProp) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::UseComponentProp,
-                "Use the declared prop in the component, or remove it from the component API",
-                "Manual review required: public component APIs can intentionally keep stable props for external consumers.",
-            ),
-            suppress_line("// fallow-ignore-next-line unused-component-prop"),
-        ];
-        Self {
-            finding_id: None,
-            prop,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedComponentEmit`] finding. There is no safe
-/// auto-fix: removing a declared emit is judgement-bearing (the event may be
-/// part of a deliberately-stable public component API). Actions are manual
-/// remediation guidance plus a line-level suppress at the emit declaration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedComponentEmitFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub emit: UnusedComponentEmit,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedComponentEmitFinding {
-    /// Build the wrapper from a raw [`UnusedComponentEmit`]. Emits a manual
-    /// fix action plus a line-level suppress.
-    #[must_use]
-    pub fn with_actions(emit: UnusedComponentEmit) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::EmitComponentEvent,
-                "Emit the declared event from the component, or remove it from the component API",
-                "Manual review required: public component APIs can intentionally keep stable events for external listeners.",
-            ),
-            suppress_line("// fallow-ignore-next-line unused-component-emit"),
-        ];
-        Self {
-            finding_id: None,
-            emit,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedSvelteEvent`] finding. There is no safe
-/// auto-fix: removing a dispatched event is judgement-bearing (the event may be
-/// part of a deliberately-stable public component API, or a listener may be
-/// added later). Actions are manual remediation guidance plus a line-level
-/// suppress at the `dispatch` call.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedSvelteEventFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub event: UnusedSvelteEvent,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedSvelteEventFinding {
-    /// Build the wrapper from a raw [`UnusedSvelteEvent`]. Emits a manual fix
-    /// action plus a line-level suppress.
-    #[must_use]
-    pub fn with_actions(event: UnusedSvelteEvent) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::WireSvelteEvent,
-                "Add or forward a listener for this custom event, or remove the dispatch",
-                "Manual review required: public Svelte component APIs can intentionally dispatch events for package consumers outside this project.",
-            ),
-            suppress_line("// fallow-ignore-next-line unused-svelte-event"),
-        ];
-        Self {
-            finding_id: None,
-            event,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`DuplicateExportAlias`] finding. There is no
-/// safe auto-fix: a consumer outside the project can import any of the
-/// names. Actions are manual remediation guidance plus a line-level
-/// suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct DuplicateExportAliasFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub alias: DuplicateExportAlias,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the binding gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl DuplicateExportAliasFinding {
-    /// Build the wrapper from a raw [`DuplicateExportAlias`]. Emits a manual
-    /// fix action plus a line-level suppress.
-    #[must_use]
-    pub fn with_actions(alias: DuplicateExportAlias) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::RemoveDuplicate,
-                "Keep one export name for the binding and remove the other names",
-                "Manual review required: update the importers of a removed name first. Code outside the analyzed project can import any of the names. If the names are an intentional public API, add them to ignoreExports.",
-            ),
-            suppress_line("// fallow-ignore-next-line duplicate-export-alias"),
-        ];
-        Self {
-            finding_id: None,
-            alias,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedEffectLayer`] finding. There is no safe auto-fix: a test or a script outside the project graph can still use the layer. Actions are manual
-/// remediation guidance plus a line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedEffectLayerFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub layer: UnusedEffectLayer,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedEffectLayerFinding {
-    /// Build the wrapper from a raw [`UnusedEffectLayer`]. Emits a manual fix action plus
-    /// a line-level suppress.
-    #[must_use]
-    pub fn with_actions(layer: UnusedEffectLayer) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::ComposeEffectLayer,
-                "Compose the layer into a layer that reaches a runtime, or remove it with its unused consumers",
-                "Manual review required: remove the unused consumer layers first, then this layer. Code outside the analyzed project can still compose it.",
-            ),
-            suppress_line("// fallow-ignore-next-line unused-effect-layer"),
-        ];
-        Self {
-            finding_id: None,
-            layer,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedTaggedError`] finding. There is no safe auto-fix: the error can be part of a public API contract. Actions are manual
-/// remediation guidance plus a line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedTaggedErrorFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub error: UnusedTaggedError,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedTaggedErrorFinding {
-    /// Build the wrapper from a raw [`UnusedTaggedError`]. Emits a manual fix action plus
-    /// a line-level suppress.
-    #[must_use]
-    pub fn with_actions(error: UnusedTaggedError) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::FailTaggedError,
-                "Fail with this error where the condition occurs, or remove the class and its catchTag handlers",
-                "Manual review required: consumers outside the analyzed project can construct or decode the error.",
-            ),
-            suppress_line("// fallow-ignore-next-line unused-tagged-error"),
-        ];
-        Self {
-            finding_id: None,
-            error,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnproducedCatchTag`] finding. There is no safe auto-fix: the handler can guard against a future producer. Actions are manual
-/// remediation guidance plus a line-level suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnproducedCatchTagFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub catch_tag: UnproducedCatchTag,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnproducedCatchTagFinding {
-    /// Build the wrapper from a raw [`UnproducedCatchTag`]. Emits a manual fix action plus
-    /// a line-level suppress.
-    #[must_use]
-    pub fn with_actions(catch_tag: UnproducedCatchTag) -> Self {
-        let actions = vec![
-            manual_framework_fix(
-                FixActionType::RemoveCatchTagHandler,
-                "Remove the handler for this tag, or fail with the error where the condition occurs",
-                "Manual review required: a package or code outside the analyzed project can produce the tag.",
-            ),
-            suppress_line("// fallow-ignore-next-line unproduced-catch-tag"),
-        ];
-        Self {
-            finding_id: None,
-            catch_tag,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`PropDrillingChain`] finding. There is no safe
-/// auto-fix: collapsing a drilling chain (colocate the consumer, lift to a
-/// context, or compose the component) is a design decision. The only action is a
-/// line-level suppress at the source hop's prop declaration. The rule defaults
-/// to `off` (opt-in health signal), so this finding is dormant by default.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct PropDrillingChainFinding {
-    /// The underlying located chain.
-    #[serde(flatten)]
-    pub chain: PropDrillingChain,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Rule severity after resolving overrides for the source hop. An explicit
-    /// `error` enforces the chain; `warn` stays advisory under strict flags.
-    /// Saved reports use this value for CI levels. Absent in older output.
-    /// Not part of finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl PropDrillingChainFinding {
     /// Build the wrapper from a raw [`PropDrillingChain`]. Emits only a
     /// line-level suppress action anchored at the source hop: there is no safe
     /// auto-fix because collapsing the chain is a design decision (colocate,
     /// lift to context, or compose).
-    #[must_use]
-    pub fn with_actions(chain: PropDrillingChain) -> Self {
-        let actions = vec![IssueAction::SuppressLine(SuppressLineAction {
-            kind: SuppressLineKind::SuppressLine,
-            auto_fixable: false,
-            description: "Suppress with an inline comment above the source prop declaration"
-                .to_string(),
-            comment: "// fallow-ignore-next-line prop-drilling".to_string(),
-            scope: None,
-        })];
-        Self {
-            finding_id: None,
-            chain,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => source_actions::prop_drilling_chain();
+
+    /// Wire-shape envelope for a [`ThinWrapper`] finding. There is no safe
+    /// auto-fix: inlining a thin wrapper at its call sites (or deleting it) is a
+    /// design decision. The only action is a line-level suppress at the wrapper's
+    /// definition. The rule defaults to `off` (opt-in health signal), so this
+    /// finding is dormant by default.
+    ThinWrapperFinding {
+        /// The underlying located thin wrapper.
+        pub wrapper: ThinWrapper,
     }
-}
-
-/// Wire-shape envelope for a [`ThinWrapper`] finding. There is no safe
-/// auto-fix: inlining a thin wrapper at its call sites (or deleting it) is a
-/// design decision. The only action is a line-level suppress at the wrapper's
-/// definition. The rule defaults to `off` (opt-in health signal), so this
-/// finding is dormant by default.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ThinWrapperFinding {
-    /// The underlying located thin wrapper.
-    #[serde(flatten)]
-    pub wrapper: ThinWrapper,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Rule severity of this finding. Explicit errors enforce analysis gates;
-    /// warnings stay advisory, including under strict flags. Saved reports
-    /// retain this value for CI levels without the original config. Absent
-    /// in output from older versions. Not part of finding identity, baseline
-    /// keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl ThinWrapperFinding {
     /// Build the wrapper from a raw [`ThinWrapper`]. Emits only a line-level
     /// suppress action anchored at the wrapper definition: there is no safe
     /// auto-fix because inlining or deleting the wrapper is a design decision.
-    #[must_use]
-    pub fn with_actions(wrapper: ThinWrapper) -> Self {
-        let actions = vec![IssueAction::SuppressLine(SuppressLineAction {
-            kind: SuppressLineKind::SuppressLine,
-            auto_fixable: false,
-            description: "Suppress with an inline comment above the component definition"
-                .to_string(),
-            comment: "// fallow-ignore-next-line thin-wrapper".to_string(),
-            scope: None,
-        })];
-        Self {
-            finding_id: None,
-            wrapper,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => source_actions::thin_wrapper();
+
+    /// Wire-shape envelope for a [`DuplicatePropShape`] finding. There is no safe
+    /// auto-fix: extracting a shared `Props` type or a base component for a group of
+    /// same-shaped components is a design decision. The actions are manual guidance
+    /// (extract the shared shape) plus a line-level suppress at the component
+    /// definition and a file-level suppress escape hatch (mirroring the
+    /// route-collision multi-file model). The rule defaults to `off` (opt-in health
+    /// signal), so this finding is dormant by default.
+    DuplicatePropShapeFinding {
+        /// The underlying duplicate-prop-shape entry.
+        pub shape: DuplicatePropShape,
     }
-}
-
-/// Wire-shape envelope for a [`DuplicatePropShape`] finding. There is no safe
-/// auto-fix: extracting a shared `Props` type or a base component for a group of
-/// same-shaped components is a design decision. The actions are manual guidance
-/// (extract the shared shape) plus a line-level suppress at the component
-/// definition and a file-level suppress escape hatch (mirroring the
-/// route-collision multi-file model). The rule defaults to `off` (opt-in health
-/// signal), so this finding is dormant by default.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct DuplicatePropShapeFinding {
-    /// The underlying duplicate-prop-shape entry.
-    #[serde(flatten)]
-    pub shape: DuplicatePropShape,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Rule severity of this finding. Explicit errors enforce analysis gates;
-    /// warnings stay advisory, including under strict flags. Saved reports
-    /// retain this value for CI levels without the original config. Absent
-    /// in output from older versions. Not part of finding identity, baseline
-    /// keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl DuplicatePropShapeFinding {
     /// Build the wrapper from a raw [`DuplicatePropShape`]. Manual guidance is
     /// the primary action (extract a shared shape); a line-level suppress at the
     /// component definition and a file-level suppress escape hatch follow,
     /// mirroring the multi-file route-collision suppress model. There is no safe
     /// auto-fix because extracting a shared type or base component is a design
     /// decision.
-    #[must_use]
-    pub fn with_actions(shape: DuplicatePropShape) -> Self {
-        let actions = vec![
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Three or more components share this exact prop shape. Extract one \
-                              shared `Props` type (or a base component) that every member reuses, \
-                              or keep them separate if a per-variant divergence is planned. \
-                              Suppress one member with an inline comment above the component \
-                              definition."
-                    .to_string(),
-                comment: "// fallow-ignore-next-line duplicate-prop-shape".to_string(),
-                scope: None,
-            }),
-            IssueAction::SuppressFile(SuppressFileAction {
-                kind: SuppressFileKind::SuppressFile,
-                auto_fixable: false,
-                description: "Escape hatch: a file-level suppress silences this member but it \
-                              still appears in its siblings' `sharing_components` (the group is \
-                              real regardless of suppression)."
-                    .to_string(),
-                comment: "// fallow-ignore-file duplicate-prop-shape".to_string(),
-            }),
-        ];
-        Self {
-            finding_id: None,
-            shape,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => source_actions::duplicate_prop_shape();
+}
+
+findings! {
+    /// Wire-shape envelope for an [`UnusedComponentInput`] finding. There is no safe
+    /// auto-fix: removing a declared input is judgement-bearing (the input may be
+    /// part of a deliberately-stable public component API). The only action is a
+    /// line-level suppress at the input declaration.
+    UnusedComponentInputFinding {
+        /// The underlying finding.
+        pub input: UnusedComponentInput,
     }
-}
-
-/// Wire-shape envelope for an [`UnusedComponentInput`] finding. There is no safe
-/// auto-fix: removing a declared input is judgement-bearing (the input may be
-/// part of a deliberately-stable public component API). The only action is a
-/// line-level suppress at the input declaration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedComponentInputFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub input: UnusedComponentInput,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedComponentInputFinding {
     /// Build the wrapper from a raw [`UnusedComponentInput`]. Emits only a
     /// line-level suppress action: there is no safe auto-fix because removing an
     /// input is a human decision (it may be part of a stable component API).
-    #[must_use]
-    pub fn with_actions(input: UnusedComponentInput) -> Self {
-        let actions = vec![IssueAction::SuppressLine(SuppressLineAction {
-            kind: SuppressLineKind::SuppressLine,
-            auto_fixable: false,
-            description: "Suppress with an inline comment above the line".to_string(),
-            comment: "// fallow-ignore-next-line unused-component-input".to_string(),
-            scope: None,
-        })];
-        Self {
-            finding_id: None,
-            input,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => vec![suppress_line("// fallow-ignore-next-line unused-component-input")];
+
+    /// Wire-shape envelope for an [`UnusedComponentOutput`] finding. There is no safe
+    /// auto-fix: removing a declared output is judgement-bearing (the event may be
+    /// part of a deliberately-stable public component API). The only action is a
+    /// line-level suppress at the output declaration.
+    UnusedComponentOutputFinding {
+        /// The underlying finding.
+        pub output: UnusedComponentOutput,
     }
-}
-
-/// Wire-shape envelope for an [`UnusedComponentOutput`] finding. There is no safe
-/// auto-fix: removing a declared output is judgement-bearing (the event may be
-/// part of a deliberately-stable public component API). The only action is a
-/// line-level suppress at the output declaration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedComponentOutputFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub output: UnusedComponentOutput,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedComponentOutputFinding {
     /// Build the wrapper from a raw [`UnusedComponentOutput`]. Emits only a
     /// line-level suppress action: there is no safe auto-fix because removing an
     /// output is a human decision (it may be part of a stable component API).
-    #[must_use]
-    pub fn with_actions(output: UnusedComponentOutput) -> Self {
-        let actions = vec![IssueAction::SuppressLine(SuppressLineAction {
-            kind: SuppressLineKind::SuppressLine,
-            auto_fixable: false,
-            description: "Suppress with an inline comment above the line".to_string(),
-            comment: "// fallow-ignore-next-line unused-component-output".to_string(),
-            scope: None,
-        })];
-        Self {
-            finding_id: None,
-            output,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => vec![suppress_line("// fallow-ignore-next-line unused-component-output")];
+
+    /// Wire-shape envelope for a [`RouteCollision`] finding. A route collision is a
+    /// guaranteed `next build` failure, so the primary action is manual guidance
+    /// (move or merge one of the colliding files), NOT a suppress: suppressing a
+    /// build error never makes the build pass. A file-level suppress is offered as
+    /// an escape hatch only.
+    RouteCollisionFinding {
+        /// The underlying route-collision entry.
+        pub collision: RouteCollision,
     }
-}
-
-/// Wire-shape envelope for a [`RouteCollision`] finding. A route collision is a
-/// guaranteed `next build` failure, so the primary action is manual guidance
-/// (move or merge one of the colliding files), NOT a suppress: suppressing a
-/// build error never makes the build pass. A file-level suppress is offered as
-/// an escape hatch only.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct RouteCollisionFinding {
-    /// The underlying route-collision entry.
-    #[serde(flatten)]
-    pub collision: RouteCollision,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl RouteCollisionFinding {
     /// Build the wrapper from a raw [`RouteCollision`]. The primary action is
     /// manual guidance because suppressing a guaranteed build error is never
     /// the right fix; a file-level suppress is the escape hatch only.
-    #[must_use]
-    pub fn with_actions(collision: RouteCollision) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::ResolveRouteCollision,
-                auto_fixable: false,
-                description: "Two or more files resolve to the same URL. Move or merge one so \
-                              each URL has a single owner. Route groups `(name)` and parallel \
-                              slots `@name` are the only legal same-URL shapes."
-                    .to_string(),
-                note: Some(
-                    "Next.js fails the build with \"You cannot have two parallel pages that \
-                     resolve to the same path\". See the sibling `conflicting_paths` array for \
-                     the other files that own this URL."
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressFile(SuppressFileAction {
-                kind: SuppressFileKind::SuppressFile,
-                auto_fixable: false,
-                description: "Escape hatch only: a file-level suppress silences the finding but \
-                              does NOT make `next build` pass. Prefer moving or merging a file."
-                    .to_string(),
-                comment: "// fallow-ignore-file route-collision".to_string(),
-            }),
-        ];
-        Self {
-            finding_id: None,
-            collision,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
+    => source_actions::route_collision();
+
+    /// Wire-shape envelope for a [`DynamicSegmentNameConflict`] finding. The
+    /// conflict is a Next.js dev / runtime error (`next build` does NOT catch it),
+    /// so the primary action is manual guidance (rename the dynamic segments to a
+    /// single consistent slug name), with a file-level suppress as escape hatch.
+    DynamicSegmentNameConflictFinding {
+        /// The underlying dynamic-segment-name-conflict entry.
+        pub conflict: DynamicSegmentNameConflict,
     }
-}
-
-/// Wire-shape envelope for a [`DynamicSegmentNameConflict`] finding. The
-/// conflict is a Next.js dev / runtime error (`next build` does NOT catch it),
-/// so the primary action is manual guidance (rename the dynamic segments to a
-/// single consistent slug name), with a file-level suppress as escape hatch.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct DynamicSegmentNameConflictFinding {
-    /// The underlying dynamic-segment-name-conflict entry.
-    #[serde(flatten)]
-    pub conflict: DynamicSegmentNameConflict,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl DynamicSegmentNameConflictFinding {
     /// Build the wrapper from a raw [`DynamicSegmentNameConflict`]. Manual
     /// guidance primary action; file-level suppress escape hatch only.
-    #[must_use]
-    pub fn with_actions(conflict: DynamicSegmentNameConflict) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::ResolveDynamicSegmentNameConflict,
-                auto_fixable: false,
-                description: "Sibling dynamic segments at the same position use different param \
-                              names. Rename them to one consistent slug name (e.g. pick `[id]` \
-                              or `[slug]` for both)."
-                    .to_string(),
-                note: Some(
-                    "Next.js throws \"You cannot use different slug names for the same dynamic \
-                     path\" at dev / runtime when the position is hit; `next build` does not \
-                     catch it. See the sibling `conflicting_segments` array."
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressFile(SuppressFileAction {
-                kind: SuppressFileKind::SuppressFile,
-                auto_fixable: false,
-                description: "Escape hatch only: a file-level suppress silences the finding but \
-                              does NOT stop Next.js from throwing at dev / runtime. Prefer \
-                              renaming the segments."
-                    .to_string(),
-                comment: "// fallow-ignore-file dynamic-segment-name-conflict".to_string(),
-            }),
-        ];
-        Self {
-            finding_id: None,
-            conflict,
-            actions,
-            introduced: None,
-            effective_severity: None,
+    => source_actions::dynamic_segment_name_conflict();
+}
+
+findings! {
+    /// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+    /// `unused_enum_members` key.
+    UnusedEnumMemberFinding {
+        /// The underlying dead-code entry.
+        pub member: UnusedMember,
+        /// Advisory caveats on the verdict behind this finding. A member's usage
+        /// is collected by walking the member accesses of every module the run
+        /// parsed, so a member whose only reference lives in a file the run never
+        /// read reads as unused exactly like an export does. Sorted,
+        /// deduplicated, and omitted from the wire when empty. Never gates the
+        /// finding; it does withhold the `remove-enum-member` mutation.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+    } => source_actions::unused_enum_member();
+
+    /// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+    /// `unused_class_members` key. Same Rust struct as
+    /// [`UnusedEnumMemberFinding`]; the fix action and suppress comment carry
+    /// the class-member kebab-case identifier instead.
+    UnusedClassMemberFinding {
+        /// The underlying dead-code entry.
+        pub member: UnusedMember,
+        semantic {
+            /// Type-aware evidence for this exact candidate when requested.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub semantic: Option<SemanticCandidateDecision>,
+            /// Internal marker for a framework member that the syntactic analysis
+            /// suppresses, but the semantic pass may promote after proving complete
+            /// closed-world absence. Never serialized as part of the public finding.
+            #[serde(skip)]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            pub semantic_only_candidate: bool,
         }
+        /// Advisory caveats on the verdict behind this finding. A class member's
+        /// usage is collected by the same reachability-free member-access walk an
+        /// enum member's is, so it takes the enum-member rule unchanged: any module
+        /// this run analyzed incompletely can hold the access that credits it.
+        /// Sorted, deduplicated, and omitted from the wire when empty. Never gates
+        /// the finding; it does withhold the `remove-class-member` mutation that
+        /// the type-aware pass would otherwise open.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+    };
+
+    /// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+    /// `unused_store_members` key (a Pinia `state` / `getters` / `actions` key, or
+    /// a setup-store returned key, declared but never accessed by any consumer
+    /// project-wide). Same Rust struct as [`UnusedClassMemberFinding`]. Emits only
+    /// a line-level suppress action: there is no safe auto-fix because a store
+    /// member can be accessed reflectively (a Pinia plugin, `store.$onAction`, or
+    /// dynamic dispatch) in ways syntactic analysis cannot see, so removal is a
+    /// behavioral change the user must own.
+    UnusedStoreMemberFinding {
+        /// The underlying dead-code entry.
+        pub member: UnusedMember,
+        /// Advisory caveats on the verdict behind this finding. A store member's
+        /// usage is collected by the same reachability-free member-access walk a
+        /// class member's is, so it takes the member rule unchanged: any module
+        /// this run analyzed incompletely can hold the access that credits it.
+        /// Sorted, deduplicated, and omitted from the wire when empty. There is no
+        /// mutation here to withhold, because a store member offers none on any
+        /// surface; this is disclosure only, so a reader deciding by hand is told
+        /// what the run did not see.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
     }
-}
-
-/// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
-/// `unused_enum_members` key.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedEnumMemberFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub member: UnusedMember,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the verdict behind this finding. A member's usage
-    /// is collected by walking the member accesses of every module the run
-    /// parsed, so a member whose only reference lives in a file the run never
-    /// read reads as unused exactly like an export does. Sorted,
-    /// deduplicated, and omitted from the wire when empty. Never gates the
-    /// finding; it does withhold the `remove-enum-member` mutation.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-}
-
-impl UnusedEnumMemberFinding {
-    /// Build the wrapper from a raw [`UnusedMember`].
-    #[must_use]
-    pub fn with_actions(member: UnusedMember) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::RemoveEnumMember,
-                auto_fixable: true,
-                description: "Remove this enum member".to_string(),
-                note: None,
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with an inline comment above the line".to_string(),
-                comment: "// fallow-ignore-next-line unused-enum-member".to_string(),
-                scope: None,
-            }),
-        ];
-        Self {
-            finding_id: None,
-            member,
-            actions,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
-/// `unused_class_members` key. Same Rust struct as
-/// [`UnusedEnumMemberFinding`]; the fix action and suppress comment carry
-/// the class-member kebab-case identifier instead.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedClassMemberFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub member: UnusedMember,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Type-aware evidence for this exact candidate when requested.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub semantic: Option<SemanticCandidateDecision>,
-    /// Internal marker for a framework member that the syntactic analysis
-    /// suppresses, but the semantic pass may promote after proving complete
-    /// closed-world absence. Never serialized as part of the public finding.
-    #[serde(skip)]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    pub semantic_only_candidate: bool,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the verdict behind this finding. A class member's
-    /// usage is collected by the same reachability-free member-access walk an
-    /// enum member's is, so it takes the enum-member rule unchanged: any module
-    /// this run analyzed incompletely can hold the access that credits it.
-    /// Sorted, deduplicated, and omitted from the wire when empty. Never gates
-    /// the finding; it does withhold the `remove-class-member` mutation that
-    /// the type-aware pass would otherwise open.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-}
-
-/// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
-/// `unused_store_members` key (a Pinia `state` / `getters` / `actions` key, or
-/// a setup-store returned key, declared but never accessed by any consumer
-/// project-wide). Same Rust struct as [`UnusedClassMemberFinding`]. Emits only
-/// a line-level suppress action: there is no safe auto-fix because a store
-/// member can be accessed reflectively (a Pinia plugin, `store.$onAction`, or
-/// dynamic dispatch) in ways syntactic analysis cannot see, so removal is a
-/// behavioral change the user must own.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedStoreMemberFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub member: UnusedMember,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the verdict behind this finding. A store member's
-    /// usage is collected by the same reachability-free member-access walk a
-    /// class member's is, so it takes the member rule unchanged: any module
-    /// this run analyzed incompletely can hold the access that credits it.
-    /// Sorted, deduplicated, and omitted from the wire when empty. There is no
-    /// mutation here to withhold, because a store member offers none on any
-    /// surface; this is disclosure only, so a reader deciding by hand is told
-    /// what the run did not see.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-}
-
-impl UnusedStoreMemberFinding {
     /// Build the wrapper from a raw [`UnusedMember`]. Emits only a line-level
     /// suppress action (no auto-fix: store members can be accessed
     /// reflectively, so removal is never provably safe).
-    #[must_use]
-    pub fn with_actions(member: UnusedMember) -> Self {
-        let actions = vec![IssueAction::SuppressLine(SuppressLineAction {
-            kind: SuppressLineKind::SuppressLine,
-            auto_fixable: false,
-            description: "Suppress with an inline comment above the line".to_string(),
-            comment: "// fallow-ignore-next-line unused-store-member".to_string(),
-            scope: None,
-        })];
-        Self {
-            finding_id: None,
-            member,
-            actions,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
-        }
+    => vec![suppress_line("// fallow-ignore-next-line unused-store-member")];
+
+    /// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+    /// `unused_namespace_members` key (an exported member of an exported
+    /// TypeScript namespace that no code reads). `member_name` is the dotted path
+    /// from the exported namespace, for example `Inner.x`. Emits only a
+    /// line-level suppress action: a member can be a multi-line function, class
+    /// or nested namespace, so there is no safe one-line auto-fix.
+    UnusedNamespaceMemberFinding {
+        /// The underlying dead-code entry.
+        pub member: UnusedMember,
+        /// Advisory caveats on the verdict behind this finding. A namespace
+        /// member takes the member rule unchanged: any module this run analyzed
+        /// incompletely can hold the access that credits it. Sorted,
+        /// deduplicated, and omitted from the wire when empty. This is disclosure
+        /// only, because a namespace member offers no mutation.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
     }
-}
-
-/// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
-/// `unused_namespace_members` key (an exported member of an exported
-/// TypeScript namespace that no code reads). `member_name` is the dotted path
-/// from the exported namespace, for example `Inner.x`. Emits only a
-/// line-level suppress action: a member can be a multi-line function, class
-/// or nested namespace, so there is no safe one-line auto-fix.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedNamespaceMemberFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub member: UnusedMember,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the verdict behind this finding. A namespace
-    /// member takes the member rule unchanged: any module this run analyzed
-    /// incompletely can hold the access that credits it. Sorted,
-    /// deduplicated, and omitted from the wire when empty. This is disclosure
-    /// only, because a namespace member offers no mutation.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-}
-
-impl UnusedNamespaceMemberFinding {
     /// Build the wrapper from a raw [`UnusedMember`]. Emits only a line-level
     /// suppress action.
-    #[must_use]
-    pub fn with_actions(member: UnusedMember) -> Self {
-        let actions = vec![IssueAction::SuppressLine(SuppressLineAction {
-            kind: SuppressLineKind::SuppressLine,
-            auto_fixable: false,
-            description: "Suppress with an inline comment above the line".to_string(),
-            comment: "// fallow-ignore-next-line unused-namespace-member".to_string(),
-            scope: None,
-        })];
-        Self {
-            finding_id: None,
-            member,
-            actions,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
-        }
+    => vec![suppress_line("// fallow-ignore-next-line unused-namespace-member")];
+
+    /// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
+    /// `unused_protected_class_members` key (a `protected` class method or
+    /// property that neither its class nor a subclass reads). Emits only a
+    /// line-level suppress action: a subclass outside the project can read the
+    /// member, so removal is a decision for the user.
+    UnusedProtectedClassMemberFinding {
+        /// The underlying dead-code entry.
+        pub member: UnusedMember,
+        /// Advisory caveats on the verdict behind this finding. A protected
+        /// member takes the member rule unchanged: any module this run analyzed
+        /// incompletely can hold the access that credits it. Sorted,
+        /// deduplicated, and omitted from the wire when empty. This is disclosure
+        /// only, because a protected member offers no mutation.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
     }
-}
-
-/// Wire-shape envelope for an [`UnusedMember`] finding consumed under the
-/// `unused_protected_class_members` key (a `protected` class method or
-/// property that neither its class nor a subclass reads). Emits only a
-/// line-level suppress action: a subclass outside the project can read the
-/// member, so removal is a decision for the user.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedProtectedClassMemberFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub member: UnusedMember,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the verdict behind this finding. A protected
-    /// member takes the member rule unchanged: any module this run analyzed
-    /// incompletely can hold the access that credits it. Sorted,
-    /// deduplicated, and omitted from the wire when empty. This is disclosure
-    /// only, because a protected member offers no mutation.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-}
-
-impl UnusedProtectedClassMemberFinding {
     /// Build the wrapper from a raw [`UnusedMember`]. Emits only a line-level
     /// suppress action.
-    #[must_use]
-    pub fn with_actions(member: UnusedMember) -> Self {
-        let actions = vec![IssueAction::SuppressLine(SuppressLineAction {
-            kind: SuppressLineKind::SuppressLine,
-            auto_fixable: false,
-            description: "Suppress with an inline comment above the line".to_string(),
-            comment: "// fallow-ignore-next-line unused-protected-class-member".to_string(),
-            scope: None,
-        })];
-        Self {
-            finding_id: None,
-            member,
-            actions,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
+    => vec![suppress_line("// fallow-ignore-next-line unused-protected-class-member")];
+}
+
+findings! {
+    /// Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+    /// the `unused_dependencies` key (production deps). Flattens the bare
+    /// finding; the typed `actions` array carries either a `remove-dependency`
+    /// or `move-dependency` primary depending on
+    /// `inner.used_in_workspaces`.
+    UnusedDependencyFinding {
+        /// The underlying dead-code entry.
+        pub dep: UnusedDependency,
+        /// Advisory caveats on the verdict behind this finding. A dependency is
+        /// reported unused when NO module in the project imports its specifier,
+        /// so a module that parsed with errors can hide the import that would
+        /// have credited the package. Sorted, deduplicated, and omitted from the
+        /// wire when empty. Never gates the finding, though `fallow fix`
+        /// withholds the `remove-dependency` write while a caveat stands.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+    }
+    /// Build the wrapper. Switches the primary fix from `remove-dependency`
+    /// to `move-dependency` when the dep is imported by another workspace.
+    => build_unused_dependency_actions(&dep, "dependencies");
+
+    /// Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+    /// the `unused_dev_dependencies` key. Same bare struct as
+    /// [`UnusedDependencyFinding`]; the fix description points at
+    /// `devDependencies` and the suppress comment uses
+    /// `unused-dev-dependency`.
+    UnusedDevDependencyFinding {
+        /// The underlying dead-code entry.
+        pub dep: UnusedDependency,
+        /// Advisory caveats on the verdict behind this finding. A dependency is
+        /// reported unused when NO module in the project imports its specifier,
+        /// so a module that parsed with errors can hide the import that would
+        /// have credited the package. Sorted, deduplicated, and omitted from the
+        /// wire when empty. Never gates the finding, though `fallow fix`
+        /// withholds the `remove-dependency` write while a caveat stands.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+    } => build_unused_dependency_actions(&dep, "devDependencies");
+
+    /// Wire-shape envelope for an [`UnusedDependency`] finding consumed under
+    /// the `unused_optional_dependencies` key. Same bare struct as
+    /// [`UnusedDependencyFinding`]; the fix description points at
+    /// `optionalDependencies`. Reuses the `unused-dependency` suppress
+    /// `IssueKind` because there is no dedicated variant for optional deps.
+    UnusedOptionalDependencyFinding {
+        /// The underlying dead-code entry.
+        pub dep: UnusedDependency,
+        /// Advisory caveats on the verdict behind this finding. A dependency is
+        /// reported unused when NO module in the project imports its specifier,
+        /// so a module that parsed with errors can hide the import that would
+        /// have credited the package. Sorted, deduplicated, and omitted from the
+        /// wire when empty. Never gates the finding, though `fallow fix`
+        /// withholds the `remove-dependency` write while a caveat stands.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub reachability_caveats: Vec<ReachabilityCaveat>,
+    } => build_unused_dependency_actions(&dep, "optionalDependencies");
+}
+
+findings! {
+    /// Wire-shape envelope for an [`UnlistedDependency`] finding. Carries an
+    /// `install-dependency` primary (non-auto-fixable) plus the standard
+    /// `ignoreDependencies` config suppress.
+    UnlistedDependencyFinding {
+        /// The underlying dead-code entry.
+        pub dep: UnlistedDependency,
+    } => package_actions::unlisted_dependency(&dep);
+
+    /// Wire-shape envelope for an [`UnlistedBinary`] finding. Carries an
+    /// `install-dependency` primary (non-auto-fixable) plus an `ignoreBinaries`
+    /// config suppress.
+    UnlistedBinaryFinding {
+        /// The underlying dead-code entry.
+        pub binary: UnlistedBinary,
+    } => package_actions::unlisted_binary(&binary);
+
+    /// Wire-shape envelope for a [`TypeOnlyDependency`] finding. Carries a
+    /// `move-to-dev` primary plus the standard `ignoreDependencies` config
+    /// suppress.
+    TypeOnlyDependencyFinding {
+        /// The underlying dead-code entry.
+        pub dep: TypeOnlyDependency,
+    } => package_actions::type_only_dependency(&dep);
+
+    /// Wire-shape envelope for a [`TestOnlyDependency`] finding. Carries a
+    /// `move-to-dev` primary (different prose than [`TypeOnlyDependencyFinding`])
+    /// plus the standard `ignoreDependencies` config suppress.
+    TestOnlyDependencyFinding {
+        /// The underlying dead-code entry.
+        pub dep: TestOnlyDependency,
+    } => package_actions::test_only_dependency(&dep);
+
+    /// Wire-shape envelope for a [`DevDependencyInProduction`] finding. Carries a
+    /// `move-to-prod` primary (the promote-side mirror of
+    /// [`TestOnlyDependencyFinding`]'s `move-to-dev`) plus the standard
+    /// `ignoreDependencies` config suppress.
+    DevDependencyInProductionFinding {
+        /// The underlying dead-code entry.
+        pub dep: DevDependencyInProduction,
+    } => package_actions::dev_dependency_in_production(&dep);
+}
+
+findings! {
+    /// Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to
+    /// three actions in position-locked order: an `add-to-config` `ignoreExports`
+    /// snippet (only when `locations[]` carries at least one path) followed by
+    /// the `remove-duplicate` fix and the multi-location suppress.
+    ///
+    /// The `add-to-config` action sits at position 0 because the documented
+    /// primary slot points at the safe, non-destructive path: the shadcn /
+    /// Radix / bits-ui namespace-barrel case where every `index.*` reexports
+    /// the directory's neighbours. The `remove-duplicate` fix stays as the
+    /// secondary so consumers that pattern-match on `actions[0].type` for
+    /// "primary fix" never propose deletion of an intentional barrel surface.
+    DuplicateExportFinding {
+        /// The underlying finding.
+        pub export: DuplicateExport,
+    }
+    /// Build the wrapper with the `add-to-config` action's `auto_fixable`
+    /// defaulting to `false`. The CLI's `build_json_with_config_fixable`
+    /// path layers the actual `config_fixable` signal via
+    /// [`Self::set_config_fixable`] right before serialization (the
+    /// fix-applier readiness check lives in `fallow-cli::fix` and is not
+    /// reachable from the analyzer layer where wrappers are first built).
+    /// Embedders that build `AnalysisResults` directly and never route
+    /// through the CLI's JSON path keep the conservative default.
+    => source_actions::duplicate_export(&export);
+}
+
+impl DuplicateExportFinding {
+    /// Update the position-0 `add-to-config` action's `auto_fixable` flag.
+    /// Idempotent and a no-op when position 0 is not an `add-to-config`
+    /// action (happens when the finding has no locations). Called by the
+    /// CLI's JSON serializer with the result of
+    /// `crate::fix::is_config_fixable` before emitting bytes.
+    pub fn set_config_fixable(&mut self, fixable: bool) {
+        if let Some(IssueAction::AddToConfig(action)) = self.actions.first_mut() {
+            action.auto_fixable = fixable;
         }
     }
 }
+
+findings! {
+    /// Wire-shape envelope for an [`UnusedCatalogEntry`] finding. Per-instance
+    /// `auto_fixable` flips to `false` when `hardcoded_consumers` is non-empty or
+    /// the source is not `pnpm-workspace.yaml`.
+    UnusedCatalogEntryFinding {
+        /// The underlying finding.
+        pub entry: UnusedCatalogEntry,
+    }
+    /// Build the wrapper. Per-instance `auto_fixable` is `true` only when
+    /// `hardcoded_consumers` is empty and the source is `pnpm-workspace.yaml`;
+    /// otherwise `fallow fix` skips the entry to avoid breaking installs or
+    /// applying YAML edits to Bun `package.json` catalogs.
+    => package_actions::unused_catalog_entry(&entry);
+
+    /// Wire-shape envelope for an [`EmptyCatalogGroup`] finding. Carries a
+    /// `remove-empty-catalog-group` primary. YAML-sourced findings also include a
+    /// YAML-comment suppress action.
+    EmptyCatalogGroupFinding {
+        /// The underlying finding.
+        pub group: EmptyCatalogGroup,
+    } => package_actions::empty_catalog_group(&group);
+
+    /// Wire-shape envelope for an [`UnresolvedCatalogReference`] finding. The
+    /// primary action at position 0 discriminates on `available_in_catalogs`:
+    /// `add-catalog-entry` when the array is empty (no other catalog declares
+    /// the package), or `update-catalog-reference` when at least one
+    /// alternative exists. When exactly one alternative exists, the action
+    /// also carries `suggested_target` so deterministic agents can land the
+    /// edit without picking from a list.
+    UnresolvedCatalogReferenceFinding {
+        /// The underlying finding.
+        pub reference: UnresolvedCatalogReference,
+    }
+    /// Build the wrapper. The discriminator at position 0 is the
+    /// `add-catalog-entry` vs `update-catalog-reference` pick documented on
+    /// the struct.
+    => package_actions::unresolved_catalog_reference(&reference);
+
+    /// Wire-shape envelope for an [`UnusedDependencyOverride`] finding. Carries
+    /// a `remove-dependency-override` primary plus an `add-to-config`
+    /// `ignoreDependencyOverrides` suppress scoped to the target package and
+    /// declaration source.
+    UnusedDependencyOverrideFinding {
+        /// The underlying finding.
+        pub entry: UnusedDependencyOverride,
+    } => package_actions::unused_dependency_override(&entry);
+
+    /// Wire-shape envelope for a [`MisconfiguredDependencyOverride`] finding.
+    /// Carries a `fix-dependency-override` primary plus the conditional
+    /// `add-to-config` `ignoreDependencyOverrides` suppress (skipped when both
+    /// `target_package` and `raw_key` are empty, since the rule matcher keys on
+    /// a non-empty package name).
+    MisconfiguredDependencyOverrideFinding {
+        /// The underlying finding.
+        pub entry: MisconfiguredDependencyOverride,
+    }
+    /// Build the wrapper. The suppress action is omitted when neither
+    /// `target_package` (set on `EmptyValue` cases) nor `raw_key` provides a
+    /// non-empty package name; an `ignoreDependencyOverrides` entry with
+    /// `package: ""` would be silently ignored by the config parser.
+    => package_actions::misconfigured_dependency_override(&entry);
+}
+
+#[path = "output_policy.rs"]
+mod output_policy;
+pub use output_policy::PolicyViolationFinding;
 
 /// Build an `ignoreDependencies` config action for a package manifest finding.
 fn build_ignore_dependencies_suppress_action(package_name: &str) -> IssueAction {
@@ -2916,1106 +1044,6 @@ fn build_ignore_dependencies_suppress_action(package_name: &str) -> IssueAction 
                 .to_string(),
         ),
     })
-}
-
-/// Wire-shape envelope for an [`UnusedDependency`] finding consumed under
-/// the `unused_dependencies` key (production deps). Flattens the bare
-/// finding; the typed `actions` array carries either a `remove-dependency`
-/// or `move-dependency` primary depending on
-/// `inner.used_in_workspaces`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedDependencyFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub dep: UnusedDependency,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the verdict behind this finding. A dependency is
-    /// reported unused when NO module in the project imports its specifier,
-    /// so a module that parsed with errors can hide the import that would
-    /// have credited the package. Sorted, deduplicated, and omitted from the
-    /// wire when empty. Never gates the finding, though `fallow fix`
-    /// withholds the `remove-dependency` write while a caveat stands.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-}
-
-impl UnusedDependencyFinding {
-    /// Build the wrapper. Switches the primary fix from `remove-dependency`
-    /// to `move-dependency` when the dep is imported by another workspace.
-    #[must_use]
-    pub fn with_actions(dep: UnusedDependency) -> Self {
-        let actions = build_unused_dependency_actions(&dep, "dependencies");
-        Self {
-            finding_id: None,
-            dep,
-            actions,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedDependency`] finding consumed under
-/// the `unused_dev_dependencies` key. Same bare struct as
-/// [`UnusedDependencyFinding`]; the fix description points at
-/// `devDependencies` and the suppress comment uses
-/// `unused-dev-dependency`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedDevDependencyFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub dep: UnusedDependency,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the verdict behind this finding. A dependency is
-    /// reported unused when NO module in the project imports its specifier,
-    /// so a module that parsed with errors can hide the import that would
-    /// have credited the package. Sorted, deduplicated, and omitted from the
-    /// wire when empty. Never gates the finding, though `fallow fix`
-    /// withholds the `remove-dependency` write while a caveat stands.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-}
-
-impl UnusedDevDependencyFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(dep: UnusedDependency) -> Self {
-        let actions = build_unused_dependency_actions(&dep, "devDependencies");
-        Self {
-            finding_id: None,
-            dep,
-            actions,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedDependency`] finding consumed under
-/// the `unused_optional_dependencies` key. Same bare struct as
-/// [`UnusedDependencyFinding`]; the fix description points at
-/// `optionalDependencies`. Reuses the `unused-dependency` suppress
-/// `IssueKind` because there is no dedicated variant for optional deps.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedOptionalDependencyFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub dep: UnusedDependency,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-    /// Advisory caveats on the verdict behind this finding. A dependency is
-    /// reported unused when NO module in the project imports its specifier,
-    /// so a module that parsed with errors can hide the import that would
-    /// have credited the package. Sorted, deduplicated, and omitted from the
-    /// wire when empty. Never gates the finding, though `fallow fix`
-    /// withholds the `remove-dependency` write while a caveat stands.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reachability_caveats: Vec<ReachabilityCaveat>,
-}
-
-impl UnusedOptionalDependencyFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(dep: UnusedDependency) -> Self {
-        let actions = build_unused_dependency_actions(&dep, "optionalDependencies");
-        Self {
-            finding_id: None,
-            dep,
-            actions,
-            introduced: None,
-            effective_severity: None,
-            reachability_caveats: Vec::new(),
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnlistedDependency`] finding. Carries an
-/// `install-dependency` primary (non-auto-fixable) plus the standard
-/// `ignoreDependencies` config suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnlistedDependencyFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub dep: UnlistedDependency,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnlistedDependencyFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(dep: UnlistedDependency) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::InstallDependency,
-                auto_fixable: false,
-                description: "Add this package to dependencies in package.json".to_string(),
-                note: Some(
-                    "Verify this package should be a direct dependency before adding".to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            build_ignore_dependencies_suppress_action(&dep.package_name),
-        ];
-        Self {
-            finding_id: None,
-            dep,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnlistedBinary`] finding. Carries an
-/// `install-dependency` primary (non-auto-fixable) plus an `ignoreBinaries`
-/// config suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnlistedBinaryFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub binary: UnlistedBinary,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnlistedBinaryFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(binary: UnlistedBinary) -> Self {
-        let name = &binary.binary_name;
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::InstallDependency,
-                auto_fixable: false,
-                description: "Add the package that provides this binary to devDependencies"
-                    .to_string(),
-                note: Some(
-                    "If the operating system or the CI image provides this binary, add it to ignoreBinaries instead"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            IssueAction::AddToConfig(AddToConfigAction {
-                kind: AddToConfigKind::AddToConfig,
-                auto_fixable: false,
-                description: format!("Add \"{name}\" to ignoreBinaries in fallow config"),
-                config_key: "ignoreBinaries".to_string(),
-                value: AddToConfigValue::Scalar(name.clone()),
-                value_schema: Some(
-                    "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json#/properties/ignoreBinaries/items"
-                        .to_string(),
-                ),
-            }),
-        ];
-        Self {
-            finding_id: None,
-            binary,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`TypeOnlyDependency`] finding. Carries a
-/// `move-to-dev` primary plus the standard `ignoreDependencies` config
-/// suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct TypeOnlyDependencyFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub dep: TypeOnlyDependency,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl TypeOnlyDependencyFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(dep: TypeOnlyDependency) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::MoveToDev,
-                auto_fixable: false,
-                description: "Move to devDependencies (only type imports are used)".to_string(),
-                note: Some(dep.move_to_dev_note().to_string()),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            build_ignore_dependencies_suppress_action(&dep.package_name),
-        ];
-        Self {
-            finding_id: None,
-            dep,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`TestOnlyDependency`] finding. Carries a
-/// `move-to-dev` primary (different prose than [`TypeOnlyDependencyFinding`])
-/// plus the standard `ignoreDependencies` config suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct TestOnlyDependencyFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub dep: TestOnlyDependency,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl TestOnlyDependencyFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(dep: TestOnlyDependency) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::MoveToDev,
-                auto_fixable: false,
-                description: "Move to devDependencies (only test files import this)".to_string(),
-                note: Some(
-                    "Only test files import this package so it does not need to be a production dependency"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            build_ignore_dependencies_suppress_action(&dep.package_name),
-        ];
-        Self {
-            finding_id: None,
-            dep,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`DevDependencyInProduction`] finding. Carries a
-/// `move-to-prod` primary (the promote-side mirror of
-/// [`TestOnlyDependencyFinding`]'s `move-to-dev`) plus the standard
-/// `ignoreDependencies` config suppress.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct DevDependencyInProductionFinding {
-    /// The underlying dead-code entry.
-    #[serde(flatten)]
-    pub dep: DevDependencyInProduction,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl DevDependencyInProductionFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(dep: DevDependencyInProduction) -> Self {
-        let actions = vec![
-            IssueAction::Fix(FixAction {
-                kind: FixActionType::MoveToProd,
-                auto_fixable: false,
-                description:
-                    "Move to dependencies if the deployment installs them (production code imports this)"
-                        .to_string(),
-                note: Some(
-                    "A production-only install (`pnpm install --prod`) omits devDependencies, so an import resolved at runtime breaks. A build that inlines the package into its output resolves nothing at runtime, and moving it there can instead make the deployment require an install it did not need"
-                        .to_string(),
-                ),
-                available_in_catalogs: None,
-                suggested_target: None,
-            }),
-            build_ignore_dependencies_suppress_action(&dep.package_name),
-        ];
-        Self {
-            finding_id: None,
-            dep,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-// ── Catalog / dep-override family ───────────────────────────────
-//
-// These six wrappers replace the legacy `inject_actions` post-pass in
-// `crates/cli/src/report/json.rs` for the catalog and dependency-override
-// findings. Each `with_actions(...)` builds the typed `actions` array
-// directly from the inner struct (and any per-call context such as
-// `config_fixable`), so the wire shape is identical to the pre-2.76
-// post-pass output but the Rust compiler now owns the action contract.
-
-/// Wire-shape envelope for a [`DuplicateExport`] finding. Carries up to
-/// three actions in position-locked order: an `add-to-config` `ignoreExports`
-/// snippet (only when `locations[]` carries at least one path) followed by
-/// the `remove-duplicate` fix and the multi-location suppress.
-///
-/// The `add-to-config` action sits at position 0 because the documented
-/// primary slot points at the safe, non-destructive path: the shadcn /
-/// Radix / bits-ui namespace-barrel case where every `index.*` reexports
-/// the directory's neighbours. The `remove-duplicate` fix stays as the
-/// secondary so consumers that pattern-match on `actions[0].type` for
-/// "primary fix" never propose deletion of an intentional barrel surface.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct DuplicateExportFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub export: DuplicateExport,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted (possibly empty for
-    /// forward-compat).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl DuplicateExportFinding {
-    /// Build the wrapper with the `add-to-config` action's `auto_fixable`
-    /// defaulting to `false`. The CLI's `build_json_with_config_fixable`
-    /// path layers the actual `config_fixable` signal via
-    /// [`Self::set_config_fixable`] right before serialization (the
-    /// fix-applier readiness check lives in `fallow-cli::fix` and is not
-    /// reachable from the analyzer layer where wrappers are first built).
-    /// Embedders that build `AnalysisResults` directly and never route
-    /// through the CLI's JSON path keep the conservative default.
-    #[must_use]
-    pub fn with_actions(export: DuplicateExport) -> Self {
-        let mut actions: Vec<IssueAction> = Vec::with_capacity(3);
-
-        if let Some(rules) = build_duplicate_exports_ignore_rules(&export) {
-            actions.push(IssueAction::AddToConfig(AddToConfigAction {
-                kind: AddToConfigKind::AddToConfig,
-                auto_fixable: false,
-                description: "Add an ignoreExports rule so these files are excluded from duplicate-export grouping (use when this duplication is an intentional namespace-barrel API).".to_string(),
-                config_key: "ignoreExports".to_string(),
-                value: AddToConfigValue::ExportsRules(rules),
-                value_schema: Some(IGNORE_EXPORTS_VALUE_SCHEMA.to_string()),
-            }));
-        }
-
-        actions.push(IssueAction::Fix(FixAction {
-            kind: FixActionType::RemoveDuplicate,
-            auto_fixable: false,
-            description: "Keep one canonical export location and remove the others".to_string(),
-            note: Some(NAMESPACE_BARREL_HINT.to_string()),
-            available_in_catalogs: None,
-            suggested_target: None,
-        }));
-
-        actions.push(IssueAction::SuppressLine(SuppressLineAction {
-            kind: SuppressLineKind::SuppressLine,
-            auto_fixable: false,
-            description: "Suppress with an inline comment above the line".to_string(),
-            comment: "// fallow-ignore-next-line duplicate-export".to_string(),
-            scope: Some(SuppressLineScope::PerLocation),
-        }));
-
-        Self {
-            finding_id: None,
-            export,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-
-    /// Update the position-0 `add-to-config` action's `auto_fixable` flag.
-    /// Idempotent and a no-op when position 0 is not an `add-to-config`
-    /// action (happens when the finding has no locations). Called by the
-    /// CLI's JSON serializer with the result of
-    /// `crate::fix::is_config_fixable` before emitting bytes.
-    pub fn set_config_fixable(&mut self, fixable: bool) {
-        if let Some(IssueAction::AddToConfig(action)) = self.actions.first_mut() {
-            action.auto_fixable = fixable;
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnusedCatalogEntry`] finding. Per-instance
-/// `auto_fixable` flips to `false` when `hardcoded_consumers` is non-empty or
-/// the source is not `pnpm-workspace.yaml`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedCatalogEntryFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub entry: UnusedCatalogEntry,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted.
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedCatalogEntryFinding {
-    /// Build the wrapper. Per-instance `auto_fixable` is `true` only when
-    /// `hardcoded_consumers` is empty and the source is `pnpm-workspace.yaml`;
-    /// otherwise `fallow fix` skips the entry to avoid breaking installs or
-    /// applying YAML edits to Bun `package.json` catalogs.
-    #[must_use]
-    pub fn with_actions(entry: UnusedCatalogEntry) -> Self {
-        let is_pnpm_source = is_pnpm_catalog_source(&entry.path);
-        let auto_fixable = entry.hardcoded_consumers.is_empty() && is_pnpm_source;
-        let note = if is_pnpm_source {
-            Some(
-                "If any consumer declares the same package with a hardcoded version, switch the consumer to `catalog:` before removing"
-                    .to_string(),
-            )
-        } else {
-            Some(
-                "fallow fix only edits pnpm-workspace.yaml catalog entries. Edit Bun package.json catalogs manually."
-                    .to_string(),
-            )
-        };
-        let mut actions = vec![IssueAction::Fix(FixAction {
-            kind: FixActionType::RemoveCatalogEntry,
-            auto_fixable,
-            description: if is_pnpm_source {
-                "Remove the entry from pnpm-workspace.yaml".to_string()
-            } else {
-                "Remove the entry from the catalog source file manually".to_string()
-            },
-            note,
-            available_in_catalogs: None,
-            suggested_target: None,
-        })];
-        if is_pnpm_source {
-            actions.push(IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with a YAML comment above the line".to_string(),
-                comment: "# fallow-ignore-next-line unused-catalog-entry".to_string(),
-                scope: None,
-            }));
-        }
-        Self {
-            finding_id: None,
-            entry,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`EmptyCatalogGroup`] finding. Carries a
-/// `remove-empty-catalog-group` primary. YAML-sourced findings also include a
-/// YAML-comment suppress action.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct EmptyCatalogGroupFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub group: EmptyCatalogGroup,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted.
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl EmptyCatalogGroupFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(group: EmptyCatalogGroup) -> Self {
-        let auto_fixable = is_pnpm_catalog_source(&group.path);
-        let mut actions = vec![IssueAction::Fix(FixAction {
-            kind: FixActionType::RemoveEmptyCatalogGroup,
-            auto_fixable,
-            description: if auto_fixable {
-                "Remove the empty named catalog group from pnpm-workspace.yaml".to_string()
-            } else {
-                "Remove the empty named catalog group from the catalog source file manually"
-                    .to_string()
-            },
-            note: Some(if auto_fixable {
-                "Only named groups under `catalogs:` are flagged; the top-level `catalog:` hook is intentionally ignored"
-                    .to_string()
-            } else {
-                "fallow fix only edits pnpm-workspace.yaml catalog groups. Edit Bun package.json catalogs manually."
-                    .to_string()
-            }),
-            available_in_catalogs: None,
-            suggested_target: None,
-        })];
-        if auto_fixable {
-            actions.push(IssueAction::SuppressLine(SuppressLineAction {
-                kind: SuppressLineKind::SuppressLine,
-                auto_fixable: false,
-                description: "Suppress with a YAML comment above the line".to_string(),
-                comment: "# fallow-ignore-next-line empty-catalog-group".to_string(),
-                scope: None,
-            }));
-        }
-        Self {
-            finding_id: None,
-            group,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for an [`UnresolvedCatalogReference`] finding. The
-/// primary action at position 0 discriminates on `available_in_catalogs`:
-/// `add-catalog-entry` when the array is empty (no other catalog declares
-/// the package), or `update-catalog-reference` when at least one
-/// alternative exists. When exactly one alternative exists, the action
-/// also carries `suggested_target` so deterministic agents can land the
-/// edit without picking from a list.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnresolvedCatalogReferenceFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub reference: UnresolvedCatalogReference,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted; position 0 is the discriminated
-    /// primary (see struct docs).
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnresolvedCatalogReferenceFinding {
-    /// Build the wrapper. The discriminator at position 0 is the
-    /// `add-catalog-entry` vs `update-catalog-reference` pick documented on
-    /// the struct.
-    #[must_use]
-    pub fn with_actions(reference: UnresolvedCatalogReference) -> Self {
-        // Normalize separators to forward slashes so the
-        // `ignoreCatalogReferences.consumer` action value is portable when
-        // pasted into a Windows-authored config. See
-        // `build_duplicate_exports_ignore_rules` for the same pattern.
-        let consumer_path = reference.path.to_string_lossy().replace('\\', "/");
-        let primary = catalog_reference_primary_action(&reference);
-        let fallback = remove_catalog_reference_action();
-        let suppress = suppress_catalog_reference_action(&reference, consumer_path);
-
-        Self {
-            finding_id: None,
-            reference,
-            actions: vec![primary, fallback, suppress],
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-fn catalog_reference_primary_action(reference: &UnresolvedCatalogReference) -> IssueAction {
-    if reference.available_in_catalogs.is_empty() {
-        return IssueAction::Fix(FixAction {
-            kind: FixActionType::AddCatalogEntry,
-            auto_fixable: false,
-            description: format!(
-                "Add `{}` to the `{}` catalog in pnpm-workspace.yaml",
-                reference.entry_name, reference.catalog_name
-            ),
-            note: Some(
-                "Pin a version that satisfies the consumer's import; no other catalog declares this package today"
-                    .to_string(),
-            ),
-            available_in_catalogs: None,
-            suggested_target: None,
-        });
-    }
-
-    let available = reference.available_in_catalogs.clone();
-    let suggested_target = (available.len() == 1).then(|| available[0].clone());
-    IssueAction::Fix(FixAction {
-        kind: FixActionType::UpdateCatalogReference,
-        auto_fixable: false,
-        description: format!(
-            "Switch the reference from `catalog:{}` to a catalog that declares `{}`",
-            reference.catalog_name, reference.entry_name
-        ),
-        note: None,
-        available_in_catalogs: Some(available),
-        suggested_target,
-    })
-}
-
-fn remove_catalog_reference_action() -> IssueAction {
-    IssueAction::Fix(FixAction {
-        kind: FixActionType::RemoveCatalogReference,
-        auto_fixable: false,
-        description: "Remove the catalog reference and pin a hardcoded version in its place"
-            .to_string(),
-        note: Some(
-            "Use only when neither another catalog declares the package nor the named catalog should grow to include it"
-                .to_string(),
-        ),
-        available_in_catalogs: None,
-        suggested_target: None,
-    })
-}
-
-fn suppress_catalog_reference_action(
-    reference: &UnresolvedCatalogReference,
-    consumer_path: String,
-) -> IssueAction {
-    let mut suppress_value = serde_json::Map::new();
-    suppress_value.insert(
-        "package".to_string(),
-        serde_json::Value::String(reference.entry_name.clone()),
-    );
-    suppress_value.insert(
-        "catalog".to_string(),
-        serde_json::Value::String(reference.catalog_name.clone()),
-    );
-    suppress_value.insert(
-        "consumer".to_string(),
-        serde_json::Value::String(consumer_path),
-    );
-    IssueAction::AddToConfig(AddToConfigAction {
-        kind: AddToConfigKind::AddToConfig,
-        auto_fixable: false,
-        description: "Suppress this reference via ignoreCatalogReferences in fallow config (use when the catalog edit is intentionally landing in a separate PR or the package is a placeholder).".to_string(),
-        config_key: "ignoreCatalogReferences".to_string(),
-        value: AddToConfigValue::RuleObject(suppress_value),
-        value_schema: Some(IGNORE_CATALOG_REFERENCES_VALUE_SCHEMA.to_string()),
-    })
-}
-
-/// Wire-shape envelope for an [`UnusedDependencyOverride`] finding. Carries
-/// a `remove-dependency-override` primary plus an `add-to-config`
-/// `ignoreDependencyOverrides` suppress scoped to the target package and
-/// declaration source.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct UnusedDependencyOverrideFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub entry: UnusedDependencyOverride,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted.
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl UnusedDependencyOverrideFinding {
-    /// Build the wrapper.
-    #[must_use]
-    pub fn with_actions(entry: UnusedDependencyOverride) -> Self {
-        let mut actions: Vec<IssueAction> = Vec::with_capacity(2);
-        actions.push(IssueAction::Fix(FixAction {
-            kind: FixActionType::RemoveDependencyOverride,
-            auto_fixable: false,
-            description: "Remove the package-manager override entry from its declaration source"
-                .to_string(),
-            note: Some(
-                "Conservative static check; verify against the active package manager's frozen-lockfile install before removing in case the override targets a transitive dependency (CVE-fix pattern)"
-                    .to_string(),
-            ),
-            available_in_catalogs: None,
-            suggested_target: None,
-        }));
-
-        if let Some(suppress) = build_ignore_dependency_overrides_suppress(
-            Some(&entry.target_package),
-            &entry.raw_key,
-            entry.source,
-        ) {
-            actions.push(suppress);
-        }
-
-        Self {
-            finding_id: None,
-            entry,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Wire-shape envelope for a [`MisconfiguredDependencyOverride`] finding.
-/// Carries a `fix-dependency-override` primary plus the conditional
-/// `add-to-config` `ignoreDependencyOverrides` suppress (skipped when both
-/// `target_package` and `raw_key` are empty, since the rule matcher keys on
-/// a non-empty package name).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MisconfiguredDependencyOverrideFinding {
-    /// The underlying finding.
-    #[serde(flatten)]
-    pub entry: MisconfiguredDependencyOverride,
-    /// Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
-    /// `~<k>` suffix when several findings of one type share an identity.
-    /// Line and column are not inputs, so the id survives line shifts,
-    /// reformats and reorders. A rename of the file or the symbol gives a
-    /// new id. Absent in output from older versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finding_id: Option<String>,
-    /// Suggested next steps. Always emitted.
-    pub actions: Vec<IssueAction>,
-    /// Set by the audit pass when this finding is introduced relative to
-    /// the merge-base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introduced: Option<AuditIntroduced>,
-    /// Gate severity of this finding after `rules` and `overrides[].rules`
-    /// resolve for its path. CI formats read it for the annotation, SARIF
-    /// and CodeClimate level. Absent in output from older versions. Not
-    /// part of the finding identity, baseline keys or fingerprints.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_effective_severity"
-    )]
-    pub effective_severity: Option<EffectiveSeverity>,
-}
-
-impl MisconfiguredDependencyOverrideFinding {
-    /// Build the wrapper. The suppress action is omitted when neither
-    /// `target_package` (set on `EmptyValue` cases) nor `raw_key` provides a
-    /// non-empty package name; an `ignoreDependencyOverrides` entry with
-    /// `package: ""` would be silently ignored by the config parser.
-    #[must_use]
-    pub fn with_actions(entry: MisconfiguredDependencyOverride) -> Self {
-        let mut actions: Vec<IssueAction> = Vec::with_capacity(2);
-        actions.push(IssueAction::Fix(FixAction {
-            kind: FixActionType::FixDependencyOverride,
-            auto_fixable: false,
-            description:
-                "Fix the package-manager override key or value: invalid entries are rejected or ignored"
-                    .to_string(),
-            note: Some(
-                "Common shapes: bare `pkg`, scoped `@scope/pkg`, version-selector `pkg@<2`, parent-chain `parent>child`. Valid values include semver ranges, `-` (removal), `$ref` (self-ref), and `npm:alias@^1`."
-                    .to_string(),
-            ),
-            available_in_catalogs: None,
-            suggested_target: None,
-        }));
-
-        if let Some(suppress) = build_ignore_dependency_overrides_suppress(
-            entry.target_package.as_deref(),
-            &entry.raw_key,
-            entry.source,
-        ) {
-            actions.push(suppress);
-        }
-
-        Self {
-            finding_id: None,
-            entry,
-            actions,
-            introduced: None,
-            effective_severity: None,
-        }
-    }
-}
-
-/// Shared `add-to-config` `ignoreDependencyOverrides` builder for the two
-/// override findings. Returns `None` when no non-empty package name is
-/// available; the config parser silently drops entries with an empty
-/// `package` field, so emitting one would be a no-op that misleads agents.
-fn build_ignore_dependency_overrides_suppress(
-    target_package: Option<&str>,
-    raw_key: &str,
-    source: DependencyOverrideSource,
-) -> Option<IssueAction> {
-    let package = target_package
-        .filter(|s| !s.is_empty())
-        .or_else(|| Some(raw_key).filter(|s| !s.is_empty()))?
-        .to_string();
-    let mut value = serde_json::Map::new();
-    value.insert("package".to_string(), serde_json::Value::String(package));
-    value.insert(
-        "source".to_string(),
-        serde_json::Value::String(source.as_label().to_string()),
-    );
-    Some(IssueAction::AddToConfig(AddToConfigAction {
-        kind: AddToConfigKind::AddToConfig,
-        auto_fixable: false,
-        description: "Suppress this override finding via ignoreDependencyOverrides in fallow config (use for CVE-fix overrides that target a purely-transitive package).".to_string(),
-        config_key: "ignoreDependencyOverrides".to_string(),
-        value: AddToConfigValue::RuleObject(value),
-        value_schema: Some(IGNORE_DEPENDENCY_OVERRIDES_VALUE_SCHEMA.to_string()),
-    }))
 }
 
 // ── The mutation gate, registered once ──────────────────────────
@@ -4106,77 +1134,9 @@ pub trait GatedFinding {
     fn set_effective_severity(&mut self, severity: Option<EffectiveSeverity>);
 }
 
-/// Implement [`GatedFinding`] for wrappers with an `effective_severity` field.
-macro_rules! impl_gated_finding {
-    ($($finding:ty),+ $(,)?) => {
-        $(
-            impl GatedFinding for $finding {
-                fn effective_severity(&self) -> Option<EffectiveSeverity> {
-                    self.effective_severity
-                }
-
-                fn set_effective_severity(&mut self, severity: Option<EffectiveSeverity>) {
-                    self.effective_severity = severity;
-                }
-            }
-        )+
-    };
-}
-
 impl_gated_finding!(
-    UnusedFileFinding,
-    PrivateTypeLeakFinding,
-    DeprecatedExportInUseFinding,
-    UnresolvedImportFinding,
-    CircularDependencyFinding,
     ReExportCycleFinding,
-    PackageCycleFinding,
-    BoundaryViolationFinding,
-    BoundaryCoverageViolationFinding,
-    BoundaryCallViolationFinding,
-    UnusedExportFinding,
-    UnusedTypeFinding,
-    InvalidClientExportFinding,
-    MixedClientServerBarrelFinding,
-    MisplacedDirectiveFinding,
-    UnprovidedInjectFinding,
-    UnusedServerActionFinding,
-    UnusedLoadDataKeyFinding,
-    UnrenderedComponentFinding,
-    UnusedComponentPropFinding,
     AbsentComponentPropFinding,
-    UnusedComponentEmitFinding,
-    UnusedSvelteEventFinding,
-    UnusedEffectLayerFinding,
-    UnusedTaggedErrorFinding,
-    UnproducedCatchTagFinding,
-    UnusedComponentInputFinding,
-    UnusedComponentOutputFinding,
-    RouteCollisionFinding,
-    DynamicSegmentNameConflictFinding,
-    UnusedEnumMemberFinding,
-    UnusedClassMemberFinding,
-    UnusedNamespaceMemberFinding,
-    UnusedProtectedClassMemberFinding,
-    UnusedStoreMemberFinding,
-    UnusedDependencyFinding,
-    UnusedDevDependencyFinding,
-    UnusedOptionalDependencyFinding,
-    UnlistedDependencyFinding,
-    UnlistedBinaryFinding,
-    TypeOnlyDependencyFinding,
-    TestOnlyDependencyFinding,
-    DevDependencyInProductionFinding,
-    DuplicateExportFinding,
-    DuplicateExportAliasFinding,
-    UnusedCatalogEntryFinding,
-    EmptyCatalogGroupFinding,
-    UnresolvedCatalogReferenceFinding,
-    UnusedDependencyOverrideFinding,
-    MisconfiguredDependencyOverrideFinding,
-    PropDrillingChainFinding,
-    ThinWrapperFinding,
-    DuplicatePropShapeFinding,
     crate::results::StaleSuppression,
 );
 
