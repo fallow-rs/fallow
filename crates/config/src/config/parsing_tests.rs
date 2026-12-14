@@ -147,10 +147,10 @@ fn test_dir(_name: &str) -> tempfile::TempDir {
     tempfile::tempdir().expect("create temp dir")
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct MockRemoteFetcher {
     responses: rustc_hash::FxHashMap<String, serde_json::Value>,
-    requests: Vec<String>,
+    requests: std::sync::Mutex<Vec<String>>,
 }
 
 impl MockRemoteFetcher {
@@ -160,13 +160,16 @@ impl MockRemoteFetcher {
     }
 }
 
-impl RemoteConfigFetcher for MockRemoteFetcher {
-    fn fetch(&mut self, url: &str, _source: &str) -> Result<serde_json::Value, miette::Report> {
-        self.requests.push(url.to_string());
+impl RemoteExtendsFetcher for MockRemoteFetcher {
+    fn fetch(&self, url: &str, _timeout: Duration) -> Result<serde_json::Value, String> {
+        self.requests
+            .lock()
+            .map_err(|error| error.to_string())?
+            .push(url.to_string());
         self.responses
             .get(url)
             .cloned()
-            .ok_or_else(|| miette::miette!("missing mock response for {url}"))
+            .ok_or_else(|| format!("missing mock response for {url}"))
     }
 }
 
@@ -431,12 +434,11 @@ fn remote_extends_are_denied_before_fetch_by_default() {
         format!(r#"{{"extends": "{url}"}}"#),
     )
     .unwrap();
-    let mut fetcher = MockRemoteFetcher::default().with_response(url, serde_json::json!({}));
+    let fetcher = Arc::new(MockRemoteFetcher::default().with_response(url, serde_json::json!({})));
 
-    let error = load_with_fetcher(
+    let error = FallowConfig::load_with_options(
         &dir.path().join(".fallowrc.json"),
-        ConfigLoadOptions::default(),
-        &mut fetcher,
+        ConfigLoadOptions::default().with_remote_fetcher(Arc::<MockRemoteFetcher>::clone(&fetcher)),
     )
     .unwrap_err()
     .to_string();
@@ -465,7 +467,7 @@ fn remote_extends_are_denied_before_fetch_by_default() {
         "denial must name the library opt-in"
     );
     assert!(
-        fetcher.requests.is_empty(),
+        fetcher.requests.lock().unwrap().is_empty(),
         "denial must happen before fetch"
     );
 }
@@ -480,13 +482,14 @@ fn remote_parent_and_requested_url_secrets_are_redacted_in_errors() {
         format!(r#"{{"extends": "{parent}"}}"#),
     )
     .unwrap();
-    let mut fetcher = MockRemoteFetcher::default()
-        .with_response(parent, serde_json::json!({"extends": requested}));
+    let fetcher = Arc::new(
+        MockRemoteFetcher::default()
+            .with_response(parent, serde_json::json!({"extends": requested})),
+    );
 
-    let error = load_with_fetcher(
+    let error = FallowConfig::load_with_options(
         &dir.path().join(".fallowrc.json"),
-        ConfigLoadOptions::new(true),
-        &mut fetcher,
+        ConfigLoadOptions::new(true).with_remote_fetcher(fetcher),
     )
     .unwrap_err()
     .to_string();
@@ -517,60 +520,20 @@ fn remote_parent_and_requested_url_secrets_are_redacted_in_errors() {
 }
 
 #[test]
-fn remote_fetch_network_error_redacts_requested_url_and_source() {
-    let url = "https://request-user:request-password@127.0.0.1:0/config.json?token=request-token#request-fragment";
-    let source = "https://source-user:source-password@source.example/parent.json?token=source-token#source-fragment";
-
-    let error = fetch_url_config(url, source, ConfigLoadOptions::default().extends_timeout)
-        .expect_err("the reserved local port must reject the request")
+fn remote_extends_without_a_fetcher_reports_the_redacted_url() {
+    let dir = test_dir("remote-missing-fetcher");
+    let path = dir.path().join(".fallowrc.json");
+    std::fs::write(
+        &path,
+        r#"{"extends":"https://example.com/base.json?token=secret"}"#,
+    )
+    .unwrap();
+    let error = FallowConfig::load_with_options(&path, ConfigLoadOptions::new(true))
+        .unwrap_err()
         .to_string();
-
-    assert!(
-        error.contains("https://127.0.0.1:0/config.json"),
-        "network error must preserve the requested host, port, and path"
-    );
-    assert!(
-        error.contains("https://source.example/parent.json"),
-        "network error must preserve the source host and path"
-    );
-    for secret in [
-        "request-user",
-        "request-password",
-        "request-token",
-        "request-fragment",
-        "source-user",
-        "source-password",
-        "source-token",
-        "source-fragment",
-    ] {
-        assert!(
-            !error.contains(secret),
-            "network error must not expose a secret value"
-        );
-    }
-}
-
-#[test]
-fn remote_fetch_error_detail_does_not_trust_redirect_like_payloads() {
-    let original = "https://config.example/config.json";
-    let error = ureq::Error::BadUri(
-        "http://redirect-user:redirect-password@example.com/next.json?token=secret#anchor"
-            .to_string(),
-    );
-
-    let display = remote_fetch_error_display(&error, original);
-    assert_eq!(display, "request failed");
-    for secret in [
-        "redirect-user",
-        "redirect-password",
-        "token=secret",
-        "anchor",
-    ] {
-        assert!(
-            !display.contains(secret),
-            "untrusted error detail must be hidden"
-        );
-    }
+    assert!(error.contains("with_remote_fetcher"), "{error}");
+    assert!(error.contains("https://example.com/base.json"), "{error}");
+    assert!(!error.contains("secret"), "{error}");
 }
 
 #[test]
@@ -582,18 +545,19 @@ fn remote_extends_dispatch_when_explicitly_allowed() {
         format!(r#"{{"extends": "{url}"}}"#),
     )
     .unwrap();
-    let mut fetcher = MockRemoteFetcher::default()
-        .with_response(url, serde_json::json!({"rules": {"unused-files": "warn"}}));
+    let fetcher = Arc::new(
+        MockRemoteFetcher::default()
+            .with_response(url, serde_json::json!({"rules": {"unused-files": "warn"}})),
+    );
 
-    let config = load_with_fetcher(
+    let config = FallowConfig::load_with_options(
         &dir.path().join(".fallowrc.json"),
-        ConfigLoadOptions::new(true),
-        &mut fetcher,
+        ConfigLoadOptions::new(true).with_remote_fetcher(Arc::<MockRemoteFetcher>::clone(&fetcher)),
     )
     .unwrap();
 
     assert_eq!(config.rules.unused_files, Severity::Warn);
-    assert_eq!(fetcher.requests, vec![url]);
+    assert_eq!(*fetcher.requests.lock().unwrap(), vec![url]);
 }
 
 #[test]
@@ -607,30 +571,31 @@ fn remote_extends_diamond_reuses_mocked_base() {
         format!(r#"{{"extends": ["{left}", "{right}"]}}"#),
     )
     .unwrap();
-    let mut fetcher = MockRemoteFetcher::default()
-        .with_response(
-            left,
-            serde_json::json!({
-                "extends": base,
-                "rules": {"unused-files": "warn"}
-            }),
-        )
-        .with_response(
-            right,
-            serde_json::json!({
-                "extends": base,
-                "rules": {"unused-exports": "off"}
-            }),
-        )
-        .with_response(
-            base,
-            serde_json::json!({"ignorePatterns": ["generated/**"]}),
-        );
+    let fetcher = Arc::new(
+        MockRemoteFetcher::default()
+            .with_response(
+                left,
+                serde_json::json!({
+                    "extends": base,
+                    "rules": {"unused-files": "warn"}
+                }),
+            )
+            .with_response(
+                right,
+                serde_json::json!({
+                    "extends": base,
+                    "rules": {"unused-exports": "off"}
+                }),
+            )
+            .with_response(
+                base,
+                serde_json::json!({"ignorePatterns": ["generated/**"]}),
+            ),
+    );
 
-    let config = load_with_fetcher(
+    let config = FallowConfig::load_with_options(
         &dir.path().join(".fallowrc.json"),
-        ConfigLoadOptions::new(true),
-        &mut fetcher,
+        ConfigLoadOptions::new(true).with_remote_fetcher(Arc::<MockRemoteFetcher>::clone(&fetcher)),
     )
     .unwrap();
 
@@ -640,6 +605,8 @@ fn remote_extends_diamond_reuses_mocked_base() {
     assert_eq!(
         fetcher
             .requests
+            .lock()
+            .unwrap()
             .iter()
             .filter(|request| *request == base)
             .count(),
@@ -658,14 +625,15 @@ fn remote_extends_active_cycle_still_fails() {
         format!(r#"{{"extends": "{first}"}}"#),
     )
     .unwrap();
-    let mut fetcher = MockRemoteFetcher::default()
-        .with_response(first, serde_json::json!({"extends": second}))
-        .with_response(second, serde_json::json!({"extends": first}));
+    let fetcher = Arc::new(
+        MockRemoteFetcher::default()
+            .with_response(first, serde_json::json!({"extends": second}))
+            .with_response(second, serde_json::json!({"extends": first})),
+    );
 
-    let error = load_with_fetcher(
+    let error = FallowConfig::load_with_options(
         &dir.path().join(".fallowrc.json"),
-        ConfigLoadOptions::new(true),
-        &mut fetcher,
+        ConfigLoadOptions::new(true).with_remote_fetcher(fetcher),
     )
     .unwrap_err()
     .to_string();
@@ -686,26 +654,27 @@ fn query_distinct_remote_extends_remain_distinct() {
         format!(r#"{{"extends": ["{first}", "{second}"]}}"#),
     )
     .unwrap();
-    let mut fetcher = MockRemoteFetcher::default()
-        .with_response(
-            first,
-            serde_json::json!({"rules": {"unused-files": "warn"}}),
-        )
-        .with_response(
-            second,
-            serde_json::json!({"rules": {"unused-exports": "off"}}),
-        );
+    let fetcher = Arc::new(
+        MockRemoteFetcher::default()
+            .with_response(
+                first,
+                serde_json::json!({"rules": {"unused-files": "warn"}}),
+            )
+            .with_response(
+                second,
+                serde_json::json!({"rules": {"unused-exports": "off"}}),
+            ),
+    );
 
-    let config = load_with_fetcher(
+    let config = FallowConfig::load_with_options(
         &dir.path().join(".fallowrc.json"),
-        ConfigLoadOptions::new(true),
-        &mut fetcher,
+        ConfigLoadOptions::new(true).with_remote_fetcher(Arc::<MockRemoteFetcher>::clone(&fetcher)),
     )
     .unwrap();
 
     assert_eq!(config.rules.unused_files, Severity::Warn);
     assert_eq!(config.rules.unused_exports, Severity::Off);
-    assert_eq!(fetcher.requests, vec![first, second]);
+    assert_eq!(*fetcher.requests.lock().unwrap(), vec![first, second]);
 }
 
 #[test]
@@ -1853,32 +1822,6 @@ fn remote_config_display_redacts_url_secrets_and_preserves_local_paths() {
         assert!(
             remote_config_display(input) == expected,
             "remote config display case {case_index} must be sanitized"
-        );
-    }
-}
-
-#[test]
-fn remote_fetch_error_redacts_require_https_only_redirect_target() {
-    let redirect_target =
-        "http://redirect-user:redirect-password@example.com/config.json?token=secret#anchor";
-    let dependency_error = ureq::Error::RequireHttpsOnly(redirect_target.to_string());
-
-    let display =
-        remote_fetch_error_display(&dependency_error, "https://config.example.com/config.json");
-
-    assert_eq!(
-        display,
-        "configured for https only: http://example.com/config.json"
-    );
-    for secret in [
-        "redirect-user",
-        "redirect-password",
-        "token=secret",
-        "anchor",
-    ] {
-        assert!(
-            !display.contains(secret),
-            "redirect secret must be redacted"
         );
     }
 }
@@ -3152,23 +3095,5 @@ fn validate_resolved_boundaries_flags_a_public_file_glob_that_repeats_the_root()
     assert!(
         rendered.len() == 1 && rendered[0].contains("packages/app/src/billing/index.ts"),
         "got: {rendered:?}"
-    );
-}
-
-#[test]
-fn remote_config_agent_prefers_hybrid_post_quantum_key_exchange() {
-    let agent = remote_config_agent(Duration::from_secs(5));
-    let provider = agent
-        .config()
-        .tls_config()
-        .unversioned_rustls_crypto_provider()
-        .as_ref()
-        .expect("remote_config_agent must configure an explicit rustls crypto provider");
-    let first_kx = provider.kx_groups.first().map(|group| group.name());
-    let first_cipher = provider.cipher_suites.first().map(|suite| suite.suite());
-    assert_eq!(first_kx, Some(rustls::NamedGroup::X25519MLKEM768));
-    assert_eq!(
-        first_cipher,
-        Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
     );
 }

@@ -176,6 +176,29 @@ fn remote_extends_is_refused_without_the_opt_in() {
 }
 
 #[test]
+fn direct_load_keeps_the_host_fetcher() {
+    #[derive(Debug)]
+    struct HostFetcher;
+
+    impl fallow_config::RemoteExtendsFetcher for HostFetcher {
+        fn fetch(
+            &self,
+            url: &str,
+            _timeout: std::time::Duration,
+        ) -> Result<serde_json::Value, String> {
+            assert_eq!(url, "https://127.0.0.1:1/fallow.json");
+            Ok(serde_json::json!({"production": true}))
+        }
+    }
+
+    let (_dir, root) = project(Some(UNREACHABLE_REMOTE_EXTENDS));
+    let options =
+        ConfigLoadOptions::new(true).with_remote_fetcher(std::sync::Arc::new(HostFetcher));
+    let project = config_for_project_with_load_options(&root, None, options).expect("host config");
+    assert!(project.config.production);
+}
+
+#[test]
 fn remote_extends_is_fetched_with_the_opt_in() {
     let (_dir, root) = project(Some(UNREACHABLE_REMOTE_EXTENDS));
     let path = root.join(CONFIG_NAME);

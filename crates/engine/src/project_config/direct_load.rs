@@ -8,10 +8,9 @@ use std::path::Path;
 use fallow_config::{ConfigLoadOptions, EnvSnapshot, FallowConfig, ProductionAnalysis};
 use fallow_types::output_format::OutputFormat;
 
-use super::{
-    ConfigFile, ConfigFileOptions, DuplicationScope, ProductionFlags, ProjectConfig,
-    ResolveOptions, load_config_file,
-};
+use super::{ConfigFile, DuplicationScope, ProductionFlags, ProjectConfig, ResolveOptions};
+#[cfg(test)]
+use super::{ConfigFileOptions, load_config_file};
 use crate::EngineResult;
 use crate::resolved_run::steps::{
     mode_entry, mode_entry_lossy, validate_boundaries_and_rule_packs,
@@ -157,10 +156,10 @@ fn load_project_config(
     production: ProductionFlags,
     env: &EnvSnapshot,
 ) -> EngineResult<ProjectConfig> {
-    let file = load_config_file(
+    let file = super::loader::load_config_file_with_options(
         root,
         config_path,
-        ConfigFileOptions::new(load_options.allow_remote_extends, env),
+        load_options.with_extends_timeout(env.extends_timeout()),
     )?;
     let options = ResolveOptions::host_default();
     let duplication = DuplicationScope::for_dead_code_session(&file, production, options, env);

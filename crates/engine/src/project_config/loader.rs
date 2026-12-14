@@ -3,10 +3,12 @@
 //! trust policy and the error detail are the same on each surface.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fallow_config::{ConfigLoadOptions, EnvSnapshot, FallowConfig};
 
+use super::remote_extends::HttpRemoteExtendsFetcher;
 use crate::EngineError;
 
 /// The options of [`load_config_file`].
@@ -199,11 +201,22 @@ pub fn load_config_file(
     config_path: Option<&Path>,
     options: ConfigFileOptions,
 ) -> Result<ConfigFile, ConfigLoadError> {
+    let load_options = ConfigLoadOptions::new(options.allow_remote_extends)
+        .with_extends_timeout(options.extends_timeout);
+    load_config_file_with_options(root, config_path, load_options)
+}
+
+pub(super) fn load_config_file_with_options(
+    root: &Path,
+    config_path: Option<&Path>,
+    mut load_options: ConfigLoadOptions,
+) -> Result<ConfigFile, ConfigLoadError> {
     #[cfg(any(test, feature = "testing"))]
     load_count::record(root);
     register_tracked_link_probe();
-    let load_options = ConfigLoadOptions::new(options.allow_remote_extends)
-        .with_extends_timeout(options.extends_timeout);
+    if load_options.allow_remote_extends && load_options.remote_fetcher.is_none() {
+        load_options = load_options.with_remote_fetcher(Arc::new(HttpRemoteExtendsFetcher));
+    }
     let file = load_config_file_unchecked(root, config_path, load_options)?;
     file.config.record_outside_values(root);
     if let Err(errors) = file.config.check_file_path_keys_inside(root) {

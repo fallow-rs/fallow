@@ -94,8 +94,8 @@ pub use mutation::{
 };
 pub use override_effect::{IneffectiveOverrideRule, project_level_override_rules};
 pub use parsing::{
-    CONFIG_FILE_NAMES, ConfigLoadOptions, UNRECOGNIZED_CONFIG_FILE_NAMES, config_file_name,
-    extends_timeout_from_env_value,
+    CONFIG_FILE_NAMES, ConfigLoadOptions, RemoteExtendsFetcher, UNRECOGNIZED_CONFIG_FILE_NAMES,
+    config_file_name, extends_timeout_from_env_value, remote_config_display,
 };
 pub use plugin_entry_filter::{PluginEntryFilter, PluginEntryScope};
 pub use production_excluded_zones::ProductionExcludedZones;

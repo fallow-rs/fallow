@@ -1254,7 +1254,6 @@ dependencies = [
  "rayon",
  "regex",
  "rustc-hash",
- "rustls",
  "schemars",
  "serde",
  "serde_json",
@@ -1264,7 +1263,6 @@ dependencies = [
  "toml_parser",
  "tracing",
  "tracing-subscriber",
- "ureq",
  "xxhash-rust",
 ]
 
@@ -1352,6 +1350,7 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -1360,6 +1359,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "url",
  "windows-sys 0.101.0",
  "xxhash-rust",
