@@ -390,13 +390,14 @@ The `Commit messages` check fails a pull request that has a commit without a sig
    release collects the fragments into it.
 6. Open a pull request against `main`
 
-Sort each item that the change leaves open into one of three groups:
+Sort each item that the change leaves open into one of two groups:
 
-- **Needed work:** a defect that the change finds or leaves, or a part of the task that is not done. Open an issue for each item and link it in the pull request description.
-- **Possible follow-ups:** an improvement idea with no known need, for example a small gain for a large refactor. Put it under a "Possible follow-ups" heading, with the reason in a few words. It needs no issue. The maintainer lists these ideas with `node scripts/list-possible-follow-ups.mjs` and opens an issue for each idea that is worth the work.
+- **Needed work:** a defect that the change finds or leaves, or a part of the task that is not done. Fix small items in the pull request; for larger items, open an issue and link it in the pull request description.
 - **Known limits:** intended behavior, or a limit that only a change of the design can remove. Put it under a "Known limits" heading. It needs no issue.
 
-Reviewers check that each linked issue covers the deferred work, and that no needed work is under "Possible follow-ups" or "Known limits".
+Drop speculative improvement ideas and minor nits with no known need. Do not open an issue or add a follow-up section for them.
+
+Reviewers check that each linked issue covers the deferred work, and that no needed work is under "Known limits".
 
 ## Contributions made with coding agents
 
