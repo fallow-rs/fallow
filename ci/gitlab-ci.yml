@@ -99,7 +99,7 @@ variables:
   GIT_DEPTH: "0"
 
   # Core
-  FALLOW_VERSION: ""             # Empty reads package.json fallow dependency, then falls back to latest. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
+  FALLOW_VERSION: ""             # Empty reads package.json fallow dependency, then uses ^3. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
   FALLOW_SKIP_INSTALL: ""        # "true" skips `npm install -g fallow` and uses the fallow already on PATH (e.g. a pnpm-catalog pin installed by a prior `pnpm install`). Fails fast if no fallow is found. Type-aware analysis then needs `fallow-type-aware` at the same version in that install.
   FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, dupes, health, audit, security or fix. An empty value runs dead-code, dupes and health in one combined run, without audit, security or fix
   FALLOW_ROOT: "."
@@ -352,9 +352,9 @@ variables:
       root="${FALLOW_ROOT:-.}"
       project_spec="$(project_fallow_spec "$root" || true)"
       project_spec="$(trim "$project_spec")"
-      install_spec=""
+      install_spec="^3"
       # The run script names this source when the CLI is too old for a step.
-      install_source="the latest release"
+      install_source="the default v3 range"
 
       if [ -n "$requested_version" ]; then
         install_spec="$requested_version"
@@ -367,10 +367,7 @@ variables:
           echo "Using fallow version from ${root}/package.json: ${install_spec}"
         else
           echo "WARNING: Ignoring unsupported fallow package.json spec '${project_spec}'. Use a semver version or range, or set FALLOW_VERSION explicitly."
-          install_spec="latest"
         fi
-      else
-        install_spec="latest"
       fi
 
       if ! is_safe_version_spec "$install_spec"; then

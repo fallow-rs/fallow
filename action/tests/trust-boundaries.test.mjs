@@ -123,7 +123,7 @@ test("analysis replays stderr of a successful run as escaped debug lines", (t) =
   assert.deepEqual(commandsOutsidePause(result.stdout + "\n" + result.stderr), []);
 });
 
-test("rejected dependency spec remains one escaped warning and falls back to latest", (t) => {
+test("rejected dependency spec remains one escaped warning and selects v3", (t) => {
   const { work, run } = fixture(t);
   writeFileSync(
     join(work, "package.json"),
@@ -136,7 +136,7 @@ test("rejected dependency spec remains one escaped warning and falls back to lat
     /::warning::Ignoring unsupported fallow package.json spec 'bad%25%0D%0A::error::injected'/,
   );
   assert.doesNotMatch(result.stdout, /^::error::injected/m);
-  assert.match(result.stdout, /^DRY RUN: npm install -g --ignore-scripts fallow$/m);
+  assert.match(result.stdout, /^DRY RUN: npm install -g --ignore-scripts fallow@\^3$/m);
 });
 
 const outputs = {

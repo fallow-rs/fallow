@@ -129,16 +129,17 @@ assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@^2.52.0"
 OUT=$(run_gitlab_install "$INSTALL_TMP/pinned" "latest")
 assert_contains "$OUT" "Using fallow version from FALLOW_VERSION: latest" "install: explicit FALLOW_VERSION wins"
 assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow" "install: explicit latest installs latest"
+assert_not_contains "$OUT" "fallow@" "install: explicit latest bypasses the v3 default"
 assert_contains "$(cat /tmp/fallow-version-source)" "FALLOW_VERSION" "install: records FALLOW_VERSION as the version source"
 
 OUT=$(run_gitlab_install "$INSTALL_TMP/unsafe" "")
 assert_contains "$OUT" "Ignoring unsupported fallow package.json spec" "install: warns on unsupported package spec"
-assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow" "install: unsupported package spec falls back to latest"
-assert_contains "$(cat /tmp/fallow-version-source)" "the latest release" "install: records the latest release for an unsupported package spec"
+assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@^3" "install: unsupported package spec selects v3"
+assert_contains "$(cat /tmp/fallow-version-source)" "the default v3 range" "install: records the default v3 range for an unsupported package spec"
 
 OUT=$(run_gitlab_install "$INSTALL_TMP/empty" "")
-assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow" "install: no package spec falls back to latest"
-assert_contains "$(cat /tmp/fallow-version-source)" "the latest release" "install: records the latest release as the version source"
+assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@^3" "install: no package spec selects v3"
+assert_contains "$(cat /tmp/fallow-version-source)" "the default v3 range" "install: records the default v3 range as the version source"
 
 OUT=$(run_gitlab_install "$INSTALL_TMP/empty" "2.0.0 - 2.5.0")
 assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@2.0.0 - 2.5.0" "install: supports npm hyphen ranges"
@@ -1749,7 +1750,7 @@ assert_parity() {
 assert_parity "reads pinned package.json" "$INSTALL_TMP/pinned" ""
 assert_parity "reads semver range from package.json" "$INSTALL_TMP/range" ""
 assert_parity "explicit FALLOW_VERSION=latest wins" "$INSTALL_TMP/pinned" "latest"
-assert_parity "no spec falls back to latest" "$INSTALL_TMP/empty" ""
+assert_parity "no spec selects v3" "$INSTALL_TMP/empty" ""
 assert_parity "explicit semver range is honoured" "$INSTALL_TMP/empty" "^2.52.0"
 assert_parity "explicit hyphen range is honoured" "$INSTALL_TMP/empty" "2.0.0 - 2.5.0"
 # And on every shape the validator must reject. If the two implementations
@@ -1763,7 +1764,7 @@ assert_parity "rejects semicolon command separator" "$INSTALL_TMP/empty" "2.0.0;
 assert_parity "rejects dollar-paren command sub" "$INSTALL_TMP/empty" '2.0.0$(touch /tmp/x)'
 assert_parity "rejects backtick command sub" "$INSTALL_TMP/empty" '2.0.0`touch /tmp/x`'
 # Unsupported package.json spec (e.g. workspace:*) must produce the same
-# fall-back-to-latest decision in both implementations.
+# default version in both implementations.
 assert_parity "unsupported package.json spec falls back" "$INSTALL_TMP/unsafe" ""
 
 # =========================================================================

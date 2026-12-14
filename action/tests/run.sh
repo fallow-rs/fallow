@@ -281,13 +281,14 @@ assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@2.52.0 -
 OUT=$(INPUT_ROOT="$INSTALL_TMP/pinned" FALLOW_VERSION="latest" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
 assert_contains "$OUT" "Using fallow version from action input: latest" "install: explicit version wins"
 assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow" "install: explicit latest installs latest"
+assert_not_contains "$OUT" "fallow@" "install: explicit latest bypasses the v3 default"
 
 OUT=$(INPUT_ROOT="$INSTALL_TMP/unsafe" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
 assert_contains "$OUT" "Ignoring unsupported fallow package.json spec" "install: warns on unsupported package spec"
-assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow" "install: unsupported package spec falls back to latest"
+assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@^3" "install: unsupported package spec selects v3"
 
 OUT=$(INPUT_ROOT="$INSTALL_TMP/empty" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
-assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow" "install: no package spec falls back to latest"
+assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@^3" "install: no package spec selects v3"
 
 # A pnpm catalog spec installs the catalog entry, not the latest release.
 mkdir -p "$INSTALL_TMP/catalog-default" "$INSTALL_TMP/catalog-named/packages/app" "$INSTALL_TMP/catalog-missing"
@@ -342,7 +343,7 @@ assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@^3.30.0"
 
 OUT=$(INPUT_ROOT="$INSTALL_TMP/catalog-missing" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
 assert_contains "$OUT" "from the catalog 'tools' in pnpm-workspace.yaml or the workspace root package.json. Set the action 'version' input" "install: warns on an unresolvable pnpm catalog"
-assert_not_contains "$OUT" "fallow@3.31.0" "install: an unresolvable named catalog does not read the default catalog"
+assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@^3" "install: an unresolved named catalog selects v3"
 
 OUT=$(INPUT_ROOT="$INSTALL_TMP/catalog-bun/packages/app" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
 assert_contains "$OUT" "DRY RUN: npm install -g --ignore-scripts fallow@3.34.1" "install: installs a Bun catalog entry from the root package.json"

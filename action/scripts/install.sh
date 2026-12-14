@@ -308,12 +308,12 @@ requested_version="$(trim "${FALLOW_VERSION:-}")"
 root="${INPUT_ROOT:-.}"
 project_spec="$(project_fallow_spec "$root" 2>/dev/null || true)"
 project_spec="$(trim "$project_spec")"
-install_spec=""
+install_spec="^3"
 
 # version_source records WHERE the resolved CLI version came from, so a later
 # verification failure can name the knob to turn (the CLI version is distinct
 # from the Action ref, the exact confusion behind #944).
-version_source=""
+version_source="the default v3 range"
 
 if [ -n "$requested_version" ]; then
   install_spec="$requested_version"
@@ -321,7 +321,7 @@ if [ -n "$requested_version" ]; then
   echo "::notice::Using fallow version from action input: $(escape_command_data "$install_spec")"
 elif [[ "$project_spec" =~ ^catalog:(.*)$ ]]; then
   # pnpm and Bun replace a catalog spec with the catalog entry, so the action
-  # installs that entry. A move to latest skips the pin and the release-age gate.
+  # installs that entry. The default range can bypass the pin and the release-age gate.
   catalog_name="$(trim "${BASH_REMATCH[1]}")"
   catalog_name="${catalog_name:-default}"
   catalog_spec="$(catalog_fallow_spec "$root" "$catalog_name" 2>/dev/null || true)"
@@ -331,9 +331,7 @@ elif [[ "$project_spec" =~ ^catalog:(.*)$ ]]; then
     version_source="the fallow entry of the catalog '${catalog_name}'"
     echo "::notice::Using fallow version from $(escape_command_data "catalog '${catalog_name}': ${install_spec}")"
   else
-    echo "::warning::Cannot resolve the fallow package.json spec '$(escape_command_data "$project_spec")' from the catalog '$(escape_command_data "$catalog_name")' in pnpm-workspace.yaml or the workspace root package.json. Set the action 'version' input to pin fallow. The action installs the latest release."
-    install_spec="latest"
-    version_source="the latest published release"
+    echo "::warning::Cannot resolve the fallow package.json spec '$(escape_command_data "$project_spec")' from the catalog '$(escape_command_data "$catalog_name")' in pnpm-workspace.yaml or the workspace root package.json. Set the action 'version' input to pin fallow. The action uses the default range ${install_spec}."
   fi
 elif [ -n "$project_spec" ]; then
   if is_safe_version_spec "$project_spec"; then
@@ -342,12 +340,7 @@ elif [ -n "$project_spec" ]; then
     echo "::notice::Using fallow version from $(escape_command_data "${root}/package.json: ${install_spec}")"
   else
     echo "::warning::Ignoring unsupported fallow package.json spec '$(escape_command_data "$project_spec")'. Use a semver version or range, or set the action 'version' input explicitly."
-    install_spec="latest"
-    version_source="the latest published release"
   fi
-else
-  install_spec="latest"
-  version_source="the latest published release"
 fi
 
 if ! is_safe_version_spec "$install_spec"; then
