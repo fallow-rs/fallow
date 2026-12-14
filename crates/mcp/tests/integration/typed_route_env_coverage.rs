@@ -328,6 +328,7 @@ fn branchy_coverage_source(root: &Path, with_env: bool) -> Option<String> {
         .as_array()
         .expect("findings array")
         .iter()
+        .map(|row| &row["details"])
         .find(|finding| finding["name"].as_str() == Some("branchy"))
         .unwrap_or_else(|| panic!("branchy stays above max_crap in both modes: {health}"));
     finding["coverage_source"].as_str().map(str::to_string)

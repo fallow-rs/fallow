@@ -343,15 +343,16 @@ fn check_architecture_typed_route_reads_fallow_production() {
 
     let cli = cli_json(root, &env, &["architecture"]);
     let typed = typed_json(&env, "check_architecture", root, &serde_json::json!({}));
-    assert_eq!(
-        cli["boundary_violations"],
-        serde_json::json!([]),
-        "the CLI leaves the test file out: {cli}"
-    );
-    assert_eq!(
-        typed["boundary_violations"], cli["boundary_violations"],
-        "{typed}"
-    );
+    for report in [&cli, &typed] {
+        assert!(
+            report["findings"]
+                .as_array()
+                .expect("architecture findings")
+                .iter()
+                .all(|row| row["rule"] != "boundary-violation"),
+            "production excludes the test file: {report}"
+        );
+    }
 }
 
 /// The CLI route of `feature_flags` runs `fallow flags`, which reads

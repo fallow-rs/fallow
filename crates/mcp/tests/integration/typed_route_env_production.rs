@@ -45,16 +45,17 @@ fn production_findings(
     let text = result["content"][0]["text"].as_str().expect("text content");
     let envelope: serde_json::Value = serde_json::from_str(text).expect("analyze payload");
     let names = |key: &str, field: &str| -> Vec<String> {
-        envelope[key]
+        envelope["findings"]
             .as_array()
             .expect("finding array")
             .iter()
-            .filter_map(|finding| finding[field].as_str().map(str::to_owned))
+            .filter(|row| row["rule"] == key)
+            .filter_map(|row| row["details"][field].as_str().map(str::to_owned))
             .collect()
     };
     (
-        names("unused_files", "path"),
-        names("unused_dev_dependencies", "package_name"),
+        names("unused-file", "path"),
+        names("unused-dev-dependency", "package_name"),
     )
 }
 

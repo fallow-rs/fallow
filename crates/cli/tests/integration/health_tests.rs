@@ -2250,7 +2250,7 @@ fn health_exits_1_when_crap_threshold_exceeded() {
         output.code, 1,
         "health should exit 1 when any function has CRAP >= 1"
     );
-    let json: serde_json::Value = crate::common::parse_analysis(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     assert!(
         !findings.is_empty(),

@@ -56,7 +56,7 @@ fn run(options: &DeadCodeOptions, baseline: Option<&std::path::Path>) -> Value {
 fn candidates(report: &Value) -> Vec<&Value> {
     report["findings"]
         .as_array()
-        .expect("findings")
+        .unwrap_or_else(|| panic!("missing findings: {report}"))
         .iter()
         .filter(|row| row["rule"] == "absent-component-prop")
         .collect()

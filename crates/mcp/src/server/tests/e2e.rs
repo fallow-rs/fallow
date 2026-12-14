@@ -773,7 +773,7 @@ async fn e2e_trace_clone_returns_json() {
     assert_eq!(json["file"].as_str(), Some("src/original.ts"));
     assert_eq!(json["line"].as_u64(), Some(2));
     assert!(json["matched_instance"].is_object());
-    assert!(json["findings"].is_array());
+    assert!(json["clone_groups"].is_array());
 
     let matched_file = json["matched_instance"]["file"]
         .as_str()
@@ -833,7 +833,7 @@ async fn api_backed_trace_clone_tool_returns_json() {
     assert_eq!(json["file"].as_str(), Some("src/original.ts"));
     assert_eq!(json["line"].as_u64(), Some(2));
     assert!(json["matched_instance"].is_object());
-    assert!(json["findings"].is_array());
+    assert!(json["clone_groups"].is_array());
 }
 
 /// Write a project whose only consumer of an export failed to parse, so the

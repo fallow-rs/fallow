@@ -462,9 +462,10 @@ fn audit_ignores_package_baselines_for_every_production_mode_split() {
             ..fallow_api::AuditOptions::default()
         })
         .unwrap_or_else(|error| panic!("audit mask {mask:03b} failed: {error}"));
-        let json = fallow_api::serialize_audit_programmatic_json(output)
-            .map(crate::common::analysis)
-            .unwrap_or_else(|error| panic!("serialize mask {mask:03b}: {error}"));
+        let json = fallow_api::serialize_audit_programmatic_json(output).map_or_else(
+            |error| panic!("serialize mask {mask:03b}: {error}"),
+            crate::common::analysis,
+        );
         assert_eq!(json["verdict"], "pass", "mask {mask:03b}: {json}");
         let exports = json["dead_code"]["unused_exports"]
             .as_array()
