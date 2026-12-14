@@ -415,10 +415,11 @@ pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
     .expect("write config");
     std::fs::write(
         project.path().join("d.json"),
-        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        serde_json::json!({"version":4,"deadCode":fallow_api::BaselineData::from_results_with_identity(
+                &Default::default(),project.path(),Default::default())}).to_string(),
     )
     .expect("write dead-code baseline");
-    std::fs::write(project.path().join("x.json"), r#"{"clone_groups":[]}"#)
+    std::fs::write(project.path().join("x.json"), serde_json::json!({"version":4,"dupes":{"settings":fallow_api::BaselineSettings::dupes(&Default::default(),false),"normalized_clone_fingerprints":[]}}).to_string())
         .expect("write duplication baseline");
     project
 }

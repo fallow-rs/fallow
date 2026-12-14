@@ -69,7 +69,11 @@ fn check_prune_advice(command: &str, production: bool) {
     for path in copies {
         fs::remove_file(path).unwrap();
     }
-    let loaded = run(&["--baseline", baseline, "--fail-on-stale-baseline"]);
+    let mut load = vec!["--baseline", baseline, "--fail-on-stale-baseline"];
+    if production {
+        load.push("--production");
+    }
+    let loaded = run(&load);
     assert_eq!(loaded.code, 1, "{}", loaded.stderr);
     let mode = if production { " --production" } else { "" };
     let expected = format!(

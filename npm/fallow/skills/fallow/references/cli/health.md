@@ -102,13 +102,9 @@ fallow health --format json --quiet --changed-since main
 # Single workspace package
 fallow health --format json --quiet --workspace my-package
 
-# Incremental adoption with baseline
+# Health compares the file, function name and finding category. A replacement hotspot is new.
 fallow health --format json --quiet --save-baseline fallow-baselines/health.json
 fallow health --format json --quiet --baseline fallow-baselines/health.json
-
-# Strict adoption: a hotspot that replaces a baselined hotspot is reported
-fallow health --format json --quiet --save-baseline fallow-baselines/health.json --baseline-mode identity
-fallow health --format json --quiet --baseline fallow-baselines/health.json --baseline-mode identity
 
 # CI: fail if any function is too complex
 fallow health --max-cyclomatic 25 --max-cognitive 20 --quiet

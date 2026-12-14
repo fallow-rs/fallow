@@ -1,0 +1,282 @@
+//! Convert a saved Fallow analysis to the current container on stdout.
+//! Never infer a function identity from a file total or a clone from a line range.
+
+use std::path::Path;
+
+use fallow_engine::baseline::{BASELINE_KEY_SCHEME, BaselineFile, BaselineSettings};
+use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
+use serde_json::{Value, json};
+
+pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, String>> {
+    let source = fallow_engine::saved_file::read_saved_file(root, path).ok()?;
+    let data: Value = serde_json::from_str(&source).ok()?;
+    let known = [
+        "unused_files",
+        "identity_finding_counts",
+        "finding_counts",
+        "findings",
+        "clone_groups",
+        "normalized_clone_fingerprints",
+        "clone_fingerprints",
+    ];
+    if !known.iter().any(|field| data.get(*field).is_some())
+        && !matches!(
+            data["kind"].as_str(),
+            Some("health" | "dupes" | "dead-code")
+        )
+    {
+        return None;
+    }
+    Some(convert(data))
+}
+
+fn convert(mut data: Value) -> Result<String, String> {
+    let reasons: Vec<String> = serde_json::from_value(
+        data.get("scope_reasons")
+            .cloned()
+            .unwrap_or_else(|| json!([])),
+    )
+    .map_err(|_| "invalid baseline scope")?;
+    let mode = fallow_output::BaselineMode::from_saved_names(&reasons);
+    let kind = data["kind"].as_str();
+    let file = if data.get("unused_files").is_some() || kind == Some("dead-code") {
+        convert_dead_code(&mut data, mode)?;
+        json!({"version":4,"deadCode":data})
+    } else if kind == Some("dupes")
+        || data.get("clone_groups").is_some()
+        || data.get("normalized_clone_fingerprints").is_some()
+        || data.get("clone_fingerprints").is_some()
+    {
+        let keys = data
+            .get("normalized_clone_fingerprints")
+            .and_then(Value::as_array);
+        if keys.is_none_or(Vec::is_empty)
+            && ["clone_groups", "clone_fingerprints"].iter().any(|key| {
+                data[*key]
+                    .as_array()
+                    .is_some_and(|entries| !entries.is_empty())
+            })
+        {
+            return Err(
+                "missing normalized clone identities. Run fallow dupes --save-baseline <path>"
+                    .into(),
+            );
+        }
+        let settings = BaselineSettings::dupes(&Default::default(), mode.production);
+        json!({"version":4,"dupes":{"settings":settings,"normalized_clone_fingerprints":keys.map_or(&[][..], Vec::as_slice)}})
+    } else {
+        let fields = data.as_object_mut().ok_or("invalid health baseline")?;
+        let missing = fields
+            .get("identity_finding_counts")
+            .and_then(Value::as_object)
+            .is_none_or(serde_json::Map::is_empty);
+        if missing
+            && (fields
+                .get("finding_counts")
+                .is_some_and(|v| v != &json!({}))
+                || fields.get("findings").is_some_and(|v| v != &json!([])))
+        {
+            return Err(
+                "missing function identities. Run fallow health --save-baseline <path>".into(),
+            );
+        }
+        if !missing && fields.get("file_lines_categories") != Some(&Value::Bool(true)) {
+            return Err(
+                "ambiguous health categories. Run fallow health --save-baseline <path>".into(),
+            );
+        }
+        for field in [
+            "kind",
+            "scope_reasons",
+            "findings",
+            "finding_counts",
+            "file_lines_categories",
+        ] {
+            fields.remove(field);
+        }
+        fields
+            .entry("identity_finding_counts")
+            .or_insert_with(|| json!({}));
+        data["settings"] = json!(BaselineSettings::health(
+            &Default::default(),
+            Default::default(),
+            mode.production,
+            &Default::default()
+        ));
+        json!({"version":4,"health":data})
+    };
+    let checked = BaselineFile::parse(&file.to_string())?;
+    serde_json::to_string_pretty(&checked).map_err(|error| error.to_string())
+}
+
+fn convert_dead_code(data: &mut Value, mode: fallow_output::BaselineMode) -> Result<(), String> {
+    let fields = data.as_object_mut().ok_or("invalid dead-code baseline")?;
+    fields.remove("kind");
+    if !fields.contains_key("identity") {
+        for (category, entries) in fields.iter_mut() {
+            if category == "scope_reasons" || category == "analysis_identity" {
+                continue;
+            }
+            for entry in entries
+                .as_array_mut()
+                .ok_or("expected an array of baseline keys")?
+            {
+                let key = entry.as_str().and_then(|key| canonical_from_legacy(category,key))
+                    .ok_or_else(||format!("cannot convert {category} without source information. Run fallow dead-code --save-baseline <path>"))?;
+                *entry = Value::String(key);
+            }
+        }
+        fields.insert("identity".into(), json!(BASELINE_KEY_SCHEME));
+    }
+    let identity = fields
+        .entry("analysis_identity")
+        .or_insert_with(|| json!(fallow_types::semantic::SemanticAnalysisIdentity::syntactic()));
+    let semantic = serde_json::from_value(identity.clone())
+        .map_err(|_| "invalid baseline analysis identity")?;
+    data["settings"] = json!(BaselineSettings::dead_code(&semantic, mode));
+    Ok(())
+}
+
+/// The canonical key of a legacy dead-code baseline key, when the legacy form
+/// holds every part of the canonical key and no line.
+fn canonical_from_legacy(category: &str, key: &str) -> Option<String> {
+    let paths = IdentityPaths::new(Path::new(""));
+    let path = |value: &str| paths.key(Path::new(value));
+    let set = |values: &[&str]| paths.set(values.iter().map(Path::new));
+    let canonical = |rule: &str, parts: &[String]| {
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        Some(dead_code_canonical_key(rule, &parts))
+    };
+    let path_name = |rule: &str| {
+        let (file, name) = key.split_once(':')?;
+        canonical(rule, &[path(file), name.to_owned()])
+    };
+    let manifest_package = |rule: &str| {
+        let (manifest, package) = key.rsplit_once(':')?;
+        if !manifest.ends_with("package.json") {
+            return None;
+        }
+        canonical(rule, &[path(manifest), package.to_owned()])
+    };
+    let member = |rule: &str| {
+        let (file, member) = key.split_once(':')?;
+        let (parent, name) = member.split_once('.')?;
+        canonical(rule, &[path(file), parent.to_owned(), name.to_owned()])
+    };
+    match category {
+        "unused_files" => canonical("unused-file", &[path(key)]),
+        "unused_exports" => path_name("unused-export"),
+        "unused_types" => path_name("unused-type"),
+        "deprecated_exports_in_use" => path_name("deprecated-export-in-use"),
+        "invalid_client_exports" => path_name("invalid-client-export"),
+        "unresolved_imports" => path_name("unresolved-import"),
+        "unprovided_injects" => path_name("unprovided-inject"),
+        "unrendered_components" => path_name("unrendered-component"),
+        "unused_server_actions" => path_name("unused-server-action"),
+        "unused_load_data_keys" => path_name("unused-load-data-key"),
+        "route_collisions" => path_name("route-collision"),
+        "dynamic_segment_name_conflicts" => path_name("dynamic-segment-name-conflict"),
+        "boundary_call_violations" => path_name("boundary-call-violation"),
+        "boundary_coverage_violations" => canonical("boundary-coverage", &[path(key)]),
+        "unused_dependencies" => manifest_package("unused-dependency"),
+        "unused_dev_dependencies" => manifest_package("unused-dev-dependency"),
+        "unused_optional_dependencies" => manifest_package("unused-optional-dependency"),
+        "type_only_dependencies" => manifest_package("type-only-dependency"),
+        "test_only_dependencies" => manifest_package("test-only-dependency"),
+        "dev_dependencies_in_production" => manifest_package("dev-dependency-in-production"),
+        "unused_enum_members" => member("unused-enum-member"),
+        "unused_class_members" => member("unused-class-member"),
+        "unused_namespace_members" => member("unused-namespace-member"),
+        "unused_protected_class_members" => member("unused-protected-class-member"),
+        "unused_store_members" => member("unused-store-member"),
+        "unlisted_dependencies" => canonical("unlisted-dependency", &[key.to_owned()]),
+        "private_type_leaks" => {
+            let (file, rest) = key.split_once(':')?;
+            let (export, leaked) = rest.split_once("->")?;
+            canonical(
+                "private-type-leak",
+                &[path(file), export.to_owned(), leaked.to_owned()],
+            )
+        }
+        "duplicate_exports" => {
+            let mut parts = key.split('|');
+            let name = parts.next()?.to_owned();
+            let files: Vec<&str> = parts.collect();
+            if files.is_empty() {
+                return None;
+            }
+            canonical("duplicate-export", &[name, set(&files)])
+        }
+        "circular_dependencies" => {
+            let files: Vec<&str> = key.split("->").collect();
+            canonical("circular-dependency", &[set(&files)])
+        }
+        "re_export_cycles" => {
+            let (kind, rest) = key.split_once(':')?;
+            let files: Vec<&str> = rest.split("<->").collect();
+            canonical("re-export-cycle", &[kind.to_owned(), set(&files)])
+        }
+        "boundary_violations" => {
+            let (from, to) = key.split_once("->")?;
+            canonical("boundary-violation", &[path(from), path(to)])
+        }
+        "unused_dependency_overrides" => {
+            let (source, raw_key) = key.split_once(':')?;
+            canonical(
+                "unused-dependency-override",
+                &[source.to_owned(), raw_key.to_owned()],
+            )
+        }
+        "misconfigured_dependency_overrides" => {
+            let (source, raw_key) = key.split_once(':')?;
+            canonical(
+                "misconfigured-dependency-override",
+                &[source.to_owned(), raw_key.to_owned()],
+            )
+        }
+        // Keys with a line (stale suppressions, misplaced directives, catalog
+        // references), keys without the path or component name of the
+        // canonical key (catalog entries and groups, component contracts),
+        // keys whose parts cannot be split safely (policy violations) and
+        // keys whose canonical key has fewer parts (client and server barrels)
+        // have no translation.
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_preserves_dc1_and_translates_path_keys_once() -> Result<(), String> {
+        for canonical in [true, false] {
+            let mut old = json!({"unused_files":[],"unused_exports":["src/a.ts:x"],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]});
+            if canonical {
+                old["identity"] = json!("dc1");
+                old["unused_exports"] = json!(["unused-export:src/a.ts:x"]);
+            }
+            let file: Value =
+                serde_json::from_str(&convert(old)?).map_err(|error| error.to_string())?;
+            assert_eq!(file["deadCode"]["identity"], "dc1");
+            assert_eq!(
+                file["deadCode"]["unused_exports"],
+                json!(["unused-export:src/a.ts:x"])
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn health_needs_identities_and_keeps_each_severity() -> Result<(), String> {
+        let mut old = json!({"kind":"health","file_lines_categories":true,"finding_counts":{"a.ts":{"complexity_high":{"count":1}}}});
+        assert!(convert(old.clone()).is_err());
+        let keys = json!({"a.ts\0parse":{"complexity_high":{"count":1}}});
+        old["identity_finding_counts"] = keys.clone();
+        let file: Value =
+            serde_json::from_str(&convert(old)?).map_err(|error| error.to_string())?;
+        assert_eq!(file["health"]["identity_finding_counts"], keys);
+        assert!(file["health"].get("finding_counts").is_none());
+        Ok(())
+    }
+}

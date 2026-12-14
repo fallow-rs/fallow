@@ -414,7 +414,7 @@ pub struct ResolvedConfig {
     /// Workspace package root globs from `workspaces.patterns`, added to the
     /// patterns that the manifests declare.
     pub workspace_patterns: Vec<String>,
-    /// Saved regression baseline for `--fail-on-regression`, when embedded.
+    /// Reserved regression options.
     pub regression: Option<super::RegressionConfig>,
     /// In-repo `fallow audit` defaults, passed through unchanged.
     pub audit: super::AuditConfig,

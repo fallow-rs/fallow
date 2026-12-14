@@ -5,7 +5,7 @@ use std::path::Path;
 use fallow_types::extract::is_anonymous_function_name;
 use fallow_types::identity::{IdentifiedFinding, IdentityPaths};
 
-use crate::{duplicates::DuplicationReport, saved_file::json_error_position};
+use crate::duplicates::DuplicationReport;
 
 /// Strip the project root from a path to produce a portable relative key.
 ///
@@ -24,33 +24,6 @@ fn relative_path(path: &Path, root: &Path) -> String {
             path.to_string_lossy().replace('\\', "/")
         }
     }
-}
-
-fn package_json_dependency_key(package_name: &str, path: &Path, root: &Path) -> String {
-    format!("{}:{package_name}", relative_path(path, root))
-}
-
-fn baseline_contains_dependency(
-    baseline_keys: &FxHashSet<&str>,
-    package_name: &str,
-    path_key: &str,
-) -> bool {
-    baseline_keys.contains(path_key) || baseline_keys.contains(package_name)
-}
-
-fn retain_new_by_keys<T>(
-    items: &mut Vec<T>,
-    baseline_keys: &[String],
-    root: &Path,
-    key_builder: fn(&[T], &Path) -> Vec<String>,
-) {
-    let baseline_keys: FxHashSet<&str> = baseline_keys.iter().map(String::as_str).collect();
-    let item_keys = key_builder(items, root);
-    let mut key_iter = item_keys.into_iter();
-    items.retain(|_| match key_iter.next() {
-        Some(key) => !baseline_keys.contains(key.as_str()),
-        None => true,
-    });
 }
 
 /// Call `$callback!` with every finding field of a dead-code baseline. The
@@ -128,17 +101,16 @@ mod finding_counts;
 mod install_state;
 
 use finding_counts::{baseline_finding_count, cascade_hidden_matches};
-mod caller_review_keys;
+
 mod health_categories;
-use health_categories::{
-    FileLengthCounting, HEALTH_FINDING_DIMENSIONS, HEALTH_FINDING_SEVERITIES,
-    HealthFindingCategory, HealthFindingDimension, health_finding_counts,
-    severity_counts_for_dimension, severity_index,
-};
 pub(crate) use health_categories::{
     HEALTH_FINDING_DIMENSIONS as GROWTH_HEALTH_DIMENSIONS,
     HEALTH_FINDING_SEVERITIES as GROWTH_HEALTH_SEVERITIES,
     HealthFindingCategory as GrowthHealthCategory, HealthFindingDimension as GrowthHealthDimension,
+};
+use health_categories::{
+    HEALTH_FINDING_DIMENSIONS, HEALTH_FINDING_SEVERITIES, HealthFindingCategory,
+    HealthFindingDimension, health_finding_counts, severity_counts_for_dimension, severity_index,
 };
 mod health_match;
 #[cfg(test)]
@@ -147,24 +119,18 @@ use health_match::{HealthMatch, match_health_baseline};
 mod identity_counts;
 pub(crate) use identity_counts::match_severity_slots;
 use identity_counts::severity_tightenings;
-#[cfg(test)]
-mod legacy_key_builders;
-use caller_review_keys::{absent_component_prop_baseline_keys, constant_parameter_baseline_keys};
+mod container;
+pub use container::{BaselineFile, BaselineSettings};
 mod prune;
 pub mod saved_file;
 mod saved_scope;
 mod stale_advice;
 mod staleness;
-#[cfg(test)]
-use legacy_key_builders::{
-    baseline_catalog_keys, baseline_dependency_keys, baseline_file_export_keys,
-    baseline_graph_keys, baseline_member_import_keys,
-};
 pub use staleness::{BaselineStaleness, LoadedBaselineFacts};
 
 pub use config_keys::{
     BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline,
-    configured_baseline_key, conflicting_audit_keys, effective_baseline,
+    configured_baseline_key, effective_baseline,
 };
 pub use dupes_load::{
     AppliedDuplicationBaseline, apply_duplication_baseline, duplication_comparison_scope_reasons,
@@ -179,10 +145,6 @@ pub use prune::{
 };
 pub use saved_scope::*;
 pub use staleness::health_stale_baseline_gate_trips;
-
-#[path = "legacy_key_filter.rs"]
-mod legacy_key_filter;
-use legacy_key_filter::filter_new_issues_by_legacy_keys;
 
 /// The sorted canonical keys of `items`, one for each occurrence.
 fn canonical_keys<T: IdentifiedFinding>(items: &[T], paths: &IdentityPaths<'_>) -> Vec<String> {
@@ -249,42 +211,7 @@ pub const fn stale_baseline_gate_trips(
     !change_scoped && entries > 0 && matched < entries
 }
 
-/// Whether a baseline file is written in the format it was loaded as.
-///
-/// The duplication and health formats give every field a serde default, so a
-/// baseline another command saved, and an object with nothing in it, both
-/// deserialize into zero entries and are indistinguishable from this command's
-/// own baseline saved from a project that had nothing to record. Asking which
-/// keys the file actually carries separates them: a file that declares at
-/// least one key of the format it was read as is that command's baseline,
-/// however empty it is.
-///
-/// False for anything that is not a JSON object, including a file this crate
-/// would refuse to deserialize; those paths report their own error before a
-/// caller gets here.
-#[must_use]
-pub fn declares_baseline_format(json: &str, declared_keys: &[&str]) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-        return false;
-    };
-    value_declares_baseline_format(&value, declared_keys)
-}
-
-/// [`declares_baseline_format`] for a caller that has already parsed the file.
-fn value_declares_baseline_format(value: &serde_json::Value, declared_keys: &[&str]) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    declared_keys.iter().any(|key| object.contains_key(*key))
-}
-
-/// Which command saved a baseline file.
-///
-/// Written as the top-level `kind` of every baseline this version saves, spelled
-/// exactly as the envelope root kinds, so a file states which command can read
-/// it instead of leaving three formats to be told apart by the keys they happen
-/// to carry. A file saved before the member exists carries no `kind`, which
-/// [`classify_baseline_file`] falls back from.
+/// The analysis that owns a baseline section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BaselineKind {
@@ -311,162 +238,18 @@ impl BaselineKind {
             Self::Health => "health",
         }
     }
-
-    /// The kind a `kind` token names, or `None` for a token this version does
-    /// not know (for example one that only a newer fallow writes).
-    #[must_use]
-    fn from_token(token: &str) -> Option<Self> {
-        [Self::DeadCode, Self::Dupes, Self::Health]
-            .into_iter()
-            .find(|kind| kind.as_str() == token)
-    }
-
-    /// The keys that identify this format in a file carrying no `kind`.
-    #[must_use]
-    const fn declared_keys(self) -> &'static [&'static str] {
-        match self {
-            Self::DeadCode => BaselineData::REQUIRED_KEYS,
-            Self::Dupes => DuplicationBaselineData::DECLARED_KEYS,
-            Self::Health => HealthBaselineData::DECLARED_KEYS,
-        }
-    }
 }
 
-/// What a saved baseline file is, read as one command's format.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BaselineFileKind {
-    /// This command's own baseline: it names this command in `kind`, or it
-    /// carries no `kind` and at least one key of this command's format.
-    Own,
-    /// A baseline another command saved, carrying the `kind` as written so a
-    /// message can quote it, including a token only a newer fallow writes.
-    Foreign(String),
-    /// No `kind` and no key of this command's format: a baseline another
-    /// command saved before `kind` existed, or an object with nothing of this
-    /// command's in it.
-    Unrecognised,
-    /// Not a JSON object, so it says nothing about which command wrote it and
-    /// the caller's own parse error is the honest report.
-    NotAnObject,
-}
-
-impl BaselineFileKind {
-    /// The known command that saved a file another command wrote.
-    ///
-    /// `None` for this command's own file, for a file that names no writer, and
-    /// for a `kind` token this version does not know. The CLI computes this one
-    /// time per loaded baseline and uses it for the stderr note and for
-    /// `baseline_staleness.saved_by`, so the two cannot disagree.
-    #[must_use]
-    pub fn saved_by(&self) -> Option<BaselineKind> {
-        match self {
-            Self::Foreign(token) => BaselineKind::from_token(token),
-            Self::Own | Self::Unrecognised | Self::NotAnObject => None,
-        }
-    }
-}
-
-/// Why a `--save-baseline` must not overwrite the file at `save_path`, or `None`
-/// when the save may proceed.
-///
-/// A save serializes a fresh struct over the whole file, so one command's save
-/// aimed at another command's baseline destroys it with nothing left to recover
-/// from. Read from the destination's own `kind`: a file saved before that member
-/// existed carries nothing to identify it and is still overwritten silently, and
-/// an unreadable or absent destination is not a guard condition, exactly as the
-/// health identity-overwrite guard treats one.
-#[must_use]
-pub fn refuse_baseline_kind_overwrite(save_path: &Path, saving: BaselineKind) -> Option<String> {
-    let existing = std::fs::read_to_string(save_path).ok()?;
-    let BaselineFileKind::Foreign(found) = classify_baseline_file(&existing, saving) else {
-        return None;
-    };
-    Some(format!(
-        "refusing to overwrite the baseline at {}: it was saved by `fallow {found}` and this is a \
-         `fallow {}` save, which would destroy it. Save each command's baseline to its own path.",
-        fallow_output::display_path(save_path),
-        saving.as_str(),
-    ))
-}
-
-/// Which command a saved baseline file belongs to, read as `expected`'s format.
-///
-/// `kind` decides whenever the file carries one, which is every baseline saved
-/// from this version onward. A file without one predates the member, so the keys
-/// it carries decide instead, exactly as [`declares_baseline_format`] documents.
-///
-/// Reads the raw file rather than a deserialized struct, because the one format
-/// with required fields (`dead-code`) has to answer this before its own parse
-/// error hides the answer.
-#[must_use]
-pub fn classify_baseline_file(json: &str, expected: BaselineKind) -> BaselineFileKind {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-        return BaselineFileKind::NotAnObject;
-    };
-    classify_baseline_value(&value, expected)
-}
-
-/// [`classify_baseline_file`] for a caller that parses the file itself.
-///
-/// The `dead-code` read needs both this answer and the deserialized struct, and
-/// its format is the one with required fields, so it parses once into a value and
-/// asks here rather than paying for a second parse of the same bytes.
-#[must_use]
-fn classify_baseline_value(value: &serde_json::Value, expected: BaselineKind) -> BaselineFileKind {
-    let Some(object) = value.as_object() else {
-        return BaselineFileKind::NotAnObject;
-    };
-    match object.get("kind").and_then(serde_json::Value::as_str) {
-        Some(token) if token == expected.as_str() => BaselineFileKind::Own,
-        Some(token) => BaselineFileKind::Foreign(token.to_owned()),
-        // A `kind` that is not a string is no statement about the writer, so the
-        // keys answer as they do for a file that carries no `kind` at all.
-        None => {
-            if value_declares_baseline_format(value, expected.declared_keys()) {
-                BaselineFileKind::Own
-            } else {
-                BaselineFileKind::Unrecognised
-            }
-        }
-    }
-}
-
-/// The key scheme of a dead-code baseline that stores canonical keys.
-///
-/// A baseline with `"identity": "dc1"` stores, for each finding, the canonical
-/// key from [`fallow_types::identity`] (`<rule>:<path>:<name>...`, never a
-/// line), once for each occurrence. N saved occurrences of a key hide at most
-/// N current findings with that key. A baseline without `identity` is a legacy
-/// baseline: each entry keeps its old form (some old forms hold a line) and
-/// hides every current finding with that exact key.
+/// The canonical dead-code and architecture key scheme.
 pub const BASELINE_KEY_SCHEME: &str = fallow_types::identity::DEAD_CODE_ID_SCHEME;
 
-/// Baseline data for comparison.
-///
-/// The per-field notes below give the legacy key forms. A baseline with an
-/// `identity` stores canonical keys in every field; see
-/// [`BASELINE_KEY_SCHEME`].
+/// Canonical keys grouped by rule. Each occurrence consumes one saved key.
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BaselineData {
-    /// The command that saved this file, written on every save and never read
-    /// back through this struct: [`classify_baseline_file`] reads it off the raw
-    /// file, before the required fields below can reject another command's
-    /// baseline. `skip_deserializing` keeps a `kind` only a newer fallow writes
-    /// from turning a loadable file into a parse error.
-    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
-    kind: Option<BaselineKind>,
-    /// Analysis identity plus install state; legacy files read as syntactic,
-    /// never silently compared with type-aware output.
-    #[serde(default)]
+    settings: BaselineSettings,
     analysis_identity: install_state::BaselineAnalysisIdentity,
-    /// The key scheme of the entries: [`BASELINE_KEY_SCHEME`] for canonical,
-    /// count-matched keys, absent for a legacy baseline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    identity: Option<String>,
-    /// The `scope_reasons` of the run that saved this file, absent for a
-    /// whole-project save. A listed reason means the file holds only the
-    /// findings in that scope, so a wider run that loads it can report old
-    /// findings as new. Read back with [`saved_scope_reasons`].
+    identity: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scope_reasons: Vec<String>,
     unused_files: Vec<String>,
@@ -474,45 +257,24 @@ pub struct BaselineData {
     unused_types: Vec<String>,
     #[serde(default)]
     private_type_leaks: Vec<String>,
-    /// Deprecated exports still in use, keyed by `path:export_name`.
     #[serde(default)]
     deprecated_exports_in_use: Vec<String>,
-    /// Unused dependencies, keyed by `package.json:package_name`. Legacy
-    /// bare `package_name` keys are still matched for back-compat with
-    /// baselines saved by older fallow versions.
     unused_dependencies: Vec<String>,
-    /// Unused dev dependencies, keyed by `package.json:package_name`. Legacy
-    /// bare `package_name` keys are still matched for back-compat with
-    /// baselines saved by older fallow versions.
     unused_dev_dependencies: Vec<String>,
-    /// Circular dependency chains, keyed by sorted file paths joined with `->`.
     #[serde(default)]
     circular_dependencies: Vec<String>,
-    /// Re-export cycles, keyed by `kind:sorted_file_paths_joined_with_<->`
-    /// (where `kind` is `multi-node` or `self-loop`). The kind prefix keeps
-    /// self-loops from keyspace-colliding with future single-file multi-node
-    /// shapes.
     #[serde(default)]
     re_export_cycles: Vec<String>,
-    /// Package cycles, keyed by package names in canonical cycle order joined
-    /// with `->`.
     #[serde(default)]
     package_cycles: Vec<String>,
-    /// Unused optional dependencies, keyed by `package.json:package_name`.
-    /// Legacy bare `package_name` keys are still matched for back-compat
-    /// with baselines saved by older fallow versions.
     #[serde(default)]
     unused_optional_dependencies: Vec<String>,
-    /// Unused enum members, keyed by `file:parent.member`.
     #[serde(default)]
     unused_enum_members: Vec<String>,
-    /// Unused class members, keyed by `file:parent.member`.
     #[serde(default)]
     unused_class_members: Vec<String>,
-    /// Unused store members, keyed by `file:parent.member`.
     #[serde(default)]
     unused_store_members: Vec<String>,
-    /// Unused namespace members, keyed by `file:parent.member`.
     #[serde(default)]
     unused_namespace_members: Vec<String>,
     /// Unused protected class members, keyed by `file:parent.member`.
@@ -527,147 +289,89 @@ pub struct BaselineData {
     /// Low-signal tests, keyed by the canonical finding identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     low_signal_tests: Vec<String>,
-    /// Unprovided injects, keyed by `file:key_name`.
     #[serde(default)]
     unprovided_injects: Vec<String>,
-    /// Unrendered components, keyed by `file:component_name`.
     #[serde(default)]
     unrendered_components: Vec<String>,
-    /// Unused component props, keyed by `file:prop_name`.
     #[serde(default)]
     unused_component_props: Vec<String>,
     #[serde(default)]
     absent_component_props: Vec<String>,
-    /// Constant parameters, keyed by `file:function:parameter`.
     #[serde(default)]
     constant_parameters: Vec<String>,
-    /// Unused component emits, keyed by `file:emit_name`.
     #[serde(default)]
     unused_component_emits: Vec<String>,
-    /// Unused component inputs, keyed by `file:input_name`.
     #[serde(default)]
     unused_component_inputs: Vec<String>,
-    /// Unused component outputs, keyed by `file:output_name`.
     #[serde(default)]
     unused_component_outputs: Vec<String>,
-    /// Unused Svelte dispatched events, keyed by `file:event_name`.
     #[serde(default)]
     unused_svelte_events: Vec<String>,
-    /// Unused Effect layers, keyed by `file:layer_name`.
     #[serde(default)]
     unused_effect_layers: Vec<String>,
-    /// Unused tagged errors, keyed by `file:class_name`.
     #[serde(default)]
     unused_tagged_errors: Vec<String>,
-    /// Unproduced catch tags, keyed by `file:tag`.
     #[serde(default)]
     unproduced_catch_tags: Vec<String>,
-    /// Unused server actions, keyed by `file:action_name`.
     #[serde(default)]
     unused_server_actions: Vec<String>,
-    /// Unused route load and loader data keys, keyed by `file:key_name`.
     #[serde(default)]
     unused_load_data_keys: Vec<String>,
-    /// Unresolved imports, keyed by `file:specifier`.
     #[serde(default)]
     unresolved_imports: Vec<String>,
-    /// Unlisted dependencies, keyed by package name.
     #[serde(default)]
     unlisted_dependencies: Vec<String>,
-    /// Unlisted binaries, keyed by binary name.
     #[serde(default)]
     unlisted_binaries: Vec<String>,
-    /// Duplicate exports, keyed by export name.
     #[serde(default)]
     duplicate_exports: Vec<String>,
-    /// Bindings exported under two or more names in one file, keyed by the
-    /// canonical finding key. No legacy key form exists.
     #[serde(default)]
     duplicate_export_aliases: Vec<String>,
-    /// Type-only dependencies, keyed by `package.json:package_name`. Legacy
-    /// bare `package_name` keys are still matched for back-compat with
-    /// baselines saved by older fallow versions.
     #[serde(default)]
     type_only_dependencies: Vec<String>,
-    /// Test-only dependencies, keyed by `package.json:package_name`. Legacy
-    /// bare `package_name` keys are still matched for back-compat with
-    /// baselines saved by older fallow versions.
     #[serde(default)]
     test_only_dependencies: Vec<String>,
-    /// Dev dependencies used in production, keyed by `package.json:package_name`.
     #[serde(default)]
     dev_dependencies_in_production: Vec<String>,
-    /// Boundary violations, keyed by `from_path->to_path`.
     #[serde(default)]
     boundary_violations: Vec<String>,
-    /// Boundary coverage violations, keyed by `path`.
     #[serde(default)]
     boundary_coverage_violations: Vec<String>,
-    /// Boundary call violations, keyed by `path:callee`.
     #[serde(default)]
     boundary_call_violations: Vec<String>,
-    /// Rule-pack policy violations, keyed by `path:pack/rule_id:matched`.
     #[serde(default)]
     policy_violations: Vec<String>,
-    /// Stale suppressions, keyed by `file:line`.
     #[serde(default)]
     stale_suppressions: Vec<String>,
-    /// Unused pnpm catalog entries, keyed by `catalog_name:entry_name`.
     #[serde(default)]
     unused_catalog_entries: Vec<String>,
-    /// Empty pnpm catalog groups, keyed by `catalog_name`.
     #[serde(default)]
     empty_catalog_groups: Vec<String>,
-    /// Unresolved catalog references, keyed by `path:line:catalog_name:entry_name`.
     #[serde(default)]
     unresolved_catalog_references: Vec<String>,
-    /// Unused package-manager dependency overrides, keyed by `source:raw_key`.
     #[serde(default)]
     unused_dependency_overrides: Vec<String>,
-    /// Misconfigured package-manager dependency overrides, keyed by `source:raw_key`.
     #[serde(default)]
     misconfigured_dependency_overrides: Vec<String>,
-    /// Invalid `"use client"` exports, keyed by `path:export_name`.
     #[serde(default)]
     invalid_client_exports: Vec<String>,
-    /// Mixed client/server barrels, keyed by `path:client_origin:server_origin`.
     #[serde(default)]
     mixed_client_server_barrels: Vec<String>,
-    /// Misplaced `"use client"` / `"use server"` directives, keyed by
-    /// `path:line:directive`.
     #[serde(default)]
     misplaced_directives: Vec<String>,
-    /// Next.js route collisions, keyed by `path:url`.
     #[serde(default)]
     route_collisions: Vec<String>,
-    /// Next.js dynamic-segment name conflicts, keyed by `path:position`.
     #[serde(default)]
     dynamic_segment_name_conflicts: Vec<String>,
-    /// Reviewed prop chains, keyed by source component and prop with occurrence matching.
     #[serde(default)]
     prop_drilling_chains: Vec<String>,
-    /// Reviewed thin wrappers, keyed by source component with occurrence matching.
     #[serde(default)]
     thin_wrappers: Vec<String>,
-    /// Reviewed duplicate prop shapes, keyed by component and significant shape.
     #[serde(default)]
     duplicate_prop_shapes: Vec<String>,
 }
 
 impl BaselineData {
-    /// The keys a dead-code baseline cannot load without. They carry no serde
-    /// default, so a file that deserializes into this struct carries all of
-    /// them, and a file carrying none of them is not a dead-code baseline
-    /// however it is spelled. Deliberately a subset of what the format writes:
-    /// the rest are optional and say nothing about which command wrote the file.
-    const REQUIRED_KEYS: &'static [&'static str] = &[
-        "unused_files",
-        "unused_exports",
-        "unused_types",
-        "unused_dependencies",
-        "unused_dev_dependencies",
-    ];
-
     /// Build baseline keys from analysis results under the syntactic identity.
     #[cfg(test)]
     fn from_results(results: &crate::results::AnalysisResults, root: &Path) -> Self {
@@ -693,93 +397,15 @@ impl BaselineData {
         macro_rules! build {
             ($($field:ident),* $(,)?) => {
                 Self {
-                    kind: Some(BaselineKind::DeadCode),
+                    settings: BaselineSettings::dead_code(&analysis_identity, fallow_output::BaselineMode::default()),
                     analysis_identity: analysis_identity.into(),
-                    identity: Some(BASELINE_KEY_SCHEME.to_owned()),
+                    identity: BASELINE_KEY_SCHEME.to_owned(),
                     scope_reasons: Vec::new(),
                     $($field: canonical_keys(&results.$field, &paths),)*
                 }
             };
         }
         with_baseline_fields!(build)
-    }
-
-    /// Build a baseline in the legacy key forms that fallow wrote before
-    /// canonical keys. Tests use it to prove that legacy files still load.
-    #[cfg(test)]
-    fn legacy_from_results(results: &crate::results::AnalysisResults, root: &Path) -> Self {
-        let analysis_identity = fallow_types::semantic::SemanticAnalysisIdentity::syntactic();
-        let file_exports = baseline_file_export_keys(results, root);
-        let member_imports = baseline_member_import_keys(results, root);
-        let dependencies = baseline_dependency_keys(results, root);
-        let graph = baseline_graph_keys(results, root);
-        let catalog = baseline_catalog_keys(results, root);
-
-        Self {
-            kind: Some(BaselineKind::DeadCode),
-            analysis_identity: analysis_identity.into(),
-            identity: None,
-            scope_reasons: Vec::new(),
-            unused_files: file_exports.unused_files,
-            unused_exports: file_exports.unused_exports,
-            unused_types: file_exports.unused_types,
-            private_type_leaks: file_exports.private_type_leaks,
-            deprecated_exports_in_use: file_exports.deprecated_exports_in_use,
-            unused_dependencies: dependencies.unused,
-            unused_dev_dependencies: dependencies.unused_dev,
-            circular_dependencies: graph.circular_dependencies,
-            re_export_cycles: graph.re_export_cycles,
-            package_cycles: graph.package_cycles,
-            unused_optional_dependencies: dependencies.unused_optional,
-            unused_enum_members: member_imports.unused_enum_members,
-            unused_class_members: member_imports.unused_class_members,
-            unused_store_members: member_imports.unused_store_members,
-            unused_namespace_members: member_imports.unused_namespace_members,
-            unused_protected_class_members: member_imports.unused_protected_class_members,
-            namespace_escapes: Vec::new(),
-            test_only_exports: Vec::new(),
-            low_signal_tests: Vec::new(),
-            unprovided_injects: member_imports.unprovided_injects,
-            unrendered_components: member_imports.unrendered_components,
-            unused_component_props: member_imports.unused_component_props,
-            absent_component_props: member_imports.absent_component_props,
-            constant_parameters: member_imports.constant_parameters,
-            unused_component_emits: member_imports.unused_component_emits,
-            unused_component_inputs: member_imports.unused_component_inputs,
-            unused_component_outputs: member_imports.unused_component_outputs,
-            unused_svelte_events: member_imports.unused_svelte_events,
-            unused_effect_layers: member_imports.unused_effect_layers,
-            unused_tagged_errors: member_imports.unused_tagged_errors,
-            unproduced_catch_tags: member_imports.unproduced_catch_tags,
-            unused_server_actions: member_imports.unused_server_actions,
-            unused_load_data_keys: member_imports.unused_load_data_keys,
-            unresolved_imports: member_imports.unresolved_imports,
-            unlisted_dependencies: dependencies.unlisted,
-            unlisted_binaries: Vec::new(),
-            duplicate_exports: member_imports.duplicate_exports,
-            duplicate_export_aliases: Vec::new(),
-            type_only_dependencies: dependencies.type_only,
-            test_only_dependencies: dependencies.test_only,
-            dev_dependencies_in_production: dependencies.dev_in_prod,
-            boundary_violations: graph.boundary_violations,
-            boundary_coverage_violations: graph.boundary_coverage_violations,
-            boundary_call_violations: graph.boundary_call_violations,
-            policy_violations: graph.policy_violations,
-            stale_suppressions: member_imports.stale_suppressions,
-            unused_catalog_entries: catalog.unused_catalog_entries,
-            empty_catalog_groups: catalog.empty_catalog_groups,
-            unresolved_catalog_references: catalog.unresolved_catalog_references,
-            unused_dependency_overrides: catalog.unused_dependency_overrides,
-            misconfigured_dependency_overrides: catalog.misconfigured_dependency_overrides,
-            invalid_client_exports: file_exports.invalid_client_exports,
-            mixed_client_server_barrels: file_exports.mixed_client_server_barrels,
-            misplaced_directives: file_exports.misplaced_directives,
-            route_collisions: file_exports.route_collisions,
-            dynamic_segment_name_conflicts: file_exports.dynamic_segment_name_conflicts,
-            prop_drilling_chains: Vec::new(),
-            thin_wrappers: Vec::new(),
-            duplicate_prop_shapes: Vec::new(),
-        }
     }
 
     /// The analysis identity this baseline was captured under.
@@ -794,879 +420,7 @@ impl BaselineData {
     }
 }
 
-#[cfg(test)]
-struct BaselineFileExportKeys {
-    unused_files: Vec<String>,
-    unused_exports: Vec<String>,
-    unused_types: Vec<String>,
-    private_type_leaks: Vec<String>,
-    deprecated_exports_in_use: Vec<String>,
-    invalid_client_exports: Vec<String>,
-    mixed_client_server_barrels: Vec<String>,
-    misplaced_directives: Vec<String>,
-    route_collisions: Vec<String>,
-    dynamic_segment_name_conflicts: Vec<String>,
-}
-
-#[cfg(test)]
-struct BaselineMemberImportKeys {
-    unused_enum_members: Vec<String>,
-    unused_class_members: Vec<String>,
-    unused_store_members: Vec<String>,
-    unused_namespace_members: Vec<String>,
-    unused_protected_class_members: Vec<String>,
-    unprovided_injects: Vec<String>,
-    unrendered_components: Vec<String>,
-    unused_component_props: Vec<String>,
-    absent_component_props: Vec<String>,
-    constant_parameters: Vec<String>,
-    unused_component_emits: Vec<String>,
-    unused_component_inputs: Vec<String>,
-    unused_component_outputs: Vec<String>,
-    unused_svelte_events: Vec<String>,
-    unused_effect_layers: Vec<String>,
-    unused_tagged_errors: Vec<String>,
-    unproduced_catch_tags: Vec<String>,
-    unused_server_actions: Vec<String>,
-    unused_load_data_keys: Vec<String>,
-    unresolved_imports: Vec<String>,
-    duplicate_exports: Vec<String>,
-    stale_suppressions: Vec<String>,
-}
-
-fn stale_suppression_baseline_key(
-    suppression: &crate::results::StaleSuppression,
-    root: &Path,
-) -> String {
-    let rule_id = if suppression.missing_reason {
-        "missing-suppression-reason"
-    } else {
-        "stale-suppression"
-    };
-    format!(
-        "{rule_id}:{}:{}",
-        relative_path(&suppression.path, root),
-        suppression.line
-    )
-}
-
-fn inject_baseline_keys(
-    items: &[crate::results::UnprovidedInjectFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|f| {
-            format!(
-                "{}:{}",
-                relative_path(&f.inject.path, root),
-                f.inject.key_name
-            )
-        })
-        .collect()
-}
-
-fn component_baseline_keys(
-    items: &[crate::results::UnrenderedComponentFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|c| {
-            format!(
-                "{}:{}",
-                relative_path(&c.component.path, root),
-                c.component.component_name
-            )
-        })
-        .collect()
-}
-
-fn component_prop_baseline_keys(
-    items: &[crate::results::UnusedComponentPropFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|p| format!("{}:{}", relative_path(&p.prop.path, root), p.prop.prop_name))
-        .collect()
-}
-
-fn component_emit_baseline_keys(
-    items: &[crate::results::UnusedComponentEmitFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|e| format!("{}:{}", relative_path(&e.emit.path, root), e.emit.emit_name))
-        .collect()
-}
-
-fn component_input_baseline_keys(
-    items: &[crate::results::UnusedComponentInputFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|i| {
-            format!(
-                "{}:{}",
-                relative_path(&i.input.path, root),
-                i.input.input_name
-            )
-        })
-        .collect()
-}
-
-fn component_output_baseline_keys(
-    items: &[crate::results::UnusedComponentOutputFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|o| {
-            format!(
-                "{}:{}",
-                relative_path(&o.output.path, root),
-                o.output.output_name
-            )
-        })
-        .collect()
-}
-
-fn effect_layer_baseline_keys(
-    items: &[crate::results::UnusedEffectLayerFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|f| format!("{}:{}", relative_path(&f.layer.path, root), f.layer.name))
-        .collect()
-}
-
-fn tagged_error_baseline_keys(
-    items: &[crate::results::UnusedTaggedErrorFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|f| format!("{}:{}", relative_path(&f.error.path, root), f.error.name))
-        .collect()
-}
-
-fn catch_tag_baseline_keys(
-    items: &[crate::results::UnproducedCatchTagFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|f| {
-            format!(
-                "{}:{}",
-                relative_path(&f.catch_tag.path, root),
-                f.catch_tag.tag
-            )
-        })
-        .collect()
-}
-
-fn svelte_event_baseline_keys(
-    items: &[crate::results::UnusedSvelteEventFinding],
-    root: &Path,
-) -> Vec<String> {
-    items
-        .iter()
-        .map(|e| {
-            format!(
-                "{}:{}",
-                relative_path(&e.event.path, root),
-                e.event.event_name
-            )
-        })
-        .collect()
-}
-
-#[cfg(test)]
-struct BaselineDependencyKeys {
-    unused: Vec<String>,
-    unused_dev: Vec<String>,
-    unused_optional: Vec<String>,
-    unlisted: Vec<String>,
-    type_only: Vec<String>,
-    test_only: Vec<String>,
-    dev_in_prod: Vec<String>,
-}
-
-/// Generate a stable key for a boundary violation: `from_path->to_path`.
-fn boundary_violation_key(v: &crate::results::BoundaryViolation, root: &Path) -> String {
-    format!(
-        "{}->{}",
-        relative_path(&v.from_path, root),
-        relative_path(&v.to_path, root),
-    )
-}
-
-/// Generate a stable key for a boundary call violation: `path:callee`.
-fn boundary_call_violation_key(v: &crate::results::BoundaryCallViolation, root: &Path) -> String {
-    format!("{}:{}", relative_path(&v.path, root), v.callee)
-}
-
-/// Generate a stable key for a duplicate export: `name|sorted_paths`.
-fn duplicate_export_key(dup: &crate::results::DuplicateExport, root: &Path) -> String {
-    let mut locs: Vec<String> = dup
-        .locations
-        .iter()
-        .map(|l| relative_path(&l.path, root))
-        .collect();
-    locs.sort();
-    format!("{}|{}", dup.export_name, locs.join("|"))
-}
-
-/// Generate a stable key for a circular dependency based on sorted file paths.
-fn circular_dep_key(dep: &crate::results::CircularDependency, root: &Path) -> String {
-    let mut paths: Vec<String> = dep.files.iter().map(|f| relative_path(f, root)).collect();
-    paths.sort();
-    paths.join("->")
-}
-
-/// Generate a stable key for a re-export cycle based on its discriminator
-/// kind plus sorted member paths. The `kind` prefix is mandatory: without
-/// it a self-loop on `src/foo.ts` would keyspace-collide with any future
-/// single-file multi-node shape, and the `--baseline new` filter would
-/// silently drop the new one as already-seen (panel catch #7).
-fn re_export_cycle_key(cycle: &crate::results::ReExportCycle, root: &Path) -> String {
-    let kind = match cycle.kind {
-        crate::results::ReExportCycleKind::MultiNode => "multi-node",
-        crate::results::ReExportCycleKind::SelfLoop => "self-loop",
-    };
-    let mut paths: Vec<String> = cycle.files.iter().map(|f| relative_path(f, root)).collect();
-    paths.sort();
-    format!("{kind}:{}", paths.join("<->"))
-}
-
-/// Generate a stable key for a package cycle. The package names are already
-/// in canonical cycle order, and they do not depend on the example import, so
-/// the key survives a change of example import.
-fn package_cycle_key(cycle: &crate::results::PackageCycle) -> String {
-    cycle.packages.join("->")
-}
-
-fn private_type_leak_key(leak: &crate::results::PrivateTypeLeak, root: &Path) -> String {
-    format!(
-        "{}:{}->{}",
-        relative_path(&leak.path, root),
-        leak.export_name,
-        leak.type_name
-    )
-}
-
-fn deprecated_export_key(
-    export: &fallow_types::results::DeprecatedExportInUse,
-    root: &Path,
-) -> String {
-    format!(
-        "{}:{}",
-        relative_path(&export.path, root),
-        export.export_name
-    )
-}
-
-fn filter_private_type_leaks(
-    leaks: &mut Vec<fallow_types::output_dead_code::PrivateTypeLeakFinding>,
-    baseline_keys: &[String],
-    root: &Path,
-) {
-    let baseline_private_type_leaks: FxHashSet<&str> =
-        baseline_keys.iter().map(String::as_str).collect();
-    leaks.retain(|entry| {
-        let key = private_type_leak_key(&entry.leak, root);
-        !baseline_private_type_leaks.contains(key.as_str())
-    });
-}
-
-struct BaselineFilterContext<'a> {
-    baseline: &'a BaselineData,
-    root: &'a Path,
-}
-
-impl BaselineFilterContext<'_> {
-    fn filter_cycles_and_members(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_circular: FxHashSet<&str> = self
-            .baseline
-            .circular_dependencies
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.circular_dependencies.retain(|cycle| {
-            let key = circular_dep_key(&cycle.cycle, self.root);
-            !baseline_circular.contains(key.as_str())
-        });
-
-        let baseline_re_export_cycles: FxHashSet<&str> = self
-            .baseline
-            .re_export_cycles
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.re_export_cycles.retain(|cycle| {
-            let key = re_export_cycle_key(&cycle.cycle, self.root);
-            !baseline_re_export_cycles.contains(key.as_str())
-        });
-
-        let baseline_package_cycles: FxHashSet<&str> = self
-            .baseline
-            .package_cycles
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.package_cycles.retain(|cycle| {
-            !baseline_package_cycles.contains(package_cycle_key(&cycle.cycle).as_str())
-        });
-
-        self.filter_unused_members(results);
-        self.filter_unresolved_and_exports(results);
-    }
-
-    fn filter_unused_members(&self, results: &mut crate::results::AnalysisResults) {
-        self.filter_enum_class_store_members(results);
-        self.filter_component_surface_members(results);
-        self.filter_route_action_members(results);
-    }
-
-    fn filter_enum_class_store_members(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_enum_members: FxHashSet<&str> = self
-            .baseline
-            .unused_enum_members
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_enum_members.retain(|member| {
-            let key = format!(
-                "{}:{}.{}",
-                relative_path(&member.member.path, self.root),
-                member.member.parent_name,
-                member.member.member_name
-            );
-            !baseline_enum_members.contains(key.as_str())
-        });
-
-        let baseline_class_members: FxHashSet<&str> = self
-            .baseline
-            .unused_class_members
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_class_members.retain(|member| {
-            let key = format!(
-                "{}:{}.{}",
-                relative_path(&member.member.path, self.root),
-                member.member.parent_name,
-                member.member.member_name
-            );
-            !baseline_class_members.contains(key.as_str())
-        });
-
-        let baseline_store_members: FxHashSet<&str> = self
-            .baseline
-            .unused_store_members
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_store_members.retain(|member| {
-            let key = format!(
-                "{}:{}.{}",
-                relative_path(&member.member.path, self.root),
-                member.member.parent_name,
-                member.member.member_name
-            );
-            !baseline_store_members.contains(key.as_str())
-        });
-        let baseline_namespace_members: FxHashSet<&str> = self
-            .baseline
-            .unused_namespace_members
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_namespace_members.retain(|member| {
-            let key = format!(
-                "{}:{}.{}",
-                relative_path(&member.member.path, self.root),
-                member.member.parent_name,
-                member.member.member_name
-            );
-            !baseline_namespace_members.contains(key.as_str())
-        });
-        let baseline_protected_class_members: FxHashSet<&str> = self
-            .baseline
-            .unused_protected_class_members
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_protected_class_members.retain(|member| {
-            let key = format!(
-                "{}:{}.{}",
-                relative_path(&member.member.path, self.root),
-                member.member.parent_name,
-                member.member.member_name
-            );
-            !baseline_protected_class_members.contains(key.as_str())
-        });
-    }
-
-    fn filter_component_surface_members(&self, results: &mut crate::results::AnalysisResults) {
-        retain_new_by_keys(
-            &mut results.unprovided_injects,
-            &self.baseline.unprovided_injects,
-            self.root,
-            inject_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unrendered_components,
-            &self.baseline.unrendered_components,
-            self.root,
-            component_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unused_component_props,
-            &self.baseline.unused_component_props,
-            self.root,
-            component_prop_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.absent_component_props,
-            &self.baseline.absent_component_props,
-            self.root,
-            absent_component_prop_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.constant_parameters,
-            &self.baseline.constant_parameters,
-            self.root,
-            constant_parameter_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unused_component_emits,
-            &self.baseline.unused_component_emits,
-            self.root,
-            component_emit_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unused_component_inputs,
-            &self.baseline.unused_component_inputs,
-            self.root,
-            component_input_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unused_component_outputs,
-            &self.baseline.unused_component_outputs,
-            self.root,
-            component_output_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unused_svelte_events,
-            &self.baseline.unused_svelte_events,
-            self.root,
-            svelte_event_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unused_effect_layers,
-            &self.baseline.unused_effect_layers,
-            self.root,
-            effect_layer_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unused_tagged_errors,
-            &self.baseline.unused_tagged_errors,
-            self.root,
-            tagged_error_baseline_keys,
-        );
-        retain_new_by_keys(
-            &mut results.unproduced_catch_tags,
-            &self.baseline.unproduced_catch_tags,
-            self.root,
-            catch_tag_baseline_keys,
-        );
-    }
-
-    fn filter_route_action_members(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_unused_server_actions: FxHashSet<&str> = self
-            .baseline
-            .unused_server_actions
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_server_actions.retain(|finding| {
-            let key = format!(
-                "{}:{}",
-                relative_path(&finding.action.path, self.root),
-                finding.action.action_name
-            );
-            !baseline_unused_server_actions.contains(key.as_str())
-        });
-
-        let baseline_unused_load_data_keys: FxHashSet<&str> = self
-            .baseline
-            .unused_load_data_keys
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_load_data_keys.retain(|finding| {
-            let key = format!(
-                "{}:{}",
-                relative_path(&finding.key.path, self.root),
-                finding.key.key_name
-            );
-            !baseline_unused_load_data_keys.contains(key.as_str())
-        });
-    }
-
-    fn filter_unresolved_and_exports(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_unresolved: FxHashSet<&str> = self
-            .baseline
-            .unresolved_imports
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unresolved_imports.retain(|import| {
-            let key = format!(
-                "{}:{}",
-                relative_path(&import.import.path, self.root),
-                import.import.specifier
-            );
-            !baseline_unresolved.contains(key.as_str())
-        });
-
-        let baseline_unlisted: FxHashSet<&str> = self
-            .baseline
-            .unlisted_dependencies
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results
-            .unlisted_dependencies
-            .retain(|dep| !baseline_unlisted.contains(dep.dep.package_name.as_str()));
-
-        let baseline_dup_exports: FxHashSet<&str> = self
-            .baseline
-            .duplicate_exports
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.duplicate_exports.retain(|duplicate| {
-            let key = duplicate_export_key(&duplicate.export, self.root);
-            !baseline_dup_exports.contains(key.as_str())
-        });
-    }
-
-    fn filter_dependency_variants(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_optional_deps: FxHashSet<&str> = self
-            .baseline
-            .unused_optional_dependencies
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_optional_dependencies.retain(|dep| {
-            let key = package_json_dependency_key(&dep.dep.package_name, &dep.dep.path, self.root);
-            !baseline_contains_dependency(
-                &baseline_optional_deps,
-                &dep.dep.package_name,
-                key.as_str(),
-            )
-        });
-
-        self.filter_type_and_test_only_dependencies(results);
-    }
-
-    fn filter_type_and_test_only_dependencies(
-        &self,
-        results: &mut crate::results::AnalysisResults,
-    ) {
-        let baseline_type_only: FxHashSet<&str> = self
-            .baseline
-            .type_only_dependencies
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.type_only_dependencies.retain(|dep| {
-            let key = package_json_dependency_key(&dep.dep.package_name, &dep.dep.path, self.root);
-            !baseline_contains_dependency(&baseline_type_only, &dep.dep.package_name, key.as_str())
-        });
-
-        let baseline_test_only: FxHashSet<&str> = self
-            .baseline
-            .test_only_dependencies
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.test_only_dependencies.retain(|dep| {
-            let key = package_json_dependency_key(&dep.dep.package_name, &dep.dep.path, self.root);
-            !baseline_contains_dependency(&baseline_test_only, &dep.dep.package_name, key.as_str())
-        });
-
-        let baseline_dev_in_prod: FxHashSet<&str> = self
-            .baseline
-            .dev_dependencies_in_production
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.dev_dependencies_in_production.retain(|dep| {
-            let key = package_json_dependency_key(&dep.dep.package_name, &dep.dep.path, self.root);
-            !baseline_contains_dependency(
-                &baseline_dev_in_prod,
-                &dep.dep.package_name,
-                key.as_str(),
-            )
-        });
-    }
-
-    fn filter_boundaries_and_suppressions(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_boundary: FxHashSet<&str> = self
-            .baseline
-            .boundary_violations
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.boundary_violations.retain(|violation| {
-            let key = boundary_violation_key(&violation.violation, self.root);
-            !baseline_boundary.contains(key.as_str())
-        });
-
-        self.filter_boundary_details(results);
-        self.filter_stale_suppressions(results);
-        self.filter_invalid_client_exports(results);
-        self.filter_mixed_client_server_barrels(results);
-        self.filter_misplaced_directives(results);
-        self.filter_route_collisions(results);
-        self.filter_dynamic_segment_name_conflicts(results);
-    }
-
-    fn filter_invalid_client_exports(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_invalid: FxHashSet<&str> = self
-            .baseline
-            .invalid_client_exports
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.invalid_client_exports.retain(|finding| {
-            let key = format!(
-                "{}:{}",
-                relative_path(&finding.export.path, self.root),
-                finding.export.export_name
-            );
-            !baseline_invalid.contains(key.as_str())
-        });
-    }
-
-    fn filter_mixed_client_server_barrels(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_barrels: FxHashSet<&str> = self
-            .baseline
-            .mixed_client_server_barrels
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.mixed_client_server_barrels.retain(|finding| {
-            let key = format!(
-                "{}:{}:{}",
-                relative_path(&finding.barrel.path, self.root),
-                finding.barrel.client_origin,
-                finding.barrel.server_origin
-            );
-            !baseline_barrels.contains(key.as_str())
-        });
-    }
-
-    fn filter_misplaced_directives(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_directives: FxHashSet<&str> = self
-            .baseline
-            .misplaced_directives
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.misplaced_directives.retain(|finding| {
-            let key = format!(
-                "{}:{}:{}",
-                relative_path(&finding.directive_site.path, self.root),
-                finding.directive_site.line,
-                finding.directive_site.directive
-            );
-            !baseline_directives.contains(key.as_str())
-        });
-    }
-
-    fn filter_route_collisions(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_collisions: FxHashSet<&str> = self
-            .baseline
-            .route_collisions
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.route_collisions.retain(|finding| {
-            let key = format!(
-                "{}:{}",
-                relative_path(&finding.collision.path, self.root),
-                finding.collision.url
-            );
-            !baseline_collisions.contains(key.as_str())
-        });
-    }
-
-    fn filter_dynamic_segment_name_conflicts(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_conflicts: FxHashSet<&str> = self
-            .baseline
-            .dynamic_segment_name_conflicts
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.dynamic_segment_name_conflicts.retain(|finding| {
-            let key = format!(
-                "{}:{}",
-                relative_path(&finding.conflict.path, self.root),
-                finding.conflict.position
-            );
-            !baseline_conflicts.contains(key.as_str())
-        });
-    }
-
-    fn filter_boundary_details(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_boundary_coverage: FxHashSet<&str> = self
-            .baseline
-            .boundary_coverage_violations
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.boundary_coverage_violations.retain(|violation| {
-            let key = relative_path(&violation.violation.path, self.root);
-            !baseline_boundary_coverage.contains(key.as_str())
-        });
-
-        let baseline_boundary_calls: FxHashSet<&str> = self
-            .baseline
-            .boundary_call_violations
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.boundary_call_violations.retain(|violation| {
-            let key = boundary_call_violation_key(&violation.violation, self.root);
-            !baseline_boundary_calls.contains(key.as_str())
-        });
-    }
-
-    fn filter_stale_suppressions(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_stale: FxHashSet<&str> = self
-            .baseline
-            .stale_suppressions
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.stale_suppressions.retain(|suppression| {
-            let key = stale_suppression_baseline_key(suppression, self.root);
-            let legacy_key = format!(
-                "{}:{}",
-                relative_path(&suppression.path, self.root),
-                suppression.line
-            );
-            !baseline_stale.contains(key.as_str()) && !baseline_stale.contains(legacy_key.as_str())
-        });
-    }
-
-    fn filter_pnpm_entries(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_catalog: FxHashSet<&str> = self
-            .baseline
-            .unused_catalog_entries
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unused_catalog_entries.retain(|entry| {
-            let key = format!("{}:{}", entry.entry.catalog_name, entry.entry.entry_name);
-            !baseline_catalog.contains(key.as_str())
-        });
-
-        let baseline_empty_catalog_groups: FxHashSet<&str> = self
-            .baseline
-            .empty_catalog_groups
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.empty_catalog_groups.retain(|group| {
-            !baseline_empty_catalog_groups.contains(group.group.catalog_name.as_str())
-        });
-
-        self.filter_pnpm_references_and_overrides(results);
-    }
-
-    fn filter_pnpm_references_and_overrides(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_unresolved: FxHashSet<&str> = self
-            .baseline
-            .unresolved_catalog_references
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results.unresolved_catalog_references.retain(|reference| {
-            let key = format!(
-                "{}:{}:{}:{}",
-                relative_path(&reference.reference.path, self.root),
-                reference.reference.line,
-                reference.reference.catalog_name,
-                reference.reference.entry_name,
-            );
-            !baseline_unresolved.contains(key.as_str())
-        });
-
-        self.filter_pnpm_overrides(results);
-    }
-
-    fn filter_pnpm_overrides(&self, results: &mut crate::results::AnalysisResults) {
-        let baseline_unused_overrides: FxHashSet<&str> = self
-            .baseline
-            .unused_dependency_overrides
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results
-            .unused_dependency_overrides
-            .retain(|override_entry| {
-                let key = format!(
-                    "{}:{}",
-                    override_entry.entry.source, override_entry.entry.raw_key
-                );
-                !baseline_unused_overrides.contains(key.as_str())
-            });
-
-        let baseline_misconfigured_overrides: FxHashSet<&str> = self
-            .baseline
-            .misconfigured_dependency_overrides
-            .iter()
-            .map(String::as_str)
-            .collect();
-        results
-            .misconfigured_dependency_overrides
-            .retain(|override_entry| {
-                let key = format!(
-                    "{}:{}",
-                    override_entry.entry.source, override_entry.entry.raw_key
-                );
-                !baseline_misconfigured_overrides.contains(key.as_str())
-            });
-    }
-}
-
-/// Filter results to only include issues not present in the baseline.
-///
-/// A baseline with an `identity` matches canonical keys by count. A legacy
-/// baseline matches each entry in its old form, as older fallow versions did.
 fn filter_new_issues(
-    results: crate::results::AnalysisResults,
-    baseline: &BaselineData,
-    root: &Path,
-) -> crate::results::AnalysisResults {
-    if baseline.identity.is_some() {
-        filter_new_issues_by_canonical_keys(results, baseline, root)
-    } else {
-        filter_new_issues_by_legacy_keys(results, baseline, root)
-    }
-}
-
-fn filter_new_issues_by_canonical_keys(
     mut results: crate::results::AnalysisResults,
     baseline: &BaselineData,
     root: &Path,
@@ -1679,28 +433,6 @@ fn filter_new_issues_by_canonical_keys(
     }
     with_baseline_fields!(retain);
     results
-}
-
-/// What a loaded dead-code baseline did to a result.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeadCodeBaselineOutcome {
-    /// The file is a dead-code baseline. The findings it holds are removed.
-    Applied {
-        /// This run's view of the baseline.
-        staleness: BaselineStaleness,
-        /// True when the file has no `identity`, so its entries use the legacy
-        /// key forms. `--save-baseline` rewrites it with canonical keys.
-        legacy_keys: bool,
-    },
-    /// The file is not a dead-code baseline: another command saved it
-    /// (`saved_by` names that command), or nothing in it names a writer. It
-    /// suppresses nothing, so every finding stays.
-    NotDeadCode {
-        /// This run's view of the file: zero entries, zero matches.
-        staleness: BaselineStaleness,
-        /// The known command that saved the file, when the file names one.
-        saved_by: Option<BaselineKind>,
-    },
 }
 
 /// Why a dead-code baseline could not be applied.
@@ -1721,10 +453,6 @@ pub enum DeadCodeBaselineError {
 /// `content` is the text of the baseline file. `change_scoped` is true when the
 /// run analyzed only part of the project; see [`BaselineStaleness`].
 ///
-/// The file kind is read before the strict parse. Several fields of the
-/// dead-code format have no default, so another command's baseline would fail
-/// the parse before anything could name its writer.
-///
 /// # Errors
 ///
 /// Returns [`DeadCodeBaselineError`] when the file is not valid JSON, is a
@@ -1735,119 +463,63 @@ pub fn apply_dead_code_baseline(
     content: &str,
     root: &Path,
     identity: &fallow_types::semantic::SemanticAnalysisIdentity,
+    mode: fallow_output::BaselineMode,
     change_scoped: bool,
-) -> Result<DeadCodeBaselineOutcome, DeadCodeBaselineError> {
-    let parsed = serde_json::from_str::<serde_json::Value>(content)
-        .map_err(|err| DeadCodeBaselineError::Parse(json_error_position(&err)))?;
-    let saved_by = match classify_baseline_value(&parsed, BaselineKind::DeadCode) {
-        BaselineFileKind::Own | BaselineFileKind::NotAnObject => None,
-        foreign @ BaselineFileKind::Foreign(_) => Some(foreign.saved_by()),
-        BaselineFileKind::Unrecognised => Some(None),
-    };
-    if let Some(saved_by) = saved_by {
-        return Ok(DeadCodeBaselineOutcome::NotDeadCode {
-            staleness: BaselineStaleness {
-                entries: 0,
-                matched: 0,
-                current_findings: results.total_issues(),
-                change_scoped,
-                less_complete: false,
-            },
-            saved_by,
-        });
-    }
-    let baseline = serde_json::from_value::<BaselineData>(parsed)
-        .map_err(|err| DeadCodeBaselineError::Parse(json_error_position(&err)))?;
-    if let Some(scheme) = baseline.identity.as_deref()
-        && scheme != BASELINE_KEY_SCHEME
-    {
-        return Err(DeadCodeBaselineError::Parse(format!(
-            "unknown baseline identity `{scheme}`: this fallow version reads `{BASELINE_KEY_SCHEME}` and legacy baselines. Regenerate the file with --save-baseline"
-        )));
-    }
+) -> Result<BaselineStaleness, DeadCodeBaselineError> {
+    let baseline = BaselineFile::parse(content)
+        .map_err(DeadCodeBaselineError::Parse)?
+        .dead_code
+        .ok_or_else(|| {
+            DeadCodeBaselineError::Parse(BaselineFile::missing(BaselineKind::DeadCode))
+        })?;
     let saved_identity = baseline.analysis_identity();
     let incompatible = saved_identity.incompatible_option_fields(identity);
     if !incompatible.is_empty() {
         return Err(DeadCodeBaselineError::IncompatibleIdentity(incompatible));
     }
+    baseline
+        .settings
+        .check(&BaselineSettings::dead_code(identity, mode))
+        .map_err(DeadCodeBaselineError::Parse)?;
     let less_complete = identity
         .completeness
         .is_less_complete_than(saved_identity.completeness);
     let before = baseline_finding_count(results);
     let hidden_matched = cascade_hidden_matches(results, &baseline, root);
     *results = filter_new_issues(std::mem::take(results), &baseline, root);
-    Ok(DeadCodeBaselineOutcome::Applied {
-        staleness: BaselineStaleness {
-            entries: baseline.total_entries(),
-            matched: before.saturating_sub(baseline_finding_count(results)) + hidden_matched,
-            current_findings: before,
-            change_scoped,
-            less_complete,
-        },
-        legacy_keys: baseline.identity.is_none(),
+    Ok(BaselineStaleness {
+        entries: baseline.total_entries(),
+        matched: before.saturating_sub(baseline_finding_count(results)) + hidden_matched,
+        current_findings: before,
+        change_scoped,
+        less_complete,
     })
 }
 
-/// Baseline data for duplication comparison.
-///
-/// New baselines key every clone group by `<fingerprint>:<instance count>` in
-/// `normalized_clone_fingerprints`. The fingerprint hashes normalized clone
-/// content, so an unrelated line shift or formatting-only edit keeps it matched,
-/// while a token edit or extra copy reports a new finding.
-///
-/// `clone_groups` keeps the oldest location keys, while `clone_fingerprints`
-/// keeps the raw-fragment keys expected by older binaries. New readers prefer
-/// the normalized field. This makes baselines readable in both directions.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+/// Canonical clone identities include the number of instances.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DuplicationBaselineData {
-    /// The command that saved this file. See [`BaselineData::kind`] for why it
-    /// is written but never read back through this struct.
-    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
-    kind: Option<BaselineKind>,
-    /// `production` when the saving run used production mode, absent otherwise.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    scope_reasons: Vec<String>,
-    /// Legacy clone group keys: sorted list of `file:start-end` per group.
-    #[serde(default)]
-    pub clone_groups: Vec<String>,
-    /// Legacy raw-fragment keys expected by older binaries.
-    #[serde(default)]
-    pub clone_fingerprints: Vec<String>,
+    /// Effective options of the detector.
+    pub settings: BaselineSettings,
     /// Normalized content keys used by current binaries.
-    #[serde(default)]
     pub(crate) normalized_clone_fingerprints: Vec<String>,
 }
 
 impl DuplicationBaselineData {
-    /// The keys this format writes, for [`declares_baseline_format`].
-    const DECLARED_KEYS: &'static [&'static str] = &[
-        "clone_groups",
-        "clone_fingerprints",
-        "normalized_clone_fingerprints",
-    ];
-
-    /// Build a duplication baseline from the current report.
-    pub fn from_report(report: &DuplicationReport, root: &Path) -> Self {
+    /// Build the sorted list of clone identities.
+    pub fn from_report(report: &DuplicationReport, _root: &Path) -> Self {
         let fingerprints =
             crate::duplicates::CloneFingerprintSet::from_groups(&report.clone_groups);
+        let mut keys: Vec<_> = report
+            .clone_groups
+            .iter()
+            .map(|group| clone_group_fingerprint_key(group, &fingerprints))
+            .collect();
+        keys.sort();
         Self {
-            kind: Some(BaselineKind::Dupes),
-            scope_reasons: Vec::new(),
-            clone_groups: report
-                .clone_groups
-                .iter()
-                .map(|g| clone_group_key(g, root))
-                .collect(),
-            clone_fingerprints: report
-                .clone_groups
-                .iter()
-                .map(legacy_clone_group_fingerprint_key)
-                .collect(),
-            normalized_clone_fingerprints: report
-                .clone_groups
-                .iter()
-                .map(|group| clone_group_fingerprint_key(group, &fingerprints))
-                .collect(),
+            settings: BaselineSettings::dupes(&fallow_config::DuplicatesConfig::default(), false),
+            normalized_clone_fingerprints: keys,
         }
     }
 
@@ -1863,32 +535,8 @@ impl DuplicationBaselineData {
     /// Number of baseline entries actually used for comparison.
     #[must_use]
     pub fn entry_count(&self) -> usize {
-        if !self.normalized_clone_fingerprints.is_empty() {
-            self.normalized_clone_fingerprints.len()
-        } else if !self.clone_fingerprints.is_empty() {
-            self.clone_fingerprints.len()
-        } else {
-            self.clone_groups.len()
-        }
+        self.normalized_clone_fingerprints.len()
     }
-}
-
-/// Generate a stable key for a clone group based on its instance locations.
-fn clone_group_key(group: &crate::duplicates::CloneGroup, root: &Path) -> String {
-    let mut parts: Vec<String> = group
-        .instances
-        .iter()
-        .map(|i| {
-            format!(
-                "{}:{}-{}",
-                relative_path(&i.file, root),
-                i.start_line,
-                i.end_line
-            )
-        })
-        .collect();
-    parts.sort();
-    parts.join("|")
 }
 
 /// Generate the normalized, location-independent key written by new baselines.
@@ -1897,27 +545,6 @@ fn clone_group_fingerprint_key(
     fingerprints: &crate::duplicates::CloneFingerprintSet,
 ) -> String {
     fingerprints.ignored_clone_key_for_group(group)
-}
-
-/// Recreate the raw-fragment key written by baseline versions before normalized
-/// clone identity. Kept only as a read fallback during migration.
-fn legacy_clone_group_fingerprint_key(group: &crate::duplicates::CloneGroup) -> String {
-    let representative = group
-        .instances
-        .iter()
-        .min_by(|a, b| (a.file.as_path(), a.start_line).cmp(&(b.file.as_path(), b.start_line)))
-        .map_or("", |i| i.fragment.as_str());
-    let hash = if representative.as_bytes().contains(&b'\r') {
-        xxhash_rust::xxh3::xxh3_64(representative.replace('\r', "").as_bytes())
-    } else {
-        xxhash_rust::xxh3::xxh3_64(representative.as_bytes())
-    };
-    format!(
-        "{}{:08x}:{}",
-        crate::duplicates::FINGERPRINT_PREFIX,
-        hash as u32,
-        group.instances.len()
-    )
 }
 
 fn consume_baseline_key(remaining: &mut FxHashMap<&str, usize>, key: &str) -> bool {
@@ -1938,36 +565,11 @@ pub fn recompute_stats(report: &DuplicationReport) -> crate::duplicates::Duplica
     crate::duplicates::recompute_stats(report)
 }
 
-/// Baseline data for health (complexity) comparison.
-///
-/// New baselines store count-per-category-per-file data in `finding_counts` so
-/// line shifts do not leak pre-existing findings. Legacy baselines with
-/// `findings: ["path:name:line"]` still load so users can refresh them in
-/// place with `--save-baseline`.
-///
-/// `identity_finding_counts` carries the same counts bucketed per function
-/// identity instead of per file, for the stricter [`HealthBaselineMode::Identity`]
-/// comparison. It is written only when the baseline is saved in identity mode,
-/// so default baselines keep their count-only shape. Identity baselines still
-/// carry `finding_counts`, so they also work in count mode and with older
-/// binaries.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+/// Per-function health identities and severity counts.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HealthBaselineData {
-    /// The command that saved this file. See [`BaselineData::kind`] for why it
-    /// is written but never read back through this struct.
-    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
-    pub(crate) kind: Option<BaselineKind>,
-    /// `production` when the saving run used production mode, absent otherwise.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) scope_reasons: Vec<String>,
-    /// Legacy health baseline keys: `relative_path:function_name:line`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) findings: Vec<String>,
-    /// Count-per-category-per-file baseline buckets.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) finding_counts: HealthFindingCountMap,
-    /// Count-per-category buckets keyed by `relative_path\0function_name`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) settings: BaselineSettings,
     pub(crate) identity_finding_counts: HealthFindingCountMap,
     /// Stable runtime-coverage finding IDs from the sidecar.
     #[serde(default)]
@@ -1983,11 +585,6 @@ pub struct HealthBaselineData {
     /// Refactoring target keys: `relative_path:category`.
     #[serde(default)]
     pub(crate) target_keys: Vec<String>,
-    /// `true` when the counts hold file-length findings as `file_lines_*`. A
-    /// file without the marker holds them as `complexity_*`, and a run reads
-    /// it that way. See `FileLengthCounting`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) file_lines_categories: bool,
 }
 
 /// Serialized per-bucket finding tally inside a health baseline file.
@@ -2001,17 +598,7 @@ type HealthFindingCountMap = BTreeMap<String, BTreeMap<String, HealthBaselineCou
 /// How a saved health baseline is matched against current findings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HealthBaselineMode {
-    /// Match per file and finding category. Resilient to renames and line
-    /// shifts, but a replacement hotspot consumes the allowance of the hotspot
-    /// it replaced.
-    ///
-    /// Count buckets do not survive file moves: the bucket key is the path and
-    /// the payload is category tallies alone, so a bucket whose file moved has
-    /// no surviving identity component to re-match on. Guessing a new path
-    /// from count shapes could silently transfer allowance between unrelated
-    /// files, so no move tolerance is attempted in this mode.
     #[default]
-    Count,
     /// Match per function identity (path plus function name) and finding
     /// category. A hotspot that replaces another hotspot in the same file is
     /// reported, while line shifts and in-place edits stay suppressed.
@@ -2024,18 +611,6 @@ pub enum HealthBaselineMode {
 }
 
 impl HealthBaselineData {
-    /// The keys this format writes, for [`declares_baseline_format`]. A health
-    /// baseline omits the buckets it has nothing for, so a file carrying any
-    /// one of these is health's own.
-    const DECLARED_KEYS: &'static [&'static str] = &[
-        "findings",
-        "finding_counts",
-        "identity_finding_counts",
-        "runtime_coverage_findings",
-        "runtime_coverage_source_hashes",
-        "target_keys",
-    ];
-
     /// Build a health baseline from findings and targets.
     pub(crate) fn from_findings(
         findings: &[fallow_output::ComplexityViolation],
@@ -2044,16 +619,17 @@ impl HealthBaselineData {
         root: &Path,
     ) -> Self {
         Self {
-            kind: Some(BaselineKind::Health),
-            scope_reasons: Vec::new(),
-            findings: Vec::new(),
-            finding_counts: health_finding_counts(
+            settings: BaselineSettings::health(
+                &fallow_config::HealthConfig::default(),
+                Default::default(),
+                false,
+                &Default::default(),
+            ),
+            identity_finding_counts: health_finding_counts(
                 findings,
                 root,
-                HealthBaselineMode::Count,
-                FileLengthCounting::Separate,
+                HealthBaselineMode::Identity,
             ),
-            identity_finding_counts: HealthFindingCountMap::new(),
             runtime_coverage_findings: runtime_coverage_findings
                 .iter()
                 .map(|f| runtime_coverage_finding_key(f, root))
@@ -2066,40 +642,6 @@ impl HealthBaselineData {
                 .iter()
                 .map(|t| target_baseline_key(t, root))
                 .collect(),
-            file_lines_categories: true,
-        }
-    }
-
-    /// Add per-function identity buckets to a saved baseline.
-    ///
-    /// Only [`HealthBaselineMode::Identity`] saves record these, so a default
-    /// baseline keeps carrying counts alone and stays free of function names.
-    #[must_use]
-    pub(crate) fn with_identity(
-        mut self,
-        findings: &[fallow_output::ComplexityViolation],
-        root: &Path,
-    ) -> Self {
-        self.identity_finding_counts = health_finding_counts(
-            findings,
-            root,
-            HealthBaselineMode::Identity,
-            self.file_length_counting(),
-        );
-        self
-    }
-
-    /// `true` when identity matching would silently degrade because the saved
-    /// baseline predates `identity_finding_counts` yet does carry findings.
-    pub(crate) fn lacks_identity_data(&self) -> bool {
-        self.identity_finding_counts.is_empty()
-            && (!self.finding_counts.is_empty() || !self.findings.is_empty())
-    }
-
-    fn counts_for(&self, mode: HealthBaselineMode) -> &HealthFindingCountMap {
-        match mode {
-            HealthBaselineMode::Count => &self.finding_counts,
-            HealthBaselineMode::Identity => &self.identity_finding_counts,
         }
     }
 }
@@ -2113,30 +655,13 @@ fn target_baseline_key(target: &fallow_output::RefactoringTarget, root: &Path) -
     )
 }
 
-/// Generate a stable key for a health finding.
-fn health_finding_key(finding: &fallow_output::ComplexityViolation, root: &Path) -> String {
-    format!(
-        "{}:{}:{}",
-        relative_path(&finding.path, root),
-        finding.name,
-        finding.line
-    )
-}
-
-/// Bucket a finding belongs to for the given comparison mode.
-///
-/// The NUL separator keeps the identity bucket unambiguous for paths and
-/// function names that contain `:`.
 fn health_bucket_key(
     finding: &fallow_output::ComplexityViolation,
     root: &Path,
-    mode: HealthBaselineMode,
+    _mode: HealthBaselineMode,
 ) -> String {
     let path = relative_path(&finding.path, root);
-    match mode {
-        HealthBaselineMode::Count => path,
-        HealthBaselineMode::Identity => format!("{path}\0{}", finding.name),
-    }
+    format!("{path}\0{}", finding.name)
 }
 
 fn identity_bucket_parts(key: &str) -> Option<(&str, &str)> {
@@ -2171,6 +696,7 @@ fn moved_identity_bucket_remaps(
             continue;
         }
         if let Some((_, name)) = identity_bucket_parts(key)
+            && name != fallow_output::FILE_LINES_FINDING_NAME
             && !is_anonymous_function_name(name)
         {
             candidates_by_name.entry(name).or_default().push(key);
@@ -2250,14 +776,11 @@ pub(crate) fn filter_new_runtime_coverage_findings(
         .map(String::as_str)
         .collect();
     findings.retain(|finding| {
-        let suppressed_by_stable_id = finding
-            .stable_id
-            .as_deref()
-            .is_some_and(|id| baseline_keys.contains(id));
-        let suppressed_by_legacy_id = baseline_keys.contains(finding.id.as_str());
+        let suppressed_by_stable_id =
+            baseline_keys.contains(runtime_coverage_finding_key(finding, root).as_str());
         let suppressed_by_source_hash = runtime_coverage_source_hash_key(finding, root)
             .is_some_and(|key| baseline_source_hash_keys.contains(key.as_str()));
-        !(suppressed_by_stable_id || suppressed_by_legacy_id || suppressed_by_source_hash)
+        !(suppressed_by_stable_id || suppressed_by_source_hash)
     });
     findings
 }

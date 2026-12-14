@@ -608,16 +608,9 @@ pub struct HealthExecutionOptions<'a> {
     pub baseline: Option<&'a Path>,
     /// Path to write the run's finding counts as a new baseline.
     pub save_baseline: Option<&'a Path>,
-    /// Controls both halves of the baseline lifecycle: which buckets
-    /// `save_baseline` writes and how a loaded `baseline` is matched. An
-    /// identity save writes count and identity buckets, a count save writes
-    /// count buckets only.
+    /// Match health findings by function identity.
     pub baseline_mode: crate::baseline::HealthBaselineMode,
-    /// Whether `baseline_mode` was requested explicitly rather than defaulted.
-    /// A defaulted count save refuses to overwrite a baseline that carries
-    /// identity buckets, because dropping them breaks later identity-mode
-    /// comparisons; an explicit count request is treated as intent to
-    /// downgrade.
+    /// Whether the caller selected identity matching explicitly.
     pub baseline_mode_explicit: bool,
     /// Render the complexity findings section.
     pub complexity: bool,
@@ -907,7 +900,7 @@ mod tests {
                 scope: None,
                 baseline: None,
                 save_baseline: None,
-                baseline_mode: crate::baseline::HealthBaselineMode::Count,
+                baseline_mode: crate::baseline::HealthBaselineMode::Identity,
                 baseline_mode_explicit: false,
                 complexity: true,
                 file_scores: false,

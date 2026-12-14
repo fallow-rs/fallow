@@ -265,11 +265,11 @@ impl DispatchContext<'_> {
             tolerance: self.tolerance,
             regression_baseline_file: self.cli.regression_baseline.as_deref(),
             args: self.cli.into(),
-            save_target: match (self.save_regression_file, self.save_to_config) {
-                (Some(path), _) => regression::SaveRegressionTarget::File(path),
-                (None, true) => regression::SaveRegressionTarget::Config,
-                (None, false) => regression::SaveRegressionTarget::None,
-            },
+            save_target: self
+                .save_regression_file
+                .map_or(regression::SaveRegressionTarget::None, |path| {
+                    regression::SaveRegressionTarget::File(path)
+                }),
             scoped,
             quiet: self.quiet,
             output: self.output,

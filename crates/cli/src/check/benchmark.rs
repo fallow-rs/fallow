@@ -34,8 +34,6 @@ pub fn benchmark_dead_code_json(
         diff_index: None,
         use_shared_diff_index: true,
         baseline: None,
-        baseline_flag: "--baseline",
-        bare_run: false,
         save_baseline: None,
         fail_on_stale_baseline: false,
         sarif_file: None,

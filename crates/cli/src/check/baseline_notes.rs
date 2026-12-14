@@ -153,30 +153,6 @@ pub(super) fn warn_about_a_narrower_saved_baseline(
     );
 }
 
-/// The file suppresses nothing, so every finding stays in the report and the
-/// counts say the baseline carried no entry (issue #2738).
-pub(super) fn note_unrecognised_file(
-    baseline_path: &std::path::Path,
-    saved_by: Option<fallow_engine::baseline::BaselineKind>,
-    io: &BaselineIo<'_>,
-) {
-    if io.bare_run {
-        crate::baseline_gate::note_unrecognised_bare_run_baseline(
-            Some(baseline_path),
-            true,
-            saved_by,
-        );
-    } else {
-        crate::baseline_gate::note_unrecognised_baseline(
-            Some(baseline_path),
-            true,
-            saved_by,
-            fallow_engine::baseline::BaselineKind::DeadCode,
-            io.load_flag,
-        );
-    }
-}
-
 /// A baseline saved with `node_modules` present and compared without it, or
 /// the reverse, can report baseline findings as new. Returns the
 /// `baseline-install-state-mismatch` diagnostic for the envelope, and prints
@@ -239,7 +215,7 @@ mod tests {
         for category in categories {
             value[*category] = serde_json::json!(["entry"]);
         }
-        value.to_string()
+        serde_json::json!({"version":4,"deadCode":value}).to_string()
     }
 
     fn filter(flag: &str) -> IssueFilters {

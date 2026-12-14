@@ -647,7 +647,7 @@ mod tests {
         let cwd = dir.path();
         std::fs::write(
             cwd.join("dead.json"),
-            r#"{"kind":"dupes","clone_groups":[]}"#,
+            json!({"version":4,"deadCode":fallow_api::BaselineData::from_results_with_identity(&Default::default(),cwd,Default::default())}).to_string(),
         )
         .unwrap();
         std::fs::write(cwd.join("old.json"), r#"{"clone_groups":[]}"#).unwrap();
@@ -656,7 +656,8 @@ mod tests {
             r#"{"schema_version":1,"fallow_version":"3.0.0","timestamp":"2026-01-01T00:00:00Z","check":{}}"#,
         )
         .unwrap();
-        for path in ["new.json", "dead.json", "old.json", "regression.json", ""] {
+        assert!(refused(cwd, "save_baseline", "old.json"));
+        for path in ["new.json", "dead.json", "regression.json", ""] {
             let arguments = args(json!({
                 "save_baseline": path,
                 "save_regression_baseline": path,

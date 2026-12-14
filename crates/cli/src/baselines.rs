@@ -196,7 +196,7 @@ impl TypeAwareModes {
         }
         let saved = content
             .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok())
-            .is_some_and(|value| value["analysis_identity"]["mode"] == "type-aware");
+            .is_some_and(|value| value["deadCode"]["analysis_identity"]["mode"] == "type-aware");
         let run = results
             .check
             .as_ref()
@@ -259,11 +259,16 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
+    let mut staged = std::collections::BTreeMap::new();
     let mut outcomes: Vec<FileOutcome> = opts
         .targets
         .iter()
         .map(|(kind, path)| {
-            let content = fallow_engine::saved_file::read_saved_file(opts.root, path);
+            let key = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let content = staged.get(&key).cloned().map_or_else(
+                || fallow_engine::saved_file::read_saved_file(opts.root, path),
+                Ok,
+            );
             let pruned = match &content {
                 Ok(content) => prune_one(kind, content, &results, opts),
                 Err(error) => Err(PruneFailure::Unreadable(error.to_string())),
@@ -276,12 +281,28 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
                 run_mode(kind, &results, opts),
             );
             outcome.type_aware = TypeAwareModes::of(kind, content.as_deref().ok(), &results, opts);
+            if let Some(content) = &outcome.content {
+                staged.insert(key, content.clone());
+            }
             outcome
         })
         .collect();
     if !opts.check {
-        for outcome in &mut outcomes {
-            write_outcome(outcome, opts.root);
+        let mut failures = std::collections::BTreeMap::new();
+        for outcome in outcomes.iter_mut().rev() {
+            let key = dunce::canonicalize(&outcome.path).unwrap_or_else(|_| outcome.path.clone());
+            if outcome.status != Status::Pruned {
+                continue;
+            }
+            if staged.remove(&key).is_some() {
+                write_outcome(outcome, opts.root);
+                if outcome.status == Status::Error {
+                    failures.insert(key, outcome.reason.clone());
+                }
+            } else if let Some(reason) = failures.get(&key) {
+                outcome.status = Status::Error;
+                outcome.reason.clone_from(reason);
+            }
         }
     }
 
@@ -344,7 +365,7 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
         save_baseline: None,
         dupes_baseline: None,
         health_baseline: None,
-        health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::Count,
+        health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::Identity,
         health_baseline_mode_explicit: false,
         fail_on_stale_baseline: false,
         production: false,
@@ -434,7 +455,10 @@ fn prune_one(
             fallow_engine::baseline::prune_dupes_baseline(
                 content,
                 &dupes.report,
-                opts.production.dupes,
+                &fallow_engine::baseline::BaselineSettings::dupes(
+                    &dupes.config.duplicates,
+                    opts.production.dupes,
+                ),
             )
         }
         BaselineKind::Health => {
@@ -453,7 +477,16 @@ fn prune_one(
                 content,
                 &findings,
                 root,
-                opts.production.health,
+                &fallow_engine::baseline::BaselineSettings::health(
+                    &health.config.health,
+                    Default::default(),
+                    opts.production.health,
+                    &health
+                        .type_aware_meta
+                        .as_ref()
+                        .and_then(|meta| meta.identity.clone())
+                        .unwrap_or_default(),
+                ),
             )
         }
     };

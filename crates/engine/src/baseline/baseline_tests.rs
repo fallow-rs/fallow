@@ -1,3 +1,7 @@
+pub(super) fn dead_file(data: &BaselineData) -> serde_json::Result<String> {
+    serde_json::to_string(&serde_json::json!({"version":4,"deadCode":data}))
+}
+
 #[test]
 fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
     use fallow_types::output_dead_code::{EffectiveSeverity, PropDrillingChainFinding};
@@ -19,13 +23,19 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
         ..Default::default()
     };
     let baseline = BaselineData::from_results(&original, root);
-    let saved = serde_json::to_string(&baseline).unwrap();
+    let saved = dead_file(&baseline).unwrap();
     let mut repeated = original.clone();
     repeated.prop_drilling_chains.push(chain.clone());
-    let outcome = apply_dead_code_baseline(&mut repeated, &saved, root, &identity, false).unwrap();
-    let DeadCodeBaselineOutcome::Applied { staleness, .. } = outcome else {
-        panic!("baseline must apply");
-    };
+    let outcome = apply_dead_code_baseline(
+        &mut repeated,
+        &saved,
+        root,
+        &identity,
+        Default::default(),
+        false,
+    )
+    .unwrap();
+    let staleness = outcome;
     assert_eq!(
         (
             staleness.entries,
@@ -39,10 +49,10 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
         prop_drilling_chains: vec![chain.clone(), chain.clone()],
         ..Default::default()
     };
-    let doubled_baseline =
-        serde_json::to_string(&BaselineData::from_results(&doubled, root)).unwrap();
-    let base_value = serde_json::from_str(&saved).unwrap();
-    let doubled_value = serde_json::from_str(&doubled_baseline).unwrap();
+    let doubled_baseline = dead_file(&BaselineData::from_results(&doubled, root)).unwrap();
+    let base_value = serde_json::from_str::<serde_json::Value>(&saved).unwrap()["deadCode"].clone();
+    let doubled_value =
+        serde_json::from_str::<serde_json::Value>(&doubled_baseline).unwrap()["deadCode"].clone();
     let growth = crate::baseline_growth::baseline_growth(
         BaselineKind::DeadCode,
         &base_value,
@@ -68,9 +78,20 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
     .unwrap();
     assert_eq!((pruned.entries_before, pruned.entries_after), (2, 1));
     let mut old: serde_json::Value = serde_json::from_str(&saved).unwrap();
-    old.as_object_mut().unwrap().remove("prop_drilling_chains");
+    old["deadCode"]
+        .as_object_mut()
+        .unwrap()
+        .remove("prop_drilling_chains");
     let mut unreviewed = original;
-    apply_dead_code_baseline(&mut unreviewed, &old.to_string(), root, &identity, false).unwrap();
+    apply_dead_code_baseline(
+        &mut unreviewed,
+        &old.to_string(),
+        root,
+        &identity,
+        Default::default(),
+        false,
+    )
+    .unwrap();
     assert_eq!(unreviewed.enforced_prop_drilling_count(), 1);
 
     chain.effective_severity = Some(EffectiveSeverity::Warn);
@@ -78,12 +99,18 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
         prop_drilling_chains: vec![chain],
         ..Default::default()
     };
-    let saved = serde_json::to_string(&BaselineData::from_results(&advisory, root)).unwrap();
+    let saved = dead_file(&BaselineData::from_results(&advisory, root)).unwrap();
     assert_eq!(advisory.total_issues(), 0);
-    let outcome = apply_dead_code_baseline(&mut advisory, &saved, root, &identity, false).unwrap();
-    let DeadCodeBaselineOutcome::Applied { staleness, .. } = outcome else {
-        panic!("baseline must apply");
-    };
+    let outcome = apply_dead_code_baseline(
+        &mut advisory,
+        &saved,
+        root,
+        &identity,
+        Default::default(),
+        false,
+    )
+    .unwrap();
+    let staleness = outcome;
     assert_eq!(
         (
             staleness.entries,
@@ -201,7 +228,7 @@ fn dead_code_baseline_applies_to_a_run_with_another_completeness() {
         ..SemanticAnalysisIdentity::syntactic()
     };
     let saved_results = make_results();
-    let saved = serde_json::to_string(&BaselineData::from_results_with_identity(
+    let saved = dead_file(&BaselineData::from_results_with_identity(
         &saved_results,
         root,
         identity(SemanticCompleteness::Complete),
@@ -217,12 +244,11 @@ fn dead_code_baseline_applies_to_a_run_with_another_completeness() {
         &saved,
         root,
         &identity(SemanticCompleteness::Unavailable),
+        Default::default(),
         false,
     )
     .unwrap();
-    let DeadCodeBaselineOutcome::Applied { staleness, .. } = outcome else {
-        panic!("baseline must apply");
-    };
+    let staleness = outcome;
     assert!(staleness.less_complete);
     assert_eq!(current.total_issues(), 1);
     assert_eq!(
@@ -237,6 +263,7 @@ fn dead_code_baseline_applies_to_a_run_with_another_completeness() {
             &saved,
             root,
             &SemanticAnalysisIdentity::syntactic(),
+            Default::default(),
             false,
         ),
         Err(DeadCodeBaselineError::IncompatibleIdentity(vec!["mode"]))
@@ -404,8 +431,10 @@ fn dependency_baseline_filter_matches_path_before_package_name() {
         ..Default::default()
     };
     let baseline = BaselineData {
-        unused_dependencies: vec!["packages/app-a/package.json:lodash-es".to_string()],
-        ..BaselineData::legacy_from_results(&AnalysisResults::default(), root)
+        unused_dependencies: vec![
+            "unused-dependency:packages/app-a/package.json:lodash-es".to_string(),
+        ],
+        ..BaselineData::from_results(&AnalysisResults::default(), root)
     };
 
     let filtered = filter_new_issues(results, &baseline, root);
@@ -415,30 +444,6 @@ fn dependency_baseline_filter_matches_path_before_package_name() {
         filtered.unused_dependencies[0].dep.path,
         PathBuf::from("/repo/packages/app-b/package.json")
     );
-}
-
-#[test]
-fn dependency_baseline_filter_supports_legacy_package_only_keys() {
-    let root = Path::new("/repo");
-    let results = AnalysisResults {
-        unused_dependencies: vec![UnusedDependencyFinding::with_actions(UnusedDependency {
-            package_name: "lodash-es".to_string(),
-            location: DependencyLocation::Dependencies,
-            path: PathBuf::from("/repo/packages/app/package.json"),
-            line: 5,
-            used_in_workspaces: Vec::new(),
-            declared_and_imported_in: Vec::new(),
-        })],
-        ..Default::default()
-    };
-    let baseline = BaselineData {
-        unused_dependencies: vec!["lodash-es".to_string()],
-        ..BaselineData::legacy_from_results(&AnalysisResults::default(), root)
-    };
-
-    let filtered = filter_new_issues(results, &baseline, root);
-
-    assert!(filtered.unused_dependencies.is_empty());
 }
 
 #[test]
@@ -533,292 +538,6 @@ fn normalized_clone_group_key(group: &CloneGroup) -> String {
 }
 
 #[test]
-fn clone_group_key_is_sorted() {
-    let root = Path::new("/project");
-    let group_ab = make_clone_group(vec![
-        ("/project/src/a.ts", 1, 10),
-        ("/project/src/b.ts", 5, 15),
-    ]);
-    let group_ba = make_clone_group(vec![
-        ("/project/src/b.ts", 5, 15),
-        ("/project/src/a.ts", 1, 10),
-    ]);
-    assert_eq!(
-        clone_group_key(&group_ab, root),
-        clone_group_key(&group_ba, root),
-        "key should be stable regardless of instance order"
-    );
-}
-
-/// The key list is what separates a foreign file from a legitimately empty
-/// baseline, so a field added to the format without a key here would make
-/// its own saved baseline read as foreign.
-///
-/// `kind` is compared out rather than added: it is the one key every format
-/// writes, so listing it would make each format declare all three and turn
-/// the key fallback into a coin flip for files that carry no `kind`.
-#[test]
-fn the_declared_keys_are_every_key_each_format_writes() {
-    let duplication = DuplicationBaselineData {
-        scope_reasons: Vec::new(),
-        kind: Some(BaselineKind::Dupes),
-        clone_groups: vec!["src/a.ts:1-10".to_owned()],
-        clone_fingerprints: vec!["abc".to_owned()],
-        normalized_clone_fingerprints: vec!["def".to_owned()],
-    };
-    assert_eq!(
-        serialized_keys_without_kind(&duplication),
-        DuplicationBaselineData::DECLARED_KEYS
-    );
-
-    let counts: HealthFindingCountMap = std::iter::once((
-        "src/a.ts".to_owned(),
-        std::iter::once(("complexity".to_owned(), HealthBaselineCount { count: 1 })).collect(),
-    ))
-    .collect();
-    let health = HealthBaselineData {
-        scope_reasons: Vec::new(),
-        kind: Some(BaselineKind::Health),
-        findings: vec!["src/a.ts:run:1".to_owned()],
-        finding_counts: counts.clone(),
-        identity_finding_counts: counts,
-        runtime_coverage_findings: vec!["src/a.ts:run".to_owned()],
-        runtime_coverage_source_hashes: vec!["src/a.ts\0run\0hash".to_owned()],
-        target_keys: vec!["src/a.ts:complexity".to_owned()],
-        file_lines_categories: false,
-    };
-    assert_eq!(
-        serialized_keys_without_kind(&health),
-        HealthBaselineData::DECLARED_KEYS
-    );
-
-    for list in [
-        DuplicationBaselineData::DECLARED_KEYS,
-        HealthBaselineData::DECLARED_KEYS,
-        BaselineData::REQUIRED_KEYS,
-    ] {
-        assert!(
-            !list.contains(&"kind"),
-            "no format may declare the key every format writes: {list:?}"
-        );
-    }
-}
-
-/// The five keys the dead-code format cannot load without, which is what
-/// makes "carries none of them" a safe reading of "not a dead-code
-/// baseline". Derived from the format rather than restated, so a field that
-/// loses its serde default has to be listed.
-#[test]
-fn the_required_dead_code_keys_are_the_ones_without_a_serde_default() {
-    let json = serde_json::to_string(&BaselineData::from_results(
-        &crate::results::AnalysisResults::default(),
-        Path::new("/project"),
-    ))
-    .expect("baseline serializes");
-    let serde_json::Value::Object(object) =
-        serde_json::from_str::<serde_json::Value>(&json).expect("object")
-    else {
-        panic!("a baseline serializes as an object");
-    };
-
-    for key in object.keys() {
-        let mut without = object.clone();
-        without.remove(key);
-        let loads =
-            serde_json::from_value::<BaselineData>(serde_json::Value::Object(without)).is_ok();
-        assert_eq!(
-            !loads,
-            BaselineData::REQUIRED_KEYS.contains(&key.as_str()),
-            "REQUIRED_KEYS must list exactly the keys a load cannot do without, and {key} \
-                 disagrees"
-        );
-    }
-}
-
-#[test]
-fn every_saved_baseline_names_the_command_that_wrote_it() {
-    let dead_code = serde_json::to_string(&BaselineData::from_results(
-        &crate::results::AnalysisResults::default(),
-        Path::new("/project"),
-    ))
-    .expect("baseline serializes");
-    let dupes = serde_json::to_string(&DuplicationBaselineData::from_report(
-        &make_duplication_report(Vec::new()),
-        Path::new("/project"),
-    ))
-    .expect("baseline serializes");
-    let health = serde_json::to_string(&HealthBaselineData::from_findings(
-        &[],
-        &[],
-        &[],
-        Path::new("/project"),
-    ))
-    .expect("baseline serializes");
-
-    for (json, kind) in [
-        (&dead_code, BaselineKind::DeadCode),
-        (&dupes, BaselineKind::Dupes),
-        (&health, BaselineKind::Health),
-    ] {
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(json).expect("object")["kind"],
-            serde_json::json!(kind.as_str()),
-            "a saved baseline states which command wrote it: {json}"
-        );
-        assert_eq!(classify_baseline_file(json, kind), BaselineFileKind::Own);
-        for other in [
-            BaselineKind::DeadCode,
-            BaselineKind::Dupes,
-            BaselineKind::Health,
-        ] {
-            if other == kind {
-                continue;
-            }
-            assert_eq!(
-                classify_baseline_file(json, other),
-                BaselineFileKind::Foreign(kind.as_str().to_owned()),
-                "and every other command reads it as that command's: {json}"
-            );
-        }
-    }
-}
-
-/// A baseline saved by the previous release carries no `kind`, so the keys
-/// decide, which is exactly today's behaviour and must stay it.
-#[test]
-fn a_baseline_without_a_kind_is_classified_by_its_keys() {
-    let dupes = r#"{"clone_groups":[],"clone_fingerprints":[],"normalized_clone_fingerprints":[]}"#;
-    let health = r#"{"runtime_coverage_findings":[],"target_keys":[]}"#;
-    let dead_code = r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
-
-    for (json, own) in [
-        (dupes, BaselineKind::Dupes),
-        (health, BaselineKind::Health),
-        (dead_code, BaselineKind::DeadCode),
-    ] {
-        assert_eq!(classify_baseline_file(json, own), BaselineFileKind::Own);
-        for other in [
-            BaselineKind::DeadCode,
-            BaselineKind::Dupes,
-            BaselineKind::Health,
-        ] {
-            if other == own {
-                continue;
-            }
-            assert_eq!(
-                classify_baseline_file(json, other),
-                BaselineFileKind::Unrecognised,
-                "a file with no kind and none of this format's keys is unrecognised, not \
-                     attributed to a command it never named: {json}"
-            );
-        }
-    }
-}
-
-/// Only the file's own statement is trusted. A `kind` a newer fallow writes
-/// must read as another command's file rather than as a parse error, and a
-/// `kind` that is not a string is no statement at all.
-#[test]
-fn an_unreadable_kind_never_becomes_a_parse_error() {
-    assert_eq!(
-        classify_baseline_file(r#"{"kind":"security"}"#, BaselineKind::Dupes),
-        BaselineFileKind::Foreign("security".to_owned())
-    );
-    assert_eq!(
-        classify_baseline_file(r#"{"kind":7,"clone_groups":[]}"#, BaselineKind::Dupes),
-        BaselineFileKind::Own
-    );
-    assert_eq!(
-        classify_baseline_file("[]", BaselineKind::Dupes),
-        BaselineFileKind::NotAnObject
-    );
-    assert_eq!(
-        classify_baseline_file("not json", BaselineKind::DeadCode),
-        BaselineFileKind::NotAnObject
-    );
-    assert!(
-        serde_json::from_str::<DuplicationBaselineData>(r#"{"kind":"security"}"#).is_ok(),
-        "a kind only a newer fallow writes must not break a load"
-    );
-}
-
-#[test]
-fn a_save_is_refused_only_over_another_commands_baseline() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("baseline.json");
-
-    assert!(
-        refuse_baseline_kind_overwrite(&path, BaselineKind::Dupes).is_none(),
-        "there is nothing to destroy yet"
-    );
-
-    std::fs::write(
-        &path,
-        serde_json::to_string(&DuplicationBaselineData::from_report(
-            &make_duplication_report(Vec::new()),
-            Path::new("/project"),
-        ))
-        .expect("baseline serializes"),
-    )
-    .expect("write");
-    assert!(
-        refuse_baseline_kind_overwrite(&path, BaselineKind::Dupes).is_none(),
-        "re-saving over its own file is the documented workflow"
-    );
-    let message = refuse_baseline_kind_overwrite(&path, BaselineKind::Health)
-        .expect("a health save over a duplication baseline is refused");
-    assert!(message.contains("`fallow dupes`"), "{message}");
-    assert!(message.contains("`fallow health`"), "{message}");
-    assert!(message.contains(&path.display().to_string()), "{message}");
-
-    std::fs::write(&path, "{}").expect("write");
-    assert!(
-        refuse_baseline_kind_overwrite(&path, BaselineKind::Health).is_none(),
-        "a file with nothing to identify it carries no claim to protect"
-    );
-}
-
-fn serialized_keys_without_kind<T: serde::Serialize>(value: &T) -> Vec<String> {
-    let serde_json::Value::Object(object) =
-        serde_json::to_value(value).expect("baseline serializes")
-    else {
-        panic!("a baseline serializes as an object");
-    };
-    object
-        .keys()
-        .filter(|key| key.as_str() != "kind")
-        .cloned()
-        .collect()
-}
-
-#[test]
-fn a_baseline_saved_from_a_clean_project_still_declares_its_format() {
-    let empty =
-        serde_json::to_string(&DuplicationBaselineData::default()).expect("baseline serializes");
-
-    assert!(
-        declares_baseline_format(&empty, DuplicationBaselineData::DECLARED_KEYS),
-        "an empty duplication baseline is still a duplication baseline: {empty}"
-    );
-    assert!(
-        !declares_baseline_format(&empty, HealthBaselineData::DECLARED_KEYS),
-        "and it is not a health one: {empty}"
-    );
-    assert!(!declares_baseline_format(
-        "{}",
-        HealthBaselineData::DECLARED_KEYS
-    ));
-    assert!(!declares_baseline_format(
-        "[]",
-        HealthBaselineData::DECLARED_KEYS
-    ));
-    assert!(!declares_baseline_format(
-        "not json",
-        HealthBaselineData::DECLARED_KEYS
-    ));
-}
-
-#[test]
 fn filter_new_clone_groups_matches_shifted_clone() {
     let root = Path::new("/project");
     let baseline_report = make_duplication_report(vec![make_clone_group_with_fragment(
@@ -898,37 +617,6 @@ fn filter_new_clone_groups_reports_extra_copy() {
 }
 
 #[test]
-fn filter_new_clone_groups_reads_legacy_baseline() {
-    let root = Path::new("/project");
-    let legacy_json = r#"{"clone_groups":["src/a.ts:10-20|src/b.ts:30-40"]}"#;
-    let baseline: DuplicationBaselineData = serde_json::from_str(legacy_json).unwrap();
-    assert_eq!(baseline.entry_count(), 1);
-
-    let unchanged = make_duplication_report(vec![make_clone_group_with_fragment(
-        "const total = a + b;",
-        vec![("/project/src/a.ts", 10, 20), ("/project/src/b.ts", 30, 40)],
-    )]);
-    assert!(
-        filter_new_clone_groups(unchanged, &baseline, root)
-            .clone_groups
-            .is_empty(),
-        "a legacy baseline still matches on locations"
-    );
-
-    let shifted = make_duplication_report(vec![make_clone_group_with_fragment(
-        "const total = a + b;",
-        vec![("/project/src/a.ts", 18, 28), ("/project/src/b.ts", 30, 40)],
-    )]);
-    assert_eq!(
-        filter_new_clone_groups(shifted, &baseline, root)
-            .clone_groups
-            .len(),
-        1,
-        "legacy behavior is unchanged: a shift stops matching"
-    );
-}
-
-#[test]
 fn clone_group_fingerprint_key_survives_file_rename() {
     let before = make_clone_group_with_fragment(
         "const total = a + b;",
@@ -963,37 +651,6 @@ fn clone_group_fingerprint_key_does_not_follow_representative_order() {
         normalized_clone_group_key(&before),
         normalized_clone_group_key(&after),
         "normalized group identity is independent of representative order"
-    );
-}
-
-#[test]
-fn filter_new_clone_groups_matches_legacy_raw_fingerprint_key() {
-    let root = Path::new("/project");
-    let group = make_clone_group_with_fragment(
-        "const total = a + b;",
-        vec![("/project/src/a.ts", 10, 20), ("/project/src/b.ts", 30, 40)],
-    );
-    let legacy_key = legacy_clone_group_fingerprint_key(&group);
-    let baseline = DuplicationBaselineData {
-        scope_reasons: Vec::new(),
-        kind: None,
-        clone_groups: Vec::new(),
-        clone_fingerprints: vec![legacy_key.clone()],
-        normalized_clone_fingerprints: Vec::new(),
-    };
-
-    let filtered = filter_new_clone_groups(
-        make_duplication_report(vec![group.clone()]),
-        &baseline,
-        root,
-    );
-    assert!(filtered.clone_groups.is_empty());
-
-    let current = DuplicationBaselineData::from_report(&make_duplication_report(vec![group]), root);
-    assert_eq!(current.clone_fingerprints, vec![legacy_key]);
-    assert_ne!(
-        current.normalized_clone_fingerprints,
-        current.clone_fingerprints
     );
 }
 
@@ -1069,7 +726,7 @@ fn filter_new_health_findings(
     baseline: &HealthBaselineData,
     root: &Path,
 ) -> Vec<fallow_output::ComplexityViolation> {
-    super::filter_new_health_findings(findings, baseline, root, HealthBaselineMode::Count)
+    super::filter_new_health_findings(findings, baseline, root, HealthBaselineMode::Identity)
 }
 
 fn make_health_finding(root: &Path, name: &str, line: u32) -> fallow_output::ComplexityViolation {
@@ -1115,13 +772,12 @@ fn health_baseline_roundtrip() {
     let baseline = HealthBaselineData::from_findings(&findings, &[], &[], &root);
     let json = serde_json::to_string(&baseline).unwrap();
     let deserialized: HealthBaselineData = serde_json::from_str(&json).unwrap();
-    assert_eq!(deserialized.findings, baseline.findings);
-    assert_eq!(baseline.findings, Vec::<String>::new());
     assert_eq!(
-        deserialized.finding_counts["src/utils.ts"]["complexity_high"].count,
+        deserialized.identity_finding_counts["src/utils.ts\0parseExpression"]["complexity_high"]
+            .count,
         1
     );
-    assert!(!json.contains("parseExpression"));
+    assert!(json.contains("parseExpression"));
 }
 
 #[test]
@@ -1156,7 +812,7 @@ fn health_baseline_filters_shifted_lines_with_same_category_count() {
 }
 
 #[test]
-fn health_baseline_reports_full_category_when_count_increases() {
+fn health_baseline_reports_only_the_added_function() {
     let root = PathBuf::from("/project");
     let baseline = HealthBaselineData::from_findings(
         &[make_health_finding(&root, "parseExpression", 42)],
@@ -1172,29 +828,8 @@ fn health_baseline_reports_full_category_when_count_increases() {
         &baseline,
         &root,
     );
-    assert_eq!(filtered.len(), 2);
-}
-
-#[test]
-fn health_baseline_legacy_findings_still_load() {
-    let root = PathBuf::from("/project");
-    let baseline = HealthBaselineData {
-        scope_reasons: Vec::new(),
-        kind: None,
-        findings: vec!["src/utils.ts:parseExpression:42".to_owned()],
-        finding_counts: BTreeMap::new(),
-        identity_finding_counts: BTreeMap::new(),
-        target_keys: vec![],
-        file_lines_categories: false,
-        runtime_coverage_findings: vec![],
-        runtime_coverage_source_hashes: vec![],
-    };
-    let filtered = filter_new_health_findings(
-        vec![make_health_finding(&root, "parseExpression", 42)],
-        &baseline,
-        &root,
-    );
-    assert!(filtered.is_empty());
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].name, "newFunction");
 }
 
 #[test]
@@ -1268,69 +903,6 @@ fn health_baseline_slot_of_a_fixed_function_does_not_accept_a_long_file() {
         filtered[0].exceeded,
         fallow_output::ExceededThreshold::FileLines
     );
-}
-
-/// The function finding and the long file of a baseline that the previous
-/// release saved: it counts both as `complexity_moderate`.
-fn file_lines_baseline_findings(root: &Path) -> Vec<fallow_output::ComplexityViolation> {
-    let moderate = |name: &str, line: u32, exceeded| {
-        make_health_finding_with(
-            root,
-            name,
-            line,
-            exceeded,
-            fallow_output::FindingSeverity::Moderate,
-        )
-    };
-    vec![
-        moderate("parse", 10, fallow_output::ExceededThreshold::Both),
-        moderate(
-            fallow_output::FILE_LINES_FINDING_NAME,
-            1,
-            fallow_output::ExceededThreshold::FileLines,
-        ),
-    ]
-}
-
-#[test]
-fn health_baseline_saved_before_file_lines_categories_still_accepts_its_long_files() {
-    let root = PathBuf::from("/project");
-    let file_bucket = format!("src/utils.ts\0{}", fallow_output::FILE_LINES_FINDING_NAME);
-    let legacy: HealthBaselineData = serde_json::from_value(serde_json::json!({
-        "kind": "health",
-        "finding_counts": { "src/utils.ts": { "complexity_moderate": { "count": 2 } } },
-        "identity_finding_counts": {
-            "src/utils.ts\u{0}parse": { "complexity_moderate": { "count": 1 } },
-            file_bucket: { "complexity_moderate": { "count": 1 } },
-        },
-    }))
-    .unwrap();
-    let findings = file_lines_baseline_findings(&root);
-    for mode in [HealthBaselineMode::Count, HealthBaselineMode::Identity] {
-        let filtered = super::filter_new_health_findings(findings.clone(), &legacy, &root, mode);
-        assert!(filtered.is_empty(), "{mode:?}: {filtered:?}");
-        let overlap = legacy.overlap_entries(&findings, &root, mode);
-        assert_eq!(overlap.matched, 2, "{mode:?}");
-    }
-}
-
-#[test]
-fn health_baseline_save_records_file_lines_categories() {
-    let root = PathBuf::from("/project");
-    let findings = file_lines_baseline_findings(&root);
-    let saved = HealthBaselineData::from_findings(&findings, &[], &[], &root)
-        .with_identity(&findings, &root);
-    let json = serde_json::to_value(&saved).unwrap();
-    assert_eq!(json["file_lines_categories"], true);
-    assert_eq!(
-        json["finding_counts"]["src/utils.ts"]["file_lines_moderate"]["count"],
-        1
-    );
-    let reloaded: HealthBaselineData = serde_json::from_value(json).unwrap();
-    for mode in [HealthBaselineMode::Count, HealthBaselineMode::Identity] {
-        let filtered = super::filter_new_health_findings(findings.clone(), &reloaded, &root, mode);
-        assert!(filtered.is_empty(), "{mode:?}: {filtered:?}");
-    }
 }
 
 #[test]
@@ -1411,7 +983,7 @@ fn health_baseline_overlap_counts_partial_category_overflow() {
             make_health_finding(&root, "newFunction", 100),
         ],
         &root,
-        HealthBaselineMode::Count,
+        HealthBaselineMode::Identity,
     );
     assert_eq!(overlap.matched, 1);
     assert_eq!(overlap.moved, 0);
@@ -1422,7 +994,7 @@ fn identity_baseline(
     findings: &[fallow_output::ComplexityViolation],
     root: &Path,
 ) -> HealthBaselineData {
-    HealthBaselineData::from_findings(findings, &[], &[], root).with_identity(findings, root)
+    HealthBaselineData::from_findings(findings, &[], &[], root)
 }
 
 #[test]
@@ -1430,11 +1002,6 @@ fn health_identity_baseline_reports_replacement_hotspot() {
     let root = PathBuf::from("/project");
     let baseline = identity_baseline(&[make_health_finding(&root, "firstHotspot", 3)], &root);
     let replacement = vec![make_health_finding(&root, "replacementHotspot", 3)];
-
-    assert!(
-        filter_new_health_findings(replacement.clone(), &baseline, &root).is_empty(),
-        "count mode keeps the per-file allowance and suppresses the replacement"
-    );
 
     let filtered = super::filter_new_health_findings(
         replacement,
@@ -1504,31 +1071,19 @@ fn health_identity_baseline_reports_added_finding_for_known_function() {
     assert_eq!(filtered[0].name, "parseStatement");
 }
 
-#[test]
-fn health_identity_buckets_are_written_only_in_identity_mode() {
-    let root = PathBuf::from("/project");
-    let findings = [make_health_finding(&root, "parseExpression", 42)];
-    let count_only = HealthBaselineData::from_findings(&findings, &[], &[], &root);
-    let json = serde_json::to_string(&count_only).unwrap();
-    assert!(!json.contains("identity_finding_counts"));
-    assert!(count_only.lacks_identity_data());
-
-    let identity = identity_baseline(&findings, &root);
-    assert!(!identity.lacks_identity_data());
-    assert_eq!(
-        identity.identity_finding_counts["src/utils.ts\0parseExpression"]["complexity_high"].count,
-        1
-    );
-    assert!(
-        !identity.finding_counts.is_empty(),
-        "an identity baseline stays readable in count mode"
-    );
-}
-
 fn moved_finding(root: &Path, path: &str, name: &str) -> fallow_output::ComplexityViolation {
     let mut finding = make_health_finding(root, name, 42);
     finding.path = root.join(path);
     finding
+}
+
+#[test]
+fn file_length_findings_do_not_follow_unrelated_files() {
+    let root = Path::new("/project");
+    let file = |path| moved_finding(root, path, fallow_output::FILE_LINES_FINDING_NAME);
+    let baseline = identity_baseline(&[file("old.ts")], root);
+    let filtered = filter_new_health_findings(vec![file("new.ts")], &baseline, root);
+    assert_eq!(filtered.len(), 1);
 }
 
 #[test]
@@ -1627,201 +1182,6 @@ fn health_identity_move_is_not_followed_for_anonymous_functions() {
     assert_eq!(filtered.len(), 1);
 }
 
-#[test]
-fn health_identity_placeholder_allowance_covers_new_context_names() {
-    let root = PathBuf::from("/project");
-    let baseline = identity_baseline(
-        &[
-            make_health_finding(&root, "<anonymous>", 10),
-            make_health_finding(&root, "<arrow>", 20),
-        ],
-        &root,
-    );
-    let current = vec![
-        make_health_finding(&root, "fetchIssue", 10),
-        make_health_finding(&root, "Command.make(\"setup\")", 20),
-    ];
-    let filtered = super::filter_new_health_findings(
-        current.clone(),
-        &baseline,
-        &root,
-        HealthBaselineMode::Identity,
-    );
-    assert!(filtered.is_empty(), "{filtered:?}");
-    let overlap = baseline.overlap_entries(&current, &root, HealthBaselineMode::Identity);
-    assert_eq!(overlap.matched, 2);
-    assert_eq!(overlap.moved, 0);
-}
-
-#[test]
-fn health_identity_placeholder_allowance_gives_only_unused_count() {
-    let root = PathBuf::from("/project");
-    let baseline = identity_baseline(&[make_health_finding(&root, "<anonymous>", 10)], &root);
-    let filtered = super::filter_new_health_findings(
-        vec![
-            make_health_finding(&root, "<anonymous>", 10),
-            make_health_finding(&root, "newHotspot", 30),
-        ],
-        &baseline,
-        &root,
-        HealthBaselineMode::Identity,
-    );
-    assert_eq!(filtered.len(), 1);
-    assert_eq!(filtered[0].name, "newHotspot");
-}
-
-#[test]
-fn health_identity_placeholder_allowance_stays_in_its_file() {
-    let root = PathBuf::from("/project");
-    let baseline = identity_baseline(&[make_health_finding(&root, "<anonymous>", 10)], &root);
-    let filtered = super::filter_new_health_findings(
-        vec![moved_finding(&root, "src/other.ts", "fetchIssue")],
-        &baseline,
-        &root,
-        HealthBaselineMode::Identity,
-    );
-    assert_eq!(filtered.len(), 1);
-}
-
-#[test]
-fn health_identity_placeholder_allowance_tops_up_a_known_name() {
-    let root = PathBuf::from("/project");
-    // The wrapper `load` was a finding, and the generator that it returns
-    // was `<anonymous>`. Both now carry `load`.
-    let baseline = identity_baseline(
-        &[
-            make_health_finding(&root, "<anonymous>", 10),
-            make_health_finding(&root, "load", 30),
-        ],
-        &root,
-    );
-    let current = vec![
-        make_health_finding(&root, "load", 10),
-        make_health_finding(&root, "load", 30),
-    ];
-    let filtered = super::filter_new_health_findings(
-        current.clone(),
-        &baseline,
-        &root,
-        HealthBaselineMode::Identity,
-    );
-    assert!(filtered.is_empty(), "{filtered:?}");
-    let overlap = baseline.overlap_entries(&current, &root, HealthBaselineMode::Identity);
-    assert_eq!(overlap.matched, 2);
-}
-
-#[test]
-fn health_identity_placeholder_allowance_is_not_shared_twice() {
-    let root = PathBuf::from("/project");
-    let baseline = identity_baseline(&[make_health_finding(&root, "<anonymous>", 10)], &root);
-    let filtered = super::filter_new_health_findings(
-        vec![
-            make_health_finding(&root, "alpha", 10),
-            make_health_finding(&root, "beta", 30),
-        ],
-        &baseline,
-        &root,
-        HealthBaselineMode::Identity,
-    );
-    assert_eq!(filtered.len(), 1, "one placeholder covers one finding");
-}
-
-#[test]
-fn health_count_baseline_does_not_follow_file_moves() {
-    let root = PathBuf::from("/project");
-    let baseline = HealthBaselineData::from_findings(
-        &[make_health_finding(&root, "parseExpression", 42)],
-        &[],
-        &[],
-        &root,
-    );
-    let filtered = filter_new_health_findings(
-        vec![moved_finding(
-            &root,
-            "src/parser/utils.ts",
-            "parseExpression",
-        )],
-        &baseline,
-        &root,
-    );
-    assert_eq!(filtered.len(), 1);
-}
-
-#[test]
-fn health_identity_data_is_absent_for_legacy_and_empty_baselines() {
-    let legacy = HealthBaselineData {
-        scope_reasons: Vec::new(),
-        findings: vec!["src/utils.ts:parseExpression:42".to_string()],
-        ..HealthBaselineData::default()
-    };
-    assert!(legacy.lacks_identity_data());
-    assert!(!HealthBaselineData::default().lacks_identity_data());
-}
-
-#[test]
-fn circular_dep_key_different_files_different_keys() {
-    use crate::results::CircularDependency;
-
-    let dep1 = CircularDependencyFinding::with_actions(CircularDependency {
-        files: vec![PathBuf::from("src/a.ts"), PathBuf::from("src/b.ts")],
-        length: 2,
-        line: 1,
-        col: 0,
-        edges: Vec::new(),
-        is_cross_package: false,
-    });
-    let dep2 = CircularDependencyFinding::with_actions(CircularDependency {
-        files: vec![PathBuf::from("src/a.ts"), PathBuf::from("src/c.ts")],
-        length: 2,
-        line: 1,
-        col: 0,
-        edges: Vec::new(),
-        is_cross_package: false,
-    });
-    assert_ne!(
-        super::circular_dep_key(&dep1.cycle, Path::new("")),
-        super::circular_dep_key(&dep2.cycle, Path::new("")),
-    );
-}
-
-#[test]
-fn circular_dep_key_three_files_order_independent() {
-    use crate::results::CircularDependency;
-
-    let dep_abc = CircularDependencyFinding::with_actions(CircularDependency {
-        files: vec![
-            PathBuf::from("src/a.ts"),
-            PathBuf::from("src/b.ts"),
-            PathBuf::from("src/c.ts"),
-        ],
-        length: 3,
-        line: 1,
-        col: 0,
-        edges: Vec::new(),
-        is_cross_package: false,
-    });
-    let dep_cab = CircularDependencyFinding::with_actions(CircularDependency {
-        files: vec![
-            PathBuf::from("src/c.ts"),
-            PathBuf::from("src/a.ts"),
-            PathBuf::from("src/b.ts"),
-        ],
-        length: 3,
-        line: 1,
-        col: 0,
-        edges: Vec::new(),
-        is_cross_package: false,
-    });
-    assert_eq!(
-        super::circular_dep_key(&dep_abc.cycle, Path::new("")),
-        super::circular_dep_key(&dep_cab.cycle, Path::new("")),
-    );
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "test fixture; linear setup/assert, length is not a maintainability concern"
-)]
 fn make_full_results() -> AnalysisResults {
     use crate::results::*;
     use crate::source::MemberKind;
@@ -2020,8 +1380,8 @@ fn filter_removes_all_extended_baseline_issues() {
 fn filter_keeps_new_circular_deps() {
     use crate::results::CircularDependency;
     let baseline = BaselineData {
-        circular_dependencies: vec!["src/a.ts->src/b.ts".to_string()],
-        ..BaselineData::legacy_from_results(&AnalysisResults::default(), Path::new(""))
+        circular_dependencies: vec!["circular-dependency:src/a.ts|src/b.ts".to_string()],
+        ..BaselineData::from_results(&AnalysisResults::default(), Path::new(""))
     };
     let mut results = AnalysisResults::default();
     results
@@ -2112,27 +1472,17 @@ fn package_cycles_round_trip_through_the_baseline() {
     ));
     let filtered = filter_new_issues(results, &baseline, Path::new(""));
     assert_eq!(filtered.package_cycles.len(), 1);
-
-    // A legacy baseline keeps its package-name key form and still matches.
-    let mut saved = AnalysisResults::default();
-    saved
-        .package_cycles
-        .push(cycle(&["@x/a", "@x/b"], "packages/a/src/x.ts"));
-    let legacy = BaselineData::legacy_from_results(&saved, Path::new(""));
-    assert_eq!(legacy.package_cycles, vec!["@x/a->@x/b"]);
-    let filtered = filter_new_issues(saved, &legacy, Path::new(""));
-    assert!(filtered.package_cycles.is_empty());
 }
 
 #[test]
 fn filter_keeps_new_boundary_violations() {
     use crate::results::BoundaryViolation;
     let baseline = BaselineData {
-        boundary_violations: vec!["src/a.ts->src/b.ts".to_string()],
+        boundary_violations: vec!["boundary-violation:src/a.ts:src/b.ts".to_string()],
         boundary_coverage_violations: vec![],
         boundary_call_violations: vec![],
         policy_violations: vec![],
-        ..BaselineData::legacy_from_results(&AnalysisResults::default(), Path::new(""))
+        ..BaselineData::from_results(&AnalysisResults::default(), Path::new(""))
     };
     let mut results = AnalysisResults::default();
     results
@@ -2200,65 +1550,6 @@ fn health_targets_baseline_filters_known() {
     assert_eq!(filtered[0].path, root.join("src/new-issue.ts"));
 }
 
-#[test]
-fn duplicate_export_key_is_sorted() {
-    use crate::results::{DuplicateExport, DuplicateLocation};
-    let dup_ab = DuplicateExport {
-        export_name: "foo".to_string(),
-        locations: vec![
-            DuplicateLocation {
-                path: PathBuf::from("src/a.ts"),
-                line: 1,
-                col: 0,
-            },
-            DuplicateLocation {
-                path: PathBuf::from("src/b.ts"),
-                line: 5,
-                col: 0,
-            },
-        ],
-    };
-    let dup_ba = DuplicateExport {
-        export_name: "foo".to_string(),
-        locations: vec![
-            DuplicateLocation {
-                path: PathBuf::from("src/b.ts"),
-                line: 5,
-                col: 0,
-            },
-            DuplicateLocation {
-                path: PathBuf::from("src/a.ts"),
-                line: 1,
-                col: 0,
-            },
-        ],
-    };
-    assert_eq!(
-        super::duplicate_export_key(&dup_ab, Path::new("")),
-        super::duplicate_export_key(&dup_ba, Path::new("")),
-    );
-}
-
-#[test]
-fn boundary_violation_key_format() {
-    use crate::results::BoundaryViolation;
-    let v = BoundaryViolation {
-        from_path: PathBuf::from("src/ui/btn.ts"),
-        to_path: PathBuf::from("src/db/query.ts"),
-        from_zone: "ui".to_string(),
-        to_zone: "db".to_string(),
-        import_specifier: "../db/query".to_string(),
-        line: 1,
-        col: 0,
-        via_path: None,
-        reason: fallow_types::results::BoundaryViolationReason::DisallowedZone,
-        public_files: vec![],
-    };
-    let key = super::boundary_violation_key(&v, Path::new(""));
-    assert_eq!(key, "src/ui/btn.ts->src/db/query.ts");
-}
-
-/// Build results with absolute paths rooted at the given prefix.
 fn make_absolute_results(root: &str) -> AnalysisResults {
     use crate::results::*;
     use crate::source::MemberKind;
@@ -2467,11 +1758,6 @@ fn stale_suppression_baseline_keys_include_missing_reason_state() {
             "stale-suppression:src/file.ts:comment:unused-export:line",
         ]
     );
-
-    let mut legacy_baseline = BaselineData::legacy_from_results(&AnalysisResults::default(), root);
-    legacy_baseline.stale_suppressions = vec!["src/file.ts:1".to_string()];
-    let filtered = filter_new_issues(results, &legacy_baseline, root);
-    assert!(filtered.stale_suppressions.is_empty());
 }
 
 fn runtime_finding(
@@ -2506,23 +1792,6 @@ fn runtime_finding(
 }
 
 #[test]
-fn legacy_prod_baseline_still_suppresses_finding() {
-    let baseline = HealthBaselineData {
-        scope_reasons: Vec::new(),
-        runtime_coverage_findings: vec!["fallow:prod:deadbeef".to_owned()],
-        ..HealthBaselineData::default()
-    };
-    let findings = vec![runtime_finding(
-        "fallow:prod:deadbeef",
-        Some("fallow:fn:00000001"),
-        14,
-        None,
-    )];
-    let filtered = filter_new_runtime_coverage_findings(findings, &baseline, Path::new("/repo"));
-    assert!(filtered.is_empty(), "legacy prod id must still suppress");
-}
-
-#[test]
 fn source_hash_baseline_survives_line_move() {
     let root = Path::new("/repo");
     let baselined = runtime_finding(
@@ -2550,9 +1819,8 @@ fn source_hash_baseline_survives_line_move() {
 #[test]
 fn unbaselined_finding_is_reported() {
     let baseline = HealthBaselineData {
-        scope_reasons: Vec::new(),
         runtime_coverage_findings: vec!["fallow:fn:00000001".to_owned()],
-        ..HealthBaselineData::default()
+        ..HealthBaselineData::from_findings(&[], &[], &[], Path::new("/repo"))
     };
     let findings = vec![runtime_finding(
         "fallow:prod:abc1234d",
@@ -2734,36 +2002,6 @@ fn saved_baseline_declares_the_dc1_identity_and_canonical_keys() {
 }
 
 #[test]
-fn legacy_baseline_still_matches_its_exact_keys() {
-    let root = PathBuf::from("/project");
-    let legacy: BaselineData = serde_json::from_value(serde_json::json!({
-        "unused_files": [],
-        "unused_exports": ["src/utils.ts:helper"],
-        "unused_types": [],
-        "unused_dependencies": [],
-        "unused_dev_dependencies": [],
-        "stale_suppressions": ["stale-suppression:src/flags.ts:3"],
-        "misplaced_directives": ["src/action.ts:5:use server"]
-    }))
-    .unwrap();
-
-    let unshifted = filter_new_issues(line_free_results(&root, 0, None), &legacy, &root);
-    let shifted = filter_new_issues(line_free_results(&root, 1, None), &legacy, &root);
-
-    assert_eq!(
-        unshifted.total_issues(),
-        0,
-        "a legacy key matches its old form"
-    );
-    assert!(shifted.unused_exports.is_empty());
-    assert_eq!(
-        shifted.stale_suppressions.len() + shifted.misplaced_directives.len(),
-        2,
-        "a legacy key that holds a line matches only that line"
-    );
-}
-
-#[test]
 fn a_baseline_with_an_unknown_identity_is_refused() {
     let root = PathBuf::from("/project");
     let mut results = line_free_results(&root, 0, None);
@@ -2782,11 +2020,12 @@ fn a_baseline_with_an_unknown_identity_is_refused() {
         &content,
         &root,
         &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+        Default::default(),
         false,
     );
 
     assert!(
-        matches!(outcome, Err(DeadCodeBaselineError::Parse(ref message)) if message.contains("dc9")),
+        matches!(outcome, Err(DeadCodeBaselineError::Parse(ref message)) if message.contains("fallow migrate")),
         "{outcome:?}"
     );
 }
@@ -2794,13 +2033,15 @@ fn a_baseline_with_an_unknown_identity_is_refused() {
 #[test]
 fn saved_scope_reasons_reads_only_a_string_array() {
     assert_eq!(
-        saved_scope_reasons(r#"{"scope_reasons":["package-baselines","production"]}"#),
+        saved_scope_reasons(r#"{"deadCode":{"scope_reasons":["package-baselines","production"]}}"#),
         ["package-baselines", "production"]
     );
     assert!(saved_scope_reasons(r#"{"unused_files":[]}"#).is_empty());
-    assert!(saved_scope_reasons(r#"{"scope_reasons":"package-baselines"}"#).is_empty());
+    assert!(
+        saved_scope_reasons(r#"{"deadCode":{"scope_reasons":"package-baselines"}}"#).is_empty()
+    );
     assert_eq!(
-        saved_scope_reasons(r#"{"scope_reasons":["diff",7,null]}"#),
+        saved_scope_reasons(r#"{"deadCode":{"scope_reasons":["diff",7,null]}}"#),
         ["diff"]
     );
     assert!(saved_scope_reasons("not json").is_empty());

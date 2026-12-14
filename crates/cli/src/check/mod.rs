@@ -202,14 +202,6 @@ pub struct CheckOptions<'a> {
     pub diff_index: Option<&'a crate::report::ci::diff_filter::DiffIndex>,
     pub use_shared_diff_index: bool,
     pub baseline: Option<&'a std::path::Path>,
-    /// Which argument carried `baseline`, so the note about a baseline another
-    /// command saved names an argument this run accepts. `fallow audit` passes
-    /// `--dead-code-baseline`; every other caller passes `--baseline`.
-    pub baseline_flag: &'a str,
-    /// True for the dead-code sub-pass of bare `fallow`. There `--baseline`
-    /// holds the dead-code baseline only, so the note about a health or dupes
-    /// baseline names `--health-baseline` or `--dupes-baseline` instead.
-    pub bare_run: bool,
     pub save_baseline: Option<&'a std::path::Path>,
     /// Fail the run when a loaded `baseline` has entries that match nothing.
     pub fail_on_stale_baseline: bool,
@@ -731,23 +723,8 @@ fn save_check_regression_baseline(
             )?;
             counts
         }
-        regression::SaveRegressionTarget::Config => {
-            let counts = regression::CheckCounts::from_results(results);
-            let config_path = regression_config_path(opts);
-            regression::save_baseline_to_config_with_identity(
-                &config_path,
-                &counts,
-                opts.output,
-                analysis_identity,
-            )?;
-            counts
-        }
     };
     Ok(Some(counts))
-}
-
-fn regression_config_path(opts: &CheckOptions<'_>) -> std::path::PathBuf {
-    regression::regression_config_target(opts.config_path.as_deref(), opts.root)
 }
 
 fn build_shared_parse_data(
@@ -769,8 +746,7 @@ fn build_shared_parse_data(
 }
 
 /// Warn on a scoped regression save, persist any configured regression
-/// baseline, then compare the current counts against the effective baseline
-/// (a just-saved baseline wins over the config baseline).
+/// baseline, then compare the counts.
 fn resolve_check_regression(
     opts: &CheckOptions<'_>,
     config: &ResolvedConfig,
@@ -790,9 +766,7 @@ fn resolve_check_regression(
         baseline.analysis_identity = analysis_identity.clone();
         baseline
     });
-    let config_baseline = config_baseline_ref
-        .as_ref()
-        .or_else(|| config.regression.as_ref().and_then(|r| r.baseline.as_ref()));
+    let config_baseline = config_baseline_ref.as_ref();
     let selectors = opts.surface.replay_selectors(opts.filters);
     let mut regression_opts = opts.regression_opts;
     regression_opts.args.selectors = &selectors;
@@ -1167,8 +1141,6 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         &BaselineIo {
             save_path: opts.save_baseline,
             load_path: opts.baseline,
-            load_flag: opts.baseline_flag,
-            bare_run: opts.bare_run,
             command: opts.surface.command(),
             config: &config,
             quiet: opts.quiet,
@@ -1721,11 +1693,9 @@ fn print_architecture_hint(opts: &CheckOptions<'_>, results: &AnalysisResults) {
 }
 
 pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
-    if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
-        opts.save_baseline,
-        fallow_engine::baseline::BaselineKind::DeadCode,
-        opts.output,
-    ) {
+    if let Some(code) =
+        crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline, opts.output)
+    {
         return code;
     }
     let _probes =
@@ -1832,14 +1802,6 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
 struct BaselineIo<'a> {
     save_path: Option<&'a std::path::Path>,
     load_path: Option<&'a std::path::Path>,
-    /// The argument that carried `load_path`, for the note about a baseline
-    /// another command saved. `fallow audit` reads this command's baseline through
-    /// `--dead-code-baseline`, so a fixed `--baseline` would name an argument that
-    /// run does not accept.
-    load_flag: &'a str,
-    /// True for the dead-code sub-pass of bare `fallow`, see
-    /// [`CheckOptions::bare_run`].
-    bare_run: bool,
     /// The subcommand that runs, for the `recheck-baseline` next step and the
     /// regenerate hint. The baseline file format stays `dead-code`.
     command: &'static str,

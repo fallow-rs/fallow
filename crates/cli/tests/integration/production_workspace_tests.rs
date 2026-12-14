@@ -322,7 +322,7 @@ fn regression_baseline_round_trip() {
 }
 
 #[test]
-fn regression_baseline_without_path_updates_discovered_config() {
+fn regression_baseline_without_path_preserves_discovered_config() {
     let dir = TempDir::new().expect("create temp dir");
     std::fs::create_dir(dir.path().join("src")).expect("create source directory");
     std::fs::write(
@@ -341,16 +341,14 @@ fn regression_baseline_without_path_updates_discovered_config() {
         &["--save-regression-baseline", "--format", "json", "--quiet"],
     );
 
+    assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(
-        output.code == 0 || output.code == 1,
-        "config baseline save should succeed, got {}: {}",
-        output.code,
-        output.stderr
+        output.stdout.contains("fallow migrate"),
+        "{}",
+        output.stdout
     );
-    let config: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(config_path).expect("read updated fallow config"),
-    )
-    .expect("updated fallow config should be valid JSON");
-    assert_eq!(config["entry"], serde_json::json!(["src/index.ts"]));
-    assert!(config.pointer("/regression/baseline/totalIssues").is_some());
+    assert_eq!(
+        std::fs::read_to_string(config_path).unwrap(),
+        r#"{"entry":["src/index.ts"]}"#
+    );
 }

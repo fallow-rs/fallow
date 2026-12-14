@@ -609,5 +609,5 @@ fn degraded_run_refuses_each_baseline_save() {
     assert_ne!(output.code, 2, "stdout: {}", output.stdout);
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("dead-code.json")).unwrap()).unwrap();
-    assert_eq!(saved["analysis_identity"]["mode"], "syntactic");
+    assert_eq!(saved["deadCode"]["analysis_identity"]["mode"], "syntactic");
 }

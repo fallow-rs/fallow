@@ -31,8 +31,7 @@ pub struct EntryWeightGate<'a> {
     pub baseline_file: Option<&'a Path>,
     /// Baseline file to write after the run.
     pub save_file: Option<&'a Path>,
-    /// `--save-regression-baseline` without a PATH, which targets the config
-    /// file. The config baseline holds issue counts only.
+    /// The caller omitted the required regression file path.
     pub save_to_config: bool,
 }
 

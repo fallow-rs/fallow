@@ -2,7 +2,7 @@
 
 use fallow_output::{BaselineMode, BaselineScopeReasons, ScopeReason};
 
-use super::{BaselineData, DuplicationBaselineData, HealthBaselineData};
+use super::{BaselineData, HealthBaselineData};
 
 impl BaselineData {
     pub(crate) const FINDING_FIELDS: &'static [&'static str] = {
@@ -14,9 +14,35 @@ impl BaselineData {
         with_baseline_fields!(field_names)
     };
 
+    /// Keep the categories outside an architecture run in a shared dc1 section.
+    pub fn preserve_other_categories(
+        &mut self,
+        saved: Self,
+        selected: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        saved.settings.check(&self.settings)?;
+        if saved.analysis_identity() != self.analysis_identity() {
+            return Err("cannot combine different analysis identities in one dc1 section".into());
+        }
+        macro_rules! preserve {
+            ($($field:ident),* $(,)?) => {
+                $(if !selected(stringify!($field)) {
+                    self.$field = saved.$field;
+                })*
+            };
+        }
+        with_baseline_fields!(preserve);
+        self.scope_reasons = saved.scope_reasons;
+        Ok(())
+    }
+
     /// Record the channels that narrowed the saving run.
     #[must_use]
     pub fn with_scope_reasons(mut self, reasons: fallow_output::BaselineScopeReasons) -> Self {
+        self.settings = super::BaselineSettings::dead_code(
+            self.analysis_identity(),
+            BaselineMode::from_reasons(reasons),
+        );
         self.scope_reasons = reasons
             .iter()
             .map(|reason| reason.as_str().to_owned())
@@ -25,42 +51,12 @@ impl BaselineData {
     }
 }
 
-impl DuplicationBaselineData {
-    /// The analysis mode recorded by the saving run.
-    #[must_use]
-    pub(crate) fn saved_mode(&self) -> fallow_output::BaselineMode {
-        fallow_output::BaselineMode::from_saved_names(&self.scope_reasons)
-    }
-
-    /// Record whether the saving run used production mode.
-    #[must_use]
-    pub fn with_production(mut self, production: bool) -> Self {
-        self.scope_reasons = production_reason(production);
-        self
-    }
-}
-
 impl HealthBaselineData {
-    /// The analysis mode recorded by the saving run.
-    #[must_use]
-    pub(crate) fn saved_mode(&self) -> fallow_output::BaselineMode {
-        fallow_output::BaselineMode::from_saved_names(&self.scope_reasons)
-    }
-
-    /// Record whether the saving run used production mode.
-    #[must_use]
-    pub(crate) fn with_production(mut self, production: bool) -> Self {
-        self.scope_reasons = production_reason(production);
-        self
-    }
-}
-
-/// Health and duplication baselines record only production mode.
-fn production_reason(production: bool) -> Vec<String> {
-    if production {
-        vec![fallow_output::ScopeReason::Production.as_str().to_owned()]
-    } else {
-        Vec::new()
+    pub(crate) fn saved_mode(&self) -> BaselineMode {
+        BaselineMode {
+            production: self.settings.production(),
+            include_entry_exports: false,
+        }
     }
 }
 
@@ -75,7 +71,7 @@ pub fn saved_finding_categories(json: &str) -> Vec<String> {
         .iter()
         .copied()
         .filter(|field| {
-            value
+            value["deadCode"]
                 .get(field)
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(|entries| !entries.is_empty())
@@ -92,13 +88,17 @@ pub fn saved_scope_reasons(json: &str) -> Vec<String> {
     serde_json::from_str::<serde_json::Value>(json)
         .ok()
         .and_then(|value| {
-            value.get("scope_reasons")?.as_array().map(|reasons| {
-                reasons
-                    .iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
+            value
+                .get("deadCode")?
+                .get("scope_reasons")?
+                .as_array()
+                .map(|reasons| {
+                    reasons
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
         })
         .unwrap_or_default()
 }
