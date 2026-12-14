@@ -133,6 +133,9 @@ pub use explain::{
     serialize_explain_programmatic_json, unknown_explain_error,
 };
 pub use explain_examples::{ExampleAnchor, ExampleFile, RuleExample, rule_example, rule_examples};
+/// Detector settings for duplication fixtures in integration tests.
+#[cfg(any(test, feature = "testing"))]
+pub use fallow_config::DuplicatesConfig;
 pub use fallow_config::levenshtein::closest_match;
 pub use fallow_config::{
     AuditGate, AuditWorsened, HealthConfig, ProductionAnalysis, ProductionEnv, TypeAwareRequire,

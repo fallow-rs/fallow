@@ -2,6 +2,27 @@ pub(super) fn dead_file(data: &BaselineData) -> serde_json::Result<String> {
     serde_json::to_string(&serde_json::json!({"version":4,"deadCode":data}))
 }
 
+fn assert_prop_growth(saved: &str, doubled_baseline: &str) {
+    let base_value = serde_json::from_str::<serde_json::Value>(saved).unwrap()["deadCode"].clone();
+    let doubled_value =
+        serde_json::from_str::<serde_json::Value>(doubled_baseline).unwrap()["deadCode"].clone();
+    let growth = crate::baseline_growth::baseline_growth(
+        BaselineKind::DeadCode,
+        &base_value,
+        &doubled_value,
+    );
+    assert_eq!(growth.added_entries(), 1);
+    assert_eq!(growth.categories[0].category, "prop_drilling_chains");
+    assert!(
+        crate::baseline_growth::baseline_growth(
+            BaselineKind::DeadCode,
+            &doubled_value,
+            &base_value
+        )
+        .is_empty()
+    );
+}
+
 #[test]
 fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
     use fallow_types::output_dead_code::{EffectiveSeverity, PropDrillingChainFinding};
@@ -50,24 +71,7 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
         ..Default::default()
     };
     let doubled_baseline = dead_file(&BaselineData::from_results(&doubled, root)).unwrap();
-    let base_value = serde_json::from_str::<serde_json::Value>(&saved).unwrap()["deadCode"].clone();
-    let doubled_value =
-        serde_json::from_str::<serde_json::Value>(&doubled_baseline).unwrap()["deadCode"].clone();
-    let growth = crate::baseline_growth::baseline_growth(
-        BaselineKind::DeadCode,
-        &base_value,
-        &doubled_value,
-    );
-    assert_eq!(growth.added_entries(), 1);
-    assert_eq!(growth.categories[0].category, "prop_drilling_chains");
-    assert!(
-        crate::baseline_growth::baseline_growth(
-            BaselineKind::DeadCode,
-            &doubled_value,
-            &base_value
-        )
-        .is_empty()
-    );
+    assert_prop_growth(&saved, &doubled_baseline);
     let pruned = prune_dead_code_baseline(
         &doubled_baseline,
         &original,
@@ -1182,6 +1186,10 @@ fn health_identity_move_is_not_followed_for_anonymous_functions() {
     assert_eq!(filtered.len(), 1);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture needs one finding for each supported category."
+)]
 fn make_full_results() -> AnalysisResults {
     use crate::results::*;
     use crate::source::MemberKind;

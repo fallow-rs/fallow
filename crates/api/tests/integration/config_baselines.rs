@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use crate::common::write;
 
-pub(super) fn dead_baseline(files: &[&str], exports: &[&str]) -> String {
+pub fn dead_baseline(files: &[&str], exports: &[&str]) -> String {
     let mut section = serde_json::to_value(
         fallow_engine::baseline::BaselineData::from_results_with_identity(
             &fallow_types::results::AnalysisResults::default(),
@@ -144,7 +144,7 @@ fn clone_group_count(report: &Value) -> usize {
     report["clone_groups"].as_array().map_or(0, Vec::len)
 }
 
-pub(super) fn health_baseline(report: &Value) -> String {
+pub fn health_baseline(report: &Value) -> String {
     let mut identities = serde_json::json!({});
     for finding in report["findings"].as_array().into_iter().flatten() {
         let key = format!(

@@ -1171,7 +1171,7 @@ fn save_production_baseline(command: &str, project: &TempDir, path: &str) {
 }
 
 #[test]
-fn dead_code_names_every_channel_that_narrowed_the_run() {
+fn dead_code_only_reports_the_issue_filter_when_production_matches() {
     let project = orphan_project(3);
     let root = project.path();
     let baseline = root.join("baseline.json");
@@ -1226,18 +1226,11 @@ fn dead_code_names_every_channel_that_narrowed_the_run() {
         "--production",
         "--unused-exports",
     ]));
-    assert_scope_projection_agrees(
-        &narrowed["baseline_staleness"],
-        &["issue-type-filter", "production"],
-    );
+    assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["issue-type-filter"]);
 }
 
-/// `dupes` compares and saves before the report-narrowing filters run, so its
-/// predicate sees a resolved changed-file set and production mode and nothing
-/// else. It reports `changed-files` rather than the flag that produced it,
-/// because by then the flag is gone.
 #[test]
-fn dupes_reports_the_two_channels_that_narrow_its_comparison() {
+fn dupes_does_not_narrow_the_comparison_when_production_matches() {
     let project = cloned_project();
     let baseline = project.path().join("dupes-baseline.json");
     let baseline_arg = baseline.to_str().expect("utf8");
@@ -1270,7 +1263,7 @@ fn dupes_reports_the_two_channels_that_narrow_its_comparison() {
     assert_scope_projection_agrees(&unscoped["baseline_staleness"], &[]);
 
     save_production_baseline("dupes", &project, baseline_arg);
-    let narrowed = parse_json(&run(&[
+    let production = parse_json(&run(&[
         "dupes",
         "--root",
         root_arg(&project),
@@ -1281,13 +1274,11 @@ fn dupes_reports_the_two_channels_that_narrow_its_comparison() {
         baseline_arg,
         "--production",
     ]));
-    assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["production"]);
+    assert_scope_projection_agrees(&production["baseline_staleness"], &[]);
 }
 
-/// `health` runs its predicate after the flags were resolved, so workspace
-/// roots and a changed-file set have already lost the flag they came from.
 #[test]
-fn health_reports_the_coarser_channels_its_predicate_can_see() {
+fn health_does_not_narrow_the_comparison_when_production_matches() {
     let project = complex_project();
     let root = project.path();
     let baseline = root.join("health-baseline.json");
@@ -1323,7 +1314,7 @@ fn health_reports_the_coarser_channels_its_predicate_can_see() {
     assert_scope_projection_agrees(&unscoped["summary"]["baseline_staleness"], &[]);
 
     save_production_baseline("health", &project, baseline_arg);
-    let narrowed = parse_json(&run(&[
+    let production = parse_json(&run(&[
         "health",
         "--root",
         root_arg(&project),
@@ -1335,7 +1326,7 @@ fn health_reports_the_coarser_channels_its_predicate_can_see() {
         baseline_arg,
         "--production",
     ]));
-    assert_scope_projection_agrees(&narrowed["summary"]["baseline_staleness"], &["production"]);
+    assert_scope_projection_agrees(&production["summary"]["baseline_staleness"], &[]);
 }
 
 /// A rotted baseline on a project with nothing left to report is the run where

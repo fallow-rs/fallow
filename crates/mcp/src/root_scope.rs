@@ -645,11 +645,16 @@ mod tests {
     fn a_new_or_fallow_save_target_is_accepted() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path();
+        let dead = fallow_api::BaselineData::from_results_with_identity(
+            &fallow_types::results::AnalysisResults::default(),
+            cwd,
+            fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+        );
         std::fs::write(
             cwd.join("dead.json"),
-            json!({"version":4,"deadCode":fallow_api::BaselineData::from_results_with_identity(&Default::default(),cwd,Default::default())}).to_string(),
+            serde_json::json!({"version": 4, "deadCode": dead}).to_string(),
         )
-        .unwrap();
+        .expect("write dead-code baseline");
         std::fs::write(cwd.join("old.json"), r#"{"clone_groups":[]}"#).unwrap();
         std::fs::write(
             cwd.join("regression.json"),

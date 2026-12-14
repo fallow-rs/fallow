@@ -246,15 +246,14 @@ fn write_legacy_baseline(root: &Path) -> std::path::PathBuf {
 }
 
 fn human_run(root: &Path, baseline: &Path) -> crate::common::CommandOutput {
-    let output = run_fallow_raw(&[
+    run_fallow_raw(&[
         "dead-code",
         "--root",
         root_arg(root),
         "--no-cache",
         "--baseline",
         root_arg(baseline),
-    ]);
-    output
+    ])
 }
 
 #[test]
