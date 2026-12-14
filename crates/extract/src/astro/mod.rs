@@ -411,6 +411,7 @@ fn extend_template_expression_usage(
     let mut accesses = Vec::new();
     let mut whole_object_uses = Vec::new();
     let mut region_extractors = Vec::new();
+    let mut allocator = Allocator::default();
     for &(start, end) in regions {
         let Some(region) = template.get(start..end) else {
             continue;
@@ -426,7 +427,7 @@ fn extend_template_expression_usage(
         if !crate::nesting::fragment_within_limits(&wrapped) {
             continue;
         }
-        let allocator = Allocator::default();
+        allocator.reset();
         let parser_return = Parser::new(&allocator, &wrapped, SourceType::tsx()).parse();
         if parser_return.fatal_error || !parser_return.diagnostics.is_empty() {
             continue;
@@ -714,7 +715,7 @@ pub(crate) fn parse_astro_to_module_with_mode(
         mut extractor,
         mut semantic_usage,
         props_harvest,
-        complexity: frontmatter_complexity,
+        mut complexity,
     } = analyze_astro_frontmatter(
         frontmatter.as_ref(),
         &template_used,
@@ -723,11 +724,15 @@ pub(crate) fn parse_astro_to_module_with_mode(
         gates,
     );
 
-    degradation.merge(extend_imports_from_template(
+    degradation.merge(analyze_template_scripts(
         &mut extractor,
         template,
         template_offset,
         gates,
+        need_complexity.then_some(scripts::ScriptComplexity {
+            line_offsets: &line_offsets,
+            functions: &mut complexity,
+        }),
     ));
 
     // Capture the frontmatter facts that the template regions read before
@@ -793,22 +798,10 @@ pub(crate) fn parse_astro_to_module_with_mode(
         template,
         frontmatter_offset,
     );
-    // Health complexity (only when requested): the frontmatter functions (scored
-    // above), the functions of each inline `<script>` block, plus a synthetic
-    // `<template>` entry for the markup `{ ... }` expression / iteration
-    // complexity, mirroring the Vue/Svelte synthetic template entry. Folds into
-    // the existing complexity aggregate; no new rule.
-    info.complexity.extend(frontmatter_complexity);
     if need_complexity {
-        info.complexity
-            .extend(scripts::compute_script_block_complexity(
-                template,
-                template_offset,
-                &line_offsets,
-            ));
-        info.complexity
-            .extend(crate::template_complexity::compute_astro_template_complexity(source));
+        complexity.extend(crate::template_complexity::compute_astro_template_complexity(source));
     }
+    info.complexity = complexity;
     info.line_offsets = line_offsets;
     crate::component_contracts::attach_sfc_default_export(&mut info);
     info
@@ -907,32 +900,6 @@ fn apply_astro_props(
     }
 }
 
-/// Append imports discovered in the Astro template body: `<script src="...">`
-/// references and ESM `import` statements inside inline `<script>` blocks.
-fn extend_imports_from_template(
-    extractor: &mut ModuleInfoExtractor,
-    template: &str,
-    template_offset: usize,
-    gates: crate::module_parse::ExtractionGates,
-) -> crate::parse_degradation::ParseDegradation {
-    if template.is_empty() {
-        return crate::parse_degradation::ParseDegradation::default();
-    }
-
-    let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
-        .find_iter(template)
-        .map(|m| (m.start(), m.end()))
-        .collect();
-
-    extend_processed_script_src_imports(
-        &mut extractor.imports,
-        template,
-        template_offset,
-        &comment_ranges,
-    );
-    extend_inline_script_imports(extractor, template, template_offset, &comment_ranges, gates)
-}
-
 /// Append `<script src="...">` processed-script references from the template.
 fn extend_processed_script_src_imports(
     imports: &mut Vec<ImportInfo>,
@@ -968,26 +935,47 @@ fn extend_processed_script_src_imports(
     }
 }
 
-/// Append ESM `import` statements found in attribute-free inline `<script>`
-/// blocks of the template, remapping spans onto the SFC source.
-fn extend_inline_script_imports(
+/// Collect imports from processed scripts and score inline JavaScript in source order.
+fn analyze_template_scripts(
     extractor: &mut ModuleInfoExtractor,
     template: &str,
     template_offset: usize,
-    comment_ranges: &[(usize, usize)],
     gates: crate::module_parse::ExtractionGates,
+    mut complexity: Option<scripts::ScriptComplexity<'_>>,
 ) -> crate::parse_degradation::ParseDegradation {
+    if template.is_empty() {
+        return crate::parse_degradation::ParseDegradation::default();
+    }
+
+    let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
+        .find_iter(template)
+        .map(|m| (m.start(), m.end()))
+        .collect();
+
+    extend_processed_script_src_imports(
+        &mut extractor.imports,
+        template,
+        template_offset,
+        &comment_ranges,
+    );
     let mut degradation = crate::parse_degradation::ParseDegradation::default();
     for open in blocks::scan(template, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE)) {
-        if pos_in_ranges(comment_ranges, open.start) {
+        if pos_in_ranges(&comment_ranges, open.start) {
             continue;
         }
         let attrs = &template[open.attrs.clone()];
-        if !attrs.trim().is_empty() {
+        let body = &template[open.body.clone()];
+        if body.trim().is_empty() {
             continue;
         }
-        let body = &template[open.body.clone()];
-        if body.trim().is_empty() || !crate::nesting::fragment_within_limits(body) {
+        let offset = template_offset + open.body.start;
+        if !attrs.trim().is_empty() {
+            if let Some(scores) = &mut complexity {
+                scores.score_unprocessed(attrs, body, offset);
+            }
+            continue;
+        }
+        if !crate::nesting::fragment_within_limits(body) {
             continue;
         }
 
@@ -996,6 +984,9 @@ fn extend_inline_script_imports(
         degradation.merge(crate::parse_degradation::ParseDegradation::from_parser(
             &parser_return,
         ));
+        if let Some(scores) = &mut complexity {
+            scores.score(&parser_return.program, offset);
+        }
         let mut inline_extractor = ModuleInfoExtractor::new();
         inline_extractor.visit_program(&parser_return.program);
         if gates.mode == fallow_types::shared_state::ExtractionMode::SharedState {
@@ -1006,7 +997,7 @@ fn extend_inline_script_imports(
                 gates,
             );
         }
-        let extraction = ExtractionResult::contiguous(body, template_offset + open.body.start);
+        let extraction = ExtractionResult::contiguous(body, offset);
         inline_extractor.remap_spans_with(|span| extraction.remap_span(span));
         extractor.append_shared_state_imports(inline_extractor);
     }

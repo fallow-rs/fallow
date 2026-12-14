@@ -90,20 +90,6 @@ pub fn parse_source_to_module_unbounded(
     }
     module.iconify_prefixes = crate::iconify::extract_iconify_prefixes(path, source);
     module.iconify_icon_names = crate::iconify::extract_iconify_icon_names(path, source);
-    let federation_facts =
-        crate::federation_runtime::extract_federation_runtime_facts(path, source);
-    if !federation_facts.is_empty() {
-        module.semantic_facts = module
-            .semantic_facts
-            .iter()
-            .cloned()
-            .chain(federation_facts)
-            .collect();
-    }
-    apply_alchemy_mains(
-        &mut module,
-        crate::alchemy::extract_alchemy_mains(path, source),
-    );
     // Keep this post-parse guard as defense in depth. The extractor is also
     // mode-gated before the AST walk, so incompatible route producer names never
     // enter the shared cached field in the first place.
@@ -112,68 +98,6 @@ pub fn parse_source_to_module_unbounded(
         module.has_unharvestable_load = false;
     }
     module
-}
-
-/// The local name prefix of the synthetic namespace binding that loads an
-/// Alchemy `main` target. A `#` cannot start a JavaScript identifier, so the
-/// name never collides with a binding of the source.
-const ALCHEMY_MAIN_BINDING_PREFIX: &str = "#alchemy-main-";
-
-/// Record the Alchemy bundle entries that a file declares.
-///
-/// Each other target becomes a speculative namespace import whose whole
-/// object is used, so the target and every value export of it stay reachable
-/// from the declaring file. The platform reads no type, so a type export of
-/// the target stays reportable. The edge loads out of thread, because the
-/// target runs as its own deployed program. A missing target is dropped, not
-/// reported. When the file names itself, the exports that the platform reads
-/// are marked as used by a runtime side effect, which counts only while the
-/// file is reachable.
-fn apply_alchemy_mains(module: &mut ModuleInfo, mains: crate::alchemy::AlchemyMains) {
-    if mains.is_empty() {
-        return;
-    }
-    if !mains.own_exports.is_empty() {
-        let mut exports = module.exports.to_vec();
-        for export in &mut exports {
-            if mains
-                .own_exports
-                .iter()
-                .any(|name| export.name.matches_str(name))
-            {
-                export.is_side_effect_used = true;
-            }
-        }
-        module.exports = exports.into();
-    }
-    if mains.targets.is_empty() {
-        return;
-    }
-    let mut whole_object_uses = module.whole_object_uses.to_vec();
-    let mut semantic_facts = module.semantic_facts.to_vec();
-    for (index, (source, span)) in mains.targets.into_iter().enumerate() {
-        let local_name = format!("{ALCHEMY_MAIN_BINDING_PREFIX}{index}");
-        whole_object_uses.push(local_name.clone());
-        semantic_facts.push(fallow_types::extract::SemanticFact::ImportLoadKindOverride(
-            fallow_types::extract::ImportLoadKindOverrideFact {
-                span_start: span.start,
-                kind: fallow_types::extract::ImportLoadKind::OutOfThread,
-            },
-        ));
-        module
-            .dynamic_imports
-            .push(fallow_types::extract::DynamicImportInfo {
-                source,
-                span,
-                destructured_names: Vec::new(),
-                destructured_locals: Vec::new(),
-                local_name: Some(local_name),
-                is_speculative: true,
-                value_escapes: false,
-            });
-    }
-    module.whole_object_uses = whole_object_uses.into();
-    module.semantic_facts = semantic_facts.into();
 }
 
 /// Whether a file is a SvelteKit page-load producer:
@@ -246,9 +170,13 @@ fn parse_source_to_module_inner(
 ) -> ModuleInfo {
     let flag_patterns = options.flags.then_some(options.flag_patterns);
     let gates = options.gates();
-    if let Some(module) =
+    if let Some(mut module) =
         parse_non_js_source_to_module(file_id, path, source, content_hash, need_complexity, gates)
     {
+        let facts = crate::federation_runtime::extract_federation_runtime_facts(path, source);
+        if !facts.is_empty() {
+            module.semantic_facts = module.semantic_facts.iter().cloned().chain(facts).collect();
+        }
         return module;
     }
 
@@ -313,7 +241,15 @@ fn parse_source_to_module_inner(
         },
     );
 
+    // The runtime passes read the original syntax even when the JSX retry wins.
+    let program = &parser_return.program;
+    let additional = AdditionalModuleFacts {
+        declaration_merges: std::mem::take(&mut semantic_usage.declaration_merges),
+        federation: crate::federation_runtime::facts_from_program(path, source, program),
+        alchemy: crate::alchemy::extract_alchemy_mains(path, program),
+    };
     assemble_module_info(ModuleAssemblyInput {
+        additional,
         extractor,
         file_id,
         content_hash,
@@ -340,7 +276,16 @@ struct JsxRetryOrJsdocInput<'a> {
     gates: crate::module_parse::ExtractionGates,
 }
 
+/// Facts that follow the resolution pass, in the order that the cache stores them.
+#[derive(Default)]
+pub struct AdditionalModuleFacts {
+    pub declaration_merges: Vec<fallow_types::extract::DeclarationMergeFact>,
+    pub federation: Vec<fallow_types::extract::SemanticFact>,
+    pub alchemy: crate::alchemy::AlchemyMains,
+}
+
 struct ModuleAssemblyInput {
+    additional: AdditionalModuleFacts,
     extractor: ModuleInfoExtractor,
     file_id: FileId,
     content_hash: u64,
@@ -453,6 +398,7 @@ fn apply_jsdoc_tags_to_extractor(
 /// line-offset, complexity, and flag-use side data.
 fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     let ModuleAssemblyInput {
+        additional,
         extractor,
         file_id,
         content_hash,
@@ -463,7 +409,12 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
         flags,
         degradation,
     } = input;
-    let mut info = extractor.into_module_info(file_id, content_hash, parsed_suppressions);
+    let mut info = extractor.into_module_info_with_facts(
+        file_id,
+        content_hash,
+        parsed_suppressions,
+        additional,
+    );
     let mut contracts = semantic_usage.component_contracts;
     if degradation.error_count > 0 || degradation.panicked {
         for declaration in &mut contracts.declarations {
@@ -493,11 +444,6 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
         .extend(semantic_usage.auto_import_candidates);
     info.auto_import_candidates.sort_unstable();
     info.auto_import_candidates.dedup();
-    append_declaration_merge_facts(
-        &mut info.semantic_facts,
-        semantic_usage.declaration_merges,
-        0,
-    );
     info.line_offsets = line_offsets;
     info.complexity = complexity;
     info.flag_uses = flags.flag_uses;

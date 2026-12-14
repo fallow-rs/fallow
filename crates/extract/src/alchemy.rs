@@ -41,10 +41,8 @@ use std::sync::LazyLock;
 
 use memchr::memmem;
 
-use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
-use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 
 use crate::js_text::JsText;
@@ -83,22 +81,15 @@ impl AlchemyMains {
     }
 }
 
-/// Read the `main` entries of the Alchemy resources in a JavaScript or
-/// TypeScript file.
-///
-/// Returns an empty result without parsing when the source does not name the
-/// package, which is the case for almost every file.
+/// Read Alchemy entries only for files with a JavaScript or TypeScript extension.
 #[must_use]
-pub(crate) fn extract_alchemy_mains(path: &Path, source: &str) -> AlchemyMains {
-    if ALCHEMY_FINDER.find(source.as_bytes()).is_none() {
-        return AlchemyMains::default();
-    }
-    let Ok(source_type) = SourceType::from_path(path) else {
-        return AlchemyMains::default();
-    };
-    let allocator = Allocator::default();
-    let program = Parser::new(&allocator, source, source_type).parse().program;
-    if !imports_alchemy(&program) {
+pub(crate) fn extract_alchemy_mains(path: &Path, program: &Program<'_>) -> AlchemyMains {
+    if ALCHEMY_FINDER
+        .find(program.source_text.as_bytes())
+        .is_none()
+        || SourceType::from_path(path).is_err()
+        || !imports_alchemy(program)
+    {
         return AlchemyMains::default();
     }
     let mut collector = MainCollector {
@@ -106,12 +97,12 @@ pub(crate) fn extract_alchemy_mains(path: &Path, source: &str) -> AlchemyMains {
         names_itself: false,
         targets: Vec::new(),
     };
-    collector.visit_program(&program);
+    collector.visit_program(program);
     let mut targets = collector.targets;
     targets.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.start.cmp(&b.1.start)));
     targets.dedup_by(|a, b| a.0 == b.0);
     let own_exports = if collector.names_itself {
-        platform_exports(&program)
+        platform_exports(program)
     } else {
         Vec::new()
     };
@@ -431,8 +422,56 @@ fn file_relative_dir(expression: &Expression<'_>) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn mains_from_source(path: &Path, source: &str) -> AlchemyMains {
+        crate::nesting::parse_bounded_or_default(source, SourceType::ts(), |parsed| {
+            extract_alchemy_mains(path, &parsed.program)
+        })
+    }
+
+    #[test]
+    fn bundle_edges_follow_declaration_merges_and_runtime_calls() {
+        use fallow_types::extract::{ImportLoadKind, SemanticFact};
+
+        let source = r"
+            import { Worker } from 'alchemy/cloudflare';
+            import { loadRemote } from '@module-federation/runtime';
+            export interface Config { name: string }
+            export namespace Config { export const id = 1; }
+            loadRemote('cart/Button');
+            export default Worker('self', { main: import.meta.url });
+            Worker('job', { main: './job.ts' });
+        ";
+        let info = crate::parse_source_to_module(
+            fallow_types::discover::FileId(0),
+            Path::new("alchemy.run.ts"),
+            source,
+            0,
+            false,
+        );
+        let [
+            ..,
+            SemanticFact::DeclarationMerge(_),
+            SemanticFact::FederationRuntimeRemote(remote),
+            SemanticFact::ImportLoadKindOverride(load),
+        ] = info.semantic_facts.as_ref()
+        else {
+            panic!("unexpected fact order: {:?}", info.semantic_facts);
+        };
+        assert_eq!(remote.remote.as_deref(), Some("cart"));
+        assert_eq!(load.kind, ImportLoadKind::OutOfThread);
+        let edge = info.dynamic_imports.last().expect("bundle edge");
+        assert_eq!(edge.source, "./job.ts");
+        assert_eq!(edge.span.start, load.span_start);
+        assert_eq!(edge.local_name.as_ref(), info.whole_object_uses.last());
+        assert!(
+            info.exports
+                .iter()
+                .any(|export| export.name.matches_str("default") && export.is_side_effect_used)
+        );
+    }
+
     fn mains(path: &str, source: &str) -> Vec<String> {
-        extract_alchemy_mains(Path::new(path), source)
+        mains_from_source(Path::new(path), source)
             .targets
             .into_iter()
             .map(|(path, _)| path)
@@ -519,7 +558,7 @@ mod tests {
             export class Plain {}
             export default class Api extends Cloudflare.Worker<Api>()("Api", { main: import.meta.url }) {}
         "#;
-        let result = extract_alchemy_mains(Path::new("src/Api.ts"), source);
+        let result = mains_from_source(Path::new("src/Api.ts"), source);
         assert!(result.targets.is_empty());
         assert_eq!(result.own_exports, vec!["Counter", "Room", "default"]);
     }
@@ -532,7 +571,7 @@ mod tests {
             export const config = { main: new URL("./src/a.ts", import.meta.url).pathname };
             export default { main: import.meta.url };
         "#;
-        assert!(extract_alchemy_mains(Path::new("src/config.ts"), source).is_empty());
+        assert!(mains_from_source(Path::new("src/config.ts"), source).is_empty());
     }
 
     #[test]
@@ -545,6 +584,6 @@ mod tests {
             const d = { main: "/abs/d.ts", rootDir: new URL(".", import.meta.url).pathname };
             const e = { [key]: new URL("./e.ts", import.meta.url).pathname };
         "#;
-        assert!(extract_alchemy_mains(Path::new("alchemy.run.ts"), source).is_empty());
+        assert!(mains_from_source(Path::new("alchemy.run.ts"), source).is_empty());
     }
 }
