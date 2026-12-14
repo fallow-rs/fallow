@@ -60,7 +60,11 @@ pub(super) fn empty_audit_result(
         base_snapshot_skipped: false,
         changed_files_count: 0,
         changed_files: Vec::new(),
-        shallow_clone_without_base: base_ref::shallow_clone_base_is_head(opts, &base_ref),
+        shallow_clone_without_base: base_ref::shallow_clone_base_is_head(
+            opts.root,
+            opts.changed_since,
+            &base_ref,
+        ),
         base_ref,
         base_description,
         base_sha,

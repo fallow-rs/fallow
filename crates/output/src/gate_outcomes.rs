@@ -55,11 +55,11 @@ pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStat
 /// `dupes` run that armed no gate carries no object and always exits 0. The
 /// typed programmatic API runs no CLI gate and leaves the object absent.
 ///
-/// A gate reports `skipped` when it stands down: a change-scoped baseline
-/// comparison, `health --report-only`, a security advisory that a
-/// configured `--gate` shadows, or an `audit-verdict` in a shallow clone
-/// whose auto-detected base is HEAD itself. That audit compared no file and
-/// still exits 0. `type-aware-fallback` is always `skipped`.
+/// A change-scoped baseline check or a security advisory that a configured
+/// `--gate` shadows can report `skipped`. A shallow clone with no base
+/// reports a skipped audit verdict and exits 2. `type-aware-fallback`
+/// is always `skipped`. `--report-only` keeps each computed verdict
+/// and sets `enforced` to false.
 /// Only `audit-verdict` reports `warn`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

@@ -13,10 +13,8 @@
 //!
 //! # When an entry appears
 //!
-//! A gate entry appears when the gate was ARMED on this run: `--fail-on-issues`
-//! arms [`GateName::ErrorSeverityFindings`] as an enforced rule, a loaded
-//! baseline arms [`GateName::StaleBaseline`], `--threshold` arms
-//! [`GateName::DuplicationThreshold`], and so on.
+//! A loaded baseline adds [`GateName::StaleBaseline`]. A configured duplication
+//! threshold adds [`GateName::DuplicationThreshold`].
 //!
 //! The default exit rule of a command is always in its object, also when no
 //! flag armed a gate: `error-severity-findings` on `dead-code`, `check` and the
@@ -26,15 +24,31 @@
 //! that armed nothing publishes no object and always exits 0. On `dupes`,
 //! `--fail-on-issues` arms [`GateName::DuplicationFindings`].
 //!
-//! A gate that is armed but cannot be enforced publishes its verdict with
-//! `enforced: false` rather than hiding it: `health --report-only`, a
-//! change-scoped baseline comparison and the combined machine formats without
-//! `--fail-on-issues`.
+//! `--report-only` keeps each verdict and disables enforcement for all formats.
 
 use std::path::Path;
 
 use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 use fallow_output::{GateFile, GateFileReason, GateName, GateOutcome, GateOutcomes, GateStatus};
+
+/// All sections, including those on worker threads, share the CLI invocation's
+/// enforcement policy. It applies only to analysis gates.
+static REPORT_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub fn set_report_only(value: bool) {
+    let _ = REPORT_ONLY.set(value);
+}
+
+pub fn report_only() -> bool {
+    REPORT_ONLY.get().copied().unwrap_or(false)
+}
+
+fn finish(mut gates: GateOutcomes) -> Option<GateOutcomes> {
+    if report_only() {
+        gates.make_advisory();
+    }
+    gates.into_option()
+}
 
 /// `pass` or `fail` from a plain predicate.
 pub const fn status_of(failed: bool) -> GateStatus {
@@ -291,20 +305,6 @@ pub fn print_parse_error_gate_failure(files: &[GateFile]) {
     }
 }
 
-/// The severity rule that decides a dead-code, check or combined run's exit
-/// code, whether or not `--fail-on-issues` was passed.
-///
-/// Severity-aware rather than a count: a project with a rule set to `warn`
-/// reports findings and still passes, and `--fail-on-issues` is what promotes
-/// those warns into the rule. It is always `enforced` on the standalone
-/// commands, because this rule always decides their exit code.
-///
-/// It is the default exit rule, so it is in every `dead-code` and `check`
-/// object. Without it, a run gated only on `--fail-on-regression` could exit 1
-/// for an error-severity finding while every entry reported a pass.
-///
-/// `observed` is `error_findings`, the number of findings at `error`
-/// severity, and `threshold_label` is `error`.
 /// The number of stale `code-duplication` markers at `error` severity.
 pub fn error_severity_count(stale_markers: &[fallow_types::results::StaleSuppression]) -> usize {
     stale_markers
@@ -316,6 +316,7 @@ pub fn error_severity_count(stale_markers: &[fallow_types::results::StaleSuppres
         .count()
 }
 
+/// All formats use the count of errors after any warning promotion.
 pub fn error_severity_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
     error_count_outcome(error_findings, enforced)
 }
@@ -388,7 +389,6 @@ pub fn print_exit_reason(reason: &ExitReason<'_>) {
 }
 
 /// The duplication threshold gate, `None` when no threshold was configured.
-///
 pub fn duplication_threshold_outcome(
     threshold: Option<f64>,
     duplication_percentage: f64,
@@ -471,7 +471,7 @@ pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> 
         GateName::ErrorSeverityFindings,
         error_severity_outcome(input.error_findings, true),
     );
-    gates.into_option()
+    finish(gates)
 }
 
 /// The inputs of [`dupes_gate_outcomes`].
@@ -529,7 +529,7 @@ pub fn dupes_gate_outcomes(input: &DupesGateInputs<'_>) -> Option<GateOutcomes> 
         GateName::BaselineGrowth,
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Dupes),
     );
-    gates.into_option()
+    finish(gates)
 }
 
 /// What a health run armed, for [`health_gate_outcomes`].
@@ -570,14 +570,9 @@ pub struct HealthGateInputs<'a> {
 
 /// The gates a health run armed.
 ///
-/// Every entry reads the same predicate the exit path reads. `--report-only`
-/// makes the run exit 0 before any gate runs, so it clamps `enforced` to false
-/// on every entry and keeps each verdict. `health-findings` is the default
-/// exit rule, so it is always in the object, except when `--min-severity`
-/// replaces it. The type-aware completeness gate is not a health gate:
-/// `--report-only` does not stop it, so its entry stays `enforced`.
+/// The default findings gate gives way to the severity gate when the
+/// command sets `--min-severity`.
 pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes> {
-    let enforced = !input.report_only;
     let mut gates = GateOutcomes::new();
     gates.insert_if(
         GateName::TypeAwareRequire,
@@ -589,9 +584,7 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
             GateName::HealthMinScore,
             score.map_or_else(
                 || GateOutcome::new(GateStatus::Skipped, false),
-                |score| {
-                    GateOutcome::measured(status_of(score < threshold), enforced, score, threshold)
-                },
+                |score| GateOutcome::measured(status_of(score < threshold), true, score, threshold),
             ),
         );
     }
@@ -601,7 +594,7 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
             GateName::HealthMinSeverity,
             GateOutcome::counted(
                 status_of(reached > 0),
-                enforced,
+                true,
                 #[expect(
                     clippy::cast_precision_loss,
                     reason = "a finding count never approaches the f64 integer limit"
@@ -617,7 +610,7 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
     if let Some(has_gaps) = input.coverage_gaps {
         gates.insert(
             GateName::HealthCoverageGaps,
-            GateOutcome::new(status_of(has_gaps), enforced),
+            GateOutcome::new(status_of(has_gaps), true),
         );
     }
 
@@ -627,42 +620,27 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
     if let Some(failing) = input.runtime_coverage {
         gates.insert(
             GateName::HealthRuntimeCoverage,
-            GateOutcome::new(status_of(failing), enforced),
+            GateOutcome::new(status_of(failing), true),
         );
     }
 
     gates.insert_if(
         GateName::StaleBaseline,
-        stale_baseline_outcome(
-            input.baseline_staleness,
-            input.fail_on_stale_baseline && enforced,
-        ),
+        stale_baseline_outcome(input.baseline_staleness, input.fail_on_stale_baseline),
     );
     gates.insert_if(
         GateName::BaselineGrowth,
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Health),
     );
 
-    gates.insert_if(
-        GateName::ParseError,
-        input.parse_error.clone().map(|mut outcome| {
-            outcome.enforced &= enforced;
-            outcome
-        }),
-    );
+    gates.insert_if(GateName::ParseError, input.parse_error.clone());
     gates.insert_if(
         GateName::StaleThresholdOverride,
-        input.stale_threshold_override.clone().map(|mut outcome| {
-            outcome.enforced &= enforced;
-            outcome
-        }),
+        input.stale_threshold_override.clone(),
     );
     gates.insert_if(
         GateName::HealthUnmatchedCoverage,
-        input.unmatched_coverage.clone().map(|mut outcome| {
-            outcome.enforced &= enforced;
-            outcome
-        }),
+        input.unmatched_coverage.clone(),
     );
 
     // With `--min-severity` the findings gate IS the severity gate, recorded
@@ -675,16 +653,33 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
                 // findings become informational.
                 GateOutcome::new(GateStatus::Skipped, false)
             } else {
-                health_findings_outcome(input.blocking_findings, enforced)
+                health_findings_outcome(input.blocking_findings, true)
             },
         );
     }
 
+    if input.report_only {
+        gates.make_advisory();
+    }
     gates.into_option()
 }
 
+/// Apply the CLI enforcement policy before the runner saves the report.
 #[cfg(any(feature = "mutation", test))]
-pub use fallow_engine::programmatic::mutation::mutation_gate_outcomes;
+pub fn mutation_gate_outcomes(
+    score: Option<f64>,
+    min_score: Option<f64>,
+    coverage: Option<f64>,
+    min_coverage: Option<f64>,
+) -> Option<GateOutcomes> {
+    fallow_engine::programmatic::mutation::mutation_gate_outcomes(
+        score,
+        min_score,
+        coverage,
+        min_coverage,
+    )
+    .and_then(finish)
+}
 
 /// The wire spelling of a severity floor, for `threshold_label`.
 const fn severity_floor_label(severity: fallow_output::FindingSeverity) -> &'static str {
@@ -718,13 +713,13 @@ pub fn security_gate_outcomes(
             GateName::SecurityAdvisory,
             GateOutcome::new(GateStatus::Skipped, false),
         );
-        return gates.into_option();
+        return finish(gates);
     }
     gates.insert(
         GateName::SecurityAdvisory,
         GateOutcome::new(status_of(advisory_failed), advisory_enforced),
     );
-    gates.into_option()
+    finish(gates)
 }
 
 /// The audit verdict, for the envelope's `gate_outcomes`.
@@ -767,7 +762,7 @@ pub fn audit_gate_outcomes(
             GateOutcome::new(GateStatus::Skipped, false),
         );
     }
-    gates.into_option()
+    finish(gates)
 }
 
 /// What the sections of a bare `fallow` run concluded, for
@@ -802,52 +797,12 @@ pub struct CombinedGateInputs<'a> {
     /// The `parse-error` gate, when it is armed. The combined run applies it
     /// in every output format, so it keeps `enforced: true`.
     pub parse_error: Option<GateOutcome>,
-    /// `--fail-on-issues` (or `--ci`): the machine formats then exit on the
-    /// findings rules and the duplication threshold too.
+    /// Arm the clone count gate with `--fail-on-issues` or `--ci`.
     pub fail_on_issues: bool,
 }
 
-/// The entries of a bare `fallow` run that `--fail-on-issues` enforces. The
-/// combined machine exit path applies these entries itself. The other enforced
-/// entries have their own place in the exit path.
-pub const FAIL_ON_ISSUES_GATES: [GateName; 5] = [
-    GateName::ErrorSeverityFindings,
-    GateName::HealthFindings,
-    GateName::HealthCoverageGaps,
-    GateName::DuplicationThreshold,
-    GateName::DuplicationFindings,
-];
-
-/// The exit code that the [`FAIL_ON_ISSUES_GATES`] entries of `gates` give a
-/// combined machine run: 1 when one of them fails and is enforced, else 0.
-#[must_use]
-pub fn fail_on_issues_exit_code(gates: Option<&GateOutcomes>) -> u8 {
-    let Some(gates) = gates else {
-        return 0;
-    };
-    FAIL_ON_ISSUES_GATES
-        .iter()
-        .filter_map(|name| gates.get(name).map(|outcome| (*name, outcome)))
-        .filter(|(_, outcome)| outcome.fails_run())
-        .map(|(name, outcome)| crate::exit_codes::gate_exit_code(name, outcome.status))
-        .max()
-        .unwrap_or(0)
-}
-
-/// The verdicts of a bare `fallow` run, merged into one root-level object.
-///
-/// It carries the default exit rule of each section that ran:
-/// `error-severity-findings` for dead code and `health-findings` for health.
-/// Dupes has no default rule. A `coverage-gaps` rule at `error` adds the
-/// `health-coverage-gaps` entry. With these rules in it, the `status` members
-/// say whether the human run of the same flags fails.
-///
-/// Without `--fail-on-issues`, the combined machine renderers exit 0 for every
-/// gate except the stale-baseline gate, the baseline-growth gate, the
-/// regression gate, the type-aware completeness gate and the parse-error gate,
-/// so every other entry here reports `enforced: false`. With the flag, the
-/// findings rules and the duplication threshold are enforced too, and the
-/// machine exit code follows them (see [`FAIL_ON_ISSUES_GATES`]).
+/// All formats use the same section gates. Only the clone count gate
+/// requires `--fail-on-issues` or `--ci`.
 pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutcomes> {
     let mut gates = GateOutcomes::new();
     gates.insert_if(
@@ -876,7 +831,7 @@ pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutc
     if let Some((threshold, percentage)) = input.duplication {
         gates.insert_if(
             GateName::DuplicationThreshold,
-            duplication_threshold_outcome(Some(threshold), percentage, input.fail_on_issues),
+            duplication_threshold_outcome(Some(threshold), percentage, true),
         );
     }
     if let Some(clone_groups) = input.clone_groups {
@@ -888,22 +843,22 @@ pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutc
     if let Some(error_findings) = input.error_findings {
         gates.insert(
             GateName::ErrorSeverityFindings,
-            error_severity_outcome(error_findings, input.fail_on_issues),
+            error_severity_outcome(error_findings, true),
         );
     }
     if let Some(blocking) = input.health_blocking_findings {
         gates.insert(
             GateName::HealthFindings,
-            health_findings_outcome(blocking, input.fail_on_issues),
+            health_findings_outcome(blocking, true),
         );
     }
     if let Some(has_gaps) = input.health_coverage_gaps {
         gates.insert(
             GateName::HealthCoverageGaps,
-            GateOutcome::new(status_of(has_gaps), input.fail_on_issues),
+            GateOutcome::new(status_of(has_gaps), true),
         );
     }
-    gates.into_option()
+    finish(gates)
 }
 
 /// One stale-baseline verdict for several loaded baselines: `fail` when any
@@ -1196,7 +1151,7 @@ mod tests {
     }
 
     #[test]
-    fn report_only_keeps_the_type_aware_entry_enforced() {
+    fn report_only_preserves_the_type_aware_verdict() {
         use fallow_types::semantic::{SemanticCompleteness, SemanticCompletenessRequirement};
 
         let partial = type_aware_meta(
@@ -1221,7 +1176,7 @@ mod tests {
         let json = serde_json::to_value(&gates).expect("gate outcomes serialize");
         assert_eq!(
             json["type-aware-require"],
-            serde_json::json!({ "status": "fail", "enforced": true })
+            serde_json::json!({ "status": "fail", "enforced": false })
         );
         assert_eq!(json["health-findings"]["enforced"], false);
     }
@@ -1244,11 +1199,17 @@ mod tests {
     }
 
     #[test]
-    fn fail_on_issues_enforces_the_combined_findings_entries() {
+    fn combined_gates_apply_with_or_without_warning_promotion() {
         for fail_on_issues in [false, true] {
             let gates = combined_gate_outcomes(&combined_inputs(fail_on_issues))
                 .expect("the combined run states its default rules");
-            for name in FAIL_ON_ISSUES_GATES {
+            for name in [
+                GateName::ErrorSeverityFindings,
+                GateName::HealthFindings,
+                GateName::HealthCoverageGaps,
+                GateName::DuplicationThreshold,
+                GateName::DuplicationFindings,
+            ] {
                 // Only `--fail-on-issues` arms the clone-group gate.
                 if name == GateName::DuplicationFindings && !fail_on_issues {
                     assert!(gates.get(&name).is_none());
@@ -1256,28 +1217,10 @@ mod tests {
                 }
                 let entry = gates.get(&name).expect("every entry is armed here");
                 assert_eq!(entry.status, GateStatus::Fail, "{name:?}");
-                assert_eq!(entry.enforced, fail_on_issues, "{name:?}");
+                assert!(entry.enforced, "{name:?}");
             }
-            assert_eq!(
-                fail_on_issues_exit_code(Some(&gates)),
-                u8::from(fail_on_issues)
-            );
+            assert!(gates.fails_run());
         }
-    }
-
-    #[test]
-    fn fail_on_issues_exits_zero_when_its_entries_pass() {
-        let gates = combined_gate_outcomes(&CombinedGateInputs {
-            duplication: Some((50.0, 10.0)),
-            clone_groups: Some(0),
-            error_findings: Some(0),
-            health_blocking_findings: Some(0),
-            health_coverage_gaps: Some(false),
-            ..combined_inputs(true)
-        })
-        .expect("the combined run states its default rules");
-        assert_eq!(fail_on_issues_exit_code(Some(&gates)), 0);
-        assert_eq!(fail_on_issues_exit_code(None), 0);
     }
 
     fn mutation_entry(score: Option<f64>, min_score: Option<f64>) -> Option<GateOutcome> {

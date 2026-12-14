@@ -131,7 +131,7 @@ fn package_baselines_scope_standalone_and_combined_dupes() {
     )
     .unwrap();
     let stood_down = run_fallow_raw(&["dupes", "--root", root_arg, "--format", "json", "--quiet"]);
-    assert_eq!(stood_down.code, 0, "{}", stood_down.stderr);
+    assert_eq!(stood_down.code, 2, "{}", stood_down.stderr);
     let json = parse_analysis(&stood_down);
     assert!(
         count_clone_groups(&json) > 0,

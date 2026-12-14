@@ -43,7 +43,7 @@ fn run(command: &str, rule: &str, level: &str, format: &str) -> CommandOutput {
     let output = run_fallow_raw(&args);
     assert_eq!(
         output.code,
-        i32::from(command == "dead-code" && level == "error"),
+        i32::from(level == "error"),
         "`{command}` with {rule}={level} --format {format} must match the enforced exit policy\nstdout:\n{}\nstderr:\n{}",
         output.stdout,
         output.stderr

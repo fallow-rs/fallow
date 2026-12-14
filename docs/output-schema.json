@@ -37,7 +37,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A `coverage-gaps` rule\nat `error` adds `health-coverage-gaps`. Without\n`--fail-on-issues` or `--ci`, the machine formats of the combined run\nexit 0 for findings, so most entries have `enforced: false`. With one of\nthese flags, the findings rules, `health-coverage-gaps` and\n`duplication-threshold` are\n`enforced`, the dupes section adds an enforced `duplication-findings`\nentry, and every format exits 1 when one fails. For the default\nexit rules (`error-severity-findings`,\n`health-findings`), `status` gives the verdict of the human run. An\nadvisory entry can report `fail` without a failure of the human run: an\nexample is a `stale-baseline` entry that `--fail-on-stale-baseline` did\nnot arm. A gate fails the build when `status` is `fail` and `enforced`\nis true. The typed\nprogrammatic API leaves it absent. See [`crate::GateOutcomes`]."
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A `coverage-gaps` rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-issues` and `--ci` promote warnings\nand add `duplication-findings` for clone groups. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
         },
         "request_outcomes": {
           "anyOf": [
@@ -16203,7 +16203,7 @@
         "verdict",
         "new_count"
       ],
-      "description": "The `gate` block on `SecurityOutput`, present only when `--gate <mode>` ran.\nInvariant: `verdict == Fail  IFF  exit code 8  IFF  new_count > 0`."
+      "description": "The `gate` block on `SecurityOutput`, present only when `--gate <mode>` ran.\nA positive `new_count` gives a `fail` verdict. An enforced failure\nexits 8. With `--report-only`, the verdict is advisory."
     },
     "SecurityGateMode": {
       "oneOf": [
@@ -30630,7 +30630,7 @@
         },
         "gate_trips": {
           "type": "boolean",
-          "description": "True exactly when `unrecognised_format` is true, or\n`!change_scoped && baseline_entries > 0 && (matched_entries < baseline_entries || tightenable_entries.unwrap_or(0) > 0)`.\nThat is the rule `--fail-on-stale-baseline` applies. Deliberately\nstricter than `stale`: any unmatched or tightenable entry counts, and so\ndoes a file this command could not read as its own, which protects\nnothing at all.\nThe second half is suppressed by `change_scoped` and the first is not:\nwhich command wrote a file does not depend on how much of the project\nthe run looked at.\n\nIt describes the baseline, not the run's exit code: `health\n--report-only` is an explicit request never to fail, so that run exits 0\nand says so on stderr while still reporting `gate_trips: true` here, and\n`fallow audit` never judges a baseline at all, so its\n`gate_outcomes[\"stale-baseline\"]` stands down beside a section that\nreports `true`."
+          "description": "True exactly when `unrecognised_format` is true, or\n`!change_scoped && baseline_entries > 0 && (matched_entries < baseline_entries || tightenable_entries.unwrap_or(0) > 0)`.\nThat is the rule `--fail-on-stale-baseline` applies. Deliberately\nstricter than `stale`: any unmatched or tightenable entry counts, and so\ndoes a file this command could not read as its own, which protects\nnothing at all.\nThe second half is suppressed by `change_scoped` and the first is not:\nwhich command wrote a file does not depend on how much of the project\nthe run looked at.\n\nA report can show `gate_trips: true` even with `--report-only`.\nA change-scoped audit cannot check a whole-project baseline.\nIf the caller requires that check, the command exits 2."
         },
         "moved_entries": {
           "type": "integer",
@@ -30710,7 +30710,7 @@
         },
         "enforced": {
           "type": "boolean",
-          "description": "True when a `fail` from this gate makes the run exit non-zero. False\nwhen the tool publishes the verdict for information only: no flag or\nconfig armed the gate, the run was told never to fail, or the output\nformat exits 0 for the gate."
+          "description": "True when a `fail` from this gate makes the run exit non-zero. False\nwhen the tool publishes the verdict for information only: no flag or\nconfig armed the gate, or the caller requested `--report-only`."
         },
         "observed": {
           "type": [
@@ -30767,7 +30767,7 @@
         {
           "type": "string",
           "const": "skipped",
-          "description": "The gate could not judge this run and stood down on purpose. For\nexample, the run was told never to fail, or a different gate decides\nthe run. This is not `pass`: `pass` says that the gate evaluated the\ncondition and the condition did not hold."
+          "description": "The gate did not evaluate its condition. A required comparison\nthat cannot run can produce this status and exit code 2."
         }
       ],
       "description": "What a gate concluded on this run.\n\nThe status has four values, not two. A verdict can have a warn tier that\ndoes not fail the run, and a gate can stand down without a pass. A change\nfrom a boolean to a wider type later would change the type of a required\nmember and the version of each envelope that carries it."
@@ -30885,7 +30885,7 @@
           "description": "`health --fail-on-stale-threshold-override` or the\n`health.failOnStaleThresholdOverride` config key: a\n`thresholdOverrides` entry is out of date. At level `no-match`, an\nentry fails when it matches no analyzed file or function. At level\n`stale`, an entry also fails when its ceilings for one threshold\ndimension change no result on every unit that it matches. `observed`\nis the number of failing entries, `threshold` is zero, and\n`threshold_label` is the level. `threshold_overrides[]` holds the rows\nof each entry. `skipped` when the run analyzed part of the project\n(`--changed-since`, `--workspace`, a diff, or production mode)."
         }
       ],
-      "description": "Which gate an outcome describes.\n\nTaken from the exit-code sites rather than from any integration's input\nlist, because a gate a consumer cannot name is exactly the one whose verdict\ngoes missing. Serialized as kebab-case and published as an open set: a name\nthat a consumer does not recognize means \"some gate\", not an error.\n\nThe default exit rule of a command is always in `gate_outcomes`, also when\nno flag armed a gate: `error-severity-findings` on `dead-code`, `check` and\nthe combined run (with `health-findings` when the combined run analyzed\nhealth), `health-findings` on `health`, `security-advisory` on `security`\nand `audit-verdict` on `audit`. `dupes` has no default exit rule, so a\n`dupes` run that armed no gate carries no object and always exits 0. The\ntyped programmatic API runs no CLI gate and leaves the object absent.\n\nA gate reports `skipped` when it stands down: a change-scoped baseline\ncomparison, `health --report-only`, a security advisory that a\nconfigured `--gate` shadows, or an `audit-verdict` in a shallow clone\nwhose auto-detected base is HEAD itself. That audit compared no file and\nstill exits 0. `type-aware-fallback` is always `skipped`.\nOnly `audit-verdict` reports `warn`."
+      "description": "Which gate an outcome describes.\n\nTaken from the exit-code sites rather than from any integration's input\nlist, because a gate a consumer cannot name is exactly the one whose verdict\ngoes missing. Serialized as kebab-case and published as an open set: a name\nthat a consumer does not recognize means \"some gate\", not an error.\n\nThe default exit rule of a command is always in `gate_outcomes`, also when\nno flag armed a gate: `error-severity-findings` on `dead-code`, `check` and\nthe combined run (with `health-findings` when the combined run analyzed\nhealth), `health-findings` on `health`, `security-advisory` on `security`\nand `audit-verdict` on `audit`. `dupes` has no default exit rule, so a\n`dupes` run that armed no gate carries no object and always exits 0. The\ntyped programmatic API runs no CLI gate and leaves the object absent.\n\nA change-scoped baseline check or a security advisory that a configured\n`--gate` shadows can report `skipped`. A shallow clone with no base\nreports a skipped audit verdict and exits 2. `type-aware-fallback`\nis always `skipped`. `--report-only` keeps each computed verdict\nand sets `enforced` to false.\nOnly `audit-verdict` reports `warn`."
     },
     "GateOutcomes": {
       "type": "object",

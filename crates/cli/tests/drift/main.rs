@@ -43,7 +43,7 @@ use crate::clones::{
     base_clone_groups, case_min_lines, clone_holds_added_line, clone_line_counts, clone_spans,
     clone_texts,
 };
-use crate::invariants::{ExitRule, Verdict, VerdictRuns};
+use crate::invariants::{Verdict, VerdictRuns};
 use crate::keys::{
     AuditKeys, FindingKey, IdentifiedFinding, KeySet, audit_keys, combined_keys,
     dead_code_finding_ids, security_finding_ids,
@@ -2258,8 +2258,8 @@ fn combined_controls_see_baselines_and_verdicts() {
     let stated =
         invariants::stated_verdict(&cli_envelope(&json)).expect("bare `fallow` states a verdict");
     assert!(
-        stated.failed && !stated.enforced_failure && json.code == 0,
-        "the bare JSON run states a failure it does not exit on: {stated:?}, exit {}",
+        stated.enforced_failure && json.code == 1,
+        "the bare JSON run exits on its default gate: {stated:?}, exit {}",
         json.code
     );
     let human = run_cli_format(&project.root, &[], "human");
@@ -2269,14 +2269,9 @@ fn combined_controls_see_baselines_and_verdicts() {
         human.stderr
     );
 
-    let gated = run_cli(&project.root, &["--fail-on-issues".to_string()]);
-    let stated = invariants::stated_verdict(&cli_envelope(&gated))
-        .expect("bare `fallow --fail-on-issues` states a verdict");
-    assert!(
-        stated.enforced_failure && gated.code == 1,
-        "with --fail-on-issues, the bare JSON run exits on the failure it states: {stated:?}, exit {}",
-        gated.code
-    );
+    let advisory = run_cli(&project.root, &["--report-only".to_string()]);
+    let stated = invariants::stated_verdict(&cli_envelope(&advisory)).expect("report-only verdict");
+    assert!(stated.failed && !stated.enforced_failure && advisory.code == 0);
 }
 
 /// The gate that a command of the I7 comparison arms beyond its default rule.
@@ -2304,7 +2299,6 @@ enum VerdictShard {
 /// One command of the I7 comparison.
 struct VerdictCommand {
     args: &'static [&'static str],
-    rule: ExitRule,
     /// `dupes` has no default exit rule, so its object can be absent.
     requires_object: bool,
     /// Also compare the `--group-by directory` envelope.
@@ -2316,7 +2310,6 @@ struct VerdictCommand {
 const VERDICT_COMMANDS: &[VerdictCommand] = &[
     VerdictCommand {
         args: &["dead-code"],
-        rule: ExitRule::Enforced,
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
@@ -2324,7 +2317,6 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
     },
     VerdictCommand {
         args: &["architecture"],
-        rule: ExitRule::Enforced,
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
@@ -2332,7 +2324,6 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
     },
     VerdictCommand {
         args: &["dupes"],
-        rule: ExitRule::Enforced,
         requires_object: false,
         grouped: true,
         arm: Arm::Default,
@@ -2340,7 +2331,6 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
     },
     VerdictCommand {
         args: &["health"],
-        rule: ExitRule::Enforced,
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
@@ -2348,7 +2338,6 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
     },
     VerdictCommand {
         args: &["security"],
-        rule: ExitRule::Enforced,
         requires_object: true,
         grouped: false,
         arm: Arm::Default,
@@ -2356,7 +2345,6 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
     },
     VerdictCommand {
         args: &["audit", "--base", BASE_REF],
-        rule: ExitRule::Enforced,
         requires_object: true,
         grouped: false,
         arm: Arm::Default,
@@ -2364,17 +2352,20 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
     },
     VerdictCommand {
         args: &[],
-        rule: ExitRule::CombinedMachine,
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
         shard: VerdictShard::CombinedAndRegression,
     },
-    // `--fail-on-issues` enforces every failing entry of bare `fallow`, so the
-    // machine runs and the human run exit on the same verdict.
+    VerdictCommand {
+        args: &["--report-only"],
+        requires_object: true,
+        grouped: true,
+        arm: Arm::Default,
+        shard: VerdictShard::CombinedAndRegression,
+    },
     VerdictCommand {
         args: &["--fail-on-issues"],
-        rule: ExitRule::Enforced,
         requires_object: true,
         grouped: true,
         arm: Arm::Default,
@@ -2389,7 +2380,6 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
             "--changed-since",
             BASE_REF,
         ],
-        rule: ExitRule::Enforced,
         requires_object: true,
         grouped: false,
         arm: Arm::Default,
@@ -2397,7 +2387,6 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
     },
     VerdictCommand {
         args: &["dead-code"],
-        rule: ExitRule::Enforced,
         requires_object: true,
         grouped: false,
         arm: Arm::Regression,
@@ -2405,7 +2394,6 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
     },
     VerdictCommand {
         args: &[],
-        rule: ExitRule::CombinedMachine,
         requires_object: true,
         grouped: false,
         arm: Arm::Regression,
@@ -2564,7 +2552,6 @@ fn verdict_runs(
             .copied()
             .filter(|arg| !arg.starts_with('-'))
             .unwrap_or("fallow"),
-        rule: command.rule,
         requires_object: command.requires_object,
         machine,
         human_code: cli_human_verdict_code(&project.root, &args),

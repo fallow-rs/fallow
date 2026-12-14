@@ -159,7 +159,7 @@ variables:
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_HEALTH_BASELINE: ""    # Bare run only (empty FALLOW_COMMAND): a baseline from fallow health --save-baseline health-baseline.json. On the bare run FALLOW_BASELINE holds the dead-code baseline only. Other commands ignore it; audit uses FALLOW_AUDIT_HEALTH_BASELINE
   FALLOW_DUPES_BASELINE: ""     # Bare run only (empty FALLOW_COMMAND): a baseline from fallow dupes --save-baseline dupes-baseline.json. Other commands ignore it; audit uses FALLOW_AUDIT_DUPES_BASELINE
-  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Fail the pipeline when FALLOW_BASELINE has entries that match nothing this run. On the bare run it also judges FALLOW_HEALTH_BASELINE and FALLOW_DUPES_BASELINE. The staleness warning needs no variable: any run that loads a baseline reports it, and a run scoped to changed files re-reads the baseline over the whole project first, because a scoped run cannot judge a whole-project baseline. This variable only decides whether that verdict fails the pipeline. A baseline that the baselines section of the fallow config names counts the same as FALLOW_BASELINE. Independent of FALLOW_FAIL_ON_ISSUES.
+  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Check all loaded baselines, independent of FALLOW_FAIL_ON_ISSUES. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
 
   # Workspace / monorepo
   FALLOW_WORKSPACE: ""
@@ -1149,13 +1149,8 @@ variables:
       # gate_trips is the same boolean --fail-on-stale-baseline exits on, so
       # the rule stays in Rust instead of being restated in jq here.
       #
-      # Reading the advisory is independent of the gate. A merge-request
-      # pipeline is scoped and a scoped run cannot judge a whole-project
-      # baseline, so the unscoped re-read below happens for any run that loaded
-      # one; FALLOW_FAIL_ON_STALE_BASELINE only decides whether the verdict
-      # fails the pipeline. Every branch that cannot read an answer warns and
-      # continues, and none of them looks at $FALLOW_EXIT_CODE: the case this
-      # gate exists for exits 0.
+      # A scoped run checks the baseline again over the whole project.
+      # A required comparison that cannot run exits 2 after report publication.
       STALE_BASELINE_GATE_FAILED=false
       BASELINE_STALENESS_JQ='.baseline_staleness.dead_code // .baseline_staleness // .summary.baseline_staleness // .check.baseline_staleness // empty'
 
@@ -1353,11 +1348,12 @@ variables:
       run_stale_gate_analysis() {
         build_stale_gate_args
         echo "Re-reading the baseline over the whole project, which a scoped run cannot judge"
-        local started ended
+        local started ended status
         started=$SECONDS
         set +e
         env -u FALLOW_DIFF_FILE fallow "${GATE_ARGS[@]}" \
           > fallow-stale-baseline-gate-raw.json 2> fallow-stale-baseline-gate-stderr.log
+        status=$?
         set -e
         ended=$SECONDS
         echo "Unscoped baseline re-read finished in $((ended - started))s"
@@ -1366,6 +1362,7 @@ variables:
           cat fallow-stale-baseline-gate-stderr.log
           echo "---"
         fi
+        case "$status" in 0|1|8) ;; *) return 1 ;; esac
         if [ ! -s fallow-stale-baseline-gate-raw.json ] \
             || ! jq -e '.' fallow-stale-baseline-gate-raw.json > /dev/null 2>&1; then
           return 1
@@ -1903,10 +1900,8 @@ variables:
       # ── Gate verdicts ────────────────────────────────────────────────
       #
       # Every gate the run armed publishes status and enforced in
-      # gate_outcomes at the envelope root, computed by the same rule that
-      # decides the exit code. The template reads that instead of
-      # FALLOW_EXIT_CODE, which it deliberately discards whenever stdout
-      # parses as JSON: the case these gates exist for exits 0.
+      # gate_outcomes at the envelope root. Variables control which verdicts
+      # fail the pipeline. Execution errors still fail after report publication.
       #
       # A gate fails the pipeline only when the variable that owns it asked
       # for it, its status is fail, and the CLI marked it enforced. That is
@@ -2105,10 +2100,7 @@ variables:
         fi
       }
 
-      # On the bare combined run, the CLI enforces duplication-threshold only
-      # through --fail-on-issues, and that flag can arrive through FALLOW_ARGS.
-      # FALLOW_FAIL_ON_ISSUES stays authoritative for it, so such a verdict
-      # fails the pipeline only when that variable is true.
+      # The FALLOW_FAIL_ON_ISSUES setting controls the combined threshold in this pipeline.
       combined_gate_needs_fail_on_issues() {
         [ -z "$FALLOW_COMMAND" ] \
           && [ "$1" = "duplication-threshold" ] \
@@ -2137,20 +2129,13 @@ variables:
               # configuration. All four reach dotenv and never the log.
               :
             elif gate_is_owned "$gate" && [ "$enforced" = "true" ]; then
-              # Only the combined duplication-threshold entry reaches this
-              # branch: --fail-on-issues in FALLOW_ARGS enforced it, and
-              # FALLOW_FAIL_ON_ISSUES is not true.
+              # The CLI enforces this threshold. The integration can opt out.
               detail=$(gate_detail "$gate")
-              echo "WARNING: Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this pipeline: the combined run enforces that gate through FALLOW_FAIL_ON_ISSUES, and that variable is not true."
+              echo "WARNING: Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this pipeline: FALLOW_FAIL_ON_ISSUES is off for the combined run."
             elif gate_is_owned "$gate"; then
-              # The variable asked for the gate and the CLI still reports it
-              # unenforced, which is the CLI saying this run could not have
-              # exited on it: combined mode without --fail-on-issues collapses
-              # every gate but the baseline, regression, type-aware and
-              # parse-error ones. This is the default job, so say
-              # which it was rather than blaming the variable.
+              # Keep advisory verdicts from --report-only and older clients.
               detail=$(gate_detail "$gate")
-              echo "WARNING: Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this pipeline: the combined run does not enforce that gate. Set FALLOW_COMMAND to the dedicated command to gate on it."
+              echo "WARNING: Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this pipeline: this run does not enforce that gate."
             else
               detail=$(gate_detail "$gate")
               echo "WARNING: Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this pipeline, because its variable is not set."
@@ -2423,6 +2408,19 @@ variables:
         echo "FALLOW_REQUESTS_UNAPPLIED=${REQUESTS_UNAPPLIED}"
         echo "FALLOW_MUTATION_OUTCOME=${MUTATION_OUTCOME}"
       } > fallow-gates.env
+
+      # Exit 1 and 8 describe findings. The template variables control those gates.
+      case "$FALLOW_EXIT_CODE" in
+        0|1|8) ;;
+        *)
+          echo "ERROR: Fallow could not complete the analysis (exit $FALLOW_EXIT_CODE). Check the base ref and the analysis log."
+          exit "$FALLOW_EXIT_CODE"
+          ;;
+      esac
+      if [ "$FALLOW_FAIL_ON_STALE_BASELINE" = "true" ] && [ "$STALE_GATE_STOOD_DOWN" = "true" ]; then
+        echo "ERROR: Fallow could not complete the required baseline comparison."
+        exit 2
+      fi
 
       if [ ${#GATE_FAILURES[@]} -gt 0 ] || [ -n "$MUTATION_FAILURE" ]; then
         for failure in ${GATE_FAILURES[@]+"${GATE_FAILURES[@]}"}; do

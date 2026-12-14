@@ -514,6 +514,8 @@ if [ "${MOCK_BASELINE_STALENESS:-}" = "1" ]; then
   if [ "${MOCK_BARE_SECTIONS:-}" = "1" ]; then
     if [ "$scoped" = "true" ]; then
       printf '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":0,"stale_entries":6,"current_findings":0,"change_scoped":true,"stale":false,"warning":"none","gate_trips":false,"scope_reasons":[%s]}}},"gate_outcomes":{"stale-baseline":{"status":"skipped","enforced":false}}}\n' "$reasons"
+    elif [[ " $* " == *" --dupes-baseline "* ]]; then
+      printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"dupes":{"baseline_staleness":{"baseline_entries":1,"matched_entries":1,"stale_entries":0,"current_findings":1,"change_scoped":false,"stale":false,"warning":"none","gate_trips":false}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     else
       printf '%s\n' '{"total_issues":0,"health":{"summary":{"baseline_staleness":{"baseline_entries":6,"matched_entries":2,"stale_entries":4,"current_findings":2,"change_scoped":false,"stale":true,"warning":"partial","gate_trips":true}}},"gate_outcomes":{"stale-baseline":{"status":"fail","enforced":false}}}'
     fi
@@ -1310,10 +1312,10 @@ assert_contains "$OUT" "WARNING: baseline staleness could not be judged" \
   "stale gate: a stand-down is stated, never silent"
 assert_contains "$OUT" "FALLOW_FAIL_ON_STALE_BASELINE stood down." \
   "stale gate: the stand-down names the gate when the gate was asked for"
-if [ "$cmd_status" -eq 0 ]; then
-  pass "stale gate: a stand-down does not fail the pipeline"
+if [ "$cmd_status" -eq 2 ]; then
+  pass "stale gate: a required check that cannot run exits 2"
 else
-  fail "stale gate: a stand-down does not fail the pipeline" "exit $cmd_status"
+  fail "stale gate: a required check that cannot run exits 2" "exit $cmd_status"
 fi
 
 # The same stand-down with no gate asked for is a note, not a warning.
@@ -1328,7 +1330,7 @@ assert_contains "$OUT" "NOTE: baseline staleness could not be judged" \
 assert_not_contains "$OUT" "WARNING: baseline staleness could not be judged" \
   "stale gate: a pipeline that asked for nothing is not warned at"
 
-# A re-read that produces nothing readable warns and leaves the pipeline green.
+# A required comparison must produce a readable report.
 rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
 OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   MOCK_BASELINE_STALENESS=1 \
@@ -1339,13 +1341,13 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
 cmd_status=$?
 assert_contains "$OUT" "produced no readable result" \
   "stale gate: a broken re-read warns"
-if [ "$cmd_status" -eq 0 ]; then
-  pass "stale gate: a broken re-read fails open"
+if [ "$cmd_status" -eq 2 ]; then
+  pass "stale gate: an unreadable comparison exits 2"
 else
-  fail "stale gate: a broken re-read fails open" "exit $cmd_status"
+  fail "stale gate: an unreadable comparison exits 2" "exit $cmd_status"
 fi
 
-# A binary older than the envelope field must warn, not fail.
+# The gate requires a binary that reports staleness.
 rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
 OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
   FALLOW_BASELINE=baseline.json \
@@ -1353,10 +1355,10 @@ OUT=$(run_generated_gitlab_fixture "$STALE_WORK" \
 cmd_status=$?
 assert_contains "$OUT" "A fallow that predates this feature cannot report it" \
   "stale gate: an old binary warns instead of failing silently"
-if [ "$cmd_status" -eq 0 ]; then
-  pass "stale gate: an old binary fails open"
+if [ "$cmd_status" -eq 2 ]; then
+  pass "stale gate: a missing verdict exits 2"
 else
-  fail "stale gate: an old binary fails open" "exit $cmd_status"
+  fail "stale gate: a missing verdict exits 2" "exit $cmd_status"
 fi
 
 rm -rf "$STALE_WORK"; mkdir -p "$STALE_WORK"
@@ -3101,6 +3103,22 @@ OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/a
 assert_not_contains "$OUT" "compared no changed files" \
   "empty audit: a run with changed files does not warn"
 
+# Keep reports on exit 1 and 2. Only findings follow FALLOW_FAIL_ON_ISSUES.
+printf '%s\n' '{"command":"combined","dead_code":{"total_issues":1},"gate_outcomes":{"error-severity-findings":{"status":"fail","enforced":true,"observed":1}}}' > "$GATE_WORK/combined-error.json"
+for status in 1 2; do
+  rm -f "$GATE_WORK/fallow-gates.env" "$GATE_WORK/fallow-results.json"
+  GATE_STATUS=0
+  OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/combined-error.json" \
+    FALLOW_COMMAND= FALLOW_FAIL_ON_ISSUES=false MOCK_GATE_EXIT="$status" 2>&1) || GATE_STATUS=$?
+  expected=0
+  [ "$status" = 2 ] && expected=2
+  if [ "$GATE_STATUS" = "$expected" ] && [ -s "$GATE_WORK/fallow-results.json" ] && grep -qx 'FALLOW_GATES_FAILED=error-severity-findings' "$GATE_WORK/fallow-gates.env"; then
+    pass "combined report is available after CLI exit $status with findings disabled"
+  else
+    fail "combined CLI exit $status" "got $GATE_STATUS: $OUT"
+  fi
+done
+
 # A gate the variable asked for fails the pipeline even with
 # FALLOW_FAIL_ON_ISSUES false, which is the whole point of every issue here.
 ENVELOPE=$(gitlab_gate_envelope '{"regression":{"status":"fail","enforced":true}}' '"regression":{"delta":4}')
@@ -3246,10 +3264,7 @@ else
   fail "gitlab gate: an unowned failure leaves the pipeline green" "got $GATE_STATUS"
 fi
 
-# On the bare combined run, --fail-on-issues in FALLOW_ARGS enforces the
-# duplication-threshold entry. FALLOW_FAIL_ON_ISSUES false stays authoritative:
-# the verdict warns and the pipeline stays green. With the variable true, the
-# enforced verdict fails the pipeline.
+# FALLOW_FAIL_ON_ISSUES controls the combined threshold even when the CLI enforces it.
 COMBINED_THRESHOLD_ENTRY='{"duplication-threshold":{"status":"fail","enforced":true,"observed":40.0,"threshold":5.0}}'
 ENVELOPE=$(gitlab_gate_envelope "$COMBINED_THRESHOLD_ENTRY")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
@@ -3259,14 +3274,14 @@ OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
   FALLOW_THRESHOLD=5 \
   FALLOW_ARGS=--fail-on-issues)
 GATE_STATUS=$?
-assert_contains "$OUT" "WARNING: Fallow duplication-threshold gate reports a failure: duplication 40% exceeds the 5% threshold. It does not fail this pipeline: the combined run enforces that gate through FALLOW_FAIL_ON_ISSUES" \
-  "gitlab gate: a combined threshold verdict that FALLOW_ARGS enforced warns"
+assert_contains "$OUT" "WARNING: Fallow duplication-threshold gate reports a failure: duplication 40% exceeds the 5% threshold. It does not fail this pipeline: FALLOW_FAIL_ON_ISSUES is off for the combined run" \
+  "gitlab gate: an enforced combined threshold warns"
 assert_not_contains "$OUT" "ERROR: Fallow duplication-threshold gate failed" \
-  "gitlab gate: a combined threshold verdict that FALLOW_ARGS enforced prints no error"
+  "gitlab gate: an enforced combined threshold prints no error"
 if [ "$GATE_STATUS" = "0" ]; then
-  pass "gitlab gate: a combined threshold verdict that FALLOW_ARGS enforced leaves the pipeline green"
+  pass "gitlab gate: an enforced combined threshold leaves the pipeline green"
 else
-  fail "gitlab gate: a combined threshold verdict that FALLOW_ARGS enforced leaves the pipeline green" "got $GATE_STATUS: $OUT"
+  fail "gitlab gate: an enforced combined threshold leaves the pipeline green" "got $GATE_STATUS: $OUT"
 fi
 ENVELOPE=$(gitlab_gate_envelope "$COMBINED_THRESHOLD_ENTRY")
 OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \

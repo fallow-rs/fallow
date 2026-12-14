@@ -283,6 +283,7 @@ mod snapshot_hash;
 #[path = "audit_test_fixture.rs"]
 pub mod test_fixture;
 
+pub use base_ref::shallow_clone_base_is_head;
 use base_ref::{audit_changed_files, resolve_base_ref};
 pub use cache::sweep_base_snapshot_cache;
 #[cfg(test)]
@@ -893,6 +894,38 @@ fn execute_audit(opts: &AuditOptions<'_>) -> Result<AuditResult, ExitCode> {
     execute_audit_for_host(opts, AuditTypeAwareOptions::default(), opts.root, &head)
 }
 
+/// An empty diff skips all analysis passes. Check the requested inputs
+/// here because those passes normally read the baseline sections.
+fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCode> {
+    use fallow_engine::baseline::{BaselineFile, BaselineKind};
+
+    for (kind, path) in [
+        (BaselineKind::DeadCode, opts.dead_code_baseline),
+        (BaselineKind::Health, opts.health_baseline),
+        (BaselineKind::Dupes, opts.dupes_baseline),
+    ] {
+        let Some(path) = path else { continue };
+        let content =
+            fallow_engine::saved_file::read_saved_file(opts.root, path).map_err(|error| {
+                emit_input_error(&format!("failed to read baseline: {error}"), opts.output)
+            })?;
+        let file =
+            BaselineFile::parse(&content).map_err(|error| emit_input_error(&error, opts.output))?;
+        let present = match kind {
+            BaselineKind::DeadCode => file.dead_code.is_some(),
+            BaselineKind::Health => file.health.is_some(),
+            BaselineKind::Dupes => file.dupes.is_some(),
+        };
+        if !present {
+            return Err(emit_input_error(
+                &format!("no {} section in the baseline", kind.as_str()),
+                opts.output,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Run the audit of `opts.root` with the resolved run `head`. `host_root` is
 /// the checkout that owns the base worktree. It is not `opts.root` when
 /// `opts.root` is the temporary worktree of `--staged`.
@@ -922,6 +955,7 @@ fn execute_audit_for_host(
     let changed_files_count = changed_files.len();
 
     if changed_files.is_empty() {
+        validate_empty_audit_baselines(opts)?;
         return Ok(empty_audit_result(
             base_ref,
             base_description,
@@ -1760,6 +1794,14 @@ pub fn run_audit_with_type_aware(
             let _ = record_audit_impact(opts, host_root, gate_marker, &result);
             let report_exit = print_audit_command_result(opts, &mut result, opts.json_style);
             notes::print_run_notes(opts, type_aware, &result, head);
+            if result.shallow_clone_without_base
+                || result
+                    .weakening_gate
+                    .as_ref()
+                    .is_some_and(|gate| !gate.incomplete.is_empty())
+            {
+                return exit_invalid_input();
+            }
             if report_exit != ExitCode::SUCCESS {
                 return report_exit;
             }

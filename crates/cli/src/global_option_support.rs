@@ -589,6 +589,31 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SECURITY_SUBCOMMANDS,
         ],
     ),
+    GlobalOptionSupport {
+        option: "--report-only",
+        default: Support::Rejected {
+            message: "`fallow <command>` does not support `--report-only`. Use it with an analysis command.",
+        },
+        commands: &[
+            &[
+                supported(BARE_RUN),
+                supported("dead-code"),
+                supported("architecture"),
+                supported("dupes"),
+                supported("health"),
+                supported("security"),
+                supported("audit"),
+                supported("flags"),
+                supported("list"),
+                supported("mutation"),
+                supported("inspect"),
+                supported("decision-surface"),
+                supported("watch"),
+                supported("baselines"),
+            ],
+            SECURITY_SUBCOMMANDS,
+        ],
+    },
     row(
         "--fail-on-issues",
         &[

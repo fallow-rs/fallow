@@ -315,21 +315,13 @@ fn sarif_file_on_a_command_that_writes_no_sarif_file_exits_2() {
 
 #[test]
 fn confirmation_is_suppressed_when_a_command_errors_before_rendering() {
-    // `--report-only` with `--min-score` is rejected inside dispatch (exit 2),
-    // after the sink is opened: the error goes to stdout, the file stays empty,
-    // and we must not claim "Report written" over it.
+    // Dispatch rejects a baseline ref without a growth gate after the sink opens.
     let dir = tempfile::tempdir().expect("tempdir");
     let out = dir.path().join("report.txt");
     let result = run_fallow(
         "health",
         FIXTURE,
-        &[
-            "--report-only",
-            "--min-score",
-            "50",
-            "-o",
-            out.to_str().unwrap(),
-        ],
+        &["--baseline-base", "main", "-o", out.to_str().unwrap()],
     );
 
     assert_eq!(result.code, 2, "the conflicting flags should exit 2");

@@ -183,7 +183,7 @@ pub(super) fn run_verify_tests(input: &MutationCliInput<'_>) -> ExitCode {
     {
         return code;
     }
-    if passed {
+    if passed || crate::gates::report_only() {
         ExitCode::SUCCESS
     } else {
         crate::exit_codes::exit_gate_failed()

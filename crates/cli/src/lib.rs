@@ -905,6 +905,7 @@ fn dispatch_and_finalize(
         return Err(emit_input_error(&message, output));
     }
 
+    gates::set_report_only(cli.report_only);
     let exit_code = if command.is_some() && cli_has_bare_coverage_input(cli) {
         emit_input_error(bare_coverage_subcommand_error_message(), output)
     } else if command.is_some()
@@ -921,6 +922,11 @@ fn dispatch_and_finalize(
         }
     };
 
+    let exit_code = if requests::comparison_failed() {
+        exit_codes::exit_invalid_input()
+    } else {
+        exit_code
+    };
     let exit_code = json_file::finish(exit_code);
     if let Some(path) = output_file
         && let Err(code) = finalize_report_file(path, quiet, output)

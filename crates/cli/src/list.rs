@@ -566,7 +566,7 @@ fn apply_entry_weight_gate(
             listing,
             &baseline,
             gate.tolerance,
-            gate.fail_on_regression,
+            gate.fail_on_regression && !crate::gates::report_only(),
             |entry_path| {
                 opts.scope.as_deref().is_none_or(|scope| {
                     crate::scope_path::scope_covers(scope, &opts.root.join(entry_path))

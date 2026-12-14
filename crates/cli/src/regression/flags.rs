@@ -58,10 +58,11 @@ pub fn compare_flags_regression(
         return Ok(None);
     }
     if opts.scoped {
+        crate::requests::incomplete_comparison();
         let reason = "--changed-since or --workspace is active; regression check skipped \
                       (counts not comparable to full-project baseline)";
         if !opts.quiet {
-            eprintln!("Warning: {reason}");
+            eprintln!("Error: {reason}");
         }
         return Ok(Some(FlagRegressionResult {
             status: RegressionStatus::Skipped,

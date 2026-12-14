@@ -315,16 +315,19 @@ fn resolve_base(root: &Path, flags: GrowthFlags<'_>) -> Result<ResolvedBase, Str
             description: None,
         });
     }
-    fallow_api::audit_run::resolve_audit_base(root, flags.changed_since)
-        .map(|resolved| ResolvedBase {
-            git_ref: resolved.git_ref,
-            description: resolved.description,
-        })
-        .map_err(|_| {
+    let resolved =
+        fallow_api::audit_run::resolve_audit_base(root, flags.changed_since).map_err(|_| {
             "--fail-on-baseline-growth could not find a base ref to compare the baseline with. \
              Pass --baseline-base <ref>, for example --baseline-base origin/main."
                 .to_owned()
-        })
+        })?;
+    if crate::audit::shallow_clone_base_is_head(root, flags.changed_since, &resolved.git_ref) {
+        return Err("A shallow clone cannot compare baseline growth against HEAD itself. Fetch the base history or pass --baseline-base <ref>.".to_owned());
+    }
+    Ok(ResolvedBase {
+        git_ref: resolved.git_ref,
+        description: resolved.description,
+    })
 }
 
 fn judge_one(target: &GrowthTarget<'_>, git_ref: &str) -> Result<Verdict, String> {

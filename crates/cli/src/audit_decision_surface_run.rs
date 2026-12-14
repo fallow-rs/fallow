@@ -30,6 +30,10 @@ pub fn run_decision_surface(
                 opts.quiet,
                 opts.json_style,
             );
+            if result.shallow_clone_without_base {
+                super::notes::note_empty_audit_scope(&result);
+                return crate::exit_codes::exit_invalid_input();
+            }
             if report_exit != ExitCode::SUCCESS {
                 return report_exit;
             }

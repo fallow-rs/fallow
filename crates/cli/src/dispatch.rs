@@ -55,7 +55,7 @@ use type_aware_check::validate_type_aware_check_options;
 mod health_options;
 use health_options::{
     health_coverage_inputs, health_gate_options, health_threshold_overrides,
-    stale_threshold_override_choice, validate_health_report_only_gate,
+    stale_threshold_override_choice,
 };
 #[path = "dispatch_baselines.rs"]
 mod baselines_dispatch;
@@ -875,7 +875,6 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         score,
         min_score,
         min_severity,
-        report_only,
         fail_on_stale_threshold_override,
         no_fail_on_stale_threshold_override,
         since,
@@ -928,7 +927,7 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         score,
         min_score,
         min_severity: min_severity.map(HealthSeverityCli::to_health_severity),
-        report_only,
+        report_only: dispatch.cli.report_only,
         stale_threshold_override: stale_threshold_override_choice(
             fail_on_stale_threshold_override,
             no_fail_on_stale_threshold_override,
@@ -1508,12 +1507,12 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
     note_brief_flags(args);
     note_inert_health_flags(args, inputs.analyses);
 
-    // The brief and the walkthrough views always exit 0, so the gate stands
-    // down there and says so.
+    // The brief and the walkthrough cannot compare baseline growth.
     if cli.fail_on_baseline_growth && audit_renders_brief(args) {
+        crate::requests::incomplete_comparison();
         baseline_growth::note_stood_down(
             dispatch.growth_flags(),
-            "the review brief never fails a run",
+            "the review brief does not compare baseline growth",
         );
         return run_resolved_audit(dispatch, args, &inputs);
     }
@@ -1647,6 +1646,9 @@ fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usiz
             &inputs.health_baseline,
             &inputs.dupes_baseline,
         ] {
+            if path.is_some() {
+                crate::requests::incomplete_comparison();
+            }
             baseline_gate::note_stood_down(
                 path.as_deref(),
                 true,
@@ -1763,17 +1765,7 @@ fn resolve_runtime_coverage_options(
 }
 
 fn dispatch_health(dispatch: &DispatchContext<'_>, args: &HealthDispatchArgs<'_>) -> ExitCode {
-    let cli = dispatch.cli;
-    let (output, _quiet, _fail_on_issues) =
-        (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
-    if let Err(code) = validate_health_report_only_gate(
-        args.report_only,
-        args.min_score,
-        args.min_severity,
-        output,
-    ) {
-        return code;
-    }
+    let output = dispatch.output;
     let runtime_coverage = match resolve_runtime_coverage_options(
         args.runtime_coverage,
         args.min_invocations_hot,
@@ -1800,17 +1792,6 @@ fn dispatch_health(dispatch: &DispatchContext<'_>, args: &HealthDispatchArgs<'_>
         };
     let run = derive_health_dispatch_run(args, output, &coverage_inputs, runtime_coverage);
     let resolved = ResolvedHealthDispatch { run };
-    // `--report-only` is a request never to fail, so the gate stands down and
-    // says so instead of judging a baseline whose verdict cannot count.
-    if args.report_only && cli.fail_on_baseline_growth {
-        baseline_growth::note_stood_down(
-            dispatch.growth_flags(),
-            "health --report-only never fails a run",
-        );
-        return dispatch.with_run(&pending, |run| {
-            run_health_dispatch(dispatch, args, resolved, run, baseline.as_deref())
-        });
-    }
     let growth_targets = baseline_growth::targets(&[(
         baseline.as_deref(),
         fallow_engine::baseline::BaselineKind::Health,

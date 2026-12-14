@@ -346,87 +346,59 @@ fn every_envelope_carries_its_default_exit_rule() {
     );
 }
 
-/// Bare `fallow` in a machine format without `--fail-on-issues` exits 0 for
-/// findings, and its envelope still says that the run failed. `dead-code`
-/// states the same verdict and exits on it.
 #[test]
-fn a_failing_run_says_so_in_json_without_the_exit_code() {
+fn combined_formats_share_the_default_gate_and_the_explicit_opt_out() {
     let project = orphan_project(2);
     let root = root_arg(&project);
-
-    let combined = run(&["--root", root, "--format", "json", "--quiet"]);
-    assert_eq!(
-        combined.code, 0,
-        "the combined machine path exits 0 for findings: {}",
-        combined.stderr
-    );
-    let envelope = parse_json(&combined);
-    let entry = gate(&envelope, "error-severity-findings");
-    assert_eq!(entry["status"], "fail", "{}", envelope["gate_outcomes"]);
-    assert_eq!(entry["enforced"], Value::Bool(false));
-
-    let human = run(&["--root", root, "--quiet"]);
-    assert_eq!(
-        human.code, 1,
-        "the human run fails on the same finding: {}",
-        human.stderr
-    );
-
-    let dead_code = run(&["dead-code", "--root", root, "--format", "json", "--quiet"]);
-    assert_eq!(dead_code.code, 1, "{}", dead_code.stderr);
-    let envelope = parse_json(&dead_code);
-    let entry = gate(&envelope, "error-severity-findings");
-    assert_eq!(entry["status"], "fail");
-    assert_eq!(entry["enforced"], Value::Bool(true));
-}
-
-/// The stderr line of a bare machine run that exits 0 on a failing gate (#3826).
-fn unenforced_line(output: &CommandOutput) -> Option<&str> {
-    output
-        .stderr
-        .lines()
-        .find(|line| line.starts_with("[W] Exit code 0:"))
-}
-
-/// A bare machine run that exits 0 on a failing findings gate says so on
-/// stderr, also under `--quiet`, and names the flag that enforces the gate.
-/// Without the line, the exit code and the `dead-code` exit code of the same
-/// findings disagree with no explanation (#3826).
-#[test]
-fn a_bare_machine_run_names_the_failing_gate_it_does_not_enforce() {
-    let project = orphan_project(2);
-    let root = root_arg(&project);
-    for format in COMBINED_ZERO_EXIT_FORMATS {
-        let output = run(&["--root", root, "--format", format, "--quiet"]);
-        assert_eq!(output.code, 0, "{format}: {}", output.stderr);
-        let line = unenforced_line(&output)
-            .unwrap_or_else(|| panic!("{format} prints the line: {}", output.stderr));
-        assert!(
-            line.contains("gate error-severity-findings (2 at or above error) failed")
-                && line.contains(&format!("--format {format}"))
-                && line.contains("--fail-on-issues"),
-            "{format}: {line}"
-        );
+    for format in COMBINED_FORMATS {
+        for report_only in [false, true] {
+            let mut args = vec!["--root", root, "--format", format, "--quiet"];
+            if report_only {
+                args.push("--report-only");
+            }
+            let output = run(&args);
+            assert_eq!(
+                output.code,
+                i32::from(!report_only),
+                "{args:?}: {}",
+                output.stderr
+            );
+            assert!(!output.stderr.contains("Exit code 0:"), "{}", output.stderr);
+            if *format == "json" {
+                let json = parse_json(&output);
+                let entry = gate(&json, "error-severity-findings");
+                assert_eq!(entry["status"], "fail");
+                assert_eq!(entry["enforced"], !report_only);
+                assert_eq!(entry["observed"], 2.0);
+            }
+        }
     }
 }
 
-/// The line is for the runs that exit 0 on a failing gate only: a run that
-/// enforces the gate, a run that fails no gate and a human run print none.
 #[test]
-fn the_unenforced_gate_line_stays_off_when_no_gate_is_left_unenforced() {
-    let failing = orphan_project(2);
-    let root = root_arg(&failing);
-    let gated = run(&["--root", root, "--format", "json", "--fail-on-issues"]);
-    assert_eq!(gated.code, 1, "{}", gated.stderr);
-    assert_eq!(unenforced_line(&gated), None, "{}", gated.stderr);
-    let human = run(&["--root", root, "--quiet"]);
-    assert_eq!(human.code, 1, "{}", human.stderr);
-    assert_eq!(unenforced_line(&human), None, "{}", human.stderr);
-
-    let clean = orphan_project(0);
-    let output = run(&["--root", root_arg(&clean), "--format", "json", "--quiet"]);
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(unenforced_line(&output), None, "{}", output.stderr);
+fn report_only_preserves_failures_and_comparison_errors() {
+    let project = orphan_project(2);
+    let root = root_arg(&project);
+    let args = [
+        "--report-only",
+        "dead-code",
+        "--root",
+        root,
+        "--format",
+        "json",
+        "--quiet",
+    ];
+    let result = run(&args);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let json = parse_json(&result);
+    let entry = gate(&json, "error-severity-findings");
+    assert_eq!(entry["status"], "fail");
+    assert_eq!(entry["enforced"], false);
+    for option in ["--changed-since", "--baseline", "--config"] {
+        let mut invalid = args.to_vec();
+        invalid.extend([option, "does-not-exist"]);
+        assert_eq!(run(&invalid).code, 2, "{invalid:?}");
+    }
 }
 
 /// Bare `fallow` applies a dupes baseline and a health baseline, so each
@@ -704,16 +676,6 @@ fn the_health_severity_entry_appears_and_agrees_with_the_exit_code() {
     );
 }
 
-/// `--report-only` is an explicit request never to fail, and it returns before
-/// any gate is consulted. The verdict still has to be published, or the flag
-/// silently removes the only channel a consumer has, and every entry has to be
-/// unenforced, or a job following the published contract fails a green build
-/// whose own stderr says the gate stood down.
-///
-/// A gate has to be ARMED for this to mean more than the default rule:
-/// `--report-only` is mutually exclusive with `--min-score` and
-/// `--min-severity`, so a bare `--report-only` run publishes only
-/// `health-findings`. A rotted baseline is the one gate that composes with it.
 #[test]
 fn report_only_publishes_every_verdict_and_enforces_none() {
     let project = complex_project();
@@ -824,7 +786,7 @@ fn the_security_entry_agrees_with_the_gate_verdict_and_exit_8() {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "head"]);
 
-    let output = run(&[
+    let mut args = vec![
         "security",
         "--candidates",
         "--root",
@@ -836,7 +798,8 @@ fn the_security_entry_agrees_with_the_gate_verdict_and_exit_8() {
         "new",
         "--changed-since",
         base,
-    ]);
+    ];
+    let output = run(&args);
     let envelope = parse_json(&output);
     let verdict = envelope["gate"]["verdict"]
         .as_str()
@@ -847,13 +810,15 @@ fn the_security_entry_agrees_with_the_gate_verdict_and_exit_8() {
         Value::from(verdict),
         "the entry restates `gate.verdict`"
     );
-    if verdict == "fail" {
-        assert_eq!(
-            output.code, 8,
-            "the security gate exits 8: {}",
-            output.stderr
-        );
-    }
+    assert_eq!(verdict, "fail");
+    assert_eq!(output.code, 8, "{}", output.stderr);
+    args.push("--report-only");
+    let advisory = run(&args);
+    assert_eq!(advisory.code, 0, "{}", advisory.stderr);
+    let json = parse_json(&advisory);
+    assert_eq!(json["gate"], envelope["gate"]);
+    assert_eq!(gate(&json, "security")["status"], "fail");
+    assert_eq!(gate(&json, "security")["enforced"], false);
     assert_eq!(
         gate(&envelope, "security-advisory")["status"],
         Value::from("skipped"),
@@ -953,9 +918,10 @@ fn a_run_that_analyzed_nothing_says_so_in_the_envelope() {
     }
 }
 
-/// The formats in which bare `fallow` without `--fail-on-issues` exits 0 for
-/// findings. The other formats exit 1, as the human run does.
-const COMBINED_ZERO_EXIT_FORMATS: &[&str] = &[
+const COMBINED_FORMATS: &[&str] = &[
+    "human",
+    "compact",
+    "markdown",
     "json",
     "sarif",
     "codeclimate",
@@ -967,11 +933,8 @@ const COMBINED_ZERO_EXIT_FORMATS: &[&str] = &[
     "review-gitlab",
 ];
 
-/// With `--fail-on-issues`, the combined envelope marks the default rule
-/// `enforced`, and the exit code follows it. Without the flag, the same entry
-/// stays unenforced.
 #[test]
-fn fail_on_issues_enforces_the_combined_findings_entries() {
+fn combined_gates_apply_with_or_without_warning_promotion() {
     let project = orphan_project(2);
     let root = root_arg(&project);
     let output = run(&[
@@ -1016,7 +979,7 @@ fn fail_on_issues_enforces_the_combined_findings_entries() {
             "json",
             "--quiet",
             "--dupes-threshold",
-            "1",
+            "0",
         ];
         args.extend(flag);
         run(&args)
@@ -1028,11 +991,17 @@ fn fail_on_issues_enforces_the_combined_findings_entries() {
     assert_eq!(entry["status"], "fail", "{}", envelope["gate_outcomes"]);
     assert_eq!(entry["enforced"], Value::Bool(true));
     let plain = threshold(None);
-    assert_eq!(plain.code, 0, "{}", plain.stderr);
+    assert_eq!(plain.code, 1, "{}", plain.stderr);
     assert_eq!(
         gate(&parse_json(&plain), "duplication-threshold")["enforced"],
-        Value::Bool(false)
+        Value::Bool(true)
     );
+    let advisory = threshold(Some("--report-only"));
+    assert_eq!(advisory.code, 0, "{}", advisory.stderr);
+    let envelope = parse_json(&advisory);
+    let entry = gate(&envelope, "duplication-threshold");
+    assert_eq!(entry["status"], "fail");
+    assert_eq!(entry["enforced"], false);
 }
 
 /// One envelope must not produce two surfaces that state opposite verdicts. The

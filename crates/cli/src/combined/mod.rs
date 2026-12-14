@@ -585,47 +585,40 @@ fn finish_combined_run(
     health_result: Option<&HealthResult>,
     total_elapsed: std::time::Duration,
 ) -> ExitCode {
-    let mut max_exit = match print_combined_report(
+    let gates = match print_combined_report(
         opts,
         check_result,
         dupes_result,
         health_result,
         total_elapsed,
     ) {
-        Ok(exit) => exit,
+        Ok(gates) => gates,
         Err(code) => return code,
     };
-
-    max_exit = max_exit.max(crate::exit_codes::gate_failed_exit_code(
-        fallow_output::GateName::TypeAwareRequire,
-        super::combined::output::combined_type_aware_gate_failed(check_result, health_result),
-    ));
-
-    let parse_error =
-        super::combined::output::combined_parse_error_outcome(check_result, health_result);
-    let parse_error_failed = parse_error
-        .as_ref()
-        .is_some_and(fallow_output::GateOutcome::fails_run);
-    if let Some(outcome) = parse_error.as_ref().filter(|_| parse_error_failed) {
+    let failed = gates.as_ref().filter(|gates| gates.fails_run());
+    if let Some(outcome) = failed
+        .and_then(|gates| gates.get(&fallow_output::GateName::ParseError))
+        .filter(|outcome| outcome.fails_run())
+    {
         crate::gates::print_parse_error_gate_failure(&outcome.files);
     }
-    max_exit = max_exit.max(crate::exit_codes::gate_failed_exit_code(
-        fallow_output::GateName::ParseError,
-        parse_error_failed,
-    ));
-
     handle_regression_and_summary(
-        &mut max_exit,
+        failed.is_some(),
         opts,
         check_result,
         dupes_result,
         health_result,
     );
-    print_combined_exit_reason(opts, check_result, dupes_result, health_result, max_exit);
-
+    if let Some(gates) = failed {
+        print_combined_exit_reason(opts, check_result, gates);
+    }
     let _ = record_combined_impact(opts, check_result, dupes_result, health_result);
 
-    ExitCode::from(max_exit)
+    if failed.is_some() {
+        crate::exit_codes::exit_gate_failed()
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn run_combined_health(

@@ -30,7 +30,6 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 | `--score` | `bool` | `false` | Show only the project health score (0 to 100) and letter grade (A to F). Included by default when no section flags are set. Plain `--score` leaves out the hotspot penalty, so it does not read the Git history. Add `--hotspots` or `--targets` to include the penalty. `--save-snapshot` and `--trend` always include it. |
 | `--min-score` | `string` | - | Fail if the health score is below this threshold (0 to 100). Implies `--score` and makes complexity findings informational so the exit code depends only on the score (and `--min-severity` if also set). Plain `fallow health` exits with code 1 on any complexity finding; to gate only newly introduced complexity, use `fallow audit --gate new-only`. |
 | `--min-severity` | `moderate\|high\|critical` | - | Fail only on findings at or above this severity (for example `--min-severity critical` to ignore moderate and high findings). Combines with `--min-score` (fails if either gate trips). Rules set to `warn` never fail the run regardless of severity |
-| `--report-only` | `bool` | `false` | Print the health score and findings without failing the run (always exits 0). Conflicts with `--min-score` and `--min-severity` |
 | `--fail-on-stale-threshold-override` | `no-match\|stale` | - | Fail when a `health.thresholdOverrides` entry is out of date. `no-match` (the default value) fails on an entry that matches no analyzed file or function. `stale` also fails on an entry that changes no result for one of its threshold dimensions. Write the value with `=`, for example `--fail-on-stale-threshold-override=stale`. The `stale-threshold-override` entry of `gate_outcomes` reports the result. A run that analyzes part of the project (`--changed-since`, `--workspace`, a diff, or production mode) skips the gate. Also configurable via `health.failOnStaleThresholdOverride`. |
 | `--no-fail-on-stale-threshold-override` | `bool` | `false` | Turn the stale-threshold-override gate off for this run, also when the config sets `health.failOnStaleThresholdOverride` |
 | `--since` | `string` | - | Git history window for hotspot analysis (default: `6m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`). Has no effect with `--churn-file`. |
@@ -65,9 +64,9 @@ The gate flag in play determines what drives the exit code. Plain `fallow health
 | `--min-score N` | score >= N (findings informational) | score < N |
 | `--min-severity LEVEL` | no finding at or above LEVEL | any finding at or above LEVEL |
 | `--min-score N --min-severity LEVEL` | score >= N AND no finding >= LEVEL | score < N OR a finding >= LEVEL |
-| `--report-only` | always | never |
+| `--report-only` | analysis completed | never |
 
-`--report-only` with `--min-score` / `--min-severity` exits 2 (mutually exclusive). The `--runtime-coverage` and coverage-gap gates stay independent and are not demoted by `--min-score`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
+`--report-only` keeps the score and severity verdicts with `enforced: false`. Input and comparison errors still exit 2. The `--runtime-coverage` and coverage-gap gates stay independent and are not demoted by `--min-score`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
 
 ## Examples
 

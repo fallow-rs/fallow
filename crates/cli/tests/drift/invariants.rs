@@ -347,9 +347,6 @@ pub struct StatedVerdict {
     pub enforced_failure: bool,
     /// The exit code of the enforced entries that fail, 0 when none fails.
     pub enforced_code: i32,
-    /// The exit code of every entry that fails, enforced or not, 0 when none
-    /// fails.
-    pub failed_code: i32,
 }
 
 impl StatedVerdict {
@@ -358,7 +355,6 @@ impl StatedVerdict {
         failed: false,
         enforced_failure: false,
         enforced_code: 0,
-        failed_code: 0,
     };
 }
 
@@ -375,42 +371,22 @@ pub fn stated_verdict(envelope: &serde_json::Value) -> Option<StatedVerdict> {
         .iter()
         .filter(|(_, outcome)| outcome["status"] == "fail")
         .collect::<Vec<_>>();
-    let code = |enforced_only: bool| {
-        failing
-            .iter()
-            .filter(|(_, outcome)| !enforced_only || outcome["enforced"] == true)
-            .map(|(gate, _)| gate_failure_code(gate))
-            .max()
-            .unwrap_or(0)
-    };
+    let enforced_code = failing
+        .iter()
+        .filter(|(_, outcome)| outcome["enforced"] == true)
+        .map(|(gate, _)| gate_failure_code(gate))
+        .max()
+        .unwrap_or(0);
     Some(StatedVerdict {
         failed: !failing.is_empty(),
-        enforced_failure: failing
-            .iter()
-            .any(|(_, outcome)| outcome["enforced"] == true),
-        enforced_code: code(true),
-        failed_code: code(false),
+        enforced_failure: enforced_code != 0,
+        enforced_code,
     })
-}
-
-/// How a command turns its verdict into an exit code in a machine format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExitRule {
-    /// The machine run and the human run both exit with the code of the
-    /// enforced gates that fail.
-    Enforced,
-    /// Bare `fallow` without `--fail-on-issues`: the machine run exits with
-    /// the code of the enforced gates that fail (`regression`,
-    /// `stale-baseline`, `baseline-growth`, `type-aware-require` and
-    /// `parse-error`), and the human run fails on every gate that fails. With
-    /// `--fail-on-issues`, bare `fallow` follows [`ExitRule::Enforced`].
-    CombinedMachine,
 }
 
 /// One command of an I7 comparison: its machine runs and its human run.
 pub struct VerdictRuns<'a> {
     pub command: &'a str,
-    pub rule: ExitRule,
     /// Whether the envelope must carry `gate_outcomes`. `dupes` has no default
     /// exit rule, so its object is absent when no gate armed.
     pub requires_object: bool,
@@ -432,17 +408,14 @@ pub fn i7_verdicts_agree(runs: &VerdictRuns<'_>) -> Verdict {
             }
             None => StatedVerdict::PASS,
         };
-        let (expected_code, expected_human_code) = match runs.rule {
-            ExitRule::Enforced => (stated.enforced_code, stated.enforced_code),
-            ExitRule::CombinedMachine => (stated.enforced_code, stated.failed_code),
-        };
+        let expected_code = stated.enforced_code;
         if *code != expected_code {
             problems.push(format!(
                 "{label}: exit {code}, but the stated verdict {stated:?} gives exit {expected_code}: {}",
                 envelope["gate_outcomes"]
             ));
         }
-        if expected_human_code != runs.human_code {
+        if expected_code != runs.human_code {
             problems.push(format!(
                 "{label}: the stated verdict {stated:?} does not match the human run, which exits {}: {}",
                 runs.human_code, envelope["gate_outcomes"]

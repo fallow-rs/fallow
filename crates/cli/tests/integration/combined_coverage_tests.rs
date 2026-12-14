@@ -103,8 +103,8 @@ fn combined_cli_coverage_and_root_feed_health_crap_scoring() {
 
     let without_coverage = run_fallow_raw(&combined_health_args(dir.path()));
     assert_eq!(
-        without_coverage.code, 0,
-        "static health run should still complete before Istanbul coverage is supplied. stderr: {}",
+        without_coverage.code, 1,
+        "the static estimate exceeds the CRAP threshold: {}",
         without_coverage.stderr
     );
     let json = parse_json(&without_coverage);

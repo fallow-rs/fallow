@@ -268,7 +268,7 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         print_gate_verdicts(report, opts.quiet);
     }
 
-    if gate_failed {
+    if gate_failed && !crate::gates::report_only() {
         exit_gate_failed()
     } else {
         ExitCode::SUCCESS

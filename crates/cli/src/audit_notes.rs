@@ -37,6 +37,7 @@ fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
     {
         return;
     }
+    crate::requests::incomplete_comparison();
     eprintln!(
         "Note: --fail-on-stale-baseline did not run: `fallow audit` analyzes only the files that \
          changed against its base, which cannot judge a whole-project baseline. Run the gate on \
@@ -63,7 +64,7 @@ fn note_type_aware_require_inert(opts: &AuditOptions<'_>, type_aware: AuditTypeA
 /// otherwise sees a pass. A shallow clone without a base gets a warning that
 /// names the missing history instead, because a pull request run has the same
 /// empty scope there and the generic advice does not fix it.
-fn note_empty_audit_scope(result: &AuditResult) {
+pub(super) fn note_empty_audit_scope(result: &AuditResult) {
     if result.changed_files_count != 0 {
         return;
     }

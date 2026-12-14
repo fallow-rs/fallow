@@ -4678,10 +4678,10 @@ assert_contains "$STALE_STDOUT" "fail-on-stale-baseline stood down." \
   "stale gate: the stand-down names the gate when the gate was asked for"
 assert_not_contains "$STALE_STDOUT" "::debug::fallow: baseline staleness" \
   "stale gate: the stand-down never hides in ::debug::"
-if [ "$STALE_EXIT" -eq 0 ]; then
-  pass "stale gate: a stand-down does not fail the run"
+if [ "$STALE_EXIT" -eq 2 ]; then
+  pass "stale gate: a required check that cannot run exits 2"
 else
-  fail "stale gate: a stand-down does not fail the run" "exit ${STALE_EXIT}"
+  fail "stale gate: a required check that cannot run exits 2" "exit ${STALE_EXIT}"
 fi
 
 # 7b. The same stand-down with no gate asked for is a notice, not a warning.
@@ -4761,27 +4761,27 @@ run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
 assert_contains "$STALE_STDOUT" "::error::Fallow baseline gate failed" \
   "stale gate: a re-run that exits 1 on findings still yields its verdict"
 
-# 9. A re-run that produces nothing readable warns and leaves the job green.
+# 9. A required comparison must produce a readable report.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
   INPUT_CHANGED_SINCE="abc123" INPUT_FAIL_ON_STALE_BASELINE="true" \
   MOCK_GATE_RUN_BROKEN="1"
 assert_contains "$STALE_STDOUT" "produced no readable result" \
   "stale gate: a broken re-read warns"
-if [ "$STALE_EXIT" -eq 0 ]; then
-  pass "stale gate: a broken re-run fails open"
+if [ "$STALE_EXIT" -eq 2 ]; then
+  pass "stale gate: an unreadable comparison exits 2"
 else
-  fail "stale gate: a broken re-run fails open" "exit ${STALE_EXIT}"
+  fail "stale gate: an unreadable comparison exits 2" "exit ${STALE_EXIT}"
 fi
 
-# 10. A pinned binary older than the envelope field must not fail the job.
+# 10. The gate requires a binary that reports staleness.
 run_stale_analyze INPUT_COMMAND="dead-code" INPUT_BASELINE="baseline.json" \
   INPUT_FAIL_ON_STALE_BASELINE="true" MOCK_NO_STALENESS="1"
 assert_contains "$STALE_STDOUT" "A fallow that predates this feature cannot report it" \
   "stale gate: an old binary warns instead of failing silently"
-if [ "$STALE_EXIT" -eq 0 ]; then
-  pass "stale gate: an old binary fails open"
+if [ "$STALE_EXIT" -eq 2 ]; then
+  pass "stale gate: a missing verdict exits 2"
 else
-  fail "stale gate: an old binary fails open" "exit ${STALE_EXIT}"
+  fail "stale gate: a missing verdict exits 2" "exit ${STALE_EXIT}"
 fi
 
 # 11. Commands that report no staleness are rejected at validation time.
@@ -5493,10 +5493,10 @@ run_stale_analyze INPUT_COMMAND="" MOCK_BARE_SECTIONS="1" \
   INPUT_PRODUCTION="true" INPUT_FAIL_ON_STALE_BASELINE="true"
 assert_contains "$STALE_STDOUT" "::warning::fallow: baseline staleness could not be judged on this run because the health analysis covered only part of the project (changed-since, production)" \
   "bare baselines: an unremovable channel stands the health baseline down"
-if [ "$STALE_EXIT" -eq 0 ]; then
-  pass "bare baselines: a section stand-down does not fail the run"
+if [ "$STALE_EXIT" -eq 2 ]; then
+  pass "bare baselines: an incomplete required section exits 2"
 else
-  fail "bare baselines: a section stand-down does not fail the run" "exit ${STALE_EXIT}"
+  fail "bare baselines: an incomplete required section exits 2" "exit ${STALE_EXIT}"
 fi
 
 # A baseline another command saved names the input that reads it.
@@ -5554,9 +5554,9 @@ mkdir -p "$GATE_BIN"
 cat > "$GATE_BIN/fallow" <<'GATE_MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${MOCK_ANALYSIS_LOG:-/dev/null}"
-case "$*" in
+case " $* " in
   *--help*) echo "--sarif-file --format json"; exit 0 ;;
-  *report*) exit 0 ;;
+  *" report "*) exit 0 ;;
 esac
 cat "$MOCK_GATE_ENVELOPE"
 exit "${MOCK_GATE_EXIT:-0}"
@@ -5772,6 +5772,19 @@ else
   fail "gate: an unowned failure leaves the job green" "got $GATE_EXIT"
 fi
 
+# The findings switch controls exit 1. Exit 2 still fails after publication.
+for status in 1 2; do
+  run_gate_analyze '{"command":"combined","dead_code":{"total_issues":1},"gate_outcomes":{"error-severity-findings":{"status":"fail","enforced":true,"observed":1}}}' \
+    INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES=false MOCK_GATE_EXIT="$status"
+  expected=0
+  [ "$status" = 2 ] && expected=2
+  if [ "$GATE_EXIT" = "$expected" ] && grep -qx 'issues=1' <<< "$GATE_OUTPUTS" && grep -q '^results=' <<< "$GATE_OUTPUTS"; then
+    pass "combined report is available after CLI exit $status with findings disabled"
+  else
+    fail "combined CLI exit $status" "got $GATE_EXIT: $GATE_STDOUT $GATE_OUTPUTS"
+  fi
+done
+
 # Every envelope carries its default exit rule, also when no gate was armed.
 # A failing default rule belongs to the count gate: with fail-on-issues false
 # it prints nothing and leaves the job green, whether the CLI enforced it or
@@ -5804,7 +5817,7 @@ for default_case in \
   fi
 done
 
-# A gate the CLI reports as unenforced (combined mode, --report-only) is
+# A gate the CLI reports as unenforced (--report-only) is
 # honoured rather than overridden, and says which it was.
 run_gate_analyze "$(gate_envelope '{"duplication-threshold":{"status":"fail","enforced":false,"observed":100.0,"threshold":5.0}}' '"stats":{"clone_groups":1}')" \
   INPUT_COMMAND="dupes" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5"
@@ -5816,21 +5829,18 @@ else
   fail "gate: an unenforced verdict leaves the job green" "got $GATE_EXIT"
 fi
 
-# On the bare combined run, --fail-on-issues in args enforces the
-# duplication-threshold entry. fail-on-issues: false stays authoritative: the
-# verdict warns and the job stays green. With the input true, the enforced
-# verdict fails the job.
+# fail-on-issues controls the combined threshold even when the CLI enforces it.
 COMBINED_THRESHOLD_ENTRY='{"duplication-threshold":{"status":"fail","enforced":true,"observed":40.0,"threshold":5.0}}'
 run_gate_analyze "$(gate_envelope "$COMBINED_THRESHOLD_ENTRY")" \
   INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES="false" INPUT_THRESHOLD="5" INPUT_ARGS="--fail-on-issues"
-assert_contains "$GATE_STDOUT" "the combined run enforces that gate through fail-on-issues" \
-  "gate: a combined threshold verdict that args enforced warns"
+assert_contains "$GATE_STDOUT" "fail-on-issues is off for the combined run" \
+  "gate: an enforced combined threshold warns"
 assert_not_contains "$GATE_STDOUT" "::error::Fallow duplication-threshold gate failed" \
-  "gate: a combined threshold verdict that args enforced prints no error"
+  "gate: an enforced combined threshold prints no error"
 if [ "$GATE_EXIT" = "0" ]; then
-  pass "gate: a combined threshold verdict that args enforced leaves the job green"
+  pass "gate: an enforced combined threshold leaves the job green"
 else
-  fail "gate: a combined threshold verdict that args enforced leaves the job green" "got $GATE_EXIT: $GATE_STDOUT"
+  fail "gate: an enforced combined threshold leaves the job green" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 run_gate_analyze "$(gate_envelope "$COMBINED_THRESHOLD_ENTRY")" \
   INPUT_COMMAND="" INPUT_FAIL_ON_ISSUES="true" INPUT_THRESHOLD="5" INPUT_ARGS="--fail-on-issues"
@@ -6076,8 +6086,14 @@ if [ "$GATE_EXIT" = "2" ]; then
 else
   fail "gate: min-score off health exits 2" "got $GATE_EXIT"
 fi
-run_gate_analyze "$(gate_envelope '')" INPUT_COMMAND="health" INPUT_MIN_SCORE="90" INPUT_ARGS="--report-only"
-assert_contains "$GATE_STDOUT" "cannot be combined with the min-score" "gate: report-only plus min-score is rejected"
+run_gate_analyze "$(gate_envelope '{"health-min-score":{"status":"fail","enforced":false,"observed":60,"threshold":90}}')" \
+  INPUT_COMMAND="health" INPUT_MIN_SCORE="90" INPUT_ARGS="--report-only"
+assert_contains "$GATE_STDOUT" "this run does not enforce that gate" "gate: report-only keeps the score verdict"
+if [ "$GATE_EXIT" = "0" ]; then
+  pass "gate: report-only with min-score exits 0"
+else
+  fail "gate: report-only with min-score exits 0" "got $GATE_EXIT"
+fi
 
 # N8: two paths record no error for the count, so the advisory must still
 # print. Keying it on `fail-on-issues` alone left both silent about the count.

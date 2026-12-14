@@ -104,6 +104,7 @@ pub fn gate_failed(
         return false;
     };
     if loaded.staleness.less_complete && !loaded.unrecognised_format {
+        crate::requests::incomplete_comparison();
         eprintln!(
             "Note: --fail-on-stale-baseline did not run: the type-aware result of this run is \
              less complete than the result that saved {}, so this run can miss findings that \
@@ -319,6 +320,7 @@ fn report_gate(report: &GateReport<'_>) -> bool {
         // and `--changed-since` are ordinary CI shapes, and a job that believes
         // it gates would otherwise stay green forever.
         if change_scoped && entries > 0 {
+            crate::requests::incomplete_comparison();
             eprintln!(
                 "Note: --fail-on-stale-baseline did not run: {}",
                 stand_down_note(report)

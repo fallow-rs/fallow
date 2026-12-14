@@ -60,7 +60,7 @@ inputs:
     description: 'Save the current findings as a baseline file. The dead-code, architecture, dupes and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow dupes --save-baseline dupes-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
-    description: 'Fail the job when the loaded baseline has entries that match nothing this run. The staleness warning itself needs no input: any run that loads a baseline reports it, and a run scoped to changed files re-reads the baseline over the whole project first, because a scoped run cannot judge a whole-project baseline. This input only decides whether that verdict fails the job. A baseline that the baselines section of the fallow config names counts the same as the baseline input. On the combined run it also judges health-baseline and dupes-baseline, and the health and dupes keys of that section. When the run still cannot judge the baseline (`production`, `workspace`, `changed-workspaces`, or a positional path passed through `args`) it warns and stands down instead of passing silently. Independent of `fail-on-issues`.'
+    description: 'Fail the job when an input or config baseline has stale entries. The combined run checks dead code, health and duplication. A changed-file run checks the whole project again before it decides. If this input is true and the comparison cannot run, the job exits 2 after it publishes the report. Independent of `fail-on-issues`.'
     required: false
     default: 'false'
   version:

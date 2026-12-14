@@ -987,7 +987,7 @@
       "default": null,
       "env": null,
       "help": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`)",
-      "long_help": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`).\n\nProject-level dependency findings and clone groups with one changed instance stay in the report. With the default `new-only` gate, `fallow audit` also keeps an unused file or export that the change made unused.\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run. On `fallow list --entry-weight`, compares the eager closure of each runtime entry with this ref instead. On `fallow list --affected-tests`, selects the tests for the files changed since this ref.",
+      "long_help": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`).\n\nProject-level dependency findings and clone groups with one changed instance stay in the report. With the default `new-only` gate, `fallow audit` also keeps an unused file or export that the change made unused.\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run. On `fallow list --entry-weight`, compares the eager closure of each runtime entry with this ref instead. On `fallow list --affected-tests`, selects the tests for the files changed since this ref. An unresolved comparison exits with code 2.",
       "hidden": false,
       "hidden_in_short_help": false,
       "global": true,
@@ -2224,7 +2224,7 @@
       "possible_values": [],
       "default": null,
       "env": null,
-      "help": "Exit with code 1 if findings are reported, including commands that normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate, GitHub, comment, and review formats)",
+      "help": "Promote warnings to errors and fail on any clone group or security candidate. Error findings and configured thresholds already fail in every format",
       "long_help": null,
       "hidden": false,
       "hidden_in_short_help": true,
@@ -2358,6 +2358,105 @@
             "status": "rejected",
             "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
             "command": "impact statusline"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
+    },
+    {
+      "id": "report_only",
+      "long": "--report-only",
+      "short": null,
+      "aliases": [],
+      "value_name": null,
+      "value_names": [],
+      "value_optional": false,
+      "action": "set-true",
+      "takes_value": false,
+      "multiple": false,
+      "possible_values": [],
+      "default": null,
+      "env": null,
+      "help": "Print findings and gate verdicts without failing the analysis on them. Invalid input, execution errors and incomplete required comparisons still fail",
+      "long_help": null,
+      "hidden": false,
+      "hidden_in_short_help": false,
+      "global": true,
+      "help_heading": "Gates",
+      "required": false,
+      "conflicts_with": [],
+      "negates": null,
+      "negated_by": null,
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not support `--report-only`. Use it with an analysis command."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "dupes"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "list"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "decision-surface"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "supported",
+            "command": "baselines"
           },
           {
             "status": "rejected",
@@ -3000,7 +3099,7 @@
       "default": null,
       "env": null,
       "help": "Exit with code 1 if a loaded `--baseline` has any entry that matches no finding in this run, or any health entry that can tighten to a lower severity bucket",
-      "long_help": "Exit with code 1 if a loaded `--baseline` has any entry that matches no finding in this run, or any health entry that can tighten to a lower severity bucket.\n\nStricter than the default warning: fails on any stale or tightenable entry instead of waiting for a quarter of the baseline to go stale. Applies in every output format. JSON output always includes `gate_outcomes[\"stale-baseline\"]`; this flag marks it `enforced`, sets the exit code to 1, and prints a line to stderr. Inactive if no baseline is loaded, on partial-project runs, under `health --report-only`, or on `fallow audit`. Fallow reports why the gate was skipped.",
+      "long_help": "Exit with code 1 if a loaded `--baseline` has any entry that matches no finding in this run, or any health entry that can tighten to a lower severity bucket.\n\nStricter than the default warning: fails on any stale or tightenable entry instead of waiting for a quarter of the baseline to go stale. Applies in every output format. JSON output always includes `gate_outcomes[\"stale-baseline\"]`; this flag marks it `enforced`, sets the exit code to 1, and prints a line to stderr. Inactive if no baseline is loaded. A required comparison that cannot run over the whole project exits with code 2.",
       "hidden": false,
       "hidden_in_short_help": true,
       "global": true,
@@ -3198,7 +3297,7 @@
       "default": null,
       "env": null,
       "help": "Exit with code 1 if Fallow cannot parse a source file cleanly",
-      "long_help": "Exit with code 1 if Fallow cannot parse a source file cleanly.\n\nEnables the `parse-error` gate: any file with a `source-parse-degraded` or `source-nesting-too-deep` entry in `workspace_diagnostics[]` fails the run and is listed in `gate_outcomes[\"parse-error\"]`. Off by default because valid syntax newer than the parser can trigger parse errors. Applies to `dead-code`, `architecture`, `health`, `audit`, and bare `fallow`, in every output format. Also configurable via `failOnParseError` in the config file. `health --report-only` never fails a run.",
+      "long_help": "Exit with code 1 if Fallow cannot parse a source file cleanly.\n\nEnables the `parse-error` gate: any file with a `source-parse-degraded` or `source-nesting-too-deep` entry in `workspace_diagnostics[]` fails the run and is listed in `gate_outcomes[\"parse-error\"]`. Off by default because valid syntax newer than the parser can trigger parse errors. Applies to `dead-code`, `architecture`, `health`, `audit`, and bare `fallow`, in every output format. Also configurable via `failOnParseError` in the config file.",
       "hidden": false,
       "hidden_in_short_help": true,
       "global": true,
@@ -7371,31 +7470,6 @@
           "default": null,
           "env": null,
           "help": "Fail only on findings at or above this severity (for example `--min-severity critical` to ignore moderate and high findings). Combines with `--min-score` (fails if either gate trips). Rules set to `warn` never fail the run regardless of severity",
-          "long_help": null,
-          "hidden": false,
-          "hidden_in_short_help": false,
-          "global": false,
-          "help_heading": "Gates",
-          "required": false,
-          "conflicts_with": [],
-          "negates": null,
-          "negated_by": null
-        },
-        {
-          "id": "report_only",
-          "long": "--report-only",
-          "short": null,
-          "aliases": [],
-          "value_name": null,
-          "value_names": [],
-          "value_optional": false,
-          "action": "set-true",
-          "takes_value": false,
-          "multiple": false,
-          "possible_values": [],
-          "default": null,
-          "env": null,
-          "help": "Print the health score and findings without failing the run (always exits 0). Conflicts with `--min-score` and `--min-severity`",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -21323,17 +21397,17 @@
     {
       "code": 0,
       "name": "success",
-      "description": "Success; no enforced gate failed. In machine-readable formats (json, sarif, codeclimate, GitHub, comment, and review formats), bare fallow exits 0 even when findings are present unless `--fail-on-issues` is passed. Check `gate_outcomes` for unenforced failures (status \"fail\" with `enforced: false`)."
+      "description": "Success. No enforced gate failed. In every format, --report-only keeps gate verdicts in gate_outcomes with enforced: false and exits 0 on findings."
     },
     {
       "code": 1,
       "name": "gate-failed",
-      "description": "An enforced gate failed, such as error-severity findings from the rules configuration (or warnings promoted by --fail-on-issues). Exit code 1 means the analysis succeeded and a gate failed; tool errors use exit code 2."
+      "description": "An enforced gate failed in any output format, such as error-severity findings from the rules configuration (or warnings promoted by --fail-on-issues). Exit code 1 means the analysis succeeded and a gate failed. Tool errors use exit code 2."
     },
     {
       "code": 2,
       "name": "invalid-input",
-      "description": "Invalid input or an execution error, such as an invalid config file. With `--format json`, fallow writes a JSON object to stdout containing `error: true`, `message`, and `exit_code`."
+      "description": "Invalid input, execution error or incomplete required comparison, even with --report-only. JSON errors contain `error: true`, `message` and `exit_code`. An incomplete comparison can return a report with a skipped gate or an unapplied request."
     },
     {
       "code": 3,

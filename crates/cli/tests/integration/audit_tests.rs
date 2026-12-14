@@ -3055,8 +3055,8 @@ fn decision_surface_says_the_stale_baseline_gate_stood_down() {
         output.stderr
     );
     assert_eq!(
-        output.code, 0,
-        "decision-surface never fails on the gate: {}\n{}",
+        output.code, 2,
+        "the requested comparison could not run: {}\n{}",
         output.stdout, output.stderr
     );
 }
@@ -3100,8 +3100,8 @@ fn audit_says_why_the_stale_baseline_gate_cannot_run() {
         output.stderr
     );
     assert_eq!(
-        output.code, 0,
-        "the gate must stay usable in review jobs: {}\n{}",
+        output.code, 2,
+        "an audit cannot complete a required whole-project comparison: {}\n{}",
         output.stdout, output.stderr
     );
     // The note is stderr only: `--format json` stdout stays parseable.

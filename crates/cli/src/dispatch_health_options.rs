@@ -1,9 +1,5 @@
 //! The engine options that `fallow health` builds from its parsed arguments.
 
-use std::process::ExitCode;
-
-use crate::error::emit_input_error;
-
 pub(super) fn health_threshold_overrides(
     args: &super::HealthDispatchArgs<'_>,
 ) -> fallow_engine::health::HealthThresholdOverrides {
@@ -52,22 +48,4 @@ pub(super) fn health_coverage_inputs<'a>(
         coverage_relocated: false,
         crap_coverage: args.crap_coverage,
     }
-}
-
-pub(super) fn validate_health_report_only_gate(
-    report_only: bool,
-    min_score: Option<f64>,
-    min_severity: Option<fallow_output::FindingSeverity>,
-    output: fallow_config::OutputFormat,
-) -> Result<(), ExitCode> {
-    if report_only && (min_score.is_some() || min_severity.is_some()) {
-        return Err(emit_input_error(
-            "--report-only cannot be combined with --min-score or --min-severity. \
-             --report-only always exits 0; drop it to gate on score/severity, or \
-             drop the gate flags to stay advisory.",
-            output,
-        ));
-    }
-
-    Ok(())
 }

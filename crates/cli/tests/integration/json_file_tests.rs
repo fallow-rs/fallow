@@ -102,7 +102,7 @@ fn format_json_and_json_file_write_the_same_document() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("report.json");
     let result = run_fallow_combined(FIXTURE, &["--format", "json", "--json-file", arg(&file)]);
-    assert_eq!(result.code, 0, "stderr: {}", result.stderr);
+    assert_eq!(result.code, 1, "stderr: {}", result.stderr);
     assert_eq!(read(&file), result.stdout);
 }
 

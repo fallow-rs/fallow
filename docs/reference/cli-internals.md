@@ -241,14 +241,13 @@ sets `exit_reason: false` on the section print options. The bare combined run
 also sets it to false on each section, and prints one line for the whole run
 after every gate set the exit code.
 
-A bare machine run without `--fail-on-issues` publishes the
-`FAIL_ON_ISSUES_GATES` entries with `enforced: false` and exits 0 on them.
-When such a run exits 0 and one of these entries fails, the combined printer
-prints a `[W] Exit code 0:` line from
-`report::gate_outcome_text::unenforced_gates_line`. The line names the gates,
-the `--format` value and `--fail-on-issues`. It is printed also under
-`--quiet`. A run that exits 1 for another gate does not print it, because the
-line states exit code 0.
+The combined run enforces the same gates in every format. The CLI applies
+`--report-only` to the exit code and to each entry of `gate_outcomes`.
+`--fail-on-issues` and `--ci` still promote warnings and arm the clone count
+gate. An incomplete required comparison returns 2 after any available report
+is written. This includes an automatic shallow audit against HEAD itself,
+a Git scope that could not be applied, and a required baseline check with
+incomparable scopes. A valid empty diff passes.
 
 ## High-value paths
 
@@ -1718,10 +1717,9 @@ the request.
   and `--output-file`. It also rejects a file inside an input folder, such
   as a folder of runtime coverage captures, because the run would read the
   report as one more capture.
-- A bare run with a human format fails on the findings rules also without
-  `--fail-on-issues`. Its file marks these rules enforced in
-  `gate_outcomes`, with the function that the exit-reason line uses
-  (`enforce_human_section_rules`).
+- All formats and the JSON file use the same `gate_outcomes`. A bare run
+  fails if any entry has `status: fail` and `enforced: true`. The
+  `--report-only` flag keeps the verdicts and disables enforcement.
 - `json_file::finish` changes the exit code to 2 when the write failed, or
   when the run ended without a JSON report. A run that already exited 2
   keeps its own error. The message is on stderr, because stdout already
