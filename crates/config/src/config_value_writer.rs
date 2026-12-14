@@ -1,5 +1,9 @@
 //! Sets one value in a fallow config document and renders a new TOML config.
 
+#[path = "config_edits.rs"]
+mod edits;
+pub use edits::render_config_edits;
+
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 

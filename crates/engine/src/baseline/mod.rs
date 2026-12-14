@@ -126,7 +126,6 @@ mod config_keys;
 mod dupes_load;
 mod finding_counts;
 mod install_state;
-
 use finding_counts::{baseline_finding_count, cascade_hidden_matches};
 mod caller_review_keys;
 mod health_categories;
@@ -155,6 +154,7 @@ pub mod saved_file;
 mod saved_scope;
 mod stale_advice;
 mod staleness;
+pub mod upgrade;
 #[cfg(test)]
 use legacy_key_builders::{
     baseline_catalog_keys, baseline_dependency_keys, baseline_file_export_keys,

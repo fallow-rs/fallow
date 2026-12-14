@@ -1,0 +1,220 @@
+mod config;
+mod files;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use fallow_config::{ConfigFormat, FallowConfig, OutputFormat, render_config_edits};
+use fallow_engine::baseline::{
+    BaselineConfigKeys, BaselineKind, configured_baseline,
+    upgrade::{CloneKeys, upgrade_baseline},
+};
+use serde_json::{Value, json};
+
+use crate::DispatchContext;
+use files::{Edit, Plan};
+
+#[derive(Clone, Copy, clap::Subcommand)]
+pub enum Upgrade {
+    /// Preview the v4 upgrade of the Fallow config and its baseline files.
+    ///
+    /// Check the diff before you use --write. The new files require v4.
+    /// Use --config to select a config in the project.
+    V4 {
+        /// Apply the changes to the config and baseline files.
+        #[arg(long, conflicts_with = "dry_run")]
+        write: bool,
+
+        /// Show changes without writing files (default).
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Set implicit rule severities to their v3 values.
+        #[arg(long)]
+        preserve_v3_severities: bool,
+    },
+}
+
+pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
+    let Upgrade::V4 {
+        write,
+        preserve_v3_severities,
+        ..
+    } = command;
+    let result = plan(
+        dispatch.root,
+        dispatch.cli.config.as_deref(),
+        preserve_v3_severities,
+    )
+    .and_then(|plan| {
+        if write {
+            plan.apply()?;
+        }
+        report(dispatch, &plan, write)
+    });
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => crate::error::emit_input_error(&message, dispatch.output),
+    }
+}
+
+fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<(), String> {
+    let changes = plan.changes();
+    if matches!(dispatch.output, OutputFormat::Json) {
+        let output =
+            json!({"kind":"migrate-v4","dry_run":!write,"changes":changes,"notes":plan.notes});
+        println!(
+            "{}",
+            dispatch
+                .json_style
+                .serialize(&output)
+                .map_err(|e| e.to_string())?
+        );
+    } else {
+        for note in &plan.notes {
+            println!("Note: {note}");
+        }
+        if changes.is_empty() {
+            println!("No v4 migration changes required.");
+            return Ok(());
+        }
+        for change in changes {
+            print!("{}", change.diff);
+        }
+        if write {
+            println!("Applied the v4 migration.");
+        } else {
+            println!("Preview only. Review the changes, then repeat the command with --write.");
+        }
+    }
+    Ok(())
+}
+
+fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
+    let source = source.trim_start_matches('\u{feff}');
+    match format {
+        ConfigFormat::Json => {
+            fallow_config::jsonc::parse_to_value(source).map_err(|e| e.to_string())
+        }
+        ConfigFormat::Toml => {
+            let value: toml::Value =
+                fallow_config::toml_input::from_str(source).map_err(|e| e.to_string())?;
+            serde_json::to_value(value).map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn settings(mut copy: Value) -> Result<FallowConfig, String> {
+    // A repeat run can read v4 mode names without changing v3 config parsing.
+    if let Some(mode) = copy.get_mut("duplicates").and_then(|v| v.get_mut("mode")) {
+        match mode.as_str() {
+            Some("exact" | "structural") => *mode = "strict".into(),
+            Some("loose") => *mode = "semantic".into(),
+            _ => {}
+        }
+    }
+    serde_json::from_value(copy).map_err(|e| format!("Invalid Fallow config: {e}"))
+}
+
+fn plan(root: &Path, explicit: Option<&Path>, preserve: bool) -> Result<Plan, String> {
+    let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
+    let path = explicit
+        .map(|path| root.join(path))
+        .or_else(|| fallow_engine::project_config::find_config_file(&root))
+        .ok_or("No Fallow config found. Use --config to select a project config.")?;
+    let mut plan = Plan::new(&root);
+    let mut file = Edit::read(&root, &path)?;
+    let format = if path.extension().is_some_and(|ext| ext == "toml") {
+        ConfigFormat::Toml
+    } else {
+        ConfigFormat::Json
+    };
+    let before = parse(&file.before, format)?;
+    let effective = if before.get("extends").is_some() {
+        FallowConfig::migration_input(&root, &path).map_err(|e| e.to_string())?
+    } else {
+        before.clone()
+    };
+    let mut settings = settings(effective.clone())?;
+    let mut after = before.clone();
+    config::upgrade(&mut after, &effective, &settings, preserve, &mut plan.notes)?;
+    if let Some(baseline) = settings
+        .regression
+        .as_ref()
+        .and_then(|r| r.baseline.as_ref())
+    {
+        // The embedded format has no timestamp. Use the config modification
+        // time so a preview and a write produce the same file.
+        let modified = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|e| e.to_string())?;
+        let content = crate::regression::external_baseline(baseline, modified)?;
+        plan.create(PathBuf::from("fallow-regression.json"), content)?;
+    }
+    if let Some(normalization) = after["duplicates"]["normalization"].as_object() {
+        let mut merged = json!(settings.duplicates.normalization);
+        if let Some(flags) = merged.as_object_mut() {
+            flags.extend(normalization.clone());
+        }
+        settings.duplicates.normalization =
+            serde_json::from_value(merged).map_err(|e| e.to_string())?;
+    }
+    let mut clones = CloneKeys::new(&root);
+    let ignored = clones.ignored(&settings)?;
+    if ignored != settings.duplicates.ignored_clones {
+        after["duplicates"]["ignoredClones"] = json!(ignored);
+        settings.duplicates.ignored_clones = ignored;
+        plan.notes.push(
+            "Check the full clone keys against the source revision used for migration.".into(),
+        );
+    }
+    add_baselines(&mut plan, &settings, &after, &mut clones)?;
+    if before != after {
+        file.after = render_config_edits(
+            &file.before,
+            format,
+            before.as_object().ok_or("Expected a config object")?,
+            after.as_object().ok_or("Expected a config object")?,
+        )
+        .map_err(|e| e.to_string())?;
+        if parse(&file.after, format)? != after {
+            return Err("Cannot represent the migration in this config. No files written.".into());
+        }
+        plan.add(file)?;
+    }
+    Ok(plan)
+}
+
+fn add_baselines(
+    plan: &mut Plan,
+    config: &FallowConfig,
+    after: &Value,
+    clones: &mut CloneKeys<'_>,
+) -> Result<(), String> {
+    let keys = BaselineConfigKeys {
+        baselines: &config.baselines,
+        audit: Some(&config.audit),
+    };
+    let mode = after["duplicates"]["mode"].as_str().unwrap_or("exact");
+    for kind in [
+        BaselineKind::DeadCode,
+        BaselineKind::Health,
+        BaselineKind::Dupes,
+    ] {
+        let Some(path) = configured_baseline(&plan.root, kind, keys) else {
+            continue;
+        };
+        let mut edit = Edit::read(&plan.root, &path)?;
+        if let Some(content) = upgrade_baseline(&edit.before, kind, config, mode, clones)
+            .map_err(|error| format!("{}: {error}", edit.path.display()))?
+        {
+            edit.after = content;
+            if kind != BaselineKind::DeadCode {
+                plan.notes.push(format!("Check the {} settings. The v3 baseline did not record thresholds or command line overrides.", kind.as_str()));
+            }
+            plan.add(edit)?;
+        }
+    }
+    Ok(())
+}

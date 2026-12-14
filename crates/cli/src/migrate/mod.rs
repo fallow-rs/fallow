@@ -14,6 +14,7 @@ mod symlink_tests;
 #[cfg(test)]
 mod tests;
 mod toml_gen;
+pub mod v4;
 
 use std::path::Path;
 use std::process::ExitCode;

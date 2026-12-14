@@ -1301,6 +1301,55 @@ impl FallowConfig {
         Self::from_merged(path, merged, &resolver.local_values)
     }
 
+    /// Return the merged keys before typed deserialization for config upgrades.
+    /// Keep authored rule aliases and mode names that the current binary cannot load.
+    ///
+    /// # Errors
+    ///
+    /// Refuse remote and outside sources. A migration can write settings from
+    /// the merged document to disk, so each source must be in the project.
+    pub fn migration_input(root: &Path, path: &Path) -> Result<serde_json::Value, miette::Report> {
+        let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
+        let merged = resolver.resolve_local(path, 0)?;
+        for source in resolver.local_values.iter().skip(1) {
+            if !source.path.starts_with(root) {
+                return Err(miette::miette!(
+                    "Cannot migrate a config with an extends source outside the project"
+                ));
+            }
+            let value = &source.value;
+            let threshold = value["duplicates"]["threshold"].as_f64();
+            if threshold == Some(0.0)
+                || (threshold.is_some() && merged["duplicates"]["threshold"].as_f64() == Some(0.0))
+            {
+                return Err(miette::miette!(
+                    "Remove the inherited duplicates.threshold before migrating a disabled v3 gate"
+                ));
+            }
+            let old_paths = ["deadCodeBaseline", "healthBaseline", "dupesBaseline"]
+                .iter()
+                .any(|key| value["audit"].get(key).is_some());
+            let unknown = |item: &serde_json::Value| {
+                item.get("rules").is_some_and(|rules| {
+                    !super::rules::find_unknown_rule_keys(rules, "rules").is_empty()
+                })
+            };
+            if old_paths
+                || value.get("regression").is_some()
+                || unknown(value)
+                || value["overrides"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(unknown))
+            {
+                return Err(miette::miette!(
+                    "Migrate the extended config {} first with fallow migrate v4 --config <path>",
+                    source.path.display()
+                ));
+            }
+        }
+        Ok(merged)
+    }
+
     /// The local files that a load of the config file at `path` reads.
     ///
     /// The list holds `path` and each local or `npm:` `extends` target, as

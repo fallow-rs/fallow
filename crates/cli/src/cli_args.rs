@@ -1741,8 +1741,12 @@ pub enum Command {
         subcommand: CiTemplateCli,
     },
 
-    /// Migrate a knip, jscpd, or stylelint config file to fallow.
+    /// Upgrade a Fallow config or import a knip, jscpd, or stylelint config.
+    #[command(args_conflicts_with_subcommands = true)]
     Migrate {
+        #[command(subcommand)]
+        upgrade: Option<crate::migrate::v4::Upgrade>,
+
         /// Generate `fallow.toml` instead of JSONC.
         #[arg(long, conflicts_with = "jsonc")]
         toml: bool,

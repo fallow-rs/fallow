@@ -184,6 +184,13 @@ fn duplicate_options_from_jscpd(
     let mut dupes = serde_json::Map::new();
     insert_jscpd_numeric_options(obj, &mut dupes);
     insert_jscpd_mode(obj, &mut dupes, warnings);
+    if dupes
+        .get("threshold")
+        .and_then(serde_json::Value::as_f64)
+        .is_some_and(|n| n > 0.0)
+    {
+        dupes.entry("mode").or_insert_with(|| "mild".into());
+    }
     insert_jscpd_skip_local(obj, &mut dupes);
     insert_jscpd_ignore(obj, &mut dupes);
     insert_jscpd_normalization(obj, &mut dupes, warnings);
@@ -593,6 +600,7 @@ mod tests {
 
         let dupes = config.get("duplicates").unwrap().as_object().unwrap();
         assert_eq!(dupes.get("threshold").unwrap(), 10.0);
+        assert_eq!(dupes["mode"], "mild");
     }
 
     #[test]

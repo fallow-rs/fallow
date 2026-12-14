@@ -592,7 +592,11 @@ fn ensure_regression_identity(
 
 /// ISO 8601 UTC timestamp without external dependencies.
 pub(super) fn chrono_now() -> String {
-    let duration = std::time::SystemTime::now()
+    timestamp(std::time::SystemTime::now())
+}
+
+pub(super) fn timestamp(time: std::time::SystemTime) -> String {
+    let duration = time
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = duration.as_secs();

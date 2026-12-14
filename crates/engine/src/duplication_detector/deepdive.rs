@@ -352,7 +352,7 @@ fn update_hash_bytes(hasher: &mut Xxh3, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
-fn hash_instances(instances: &[CloneInstance]) -> u64 {
+pub fn hash_instances(instances: &[CloneInstance]) -> u64 {
     let mut sequences = distinct_fragment_inputs(instances)
         .into_iter()
         .map(|(kind, fragment)| normalized_fragment_sequence(kind.path(), fragment))

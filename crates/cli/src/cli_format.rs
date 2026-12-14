@@ -255,7 +255,7 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
             }
             | Command::Init { .. }
             | Command::CiTemplate { .. }
-            | Command::Migrate { .. }
+            | Command::Migrate { upgrade: None, .. }
             | Command::SetupHooks { .. }
             | Command::Hooks {
                 subcommand: HooksCli::Install { .. } | HooksCli::Uninstall { .. },
