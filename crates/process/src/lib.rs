@@ -11,6 +11,8 @@
 //! User documentation for the `fallow` command line is in the [CLI reference](https://fallow.tools/docs/cli/).
 
 mod cleanup_paths;
+#[cfg(feature = "extension")]
+pub mod extension;
 mod host_paths;
 #[cfg(target_os = "linux")]
 mod proc_state;
