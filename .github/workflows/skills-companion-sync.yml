@@ -20,20 +20,48 @@ on:
       - scripts/vendor-skills.mjs
       - .github/workflows/skills-companion-sync.yml
   workflow_dispatch:
+    inputs:
+      pin:
+        description: Optional origin/main commit SHA to pin (defaults to main HEAD)
+        required: false
+        type: string
+      fallow_version:
+        description: Optional published fallow CLI release (MAJOR.MINOR.PATCH) to pin across fallow-skills
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      pin:
+        description: Commit SHA on origin/main to pin
+        required: false
+        type: string
+      fallow_version:
+        description: Published fallow CLI release (MAJOR.MINOR.PATCH) to pin across fallow-skills
+        required: false
+        type: string
+    secrets:
+      SKILLS_SYNC_APP_PRIVATE_KEY:
+        required: false
+      SKILLS_SYNC_TOKEN:
+        required: false
 
 permissions: {}
 
-# One run at a time on main. A queued run replaces an older queued run, and
-# each run syncs to its own commit, so the newest merge always ends up in the
-# pull request. The ref keeps a dispatch on another branch out of the group.
+# Skill prose syncs and release syncs use separate queues and branches so a
+# mid-cycle skill merge never cancels a queued release sync or overwrites an
+# open release pull request.
 concurrency:
-  group: skills-companion-sync-${{ github.ref }}
+  group: >-
+    ${{ (github.event_name == 'release' || inputs.fallow_version != '') &&
+    'skills-companion-release-sync' ||
+    format('skills-companion-sync-{0}', github.ref) }}
   cancel-in-progress: false
 
 env:
   COMPANION_REPOSITORY: fallow-rs/fallow-skills
-  # One branch for every sync, so open pull requests never compete.
+  # Separate branches keep skill prose syncs and Fallow release syncs isolated.
   SYNC_BRANCH: sync-fallow-skills
+  RELEASE_SYNC_BRANCH: sync-fallow-release
 
 jobs:
   # This job runs the companion checks, which execute code from the companion
@@ -41,7 +69,7 @@ jobs:
   # so this job has no credential and hands over only a git bundle.
   prepare:
     name: Prepare the companion commit
-    if: github.repository == 'fallow-rs/fallow' && github.ref == 'refs/heads/main'
+    if: github.repository == 'fallow-rs/fallow' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -51,6 +79,8 @@ jobs:
       committed: ${{ steps.sync.outputs.committed }}
       base: ${{ steps.sync.outputs.base }}
       commit: ${{ steps.sync.outputs.commit }}
+      pin: ${{ steps.sync.outputs.pin }}
+      fallow_version: ${{ steps.sync.outputs.fallow_version }}
     steps:
       - name: Select the cross-repository credential
         id: credential
@@ -71,9 +101,11 @@ jobs:
 
       # The pin must be on origin/main, and the sync reads the history from the
       # published pin to this commit, so the checkout needs the full history.
+      # Explicit `ref: main` keeps release-triggered workflow calls on the default branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.credential.outputs.mode != 'none'
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: false
 
@@ -107,13 +139,24 @@ jobs:
         if: steps.credential.outputs.mode != 'none'
         env:
           FALLOW_SKILLS_DIR: ${{ github.workspace }}/.fallow-skills-src
+          INPUT_PIN: ${{ inputs.pin }}
+          INPUT_FALLOW_VERSION: ${{ inputs.fallow_version }}
         run: |
           set -euo pipefail
           git -C "$FALLOW_SKILLS_DIR" config user.name "Fallow skills sync"
           git -C "$FALLOW_SKILLS_DIR" config user.email "skills-sync@invalid"
+          target_pin="${INPUT_PIN:-$(git rev-parse HEAD)}"
+          sync_args=(--pin "$target_pin" --no-gpg-sign)
+          if [ -n "$INPUT_FALLOW_VERSION" ]; then
+            sync_args+=(--fallow-version "$INPUT_FALLOW_VERSION")
+          fi
           before=$(git -C "$FALLOW_SKILLS_DIR" rev-parse HEAD)
-          node scripts/sync-skills-companion.mjs --pin "$GITHUB_SHA" --no-gpg-sign
+          node scripts/sync-skills-companion.mjs "${sync_args[@]}"
           after=$(git -C "$FALLOW_SKILLS_DIR" rev-parse HEAD)
+          {
+            echo "pin=$target_pin"
+            echo "fallow_version=$INPUT_FALLOW_VERSION"
+          } >> "$GITHUB_OUTPUT"
           if [ "$before" = "$after" ]; then
             echo "committed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -178,23 +221,33 @@ jobs:
           COMMITTED: ${{ needs.prepare.outputs.committed }}
           BASE: ${{ needs.prepare.outputs.base }}
           COMMIT: ${{ needs.prepare.outputs.commit }}
+          SYNC_PIN: ${{ needs.prepare.outputs.pin }}
+          FALLOW_VERSION: ${{ needs.prepare.outputs.fallow_version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          open_pr=$(gh pr list --repo "$COMPANION_REPOSITORY" --base main --head "$SYNC_BRANCH" \
+          target_branch="$SYNC_BRANCH"
+          if [ -n "$FALLOW_VERSION" ]; then
+            target_branch="$RELEASE_SYNC_BRANCH"
+          fi
+          open_pr=$(gh pr list --repo "$COMPANION_REPOSITORY" --base main --head "$target_branch" \
             --state open --json number --jq '.[0].number // empty')
           if [ "$COMMITTED" != "true" ]; then
             # A sync pull request for an older commit would roll the companion back.
             if [ -n "$open_pr" ]; then
               gh pr close "$open_pr" --repo "$COMPANION_REPOSITORY" \
-                --comment "The companion already publishes fallow-rs/fallow@${GITHUB_SHA:0:9}. Closed by $RUN_URL."
+                --comment "The companion already publishes fallow-rs/fallow@${SYNC_PIN:0:9}. Closed by $RUN_URL."
             fi
-            echo "The companion needs no sync for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+            echo "The companion needs no sync for $SYNC_PIN." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           safe_git() { git -C companion -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
           if [ "$(safe_git rev-parse HEAD)" != "$BASE" ]; then
-            echo "::warning title=Skills companion sync::The main branch of $COMPANION_REPOSITORY moved during this run. Start this workflow again on main."
+            if [ -n "$FALLOW_VERSION" ]; then
+              echo "::warning title=Skills companion sync::The main branch of $COMPANION_REPOSITORY moved during this run. Start this workflow again on main with fallow_version=${FALLOW_VERSION}."
+            else
+              echo "::warning title=Skills companion sync::The main branch of $COMPANION_REPOSITORY moved during this run. Start this workflow again on main."
+            fi
             exit 0
           fi
           safe_git fetch --quiet "$RUNNER_TEMP/bundle/sync.bundle" HEAD
@@ -224,15 +277,23 @@ jobs:
           # rebuilds it from the companion main branch.
           safe_git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
             push --force --quiet "https://github.com/$COMPANION_REPOSITORY.git" \
-            "HEAD:refs/heads/$SYNC_BRANCH"
+            "HEAD:refs/heads/$target_branch"
           title=$(safe_git log -1 --format=%s)
-          body="Syncs the released Fallow skill from fallow-rs/fallow@${GITHUB_SHA:0:9}. The fallow workflow run $RUN_URL prepared this commit with scripts/sync-skills-companion.mjs."
+          if [ -n "$FALLOW_VERSION" ]; then
+            body="Updates the Fallow plugin launchers and app bundle to fallow v${FALLOW_VERSION} from fallow-rs/fallow@${SYNC_PIN:0:9}. The fallow workflow run $RUN_URL prepared this commit with scripts/sync-skills-companion.mjs."
+          else
+            body="Syncs the released Fallow skill from fallow-rs/fallow@${SYNC_PIN:0:9}. The fallow workflow run $RUN_URL prepared this commit with scripts/sync-skills-companion.mjs."
+          fi
           if [ -n "$open_pr" ]; then
             gh pr edit "$open_pr" --repo "$COMPANION_REPOSITORY" --title "$title" --body "$body"
             url=$(gh pr view "$open_pr" --repo "$COMPANION_REPOSITORY" --json url --jq .url)
           else
-            url=$(gh pr create --repo "$COMPANION_REPOSITORY" --base main --head "$SYNC_BRANCH" \
+            url=$(gh pr create --repo "$COMPANION_REPOSITORY" --base main --head "$target_branch" \
               --title "$title" --body "$body")
           fi
           echo "Sync pull request: $url" >> "$GITHUB_STEP_SUMMARY"
-          echo "After the merge, run the failed \"Public skills contract\" job on main again." >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$FALLOW_VERSION" ]; then
+            echo "Merging this pull request publishes the companion GitHub Release with the OpenAI ZIP and Claude Desktop extension." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "After the merge, run the failed \"Public skills contract\" job on main again." >> "$GITHUB_STEP_SUMMARY"
+          fi
