@@ -880,3 +880,25 @@ pub struct MetaRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_from_adds_other_count() {
+        let mut base = TypeAwareAbstentionCounts {
+            other: 3,
+            ..TypeAwareAbstentionCounts::default()
+        };
+        let overlay = TypeAwareAbstentionCounts {
+            other: 2,
+            ..TypeAwareAbstentionCounts::default()
+        };
+
+        base.merge_from(&overlay);
+
+        assert_eq!(base.other, 5);
+        assert_eq!(base.total(), 5);
+    }
+}

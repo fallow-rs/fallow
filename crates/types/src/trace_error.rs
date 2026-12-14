@@ -250,3 +250,15 @@ pub struct ErrorTrace {
     /// Human-readable summary of the outcome.
     pub reason: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_origin_labels_are_kebab_case() {
+        assert_eq!(FrameOrigin::InProject.label(), "in-project");
+        assert_eq!(FrameOrigin::NodeModules.label(), "node-modules");
+        assert_eq!(FrameOrigin::OutOfCorpus.label(), "out-of-corpus");
+    }
+}
