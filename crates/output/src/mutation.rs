@@ -745,7 +745,7 @@ pub struct MutationFunctionResult {
 }
 
 /// The totals of a run.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationSummary {
     /// The number of mutants for each status.
@@ -780,6 +780,10 @@ pub struct MutationSummary {
     /// has no such field, so it reads as 0.
     #[serde(default)]
     pub clock_timeouts: usize,
+    /// Kills from confirmed worker crashes. Saved reports store the failure
+    /// kind on each mutant.
+    #[serde(skip)]
+    pub crashes: usize,
     /// The `killed` mutants whose `failure_kind` is `error`. They are part
     /// of `counts.killed` and of the score. A `cached` or `resumed` kill has
     /// no `failure_kind`, so it does not count here; a `carried` kill keeps
@@ -806,6 +810,7 @@ impl MutationSummary {
         let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
         let mut clock_timeouts = 0usize;
         let mut killed_by_error = 0usize;
+        let mut crashes = 0usize;
         let mut ignored_static = 0usize;
         for result in results
             .iter()
@@ -817,10 +822,12 @@ impl MutationSummary {
             {
                 clock_timeouts += 1;
             }
-            if result.status == MutantStatus::Killed
-                && result.failure_kind == Some(MutantFailureKind::Error)
-            {
-                killed_by_error += 1;
+            if result.status == MutantStatus::Killed {
+                match result.failure_kind {
+                    Some(MutantFailureKind::Crash) => crashes += 1,
+                    Some(MutantFailureKind::Error) => killed_by_error += 1,
+                    _ => {}
+                }
             }
             let is_ignored_static = result.status == MutantStatus::Pruned
                 && result.prune_reason.as_deref() == Some(IGNORED_STATIC_REASON);
@@ -859,6 +866,7 @@ impl MutationSummary {
             sampled_out,
             mutant_time_capped,
             clock_timeouts,
+            crashes,
             killed_by_error,
             ignored_static,
         }

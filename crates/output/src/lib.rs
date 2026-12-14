@@ -124,6 +124,7 @@ pub use mutation_verify_tests::{
     serialize_mutation_verify_tests_json_output,
 };
 mod mutation_ci;
+pub mod mutation_headline;
 mod mutation_plan_runner;
 mod mutation_replay;
 mod mutation_revert;

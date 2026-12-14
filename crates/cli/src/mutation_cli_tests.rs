@@ -1004,7 +1004,7 @@ fn human_summary_names_pending_equivalent_errors_and_flaky_only_when_not_zero() 
     let text = run_text(&partial, &OPTIONS);
     assert_eq!(
         text.lines().nth(2).unwrap_or_default(),
-        "Score 50.0%  killed 1  survived 1  timeout 0  pending 2  equivalent 1  runtime error 1  flaky 1  partial (mutant-limit)",
+        "Score 50.0%  killed 1  survived 1  timeout 0  unreliable 2  pending 2  equivalent 1  runtime error 1  flaky 1  partial (mutant-limit)",
         "{text}"
     );
 

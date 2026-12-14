@@ -79,6 +79,8 @@ pub struct SavedCompletion {
 #[derive(Debug, Deserialize)]
 pub struct SavedSummary {
     pub counts: fallow_output::MutationStatusCounts,
+    #[serde(default)]
+    pub clock_timeouts: usize,
     /// The score as a fraction from 0 to 1. `null` when no mutant counted.
     #[serde(default)]
     pub score: Option<f64>,
@@ -143,6 +145,8 @@ pub struct SavedMutant {
     pub in_logger_call: bool,
     #[serde(default)]
     pub status: Option<MutantStatus>,
+    #[serde(default)]
+    pub failure_kind: Option<String>,
     #[serde(default)]
     pub covering_tests: Vec<String>,
     #[serde(default)]
