@@ -11,9 +11,9 @@
 //! time that the mutant run had, so the load at that moment does not
 //! explain the timeout. The timeout is then final with no retry. A slower
 //! control run, a control run that does not pass and a timeout from the
-//! watchdog keep the doubled retry. A watchdog timeout gets no check, also
-//! when a new companion is ready after it. Its retry measures the host
-//! first, see the `load_window` module.
+//! watchdog keep the doubled retry. The retry measures the host first.
+//! If both attempts give no result, a separate control must pass before
+//! the scheduler counts a timeout.
 //!
 //! The control run measures the host, not the mutant. A mutant that makes
 //! a test slower but finite, by more than `timeout_ms`, is `timeout` where
@@ -37,8 +37,7 @@ impl Phase<'_> {
     /// Runs `job` on `worker`, in stages when its estimate is over the
     /// time cap. Gives the job that the phase records with the attempt, see
     /// [`Self::run_staged`]. A timeout of the first pass gets the load
-    /// check. A retry is the last attempt of a mutant, so a timeout of the
-    /// retry phase gets none.
+    /// check. A second watchdog stop requires a passing control.
     ///
     /// A signal cleanup kills each companion. A result or an error that the
     /// job gets after the cleanup began can come from that kill, so the job
@@ -52,7 +51,12 @@ impl Phase<'_> {
         if fallow_process::stop_requested() {
             return Ok((None, Attempt::decided(MutantStatus::Pending, None, None)));
         }
-        ran
+        let (ran, mut attempt) = ran?;
+        if job.watchdog_retry && attempt.no_result {
+            let retry = ran.as_ref().unwrap_or(job);
+            attempt.settled = worker.passes_control(retry, &retry.tests, self.caps)?;
+        }
+        Ok((ran, attempt))
     }
 
     fn run_unstopped(

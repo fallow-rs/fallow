@@ -260,6 +260,7 @@ fn run_result(run: &RunRequest, status: RunStatus, killed_by: Option<&str>) -> R
         _ => Vec::new(),
     };
     Response::Run(RunResult {
+        switch_visit: None,
         mutant_id: run.mutant_id.clone(),
         status,
         killed_by: killed_by.map(str::to_owned),
@@ -608,6 +609,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
     let cases: Vec<(&str, Respond)> = vec![
         ("zero tests", |run| {
             Response::Run(RunResult {
+                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Survived,
                 killed_by: None,
@@ -622,6 +624,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
         }),
         ("one of two tests", |run| {
             Response::Run(RunResult {
+                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Survived,
                 killed_by: None,
@@ -641,6 +644,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
         }),
         ("a failed test", |run| {
             Response::Run(RunResult {
+                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Survived,
                 killed_by: None,
@@ -672,18 +676,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
             run_result(&other, RunStatus::Survived, None)
         }),
         ("a kill with no evidence", |run| {
-            Response::Run(RunResult {
-                mutant_id: run.mutant_id.clone(),
-                status: RunStatus::Killed,
-                killed_by: None,
-                duration_ms: None,
-                tests_executed: 0,
-                tests: Vec::new(),
-                unhandled_errors: Vec::new(),
-                loop_timeout: false,
-                worker_mode: None,
-                isolated_after_pass: false,
-            })
+            run_result(run, RunStatus::Killed, None)
         }),
     ];
     for (name, respond) in cases {
@@ -711,6 +704,7 @@ fn a_kill_by_an_unhandled_error_has_no_killer() {
         |_| standard_dry(),
         |_, run| {
             Ok(Response::Run(RunResult {
+                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Killed,
                 killed_by: None,
@@ -723,6 +717,7 @@ fn a_kill_by_an_unhandled_error_has_no_killer() {
                     message: None,
                 }],
                 unhandled_errors: vec![UnhandledError {
+                    origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                     message: "late rejection".to_owned(),
                     file: Some("test/a.test.ts".to_owned()),
                 }],
@@ -1124,6 +1119,7 @@ fn a_runtime_error_retry_keeps_its_reason_and_a_single_run_has_no_attempts() {
                 unreachable!("run_result gives a run response");
             };
             result.unhandled_errors.push(UnhandledError {
+                origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                 message: "bun test ended on signal SIGKILL\nextra line".to_owned(),
                 file: Some("test/a.test.ts".to_owned()),
             });
@@ -1303,6 +1299,7 @@ fn baseline_failures_never_decide_a_mutant() {
             static_hits: Vec::new(),
             file_hits: None,
             unhandled_errors: vec![UnhandledError {
+                origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                 message: "suite failed".to_owned(),
                 file: Some("test/b.test.ts".to_owned()),
             }],
@@ -1353,6 +1350,7 @@ fn an_error_outside_each_test_file_stops_the_run() {
         |_| {
             let mut dry = standard_dry();
             dry.unhandled_errors.push(UnhandledError {
+                origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                 message: "global setup threw".to_owned(),
                 file: None,
             });
@@ -2475,6 +2473,7 @@ fn a_cached_result_uses_a_place_in_the_mutant_limit() {
 /// executes no test.
 fn load_failure(run: &RunRequest) -> Response {
     Response::Run(RunResult {
+        switch_visit: None,
         mutant_id: run.mutant_id.clone(),
         status: RunStatus::Killed,
         killed_by: None,
@@ -2482,6 +2481,7 @@ fn load_failure(run: &RunRequest) -> Response {
         tests_executed: 0,
         tests: Vec::new(),
         unhandled_errors: vec![UnhandledError {
+            origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
             message: "createSpecification failed\n    at stack".to_owned(),
             file: None,
         }],
@@ -2572,6 +2572,7 @@ fn t2_fails_in_control(run: &RunRequest) -> Response {
         .collect();
     let failed = run.test_ids.contains(&tid("t2"));
     Response::Run(RunResult {
+        switch_visit: None,
         mutant_id: None,
         status: if failed {
             RunStatus::Killed
@@ -2679,6 +2680,7 @@ fn the_self_check_stops_a_run_whose_result_has_an_error_but_no_failed_test() {
         };
         result.status = RunStatus::Killed;
         result.unhandled_errors = vec![UnhandledError {
+            origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
             message: "worker crashed".to_owned(),
             file: None,
         }];
@@ -2892,6 +2894,7 @@ fn a_signal_runtime_error_in_a_control_run_does_not_memoize_or_settle() {
             result.tests.clear();
             result.tests_executed = 0;
             result.unhandled_errors.push(UnhandledError {
+                origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                 message: "bun test ended on signal SIGTERM".to_owned(),
                 file: Some("test/a.test.ts".to_owned()),
             });
@@ -2942,6 +2945,7 @@ fn a_timeout_of_the_self_check_is_reported_as_a_timeout_not_as_a_broken_run_path
     let cases: Vec<(&str, Control)> = vec![
         ("a timeout result with no executed test", |_| {
             Ok(Response::Run(RunResult {
+                switch_visit: None,
                 mutant_id: None,
                 status: RunStatus::Timeout,
                 killed_by: None,
@@ -3048,6 +3052,7 @@ fn only_t1_passes_in_control(run: &RunRequest) -> Response {
         .collect();
     let failed = tests.iter().any(|test| test.status == TestStatus::Fail);
     Response::Run(RunResult {
+        switch_visit: None,
         mutant_id: None,
         status: if failed {
             RunStatus::Killed
@@ -3893,3 +3898,6 @@ mod worker_checks_tests;
 
 #[path = "isolate_batch_tests.rs"]
 mod isolate_batch_tests;
+
+#[path = "evidence_tests.rs"]
+mod evidence_tests;

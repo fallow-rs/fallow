@@ -270,7 +270,11 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             Some(result),
         ) => MutantResult {
             status: result.status,
-            pending_reason: capped.map(|_| MUTANT_TIME_CAP_REASON.to_owned()),
+            pending_reason: if result.clock_unconfirmed {
+                Some(CLOCK_UNCONFIRMED.to_owned())
+            } else {
+                capped.map(|_| MUTANT_TIME_CAP_REASON.to_owned())
+            },
             tests_run: capped.map(|capped| capped.tests_run),
             estimated_test_ms: capped.map(|capped| capped.estimated_test_ms),
             time_cap_ms: capped.map(|capped| capped.cap_ms),
@@ -415,6 +419,8 @@ pub struct CompletionFacts<'a> {
     pub promoted: &'a [String],
 }
 
+const CLOCK_UNCONFIRMED: &str = "clock-unconfirmed";
+
 /// The reasons that the `pending` mutants of `facts` give, in this order:
 /// the mutant limit, the sample, the time budget or the signal, the mutant
 /// time cap.
@@ -429,6 +435,9 @@ fn pending_reasons(
     let mut capped_pending = false;
     for (mutant, result) in facts.plan.mutants.iter().zip(facts.results) {
         if result.status != MutantStatus::Pending {
+            continue;
+        }
+        if result.pending_reason.as_deref() == Some(CLOCK_UNCONFIRMED) {
             continue;
         }
         if result.pending_reason.as_deref() == Some(MUTANT_TIME_CAP_REASON) {
@@ -463,11 +472,10 @@ fn pending_reasons(
 /// fact makes the survivor list inconclusive.
 pub fn completion(facts: &CompletionFacts<'_>) -> MutationCompletion {
     let mut reasons = Vec::new();
-    if facts
-        .results
-        .iter()
-        .any(|result| result.status == MutantStatus::RuntimeError)
-    {
+    if facts.results.iter().any(|result| {
+        result.status == MutantStatus::RuntimeError
+            || result.pending_reason.as_deref() == Some(CLOCK_UNCONFIRMED)
+    }) {
         reasons.push(MutationIncompleteReason::RuntimeError);
     }
     let promoted: FxHashSet<&str> = facts.promoted.iter().map(String::as_str).collect();
@@ -794,6 +802,7 @@ mod tests {
                     (
                         (*id).to_owned(),
                         MutantOutcome {
+                            clock_unconfirmed: false,
                             status: *status,
                             prune_reason: None,
                             killing_tests: Vec::new(),
@@ -929,6 +938,58 @@ mod tests {
             vec![MutationIncompleteReason::TimeBudget],
             "a promoted mutant that did not run before the deadline is a time budget miss"
         );
+    }
+
+    #[test]
+    fn only_a_confirmed_crash_enters_the_score_after_worker_failures() {
+        let plan = plan(
+            vec![
+                planned("m1", Some(1), MutantDisposition::Planned, None),
+                planned("m2", Some(2), MutantDisposition::Planned, None),
+                planned("m3", Some(3), MutantDisposition::Planned, None),
+            ],
+            0,
+        );
+        let mut outcome = outcome(&[
+            ("m1", MutantStatus::Killed),
+            ("m2", MutantStatus::Pending),
+            ("m3", MutantStatus::RuntimeError),
+        ]);
+        let crash = outcome.results.get_mut("m1").expect("crash outcome");
+        crash.killed_by = None;
+        crash.failure_kind = Some(fallow_output::MutantFailureKind::Crash);
+        outcome
+            .results
+            .get_mut("m2")
+            .expect("pending outcome")
+            .clock_unconfirmed = true;
+        let results = mutant_results(&plan, Some(&outcome));
+        let wire = serde_json::to_value(&results).expect("report JSON");
+        assert_eq!(wire[0]["failure_kind"], "crash");
+        assert_eq!(wire[1]["pending_reason"], "clock-unconfirmed");
+        assert_eq!(
+            fallow_output::MutationSummary::from_results(&results).score,
+            Some(1.0)
+        );
+        assert_eq!(
+            fallow_output::MutationSummary::from_results(&results[1..]).score,
+            None
+        );
+        let completion = completion(&CompletionFacts {
+            plan: &plan,
+            results: &results,
+            baseline_failures: &[],
+            worktree_changed: false,
+            worktree_unchecked: false,
+            unretried: false,
+            interrupted: false,
+            unloaded_paths: &[],
+            undiscovered_test_files: &[],
+            typecheck_failed: false,
+            promoted: &[],
+        });
+        assert_eq!(completion.status, MutationCompletionStatus::Partial);
+        assert_eq!(completion.reasons, [MutationIncompleteReason::RuntimeError]);
     }
 
     #[test]

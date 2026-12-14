@@ -276,7 +276,17 @@ pub struct DryTest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorOrigin {
+    Module,
+    Unhandled,
+    Host,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct UnhandledError {
+    #[serde(default)]
+    pub origin: Option<ErrorOrigin>,
     pub message: String,
     #[serde(default)]
     pub file: Option<String>,
@@ -363,6 +373,15 @@ pub enum RunStatus {
     Survived,
     Timeout,
     RuntimeError,
+    HostFailure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchVisit {
+    Visited,
+    Absent,
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -381,6 +400,8 @@ pub struct RunTest {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RunResult {
+    #[serde(default)]
+    pub switch_visit: Option<SwitchVisit>,
     /// The mutant of the request. `None` for a control run.
     #[serde(default)]
     pub mutant_id: Option<String>,

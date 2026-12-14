@@ -14,7 +14,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
     let nextId = 1;
     let dryRun;
 
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
 
     before(async () => {
       fixture = createFixtureProject({ packageName });

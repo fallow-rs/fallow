@@ -94,7 +94,7 @@ for (const adapter of ADAPTERS) {
       let secondProgress;
       let response;
 
-      const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+      const request = (message) => companion.request({ id: nextId++, ...message });
 
       before(async () => {
         project = createFixtureProject(adapter.fixture);
@@ -117,7 +117,6 @@ for (const adapter of ADAPTERS) {
         assert.equal(ready.type, "ready", JSON.stringify(ready));
         dryRunId = nextId++;
         companion.send({
-          v: 1,
           id: dryRunId,
           type: "dry_run",
           test_files: [FIRST, SECOND],
@@ -138,7 +137,7 @@ for (const adapter of ADAPTERS) {
 
       test("streams consecutive notifications before dry_run_result", () => {
         assert.deepEqual(firstProgress, {
-          v: 1,
+          v: 2,
           id: dryRunId,
           type: "dry_run_progress",
           file: FIRST,
@@ -146,7 +145,7 @@ for (const adapter of ADAPTERS) {
           total: 2,
         });
         assert.deepEqual(secondProgress, {
-          v: 1,
+          v: 2,
           id: dryRunId,
           type: "dry_run_progress",
           file: SECOND,

@@ -24,7 +24,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
       let fixture;
       let companion;
       let nextId = 1;
-      const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+      const request = (message) => companion.request({ id: nextId++, ...message });
       const run = (mutantId, testId = TEST_ID) =>
         request({
           type: "run",

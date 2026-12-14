@@ -89,6 +89,7 @@ fn killed_by(run: &RunRequest, killers: &[String]) -> Response {
         .collect();
     let first = run.test_ids.iter().find(|id| killers.contains(id)).cloned();
     Response::Run(RunResult {
+        switch_visit: None,
         mutant_id: run.mutant_id.clone(),
         status: if first.is_some() {
             RunStatus::Killed

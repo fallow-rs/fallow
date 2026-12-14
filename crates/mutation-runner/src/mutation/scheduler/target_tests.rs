@@ -40,6 +40,7 @@ fn killed_by_each_always(run: &RunRequest, killers: &[String]) -> Response {
         .collect();
     let first = run.test_ids.iter().find(|id| killers.contains(id)).cloned();
     Response::Run(RunResult {
+        switch_visit: None,
         mutant_id: run.mutant_id.clone(),
         status: if first.is_some() {
             RunStatus::Killed
@@ -380,6 +381,7 @@ fn duplicate_test_ids_of_a_file_with_an_unhandled_error_are_not_reported() {
     let spawner = FakeSpawner::new(script(
         |_| DryRunResult {
             unhandled_errors: vec![UnhandledError {
+                origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                 message: "boom".to_owned(),
                 file: Some("test/a.test.ts".to_owned()),
             }],

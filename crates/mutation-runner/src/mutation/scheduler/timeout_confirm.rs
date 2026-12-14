@@ -5,7 +5,6 @@
 use fallow_output::{MutantAttempt, MutantStatus};
 use rustc_hash::FxHashMap;
 
-use super::classification::attempt_record;
 use super::control::note_control_failures;
 use super::reserve::PhaseDeadline;
 use super::retry_set::{
@@ -164,7 +163,7 @@ pub(super) fn retry_suspects(
     runner: PhaseRunner<'_>,
     facts: &DryRunFacts,
     mut suspects: Vec<Job>,
-    mut first_runs: FxHashMap<String, MutantAttempt>,
+    mut first_runs: FxHashMap<String, Vec<MutantAttempt>>,
     outcome: &mut ScheduleOutcome,
 ) -> Result<(), ScheduleError> {
     retry_order(&mut suspects, runner.config.deadline.is_some(), |job| {
@@ -199,11 +198,8 @@ pub(super) fn retry_suspects(
         let first_status = first.map_or(MutantStatus::Survived, |first| first.status);
         let first_duration = first.and_then(|first| first.duration_ms);
         let id = job.id.clone();
-        let attempts: Vec<MutantAttempt> = first_runs
-            .remove(&id)
-            .into_iter()
-            .chain([attempt_record(&attempt)])
-            .collect();
+        let mut attempts = first_runs.remove(&id).unwrap_or_default();
+        attempts.extend(attempt.records());
         let queued = confirm.try_queue(
             first_status,
             first_duration,
@@ -348,7 +344,7 @@ fn confirm_timeout_retries(
             }
         };
         let id = job.id.clone();
-        entry.attempts.push(attempt_record(&attempt));
+        entry.attempts.extend(attempt.records());
         record(
             workers,
             outcome,

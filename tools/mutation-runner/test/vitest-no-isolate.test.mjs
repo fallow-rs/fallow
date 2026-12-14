@@ -28,7 +28,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
     let ready;
     let nextId = 1;
 
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
 
     before(async () => {
       fixture = createFixtureProject({ packageName });
@@ -143,7 +143,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
       );
       const proc = startCompanion();
       let reqId = 1;
-      const send = (message) => proc.request({ v: 1, id: reqId++, ...message });
+      const send = (message) => proc.request({ id: reqId++, ...message });
       try {
         const init = await send({
           type: "init",
@@ -279,7 +279,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
       );
       const proc = startCompanion();
       let reqId = 1;
-      const send = (message) => proc.request({ v: 1, id: reqId++, ...message });
+      const send = (message) => proc.request({ id: reqId++, ...message });
       try {
         const init = await send({
           type: "init",
@@ -344,7 +344,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
       );
       const proc = startCompanion();
       let reqId = 1;
-      const send = (message) => proc.request({ v: 1, id: reqId++, ...message });
+      const send = (message) => proc.request({ id: reqId++, ...message });
       try {
         const init = await send({
           type: "init",
@@ -444,7 +444,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
       );
       const proc = startCompanion();
       let reqId = 1;
-      const send = (message) => proc.request({ v: 1, id: reqId++, ...message });
+      const send = (message) => proc.request({ id: reqId++, ...message });
       try {
         const init = await send({
           type: "init",
@@ -494,7 +494,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
       );
       const proc = startCompanion();
       let reqId = 1;
-      const send = (message) => proc.request({ v: 1, id: reqId++, ...message });
+      const send = (message) => proc.request({ id: reqId++, ...message });
       try {
         const init = await send({
           type: "init",
@@ -557,7 +557,6 @@ test("a config path that does not exist gives config-load-failed", async () => {
   const other = startCompanion();
   try {
     const response = await other.request({
-      v: 1,
       id: 1,
       type: "init",
       root: fixture.root,
@@ -577,7 +576,6 @@ test("a test file that is not a Vitest test file gives test-file-missing", async
   const other = startCompanion();
   try {
     const response = await other.request({
-      v: 1,
       id: 1,
       type: "init",
       root: fixture.root,
@@ -597,7 +595,6 @@ test("a path map value outside the run directory is a bad request", async () => 
   const other = startCompanion();
   try {
     const response = await other.request({
-      v: 1,
       id: 1,
       type: "init",
       root: fixture.root,

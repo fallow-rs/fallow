@@ -66,7 +66,6 @@ test(
     let workerPid = null;
     try {
       const ready = await companion.request({
-        v: 1,
         id: 1,
         type: "init",
         root,
@@ -77,7 +76,7 @@ test(
         options: { env: { FALLOW_TEST_WORKER_PID_FILE: pidFile } },
       });
       assert.equal(ready.type, "ready", JSON.stringify(ready));
-      companion.send({ v: 1, id: 2, type: "dry_run", test_files: ["test/hang.test.mjs"] });
+      companion.send({ id: 2, type: "dry_run", test_files: ["test/hang.test.mjs"] });
       assert.ok(
         await waitFor(() => readPid(pidFile) !== null, 30_000),
         `the test did not start its worker:\n${companion.stderr()}`,

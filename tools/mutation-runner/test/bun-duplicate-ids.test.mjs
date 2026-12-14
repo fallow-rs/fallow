@@ -56,7 +56,7 @@ describe("bun-test adapter with tests that share a title", { skip: !hasBun }, ()
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   before(async () => {
     project = createProject();

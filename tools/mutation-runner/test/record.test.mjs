@@ -235,7 +235,7 @@ const recordSuite = (label, options) => {
       project = createProject(options);
       companion = startCompanion();
       let nextId = 1;
-      request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+      request = (message) => companion.request({ id: nextId++, ...message });
       const ready = await request({
         type: "init",
         root: project.root,

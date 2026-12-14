@@ -2996,7 +2996,7 @@ export type MutantStatus = ("killed" | "timeout" | "survived" | "no_coverage" | 
 /**
  * How a run detected a mutant.
  */
-export type MutantFailureKind = ("assertion" | "error" | "timeout")
+export type MutantFailureKind = ("assertion" | "error" | "crash" | "timeout")
 /**
  * Why a survivor may be equivalent: a fact of the type check or of the
  * call evidence. The hint is advisory and never changes the status.
@@ -24429,6 +24429,8 @@ status: MutantStatus
 prune_reason?: (string | null)
 /**
  * Why a `pending` mutant has no final status, kebab-case.
+ * `clock-unconfirmed` means the watchdog stopped both attempts and the
+ * control run did not pass or could not start.
  * `sampled-out`: the `--mutants-per-line` limit left the mutant out of
  * the plan. `mutant-time-cap`: the measured test time of the mutant
  * reached `--mutant-time-cap` before each covering test ran, and the
@@ -24566,11 +24568,10 @@ witness?: (MutantWitness | null)
  */
 timeout_cause?: (MutantTimeoutCause | null)
 /**
- * How the deciding run of a `killed` mutant detected it: `assertion`
- * for a failed assertion, `error` for a thrown error that is not an
- * assertion (also outside each test, for example at module load), and
- * `timeout` for a test past its time limit. A kill by an error can come
- * from a crash of the changed code and not from a check of its result.
+ * How the deciding run detected a killed mutant. A failed assertion
+ * gives `assertion`. Other exceptions, including module load errors,
+ * give `error`. A test past its time limit gives `timeout`. Two worker
+ * failures with a passing control give `crash`.
  * Absent for each other status, for a `cached` or `resumed` result, and
  * when the runner did not state the kind. A `carried` result keeps the
  * kind of the earlier report.

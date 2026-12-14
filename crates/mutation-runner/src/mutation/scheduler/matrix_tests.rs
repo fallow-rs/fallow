@@ -18,6 +18,7 @@ fn kill_matrix_runs_all_tests_without_bail() {
 
 fn all_failed(run: &RunRequest) -> Response {
     Response::Run(RunResult {
+        switch_visit: None,
         mutant_id: run.mutant_id.clone(),
         status: RunStatus::Killed,
         killed_by: run.test_ids.first().cloned(),
@@ -91,6 +92,7 @@ fn exact_matrix_membership_is_required_and_all_killers_are_retained() {
                     }
                     "unhandled" => {
                         response.unhandled_errors.push(UnhandledError {
+                            origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                             file: None,
                             message: "unsettled error".to_owned(),
                         });

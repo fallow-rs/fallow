@@ -163,6 +163,7 @@ fn overlay_adopts_index_and_runs_fastest_first_with_bail() {
             assert!(t.is_overlay(index));
             t.run_requests.lock().expect("lock").push(run.clone());
             Ok(Response::Run(RunResult {
+                switch_visit: None,
                 mutant_id: None,
                 status: RunStatus::Killed,
                 killed_by: Some(tid("fast")),
@@ -333,6 +334,7 @@ fn adopted_overlay_unattributed_error_beats_failed_test_and_skips_journal_while_
                 Vec::new()
             };
             Ok(Response::Run(RunResult {
+                switch_visit: None,
                 mutant_id: None,
                 status: RunStatus::Killed,
                 killed_by: with_failed_test.then(|| tid("t1")),
@@ -340,6 +342,7 @@ fn adopted_overlay_unattributed_error_beats_failed_test_and_skips_journal_while_
                 tests_executed: tests.len(),
                 tests,
                 unhandled_errors: vec![UnhandledError {
+                    origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                     message: "worker crashed".to_owned(),
                     file: file.map(str::to_owned),
                 }],
@@ -404,6 +407,7 @@ fn adopted_overlay_identity_shift_falls_back_to_dry_run_on_same_companion() {
         // Adapter reports RuntimeError with empty unhandled_errors when an
         // overlay shifts positional task ids in `test.each`.
         Ok(Response::Run(RunResult {
+            switch_visit: None,
             mutant_id: None,
             status: RunStatus::RuntimeError,
             killed_by: None,

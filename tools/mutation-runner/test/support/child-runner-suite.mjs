@@ -33,7 +33,7 @@ export const childRunnerSuite = ({
     let dryRun;
     let nextId = 1;
 
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
 
     const run = (mutantId, testIds, timeoutMs = 10_000) =>
       request({

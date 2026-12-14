@@ -81,7 +81,7 @@ test(
     const pathMap = { ...project.pathMap, [other]: `files/${other}` };
     const companion = startCompanion();
     let nextId = 1;
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
     t.after(async () => {
       await request({ type: "shutdown" }).catch(() => {});
       companion.stop();
@@ -120,7 +120,7 @@ for (const extension of ["mjs", "cjs"]) {
       const project = createProject(extension, ambiguous);
       const companion = startCompanion();
       let nextId = 1;
-      const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+      const request = (message) => companion.request({ id: nextId++, ...message });
       t.after(async () => {
         await request({ type: "shutdown" }).catch(() => {});
         companion.stop();

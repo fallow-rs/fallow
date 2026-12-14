@@ -423,6 +423,8 @@ pub struct MutantResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prune_reason: Option<String>,
     /// Why a `pending` mutant has no final status, kebab-case.
+    /// `clock-unconfirmed` means the watchdog stopped both attempts and the
+    /// control run did not pass or could not start.
     /// `sampled-out`: the `--mutants-per-line` limit left the mutant out of
     /// the plan. `mutant-time-cap`: the measured test time of the mutant
     /// reached `--mutant-time-cap` before each covering test ran, and the
@@ -537,11 +539,10 @@ pub struct MutantResult {
     /// timeout has the cause of its retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_cause: Option<MutantTimeoutCause>,
-    /// How the deciding run of a `killed` mutant detected it: `assertion`
-    /// for a failed assertion, `error` for a thrown error that is not an
-    /// assertion (also outside each test, for example at module load), and
-    /// `timeout` for a test past its time limit. A kill by an error can come
-    /// from a crash of the changed code and not from a check of its result.
+    /// How the deciding run detected a killed mutant. A failed assertion
+    /// gives `assertion`. Other exceptions, including module load errors,
+    /// give `error`. A test past its time limit gives `timeout`. Two worker
+    /// failures with a passing control give `crash`.
     /// Absent for each other status, for a `cached` or `resumed` result, and
     /// when the runner did not state the kind. A `carried` result keeps the
     /// kind of the earlier report.
@@ -634,6 +635,8 @@ pub enum MutantFailureKind {
     Assertion,
     /// A test or the module load threw an error that is not an assertion.
     Error,
+    /// The worker failed twice with the mutant and passed without it.
+    Crash,
     /// A test or the run passed its time limit.
     Timeout,
 }

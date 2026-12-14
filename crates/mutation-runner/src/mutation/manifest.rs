@@ -21,7 +21,13 @@ const REQUIRED_RESPONSES: &[&str] = &[
     "error",
 ];
 /// The run statuses that the scheduler maps.
-const REQUIRED_RUN_STATUSES: &[&str] = &["killed", "survived", "timeout", "runtime_error"];
+const REQUIRED_RUN_STATUSES: &[&str] = &[
+    "killed",
+    "survived",
+    "timeout",
+    "runtime_error",
+    "host_failure",
+];
 /// The failure kinds that a run result can carry.
 const REQUIRED_FAILURE_KINDS: &[&str] = &["assertion", "error", "timeout"];
 /// The reload methods that the scheduler maps.
@@ -287,7 +293,7 @@ mod tests {
     #[test]
     fn the_embedded_manifest_validates_and_names_vitest_4_1_and_5() {
         let manifest = manifest().expect("valid manifest");
-        assert_eq!(manifest.wire_protocol_version, 1);
+        assert_eq!(manifest.wire_protocol_version, 2);
         let vitest = manifest.runner("vitest").expect("vitest runner");
         assert!(vitest.contains("4.1.0"));
         assert!(vitest.contains("5.0.4"));
@@ -332,7 +338,8 @@ mod tests {
     #[test]
     fn validation_rejects_a_missing_run_status() {
         let mut value = embedded();
-        value["run_statuses"] = serde_json::json!(["killed", "timeout", "runtime_error"]);
+        value["run_statuses"] =
+            serde_json::json!(["killed", "timeout", "runtime_error", "host_failure"]);
         assert_eq!(
             parse_value(&value).unwrap_err(),
             "the manifest field `run_statuses` has no `survived`"

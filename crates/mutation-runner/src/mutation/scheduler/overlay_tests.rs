@@ -775,6 +775,7 @@ fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_issues() {
             if lt.is_overlay(index) {
                 let mut dry = overlay_dry_result(&[]);
                 dry.unhandled_errors.push(UnhandledError {
+                    origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                     message: "SyntaxError: broken module".to_owned(),
                     file: Some("test/a.test.ts".to_owned()),
                 });
@@ -802,6 +803,7 @@ fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_issues() {
             if st.is_overlay(index) {
                 let mut dry = overlay_dry_result(&[]);
                 dry.unhandled_errors.push(UnhandledError {
+                    origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                     message: "node:test ended on signal SIGKILL".to_owned(),
                     file: Some("test/a.test.ts".to_owned()),
                 });
@@ -832,6 +834,7 @@ fn load_failure_vs_runner_signal_unattributed_error_and_sanitized_issues() {
             if ut.is_overlay(index) {
                 let mut dry = overlay_dry_result(&[]);
                 dry.unhandled_errors.push(UnhandledError {
+                    origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
                     message: "Worker terminated unexpectedly".to_owned(),
                     file: None,
                 });

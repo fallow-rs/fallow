@@ -374,6 +374,7 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
             // test in the request (`t1` fails, all other requested tests pass).
             let killer = tid("t1");
             Ok(Response::Run(RunResult {
+                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Killed,
                 killed_by: Some(killer.clone()),
