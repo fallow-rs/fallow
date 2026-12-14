@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::config_parser::ParsedConfigAst;
 use super::{PathRule, Plugin, PluginResult, UsedExportRule, config_parser};
 use fallow_extract::JsText;
 use oxc_ast::ast::{
@@ -13,7 +14,6 @@ use oxc_ast::ast::{
     Program, Statement, VariableDeclaration,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_span::SourceType;
 
 const ENABLERS: &[&str] = &[
     "@tanstack/react-router",
@@ -221,18 +221,16 @@ impl Plugin for TanstackRouterPlugin {
             .collect()
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        if !is_tsr_config(config_path) {
-            return resolve_bundler_config(config_path, source, root).unwrap_or_default();
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        if !is_tsr_config(ast.path) {
+            return resolve_bundler_config(ast, root).unwrap_or_default();
         }
 
-        config_parser::with_config_or_empty(source, config_path, |ast| {
-            resolve_tsr_config(ast, root)
-        })
+        resolve_tsr_config(ast, root)
     }
 }
 
-fn resolve_tsr_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+fn resolve_tsr_config(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
     let config_path = ast.path;
     let route_dir = ast
         .string(&["routesDirectory"])
@@ -255,16 +253,11 @@ fn resolve_tsr_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path)
     })
 }
 
-fn resolve_bundler_config(config_path: &Path, source: &str, root: &Path) -> Option<PluginResult> {
-    config_parser::with_literal_config_ast(source, config_path, |ast| {
-        ast.read(|program| {
-            collect_router_plugin_route_options(program, config_path, root)
-                .into_iter()
-                .next()
-                .map(resolve_route_options)
-        })
-    })
-    .flatten()
+fn resolve_bundler_config(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> Option<PluginResult> {
+    collect_router_plugin_route_options(ast.literal()?, ast.path, root)
+        .into_iter()
+        .next()
+        .map(resolve_route_options)
 }
 
 #[derive(Debug, Default)]
@@ -331,7 +324,7 @@ impl VirtualRouteConfig {
 }
 
 fn resolve_virtual_route_config(
-    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    ast: &ParsedConfigAst<'_, '_>,
     root: &Path,
     route_dir: &str,
 ) -> VirtualRouteConfig {
@@ -428,7 +421,7 @@ fn add_virtual_route_config_file(config: &mut VirtualRouteConfig, root: &Path, c
         .map_or_else(String::new, |parent| {
             parent.to_string_lossy().replace('\\', "/")
         });
-    let refs = collect_virtual_route_call_refs(&source, &file_path);
+    let refs = ParsedConfigAst::with(&source, &file_path, collect_virtual_route_call_refs);
     add_virtual_route_refs(config, refs, &base_dir);
 }
 
@@ -538,13 +531,12 @@ struct VirtualRouteRefs {
     physical_dirs: Vec<String>,
 }
 
-fn collect_virtual_route_call_refs(source: &str, path: &Path) -> VirtualRouteRefs {
-    let source_type = SourceType::from_path(path).unwrap_or_default();
-    fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
-        let mut collector = VirtualRouteCallCollector::default();
-        collector.visit_program(&parsed.program);
-        collector.refs
-    })
+fn collect_virtual_route_call_refs(ast: &ParsedConfigAst<'_, '_>) -> VirtualRouteRefs {
+    let mut collector = VirtualRouteCallCollector::default();
+    if let Some(program) = ast.literal() {
+        collector.visit_program(program);
+    }
+    collector.refs
 }
 
 fn collect_virtual_route_expression_refs(program: &Program, expr: &Expression) -> VirtualRouteRefs {
@@ -1211,7 +1203,7 @@ mod tests {
     fn resolve_config_on_unknown_bundler_config_returns_default() {
         let plugin = TanstackRouterPlugin;
         // vite.config.ts without a tanstackRouter() call -> empty PluginResult
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             "export default {};",
             Path::new("/project"),
@@ -1228,7 +1220,7 @@ export default {
   plugins: [tanstackRouter({ routesDirectory: "./custom/routes" })],
 };
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1265,7 +1257,7 @@ export default {
                 ]
             }
         }"#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsr.config.json"),
             source,
             Path::new("/project"),
@@ -1341,7 +1333,7 @@ export default {
   })],
 };
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1372,7 +1364,7 @@ export default {
   plugins: [tanstackRouter({ virtualRouteConfig: routes })],
 };
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1406,7 +1398,7 @@ export default {
   plugins: [tanstackRouter({ virtualRouteConfig: undeclaredVariable })],
 };
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1429,7 +1421,7 @@ export default {
   plugins: [tsr.tanstackRouter({ routesDirectory: "./pages" })],
 };
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1454,7 +1446,7 @@ export default {
   plugins: [TanStackRouterVite({ routeFileIgnorePrefix: "__excluded__" })],
 };
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1495,7 +1487,7 @@ export default defineConfig({
   ],
 });
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1536,7 +1528,7 @@ export default defineConfig({
   plugins: [tanstackStart({ server: { build: {} } })],
 });
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1564,7 +1556,7 @@ export default defineConfig({
   ],
 });
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1599,7 +1591,7 @@ module.exports = {
   plugins: [tanstackRouter({ routesDirectory: "./pages" })],
 };
 "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/webpack.config.js"),
             source,
             Path::new("/project"),
@@ -1626,7 +1618,7 @@ const { rootRoute, route } = require("@tanstack/virtual-file-routes");
 module.exports = rootRoute("root.tsx", [route("/about", "about.tsx")]);
 "#;
         let path = Path::new("virtual.routes.js");
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         assert!(
             refs.route_files.contains(&"root.tsx".to_string()),
             "root.tsx missing: {:?}",
@@ -1646,7 +1638,7 @@ const vfr = require("@tanstack/virtual-file-routes");
 module.exports = vfr.rootRoute("root.tsx", [vfr.physical("routes/admin", "admin")]);
 "#;
         let path = Path::new("virtual.routes.js");
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         assert!(
             refs.route_files.contains(&"root.tsx".to_string()),
             "root.tsx missing: {:?}",
@@ -1666,7 +1658,7 @@ const { rootRoute } = require("@tanstack/some-other-package");
 module.exports = rootRoute("root.tsx");
 "#;
         let path = Path::new("virtual.routes.js");
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         // The helper binding should not have been registered, so no files.
         assert!(refs.route_files.is_empty());
     }
@@ -1686,7 +1678,7 @@ export default vfr.rootRoute("root.tsx", [
 ]);
 "#;
         let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         assert!(
             refs.route_files.contains(&"root.tsx".to_string()),
             "root.tsx missing: {:?}",
@@ -1726,7 +1718,7 @@ import { rootRoute } from "@tanstack/virtual-file-routes";
 export default rootRoute(`root.tsx`);
 "#;
         let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         assert!(
             refs.route_files.contains(&"root.tsx".to_string()),
             "template literal arg not captured: {:?}",
@@ -1746,7 +1738,7 @@ const { rootRoute } = "@tanstack/virtual-file-routes";
 "#;
         let path = Path::new("routes.ts");
         // Should not panic; no bindings recorded so no files.
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         assert!(refs.route_files.is_empty());
     }
 
@@ -1869,7 +1861,7 @@ export default rootRoute("root.tsx");"#
 
         let plugin = TanstackRouterPlugin;
         let source = r#"{ "virtualRouteConfig": "./src/routes.ts" }"#;
-        let result = plugin.resolve_config(&root.join("tsr.config.json"), source, root);
+        let result = plugin.resolve_fixture(&root.join("tsr.config.json"), source, root);
         let patterns: Vec<String> = result
             .entry_patterns
             .iter()
@@ -1896,7 +1888,7 @@ import { rootRoute, layout } from "@tanstack/virtual-file-routes";
 export default rootRoute("root.tsx", [layout("layout.tsx")]);
 "#;
         let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         assert!(
             refs.route_files.contains(&"layout.tsx".to_string()),
             "layout.tsx missing from first-arg form: {:?}",
@@ -1911,7 +1903,7 @@ import { rootRoute, layout } from "@tanstack/virtual-file-routes";
 export default rootRoute("root.tsx", [layout("/dashboard", "dashboard-layout.tsx")]);
 "#;
         let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         assert!(
             refs.route_files
                 .contains(&"dashboard-layout.tsx".to_string()),
@@ -1931,7 +1923,7 @@ import { rootRoute, physical } from "@tanstack/virtual-file-routes";
 export default rootRoute("root.tsx", [physical("admin")]);
 "#;
         let path = Path::new("routes.ts");
-        let refs = collect_virtual_route_call_refs(source, path);
+        let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
         assert!(
             refs.physical_dirs.contains(&"admin".to_string()),
             "admin dir missing from first-arg form: {:?}",
@@ -1998,7 +1990,7 @@ export default rootRoute("root.tsx", [physical("admin")]);
     #[test]
     fn resolve_config_uses_custom_routes_directory() {
         let plugin = TanstackRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsr.config.json"),
             r#"{
                 "routesDirectory": "./app/pages",
@@ -2034,7 +2026,7 @@ export default rootRoute("root.tsx", [physical("admin")]);
     #[test]
     fn resolve_config_keeps_default_supporting_entries_with_custom_route_dir() {
         let plugin = TanstackRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsr.config.json"),
             r#"{
                 "routesDirectory": "./app/pages"

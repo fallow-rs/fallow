@@ -8,6 +8,7 @@
 //! the normal plugin run covers it already. This module covers a `root` below
 //! the package root.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::{Path, PathBuf};
 
 use oxc_ast::ast::Expression;
@@ -30,11 +31,10 @@ const PROJECT_CONFIG_FILES: &[&str] = &[
 /// when that root is a folder below the package root `root`.
 pub(super) fn add_vite_root_app(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &ParsedConfigAst<'_, '_>,
     root: &Path,
 ) {
-    let Some(project_dir) = vite_root_dir(source, config_path, root) else {
+    let Some(project_dir) = vite_root_dir(ast, root) else {
         return;
     };
     if project_dir.is_empty() {
@@ -42,14 +42,16 @@ pub(super) fn add_vite_root_app(
     }
     let app_dir = match project_config(root, &project_dir) {
         Some((path, config_source)) => {
-            add_referenced_dependencies(result, &config_source, &path);
             let relative = format!(
                 "{project_dir}/{}",
                 path.file_name().unwrap_or_default().to_string_lossy()
             );
             result.always_used_files.push(relative.clone());
             result.push_used_export_rule(relative, ROUTE_CONFIG_EXPORTS.iter().copied());
-            extract_app_directory(&config_source, &path, root)
+            ParsedConfigAst::with(&config_source, &path, |ast| {
+                add_referenced_dependencies(result, ast);
+                extract_app_directory(ast, root)
+            })
         }
         None => format!("{project_dir}/app"),
     };
@@ -61,8 +63,9 @@ pub(super) fn add_vite_root_app(
 /// The package-relative folder that the `root` option of the Vite config
 /// names. `__dirname` and `import.meta.dirname` name the folder of the
 /// config. A config without a static `root` returns `None`.
-fn vite_root_dir(source: &str, config_path: &Path, root: &Path) -> Option<String> {
-    let raw = config_parser::extract_from_source(source, config_path, |program| {
+fn vite_root_dir(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> Option<String> {
+    let config_path = ast.path;
+    let raw = ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         let value = &config_parser::find_property(config, "root")?.value;
         root_value_path(value)
@@ -119,7 +122,7 @@ mod tests {
         }
         let config_path = dir.path().join(vite_config);
         let source = fs::read_to_string(&config_path).expect("read config");
-        ReactRouterPlugin.resolve_config(&config_path, &source, dir.path())
+        ReactRouterPlugin.resolve_fixture(&config_path, &source, dir.path())
     }
 
     #[test]

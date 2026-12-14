@@ -73,7 +73,13 @@ impl Plugin for BrowserExtensionPlugin {
         ALWAYS_USED
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
         let Some(manifest) = parse_manifest_json(source) else {
             return result;
@@ -312,7 +318,7 @@ mod tests {
             ]
         }"#;
 
-        let result = BrowserExtensionPlugin.resolve_config(
+        let result = BrowserExtensionPlugin.resolve_fixture(
             Path::new("/repo/extension/manifest.json"),
             source,
             Path::new("/repo"),
@@ -345,7 +351,7 @@ mod tests {
             "web_accessible_resources": ["asset.js"]
         }"#;
 
-        let result = BrowserExtensionPlugin.resolve_config(
+        let result = BrowserExtensionPlugin.resolve_fixture(
             Path::new("/repo/manifest.json"),
             source,
             Path::new("/repo"),
@@ -383,7 +389,7 @@ mod tests {
             ]
         }"#;
 
-        let result = BrowserExtensionPlugin.resolve_config(
+        let result = BrowserExtensionPlugin.resolve_fixture(
             Path::new("/repo/extension/manifest.json"),
             source,
             Path::new("/repo"),
@@ -400,7 +406,7 @@ mod tests {
 
     #[test]
     fn ignores_non_extension_manifest_during_config_resolution() {
-        let result = BrowserExtensionPlugin.resolve_config(
+        let result = BrowserExtensionPlugin.resolve_fixture(
             Path::new("/repo/manifest.json"),
             r#"{"name":"App","start_url":"/"}"#,
             Path::new("/repo"),

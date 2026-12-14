@@ -32,16 +32,18 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "tsdown",
-    resolve_config(config_path, source, root) {
-        let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+    resolve_config(ast, root) {
+        let config_path = ast.path;
 
-        let entries = config_parser::extract_config_array_or_object_string_or_array(source, config_path, &["entry"]);
+        let mut result = PluginResult::default();
+        super::add_import_referenced_dependencies(&mut result, ast);
+
+        let entries = ast.array_or_object_string_or_array(&["entry"]);
         result.extend_config_dir_entry_patterns(entries, config_path, root);
 
         result
             .always_used_files
-            .extend(workspace_config_patterns(source, config_path, root));
+            .extend(workspace_config_patterns(ast, root));
 
         result
     }
@@ -53,15 +55,20 @@ define_plugin! {
 /// config file in that package. The option is a glob, a glob array, or an
 /// object with an `include` glob or glob array. Each glob is relative to the
 /// config file directory.
-fn workspace_config_patterns(source: &str, config_path: &Path, root: &Path) -> Vec<String> {
-    let globs = config_parser::extract_from_source(source, config_path, |program| {
-        let config = config_parser::find_config_object(program)?;
-        let workspace = config_parser::find_property(config, "workspace")?;
-        let mut globs = Vec::new();
-        collect_workspace_globs(&workspace.value, &mut globs);
-        Some(globs)
-    })
-    .unwrap_or_default();
+fn workspace_config_patterns(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) -> Vec<String> {
+    let config_path = ast.path;
+    let globs = ast
+        .read(|program| {
+            let config = config_parser::find_config_object(program)?;
+            let workspace = config_parser::find_property(config, "workspace")?;
+            let mut globs = Vec::new();
+            collect_workspace_globs(&workspace.value, &mut globs);
+            Some(globs)
+        })
+        .unwrap_or_default();
 
     let mut patterns: Vec<String> = globs
         .iter()
@@ -114,7 +121,7 @@ mod tests {
             };
         "#;
         let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsdown.config.ts"),
             source,
             Path::new("/project"),
@@ -132,7 +139,7 @@ mod tests {
             });
         "#;
         let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsdown.config.ts"),
             source,
             Path::new("/project"),
@@ -158,7 +165,7 @@ mod tests {
             };
         "#;
         let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsdown.config.ts"),
             source,
             Path::new("/project"),
@@ -175,7 +182,7 @@ mod tests {
             });
         "#;
         let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsdown.config.ts"),
             source,
             Path::new("/project"),
@@ -192,7 +199,7 @@ mod tests {
             });
         "#;
         let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsdown.config.ts"),
             source,
             Path::new("/project"),
@@ -208,7 +215,7 @@ mod tests {
             };
         "#;
         let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/packages/lib/tsdown.config.ts"),
             source,
             Path::new("/project"),
@@ -237,7 +244,7 @@ mod tests {
             };
         "#;
         let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/packages/lib/tsdown.config.ts"),
             source,
             Path::new("/project/packages/lib"),
@@ -256,7 +263,7 @@ mod tests {
             ]);
         "#;
         let plugin = TsdownPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsdown.config.ts"),
             source,
             Path::new("/project"),
@@ -267,7 +274,7 @@ mod tests {
     #[test]
     fn resolve_config_json_entry_object_map() {
         let source = r#"{ "entry": { "index": "src/index.ts", "cli": "src/cli.ts" } }"#;
-        let result = TsdownPlugin.resolve_config(
+        let result = TsdownPlugin.resolve_fixture(
             Path::new("/project/tsdown.config.json"),
             source,
             Path::new("/project"),
@@ -277,7 +284,7 @@ mod tests {
 
     fn workspace_patterns(config_path: &str, source: &str) -> Vec<String> {
         TsdownPlugin
-            .resolve_config(Path::new(config_path), source, Path::new("/project"))
+            .resolve_fixture(Path::new(config_path), source, Path::new("/project"))
             .always_used_files
     }
 

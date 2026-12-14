@@ -3,8 +3,6 @@
 
 use std::path::Path;
 
-use super::extract_vite_plugin_option_dependencies;
-
 fn ts_path() -> &'static Path {
     Path::new("config.ts")
 }
@@ -29,7 +27,9 @@ fn vite_react_babel_dependencies_extract_plain_tuple_and_prefixed_entries() {
         });
     "#;
 
-    let deps = extract_vite_plugin_option_dependencies(source, ts_path());
+    let deps = crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| {
+        ast.vite_plugin_option_dependencies()
+    });
 
     assert_eq!(
         deps,
@@ -58,7 +58,9 @@ fn vite_react_babel_dependencies_use_babel_short_names() {
         });
     "#;
 
-    let deps = extract_vite_plugin_option_dependencies(source, ts_path());
+    let deps = crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| {
+        ast.vite_plugin_option_dependencies()
+    });
 
     assert_eq!(
         deps,
@@ -86,7 +88,9 @@ fn vite_react_babel_dependencies_support_default_alias_import() {
         };
     "#;
 
-    let deps = extract_vite_plugin_option_dependencies(source, ts_path());
+    let deps = crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| {
+        ast.vite_plugin_option_dependencies()
+    });
 
     assert_eq!(deps, vec!["@scope/pkg".to_string()]);
 }
@@ -107,7 +111,9 @@ fn vite_react_babel_dependencies_ignore_unrelated_plugin_calls() {
         };
     "#;
 
-    let deps = extract_vite_plugin_option_dependencies(source, ts_path());
+    let deps = crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| {
+        ast.vite_plugin_option_dependencies()
+    });
 
     assert!(deps.is_empty());
 }
@@ -128,7 +134,9 @@ fn vite_react_babel_dependencies_skip_relative_and_protocol_entries() {
         };
     "#;
 
-    let deps = extract_vite_plugin_option_dependencies(source, ts_path());
+    let deps = crate::plugins::config_parser::ParsedConfigAst::with(source, ts_path(), |ast| {
+        ast.vite_plugin_option_dependencies()
+    });
 
     assert!(deps.is_empty());
 }

@@ -8,10 +8,9 @@ use super::{PluginResult, config_parser};
 /// Credit each package that a config file imports.
 pub(super) fn add_import_referenced_dependencies(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
 ) {
-    let imports = config_parser::extract_imports(source, config_path);
+    let imports = ast.imports();
     for import in &imports {
         result
             .referenced_dependencies

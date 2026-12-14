@@ -501,6 +501,82 @@ allow = [
     { path = "crates/config/src/config/glob_validation.rs", max = 1 },
 ]
 
+# Only ParsedConfigAst::parse may start Oxc, including in plugin tests.
+# Its one qualified call matches both the crate name and Parser::new.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "plugin-config-parser"
+paths = ["crates/core/src/plugins"]
+deny = ["oxc_parser", "Parser::new(", "parse_bounded_or_default("]
+message = "{path} starts a config parser outside ParsedConfigAst::parse"
+allow = [
+    { path = "crates/core/src/plugins/config_parser.rs", max = 2, require = ["fn parse(", "oxc_parser::Parser::new("] },
+    { path = "crates/core/src/plugins/mod.rs", max = 0 },
+]
+
+# Plugin queries must use the tree that the registry supplies.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "plugin-config-queries"
+paths = ["crates/core/src/plugins"]
+scope = "production"
+deny = [
+    "extract_from_source(", "extract_config_aliases", "extract_config_aliases_kinded",
+    "extract_config_array_nested_aliases_kinded", "extract_config_array_nested_string_or_array",
+    "extract_config_array_object_command_pairs", "extract_config_array_object_strings",
+    "extract_config_array_or_object_string_or_array", "extract_config_array_tuple_heads",
+    "extract_config_command", "extract_config_nested_shallow_strings",
+    "extract_config_object_keys", "extract_config_object_nested_string_or_array",
+    "extract_config_object_nested_strings", "extract_config_path", "extract_config_path_aliases",
+    "extract_config_plugin_option_string", "extract_config_plugin_option_string_from_paths",
+    "extract_config_property_strings", "extract_config_regex_alias_packages",
+    "extract_config_require_strings", "extract_config_shallow_strings",
+    "extract_config_shallow_strings_or_object_property", "extract_config_static_dir_entries",
+    "extract_config_string", "extract_config_string_array", "extract_config_string_or_array",
+    "extract_config_truthy_bool_or_object", "extract_default_export_array_aliases_kinded",
+    "extract_each_config_entries", "extract_each_config_require_strings",
+    "extract_each_config_shallow_strings", "extract_imports", "extract_imports_and_requires",
+    "extract_lazy_imports_in_array", "extract_vite_plugin_call_option_path",
+    "extract_vite_plugin_call_string_lists", "extract_vite_plugin_option_dependencies",
+    "parse_config_ast", "with_config_ast", "with_config_or_empty", "with_literal_config_ast",
+]
+message = "{path} uses a source-based config query. Use a ParsedConfigAst method"
+allow = [
+    { path = "crates/core/src/plugins/config_parser.rs", max = 0 },
+]
+
+# Each site opens a file, an inline config, or a request from outside the plugins.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "plugin-config-inputs"
+paths = ["crates/core/src/plugins"]
+scope = "production"
+deny = ["ParsedConfigAst::with(", "Self::with("]
+message = "{path} creates a config input. Reuse the parsed config for the current file"
+allow = [
+    { path = "crates/core/src/plugins/angular.rs", max = 1 },
+    { path = "crates/core/src/plugins/config_parser.rs", max = 1 },
+    { path = "crates/core/src/plugins/config_parser_alias_resolve.rs", max = 1 },
+    { path = "crates/core/src/plugins/eslint.rs", max = 3 },
+    { path = "crates/core/src/plugins/jest.rs", max = 2 },
+    { path = "crates/core/src/plugins/jest_preset.rs", max = 1 },
+    { path = "crates/core/src/plugins/mod.rs", max = 0 },
+    { path = "crates/core/src/plugins/module_federation.rs", max = 1 },
+    { path = "crates/core/src/plugins/module_federation_options.rs", max = 1 },
+    { path = "crates/core/src/plugins/nuxt/layer_names.rs", max = 1 },
+    { path = "crates/core/src/plugins/nuxt/layers.rs", max = 1 },
+    { path = "crates/core/src/plugins/nx.rs", max = 1 },
+    { path = "crates/core/src/plugins/oxlint.rs", max = 1 },
+    { path = "crates/core/src/plugins/react_router.rs", max = 2 },
+    { path = "crates/core/src/plugins/react_router_vite_root.rs", max = 1 },
+    { path = "crates/core/src/plugins/registry/config_files.rs", max = 1 },
+    { path = "crates/core/src/plugins/registry/mod.rs", max = 4 },
+    { path = "crates/core/src/plugins/rstest.rs", max = 1 },
+    { path = "crates/core/src/plugins/stylelint.rs", max = 1 },
+    { path = "crates/core/src/plugins/tanstack_router.rs", max = 1 },
+    { path = "crates/core/src/plugins/vite_plus.rs", max = 1 },
+    { path = "crates/core/src/plugins/vitest/mod.rs", max = 2 },
+    { path = "crates/core/src/plugins/vitest/reexport.rs", max = 1 },
+    { path = "crates/core/src/plugins/wuchale.rs", max = 1 },
+]
+
 # `is_typescript_syntax` returns true for TS namespaces and enums, which run code
 # on load. Matching the bare token catches method calls and qualified paths
 # (such as `Statement::is_typescript_syntax`) across crates that allow Clippy

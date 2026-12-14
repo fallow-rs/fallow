@@ -151,9 +151,15 @@ impl Plugin for GraphqlConfigPlugin {
         Some(PACKAGE_JSON_KEY)
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
-        for raw in config_file_globs(config_path, source) {
+        for raw in config_file_globs(ast) {
             if !names_graphql_files(&raw) {
                 continue;
             }
@@ -188,22 +194,24 @@ fn config_file_matcher() -> Option<&'static fallow_config::PathMatcher> {
 
 /// Every string in `schema` and `documents`, at the top level and in each
 /// `projects.<name>` entry.
-fn config_file_globs(config_path: &Path, source: &str) -> Vec<String> {
+fn config_file_globs(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+    let source = ast.source;
+    let config_path = ast.path;
     let extension = config_path
         .extension()
         .and_then(OsStr::to_str)
         .unwrap_or_default();
     match extension {
-        "ts" | "cts" | "mts" | "js" | "cjs" | "mjs" => script_config_globs(config_path, source),
+        "ts" | "cts" | "mts" | "js" | "cjs" | "mjs" => script_config_globs(ast),
         "toml" => toml_config_globs(source),
         // A `.graphqlrc` file holds YAML or JSON, and YAML reads JSON too.
         _ => yaml_config_globs(source),
     }
 }
 
-fn script_config_globs(config_path: &Path, source: &str) -> Vec<String> {
+fn script_config_globs(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
     let mut prefixes: Vec<Vec<String>> = vec![Vec::new()];
-    for project in config_parser::extract_config_object_keys(source, config_path, &["projects"]) {
+    for project in ast.object_keys(&["projects"]) {
         prefixes.push(vec!["projects".to_string(), project]);
     }
     let mut globs = Vec::new();
@@ -211,11 +219,7 @@ fn script_config_globs(config_path: &Path, source: &str) -> Vec<String> {
         for key in FILE_KEYS {
             let mut prop_path: Vec<&str> = prefix.iter().map(String::as_str).collect();
             prop_path.push(key);
-            globs.extend(config_parser::extract_config_string_or_array(
-                source,
-                config_path,
-                &prop_path,
-            ));
+            globs.extend(ast.string_or_array(&prop_path));
         }
     }
     globs
@@ -296,7 +300,7 @@ mod tests {
 
     fn always_used(config_path: &str, source: &str) -> Vec<String> {
         GraphqlConfigPlugin
-            .resolve_config(Path::new(config_path), source, Path::new("/project"))
+            .resolve_fixture(Path::new(config_path), source, Path::new("/project"))
             .always_used_files
     }
 
@@ -388,7 +392,7 @@ mod tests {
 
     #[test]
     fn glob_above_the_root_is_a_parent_relative_entry() {
-        let result = GraphqlConfigPlugin.resolve_config(
+        let result = GraphqlConfigPlugin.resolve_fixture(
             Path::new("/project/packages/api/graphql.config.ts"),
             "export default { documents: ['../shared/*.graphql'] };",
             Path::new("/project/packages/api"),

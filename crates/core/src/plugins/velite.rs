@@ -10,7 +10,6 @@ use std::path::Path;
 use fallow_graph::resolve::extract_package_name;
 use oxc_ast::ast::{Argument, CallExpression, Expression, ObjectExpression};
 use oxc_ast_visit::{Visit, walk};
-use oxc_span::SourceType;
 
 use super::{Plugin, PluginResult, config_parser};
 
@@ -64,10 +63,16 @@ impl Plugin for VelitePlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
 
-        for specifier in config_parser::extract_imports(source, config_path) {
+        for specifier in ast.imports() {
             let package_name = extract_package_name(&specifier);
             if !package_name.is_empty()
                 && !package_name.starts_with('.')
@@ -79,7 +84,7 @@ impl Plugin for VelitePlugin {
         result.referenced_dependencies.sort();
         result.referenced_dependencies.dedup();
 
-        let collected = collect_config(source, config_path);
+        let collected = collect_config(ast);
 
         let root_dir = collected
             .root_dir
@@ -128,30 +133,31 @@ struct CollectedConfig {
     patterns: Vec<String>,
 }
 
-fn collect_config(source: &str, config_path: &Path) -> CollectedConfig {
-    let source_type = SourceType::from_path(config_path).unwrap_or_default();
-    fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
-        let mut collector = ConfigCollector::default();
+fn collect_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> CollectedConfig {
+    ast.literal()
+        .map(|program| {
+            let mut collector = ConfigCollector::default();
 
-        if let Some(config) = config_parser::find_config_object(&parsed.program) {
-            collector.root_dir = config_parser::find_property(config, "root")
-                .and_then(|prop| config_parser::expression_to_path_string(&prop.value));
-            collector.output_data = config_parser::find_property(config, "output")
-                .and_then(|prop| config_parser::object_expression(&prop.value))
-                .and_then(|output| config_parser::find_property(output, "data"))
-                .and_then(|prop| config_parser::expression_to_path_string(&prop.value));
-        }
+            if let Some(config) = config_parser::find_config_object(program) {
+                collector.root_dir = config_parser::find_property(config, "root")
+                    .and_then(|prop| config_parser::expression_to_path_string(&prop.value));
+                collector.output_data = config_parser::find_property(config, "output")
+                    .and_then(|prop| config_parser::object_expression(&prop.value))
+                    .and_then(|output| config_parser::find_property(output, "data"))
+                    .and_then(|prop| config_parser::expression_to_path_string(&prop.value));
+            }
 
-        collector.visit_program(&parsed.program);
-        collector.patterns.sort();
-        collector.patterns.dedup();
+            collector.visit_program(program);
+            collector.patterns.sort();
+            collector.patterns.dedup();
 
-        CollectedConfig {
-            root_dir: collector.root_dir,
-            output_data: collector.output_data,
-            patterns: collector.patterns,
-        }
-    })
+            CollectedConfig {
+                root_dir: collector.root_dir,
+                output_data: collector.output_data,
+                patterns: collector.patterns,
+            }
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -262,7 +268,7 @@ mod tests {
             });
         ";
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         let patterns = patterns_of(&result);
 
         assert!(patterns.contains(&"content/blog/**/*.mdx".to_string()));
@@ -293,7 +299,7 @@ mod tests {
             });
         ";
 
-        let patterns = patterns_of(&plugin.resolve_config(&config_path, source, root));
+        let patterns = patterns_of(&plugin.resolve_fixture(&config_path, source, root));
         assert!(patterns.contains(&"content/docs/**/*.md".to_string()));
     }
 
@@ -312,7 +318,7 @@ mod tests {
             });
         ";
 
-        let patterns = patterns_of(&plugin.resolve_config(&config_path, source, root));
+        let patterns = patterns_of(&plugin.resolve_fixture(&config_path, source, root));
         assert!(patterns.contains(&"src/content/posts/*.md".to_string()));
         assert!(patterns.contains(&"src/content/pages/*.mdx".to_string()));
     }
@@ -332,7 +338,7 @@ mod tests {
             });
         ";
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         assert!(
             result
                 .always_used_files
@@ -354,7 +360,7 @@ mod tests {
             });
         ";
 
-        let patterns = patterns_of(&plugin.resolve_config(&config_path, source, root));
+        let patterns = patterns_of(&plugin.resolve_fixture(&config_path, source, root));
         assert!(patterns.contains(&format!("content/**/*.{CONTENT_EXTENSIONS}")));
         assert!(!patterns.iter().any(|p| p.contains('!')));
     }
@@ -372,7 +378,7 @@ mod tests {
             });
         ";
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         assert!(
             result.always_used_files.is_empty(),
             "default output.data must not add a redundant entry: {:?}",
@@ -393,7 +399,7 @@ mod tests {
             });
         ";
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         assert!(
             result
                 .always_used_files
@@ -416,7 +422,7 @@ mod tests {
             });
         ";
 
-        let patterns = patterns_of(&plugin.resolve_config(&config_path, source, root));
+        let patterns = patterns_of(&plugin.resolve_fixture(&config_path, source, root));
         assert!(patterns.contains(&"apps/web/content/posts/**/*.md".to_string()));
         assert!(
             !patterns.iter().any(|p| p.starts_with("content/")),
@@ -431,7 +437,7 @@ mod tests {
         let config_path = root.join("velite.config.ts");
         let source = "export default someFactory();\n";
 
-        let patterns = patterns_of(&plugin.resolve_config(&config_path, source, root));
+        let patterns = patterns_of(&plugin.resolve_fixture(&config_path, source, root));
         assert!(patterns.contains(&format!("content/**/*.{CONTENT_EXTENSIONS}")));
     }
 }

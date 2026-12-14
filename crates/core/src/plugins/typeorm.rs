@@ -71,12 +71,12 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
         // `TypeORM` resolves a relative glob against the process directory,
         // which is the package root. The globs therefore stay package-relative
         // and do not move to the directory of the config file.
-        let globs = config_parser::extract_from_source(source, config_path, |program| {
+        let globs = ast.read(|program| {
             Some(data_source_globs(program))
         })
         .unwrap_or_default();
@@ -303,7 +303,7 @@ mod tests {
 
     fn patterns(file: &str, source: &str) -> Vec<String> {
         let result: PluginResult =
-            TypeormPlugin.resolve_config(Path::new(file), source, Path::new("/project"));
+            TypeormPlugin.resolve_fixture(Path::new(file), source, Path::new("/project"));
         result
             .entry_patterns
             .iter()

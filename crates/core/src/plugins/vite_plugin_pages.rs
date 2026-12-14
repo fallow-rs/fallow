@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::EntryPointRole;
 
-use super::config_parser::vite_plugin_call::{
-    StringListOption, extract_vite_plugin_call_string_lists,
-};
+use super::config_parser::vite_plugin_call::StringListOption;
 use super::{PathRule, Plugin, PluginResult, config_parser};
 
 const PACKAGE: &str = "vite-plugin-pages";
@@ -60,15 +58,13 @@ impl Plugin for VitePluginPagesPlugin {
         CONFIG_PATTERNS
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
         let mut result = PluginResult::default();
-        let Some(options) = extract_vite_plugin_call_string_lists(
-            source,
-            config_path,
-            PACKAGE,
-            OPTION_KEYS,
-            DIR_KEY,
-        ) else {
+        let Some(options) = ast.vite_plugin_call_string_lists(PACKAGE, OPTION_KEYS, DIR_KEY) else {
             return result;
         };
         let [dirs, extensions, exclude] = options.as_slice() else {
@@ -93,7 +89,7 @@ impl Plugin for VitePluginPagesPlugin {
                 .map(|extension| (*extension).to_string())
                 .collect::<Vec<_>>(),
         };
-        let base = vite_root_base(source, config_path, root);
+        let base = vite_root_base(ast, root);
         let extension_glob = format!("{{{}}}", extensions.join(","));
         for dir in dirs {
             let dir = dir.trim().trim_end_matches('/');
@@ -122,8 +118,9 @@ impl Plugin for VitePluginPagesPlugin {
 /// A path inside the Vite root, for reading `dirs` relative to that root. The
 /// root is the `root` option when the config sets it, else the config
 /// directory.
-fn vite_root_base(source: &str, config_path: &Path, root: &Path) -> PathBuf {
-    config_parser::extract_config_path(source, config_path, &["root"])
+fn vite_root_base(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> PathBuf {
+    let config_path = ast.path;
+    ast.path(&["root"])
         .and_then(|raw| config_parser::normalize_filesystem_config_path(&raw, config_path, root))
         .map_or_else(
             || config_path.to_path_buf(),
@@ -137,7 +134,7 @@ mod tests {
 
     fn entry_patterns(source: &str) -> Vec<String> {
         VitePluginPagesPlugin
-            .resolve_config(
+            .resolve_fixture(
                 Path::new("/project/apps/web/vite.config.ts"),
                 source,
                 Path::new("/project/apps/web"),
@@ -191,7 +188,7 @@ mod tests {
             };
         "#;
         let rules = VitePluginPagesPlugin
-            .resolve_config(
+            .resolve_fixture(
                 Path::new("/project/vite.config.ts"),
                 source,
                 Path::new("/project"),

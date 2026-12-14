@@ -20,10 +20,10 @@ define_plugin! {
     entry_patterns: ENTRY_PATTERNS,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "tsd",
-    resolve_config(_config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
 
-        if let Some(directory) = extract_tsd_directory(source) {
+        if let Some(directory) = extract_tsd_directory(ast.source) {
             result.push_entry_pattern(format!("{directory}/**/*.test-d.{{ts,tsx}}"));
         }
 
@@ -51,7 +51,7 @@ mod tests {
     #[test]
     fn package_json_config_directory_adds_entry_pattern() {
         let plugin = TsdPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsd.config.json"),
             r#"{"directory":"test/types"}"#,
             Path::new("/project"),

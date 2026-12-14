@@ -7,7 +7,6 @@
 #[cfg(test)]
 use std::path::Path;
 
-use super::config_parser;
 use super::{Plugin, PluginResult, UsedExportRule};
 
 const REACT_COMPILER_BABEL_PLUGIN: &str = "babel-plugin-react-compiler";
@@ -363,8 +362,9 @@ define_plugin!(
         ("src/app/**/sitemap.{ts,tsx,js,jsx}", SITEMAP_EXPORTS),
         ("src/app/**/robots.{ts,tsx,js,jsx}", ROBOTS_EXPORTS),
     ],
-    resolve_config(config_path, source, root) {
-        config_parser::with_config_ast(source, config_path, |ast| {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             let imports = ast.imports();
@@ -740,7 +740,7 @@ mod tests {
         "#;
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"));
         assert!(
             !result.entry_patterns.is_empty(),
             "pageExtensions should generate entry patterns"
@@ -790,7 +790,7 @@ mod tests {
         "#;
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.mjs"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.mjs"), source, Path::new("/project"));
         assert!(
             result
                 .entry_patterns
@@ -814,7 +814,7 @@ mod tests {
         "#;
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"));
         assert!(
             result
                 .entry_patterns
@@ -834,7 +834,7 @@ mod tests {
         "#;
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"));
         assert!(result.replace_entry_patterns);
         assert!(result.accumulate_config_entry_patterns);
         assert!(
@@ -889,7 +889,7 @@ mod tests {
             );
             let plugin = NextJsPlugin;
             let result =
-                plugin.resolve_config(Path::new("next.config.ts"), &source, Path::new("/project"));
+                plugin.resolve_fixture(Path::new("next.config.ts"), &source, Path::new("/project"));
             assert!(
                 !result.replace_entry_patterns,
                 "a partial list must not replace the defaults: {page_extensions}"
@@ -918,7 +918,7 @@ mod tests {
         // Windows reads `/project` as relative, because it has no drive
         // letter. The temp dir is absolute on every platform.
         let root = std::env::temp_dir().join("project");
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &root.join("apps").join("web").join("next.config.ts"),
             source,
             &root,
@@ -960,7 +960,7 @@ mod tests {
         "#;
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"));
         assert!(result.replace_entry_patterns);
         assert!(
             result
@@ -995,7 +995,7 @@ mod tests {
             };
         "#;
         let plugin = NextJsPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/next.config.js"),
             source,
             Path::new("/project"),
@@ -1045,7 +1045,7 @@ mod tests {
             };
         ";
         let plugin = NextJsPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/next.config.ts"),
             source,
             Path::new("/project"),
@@ -1067,7 +1067,7 @@ mod tests {
         "#;
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.mjs"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.mjs"), source, Path::new("/project"));
         assert!(
             result
                 .referenced_dependencies
@@ -1081,7 +1081,7 @@ mod tests {
         let source = "";
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"));
         assert!(result.entry_patterns.is_empty());
         assert!(result.referenced_dependencies.is_empty());
     }
@@ -1101,7 +1101,7 @@ mod tests {
             export default withSomething(nextConfig);
         "#;
         let deps = NextJsPlugin
-            .resolve_config(Path::new("next.config.ts"), source, Path::new("/project"))
+            .resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"))
             .referenced_dependencies;
         assert!(deps.contains(&"@lingui/swc-plugin".to_string()), "{deps:?}");
         assert!(deps.contains(&"@acme/swc-plugin".to_string()), "{deps:?}");
@@ -1120,7 +1120,7 @@ mod tests {
         "#;
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"));
         assert!(
             result
                 .referenced_dependencies
@@ -1144,7 +1144,7 @@ mod tests {
         "#;
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"));
 
         assert!(
             result
@@ -1162,7 +1162,7 @@ mod tests {
         ";
         let plugin = NextJsPlugin;
         let result =
-            plugin.resolve_config(Path::new("next.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("next.config.ts"), source, Path::new("/project"));
 
         assert!(
             !result

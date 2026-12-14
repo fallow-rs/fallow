@@ -11,7 +11,9 @@
 //! `textlint` key of `package.json`, and a config that a
 //! `textlint --config <file>` script names.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use fallow_extract::JsText;
 use oxc_ast::ast::{ArrayExpressionElement, Expression, ObjectExpression, ObjectPropertyKind};
@@ -72,12 +74,18 @@ impl Plugin for TextlintPlugin {
         Some("textlint")
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
         let config = match config_format(config_path, source) {
-            ConfigFormat::Script(parse_path) => {
-                super::add_import_referenced_dependencies(&mut result, source, config_path);
-                extract_modules(source, &parse_path)
+            ConfigFormat::Script => {
+                super::add_import_referenced_dependencies(&mut result, ast);
+                extract_modules(ast)
             }
             ConfigFormat::Yaml => extract_yaml_modules(source),
         };
@@ -116,18 +124,15 @@ impl Plugin for TextlintPlugin {
 
 /// The config format. An extensionless `.textlintrc` holds JSON or YAML.
 enum ConfigFormat {
-    /// Parsed with the JS parser, which takes the file extension of this path.
-    Script(PathBuf),
+    Script,
     Yaml,
 }
 
 fn config_format(config_path: &Path, source: &str) -> ConfigFormat {
     match config_path.extension().and_then(|ext| ext.to_str()) {
         Some("yml" | "yaml") => ConfigFormat::Yaml,
-        Some(_) => ConfigFormat::Script(config_path.to_path_buf()),
-        None if source.trim_start().starts_with('{') => {
-            ConfigFormat::Script(config_path.with_file_name(".textlintrc.json"))
-        }
+        Some(_) => ConfigFormat::Script,
+        None if source.trim_start().starts_with('{') => ConfigFormat::Script,
         None => ConfigFormat::Yaml,
     }
 }
@@ -156,8 +161,8 @@ struct TextlintModules {
     plugins: Vec<ModuleKey>,
 }
 
-fn extract_modules(source: &str, path: &Path) -> TextlintModules {
-    config_parser::extract_from_source(source, path, |program| {
+fn extract_modules(ast: &config_parser::ParsedConfigAst<'_, '_>) -> TextlintModules {
+    ast.read(|program| {
         let obj = config_parser::find_config_object(program)?;
         Some(TextlintModules {
             rules: config_parser::property_object(obj, "rules")
@@ -444,7 +449,10 @@ mod tests {
             "filters": { "comments": true },
             "plugins": ["latex2e"]
         }"#;
-        let modules = extract_modules(source, Path::new("/p/.textlintrc.json"));
+        let modules =
+            config_parser::ParsedConfigAst::with(source, Path::new("/p/.textlintrc.json"), |ast| {
+                extract_modules(ast)
+            });
         assert_eq!(
             modules.rules,
             vec![
@@ -473,7 +481,10 @@ mod tests {
                 },
             };
         ";
-        let modules = extract_modules(source, Path::new("/p/.textlintrc.cjs"));
+        let modules =
+            config_parser::ParsedConfigAst::with(source, Path::new("/p/.textlintrc.cjs"), |ast| {
+                extract_modules(ast)
+            });
         assert_eq!(modules.rules.len(), 2);
         assert!(
             modules
@@ -488,7 +499,7 @@ mod tests {
         let rc = Path::new("/p/.textlintrc");
         assert!(matches!(
             config_format(rc, "{ \"rules\": {} }"),
-            ConfigFormat::Script(_)
+            ConfigFormat::Script
         ));
         assert!(matches!(
             config_format(rc, "rules:\n  no-todo: true\n"),
@@ -498,7 +509,7 @@ mod tests {
 
     #[test]
     fn yaml_config_credits_enabled_modules() {
-        let result = TextlintPlugin.resolve_config(
+        let result = TextlintPlugin.resolve_fixture(
             Path::new("/project/.textlintrc.yml"),
             "rules:\n  no-todo: true\n  max-ten: false\n  ./rules/local.js: true\nfilters:\n  comments: true\nplugins:\n  - markdown\n",
             Path::new("/project"),
@@ -519,7 +530,7 @@ mod tests {
 
     #[test]
     fn malformed_yaml_config_is_empty() {
-        let result = TextlintPlugin.resolve_config(
+        let result = TextlintPlugin.resolve_fixture(
             Path::new("/project/.textlintrc.yaml"),
             "rules: [unclosed",
             Path::new("/project"),
@@ -529,7 +540,7 @@ mod tests {
 
     #[test]
     fn local_rule_name_is_a_setup_file() {
-        let result = TextlintPlugin.resolve_config(
+        let result = TextlintPlugin.resolve_fixture(
             Path::new("/project/.textlintrc.json"),
             r#"{ "rules": { "./rules/local.js": true } }"#,
             Path::new("/project"),

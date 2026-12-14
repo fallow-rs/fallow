@@ -28,13 +28,14 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "release-it",
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
-        let plugins = config_parser::extract_config_object_keys(source, config_path, &["plugins"]);
+        let plugins = ast.object_keys(&["plugins"]);
         let extends =
-            config_parser::extract_config_string_or_array(source, config_path, &["extends"]);
+            ast.string_or_array(&["extends"]);
         for specifier in plugins.iter().chain(&extends) {
             credit_specifier(specifier, config_path, root, &mut result);
         }
@@ -86,7 +87,7 @@ mod tests {
     }
 
     fn resolve(config_path: &str, source: &str) -> PluginResult {
-        ReleaseItPlugin.resolve_config(&abs(config_path), source, &abs("/project"))
+        ReleaseItPlugin.resolve_fixture(&abs(config_path), source, &abs("/project"))
     }
 
     #[test]

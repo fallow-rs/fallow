@@ -10,7 +10,6 @@ use oxc_ast::ast::{
     Argument, ArrayExpressionElement, BindingPattern, CallExpression, Declaration, Expression,
     ImportDeclarationSpecifier, ObjectExpression, Program, Statement, VariableDeclaration,
 };
-use oxc_span::SourceType;
 use rustc_hash::FxHashSet;
 
 use super::{Plugin, PluginResult, config_parser};
@@ -135,12 +134,14 @@ define_plugin! {
         ("app/routes.{ts,js,mts,mjs}", ROUTE_CONFIG_EXPORTS),
         ("app/entry.server.{ts,tsx,js,jsx}", ENTRY_SERVER_EXPORTS),
     ],
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
-        add_referenced_dependencies(&mut result, source, config_path);
+        add_referenced_dependencies(&mut result, ast);
 
         if is_react_router_project_config(config_path) {
-            let app_dir = extract_app_directory(source, config_path, root);
+            let app_dir = extract_app_directory(ast, root);
             add_app_dir_patterns(&mut result, &app_dir);
             add_default_entry_server_dependencies(&mut result, root, &app_dir);
             if !matches!(app_dir.as_str(), "app" | "src") {
@@ -150,7 +151,7 @@ define_plugin! {
         }
 
         if !is_route_config_file(config_path) {
-            vite_root::add_vite_root_app(&mut result, source, config_path, root);
+            vite_root::add_vite_root_app(&mut result, ast, root);
             return result;
         }
         let Some(app_dir) = route_config_app_dir(config_path, root) else {
@@ -158,13 +159,16 @@ define_plugin! {
         };
         add_app_dir_patterns(&mut result, &app_dir);
         add_default_entry_server_dependencies(&mut result, root, &app_dir);
-        collect_route_config_from_source(&mut result, source, config_path, root);
+        collect_route_config(&mut result, ast, root);
         result
     },
 }
 
-fn add_referenced_dependencies(result: &mut PluginResult, source: &str, config_path: &Path) {
-    for import in config_parser::extract_imports(source, config_path) {
+fn add_referenced_dependencies(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+) {
+    for import in ast.imports() {
         result
             .referenced_dependencies
             .push(crate::resolve::extract_package_name(&import));
@@ -181,8 +185,9 @@ fn is_react_router_project_config(config_path: &Path) -> bool {
 /// The root-relative app directory of a React Router project config. React
 /// Router resolves `appDirectory`, and its default `app`, against the folder
 /// of the config.
-fn extract_app_directory(source: &str, config_path: &Path, root: &Path) -> String {
-    let raw = config_parser::extract_config_string(source, config_path, &["appDirectory"]);
+fn extract_app_directory(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> String {
+    let config_path = ast.path;
+    let raw = ast.string(&["appDirectory"]);
     config_parser::normalize_config_path(raw.as_deref().unwrap_or("app"), config_path, root)
         .unwrap_or_else(|| "app".to_string())
 }
@@ -258,8 +263,10 @@ fn collect_route_config_from_disk(result: &mut PluginResult, root: &Path, app_di
         else {
             continue;
         };
-        add_referenced_dependencies(result, &source, &candidate);
-        collect_route_config_from_source(result, &source, &candidate, root);
+        config_parser::ParsedConfigAst::with(&source, &candidate, |ast| {
+            add_referenced_dependencies(result, ast);
+            collect_route_config(result, ast, root);
+        });
         break;
     }
 }
@@ -337,12 +344,12 @@ enum ExportTarget<'s, 'a> {
     ReExport { source: &'s str, name: &'s str },
 }
 
-fn collect_route_config_from_source(
+fn collect_route_config(
     result: &mut PluginResult,
-    source: &str,
-    route_config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) {
+    let route_config_path = ast.path;
     let base_dir = route_config_path.parent().unwrap_or(root);
     let mut walk = RouteWalk {
         root,
@@ -350,19 +357,17 @@ fn collect_route_config_from_source(
         followed: FxHashSet::default(),
     };
     walk.first_visit(route_config_path, "default", BindingKind::Export, base_dir);
-    parse_route_module(source, route_config_path, |module| {
-        collect_module_export(module, "default", base_dir, &mut walk);
-    });
-}
-
-fn parse_route_module(source: &str, path: &Path, walk: impl FnOnce(RouteModule<'_, '_>) + Send) {
-    let source_type = SourceType::from_path(path).unwrap_or_default();
-    fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
-        walk(RouteModule {
-            program: &parsed.program,
-            path,
-        });
-    });
+    if let Some(program) = ast.literal() {
+        collect_module_export(
+            RouteModule {
+                program,
+                path: route_config_path,
+            },
+            "default",
+            base_dir,
+            &mut walk,
+        );
+    }
 }
 
 fn collect_module_export(
@@ -519,8 +524,18 @@ fn follow_module_export(
     let Some(source) = crate::discover::project_read::read_project_file(walk.root, &path) else {
         return;
     };
-    parse_route_module(&source, &path, |module| {
-        collect_module_export(module, export_name, base_dir, walk);
+    config_parser::ParsedConfigAst::with(&source, &path, |ast| {
+        if let Some(program) = ast.literal() {
+            collect_module_export(
+                RouteModule {
+                    program,
+                    path: &path,
+                },
+                export_name,
+                base_dir,
+                walk,
+            );
+        }
     });
 }
 
@@ -824,7 +839,7 @@ mod tests {
         let plugin = ReactRouterPlugin;
         let source = r#"export default { appDirectory: "src" };"#;
 
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/react-router.config.ts"),
             source,
             Path::new("/project"),
@@ -856,7 +871,7 @@ mod tests {
             ];
         "#;
 
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/app/routes.ts"),
             source,
             Path::new("/project"),
@@ -894,7 +909,7 @@ mod tests {
         .unwrap();
 
         let plugin = ReactRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             temp.path().join("react-router.config.ts").as_path(),
             r#"export default { appDirectory: "web" };"#,
             temp.path(),
@@ -927,12 +942,12 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("routes.ts"), root.join("app/linked.ts")).unwrap();
 
         let plugin = ReactRouterPlugin;
-        let from_disk = plugin.resolve_config(
+        let from_disk = plugin.resolve_fixture(
             root.join("react-router.config.ts").as_path(),
             r#"export default { appDirectory: "web" };"#,
             &root,
         );
-        let followed = plugin.resolve_config(
+        let followed = plugin.resolve_fixture(
             root.join("app/routes.ts").as_path(),
             r#"
                 import { routes } from "./linked";
@@ -974,7 +989,7 @@ mod tests {
         .unwrap();
 
         let plugin = ReactRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             temp.path().join("app/routes.ts").as_path(),
             r#"
                 import { first } from "./config";
@@ -991,7 +1006,7 @@ mod tests {
     #[test]
     fn resolve_config_stops_at_local_variable_cycles() {
         let plugin = ReactRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/app/routes.ts"),
             r#"
                 import { route } from "@react-router/dev/routes";
@@ -1008,7 +1023,7 @@ mod tests {
     #[test]
     fn resolve_config_escapes_literal_route_paths() {
         let plugin = ReactRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/app/routes.ts"),
             r#"
                 import { route } from "@react-router/dev/routes";
@@ -1026,7 +1041,7 @@ mod tests {
         fs::create_dir_all(temp.path().join("app")).unwrap();
 
         let plugin = ReactRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             temp.path().join("app/routes.ts").as_path(),
             "export default [];",
             temp.path(),
@@ -1047,7 +1062,7 @@ mod tests {
         fs::write(temp.path().join("web/entry.server.tsx"), "").unwrap();
 
         let plugin = ReactRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             temp.path().join("react-router.config.ts").as_path(),
             r#"export default { appDirectory: "web" };"#,
             temp.path(),

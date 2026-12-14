@@ -2,36 +2,95 @@
 
 use std::path::{Path, PathBuf};
 
+use rustc_hash::FxHashMap;
+
 use super::{
     NUXT_CONFIG_FILES, auto_registered_layer_dirs, config_parser, default_nuxt_src_dir,
     extract_nuxt_src_dir, has_layer_config, is_local_path, local_layer_dirs, project_read,
 };
+
+/// Keep the facts from a file for the duration of a layer walk. The local,
+/// outside and package searches can all reach the same file.
+struct LayerFile {
+    entries: Vec<String>,
+    src_dir: PathBuf,
+    settings: Option<super::AutoImportSettings>,
+}
+
+#[derive(Default)]
+struct LayerFiles {
+    files: FxHashMap<PathBuf, Option<LayerFile>>,
+    read_settings: bool,
+}
+
+impl LayerFiles {
+    fn read(&mut self, root: &Path, path: &Path) -> Option<&LayerFile> {
+        let read_settings = self.read_settings;
+        self.files
+            .entry(path.to_path_buf())
+            .or_insert_with(|| {
+                let source = project_read::read_project_file(root, path)?;
+                Some(config_parser::ParsedConfigAst::with(&source, path, |ast| {
+                    LayerFile {
+                        entries: ast.string_array(&["extends"]),
+                        src_dir: extract_nuxt_src_dir(ast, root)
+                            .unwrap_or_else(|| default_nuxt_src_dir(root)),
+                        settings: read_settings.then(|| super::classify_config(ast)),
+                    }
+                }))
+            })
+            .as_ref()
+    }
+}
+
+/// Visit settings in root and layer order, independent of discovery order.
+pub(super) fn visit_settings(root: &Path, mut visit: impl FnMut(&super::AutoImportSettings)) {
+    let mut files = LayerFiles {
+        read_settings: true,
+        ..LayerFiles::default()
+    };
+    let local = local_layer_roots(root, &mut files);
+    for dir in std::iter::once(root.to_path_buf()).chain(local) {
+        for file in NUXT_CONFIG_FILES {
+            if let Some(settings) = files
+                .read(root, &dir.join(file))
+                .and_then(|f| f.settings.as_ref())
+            {
+                visit(settings);
+            }
+        }
+    }
+}
+
+pub(super) fn all_layer_roots(root: &Path) -> Vec<PathBuf> {
+    let mut files = LayerFiles::default();
+    let mut local = local_layer_roots(root, &mut files);
+    let outside = outside_layer_roots_from(root, &local, &mut files);
+    local.extend(outside);
+    local
+}
 
 /// The absolute roots of every local layer that `root` uses: each local
 /// `extends` entry of its `nuxt.config`, followed through the layers' own
 /// `extends`, plus each `layers/<name>` directory. Mirrors the layers that
 /// `resolve_config` models, so the auto-import sources and the entry patterns
 /// cover the same directories.
-pub(super) fn local_layer_roots(root: &Path) -> Vec<PathBuf> {
+fn local_layer_roots(root: &Path, files: &mut LayerFiles) -> Vec<PathBuf> {
     let mut layers: Vec<String> = auto_registered_layer_dirs(root);
     let mut pending: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
         for file in NUXT_CONFIG_FILES {
             let config_path = dir.join(file);
-            let Some(source) = project_read::read_project_file(root, &config_path) else {
+            let Some(config) = files.read(root, &config_path) else {
                 continue;
             };
-            let local = config_parser::with_config_ast(&source, &config_path, |ast| {
-                let src_dir =
-                    extract_nuxt_src_dir(ast, root).unwrap_or_else(|| default_nuxt_src_dir(root));
-                let entries: Vec<String> = ast
-                    .string_array(&["extends"])
-                    .into_iter()
-                    .filter(|entry| is_local_path(entry))
-                    .collect();
-                local_layer_dirs(&entries, &config_path, root, &src_dir)
-            })
-            .unwrap_or_default();
+            let entries: Vec<_> = config
+                .entries
+                .iter()
+                .filter(|entry| is_local_path(entry))
+                .cloned()
+                .collect();
+            let local = local_layer_dirs(&entries, &config_path, root, &config.src_dir);
             for layer in local {
                 if !layers.contains(&layer) {
                     pending.push(root.join(&layer));
@@ -47,28 +106,26 @@ pub(super) fn local_layer_roots(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The absolute roots of the layers that `root` or one of its local layers
-/// names by a relative path outside `root`, such as `extends: ['../ui']` in a
-/// monorepo app. Only the auto-import sources and their scope read them.
-pub fn outside_layer_roots(root: &Path) -> Vec<PathBuf> {
-    outside_layer_roots_from(root, &local_layer_roots(root))
-}
-
-/// The layers outside `root` that `root` reaches by a relative path (see
-/// [`outside_layer_roots`]), and the package names that the `extends` lists of
+/// The layers outside `root` that `root` reaches by a relative path,
+/// and the package names that the `extends` lists of
 /// `root` and of its local layers name, such as `@acme/ui` for a layer that a
 /// workspace package holds. Remote sources such as `github:` entries give a
 /// name that matches no workspace, so they have no effect. One walk of the
 /// local layers serves both lists.
 pub fn extended_layers(root: &Path) -> (Vec<PathBuf>, Vec<String>) {
-    let local = local_layer_roots(root);
+    let mut files = LayerFiles::default();
+    let local = local_layer_roots(root, &mut files);
     (
-        outside_layer_roots_from(root, &local),
-        package_layer_names_from(root, &local),
+        outside_layer_roots_from(root, &local, &mut files),
+        package_layer_names_from(root, &local, &mut files),
     )
 }
 
-fn outside_layer_roots_from(root: &Path, local_layers: &[PathBuf]) -> Vec<PathBuf> {
+fn outside_layer_roots_from(
+    root: &Path,
+    local_layers: &[PathBuf],
+    files: &mut LayerFiles,
+) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     let mut pending: Vec<PathBuf> = std::iter::once(root.to_path_buf())
         .chain(local_layers.iter().cloned())
@@ -77,16 +134,14 @@ fn outside_layer_roots_from(root: &Path, local_layers: &[PathBuf]) -> Vec<PathBu
     while let Some(dir) = pending.pop() {
         for file in NUXT_CONFIG_FILES {
             let config_path = dir.join(file);
-            let Some(source) = project_read::read_project_file(root, &config_path) else {
+            let Some(config) = files.read(root, &config_path) else {
                 continue;
             };
-            let entries =
-                config_parser::extract_config_string_array(&source, &config_path, &["extends"]);
-            for entry in entries {
+            for entry in &config.entries {
                 if !(entry.starts_with("./") || entry.starts_with("../")) {
                     continue;
                 }
-                let layer = config_parser::lexical_normalize(&dir.join(&entry));
+                let layer = config_parser::lexical_normalize(&dir.join(entry));
                 if seen.contains(&layer) || !has_layer_config(root, &layer) {
                     continue;
                 }
@@ -105,19 +160,23 @@ fn outside_layer_roots_from(root: &Path, local_layers: &[PathBuf]) -> Vec<PathBu
 /// layers name, such as `@acme/ui` for a layer that a workspace package holds.
 /// Remote sources such as `github:` entries give a name that matches no
 /// workspace, so they have no effect.
-fn package_layer_names_from(root: &Path, local_layers: &[PathBuf]) -> Vec<String> {
+fn package_layer_names_from(
+    root: &Path,
+    local_layers: &[PathBuf],
+    files: &mut LayerFiles,
+) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let config_dirs = std::iter::once(root.to_path_buf()).chain(local_layers.iter().cloned());
     for path in config_dirs.flat_map(|dir| NUXT_CONFIG_FILES.iter().map(move |name| dir.join(name)))
     {
-        let Some(source) = project_read::read_project_file(root, &path) else {
+        let Some(config) = files.read(root, &path) else {
             continue;
         };
-        for entry in config_parser::extract_config_string_array(&source, &path, &["extends"]) {
-            if is_local_path(&entry) {
+        for entry in &config.entries {
+            if is_local_path(entry) {
                 continue;
             }
-            let name = crate::resolve::extract_package_name(&entry);
+            let name = crate::resolve::extract_package_name(entry);
             if !names.contains(&name) {
                 names.push(name);
             }

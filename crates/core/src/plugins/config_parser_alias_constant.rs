@@ -69,11 +69,6 @@ pub(super) fn constant_replacement(name: &str, scope: PathScope<'_>) -> Option<(
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::{
-        extract_config_aliases_kinded, extract_config_array_nested_aliases_kinded,
-        extract_default_export_array_aliases_kinded,
-    };
-
     fn ts_path() -> PathBuf {
         PathBuf::from("config.ts")
     }
@@ -92,12 +87,10 @@ mod tests {
                 }
             };
         "#;
-        let aliases = extract_config_array_nested_aliases_kinded(
-            source,
-            &ts_path(),
-            &["test", "projects"],
-            &["resolve", "alias"],
-        );
+        let aliases =
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| {
+                ast.array_nested_aliases_kinded(&["test", "projects"], &["resolve", "alias"])
+            });
         assert_eq!(
             aliases,
             vec![
@@ -137,7 +130,10 @@ mod tests {
                 }
             };
         "#;
-        let aliases = extract_config_aliases_kinded(source, &ts_path(), &["resolve", "alias"]);
+        let aliases =
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| {
+                ast.aliases_kinded(&["resolve", "alias"])
+            });
         assert_eq!(
             aliases,
             vec![
@@ -169,7 +165,10 @@ mod tests {
             export const STUB = path.resolve(__dirname, "test/stubs/a.ts") as string;
             export default { resolve: { alias: { a: STUB } } };
         "#;
-        let aliases = extract_config_aliases_kinded(source, &ts_path(), &["resolve", "alias"]);
+        let aliases =
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| {
+                ast.aliases_kinded(&["resolve", "alias"])
+            });
         assert_eq!(
             aliases,
             vec![("a".to_string(), "test/stubs/a.ts".to_string(), false)]
@@ -185,7 +184,10 @@ mod tests {
                 return { resolve: { alias: { a: STUB } } };
             });
         "#;
-        let aliases = extract_config_aliases_kinded(source, &ts_path(), &["resolve", "alias"]);
+        let aliases =
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| {
+                ast.aliases_kinded(&["resolve", "alias"])
+            });
         assert!(aliases.is_empty(), "{aliases:?}");
     }
 
@@ -197,7 +199,9 @@ mod tests {
             export default [{ resolve: { alias: [{ find: "a", replacement: STUB }] } }];
         "#;
         let aliases =
-            extract_default_export_array_aliases_kinded(source, &ts_path(), &["resolve", "alias"]);
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| {
+                ast.default_export_array_aliases_kinded(&["resolve", "alias"])
+            });
         assert_eq!(
             aliases,
             vec![("a".to_string(), "test/stubs/a.ts".to_string(), false)]
@@ -213,12 +217,10 @@ mod tests {
                 test: { projects: [{ resolve: { alias: { a: p("./test/stubs/a.ts") } } }] }
             };
         "#;
-        let aliases = extract_config_array_nested_aliases_kinded(
-            source,
-            &ts_path(),
-            &["test", "projects"],
-            &["resolve", "alias"],
-        );
+        let aliases =
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| {
+                ast.array_nested_aliases_kinded(&["test", "projects"], &["resolve", "alias"])
+            });
         assert_eq!(
             aliases,
             vec![("a".to_string(), "./test/stubs/a.ts".to_string(), false)]
@@ -253,7 +255,10 @@ mod tests {
                 }
             };
         "#;
-        let aliases = extract_config_aliases_kinded(source, &ts_path(), &["resolve", "alias"]);
+        let aliases =
+            crate::plugins::config_parser::ParsedConfigAst::with(source, &ts_path(), |ast| {
+                ast.aliases_kinded(&["resolve", "alias"])
+            });
         assert!(aliases.is_empty(), "{aliases:?}");
     }
 }

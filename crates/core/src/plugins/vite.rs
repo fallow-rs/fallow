@@ -222,15 +222,6 @@ const DEPENDENCY_LIST_KEYS: &[&[&str]] = &[
 /// credits `parent`.
 pub(super) fn credit_dependency_lists(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &std::path::Path,
-    prefix: &[&str],
-) {
-    config_parser::with_config_ast(source, config_path, |ast| credit_lists(result, ast, prefix));
-}
-
-fn credit_lists(
-    result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     prefix: &[&str],
 ) {
@@ -263,8 +254,8 @@ define_plugin!(
         ("vite.config.{ts,js,mts,mjs}", CONFIG_EXPORTS),
         ("vite.config.*.{ts,js,mts,mjs}", CONFIG_EXPORTS)
     ],
-    resolve_config(config_path, source, root) {
-        config_parser::with_config_ast(source, config_path, |ast| resolve_vite(ast, root)).unwrap_or_default()
+    resolve_config(ast, root) {
+        ast.query(|ast| resolve_vite(ast, root)).unwrap_or_default()
     },
 );
 
@@ -328,7 +319,7 @@ fn resolve_vite(
             .map(|entry| root_relative_input(entry, config_path, root)),
     );
 
-    credit_lists(&mut result, ast, &[]);
+    credit_dependency_lists(&mut result, ast, &[]);
 
     add_css_implementation_dependency(&mut result, ast);
 
@@ -457,7 +448,7 @@ mod tests {
             };
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -479,7 +470,7 @@ mod tests {
             };
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -510,7 +501,7 @@ mod tests {
 
     fn resolve_vite_deps(source: &str) -> Vec<String> {
         VitePlugin
-            .resolve_config(Path::new("vite.config.ts"), source, Path::new("/project"))
+            .resolve_fixture(Path::new("vite.config.ts"), source, Path::new("/project"))
             .referenced_dependencies
     }
 
@@ -626,7 +617,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -657,7 +648,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -688,7 +679,7 @@ mod tests {
                 }
             };
         "#;
-        let result = VitePlugin.resolve_config(&root.join("vite.config.prod.ts"), source, root);
+        let result = VitePlugin.resolve_fixture(&root.join("vite.config.prod.ts"), source, root);
 
         assert_eq!(
             result.entry_export_credits,
@@ -719,7 +710,7 @@ mod tests {
             });
         ";
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -760,7 +751,7 @@ mod tests {
                 }
             };
         ";
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -794,7 +785,7 @@ mod tests {
                 },
             };
         "#;
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -826,7 +817,7 @@ mod tests {
             };
         ";
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -844,7 +835,7 @@ mod tests {
             };
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -871,7 +862,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -914,7 +905,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(&tmp.path().join("vite.config.ts"), source, tmp.path());
+        let result = plugin.resolve_fixture(&tmp.path().join("vite.config.ts"), source, tmp.path());
 
         assert!(
             result
@@ -969,7 +960,7 @@ mod tests {
                 },
             });
         "#;
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1009,7 +1000,7 @@ mod tests {
                 },
             });
         "#;
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/packages/app/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1058,7 +1049,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -1097,7 +1088,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -1145,7 +1136,7 @@ mod tests {
                 },
             };
         ";
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -1185,7 +1176,7 @@ mod tests {
                 },
             };
         ";
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -1218,7 +1209,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -1248,7 +1239,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -1281,7 +1272,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/vite.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -1304,7 +1295,7 @@ mod tests {
                 plugins: [vuetify({ styles: { configFile: './src/styles/settings.scss' } })],
             });
         ";
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/web/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1328,7 +1319,7 @@ mod tests {
                 plugins: [vuetify({ styles: { configFile: 'settings.scss' } })],
             }));
         ";
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/dev/vite.config.mjs"),
             source,
             Path::new("/project"),
@@ -1351,7 +1342,7 @@ mod tests {
                 plugins: [vuetify({ styles: { configFile: 'src/styles/settings.scss' } })],
             });
         ";
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1382,7 +1373,7 @@ mod tests {
             });
         "#;
         let plugin = VitePlugin;
-        let result = plugin.resolve_config(&tmp.path().join("vite.config.ts"), source, tmp.path());
+        let result = plugin.resolve_fixture(&tmp.path().join("vite.config.ts"), source, tmp.path());
 
         assert!(
             result
@@ -1401,7 +1392,7 @@ mod tests {
     #[test]
     fn resolve_config_lightningcss_transformer_credits_dependency() {
         let source = r#"export default defineConfig({ css: { transformer: "lightningcss" } });"#;
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1418,7 +1409,7 @@ mod tests {
     #[test]
     fn resolve_config_lightningcss_css_minify_credits_dependency() {
         let source = r#"export default defineConfig({ build: { cssMinify: "lightningcss" } });"#;
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1433,7 +1424,7 @@ mod tests {
     #[test]
     fn resolve_config_default_css_pipeline_does_not_credit_lightningcss() {
         let source = r#"export default defineConfig({ css: { transformer: "postcss" }, build: { cssMinify: "esbuild" } });"#;
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1449,7 +1440,7 @@ mod tests {
     #[test]
     fn resolve_config_lightningcss_string_under_another_key_does_not_credit_dependency() {
         let source = r#"export default defineConfig({ define: { __CSS_ENGINE__: "lightningcss" }, build: { minify: "lightningcss" } });"#;
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1477,7 +1468,7 @@ mod tests {
                 ],
             });
         "#;
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -1507,7 +1498,7 @@ mod tests {
             };
         "#;
         let result =
-            VitePlugin.resolve_config(Path::new("vite.config.ts"), source, Path::new("/project"));
+            VitePlugin.resolve_fixture(Path::new("vite.config.ts"), source, Path::new("/project"));
         assert!(
             result
                 .referenced_dependencies
@@ -1580,7 +1571,7 @@ mod tests {
 
     fn entry_patterns_for(source: &str) -> Vec<String> {
         VitePlugin
-            .resolve_config(
+            .resolve_fixture(
                 Path::new("/project/vite.config.ts"),
                 source,
                 Path::new("/project"),
@@ -1623,7 +1614,7 @@ mod tests {
 
     #[test]
     fn resolve_config_root_is_read_relative_to_the_config_directory() {
-        let result = VitePlugin.resolve_config(
+        let result = VitePlugin.resolve_fixture(
             Path::new("/project/config/vite.config.ts"),
             r#"export default { root: "../web" };"#,
             Path::new("/project"),
@@ -1706,7 +1697,7 @@ mod tests {
             ),
         ];
         for (source, expected) in cases {
-            let result = VitePlugin.resolve_config(
+            let result = VitePlugin.resolve_fixture(
                 Path::new("/project/vite.config.ts"),
                 source,
                 Path::new("/project"),

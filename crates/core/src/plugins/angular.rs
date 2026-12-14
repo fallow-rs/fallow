@@ -70,16 +70,18 @@ define_plugin!(
         "@angular/platform-browser",
         "@angular/platform-browser-dynamic",
     ],
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
+        let config_path = ast.path;
+
         if is_ng_package_config(config_path) {
             let mut result = PluginResult::default();
-            for entry in resolve_ng_package_entries(config_path, source, _root) {
+            for entry in resolve_ng_package_entries(ast, _root) {
                 result.push_entry_pattern(entry);
             }
             return result;
         }
 
-        config_parser::with_config_ast(source, config_path, |ast| {
+        ast.query(|ast| {
             let mut result = PluginResult::default();
             let styles = ast.object_nested_string_or_array(
                 &["projects"],
@@ -189,9 +191,13 @@ fn is_ng_package_config(config_path: &Path) -> bool {
 /// directory of the config that declares it, matching ng-packagr's per-entry
 /// semantics. Returns deduped project-relative entry patterns (workspace runs
 /// have them prefixed back by the registry).
-fn resolve_ng_package_entries(config_path: &Path, source: &str, root: &Path) -> Vec<String> {
+fn resolve_ng_package_entries(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) -> Vec<String> {
+    let config_path = ast.path;
     let mut entries = Vec::new();
-    if let Some(entry) = resolve_ng_package_entry_from_source(config_path, source, root) {
+    if let Some(entry) = resolve_ng_package_entry_from_source(ast, root) {
         entries.push(entry);
     }
 
@@ -205,7 +211,9 @@ fn resolve_ng_package_entries(config_path: &Path, source: &str, root: &Path) -> 
                 continue;
             };
             if let Some(entry) =
-                resolve_ng_package_entry_from_source(&nested_path, &nested_source, root)
+                config_parser::ParsedConfigAst::with(&nested_source, &nested_path, |ast| {
+                    resolve_ng_package_entry_from_source(ast, root)
+                })
             {
                 entries.push(entry);
             }
@@ -222,15 +230,13 @@ fn resolve_ng_package_entries(config_path: &Path, source: &str, root: &Path) -> 
 /// (`src/public_api.ts`) when omitted or empty. Returns `None` only when
 /// normalization escapes the project root.
 fn resolve_ng_package_entry_from_source(
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) -> Option<String> {
-    let entry_file = config_parser::with_config_or_empty(source, config_path, |ast| {
-        ast.string(&["lib", "entryFile"])
-    })
-    .filter(|value| !value.trim().is_empty())
-    .unwrap_or_else(|| NG_PACKAGE_DEFAULT_ENTRY_FILE.to_string());
+    let config_path = ast.path;
+    let entry_file = { ast.string(&["lib", "entryFile"]) }
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| NG_PACKAGE_DEFAULT_ENTRY_FILE.to_string());
 
     config_parser::normalize_config_path(&entry_file, config_path, root)
 }
@@ -307,7 +313,7 @@ mod tests {
         }"#;
         let plugin = AngularPlugin;
         let result =
-            plugin.resolve_config(Path::new("angular.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("angular.json"), source, Path::new("/project"));
         assert!(has_entry_pattern(&result, "src/styles.scss"));
         assert!(
             has_entry_pattern(&result, "src/theme.scss"),
@@ -332,7 +338,7 @@ mod tests {
         }"#;
         let plugin = AngularPlugin;
         let result =
-            plugin.resolve_config(Path::new("angular.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("angular.json"), source, Path::new("/project"));
         assert!(has_entry_pattern(
             &result,
             "node_modules/some-lib/dist/script.js"
@@ -367,7 +373,7 @@ mod tests {
         }"#;
         let plugin = AngularPlugin;
         let result =
-            plugin.resolve_config(Path::new("angular.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("angular.json"), source, Path::new("/project"));
         assert!(has_entry_pattern(&result, "apps/one/src/styles.css"));
         assert!(has_entry_pattern(&result, "apps/two/src/styles.css"));
         assert!(has_entry_pattern(&result, "apps/one/src/main.ts"));
@@ -397,7 +403,7 @@ mod tests {
             }
         }"#;
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(Path::new("angular.json"), source, root);
+        let result = plugin.resolve_fixture(Path::new("angular.json"), source, root);
         assert_eq!(result.scss_include_paths.len(), 2);
         assert!(result.scss_include_paths.contains(&root.join("src/styles")));
         assert!(
@@ -429,7 +435,7 @@ mod tests {
             }
         }"#;
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(Path::new("angular.json"), source, root);
+        let result = plugin.resolve_fixture(Path::new("angular.json"), source, root);
         assert_eq!(result.scss_include_paths.len(), 1);
         assert_eq!(result.scss_include_paths[0], root.join("src/styles"));
     }
@@ -440,7 +446,7 @@ mod tests {
             "lib": { "entryFile": "src/public-api.ts" }
         }"#;
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/repo/packages/angular/ng-package.json"),
             source,
             Path::new("/repo"),
@@ -455,7 +461,7 @@ mod tests {
     fn resolve_config_ng_package_prod_variant() {
         let source = r#"{ "lib": { "entryFile": "src/prod-api.ts" } }"#;
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/ng-package.prod.json"),
             source,
             Path::new("/project"),
@@ -467,7 +473,7 @@ mod tests {
     fn resolve_config_ng_package_empty_entry_file_uses_default() {
         let source = r#"{ "lib": { "entryFile": "" } }"#;
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/ng-package.json"),
             source,
             Path::new("/project"),
@@ -479,7 +485,7 @@ mod tests {
     fn resolve_config_ng_package_malformed_does_not_panic() {
         let source = "{ this is not valid json";
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/ng-package.json"),
             source,
             Path::new("/project"),
@@ -507,7 +513,7 @@ mod tests {
 
         let source = std::fs::read_to_string(root.join("ng-package.json")).unwrap();
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(&root.join("ng-package.json"), &source, root);
+        let result = plugin.resolve_fixture(&root.join("ng-package.json"), &source, root);
 
         assert!(has_entry_pattern(&result, "src/public-api.ts"));
         assert!(has_entry_pattern(&result, "client/src/public_api.ts"));
@@ -532,7 +538,7 @@ mod tests {
 
         let source = std::fs::read_to_string(root.join("ng-package.json")).unwrap();
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(&root.join("ng-package.json"), &source, root);
+        let result = plugin.resolve_fixture(&root.join("ng-package.json"), &source, root);
 
         assert!(has_entry_pattern(&result, "src/public-api.ts"));
         assert!(
@@ -559,7 +565,7 @@ mod tests {
 
         let source = std::fs::read_to_string(root.join("ng-package.json")).unwrap();
         let plugin = AngularPlugin;
-        let result = plugin.resolve_config(&root.join("ng-package.json"), &source, root);
+        let result = plugin.resolve_fixture(&root.join("ng-package.json"), &source, root);
 
         assert_eq!(result.entry_patterns.len(), 1);
         assert!(has_entry_pattern(&result, "src/public-api.ts"));
@@ -582,7 +588,7 @@ mod tests {
         }"#;
         let plugin = AngularPlugin;
         let result =
-            plugin.resolve_config(Path::new("angular.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("angular.json"), source, Path::new("/project"));
         assert!(!has_entry_pattern(&result, "zone.js"));
         assert!(has_entry_pattern(&result, "src/polyfills.ts"));
     }

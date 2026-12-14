@@ -8,6 +8,7 @@
 //! as tooling. A `*.module.css` file is a CSS Module, not a global stylesheet,
 //! so it stays under normal analysis.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::Path;
 
 use super::{PathRule, Plugin, PluginResult};
@@ -49,7 +50,8 @@ impl Plugin for MintlifyPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, _source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let config_path = ast.path;
         let mut result = PluginResult::default();
 
         let Some(docs_dir) = config_path.parent() else {
@@ -108,7 +110,7 @@ mod tests {
         let root = Path::new("/repo");
         let config_path = root.join("apps/docs/docs.json");
 
-        let result = plugin.resolve_config(&config_path, "{}", root);
+        let result = plugin.resolve_fixture(&config_path, "{}", root);
 
         assert_eq!(
             entry_patterns(&result),
@@ -131,7 +133,7 @@ mod tests {
         let root = Path::new("/repo");
         let config_path = root.join("mint.json");
 
-        let result = plugin.resolve_config(&config_path, "{}", root);
+        let result = plugin.resolve_fixture(&config_path, "{}", root);
 
         assert_eq!(
             entry_patterns(&result),
@@ -146,7 +148,7 @@ mod tests {
     #[test]
     fn resolve_config_ignores_config_outside_root() {
         let plugin = MintlifyPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/elsewhere/docs/docs.json"),
             "{}",
             Path::new("/repo"),
@@ -159,7 +161,7 @@ mod tests {
     fn resolve_config_does_not_inspect_source_so_malformed_json_is_safe() {
         let plugin = MintlifyPlugin;
         let root = Path::new("/repo");
-        let result = plugin.resolve_config(&root.join("docs.json"), "{ not valid json", root);
+        let result = plugin.resolve_fixture(&root.join("docs.json"), "{ not valid json", root);
 
         assert_eq!(
             entry_patterns(&result),
@@ -172,7 +174,7 @@ mod tests {
         let root = Path::new("/repo");
         let config_path = root.join("docs[v2]/docs.json");
 
-        let result = MintlifyPlugin.resolve_config(&config_path, "{}", root);
+        let result = MintlifyPlugin.resolve_fixture(&config_path, "{}", root);
 
         let patterns = entry_patterns(&result);
         let matcher = |glob: &str| {

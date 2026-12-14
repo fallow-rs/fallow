@@ -7,9 +7,10 @@
 //! The `fmt` block holds formatter options only. The script layer reads the
 //! commands of the `staged` and `run.tasks` blocks.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::Path;
 
-use super::{Plugin, PluginResult, config_parser, oxlint};
+use super::{Plugin, PluginResult, oxlint};
 
 const ENABLERS: &[&str] = &["vite-plus"];
 
@@ -54,8 +55,12 @@ impl Plugin for VitePlusPlugin {
         deps.iter().any(|dep| dep == VITE_PLUS_PACKAGE)
             || VITE_CONFIG_FILES.iter().any(|name| {
                 let path = root.join(name);
-                crate::discover::project_read::read_project_file(root, &path)
-                    .is_some_and(|source| imports_vite_plus(&source, &path))
+                crate::discover::project_read::read_project_file(root, &path).is_some_and(
+                    |source| {
+                        source.contains(VITE_PLUS_PACKAGE)
+                            && ParsedConfigAst::with(&source, &path, imports_vite_plus)
+                    },
+                )
             })
     }
 
@@ -71,33 +76,26 @@ impl Plugin for VitePlusPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
         // `pack` is one tsdown config or an array of tsdown configs.
-        let mut entries =
-            config_parser::extract_config_string_or_array(source, config_path, &["pack", "entry"]);
-        entries.extend(config_parser::extract_config_array_nested_string_or_array(
-            source,
-            config_path,
-            &["pack"],
-            &["entry"],
-        ));
+        let mut entries = ast.string_or_array(&["pack", "entry"]);
+        entries.extend(ast.array_nested_string_or_array(&["pack"], &["entry"]));
         result.extend_config_dir_entry_patterns(entries, config_path, root);
 
-        oxlint::credit_oxlint_config(&mut result, source, config_path, root, &["lint"]);
+        oxlint::credit_oxlint_config(&mut result, ast, root, &["lint"]);
         result
     }
 }
 
-/// Whether a config source imports `vite-plus` or one of its subpaths. The
-/// text check skips the parse for a config that cannot match.
-fn imports_vite_plus(source: &str, path: &Path) -> bool {
-    source.contains(VITE_PLUS_PACKAGE)
-        && config_parser::extract_imports(source, path)
-            .iter()
-            .any(|specifier| crate::resolve::extract_package_name(specifier) == VITE_PLUS_PACKAGE)
+fn imports_vite_plus(ast: &ParsedConfigAst<'_, '_>) -> bool {
+    ast.imports()
+        .iter()
+        .any(|specifier| crate::resolve::extract_package_name(specifier) == VITE_PLUS_PACKAGE)
 }
 
 #[cfg(test)]
@@ -106,7 +104,7 @@ mod tests {
 
     fn resolve(source: &str) -> PluginResult {
         let root = std::env::temp_dir().join("vite-plus-plugin");
-        VitePlusPlugin.resolve_config(&root.join("vite.config.ts"), source, &root)
+        VitePlusPlugin.resolve_fixture(&root.join("vite.config.ts"), source, &root)
     }
 
     fn entries(result: &PluginResult) -> Vec<&str> {

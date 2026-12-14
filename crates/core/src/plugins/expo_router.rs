@@ -41,11 +41,13 @@ define_plugin!(
         "expo-server",
         "@expo/metro-runtime",
     ],
-    resolve_config(config_path, source, root) {
-        resolve_app_config(config_path, source, root)
+    resolve_config(ast, root) {
+        resolve_app_config(ast, root)
     },
-    resolve_config_in_project(config_path, source, root, project_root) {
-        let mut result = resolve_app_config(config_path, source, root);
+    resolve_config_in_project(ast, root, project_root) {
+        let config_path = ast.path;
+        let source = ast.source;
+        let mut result = resolve_app_config(ast, root);
         super::expo_packages::add_installed_package_credits(
             &mut result,
             source,
@@ -57,33 +59,30 @@ define_plugin!(
 );
 
 /// The dependencies, config plugins and route files of an app config.
-fn resolve_app_config(config_path: &Path, source: &str, root: &Path) -> PluginResult {
+fn resolve_app_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
     let mut result = PluginResult::default();
 
-    for import in config_parser::extract_imports(source, config_path) {
+    for import in ast.imports() {
         result
             .referenced_dependencies
             .push(crate::resolve::extract_package_name(&import));
     }
 
-    super::expo::add_config_plugins(&mut result, source, config_path, root);
-    super::expo::add_system_ui_requirement(&mut result, source, config_path);
+    super::expo::add_config_plugins(&mut result, ast, root);
+    super::expo::add_system_ui_requirement(&mut result, ast);
 
-    let route_root = extract_route_root(source, config_path, root)
-        .unwrap_or_else(|| default_route_root(root).to_string());
+    let route_root =
+        extract_route_root(ast, root).unwrap_or_else(|| default_route_root(root).to_string());
     add_route_root_patterns(&mut result, &route_root);
 
     result
 }
 
-fn extract_route_root(source: &str, config_path: &Path, root: &Path) -> Option<String> {
-    let raw = config_parser::extract_config_plugin_option_string_from_paths(
-        source,
-        config_path,
-        &[&["plugins"], &["expo", "plugins"]],
-        "expo-router",
-        "root",
-    )?;
+fn extract_route_root(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> Option<String> {
+    let config_path = ast.path;
+    let raw = ast
+        .plugin_option_string(&["plugins"], "expo-router", "root")
+        .or_else(|| ast.plugin_option_string(&["expo", "plugins"], "expo-router", "root"))?;
 
     config_parser::normalize_config_path(raw.trim(), config_path, root)
 }
@@ -164,7 +163,7 @@ mod tests {
             ]
         }"#;
 
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/app.json"),
             source,
             Path::new("/project"),
@@ -188,7 +187,7 @@ mod tests {
         fs::create_dir_all(temp.path().join("app")).unwrap();
 
         let plugin = ExpoRouterPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             temp.path().join("app.json").as_path(),
             r#"{"expo":{"name":"demo"}}"#,
             temp.path(),

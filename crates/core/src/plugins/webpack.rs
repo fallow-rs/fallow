@@ -82,13 +82,14 @@ define_plugin!(
         "webpack-dev-server",
         "html-webpack-plugin",
     ],
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
         let package_dir = config_directory_package(config_path, root);
         let check_export = package_dir.is_some() && is_directory_config_name(config_path);
         if !check_export && package_dir.is_some() && is_in_output_directory(config_path) {
             return PluginResult::default();
         }
-        config_parser::with_config_ast(source, config_path, |ast| {
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             if check_export && !accept_directory_config(&mut result, ast, root) {
@@ -143,11 +144,10 @@ define_plugin!(
 /// - `{ use: ['style-loader', 'css-loader'] }`
 /// - `{ use: [{ loader: 'css-loader', options: {} }] }`
 /// - `{ oneOf: [...rules] }`
-pub(super) fn parse_webpack_loaders(source: &str, path: &Path, result: &mut PluginResult) {
-    config_parser::with_config_ast(source, path, |ast| add_webpack_loaders(ast, result));
-}
-
-fn add_webpack_loaders(ast: &config_parser::ParsedConfigAst<'_, '_>, result: &mut PluginResult) {
+pub(super) fn add_webpack_loaders(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    result: &mut PluginResult,
+) {
     ast.read(|program| {
         for obj in config_parser::find_config_objects(program) {
             if let Some(rules) = module_rules(obj) {
@@ -284,13 +284,12 @@ pub(super) struct ConfigFile<'a> {
 /// against the config directory.
 pub(super) fn apply_entries(
     result: &mut PluginResult,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     config: ConfigFile<'_>,
     entry_key: &[&str],
     base_key: &str,
 ) -> Option<PathBuf> {
-    let entries =
-        config_parser::extract_each_config_entries(source, config.path, entry_key, base_key);
+    let entries = ast.each_config_entries(entry_key, base_key);
     apply_config_entries(result, config, entries)
 }
 
@@ -542,7 +541,7 @@ mod tests {
     fn resolve_config_entry_string() {
         let source = r#"module.exports = { entry: "./src/app.js" };"#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -562,7 +561,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -588,7 +587,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -613,7 +612,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -639,7 +638,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -673,7 +672,7 @@ mod tests {
         "#
         );
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(&root.join("webpack.config.js"), &source, &root);
+        let result = plugin.resolve_fixture(&root.join("webpack.config.js"), &source, &root);
 
         assert_eq!(
             result.path_aliases,
@@ -700,7 +699,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -726,7 +725,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -763,7 +762,7 @@ mod tests {
             };
         ";
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -790,7 +789,7 @@ mod tests {
             };
         ";
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -804,7 +803,7 @@ mod tests {
     fn resolve_config_externals() {
         let source = r#"module.exports = { externals: ["react", "react-dom"] };"#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -829,7 +828,7 @@ mod tests {
             };
         ";
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -866,7 +865,7 @@ mod tests {
                 },
             };
         "#;
-        let result = WebpackPlugin.resolve_config(&root.join("webpack.config.js"), source, root);
+        let result = WebpackPlugin.resolve_fixture(&root.join("webpack.config.js"), source, root);
 
         assert_eq!(
             result.entry_export_credits,
@@ -895,7 +894,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.mjs"),
             source,
             std::path::Path::new("/project"),
@@ -926,7 +925,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -952,7 +951,7 @@ mod tests {
             };
         "#;
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -1007,7 +1006,7 @@ mod tests {
                 deep_inline_source(open, close, 480),
                 self_inline_source(open, close, 480),
             ] {
-                let result = WebpackPlugin.resolve_config(
+                let result = WebpackPlugin.resolve_fixture(
                     std::path::Path::new("/project/webpack.config.js"),
                     &source,
                     std::path::Path::new("/project"),
@@ -1025,7 +1024,7 @@ mod tests {
 
     fn credits_admin_entry(source: &str) -> bool {
         WebpackPlugin
-            .resolve_config(
+            .resolve_fixture(
                 std::path::Path::new("/project/webpack.config.js"),
                 source,
                 std::path::Path::new("/project"),
@@ -1400,7 +1399,7 @@ mod tests {
     }
 
     fn federation_exposes_of(source: &str) -> Vec<String> {
-        let result = WebpackPlugin.resolve_config(
+        let result = WebpackPlugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -1445,7 +1444,7 @@ mod tests {
     #[test]
     fn extensionless_entry_covers_the_file_and_the_directory_index() {
         let plugin = WebpackPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             r#"module.exports = { entry: { lib: "./lib/", app: "./src/app" } };"#,
             std::path::Path::new("/project"),
@@ -1494,7 +1493,7 @@ mod tests {
     }
 
     fn source_exports_config(source: &str, path: &Path) -> bool {
-        config_parser::with_config_ast(source, path, exports_webpack_config).unwrap_or_default()
+        config_parser::ParsedConfigAst::with(source, path, exports_webpack_config)
     }
 
     #[test]
@@ -1533,7 +1532,7 @@ mod tests {
 
     #[test]
     fn a_helper_in_a_config_directory_contributes_nothing() {
-        let result = WebpackPlugin.resolve_config(
+        let result = WebpackPlugin.resolve_fixture(
             std::path::Path::new("/project/config/webpack.paths.js"),
             r#"module.exports = { src: "./src/client.ts" };"#,
             std::path::Path::new("/project"),
@@ -1541,7 +1540,7 @@ mod tests {
         assert!(result.always_used_files.is_empty());
         assert!(result.entry_patterns.is_empty());
 
-        let result = WebpackPlugin.resolve_config(
+        let result = WebpackPlugin.resolve_fixture(
             std::path::Path::new("/project/config/webpack.client.js"),
             r#"module.exports = { entry: "./src/client.ts" };"#,
             std::path::Path::new("/project"),
@@ -1655,7 +1654,7 @@ mod tests {
         std::fs::create_dir_all(&pkg).expect("create package dir");
         std::fs::write(pkg.join("package.json"), r#"{ "name": "linkedom" }"#)
             .expect("write manifest");
-        let result = WebpackPlugin.resolve_config(
+        let result = WebpackPlugin.resolve_fixture(
             &root.join("webpack.config.js"),
             FUNCTION_MULTI_CONFIG,
             root,
@@ -1686,7 +1685,7 @@ mod tests {
                 { entry: "./src/tool.ts" },
             ];
         "#;
-        let result = WebpackPlugin.resolve_config(
+        let result = WebpackPlugin.resolve_fixture(
             std::path::Path::new("/project/webpack.config.js"),
             source,
             std::path::Path::new("/project"),

@@ -229,8 +229,9 @@ define_plugin! {
         (".rnstorybook/index.{ts,tsx,js,jsx}", STORYBOOK_EXPORTS),
         (".rnstorybook/storybook.requires.{ts,js}", STORYBOOK_EXPORTS),
     ],
-    resolve_config(config_path, source, root) {
-        config_parser::with_config_ast(source, config_path, |ast| {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             let imports = ast.imports();
@@ -306,7 +307,7 @@ mod tests {
             };
         "#;
         let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new(".rnstorybook/main.ts"),
             source,
             Path::new("/project"),
@@ -327,7 +328,7 @@ mod tests {
     #[test]
     fn web_storybook_config_does_not_credit_device_addons() {
         let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new(".storybook/main.ts"),
             r#"export default { deviceAddons: ["@storybook/addon-ondevice-actions"] };"#,
             Path::new("/project"),
@@ -339,7 +340,7 @@ mod tests {
     #[test]
     fn resolve_react_native_story_patterns_relative_to_config_dir() {
         let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/.rnstorybook/main.ts"),
             r#"export default { stories: ["../src/mobile-case.tsx"] };"#,
             Path::new("/project"),
@@ -361,7 +362,7 @@ mod tests {
         let source = format!(
             r#"export default {{ stories: ["../src/**/*.mdx", "./local/*.tsx", "../../outside/**", "/src/**/*.docs.tsx", "{drive}/project/abs/*.tsx"] }};"#
         );
-        let result = StorybookPlugin.resolve_config(
+        let result = StorybookPlugin.resolve_fixture(
             &PathBuf::from(format!("{drive}/project/.storybook/main.ts")),
             &source,
             &PathBuf::from(format!("{drive}/project")),
@@ -387,7 +388,7 @@ mod tests {
 
     #[test]
     fn story_patterns_into_a_sibling_workspace_are_parent_relative() {
-        let result = StorybookPlugin.resolve_config(
+        let result = StorybookPlugin.resolve_fixture(
             Path::new("/repo/apps/docs/.storybook/main.ts"),
             r#"export default { stories: ["../src/**/*.mdx", "../../../packages/ui/src/**/*.docs.@(ts|tsx)"] };"#,
             Path::new("/repo/apps/docs"),
@@ -403,7 +404,7 @@ mod tests {
 
     #[test]
     fn story_specifier_objects_join_directory_and_files() {
-        let result = StorybookPlugin.resolve_config(
+        let result = StorybookPlugin.resolve_fixture(
             Path::new("/project/.storybook/main.ts"),
             r#"export default { stories: [
                 "../src/**/*.case.tsx",
@@ -425,7 +426,7 @@ mod tests {
 
     #[test]
     fn stories_accept_every_extglob_form() {
-        let result = StorybookPlugin.resolve_config(
+        let result = StorybookPlugin.resolve_fixture(
             Path::new("/project/.storybook/main.ts"),
             r#"export default { stories: [
                 "../src/neg/**/!(*.dev).stories.@(js|ts)",
@@ -461,7 +462,7 @@ mod tests {
             };
         "#;
         let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".storybook/main.ts"),
             source,
             std::path::Path::new("/project"),
@@ -481,7 +482,7 @@ mod tests {
             };
         "#;
         let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".storybook/main.ts"),
             source,
             std::path::Path::new("/project"),
@@ -504,7 +505,7 @@ mod tests {
             };
         "#;
         let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".storybook/main.ts"),
             source,
             std::path::Path::new("/project"),
@@ -531,7 +532,7 @@ mod tests {
             };
         "#;
         let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".storybook/main.ts"),
             source,
             std::path::Path::new("/project"),
@@ -558,7 +559,7 @@ mod tests {
             export default config;
         "#;
         let plugin = StorybookPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".storybook/main.ts"),
             source,
             std::path::Path::new("/project"),

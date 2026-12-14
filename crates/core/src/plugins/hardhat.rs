@@ -4,7 +4,6 @@
 //! points. Parses hardhat.config to extract plugin dependencies loaded via
 //! both `import` statements and side-effect `require()` calls.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["hardhat"];
@@ -48,10 +47,10 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
 
-        let sources = config_parser::extract_imports_and_requires(source, config_path);
+        let sources = ast.imports_and_requires();
         for src in &sources {
             let dep = crate::resolve::extract_package_name(src);
             result.referenced_dependencies.push(dep);
@@ -73,7 +72,7 @@ mod tests {
             import { HardhatUserConfig } from "hardhat/config";
         "#;
         let plugin = HardhatPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("hardhat.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -92,7 +91,7 @@ mod tests {
             module.exports = { solidity: "0.8.19" };
         "#;
         let plugin = HardhatPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("hardhat.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -106,7 +105,7 @@ mod tests {
     fn resolve_config_empty() {
         let source = r#"module.exports = { solidity: "0.8.19" };"#;
         let plugin = HardhatPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("hardhat.config.js"),
             source,
             std::path::Path::new("/project"),

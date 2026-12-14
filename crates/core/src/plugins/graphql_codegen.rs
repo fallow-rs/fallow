@@ -5,7 +5,7 @@
 //! `documents` globs. The codegen run reads the files that those globs match,
 //! so no import reaches them.
 
-use super::{Plugin, PluginResult, config_parser};
+use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@graphql-codegen/cli"];
 
@@ -43,16 +43,12 @@ define_plugin! {
     config_file_exports: CONFIG_FILE_EXPORTS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
-        crate::plugins::add_import_referenced_dependencies(&mut result, source, config_path);
+        crate::plugins::add_import_referenced_dependencies(&mut result, ast);
         let mut documents =
-            config_parser::extract_config_string_array(source, config_path, &["documents"]);
-        documents.extend(config_parser::extract_config_string(
-            source,
-            config_path,
-            &["documents"],
-        ));
+            ast.string_array(&["documents"]);
+        documents.extend(ast.string(&["documents"]));
         documents.retain(|pattern| !pattern.starts_with('!'));
         result.extend_entry_patterns(documents);
         result
@@ -90,7 +86,7 @@ mod tests {
               generates: {},
             };
         ";
-        let result = GraphqlCodegenPlugin.resolve_config(
+        let result = GraphqlCodegenPlugin.resolve_fixture(
             std::path::Path::new("codegen.cjs"),
             source,
             std::path::Path::new("/project"),
@@ -107,7 +103,7 @@ mod tests {
     #[test]
     fn single_documents_string_is_an_entry_pattern() {
         let source = "module.exports = { documents: 'src/**/*.graphql' };";
-        let result = GraphqlCodegenPlugin.resolve_config(
+        let result = GraphqlCodegenPlugin.resolve_fixture(
             std::path::Path::new("codegen.cjs"),
             source,
             std::path::Path::new("/project"),

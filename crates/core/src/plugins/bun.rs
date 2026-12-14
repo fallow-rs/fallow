@@ -36,7 +36,9 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
 
         let Ok(value) = fallow_config::toml_input::from_str::<toml::Table>(source) else {
@@ -194,7 +196,7 @@ mod tests {
 
     #[test]
     fn preload_files_are_setup_files() {
-        let result = BunPlugin.resolve_config(
+        let result = BunPlugin.resolve_fixture(
             Path::new("/repo/bunfig.toml"),
             r#"
 preload = ["./src/global-preload.ts"]
@@ -218,7 +220,7 @@ preload = ["./src/test-preload.ts"]
     /// Bun accepts `preload` as one string or as a list of strings.
     #[test]
     fn a_preload_string_is_a_setup_file() {
-        let result = BunPlugin.resolve_config(
+        let result = BunPlugin.resolve_fixture(
             Path::new("/repo/bunfig.toml"),
             r#"
 preload = "./src/global-preload.ts"
@@ -242,7 +244,7 @@ preload = "./test/setup.ts"
     /// file has the same name.
     #[test]
     fn a_bare_preload_specifier_is_a_package() {
-        let result = BunPlugin.resolve_config(
+        let result = BunPlugin.resolve_fixture(
             Path::new("/repo/bunfig.toml"),
             "[test]\npreload = [\"hook\", \"@scope/register/auto\"]\n",
             Path::new("/repo"),
@@ -270,7 +272,7 @@ preload = "./test/setup.ts"
         let source = "preload = \"./env\"\n[test]\npreload = \"./setup\"\n";
         std::fs::write(root.join("bunfig.toml"), source).expect("write bunfig");
 
-        let result = BunPlugin.resolve_config(&root.join("bunfig.toml"), source, root);
+        let result = BunPlugin.resolve_fixture(&root.join("bunfig.toml"), source, root);
 
         let expected = vec![root.join("env.ts"), root.join("setup/index.ts")];
         assert_eq!(result.setup_files, expected);
@@ -280,7 +282,7 @@ preload = "./test/setup.ts"
     #[test]
     fn test_root_replaces_unscoped_default_test_patterns() {
         let plugin = BunPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/repo/bunfig.toml"),
             r#"
 [test]
@@ -312,7 +314,7 @@ root = "./test/unit"
     #[test]
     fn test_root_preserves_preload_setup_files() {
         let plugin = BunPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/repo/bunfig.toml"),
             r#"
 preload = ["./src/global-setup.ts"]
@@ -339,7 +341,7 @@ preload = ["./test/setup.ts"]
     /// it as an undiscovered static test file (#6036).
     #[test]
     fn preload_files_are_not_test_entry_patterns() {
-        let result = BunPlugin.resolve_config(
+        let result = BunPlugin.resolve_fixture(
             Path::new("/repo/bunfig.toml"),
             r#"
 preload = ["./src/global-setup.ts"]
@@ -364,7 +366,7 @@ preload = ["./test/setup.ts"]
     #[test]
     fn empty_bunfig_produces_no_entry_patterns() {
         let plugin = BunPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/repo/bunfig.toml"),
             r"
 [install]
@@ -383,7 +385,7 @@ exact = true
     #[test]
     fn invalid_toml_produces_no_entry_patterns() {
         let plugin = BunPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/repo/bunfig.toml"),
             "not valid [[[ toml",
             Path::new("/repo"),

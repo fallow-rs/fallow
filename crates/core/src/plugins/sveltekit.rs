@@ -203,8 +203,13 @@ impl Plugin for SvelteKitPlugin {
         ]
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        config_parser::with_config_ast(source, config_path, |ast| {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             let imports = ast.imports();
@@ -265,7 +270,7 @@ mod tests {
             export default { preprocess: vitePreprocess(), kit: { adapter: adapter() } };
         ";
         let plugin = SvelteKitPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("svelte.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -391,7 +396,7 @@ mod tests {
             };
         "#;
         let plugin = SvelteKitPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/svelte.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -420,7 +425,7 @@ mod tests {
                 }
             };
         "#;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/svelte.config.js"),
             source,
             std::path::Path::new("/project"),

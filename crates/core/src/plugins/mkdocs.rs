@@ -13,6 +13,7 @@
 //! below the root activates the plugin. Config discovery then reads each
 //! nested config that is an ancestor of a source file.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -59,7 +60,9 @@ impl Plugin for MkdocsPlugin {
         CONFIG_PATTERNS
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
         let Some(site) = SiteAssets::parse(config_path, source) else {
             return result;
@@ -216,7 +219,7 @@ mod tests {
     fn entries(config_name: &str, source: &str) -> Vec<String> {
         let root = Path::new("/project");
         let mut patterns = MkdocsPlugin
-            .resolve_config(&root.join(config_name), source, root)
+            .resolve_fixture(&root.join(config_name), source, root)
             .entry_patterns
             .into_iter()
             .map(|rule| rule.pattern)

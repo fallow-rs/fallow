@@ -240,7 +240,7 @@ impl Plugin for MinimalPlugin {
 #[test]
 fn default_resolve_config_returns_empty() {
     let r =
-        MinimalPlugin.resolve_config(Path::new("config.js"), "export default {}", Path::new("/"));
+        MinimalPlugin.resolve_fixture(Path::new("config.js"), "export default {}", Path::new("/"));
     assert!(r.is_empty());
 }
 
@@ -447,7 +447,7 @@ fn macro_generated_plugin_imports_only_resolve_config() {
         import coveragePlugin from '@cypress/code-coverage';
         export default defineConfig({});
     ";
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("cypress.config.ts"),
         source,
         Path::new("/project"),

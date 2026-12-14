@@ -59,25 +59,24 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "stylelint",
-    resolve_config(config_path, source, root) {
-        resolve_stylelint_config(config_path, source, root, root)
+    resolve_config(ast, root) {
+        resolve_stylelint_config(ast, root, root)
     },
-    resolve_config_in_project(config_path, source, root, project_root) {
-        resolve_stylelint_config(config_path, source, root, project_root)
+    resolve_config_in_project(ast, root, project_root) {
+        resolve_stylelint_config(ast, root, project_root)
     },
 }
 
 /// Resolve a Stylelint config. Every config that its `extends` chain names
 /// must be inside `project_root`.
 fn resolve_stylelint_config(
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     project_root: &Path,
 ) -> PluginResult {
     let mut result = PluginResult::default();
     let mut walk = ExtendsWalk::new(project_root);
-    credit_config(&mut result, config_path, source, root, &mut walk, 0);
+    credit_config(&mut result, ast, root, &mut walk, 0);
     result
 }
 
@@ -91,24 +90,23 @@ const MAX_EXTENDS_DEPTH: usize = 8;
 /// path, or the file that a workspace package loads.
 fn credit_config(
     result: &mut PluginResult,
-    config_path: &Path,
-    source: &str,
+
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     walk: &mut ExtendsWalk<'_>,
     depth: usize,
 ) {
+    let source = ast.source;
+    let config_path = ast.path;
     if depth >= MAX_EXTENDS_DEPTH || !walk.visited.insert(visit_key(config_path)) {
         return;
     }
     let modules = match config_format(config_path, source) {
         ConfigFormat::Script => {
-            super::add_import_referenced_dependencies(result, source, config_path);
-            extract_script_modules(source, config_path)
+            super::add_import_referenced_dependencies(result, ast);
+            extract_script_modules(ast)
         }
-        ConfigFormat::Json => extract_script_modules(
-            &config_parser::wrap_json_as_expression(source),
-            &config_path.with_extension("js"),
-        ),
+        ConfigFormat::Json => extract_script_modules(ast),
         ConfigFormat::Yaml => extract_yaml_modules(source),
     };
 
@@ -152,7 +150,9 @@ fn follow_extends(
     if let Some(source) =
         crate::discover::project_read::read_project_file(walk.project_root(), path)
     {
-        credit_config(result, path, &source, root, walk, depth + 1);
+        config_parser::ParsedConfigAst::with(&source, path, |ast| {
+            credit_config(result, ast, root, walk, depth + 1);
+        });
     }
 }
 
@@ -237,8 +237,8 @@ fn config_format(config_path: &Path, source: &str) -> ConfigFormat {
     }
 }
 
-fn extract_script_modules(source: &str, path: &Path) -> Vec<ConfigModule> {
-    config_parser::extract_from_source(source, path, |program| {
+fn extract_script_modules(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<ConfigModule> {
+    ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         let mut modules = object_modules(config);
         if let Some(overrides) = config_parser::property_expr(config, "overrides")
@@ -320,7 +320,7 @@ mod tests {
     use super::*;
 
     fn resolve(file: &str, source: &str) -> PluginResult {
-        StylelintPlugin.resolve_config(
+        StylelintPlugin.resolve_fixture(
             &Path::new("/project").join(file),
             source,
             Path::new("/project"),
@@ -444,7 +444,7 @@ mod tests {
     /// root.
     fn resolve_file(path: &Path, root: &Path, project_root: &Path) -> PluginResult {
         let source = std::fs::read_to_string(path).expect("read config");
-        StylelintPlugin.resolve_config_in_project(path, &source, root, project_root)
+        StylelintPlugin.resolve_project_fixture(path, &source, root, project_root)
     }
 
     #[test]

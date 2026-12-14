@@ -5,7 +5,6 @@
 //! mechanism), so resolution credits static imports from TypeScript configs
 //! (typically `defineConfig` from `oxfmt` itself) and nothing else.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["oxfmt"];
@@ -28,10 +27,10 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
+        let imports = ast.imports();
         for imp in &imports {
             let dep = crate::resolve::extract_package_name(imp);
             result.referenced_dependencies.push(dep);
@@ -52,7 +51,7 @@ mod tests {
         let source = "// formatter config\n{\"printWidth\": 100}\n";
         let plugin = OxfmtPlugin;
         let result =
-            plugin.resolve_config(Path::new(".oxfmtrc.jsonc"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".oxfmtrc.jsonc"), source, Path::new("/project"));
 
         assert!(result.referenced_dependencies.is_empty());
     }
@@ -65,7 +64,7 @@ mod tests {
         "#;
         let plugin = OxfmtPlugin;
         let result =
-            plugin.resolve_config(Path::new("oxfmt.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("oxfmt.config.ts"), source, Path::new("/project"));
 
         assert!(
             result
@@ -77,12 +76,12 @@ mod tests {
     #[test]
     fn resolve_config_malformed_does_not_panic() {
         let plugin = OxfmtPlugin;
-        let json = plugin.resolve_config(
+        let json = plugin.resolve_fixture(
             Path::new(".oxfmtrc.json"),
             "{{not json",
             Path::new("/project"),
         );
-        let ts = plugin.resolve_config(
+        let ts = plugin.resolve_fixture(
             Path::new("oxfmt.config.ts"),
             "export default {{{",
             Path::new("/project"),

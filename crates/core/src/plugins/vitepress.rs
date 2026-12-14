@@ -49,14 +49,12 @@ define_plugin! {
         (".vitepress/theme/index.{ts,js,mts,mjs}", THEME_ENTRY_EXPORTS),
         ("docs/.vitepress/theme/index.{ts,js,mts,mjs}", THEME_ENTRY_EXPORTS),
     ],
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
-        super::vite::credit_dependency_lists(&mut result, source, config_path, &[VITE_BLOCK]);
-        for (find, replacement) in config_parser::extract_config_path_aliases(
-            source,
-            config_path,
-            &[VITE_BLOCK, "resolve", "alias"],
-        ) {
+        super::vite::credit_dependency_lists(&mut result, ast, &[VITE_BLOCK]);
+        for (find, replacement) in ast.path_aliases(&[VITE_BLOCK, "resolve", "alias"]) {
             if let Some(normalized) =
                 config_parser::normalize_config_path(&replacement, config_path, root)
             {
@@ -93,7 +91,7 @@ mod tests {
     fn resolve(source: &str) -> PluginResult {
         let root = std::env::temp_dir();
         let config_path = root.join("docs/.vitepress/config.mts");
-        VitePressPlugin.resolve_config(&config_path, source, &root)
+        VitePressPlugin.resolve_fixture(&config_path, source, &root)
     }
 
     #[test]

@@ -116,11 +116,15 @@ impl Plugin for NestJsPlugin {
 
     /// The Nest CLI loads the schematics package that `collection` names, so
     /// that package has no import in the project.
-    fn resolve_config(&self, config_path: &Path, source: &str, _root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        _root: &Path,
+    ) -> PluginResult {
         let mut result = PluginResult::default();
-        if let Some(dep) =
-            config_parser::extract_config_string(source, config_path, &["collection"])
-                .and_then(|raw| config_parser::config_string_package_name(&raw))
+        if let Some(dep) = ast
+            .string(&["collection"])
+            .and_then(|raw| config_parser::config_string_package_name(&raw))
         {
             result.referenced_dependencies.push(dep);
         }
@@ -181,7 +185,7 @@ mod tests {
 
     fn nest_cli_dependencies(source: &str) -> Vec<String> {
         NestJsPlugin
-            .resolve_config(
+            .resolve_fixture(
                 std::path::Path::new("/project/nest-cli.json"),
                 source,
                 std::path::Path::new("/project"),

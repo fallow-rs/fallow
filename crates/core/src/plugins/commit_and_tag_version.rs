@@ -12,7 +12,6 @@
 //!
 //! See issue #1640.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["commit-and-tag-version", "standard-version"];
@@ -38,7 +37,8 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "commit-and-tag-version",
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
         let mut result = PluginResult::default();
 
         let config_dir = config_path
@@ -49,7 +49,7 @@ define_plugin! {
         for array in FILE_ARRAYS {
             for key in FILE_KEYS {
                 for file in
-                    config_parser::extract_config_array_object_strings(source, config_path, &[array], key)
+                    ast.array_object_strings(&[array], key)
                 {
                     let trimmed = file.trim_start_matches("./");
                     if trimmed.is_empty() {
@@ -87,7 +87,7 @@ mod tests {
     fn resolve(config_path: &str, source: &str) -> Vec<PathBuf> {
         let plugin = CommitAndTagVersionPlugin;
         plugin
-            .resolve_config(&abs(config_path), source, &abs("/project"))
+            .resolve_fixture(&abs(config_path), source, &abs("/project"))
             .setup_files
     }
 

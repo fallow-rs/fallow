@@ -4,8 +4,6 @@
 //! Mocha config to credit the packages that Mocha loads before the tests:
 //! the `require` entries and the loader entries of `node-option`.
 
-use std::path::Path;
-
 use super::config_parser;
 use super::{Plugin, PluginResult};
 
@@ -44,9 +42,9 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "mocha",
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
-        for module in loaded_modules(config_path, source) {
+        for module in loaded_modules(ast) {
             if config_parser::is_package_specifier(&module) {
                 result
                     .referenced_dependencies
@@ -58,13 +56,13 @@ define_plugin! {
 }
 
 /// The module specifiers that a Mocha config loads before the tests.
-fn loaded_modules(config_path: &Path, source: &str) -> Vec<String> {
+fn loaded_modules(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
     let mut modules: Vec<String> = REQUIRE_KEYS
         .iter()
-        .flat_map(|key| config_parser::extract_config_string_or_array(source, config_path, &[key]))
+        .flat_map(|key| ast.string_or_array(&[key]))
         .collect();
     for key in NODE_OPTION_KEYS {
-        for option in config_parser::extract_config_string_or_array(source, config_path, &[key]) {
+        for option in ast.string_or_array(&[key]) {
             if let Some(module) = node_option_module(&option) {
                 modules.push(module.to_string());
             }
@@ -86,10 +84,11 @@ fn node_option_module(option: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn referenced(path: &str, source: &str) -> Vec<String> {
         let mut deps = MochaPlugin
-            .resolve_config(Path::new(path), source, Path::new("/project"))
+            .resolve_fixture(Path::new(path), source, Path::new("/project"))
             .referenced_dependencies;
         deps.sort_unstable();
         deps

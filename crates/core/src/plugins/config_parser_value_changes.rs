@@ -854,10 +854,6 @@ fn member_key(member: &MemberExpression<'_>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use oxc_allocator::Allocator;
-    use oxc_parser::Parser;
-    use oxc_span::SourceType;
-
     use super::{changed_names, changed_names_uncut};
 
     /// Configs from the alias tests, each without recursion, so the analysis
@@ -880,10 +876,15 @@ mod tests {
     #[test]
     fn chain_cut_gives_the_same_changed_names() {
         for source in SOURCES {
-            let allocator = Allocator::default();
-            let parsed = Parser::new(&allocator, source, SourceType::cjs()).parse();
-            let uncut = changed_names_uncut(&parsed.program).expect("no limit applies");
-            assert_eq!(changed_names(&parsed.program), uncut, "{source}");
+            crate::plugins::config_parser::ParsedConfigAst::with(
+                source,
+                std::path::Path::new("config.cjs"),
+                |ast| {
+                    let program = ast.literal().unwrap();
+                    let uncut = changed_names_uncut(program).expect("no limit applies");
+                    assert_eq!(changed_names(program), uncut, "{source}");
+                },
+            );
         }
     }
 }

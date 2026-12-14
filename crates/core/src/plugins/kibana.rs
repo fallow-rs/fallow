@@ -7,6 +7,7 @@
 //! points. It also keeps the Scout Playwright files that the Scout runner
 //! loads by convention.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -133,7 +134,9 @@ impl Plugin for KibanaPlugin {
             .collect()
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
         if config_path.file_name() != Some(OsStr::new(MANIFEST_FILE_NAME)) {
             return result;
@@ -189,7 +192,7 @@ mod tests {
 
     fn resolve(manifest_rel: &str, source: &str) -> PluginResult {
         let root = Path::new("/repo");
-        KibanaPlugin.resolve_config(&root.join(manifest_rel), source, root)
+        KibanaPlugin.resolve_fixture(&root.join(manifest_rel), source, root)
     }
 
     fn entries(result: &PluginResult) -> Vec<String> {
@@ -280,7 +283,7 @@ mod tests {
     fn unreadable_or_foreign_manifest_seeds_nothing() {
         assert!(resolve("plugins/x/kibana.jsonc", "{ not json").is_empty());
         let root = Path::new("/repo");
-        let other = KibanaPlugin.resolve_config(
+        let other = KibanaPlugin.resolve_fixture(
             &root.join("plugins/x/other.jsonc"),
             r#"{ "type": "plugin", "plugin": { "browser": true } }"#,
             root,

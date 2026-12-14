@@ -21,8 +21,8 @@ define_plugin! {
     config_file_exports: CONFIG_FILE_EXPORTS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
-        resolve_serverless_config(config_path, source, root)
+    resolve_config(ast, root) {
+        resolve_serverless_config(ast, root)
     },
 }
 
@@ -40,7 +40,7 @@ mod tests {
             "/project"
         });
         let source = "plugins:\n  - serverless-offline\nfunctions:\n  harvest:\n    handler: src/handlers/harvest.handler\n";
-        let result = OslsPlugin.resolve_config(&root.join("serverless.yml"), source, &root);
+        let result = OslsPlugin.resolve_fixture(&root.join("serverless.yml"), source, &root);
         let entries: Vec<&str> = result
             .entry_patterns
             .iter()

@@ -3,7 +3,6 @@
 //! Detects Biome projects, marks config files as always used, and credits the
 //! shared config packages that `extends` names.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@biomejs/biome"];
@@ -24,9 +23,9 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
-        for entry in config_parser::extract_config_string_or_array(source, config_path, &["extends"])
+        for entry in ast.string_or_array(&["extends"])
         {
             if is_package_extends_entry(&entry) {
                 result
@@ -60,7 +59,7 @@ mod tests {
 
     fn deps(config_name: &str, source: &str) -> Vec<String> {
         BiomePlugin
-            .resolve_config(Path::new(config_name), source, Path::new("/project"))
+            .resolve_fixture(Path::new(config_name), source, Path::new("/project"))
             .referenced_dependencies
     }
 
