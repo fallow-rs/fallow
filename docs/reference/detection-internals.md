@@ -1840,9 +1840,10 @@ that run has the test edges, so it needs no second scan.
 non-test-side file that a test-side file references as a value. It runs the
 unused-export rules again with `ReferenceView::Without(test_side)`, so the
 references from test-side files do not count. An export that this run
-reports is test-only. Each other rule of the unused-export pass applies
-unchanged, so entry exports, `keepExportTags`, `ignoreExports` and plugin
-`usedExports` rules keep the export.
+reports is test-only. The pass reads `ignoreExportsUsedInFile.testOnlyExports`
+independently of `unusedExports`. A boolean applies to both passes. Entry
+exports, `keepExportTags`, `ignoreExports` and plugin `usedExports` rules
+keep the export in both passes.
 
 Preserve these properties:
 

@@ -1,5 +1,13 @@
 export function publicApi(): number {
-  return usedOnlyHere() + 1;
+  return usedOnlyHere() + usedHereAndInTests();
+}
+
+export function usedHereAndInTests(): number {
+  return 1;
+}
+
+export function usedOnlyInTests(): number {
+  return 2;
 }
 
 export function usedOnlyHere(): number {

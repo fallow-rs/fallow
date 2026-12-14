@@ -1,5 +1,5 @@
 {
   "name": "ignore-exports-used-in-file",
   "main": "src/index.ts",
-  "dependencies": {}
+  "devDependencies": { "vitest": "^3.2.4" }
 }

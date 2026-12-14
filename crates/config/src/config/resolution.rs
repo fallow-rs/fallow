@@ -328,7 +328,7 @@ pub struct ResolvedConfig {
     pub compiled_ignore_catalog_references: Vec<CompiledIgnoreCatalogReferenceRule>,
     /// `ignoreDependencyOverrides` rules ready for matching.
     pub compiled_ignore_dependency_overrides: Vec<CompiledIgnoreDependencyOverrideRule>,
-    /// Same-file-use suppression setting for `unused-export`.
+    /// Same-file uses to ignore for unused and test-only exports.
     pub ignore_exports_used_in_file: IgnoreExportsUsedInFileConfig,
     /// JSDoc visibility tags that keep an export out of `unused-export`.
     pub keep_export_tags: super::KeepExportTags,

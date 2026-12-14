@@ -143,7 +143,7 @@
       "default": []
     },
     "ignoreExportsUsedInFile": {
-      "description": "Controls whether exports referenced only within their own file are treated as used and suppressed from `unused-exports` findings. References inside export specifiers (`export { foo }`, `export default foo`) do not count as same-file uses.\n\nAccepts a boolean (`false` by default) or `{ \"type\": true, \"interface\": true }` to suppress only type-only exports. Because fallow groups type aliases and interfaces under one issue type, both object keys have the same effect.",
+      "description": "Ignore exports used in their declaring file. The default is `false`. Set `true` for all export rules or choose individual rules and kinds. Export specifiers such as `export { foo }` and `export default foo` do not count as uses.\n\nWith `test-only-exports` enabled, `{ \"testOnlyExports\": true }` allows a locally used helper that tests import while `unused-exports` still reports a locally used helper that no other file imports. Set `type` or `interface` to ignore locally used types.",
       "$ref": "#/$defs/IgnoreExportsUsedInFileConfig",
       "default": false
     },
@@ -1008,22 +1008,34 @@
       ]
     },
     "IgnoreExportsUsedInFileConfig": {
-      "description": "Configuration for `ignoreExportsUsedInFile`: whether an export referenced elsewhere in its own file is excluded from `unused-export` findings.",
+      "description": "Controls which rules ignore exports used in the declaring file.",
       "anyOf": [
         {
           "description": "Blanket toggle: `true` ignores any export referenced in its own file, regardless of kind (default: `false`).",
           "type": "boolean"
         },
         {
-          "description": "Object form that restricts this suppression to type-only exports.",
+          "description": "Select rules and export kinds independently.",
           "$ref": "#/$defs/IgnoreExportsUsedInFileByKind"
         }
       ]
     },
     "IgnoreExportsUsedInFileByKind": {
-      "description": "Object form of `ignoreExportsUsedInFile` (`{ \"type\": ..., \"interface\": ... }`), restricting same-file-use suppression to type-only exports.",
+      "description": "Same-file uses to ignore by rule and export kind.",
       "type": "object",
       "properties": {
+        "unusedExports": {
+          "description": "Ignore locally used value exports for `unused-exports`. This leaves `test-only-exports` and `unused-types` unchanged.",
+          "type": "boolean",
+          "default": false
+        },
+        "testOnlyExports": {
+          "description": "Ignore locally used exports for `test-only-exports`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-exports` to `warn` or `error` to enable the rule.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "type": {
           "description": "If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one issue type, setting either `type` or `interface` enables the same type-only suppression.",
           "type": "boolean",
