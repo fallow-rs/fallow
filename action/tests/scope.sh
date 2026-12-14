@@ -771,8 +771,38 @@ else
 fi
 assert_contains "$MG_MISSING_OUT" "merge_group event has no base SHA" \
   "merge_group: warns when MERGE_GROUP_BASE_SHA is empty"
-assert_contains "$(cat "$MG_MISSING.env")" "FALLOW_SCOPE_CHANGED_SINCE=" \
-  "merge_group: leaves FALLOW_SCOPE_CHANGED_SINCE empty when base SHA is missing"
+if grep -qx 'FALLOW_SCOPE_CHANGED_SINCE=' "$MG_MISSING.env"; then
+  pass "merge_group: leaves FALLOW_SCOPE_CHANGED_SINCE empty when base SHA is missing"
+else
+  fail "merge_group: leaves FALLOW_SCOPE_CHANGED_SINCE empty when base SHA is missing" "$(cat "$MG_MISSING.env")"
+fi
+
+# A second invocation in the same job inherits FALLOW_DIFF_FILE from $GITHUB_ENV
+# while passing an explicit empty INPUT_DIFF_FILE. scope.sh must honor the empty
+# input and regenerate pr.diff rather than keeping a deleted path.
+MG_REPEAT="$SC_TMP/merge-group-repeat"
+cp -R "$MG_WORK" "$MG_REPEAT"
+sc_run_scope "$MG_REPEAT" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_DIFF_FILE="" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="$MG_BASE" > /dev/null
+MG_FIRST_DIFF=$(awk -F= '/^FALLOW_DIFF_FILE=/{v=$2} END{print v}' "$MG_REPEAT.env")
+sc_run_scope "$MG_REPEAT" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_DIFF_FILE="" \
+  FALLOW_DIFF_FILE="$MG_FIRST_DIFF" \
+  INPUT_AUTO_CHANGED_SINCE="true" \
+  EVENT_NAME="merge_group" \
+  MERGE_GROUP_BASE_SHA="$MG_BASE" > /dev/null
+if [ -s "$MG_REPEAT.runner/fallow-scope/pr.diff" ]; then
+  pass "merge_group: repeated invocation regenerates pr.diff when INPUT_DIFF_FILE is empty"
+else
+  fail "merge_group: repeated invocation regenerates pr.diff when INPUT_DIFF_FILE is empty" "pr.diff missing or empty"
+fi
 
 # Option-like MERGE_GROUP_BASE_SHA is rejected in both scope.sh and analyze.sh.
 MG_BAD="$SC_TMP/merge-group-bad"

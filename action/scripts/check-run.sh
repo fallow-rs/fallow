@@ -23,18 +23,9 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "decision_file=" >> "$GITHUB_OUTPUT"
 fi
 
-# Preflight every destination before removing or writing any artifact so
-# symlinks, directories, or FIFOs always fail closed with exit 2.
-prepare_artifacts "${FALLOW_ARTIFACTS_DIR:-.}" \
-  fallow-pr-decision.json fallow-pr-details.json \
-  fallow-check-run-render-stderr.log fallow-check-run.json \
-  fallow-check-run-stderr.log fallow-check-run-decision.json || exit 2
-
-: "${GH_REPO:?GH_REPO is required}"
-
 # Allowlist commit-bearing events that are safe for check-run publication.
-# Excludes pull_request_target because its checkout and head SHA can refer to
-# different trees and a fork checkout runs untrusted code in a privileged job.
+# Check this before artifact preflight so excluded events like
+# pull_request_target never touch workspace files or fail on check artifacts.
 EVENT="${EVENT_NAME:-}"
 case "$EVENT" in
   pull_request)
@@ -47,7 +38,8 @@ case "$EVENT" in
     CHECK_HEAD_SHA="${GITHUB_SHA:-}"
     ;;
   *)
-    echo "::warning::Skipped the Fallow check run: event '$(escape_command_data "${EVENT:-unknown}")' is not eligible for check-run publication"
+    printf '::warning::Skipped the Fallow check run: event '\''%s'\'' is not eligible for check-run publication\n' \
+      "$(escape_command_data "${EVENT:-unknown}")"
     exit 0
     ;;
 esac
@@ -56,6 +48,15 @@ if [ -z "$CHECK_HEAD_SHA" ]; then
   echo "::warning::Skipped the Fallow check run: no commit SHA is available for event '${EVENT}'"
   exit 0
 fi
+
+# Preflight every destination before removing or writing any artifact so
+# symlinks, directories, or FIFOs always fail closed with exit 2.
+prepare_artifacts "${FALLOW_ARTIFACTS_DIR:-.}" \
+  fallow-pr-decision.json fallow-pr-details.json \
+  fallow-check-run-render-stderr.log fallow-check-run.json \
+  fallow-check-run-stderr.log fallow-check-run-decision.json || exit 2
+
+: "${GH_REPO:?GH_REPO is required}"
 
 _FALLOW_TMPS=()
 trap 'rm -f "${_FALLOW_TMPS[@]:-}"' EXIT
@@ -69,16 +70,12 @@ CHECK_RUN_DECISION_FILE=$(artifact_path fallow-check-run-decision.json)
 
 rm -f -- "$CHECK_RUN_FILE" "$CHECK_RUN_STDERR_FILE" "$CHECK_RUN_DECISION_FILE" "$RENDER_STDERR_FILE"
 
-is_valid_decision() {
-  [ -s "$1" ] && jq -e '.schema == "fallow-pr-decision/v1"' "$1" >/dev/null 2>&1
-}
-
 # Reuse an existing decision only when the comment step in this action run
 # confirmed writing it to the prepared path. Otherwise clear any stale file and
 # render fresh so an earlier run or a repo-committed file cannot spoof a check.
 if [ -n "${FALLOW_PRE_RENDERED_DECISION:-}" ] \
     && [ "$FALLOW_PRE_RENDERED_DECISION" = "$PR_DECISION_FILE" ] \
-    && is_valid_decision "$PR_DECISION_FILE"; then
+    && is_valid_pr_decision "$PR_DECISION_FILE"; then
   :
 else
   rm -f -- "$PR_DECISION_FILE" "$PR_DETAILS_FILE"
@@ -87,7 +84,8 @@ else
       export FALLOW_SUMMARY_SCOPE="${FALLOW_SUMMARY_SCOPE:-all}"
       ;;
     *)
-      echo "::warning::Unsupported FALLOW_SUMMARY_SCOPE '${FALLOW_SUMMARY_SCOPE}', expected 'all' or 'diff'; using 'all'"
+      printf '::warning::Unsupported FALLOW_SUMMARY_SCOPE '\''%s'\'', expected '\''all'\'' or '\''diff'\''; using '\''all'\''\n' \
+        "$(escape_command_data "${FALLOW_SUMMARY_SCOPE}")"
       export FALLOW_SUMMARY_SCOPE="all"
       ;;
   esac
@@ -101,7 +99,7 @@ else
     echo "::warning::Failed to render Fallow check run decision"
     exit 0
   fi
-  if ! is_valid_decision "$PR_DECISION_FILE"; then
+  if ! is_valid_pr_decision "$PR_DECISION_FILE"; then
     echo "::warning::Skipped the Fallow check run: fallow did not write a valid PR decision surface"
     exit 0
   fi

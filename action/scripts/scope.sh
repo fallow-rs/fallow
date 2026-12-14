@@ -432,7 +432,11 @@ ensure_changed_since_merge_base() {
 # Resolve the scope, export it to this process and write it to $GITHUB_ENV.
 # Exits 2 on invalid input, before any Git command or file-command write.
 fallow_scope_main() {
-  local user_diff_input="${INPUT_DIFF_FILE:-${FALLOW_DIFF_FILE:-}}"
+  # Honor an explicit empty INPUT_DIFF_FILE (for example on a second action
+  # invocation in one job) instead of inheriting a prior step's FALLOW_DIFF_FILE
+  # from $GITHUB_ENV.
+  local inherited_diff="${FALLOW_DIFF_FILE:-}"
+  local user_diff_input="${INPUT_DIFF_FILE-${inherited_diff}}"
   local scope_dir
 
   fallow_scope_validate_inputs "$user_diff_input" || exit 2
@@ -664,7 +668,11 @@ fallow_scope_main() {
         "FALLOW_ARTIFACTS_DIR=${FALLOW_ARTIFACTS_DIR}" \
         "HAS_NATIVE_REPORT=${HAS_NATIVE_REPORT}" \
         "HAS_MUTATION_REPORT=${HAS_MUTATION_REPORT}"
-      [ -n "${FALLOW_DIFF_FILE:-}" ] && printf '%s\n' "FALLOW_DIFF_FILE=${FALLOW_DIFF_FILE}"
+      if [ -n "${FALLOW_DIFF_FILE:-}" ]; then
+        printf '%s\n' "FALLOW_DIFF_FILE=${FALLOW_DIFF_FILE}"
+      elif [ -n "${inherited_diff:-}" ]; then
+        printf '%s\n' "FALLOW_DIFF_FILE="
+      fi
       [ -n "${FALLOW_CHANGED_FILES_FILE:-}" ] && printf '%s\n' "FALLOW_CHANGED_FILES_FILE=${FALLOW_CHANGED_FILES_FILE}"
     } >> "$GITHUB_ENV"
   fi

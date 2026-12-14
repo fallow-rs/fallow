@@ -758,6 +758,11 @@ runs:
         inputs.command != 'security' &&
         steps.analyze.outputs.issues != '' &&
         steps.analyze.outputs.results != '' &&
+        (github.event_name == 'pull_request' ||
+          github.event_name == 'merge_group' ||
+          github.event_name == 'push' ||
+          github.event_name == 'schedule' ||
+          github.event_name == 'workflow_dispatch') &&
         (inputs.check-run == 'true' ||
           (inputs.check-run == 'auto' &&
             inputs.comment == 'true' &&

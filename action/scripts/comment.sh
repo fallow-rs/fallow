@@ -40,7 +40,8 @@ case "${FALLOW_SUMMARY_SCOPE:-all}" in
     export FALLOW_SUMMARY_SCOPE="${FALLOW_SUMMARY_SCOPE:-all}"
     ;;
   *)
-    echo "::warning::Unsupported FALLOW_SUMMARY_SCOPE '${FALLOW_SUMMARY_SCOPE}', expected 'all' or 'diff'; using 'all'"
+    printf '::warning::Unsupported FALLOW_SUMMARY_SCOPE '\''%s'\'', expected '\''all'\'' or '\''diff'\''; using '\''all'\''\n' \
+      "$(escape_command_data "${FALLOW_SUMMARY_SCOPE}")"
     export FALLOW_SUMMARY_SCOPE="all"
     ;;
 esac
@@ -74,7 +75,7 @@ if FALLOW_PR_COMMENT_ENVELOPE_FILE="$PR_COMMENT_ENVELOPE_FILE" \
    render_comment "$PR_COMMENT_FILE"; then
   # Record the fresh decision before posting the comment so a comment failure
   # does not block the check-run or annotation steps from reusing it.
-  if [ -s "$PR_DECISION_FILE" ] && jq -e '.schema == "fallow-pr-decision/v1"' "$PR_DECISION_FILE" >/dev/null 2>&1; then
+  if is_valid_pr_decision "$PR_DECISION_FILE"; then
     [ -z "${GITHUB_OUTPUT:-}" ] || echo "decision_file=${PR_DECISION_FILE}" >> "$GITHUB_OUTPUT"
   fi
   POST_COMMENT_ARGS=(
