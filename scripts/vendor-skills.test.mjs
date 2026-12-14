@@ -16,6 +16,7 @@ import { test } from "node:test";
 
 import {
   GIT_LOCATION_VARIABLES,
+  companionFallowVersion,
   companionSkillsRoot,
   diffTrees,
   listFiles,
@@ -98,6 +99,30 @@ test("the vendored skill pins launchers to the version of its npm package", () =
   assert.equal(runCheck(canonical, published, { renderDiffs: false }), 0);
   rmSync(repo, { recursive: true });
   rmSync(published, { recursive: true });
+});
+
+test("runVendor prefers an explicit published fallowVersion over package.json", () => {
+  const repo = makeTree({
+    "npm/fallow/package.json": JSON.stringify({ name: "fallow", version: "3.59.0" }),
+    "npm/fallow/skills/fallow/SKILL.md": "---\nname: fallow\n---\nRun `npx fallow dead-code`.\n",
+  });
+  const companion = makeTree({
+    "source-lock.json": JSON.stringify({ fallowVersion: "3.58.0" }),
+  });
+  const published = join(companion, "fallow/skills/fallow");
+  const canonical = join(repo, "npm", "fallow", "skills", "fallow");
+
+  assert.equal(companionFallowVersion(companion), "3.58.0");
+  assert.equal(runVendor(canonical, published, { fallowVersion: "3.58.0" }), 0);
+  assert.match(
+    readFileSync(join(published, "SKILL.md"), "utf8"),
+    /`npx fallow@3\.58\.0 dead-code`/u,
+  );
+  assert.equal(runCheck(canonical, published, { renderDiffs: false }), 0);
+  writeFileSync(join(companion, "source-lock.json"), JSON.stringify({ fallowVersion: "3.58" }));
+  assert.throws(() => companionFallowVersion(companion), /invalid fallowVersion/u);
+  rmSync(repo, { recursive: true });
+  rmSync(companion, { recursive: true });
 });
 
 test("a release does not make a pinned copy drift, but an unpinned copy always drifts", () => {

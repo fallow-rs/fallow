@@ -547,3 +547,90 @@ test("the sync rebuilds each companion build folder that exists", () => {
     rmSync(companion, { recursive: true, force: true });
   }
 });
+
+test(
+  "--fallow-version updates the companion release pin without rolling back a newer skill commit",
+  withFixture((fixture) => {
+    const releasePin = changeSkill(fixture, "release\n", "chore: release v3.59.0");
+    const newerPin = changeSkill(fixture, "newer\n", "docs: tweak skill (#99)");
+    // Companion already synced to newerPin with fallowVersion 3.58.0.
+    write(fixture.skills, {
+      "source-lock.json": `${JSON.stringify(
+        {
+          schemaVersion: 2,
+          repository: "https://github.com/fallow-rs/fallow",
+          commit: newerPin,
+          fallowVersion: "3.58.0",
+          skills: [{ name: "fallow", sourceRoot: "npm/fallow/skills/fallow" }],
+        },
+        null,
+        2,
+      )}\n`,
+      [PUBLISHED_CLI_REFERENCE]: "newer\n",
+      "scripts/plugin_release.py": [
+        "import json, pathlib, sys",
+        "cmd, arg = sys.argv[1], sys.argv[2]",
+        "if cmd == 'set-fallow-version':",
+        "    p = pathlib.Path('source-lock.json')",
+        "    data = json.loads(p.read_text())",
+        "    data['fallowVersion'] = arg",
+        "    p.write_text(json.dumps(data, indent=2) + '\\n')",
+        "elif cmd == 'set-version':",
+        "    for rel in ['.claude-plugin/marketplace.json', 'fallow/.claude-plugin/plugin.json', 'fallow/.codex-plugin/plugin.json', 'fallow/.cursor-plugin/plugin.json']:",
+        "        p = pathlib.Path(rel)",
+        "        p.write_text(p.read_text().replace('1.2.3', arg))",
+      ].join("\n"),
+    });
+    commitAll(fixture.skills, "chore: sync newer pin at 3.58.0");
+    git(fixture.skills, "push", "-q", "origin", "main");
+
+    const { code, output } = sync(fixture, ["--pin", releasePin, "--fallow-version", "3.59.0"]);
+    assert.equal(code, 0, output);
+    const lock = JSON.parse(readFileSync(join(fixture.skills, "source-lock.json"), "utf8"));
+    assert.equal(lock.commit, newerPin, "must not roll back a newer synced skill commit");
+    assert.equal(lock.fallowVersion, "3.59.0");
+    assert.equal(readFileSync(join(fixture.skills, PUBLISHED_CLI_REFERENCE), "utf8"), "newer\n");
+    assert.deepEqual(versionsOf(fixture.skills), Array(5).fill(NEW_VERSION));
+    assert.equal(
+      git(fixture.skills, "log", "-1", "--format=%s"),
+      "chore: release plugin for fallow v3.59.0",
+    );
+  }),
+);
+
+test("--fallow-version rejects non-exact versions with exit 2", () => {
+  const result = spawnSync(process.execPath, [SCRIPT, "--fallow-version", "3.59.0-rc.1"], {
+    encoding: "utf8",
+    env: { ...GIT_ENV, FALLOW_SKILLS_DIR: join(tmpdir(), "missing-companion") },
+  });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /MAJOR\.MINOR\.PATCH/u);
+});
+
+test(
+  "--fallow-version refuses to downgrade an already newer companion fallowVersion",
+  withFixture((fixture) => {
+    write(fixture.skills, {
+      "source-lock.json": `${JSON.stringify(
+        {
+          schemaVersion: 2,
+          repository: "https://github.com/fallow-rs/fallow",
+          commit: fixture.firstPin,
+          fallowVersion: "3.59.0",
+          skills: [{ name: "fallow", sourceRoot: "npm/fallow/skills/fallow" }],
+        },
+        null,
+        2,
+      )}\n`,
+      "scripts/plugin_release.py": "raise SystemExit(0)\n",
+    });
+    commitAll(fixture.skills, "chore: set fallowVersion 3.59.0");
+    git(fixture.skills, "push", "-q", "origin", "main");
+    const before = companionState(fixture.skills);
+
+    const { code, output } = sync(fixture, ["--fallow-version", "3.58.0"]);
+    assert.equal(code, 1, output);
+    assert.match(output, /cannot downgrade fallowVersion from 3\.59\.0 to 3\.58\.0/u);
+    assert.deepEqual(companionState(fixture.skills), before);
+  }),
+);

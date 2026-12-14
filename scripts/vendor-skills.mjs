@@ -108,7 +108,7 @@ const LAUNCHER = /\b(npx(?: --yes| -y)?|pnpm dlx|bunx|yarn dlx) fallow(?![@\w./-
 /** The same form with an exact version, as the published copy writes it. */
 const PINNED_LAUNCHER =
   /\b(npx(?: --yes| -y)?|pnpm dlx|bunx|yarn dlx) fallow@\d+\.\d+\.\d+(?![\w.-])/gu;
-const EXACT_VERSION = /^\d+\.\d+\.\d+$/u;
+const EXACT_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 
 /**
  * Pins each download-and-run form of the fallow package to `version`. The
@@ -143,11 +143,34 @@ const packageVersion = (root) => {
   return JSON.parse(readFileSync(manifest, "utf8")).version;
 };
 
+/**
+ * The published fallow release declared in `<companion>/source-lock.json`, or
+ * null when the companion predates `fallowVersion`.
+ */
+export const companionFallowVersion = (companionRoot) => {
+  const lockPath = join(companionRoot, "source-lock.json");
+  if (!existsSync(lockPath)) {
+    return null;
+  }
+  const lock = JSON.parse(readFileSync(lockPath, "utf8"));
+  if (lock?.fallowVersion === undefined) {
+    return null;
+  }
+  if (typeof lock.fallowVersion !== "string" || !EXACT_VERSION.test(lock.fallowVersion)) {
+    throw new Error(
+      `${lockPath} has invalid fallowVersion ${JSON.stringify(lock.fallowVersion)}; expected MAJOR.MINOR.PATCH`,
+    );
+  }
+  return lock.fallowVersion;
+};
+
 /** The skill file as the published copy writes it. */
-const sourceContent = (root, path) => {
+const sourceContent = (root, path, fallowVersion) => {
   const content = readFileSync(join(root, path), "utf8");
   const stripped = path === "SKILL.md" ? stripUnsupportedMetadata(content) : content;
-  return hasUnpinnedLauncher(stripped) ? pinLaunchers(stripped, packageVersion(root)) : stripped;
+  return hasUnpinnedLauncher(stripped)
+    ? pinLaunchers(stripped, fallowVersion ?? packageVersion(root))
+    : stripped;
 };
 
 /** True when `published` is the source file with every launcher pinned to some exact version. */
@@ -215,12 +238,12 @@ export const runCheck = (canonical, published, { renderDiffs = true } = {}) => {
   return 1;
 };
 
-export const runVendor = (canonical, published) => {
+export const runVendor = (canonical, published, { fallowVersion } = {}) => {
   const drift = diffTrees(canonical, published);
   for (const path of [...drift.missing, ...drift.changed]) {
     const destination = join(published, path);
     mkdirSync(dirname(destination), { recursive: true });
-    writeFileSync(destination, sourceContent(canonical, path));
+    writeFileSync(destination, sourceContent(canonical, path, fallowVersion));
   }
   for (const path of drift.extra) {
     rmSync(join(published, path));
@@ -307,11 +330,13 @@ export const main = (argv = process.argv.slice(2)) => {
   if (action === "error") {
     throw new Error(`published fallow-skills contract not found at ${tree}`);
   }
-  const run = action === "check" ? runCheck : runVendor;
+  const fallowVersion = action === "vendor" ? companionFallowVersion(root) : null;
   // Run every skill, so one call reports all drift instead of the first one.
   const codes = releasedSkillPairs(REPO_ROOT, root).map(({ name, canonical, published }) => {
     console.log(`vendor-skills: ${name}`);
-    return run(canonical, published);
+    return action === "check"
+      ? runCheck(canonical, published)
+      : runVendor(canonical, published, { fallowVersion: fallowVersion ?? undefined });
   });
   return Math.max(0, ...codes);
 };
