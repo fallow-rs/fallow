@@ -377,7 +377,7 @@ fn temp_dirs_with(temp_dir: PathBuf) -> Vec<PathBuf> {
 /// Whether `path` is an existing character device or named pipe. A write to
 /// one cannot create or replace a file, so it needs no confinement.
 #[cfg(unix)]
-fn is_stream_target(path: &Path) -> bool {
+pub(crate) fn is_stream_target(path: &Path) -> bool {
     use std::os::unix::fs::FileTypeExt;
     std::fs::metadata(path).is_ok_and(|meta| {
         let file_type = meta.file_type();
@@ -386,7 +386,7 @@ fn is_stream_target(path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-const fn is_stream_target(_path: &Path) -> bool {
+pub(crate) const fn is_stream_target(_path: &Path) -> bool {
     false
 }
 
@@ -398,7 +398,7 @@ const WINDOWS_NULL_DEVICE: &str = r"\\.\NUL";
 /// this platform. Only Windows has a device name that the path check must
 /// know: the resolved path of `NUL` is a normal path in the working
 /// directory, where the device name no longer applies.
-fn is_null_device(path: &Path) -> bool {
+pub(crate) fn is_null_device(path: &Path) -> bool {
     cfg!(windows) && names_windows_null_device(path)
 }
 

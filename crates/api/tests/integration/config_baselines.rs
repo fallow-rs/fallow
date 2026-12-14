@@ -25,9 +25,9 @@ use crate::common::write;
 pub(super) fn dead_baseline(files: &[&str], exports: &[&str]) -> String {
     let mut section = serde_json::to_value(
         fallow_engine::baseline::BaselineData::from_results_with_identity(
-            &Default::default(),
+            &fallow_types::results::AnalysisResults::default(),
             Path::new(""),
-            Default::default(),
+            fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
         ),
     )
     .unwrap();
@@ -159,9 +159,9 @@ pub(super) fn health_baseline(report: &Value) -> String {
             max_cyclomatic: 2,
             ..Default::default()
         },
-        Default::default(),
+        fallow_engine::health::HealthThresholdOverrides::default(),
         false,
-        &Default::default(),
+        &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
     );
     serde_json::json!({"version":4,"health":{"settings":settings,"identity_finding_counts":identities}}).to_string()
 }
@@ -179,7 +179,10 @@ fn dupes_baseline(report: &Value) -> String {
             )
         })
         .collect();
-    let settings = fallow_engine::baseline::BaselineSettings::dupes(&Default::default(), false);
+    let settings = fallow_engine::baseline::BaselineSettings::dupes(
+        &fallow_config::DuplicatesConfig::default(),
+        false,
+    );
     serde_json::json!({"version":4,"dupes":{"settings":settings,"normalized_clone_fingerprints":keys}}).to_string()
 }
 

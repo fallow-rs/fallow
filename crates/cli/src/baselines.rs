@@ -479,7 +479,7 @@ fn prune_one(
                 root,
                 &fallow_engine::baseline::BaselineSettings::health(
                     &health.config.health,
-                    Default::default(),
+                    fallow_engine::health::HealthThresholdOverrides::default(),
                     opts.production.health,
                     &health
                         .type_aware_meta

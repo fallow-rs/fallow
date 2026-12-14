@@ -97,7 +97,7 @@ fn left_after_baseline(mut results: AnalysisResults, baseline: &str, root: &Path
         baseline,
         root,
         &SemanticAnalysisIdentity::syntactic(),
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .expect("apply baseline");

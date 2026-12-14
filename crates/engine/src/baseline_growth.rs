@@ -93,7 +93,7 @@ pub(crate) fn baseline_growth(kind: BaselineKind, base: &Value, head: &Value) ->
             }
         }
         BaselineKind::Dupes => {
-            add_new_occurrences(&mut grown, "normalized_clone_fingerprints", base, head)
+            add_new_occurrences(&mut grown, "normalized_clone_fingerprints", base, head);
         }
         BaselineKind::Health => {
             for category in [

@@ -5,8 +5,11 @@ use super::*;
 #[test]
 fn filter_keeps_new_issues_not_in_baseline() {
     let baseline = BaselineData {
-        settings: BaselineSettings::dead_code(&Default::default(), Default::default()),
-        analysis_identity: Default::default(),
+        settings: BaselineSettings::dead_code(
+            &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+            fallow_output::BaselineMode::default(),
+        ),
+        analysis_identity: install_state::BaselineAnalysisIdentity::default(),
         scope_reasons: Vec::new(),
         identity: BASELINE_KEY_SCHEME.into(),
         unused_files: vec!["unused-file:src/old.ts".to_string()],
@@ -91,8 +94,11 @@ fn filter_keeps_new_issues_not_in_baseline() {
 #[test]
 fn filter_new_exports_by_file_and_name() {
     let baseline = BaselineData {
-        settings: BaselineSettings::dead_code(&Default::default(), Default::default()),
-        analysis_identity: Default::default(),
+        settings: BaselineSettings::dead_code(
+            &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+            fallow_output::BaselineMode::default(),
+        ),
+        analysis_identity: install_state::BaselineAnalysisIdentity::default(),
         scope_reasons: Vec::new(),
         identity: BASELINE_KEY_SCHEME.into(),
         unused_files: vec![],

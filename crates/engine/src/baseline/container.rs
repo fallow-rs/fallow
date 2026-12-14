@@ -14,7 +14,7 @@ const VERSION: u32 = 4;
 const MIGRATE: &str = "Run `fallow migrate` to convert a legacy baseline.";
 
 /// Effective options that determine which identities a run can compare.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BaselineSettings {
     mode: String,
@@ -187,8 +187,12 @@ impl BaselineFile {
         Ok(file)
     }
 
-    /// Read the destination before a save. Only a missing file starts empty.
+    /// Read the destination before a save. Missing files and output streams start empty.
     pub fn for_update(root: &Path, path: &Path) -> Result<Self, String> {
+        // A pipe or device has no saved sections. A read can block the writer.
+        if crate::write_guard::is_null_device(path) || crate::write_guard::is_stream_target(path) {
+            return Ok(Self::default());
+        }
         match std::fs::symlink_metadata(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(format!("cannot read baseline {}: {error}", path.display())),

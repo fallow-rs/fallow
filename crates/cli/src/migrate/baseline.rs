@@ -62,7 +62,8 @@ fn convert(mut data: Value) -> Result<String, String> {
                     .into(),
             );
         }
-        let settings = BaselineSettings::dupes(&Default::default(), mode.production);
+        let settings =
+            BaselineSettings::dupes(&fallow_config::DuplicatesConfig::default(), mode.production);
         json!({"version":4,"dupes":{"settings":settings,"normalized_clone_fingerprints":keys.map_or(&[][..], Vec::as_slice)}})
     } else {
         let fields = data.as_object_mut().ok_or("invalid health baseline")?;
@@ -98,10 +99,10 @@ fn convert(mut data: Value) -> Result<String, String> {
             .entry("identity_finding_counts")
             .or_insert_with(|| json!({}));
         data["settings"] = json!(BaselineSettings::health(
-            &Default::default(),
-            Default::default(),
+            &fallow_config::HealthConfig::default(),
+            fallow_engine::health::HealthThresholdOverrides::default(),
             mode.production,
-            &Default::default()
+            &fallow_types::semantic::SemanticAnalysisIdentity::syntactic()
         ));
         json!({"version":4,"health":data})
     };
@@ -121,8 +122,15 @@ fn convert_dead_code(data: &mut Value, mode: fallow_output::BaselineMode) -> Res
                 .as_array_mut()
                 .ok_or("expected an array of baseline keys")?
             {
-                let key = entry.as_str().and_then(|key| canonical_from_legacy(category,key))
-                    .ok_or_else(||format!("cannot convert {category} without source information. Run fallow dead-code --save-baseline <path>"))?;
+                let key = entry
+                    .as_str()
+                    .and_then(|key| canonical_from_legacy(category, key))
+                    .ok_or_else(|| {
+                        format!(
+                            "cannot convert {category} without source information. \
+                             Run fallow dead-code --save-baseline <path>"
+                        )
+                    })?;
                 *entry = Value::String(key);
             }
         }
@@ -137,6 +145,53 @@ fn convert_dead_code(data: &mut Value, mode: fallow_output::BaselineMode) -> Res
     Ok(())
 }
 
+const PATH_NAMES: &[(&str, &str)] = &[
+    ("unused_exports", "unused-export"),
+    ("unused_types", "unused-type"),
+    ("deprecated_exports_in_use", "deprecated-export-in-use"),
+    ("invalid_client_exports", "invalid-client-export"),
+    ("unresolved_imports", "unresolved-import"),
+    ("unprovided_injects", "unprovided-inject"),
+    ("unrendered_components", "unrendered-component"),
+    ("unused_server_actions", "unused-server-action"),
+    ("unused_load_data_keys", "unused-load-data-key"),
+    ("route_collisions", "route-collision"),
+    (
+        "dynamic_segment_name_conflicts",
+        "dynamic-segment-name-conflict",
+    ),
+    ("boundary_call_violations", "boundary-call-violation"),
+];
+
+const PACKAGES: &[(&str, &str)] = &[
+    ("unused_dependencies", "unused-dependency"),
+    ("unused_dev_dependencies", "unused-dev-dependency"),
+    ("unused_optional_dependencies", "unused-optional-dependency"),
+    ("type_only_dependencies", "type-only-dependency"),
+    ("test_only_dependencies", "test-only-dependency"),
+    (
+        "dev_dependencies_in_production",
+        "dev-dependency-in-production",
+    ),
+];
+
+const MEMBERS: &[(&str, &str)] = &[
+    ("unused_enum_members", "unused-enum-member"),
+    ("unused_class_members", "unused-class-member"),
+    ("unused_namespace_members", "unused-namespace-member"),
+    (
+        "unused_protected_class_members",
+        "unused-protected-class-member",
+    ),
+    ("unused_store_members", "unused-store-member"),
+];
+
+fn rule_token<'a>(rules: &[(&str, &'a str)], category: &str) -> Option<&'a str> {
+    rules
+        .iter()
+        .find_map(|&(field, rule)| (field == category).then_some(rule))
+}
+
 /// The canonical key of a legacy dead-code baseline key, when the legacy form
 /// holds every part of the canonical key and no line.
 fn canonical_from_legacy(category: &str, key: &str) -> Option<String> {
@@ -147,48 +202,25 @@ fn canonical_from_legacy(category: &str, key: &str) -> Option<String> {
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         Some(dead_code_canonical_key(rule, &parts))
     };
-    let path_name = |rule: &str| {
+    if let Some(rule) = rule_token(PATH_NAMES, category) {
         let (file, name) = key.split_once(':')?;
-        canonical(rule, &[path(file), name.to_owned()])
-    };
-    let manifest_package = |rule: &str| {
+        return canonical(rule, &[path(file), name.to_owned()]);
+    }
+    if let Some(rule) = rule_token(PACKAGES, category) {
         let (manifest, package) = key.rsplit_once(':')?;
         if !manifest.ends_with("package.json") {
             return None;
         }
-        canonical(rule, &[path(manifest), package.to_owned()])
-    };
-    let member = |rule: &str| {
+        return canonical(rule, &[path(manifest), package.to_owned()]);
+    }
+    if let Some(rule) = rule_token(MEMBERS, category) {
         let (file, member) = key.split_once(':')?;
         let (parent, name) = member.split_once('.')?;
-        canonical(rule, &[path(file), parent.to_owned(), name.to_owned()])
-    };
+        return canonical(rule, &[path(file), parent.to_owned(), name.to_owned()]);
+    }
     match category {
         "unused_files" => canonical("unused-file", &[path(key)]),
-        "unused_exports" => path_name("unused-export"),
-        "unused_types" => path_name("unused-type"),
-        "deprecated_exports_in_use" => path_name("deprecated-export-in-use"),
-        "invalid_client_exports" => path_name("invalid-client-export"),
-        "unresolved_imports" => path_name("unresolved-import"),
-        "unprovided_injects" => path_name("unprovided-inject"),
-        "unrendered_components" => path_name("unrendered-component"),
-        "unused_server_actions" => path_name("unused-server-action"),
-        "unused_load_data_keys" => path_name("unused-load-data-key"),
-        "route_collisions" => path_name("route-collision"),
-        "dynamic_segment_name_conflicts" => path_name("dynamic-segment-name-conflict"),
-        "boundary_call_violations" => path_name("boundary-call-violation"),
         "boundary_coverage_violations" => canonical("boundary-coverage", &[path(key)]),
-        "unused_dependencies" => manifest_package("unused-dependency"),
-        "unused_dev_dependencies" => manifest_package("unused-dev-dependency"),
-        "unused_optional_dependencies" => manifest_package("unused-optional-dependency"),
-        "type_only_dependencies" => manifest_package("type-only-dependency"),
-        "test_only_dependencies" => manifest_package("test-only-dependency"),
-        "dev_dependencies_in_production" => manifest_package("dev-dependency-in-production"),
-        "unused_enum_members" => member("unused-enum-member"),
-        "unused_class_members" => member("unused-class-member"),
-        "unused_namespace_members" => member("unused-namespace-member"),
-        "unused_protected_class_members" => member("unused-protected-class-member"),
-        "unused_store_members" => member("unused-store-member"),
         "unlisted_dependencies" => canonical("unlisted-dependency", &[key.to_owned()]),
         "private_type_leaks" => {
             let (file, rest) = key.split_once(':')?;

@@ -42,7 +42,6 @@ fn create_production_config(root: std::path::PathBuf) -> fallow_config::Resolved
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,

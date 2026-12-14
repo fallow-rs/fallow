@@ -768,10 +768,6 @@ pub struct FallowConfig {
     #[serde(default)]
     pub public_packages: Vec<String>,
 
-    /// Regression options. Store the baseline in a separate file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub regression: Option<RegressionConfig>,
-
     /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
@@ -1215,12 +1211,6 @@ impl AuditWorsened {
         matches!(self, Self::Warn)
     }
 }
-
-/// Reserved regression options.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct RegressionConfig {}
 
 #[expect(
     clippy::trivially_copy_pass_by_ref,

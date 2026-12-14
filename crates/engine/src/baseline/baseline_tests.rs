@@ -31,7 +31,7 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
         &saved,
         root,
         &identity,
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .unwrap();
@@ -88,7 +88,7 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
         &old.to_string(),
         root,
         &identity,
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .unwrap();
@@ -106,7 +106,7 @@ fn prop_baselines_match_repeated_occurrences_and_advisory_staleness() {
         &saved,
         root,
         &identity,
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .unwrap();
@@ -244,7 +244,7 @@ fn dead_code_baseline_applies_to_a_run_with_another_completeness() {
         &saved,
         root,
         &identity(SemanticCompleteness::Unavailable),
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .unwrap();
@@ -263,7 +263,7 @@ fn dead_code_baseline_applies_to_a_run_with_another_completeness() {
             &saved,
             root,
             &SemanticAnalysisIdentity::syntactic(),
-            Default::default(),
+            fallow_output::BaselineMode::default(),
             false,
         ),
         Err(DeadCodeBaselineError::IncompatibleIdentity(vec!["mode"]))
@@ -2020,7 +2020,7 @@ fn a_baseline_with_an_unknown_identity_is_refused() {
         &content,
         &root,
         &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     );
 

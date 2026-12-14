@@ -17,10 +17,10 @@ fn dupes_file(data: &DuplicationBaselineData) -> serde_json::Result<String> {
 }
 fn health_settings() -> BaselineSettings {
     BaselineSettings::health(
-        &Default::default(),
-        Default::default(),
+        &fallow_config::HealthConfig::default(),
+        crate::health::HealthThresholdOverrides::default(),
         false,
-        &Default::default(),
+        &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
     )
 }
 const ROOT: &str = "/project";
@@ -165,7 +165,7 @@ fn dead_code_prune_removes_a_fixed_finding_and_hides_the_same_findings() {
         &new_content,
         root,
         &SemanticAnalysisIdentity::syntactic(),
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .unwrap();
@@ -221,7 +221,7 @@ fn cascade_hidden_findings_keep_their_baseline_entries_fresh() {
         &content,
         Path::new(ROOT),
         &SemanticAnalysisIdentity::syntactic(),
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .unwrap();
@@ -271,7 +271,7 @@ fn cascade_hidden_namespace_escapes_stay_fresh_in_baseline_and_prune() {
         &content,
         Path::new(ROOT),
         &SemanticAnalysisIdentity::syntactic(),
-        Default::default(),
+        fallow_output::BaselineMode::default(),
         false,
     )
     .unwrap();
@@ -367,7 +367,7 @@ fn dupes_prune_removes_whole_rows() {
     let pruned = prune_dupes_baseline(
         &content,
         &current,
-        &BaselineSettings::dupes(&Default::default(), false),
+        &BaselineSettings::dupes(&fallow_config::DuplicatesConfig::default(), false),
     )
     .unwrap();
     assert_eq!(pruned.removed.len(), 1);
@@ -396,7 +396,7 @@ fn dupes_prune_leaves_a_fresh_save_unchanged() {
     let pruned = prune_dupes_baseline(
         &content,
         &report,
-        &BaselineSettings::dupes(&Default::default(), false),
+        &BaselineSettings::dupes(&fallow_config::DuplicatesConfig::default(), false),
     )
     .unwrap();
     assert!(pruned.removed.is_empty());

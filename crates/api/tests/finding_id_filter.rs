@@ -103,9 +103,9 @@ fn a_baseline_makes_the_answer_inconclusive() {
     fs::write(&baseline, {
         let mut section = serde_json::to_value(
             fallow_engine::baseline::BaselineData::from_results_with_identity(
-                &Default::default(),
+                &fallow_types::results::AnalysisResults::default(),
                 root,
-                Default::default(),
+                fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
             ),
         )
         .unwrap();

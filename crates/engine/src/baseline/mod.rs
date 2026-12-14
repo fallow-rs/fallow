@@ -621,9 +621,9 @@ impl HealthBaselineData {
         Self {
             settings: BaselineSettings::health(
                 &fallow_config::HealthConfig::default(),
-                Default::default(),
+                crate::health::HealthThresholdOverrides::default(),
                 false,
-                &Default::default(),
+                &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
             ),
             identity_finding_counts: health_finding_counts(
                 findings,

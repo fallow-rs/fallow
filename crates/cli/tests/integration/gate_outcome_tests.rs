@@ -1155,6 +1155,21 @@ fn assert_scope_projection_agrees(staleness: &Value, expected: &[&str]) {
     );
 }
 
+fn save_production_baseline(command: &str, project: &TempDir, path: &str) {
+    let saved = run(&[
+        command,
+        "--root",
+        root_arg(project),
+        "--format",
+        "json",
+        "--quiet",
+        "--production",
+        "--save-baseline",
+        path,
+    ]);
+    assert!(matches!(saved.code, 0 | 1), "{}", saved.stderr);
+}
+
 #[test]
 fn dead_code_names_every_channel_that_narrowed_the_run() {
     let project = orphan_project(3);
@@ -1198,6 +1213,7 @@ fn dead_code_names_every_channel_that_narrowed_the_run() {
         unscoped["baseline_staleness"]
     );
 
+    save_production_baseline("dead-code", &project, baseline_arg);
     let narrowed = parse_json(&run(&[
         "dead-code",
         "--root",
@@ -1253,6 +1269,7 @@ fn dupes_reports_the_two_channels_that_narrow_its_comparison() {
     ]));
     assert_scope_projection_agrees(&unscoped["baseline_staleness"], &[]);
 
+    save_production_baseline("dupes", &project, baseline_arg);
     let narrowed = parse_json(&run(&[
         "dupes",
         "--root",
@@ -1305,6 +1322,7 @@ fn health_reports_the_coarser_channels_its_predicate_can_see() {
     ]));
     assert_scope_projection_agrees(&unscoped["summary"]["baseline_staleness"], &[]);
 
+    save_production_baseline("health", &project, baseline_arg);
     let narrowed = parse_json(&run(&[
         "health",
         "--root",
