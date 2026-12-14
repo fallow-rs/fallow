@@ -1284,7 +1284,7 @@ pub struct MutationReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<MutationRunnerOutput>,
     /// Test paths outside the static map. Present only with `--reach-audit`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach_audit: Option<MutationReachAudit>,
     /// The result cache. Absent with `--no-cache`, and when no companion
     /// started.
