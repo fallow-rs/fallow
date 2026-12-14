@@ -111,7 +111,12 @@ pub fn suggestion_block_for_issue_line(
     source: &str,
     line: u32,
 ) -> Option<String> {
-    let read = |_: &Path| Ok(source.as_bytes().to_vec());
+    // Review providers replace one line and supply its terminator. Normalize
+    // CRLF for the plan only. A lone CR makes the line number ambiguous.
+    if source.lines().any(|line| line.contains('\r')) {
+        return None;
+    }
+    let read = |_: &Path| Ok(source.replace("\r\n", "\n").into_bytes());
     let results = fallow_types::results::AnalysisResults::default();
     let request = PlanRequest::document(
         Path::new(""),
