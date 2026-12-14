@@ -30,6 +30,8 @@ mod audit_focus;
 mod audit_walkthrough;
 mod base_worktree;
 mod baselines;
+#[cfg(test)]
+mod exit_code_tests;
 #[cfg(feature = "network")]
 mod retry_policy;
 /// Re-exported for integration tests so they hash reusable-cache roots through
@@ -68,8 +70,8 @@ mod discovery_note;
 mod dispatch;
 mod doctor;
 mod dupes;
-mod exit_codes;
 pub mod explain;
+mod ext_dispatch;
 #[cfg(feature = "network")]
 mod feedback;
 #[cfg(not(feature = "network"))]
@@ -86,7 +88,6 @@ mod impact;
 mod init;
 mod inspect;
 mod json_file;
-mod json_style;
 #[cfg(feature = "coverage")]
 mod license;
 mod list;
@@ -155,9 +156,6 @@ mod write_scope;
 
 pub use cli_args::{AuditGateArg, BaselineModeArg, EffortFilter, EmailModeArg, HealthSeverityCli};
 use cli_args::{CacheCli, Cli, Command, CoverageCli, RulePackCli};
-use dispatch::{ResolvedHealthCoverageInputs, dispatch_subcommand};
-/// Structured error output for CLI and JSON formats.
-pub(crate) mod error;
 use cli_format::FormatConfig;
 #[cfg(test)]
 use cli_format::parse_format_arg;
@@ -166,7 +164,10 @@ use cli_startup::{parse_cli_args, run_pre_dispatch_checks, setup_tracing, valida
 #[cfg(test)]
 use cli_telemetry::{TelemetryRun, fallback_failure_reason_for, telemetry_workflow_for_command};
 use cli_telemetry::{record_run_epilogue, start_telemetry_run};
+use dispatch::{ResolvedHealthCoverageInputs, dispatch_subcommand};
 use error::{emit_error, emit_input_error};
+pub(crate) use fallow_output::exit_code as exit_codes;
+pub(crate) use fallow_output::host::{error_emit as error, json_style};
 pub(crate) use runtime_support::build_ownership_resolver;
 pub(crate) use runtime_support::{AnalysisKind, GroupBy};
 #[cfg(test)]
@@ -346,6 +347,7 @@ fn install_spawn_hooks() {
 }
 
 fn install_signal_handlers() {
+    error::set_exit_pending(signal::exit_pending);
     if let Err(err) = signal::install_handlers() {
         use std::io::Write as _;
         let stderr = std::io::stderr();
@@ -442,7 +444,7 @@ fn dispatch_before_analysis(
             }
         )
     ) {
-        return Some(error::coverage_required(fmt.output));
+        return Some(ext_dispatch::missing_coverage(fmt.output));
     }
     if let Some(message) = rejected_option {
         return Some(cli_startup::reject_global_option(cli, fmt, message));
@@ -459,7 +461,7 @@ fn dispatch_before_analysis(
     }
     #[cfg(not(feature = "network"))]
     if cli.allow_remote_extends || matches!(cli.command, Some(Command::Feedback(_))) {
-        return Some(error::network_required(fmt.output));
+        return Some(ext_dispatch::missing_network(fmt.output));
     }
     #[cfg(feature = "network")]
     if let Some(Command::Feedback(args)) = &cli.command {
@@ -888,7 +890,10 @@ fn dispatch_and_finalize(
     // Set up the report-file sink before dispatch so rendering lands in the file;
     // progress and the confirmation stay on stderr. `fallow mutation` opens the
     // file itself after the run, so the file never makes the worktree dirty.
-    let deferred_output = matches!(command, Some(Command::Mutation { .. }));
+    let deferred_output = matches!(
+        command,
+        Some(Command::Mutation { .. } | Command::Extension(_))
+    );
     let output_file = cli.output_file.as_deref().filter(|_| !deferred_output);
     if let Some(path) = output_file
         && let Err(code) = redirect_report_to_file(path, output)

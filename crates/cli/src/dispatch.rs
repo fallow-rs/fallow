@@ -100,6 +100,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
     let output = dispatch.output;
     let quiet = dispatch.quiet;
     match command {
+        Command::Extension(argv) => crate::ext_dispatch::dispatch(argv, dispatch),
         check @ Command::Check { .. } => dispatch_check_command(check, dispatch),
         architecture @ Command::Architecture { .. } => {
             dispatch_architecture_command(architecture, dispatch)
@@ -175,7 +176,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             subcommand: plan @ CiCli::PlanPrComment { .. },
         } => crate::ci_plan::run(plan, output, dispatch.json_style),
         #[cfg(not(feature = "network"))]
-        Command::Ci { .. } => crate::error::network_required(output),
+        Command::Ci { .. } => crate::ext_dispatch::missing_network(output),
         #[cfg(feature = "network")]
         Command::Ci { subcommand } => {
             ci::run(map_ci_subcommand(subcommand), output, dispatch.json_style)
@@ -274,7 +275,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         }
         #[cfg(not(feature = "coverage"))]
         Command::License { .. } | Command::Cloud { .. } | Command::Coverage { .. } => {
-            crate::error::coverage_required(output)
+            crate::ext_dispatch::missing_coverage(output)
         }
         Command::Telemetry { .. } | Command::Feedback(_) => unreachable!("handled before dispatch"),
         #[cfg(feature = "coverage")]

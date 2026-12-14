@@ -29,6 +29,31 @@ pub struct HostPaths {
     pub search_path: Option<OsString>,
 }
 
+/// Select the host variables that a signed extension may inherit.
+#[cfg(feature = "extension")]
+pub fn extension_env(exact: &[&str], prefixes: &[&str]) -> Vec<(OsString, OsString)> {
+    fn matches(left: &[u8], right: &str) -> bool {
+        if cfg!(windows) {
+            left.eq_ignore_ascii_case(right.as_bytes())
+        } else {
+            left == right.as_bytes()
+        }
+    }
+
+    std::env::vars_os()
+        .filter(|(name, _)| {
+            let name = name.as_encoded_bytes();
+            exact.iter().any(|key| matches(name, key))
+                || prefixes.iter().any(|prefix| {
+                    !prefix.is_empty()
+                        && name
+                            .get(..prefix.len())
+                            .is_some_and(|start| matches(start, prefix))
+                })
+        })
+        .collect()
+}
+
 impl HostPaths {
     /// Read the host paths from the environment of this process.
     #[must_use]

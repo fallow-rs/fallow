@@ -52,7 +52,7 @@ pub(super) fn dispatch_type_aware_command(
             json_style: dispatch.json_style,
         }),
         #[cfg(not(feature = "network"))]
-        TypeAwareCli::Setup { .. } => crate::error::network_required(dispatch.output),
+        TypeAwareCli::Setup { .. } => crate::ext_dispatch::missing_network(dispatch.output),
         TypeAwareCli::Status => {
             let status = fallow_api::type_aware_status(dispatch.root);
             match dispatch.output {

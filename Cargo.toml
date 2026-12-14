@@ -499,6 +499,22 @@ deny = [
 owner = "fallow-api"
 
 [[workspace.metadata.fallow.boundaries.sources]]
+rule = "extensions-through-ext-dispatch"
+paths = ["crates/cli/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src"]
+deny = ["extension::discover(", "interactive_command(", "interactive_command_with_env(", "ExtensionClient::spawn", "Ed25519Verifier::new("]
+scope = "production"
+message = "{path} starts an extension directly. Call crate::ext_dispatch::run, find or provider_exchange"
+allow = [
+    { path = "crates/cli/src/ext_dispatch.rs", max = 4 },
+]
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "host-helpers-owned-by-output"
+paths = ["crates/cli/src"]
+deny = ["mod json_style", "mod colorize", "fn emit_error_with_hint", "fn network_required", "fn coverage_required"]
+message = "{path} defines a host helper that fallow_output::host owns"
+
+[[workspace.metadata.fallow.boundaries.sources]]
 rule = "process-tree-owned-by-process-crate"
 paths = ["crates/cli/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src"]
 deny = [

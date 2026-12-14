@@ -2,17 +2,13 @@
 //! search path cannot select the extension.
 
 use std::process::ExitCode;
-use std::time::Duration;
 
 use fallow_api::ProgrammaticError;
 use fallow_config::OutputFormat;
 use fallow_engine::programmatic::mutation::{
     MutationTestRunPreparation, Operation, Request, Response, RunOptions,
 };
-use fallow_process::extension::wire::{ControlFrame, Frame};
-use fallow_process::extension::{
-    ClientOptions, Ed25519Verifier, ExtensionClient, PROTOCOL_VERSION, VerifiedExtension, discover,
-};
+use fallow_process::extension::{ClientOptions, ExtensionEnv, VerifiedExtension};
 use serde_json::Value;
 
 #[path = "mutation_options.rs"]
@@ -25,31 +21,9 @@ type MutationRunOptions = RunOptions<Option<Vec<String>>, Vec<Value>>;
 
 const HINT: &str =
     "Rebuild with --features mutation or install the signed fallow-mutation extension";
-const REQUEST_ID: u64 = 1;
 
 pub fn installed() -> Result<VerifiedExtension, ProgrammaticError> {
-    let host = std::env::current_exe().map_err(extension_error)?;
-    let verifier =
-        Ed25519Verifier::new(fallow_api::type_aware_setup::release_signing_keys().ed25519);
-    find_extension(&host, &verifier)
-}
-
-fn find_extension(
-    host: &std::path::Path,
-    verifier: &Ed25519Verifier,
-) -> Result<VerifiedExtension, ProgrammaticError> {
-    discover(host, None, verifier)
-        .map_err(extension_error)?
-        .into_iter()
-        .find(|extension| {
-            let manifest = extension.manifest();
-            manifest.extension_name == "fallow-mutation"
-                && manifest
-                    .reserved_commands
-                    .iter()
-                    .any(|name| name == "mutation")
-        })
-        .ok_or_else(|| extension_error("No signed fallow-mutation extension was found"))
+    crate::ext_dispatch::find("fallow-mutation", "mutation").map_err(extension_error)
 }
 
 fn extension_error(error: impl std::fmt::Display) -> ProgrammaticError {
@@ -58,80 +32,23 @@ fn extension_error(error: impl std::fmt::Display) -> ProgrammaticError {
         .with_help(HINT)
 }
 
-fn receive(client: &mut ExtensionClient) -> Result<Response, ProgrammaticError> {
-    let mut stream = None;
-    let mut verified = false;
-    loop {
-        let frame = client
-            .receive(Duration::from_hours(24))
-            .map_err(extension_error)?;
-        match frame {
-            Frame::Control(ControlFrame::BinaryStart { stream_id: 1, .. }) if stream.is_none() => {
-                stream = Some(Vec::new());
-            }
-            Frame::BinaryChunk {
-                stream_id: 1,
-                payload,
-                ..
-            } => {
-                stream
-                    .as_mut()
-                    .ok_or_else(|| extension_error("Missing binary stream"))?
-                    .extend(payload);
-            }
-            Frame::Control(ControlFrame::BinaryEnd { stream_id: 1, .. }) => verified = true,
-            Frame::Control(ControlFrame::Response {
-                request_id: REQUEST_ID,
-                payload,
-                ..
-            }) => {
-                let result = if let Some(bytes) = stream {
-                    if !verified || payload != serde_json::json!({"stream_id":1}) {
-                        return Err(extension_error("Invalid mutation report stream"));
-                    }
-                    serde_json::from_slice(&bytes)
-                } else {
-                    serde_json::from_value(payload)
-                };
-                return result.map_err(extension_error)?;
-            }
-            Frame::Control(ControlFrame::Error { message, .. }) => {
-                return Err(extension_error(message));
-            }
-            _ => return Err(extension_error("Unexpected mutation extension frame")),
-        }
-    }
-}
-
 fn invoke(
     extension: &VerifiedExtension,
-    request: Request<MutationRunOptions>,
+    request: &Request<MutationRunOptions>,
 ) -> Result<Response, ProgrammaticError> {
-    let payload = serde_json::to_value(request).map_err(extension_error)?;
-    let paths = fallow_process::HostPaths::from_env();
-    let mut client = ExtensionClient::spawn_with_search_path(
+    let request = serde_json::to_vec(request).map_err(extension_error)?;
+    let bytes = crate::ext_dispatch::provider_exchange(
         extension,
-        &[],
+        "mutation",
+        &request,
         ClientOptions {
+            env: ExtensionEnv::from_host(&["PATH"], &[]),
             max_stream_bytes: 256 * 1024 * 1024,
             ..ClientOptions::default()
         },
-        paths.search_path.as_deref(),
     )
     .map_err(extension_error)?;
-    let sent = client.send(
-        Frame::Control(ControlFrame::Request {
-            protocol_version: PROTOCOL_VERSION,
-            request_id: REQUEST_ID,
-            payload,
-        }),
-        Duration::from_secs(10),
-    );
-    let response = sent
-        .map_err(extension_error)
-        .and_then(|()| receive(&mut client));
-    let _ = client.cancel();
-    response
+    serde_json::from_slice(&bytes).map_err(extension_error)
 }
 
 fn operation(input: &MutationCliInput<'_>) -> Result<Operation, ProgrammaticError> {
@@ -197,7 +114,7 @@ fn execute(
         min_coverage: min_coverage(input)?,
         report_only: crate::gates::report_only(),
     };
-    invoke(extension, request).map_err(|error| diff::contextualize(error, patch.as_ref()))
+    invoke(extension, &request).map_err(|error| diff::contextualize(error, patch.as_ref()))
 }
 
 pub fn prepare(
@@ -260,59 +177,4 @@ pub fn run(input: &MutationCliInput<'_>, extension: &VerifiedExtension) -> ExitC
         return code;
     }
     ExitCode::from(response.exit_code)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ed25519_dalek::{Signer as _, SigningKey};
-    use fallow_process::extension::ExtensionManifest;
-    use std::fs;
-
-    #[test]
-    fn only_a_signed_sibling_can_claim_mutation() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
-        }
-        let binary = dir.path().join("fallow-mutation.exe");
-        let host = dir.path().join("fallow.exe");
-        let path = dir.path().join("mutation.fallow-extension.json");
-        let key = SigningKey::from_bytes(&[7; 32]);
-        let verifier = Ed25519Verifier::new(key.verifying_key().to_bytes());
-        for file in [&host, &binary] {
-            fs::write(file, b"abc")?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                fs::set_permissions(file, fs::Permissions::from_mode(0o700))?;
-            }
-        }
-        let missing = find_extension(&host, &verifier).expect_err("no manifest");
-        assert_eq!(missing.exit_code, 2);
-        assert_eq!(missing.help.as_deref(), Some(HINT));
-        let mut manifest = ExtensionManifest {
-            schema_version: 1,
-            extension_name: "fallow-mutation".into(),
-            reserved_commands: vec!["mutation".into()],
-            binary_rel_path: "fallow-mutation.exe".into(),
-            binary_sha256: crate::mutation_inspect::sha256_hex(b"abc"),
-            protocol_version: PROTOCOL_VERSION,
-            signature: String::new(),
-        };
-        manifest.signature = format!("{:x}", key.sign(&manifest.canonical_payload()?));
-        fs::write(&path, serde_json::to_vec(&manifest)?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-        }
-        find_extension(&host, &verifier)?;
-        manifest.reserved_commands.push("extra".into());
-        fs::write(&path, serde_json::to_vec(&manifest)?)?;
-        assert!(find_extension(&host, &verifier).is_err());
-        Ok(())
-    }
 }

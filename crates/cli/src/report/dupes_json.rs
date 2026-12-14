@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn streamed_dupes_json_matches_dom_document_byte_for_byte() {
-        let _guard = sink::test_guard();
+        let _guard = crate::report::sink_test_guard();
         let root = Path::new("/project");
         let report = sample_report(root);
 

@@ -41,7 +41,7 @@ pub mod coverage {
         _: Option<f64>,
         output: fallow_config::OutputFormat,
     ) -> Result<fallow_engine::health::RuntimeCoverageOptions, std::process::ExitCode> {
-        Err(crate::error::coverage_required(output))
+        Err(crate::ext_dispatch::missing_coverage(output))
     }
 }
 

@@ -84,7 +84,7 @@ fallow-engine = { workspace = true, default-features = false }
 fallow-io = { workspace = true }
 fallow-mutation = { workspace = true, optional = true }
 fallow-config = { workspace = true }
-fallow-output = { workspace = true }
+fallow-output = { workspace = true, features = ["host-color"] }
 fallow-process = { workspace = true, features = ["extension"] }
 fallow-security = { workspace = true }
 fallow-types = { workspace = true }

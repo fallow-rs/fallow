@@ -215,7 +215,7 @@ fn elide_common_prefix_partial_filename_match_not_stripped() {
 
 #[test]
 fn emit_json_returns_success_for_valid_value() {
-    let _guard = sink::test_guard();
+    let _guard = crate::report::sink_test_guard();
     let value = serde_json::json!({"key": "value"});
     let code = emit_json(&value, "test");
     assert_eq!(code, ExitCode::SUCCESS);

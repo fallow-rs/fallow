@@ -99,21 +99,16 @@ pub fn dispatch(
 
 #[cfg(not(feature = "viz"))]
 fn discover_renderer(output: OutputFormat) -> Result<fallow_viz::Renderer, ExitCode> {
-    let key = fallow_api::type_aware_setup::release_signing_keys().ed25519;
-    let result = std::env::current_exe()
-        .map_err(|e| e.to_string())
-        .and_then(|host| fallow_viz::Renderer::discover(&host, &key).map_err(|e| e.to_string()));
-    let message = match result {
-        Ok(Some(renderer)) => return Ok(renderer),
-        Ok(None) => "No signed fallow-viz extension was found.".to_owned(),
-        Err(error) => format!("Cannot verify fallow-viz: {error}"),
-    };
-    Err(crate::error::emit_error_with_hint(
-        &message,
-        "Install the signed fallow-viz extension beside fallow or rebuild fallow-cli with `--features viz`.",
-        crate::exit_codes::INVALID_INPUT,
-        output,
-    ))
+    crate::ext_dispatch::find("fallow-viz", "viz")
+        .map(fallow_viz::Renderer::new)
+        .map_err(|error| {
+            crate::error::emit_error_with_hint(
+                &error.message,
+                "Install the signed fallow-viz extension beside fallow or rebuild fallow-cli with `--features viz`.",
+                crate::exit_codes::INVALID_INPUT,
+                output,
+            )
+        })
 }
 
 fn run_viz(

@@ -88,7 +88,7 @@ fn dispatch_inspect_command(
     } = flags;
     #[cfg(not(feature = "coverage"))]
     if cloud || repo.is_some() {
-        return crate::error::coverage_required(dispatch.output);
+        return crate::ext_dispatch::missing_coverage(dispatch.output);
     }
     let target = match (file, symbol) {
         (Some(file), None) => inspect::InspectTarget::File { file },

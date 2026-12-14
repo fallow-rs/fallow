@@ -472,18 +472,43 @@ struct ParsedCommandLine {
 /// Parse argv like `Cli::try_parse`, and also read the deprecated options of
 /// the command line.
 fn parse_command_line() -> Result<ParsedCommandLine, clap::Error> {
+    parse_host_args(
+        std::env::args_os().collect(),
+        crate::ext_dispatch::EXTENSION_COMMANDS,
+    )
+}
+
+fn parse_host_args(
+    mut argv: Vec<std::ffi::OsString>,
+    extensions: &[crate::ext_dispatch::ExtensionCommand],
+) -> Result<ParsedCommandLine, clap::Error> {
     use clap::{CommandFactory, FromArgMatches};
     let root = Cli::command();
-    if let Some(name) =
-        first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
-        && let Some(replacement) = removed_command(&name)
+    let mut tokens = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
+    let first = first_subcommand_token(&mut tokens);
+    if let Some(name) = &first
+        && let Some(replacement) = removed_command(name)
     {
         return Err(clap::Error::raw(
             clap::error::ErrorKind::InvalidSubcommand,
             format!("`fallow {name}` was removed. {replacement}"),
         ));
     }
-    let mut matches = root.clone().try_get_matches().map_err(migration_error)?;
+    // The optional PATH positional takes priority over clap's external
+    // fallback. Split only at a registered command, before parsing its flags.
+    let extension = if first
+        .as_ref()
+        .is_some_and(|name| extensions.iter().any(|row| row.name == name))
+    {
+        let start = argv.len() - tokens.len() - 1;
+        Some(argv.split_off(start))
+    } else {
+        None
+    };
+    let mut matches = root
+        .clone()
+        .try_get_matches_from(argv)
+        .map_err(migration_error)?;
     // A global option can appear between a family and its target. Only
     // options local to the parent select a different operation.
     if let Some((family @ ("trace" | "schema"), parent)) = matches.subcommand()
@@ -506,8 +531,26 @@ fn parse_command_line() -> Result<ParsedCommandLine, clap::Error> {
     }
     let deprecated = crate::schema::deprecations::options_on_command_line(&root, &matches);
     let checked = matches.clone();
-    let cli =
+    let mut cli =
         Cli::from_arg_matches_mut(&mut matches).map_err(|err| err.format(&mut root.clone()))?;
+    if let Some(args) = extension {
+        cli.command = Some(Command::Extension(args));
+    } else if let Some(Command::Extension(args)) = &cli.command {
+        // A second positional after PATH cannot select a command.
+        return Err(crate::ext_dispatch::unknown(&args[0].to_string_lossy()));
+    } else if cli.command.is_none()
+        && let Some(path) = &cli.path
+        && let Some(name) = first
+        && path.file_name() == Some(path.as_os_str())
+        && path.extension().is_none()
+        && !path.exists()
+        && !cli
+            .root
+            .as_ref()
+            .is_some_and(|root| root.join(path).exists())
+    {
+        return Err(crate::ext_dispatch::unknown(&name));
+    }
     Ok(ParsedCommandLine {
         cli,
         deprecated,
@@ -1112,6 +1155,28 @@ mod tests {
             .chain(args.iter().copied())
             .map(str::to_string)
             .collect()
+    }
+
+    #[test]
+    fn ext_dispatch_keeps_the_command_and_its_raw_arguments() {
+        let commands = [crate::ext_dispatch::ExtensionCommand {
+            name: "example",
+            extension: "fallow-example",
+            about: "Example",
+            install_hint: "Install fallow-example",
+        }];
+        let args = [
+            "fallow", "--root", "example", "example", "--help", "--", "-q",
+        ];
+        let parsed =
+            parse_host_args(args.map(Into::into).to_vec(), &commands).expect("host arguments");
+        assert_eq!(parsed.cli.root.as_deref(), Some(Path::new("example")));
+        let Some(Command::Extension(raw)) = parsed.cli.command else {
+            panic!("expected an extension")
+        };
+        assert_eq!(raw, &args[3..]);
+        let paths = ["fallow", "--", "path", "example"];
+        assert!(parse_host_args(paths.map(Into::into).to_vec(), &commands).is_err());
     }
 
     #[test]

@@ -1,11 +1,9 @@
 use std::io;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use fallow_process::extension::wire::{ControlFrame, Frame};
 use fallow_process::extension::{
-    ClientOptions, Ed25519Verifier, ExtensionClient, ExtensionTrustError, PROTOCOL_VERSION,
-    VerifiedExtension, discover,
+    ClientOptions, ExtensionClient, PROTOCOL_VERSION, VerifiedExtension,
 };
 
 use crate::{Format, stream};
@@ -14,17 +12,10 @@ use crate::{Format, stream};
 pub struct Renderer(VerifiedExtension);
 
 impl Renderer {
-    /// Search only the directory of the host executable.
-    pub fn discover(host: &Path, key: &[u8; 32]) -> Result<Option<Self>, ExtensionTrustError> {
-        let extensions = discover(host, None, &Ed25519Verifier::new(*key))?;
-        Ok(extensions
-            .into_iter()
-            .find(|extension| {
-                let manifest = extension.manifest();
-                manifest.extension_name == "fallow-viz"
-                    && manifest.reserved_commands.iter().any(|name| name == "viz")
-            })
-            .map(Self))
+    /// Use the signed viz provider selected by the command host.
+    #[must_use]
+    pub fn new(extension: VerifiedExtension) -> Self {
+        Self(extension)
     }
 
     /// Run one request. A failed transfer must also stop the child.

@@ -1,0 +1,49 @@
+//! JSON presentation for host reports.
+use serde::{Deserialize, Serialize};
+
+/// Presentation of a JSON document.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum JsonStyle {
+    #[default]
+    /// Write one line.
+    Compact,
+    /// Indent nested values.
+    Pretty,
+    /// The `--lean` profile. The document goes through the lean pass in
+    /// [`crate::apply_lean_profile`] before it is written.
+    Lean(LeanStyle),
+}
+
+/// Options of the `--lean` profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LeanStyle {
+    /// `--pretty` was also given.
+    pub pretty: bool,
+    /// Maximum rows per health table. `None` keeps every row (`--full-tables`).
+    pub table_cap: Option<usize>,
+}
+
+impl JsonStyle {
+    /// Apply the requested presentation and the report wire format.
+    pub fn serialize<T: Serialize + ?Sized>(self, value: &T) -> Result<String, serde_json::Error> {
+        let mut document = serde_json::to_value(value)?;
+        if let Self::Lean(lean) = self {
+            crate::apply_lean_profile(&mut document, lean.table_cap);
+        }
+        if document.get("kind").is_some()
+            || document.get("schema_version").is_some()
+            || document.get("fixes").is_some()
+            || document.get("error") == Some(&serde_json::Value::Bool(true))
+        {
+            document = crate::wire::into_report(document);
+        }
+        if matches!(
+            self,
+            Self::Pretty | Self::Lean(LeanStyle { pretty: true, .. })
+        ) {
+            serde_json::to_string_pretty(&document)
+        } else {
+            serde_json::to_string(&document)
+        }
+    }
+}

@@ -50,6 +50,7 @@ mod doctor;
 mod dupes;
 pub mod dupes_output;
 mod entry_weight;
+pub mod exit_code;
 mod feature_flags;
 mod finding_id_query;
 mod fix;
@@ -76,6 +77,7 @@ mod health_shallow_directories;
 mod health_targets;
 mod health_trends;
 mod health_vital_signs;
+pub mod host;
 mod impact;
 mod inspect_envelopes;
 mod issue_contract;
@@ -140,6 +142,7 @@ mod pr_decision;
 mod pr_details;
 mod pr_status;
 mod pr_summary;
+mod programmatic_error;
 mod report_contract;
 mod request_outcomes;
 mod resolved_run_view;
@@ -296,7 +299,6 @@ pub use entry_weight::{
     EntryWeightListing, EntryWeightOutput, EntryWeightRegression, EntryWeightUnit,
 };
 pub use fallow_report_protocol::ErrorOutput;
-pub use fallow_report_protocol::exit_code;
 pub use fallow_types::display_text::{display_line, display_path, display_text, shell_word};
 pub use fallow_types::envelope;
 pub use fallow_types::output;
@@ -525,6 +527,7 @@ pub use pr_decision::{
 pub use pr_details::{PR_DETAILS_SCHEMA, PrDetailsArtifact, PrDetailsRow, PrDetailsSection};
 pub use pr_status::{PrStatusContext, PrStatusMode, pr_status_contexts_with_mode};
 pub use pr_summary::PrCommentLayout;
+pub use programmatic_error::ProgrammaticError;
 pub use report_contract::{
     COVERAGE_ANALYZE_DOCS, COVERAGE_SETUP_DOCS, DUPES_DOCS, HEALTH_DOCS, SecurityRuleMeta,
     coverage_analyze_meta, coverage_setup_meta, dupes_meta, health_meta, security_meta,

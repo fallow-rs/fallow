@@ -1,13 +1,11 @@
-use clap::CommandFactory;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
 use super::super::exit_code_table::COMMAND_EXIT_CODES;
 use super::*;
-use crate::Cli;
 
 fn reference() -> Value {
-    build_cli_reference(&Cli::command())
+    build_cli_reference(&crate::ext_dispatch::reference_command())
 }
 
 /// Every command of the document, at each depth, by its path.
@@ -47,7 +45,7 @@ fn clap_commands() -> Vec<(String, Vec<String>)> {
             walk(sub, &sub_path, out);
         }
     }
-    let mut root = Cli::command();
+    let mut root = crate::ext_dispatch::reference_command();
     root.build();
     let mut out = Vec::new();
     walk(&root, "", &mut out);
@@ -271,7 +269,7 @@ fn a_command_flag_does_not_negate_a_global_option_with_a_value() {
 
 #[test]
 fn hidden_commands_stay_in_the_reference() {
-    let mut root = Cli::command();
+    let mut root = crate::ext_dispatch::reference_command();
     root.build();
     let hidden: Vec<&str> = root
         .get_subcommands()
@@ -458,7 +456,7 @@ fn clap_hidden_flags() -> Vec<(String, String, bool)> {
             walk(sub, &sub_path, out);
         }
     }
-    let mut root = Cli::command();
+    let mut root = crate::ext_dispatch::reference_command();
     root.build();
     let mut out = Vec::new();
     walk(&root, "", &mut out);
@@ -773,7 +771,7 @@ fn command_option<'a>(
 /// skill reference can render the full text (issue #4856).
 #[test]
 fn build_arg_schema_includes_long_description_only_for_long_help() {
-    let cmd = Cli::command();
+    let cmd = crate::ext_dispatch::reference_command();
     let max_file_size = cmd
         .get_arguments()
         .find(|a| a.get_long() == Some("max-file-size"))

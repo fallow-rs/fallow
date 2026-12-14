@@ -107,7 +107,7 @@ pub const TOP_LEVEL_AFTER_LONG_HELP: &str = concat!(
     disable_version_flag = true,
     help_template = TOP_LEVEL_HELP_TEMPLATE,
     after_help = TOP_LEVEL_AFTER_HELP,
-    after_long_help = TOP_LEVEL_AFTER_LONG_HELP
+    after_long_help = crate::ext_dispatch::long_help()
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -150,7 +150,7 @@ pub struct Cli {
     pub format: Format,
 
     #[command(flatten)]
-    pub json: crate::json_style::JsonPresentationArgs,
+    pub json: JsonPresentationArgs,
 
     /// Suppress progress output. On `audit`, print only actionable findings.
     #[arg(short, long, global = true, help_heading = "Output")]
@@ -641,4 +641,28 @@ pub struct Cli {
         help_heading = "Performance"
     )]
     pub performance: bool,
+}
+
+/// Global flags that change how the JSON document is written.
+#[derive(clap::Args, Clone, Copy, Debug, Default)]
+pub struct JsonPresentationArgs {
+    /// Indent JSON output for readability. Requires JSON output.
+    #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
+    pub pretty: bool,
+
+    /// Compact JSON output for dead-code, health, and combined reports by omitting empty arrays and zero summary counts, grouping workspace diagnostics, capping health tables, and moving repeated action text to `_meta.actions`. Exits with code 2 on unsupported commands or non-JSON output.
+    ///
+    /// Run without `--lean` for the full diagnostic list and uncapped tables.
+    #[arg(hide_short_help = true, long, global = true, help_heading = "Output")]
+    pub lean: bool,
+
+    /// With `--lean`, keep all rows in health tables (`hotspots`, `file_scores`, `large_functions`).
+    #[arg(
+        hide_short_help = true,
+        long,
+        global = true,
+        requires = "lean",
+        help_heading = "Output"
+    )]
+    pub full_tables: bool,
 }
