@@ -20,13 +20,13 @@ use rustc_hash::FxHashSet;
 /// one declaration of kind `ImportSpecifier`, `ImportDefaultSpecifier` or
 /// `ImportNamespaceSpecifier`, and not type-only.
 pub fn admitted_import_symbol(semantic: &Semantic<'_>, import: &ImportInfo) -> Option<SymbolId> {
-    if import.is_type_only || import.local_name.is_empty() {
+    if import.is_type_only || import.local_name().is_empty() {
         return None;
     }
     let scoping = semantic.scoping();
     let symbol = scoping.get_binding(
         scoping.root_scope_id(),
-        oxc_str::Ident::from(import.local_name.as_str()),
+        oxc_str::Ident::from(import.local_name()),
     )?;
     let mut declarations = scoping.symbol_declarations(symbol);
     let declaration = declarations.next()?;
@@ -97,8 +97,8 @@ pub fn collect(
 /// Whether the module exports the top-level declarator `name` as a value.
 fn exports_value(exports: &[ExportInfo], name: &str) -> bool {
     exports.iter().any(|export| {
-        !export.is_type_only
-            && match &export.local_name {
+        !export.is_type_only()
+            && match export.local_name() {
                 Some(local) => local == name,
                 None => export.name.matches_str(name),
             }

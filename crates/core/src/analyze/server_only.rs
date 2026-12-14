@@ -187,7 +187,7 @@ fn is_server_only_import(import: &ImportInfo) -> bool {
     }
     // A named (`import { cookies }`) or namespace (`import * as h`) import of
     // `next/headers`. A bare side-effect import does not match.
-    import.source == NEXT_HEADERS_SOURCE && is_next_headers_server_import(&import.imported_name)
+    import.source == NEXT_HEADERS_SOURCE && is_next_headers_server_import(import.imported_name())
 }
 
 /// Whether an import binding from `next/headers` names a server-only API. A
@@ -195,9 +195,9 @@ fn is_server_only_import(import: &ImportInfo) -> bool {
 /// import (`import * as headers from "next/headers"`) matches conservatively
 /// because any member access could be a server-only API. A side-effect or
 /// default import does not match.
-fn is_next_headers_server_import(name: &ImportedName) -> bool {
+fn is_next_headers_server_import(name: ImportedName<&str>) -> bool {
     match name {
-        ImportedName::Named(named) => NEXT_HEADERS_SERVER_NAMES.contains(&named.as_str()),
+        ImportedName::Named(named) => NEXT_HEADERS_SERVER_NAMES.contains(&named),
         ImportedName::Namespace => true,
         ImportedName::Default | ImportedName::SideEffect => false,
     }
@@ -215,17 +215,13 @@ mod tests {
 
     fn module_with_import(source: &str, imported: ImportedName) -> ModuleInfo {
         let mut module = empty_module();
-        module.imports.push(ImportInfo {
-            source: source.to_string(),
-            imported_name: imported,
-            local_name: "x".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::new(0, 10),
-            source_span: oxc_span::Span::new(0, 10),
-            statement_span: oxc_span::Span::default(),
-        });
+        module.imports.push(
+            ImportInfo::new(source.to_string(), imported, "x".to_string()).with_spans(
+                oxc_span::Span::new(0, 10),
+                oxc_span::Span::new(0, 10),
+                oxc_span::Span::default(),
+            ),
+        );
         module
     }
 

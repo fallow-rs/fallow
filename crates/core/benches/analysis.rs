@@ -462,7 +462,7 @@ fn empty_resolved_module(
 fn create_namespace_re_export_input() -> ReExportInput {
     use fallow_core::discover::{DiscoveredFile, FileId};
     use fallow_core::extract::{
-        ExportInfo, ExportName, ImportInfo, ImportedName, MemberAccess, ReExportInfo, VisibilityTag,
+        ExportInfo, ImportInfo, ImportedName, MemberAccess, ReExportInfo, VisibilityTag,
     };
     use fallow_core::resolve::{ResolveResult, ResolvedImport, ResolvedReExport};
 
@@ -486,18 +486,12 @@ fn create_namespace_re_export_input() -> ReExportInput {
         let path = PathBuf::from(format!("/project/src/target-{target}.ts"));
         let mut module = empty_resolved_module(FileId(target), path.clone());
         module.exports = (0..NAMESPACE_EXPORTS_PER_TARGET)
-            .map(|member| ExportInfo {
-                name: ExportName::Named(format!("member{member}")),
-                local_name: Some(format!("member{member}")),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(member * 10, member * 10 + 5),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
+            .map(|member| {
+                ExportInfo::named(
+                    format!("member{member}"),
+                    false,
+                    oxc_span::Span::new(member * 10, member * 10 + 5),
+                )
             })
             .collect();
         push_file(target, path, module);
@@ -552,17 +546,16 @@ fn create_namespace_re_export_input() -> ReExportInput {
             let local_name = format!("namespace{target}");
             let mut module = empty_resolved_module(FileId(id), path.clone());
             module.resolved_imports.push(ResolvedImport {
-                info: ImportInfo {
-                    source: format!("./outer-{target}"),
-                    imported_name: ImportedName::Named(format!("PublicNs{target}")),
-                    local_name: local_name.clone(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    format!("./outer-{target}"),
+                    ImportedName::Named(format!("PublicNs{target}")),
+                    local_name.clone(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(outer_start + target)),
             });
             if consumer == 0 {
@@ -606,21 +599,11 @@ const EFFECTIVE_EXPORT_DEPTH: u32 = 16;
 const EFFECTIVE_EXPORT_FAN_IN: u32 = 16;
 
 fn effective_export_info(name: &str, slot: u32) -> fallow_core::extract::ExportInfo {
-    use fallow_core::extract::{ExportName, VisibilityTag};
-
-    fallow_core::extract::ExportInfo {
-        name: ExportName::Named(name.to_string()),
-        local_name: Some(name.to_string()),
-        is_type_only: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(slot * 10, slot * 10 + 5),
-        members: vec![],
-        is_side_effect_used: false,
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
-    }
+    fallow_core::extract::ExportInfo::named(
+        name.to_string(),
+        false,
+        oxc_span::Span::new(slot * 10, slot * 10 + 5),
+    )
 }
 
 fn star_re_export(source: fallow_core::discover::FileId) -> fallow_core::resolve::ResolvedReExport {
@@ -774,7 +757,7 @@ fn effective_export_cache_round_trip(c: &mut Criterion) {
 fn create_namespace_object_alias_input() -> ReExportInput {
     use fallow_core::discover::{DiscoveredFile, FileId};
     use fallow_core::extract::{
-        ExportInfo, ExportName, ImportInfo, ImportedName, MemberAccess, ReExportInfo, VisibilityTag,
+        ExportInfo, ImportInfo, ImportedName, MemberAccess, ReExportInfo, VisibilityTag,
     };
     use fallow_core::resolve::{ResolveResult, ResolvedImport, ResolvedReExport};
     use fallow_types::extract::NamespaceObjectAlias;
@@ -799,18 +782,12 @@ fn create_namespace_object_alias_input() -> ReExportInput {
         let path = PathBuf::from(format!("/project/src/alias-target-{target}.ts"));
         let mut module = empty_resolved_module(FileId(target), path.clone());
         module.exports = (0..NAMESPACE_EXPORTS_PER_TARGET)
-            .map(|member| ExportInfo {
-                name: ExportName::Named(format!("member{member}")),
-                local_name: Some(format!("member{member}")),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(member * 10, member * 10 + 5),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
+            .map(|member| {
+                ExportInfo::named(
+                    format!("member{member}"),
+                    false,
+                    oxc_span::Span::new(member * 10, member * 10 + 5),
+                )
             })
             .collect();
         push_file(target, path, module);
@@ -822,17 +799,16 @@ fn create_namespace_object_alias_input() -> ReExportInput {
         let namespace_local = format!("namespace{target}");
         let mut module = empty_resolved_module(FileId(id), path.clone());
         module.resolved_imports.push(ResolvedImport {
-            info: ImportInfo {
-                source: format!("./alias-target-{target}"),
-                imported_name: ImportedName::Namespace,
-                local_name: namespace_local.clone(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                format!("./alias-target-{target}"),
+                ImportedName::Namespace,
+                namespace_local.clone(),
+            )
+            .with_spans(
+                oxc_span::Span::new(0, 10),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::InternalModule(FileId(target)),
         });
         module.namespace_object_aliases.push(NamespaceObjectAlias {
@@ -873,17 +849,16 @@ fn create_namespace_object_alias_input() -> ReExportInput {
             let local_name = format!("api{target}");
             let mut module = empty_resolved_module(FileId(id), path.clone());
             module.resolved_imports.push(ResolvedImport {
-                info: ImportInfo {
-                    source: format!("./alias-outer-{target}"),
-                    imported_name: ImportedName::Named(format!("PublicApi{target}")),
-                    local_name: local_name.clone(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    format!("./alias-outer-{target}"),
+                    ImportedName::Named(format!("PublicApi{target}")),
+                    local_name.clone(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(outer_start + target)),
             });
             module.member_accesses = vec![MemberAccess {
@@ -928,9 +903,7 @@ fn namespace_object_alias_propagation(c: &mut Criterion) {
 )]
 fn create_re_export_input() -> ReExportInput {
     use fallow_core::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use fallow_core::extract::{
-        ExportInfo, ExportName, ImportInfo, ImportedName, ReExportInfo, VisibilityTag,
-    };
+    use fallow_core::extract::{ExportInfo, ImportInfo, ImportedName, ReExportInfo, VisibilityTag};
     use fallow_core::resolve::{ResolveResult, ResolvedImport, ResolvedModule, ResolvedReExport};
 
     let source_count = 20;
@@ -954,17 +927,16 @@ fn create_re_export_input() -> ReExportInput {
         .flat_map(|b| {
             let barrel_id = FileId(barrel_start + b as u32);
             (0..3).map(move |e| ResolvedImport {
-                info: ImportInfo {
-                    source: format!("./barrel{b}"),
-                    imported_name: ImportedName::Named(format!("value{e}")),
-                    local_name: format!("barrel{b}_value{e}"),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    format!("./barrel{b}"),
+                    ImportedName::Named(format!("value{e}")),
+                    format!("barrel{b}_value{e}"),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(barrel_id),
             })
         })
@@ -1099,32 +1071,8 @@ fn create_re_export_input() -> ReExportInput {
         let exports: Vec<ExportInfo> = (0..exports_per_source)
             .flat_map(|e| {
                 vec![
-                    ExportInfo {
-                        name: ExportName::Named(format!("value{e}")),
-                        local_name: Some(format!("value{e}")),
-                        is_type_only: false,
-                        visibility: VisibilityTag::None,
-                        expected_unused_reason: None,
-                        span: oxc_span::Span::new(0, 20),
-                        members: vec![],
-                        is_side_effect_used: false,
-                        super_class: None,
-                        deprecated: false,
-                        deprecated_reason: None,
-                    },
-                    ExportInfo {
-                        name: ExportName::Named(format!("fn{e}")),
-                        local_name: Some(format!("fn{e}")),
-                        is_type_only: false,
-                        visibility: VisibilityTag::None,
-                        expected_unused_reason: None,
-                        span: oxc_span::Span::new(25, 45),
-                        members: vec![],
-                        is_side_effect_used: false,
-                        super_class: None,
-                        deprecated: false,
-                        deprecated_reason: None,
-                    },
+                    ExportInfo::named(format!("value{e}"), false, oxc_span::Span::new(0, 20)),
+                    ExportInfo::named(format!("fn{e}"), false, oxc_span::Span::new(25, 45)),
                 ]
             })
             .collect();
@@ -1185,9 +1133,7 @@ fn resolve_re_export_chains(c: &mut Criterion) {
 
 fn create_reverse_re_export_chain_input(chain_length: u32) -> ReExportInput {
     use fallow_core::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use fallow_core::extract::{
-        ExportInfo, ExportName, ImportInfo, ImportedName, ReExportInfo, VisibilityTag,
-    };
+    use fallow_core::extract::{ExportInfo, ImportInfo, ReExportInfo, VisibilityTag};
     use fallow_core::resolve::{ResolveResult, ResolvedImport, ResolvedReExport};
 
     let mut files = Vec::with_capacity(chain_length as usize + 2);
@@ -1200,19 +1146,11 @@ fn create_reverse_re_export_chain_input(chain_length: u32) -> ReExportInput {
         size_bytes: 50,
     });
     let mut leaf = empty_resolved_module(FileId(0), leaf_path);
-    leaf.exports = vec![ExportInfo {
-        name: ExportName::Named("value".to_string()),
-        local_name: Some("value".to_string()),
-        is_type_only: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::default(),
-        members: Vec::new(),
-        is_side_effect_used: false,
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
-    }]
+    leaf.exports = vec![ExportInfo::named(
+        "value".to_string(),
+        false,
+        oxc_span::Span::default(),
+    )]
     .into();
     resolved_modules.push(leaf);
 
@@ -1250,17 +1188,7 @@ fn create_reverse_re_export_chain_input(chain_length: u32) -> ReExportInput {
     });
     let mut consumer = empty_resolved_module(consumer_id, consumer_path.clone());
     consumer.resolved_imports.push(ResolvedImport {
-        info: ImportInfo {
-            source: format!("./barrel-{chain_length}"),
-            imported_name: ImportedName::Named("value".to_string()),
-            local_name: "value".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::default(),
-            source_span: oxc_span::Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::named(format!("./barrel-{chain_length}"), "value".to_string()),
         target: ResolveResult::InternalModule(FileId(chain_length)),
     });
     resolved_modules.push(consumer);
@@ -1309,7 +1237,7 @@ const STAR_MONOREPO_EXPORTS_PER_MODULE: u32 = 8;
 /// barrel-heavy regression this guards.
 fn create_star_barrel_monorepo_input(packages: u32) -> ReExportInput {
     use fallow_core::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use fallow_core::extract::{ImportInfo, ImportedName};
+    use fallow_core::extract::ImportInfo;
     use fallow_core::resolve::{ResolveResult, ResolvedImport};
 
     let mut files = Vec::new();
@@ -1354,17 +1282,7 @@ fn create_star_barrel_monorepo_input(packages: u32) -> ReExportInput {
     }
     resolved_modules[entry.0 as usize].resolved_imports = (0..packages)
         .map(|package| ResolvedImport {
-            info: ImportInfo {
-                source: "@project/packages".to_string(),
-                imported_name: ImportedName::Named(format!("p{package}m0e0")),
-                local_name: format!("p{package}m0e0"),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("@project/packages".to_string(), format!("p{package}m0e0")),
             target: ResolveResult::InternalModule(root_barrel),
         })
         .collect();
@@ -1410,14 +1328,13 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
 
     ModuleInfo {
         exports: vec![
-            ExportInfo {
-                name: ExportName::Named("UserService".to_string()),
-                local_name: Some("UserService".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(100, 500),
-                members: vec![
+            {
+                let mut export_info = ExportInfo::named(
+                    "UserService".to_string(),
+                    false,
+                    oxc_span::Span::new(100, 500),
+                );
+                export_info.set_members(vec![
                     MemberInfo {
                         name: "getUser".to_string(),
                         kind: MemberKind::ClassMethod,
@@ -1457,20 +1374,13 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                         is_static: false,
                         pairs_with_symbol_dispose: false,
                     },
-                ],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
+                ]);
+                export_info
             },
-            ExportInfo {
-                name: ExportName::Named("Status".to_string()),
-                local_name: Some("Status".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(550, 700),
-                members: vec![
+            {
+                let mut export_info =
+                    ExportInfo::named("Status".to_string(), false, oxc_span::Span::new(550, 700));
+                export_info.set_members(vec![
                     MemberInfo {
                         name: "Active".to_string(),
                         kind: MemberKind::EnumMember,
@@ -1510,120 +1420,66 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                         is_static: false,
                         pairs_with_symbol_dispose: false,
                     },
-                ],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
+                ]);
+                export_info
             },
-            ExportInfo {
-                name: ExportName::Default,
-                local_name: None,
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(800, 1200),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
-            ExportInfo {
-                name: ExportName::Named("Props".to_string()),
-                local_name: Some("Props".to_string()),
-                is_type_only: true,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(10, 80),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
-            ExportInfo {
-                name: ExportName::Named("formatName".to_string()),
-                local_name: Some("formatName".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(720, 780),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
+            ExportInfo::new(ExportName::Default, false, oxc_span::Span::new(800, 1200)),
+            ExportInfo::named("Props".to_string(), true, oxc_span::Span::new(10, 80)),
+            ExportInfo::named(
+                "formatName".to_string(),
+                false,
+                oxc_span::Span::new(720, 780),
+            ),
         ]
         .into(),
         imports: vec![
-            ImportInfo {
-                source: "react".to_string(),
-                imported_name: ImportedName::Named("useState".to_string()),
-                local_name: "useState".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 50),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "react".to_string(),
-                imported_name: ImportedName::Named("useEffect".to_string()),
-                local_name: "useEffect".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 50),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "react".to_string(),
-                imported_name: ImportedName::Default,
-                local_name: "React".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(55, 80),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "lodash".to_string(),
-                imported_name: ImportedName::Namespace,
-                local_name: "lodash".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(85, 110),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "./styles.css".to_string(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(115, 140),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "./types".to_string(),
-                imported_name: ImportedName::Named("Config".to_string()),
-                local_name: "Config".to_string(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(145, 180),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            ImportInfo::named("react".to_string(), "useState".to_string()).with_spans(
+                oxc_span::Span::new(0, 50),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::named("react".to_string(), "useEffect".to_string()).with_spans(
+                oxc_span::Span::new(0, 50),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "react".to_string(),
+                ImportedName::Default,
+                "React".to_string(),
+            )
+            .with_spans(
+                oxc_span::Span::new(55, 80),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "lodash".to_string(),
+                ImportedName::Namespace,
+                "lodash".to_string(),
+            )
+            .with_spans(
+                oxc_span::Span::new(85, 110),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "./styles.css".to_string(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(
+                oxc_span::Span::new(115, 140),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::named("./types".to_string(), "Config".to_string())
+                .with_spans(
+                    oxc_span::Span::new(145, 180),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(true),
         ],
         re_exports: vec![
             ReExportInfo {

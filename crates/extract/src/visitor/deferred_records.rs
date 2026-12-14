@@ -11,11 +11,11 @@ impl ModuleInfoExtractor {
             return None;
         }
         self.imports.iter().find_map(|import| {
-            if import.local_name != local_name {
+            if import.local_name() != local_name {
                 return None;
             }
-            let imported_name = match &import.imported_name {
-                ImportedName::Named(name) => name.clone(),
+            let imported_name = match import.imported_name() {
+                ImportedName::Named(name) => name.to_owned(),
                 ImportedName::Default => "default".to_string(),
                 ImportedName::Namespace | ImportedName::SideEffect => return None,
             };
@@ -73,19 +73,14 @@ impl ModuleInfoExtractor {
             } else {
                 let is_type_only =
                     spec.is_type_only || self.is_module_type_only_name(&spec.local_name);
-                self.exports.push(ExportInfo {
-                    name: ExportName::Named(spec.exported_name),
-                    local_name: Some(spec.local_name),
-                    is_type_only,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: spec.span,
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                });
+                self.exports.push(
+                    ExportInfo::new(
+                        ExportName::Named(spec.exported_name),
+                        is_type_only,
+                        spec.span,
+                    )
+                    .with_local_name(Some(spec.local_name)),
+                );
             }
         }
     }
@@ -108,7 +103,7 @@ impl ModuleInfoExtractor {
                     };
                     let Some(index) = self.exports.iter().position(|export| {
                         matches!(export.name, ExportName::Default)
-                            && export.local_name.as_deref() == Some(local_name.as_str())
+                            && export.local_name() == Some(local_name.as_str())
                     }) else {
                         continue;
                     };
@@ -116,7 +111,7 @@ impl ModuleInfoExtractor {
                     self.push_import_forward(
                         import,
                         "default".to_string(),
-                        export.is_type_only,
+                        export.is_type_only(),
                         export.span,
                     );
                 }
@@ -139,15 +134,15 @@ impl ModuleInfoExtractor {
             LIT_DECORATOR_SOURCES.contains(&import.source.as_str())
                 && match decorator {
                     LitCustomElementDecorator::Named { local_name } => {
-                        import.local_name == *local_name
+                        import.local_name() == *local_name
                             && matches!(
-                                &import.imported_name,
+                                import.imported_name(),
                                 ImportedName::Named(name) if name == "customElement"
                             )
                     }
                     LitCustomElementDecorator::Namespace { local_name } => {
-                        import.local_name == *local_name
-                            && matches!(import.imported_name, ImportedName::Namespace)
+                        import.local_name() == *local_name
+                            && matches!(import.imported_name(), ImportedName::Namespace)
                     }
                 }
         })
@@ -158,12 +153,12 @@ impl ModuleInfoExtractor {
 
         self.imports.iter().any(|import| {
             NODE_MODULE_SOURCES.contains(&import.source.as_str())
-                && import.local_name == local_name
+                && import.local_name() == local_name
                 && if via_namespace {
-                    matches!(import.imported_name, ImportedName::Namespace)
+                    matches!(import.imported_name(), ImportedName::Namespace)
                 } else {
                     matches!(
-                        &import.imported_name,
+                        import.imported_name(),
                         ImportedName::Named(name) if name == "register"
                     )
                 }
@@ -210,7 +205,7 @@ impl ModuleInfoExtractor {
         self.side_effect_registered_class_names.extend(class_names);
         for index in anonymous_default_indices {
             if let Some(export) = self.exports.get_mut(index) {
-                export.is_side_effect_used = true;
+                export.mark_side_effect_used();
             }
         }
     }
@@ -237,11 +232,11 @@ impl ModuleInfoExtractor {
             return;
         }
         for export in &mut self.exports {
-            let Some(local_name) = export.local_name.as_deref() else {
+            let Some(local_name) = export.local_name() else {
                 continue;
             };
             if self.side_effect_registered_class_names.contains(local_name) {
-                export.is_side_effect_used = true;
+                export.mark_side_effect_used();
             }
         }
     }

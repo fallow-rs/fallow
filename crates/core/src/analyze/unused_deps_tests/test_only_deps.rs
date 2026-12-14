@@ -20,17 +20,11 @@ fn test_only_dep_from_root_test_file() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "vitest".to_string(),
-                imported_name: ImportedName::Named("describe".to_string()),
-                local_name: "describe".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 20),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("vitest".to_string(), "describe".to_string()).with_spans(
+                oxc_span::Span::new(0, 20),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::NpmPackage("vitest".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -84,17 +78,11 @@ fn test_only_dep_from_root_config_file() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "vitest".to_string(),
-                imported_name: ImportedName::Named("defineConfig".to_string()),
-                local_name: "defineConfig".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 20),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("vitest".to_string(), "defineConfig".to_string()).with_spans(
+                oxc_span::Span::new(0, 20),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::NpmPackage("vitest".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -150,17 +138,11 @@ fn test_only_dep_from_workspace_config_file() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "vitest".to_string(),
-                imported_name: ImportedName::Named("defineConfig".to_string()),
-                local_name: "defineConfig".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 20),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("vitest".to_string(), "defineConfig".to_string()).with_spans(
+                oxc_span::Span::new(0, 20),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::NpmPackage("vitest".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -215,17 +197,12 @@ fn not_test_only_when_imported_from_app_config() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "@angular/router".to_string(),
-                imported_name: ImportedName::Named("provideRouter".to_string()),
-                local_name: "provideRouter".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 20),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("@angular/router".to_string(), "provideRouter".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
             target: ResolveResult::NpmPackage("@angular/router".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -291,17 +268,12 @@ fn not_test_only_when_also_imported_from_source() {
             file_id: FileId(0),
             path: PathBuf::from("/project/packages/foo/vitest.config.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "some-lib".to_string(),
-                    imported_name: ImportedName::Named("configure".to_string()),
-                    local_name: "configure".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("some-lib".to_string(), "configure".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 20),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                 target: ResolveResult::NpmPackage("some-lib".to_string()),
             }],
             semantic_facts: std::sync::Arc::default(),
@@ -315,17 +287,12 @@ fn not_test_only_when_also_imported_from_source() {
             file_id: FileId(1),
             path: PathBuf::from("/project/src/app.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "some-lib".to_string(),
-                    imported_name: ImportedName::Named("doSomething".to_string()),
-                    local_name: "doSomething".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("some-lib".to_string(), "doSomething".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 20),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                 target: ResolveResult::NpmPackage("some-lib".to_string()),
             }],
             semantic_facts: std::sync::Arc::default(),
@@ -384,17 +351,16 @@ fn graph_with_importers(importers: &[(&str, &[&str])]) -> ModuleGraph {
                 .iter()
                 .enumerate()
                 .map(|(j, package)| ResolvedImport {
-                    info: ImportInfo {
-                        source: (*package).to_string(),
-                        imported_name: ImportedName::Default,
-                        local_name: format!("import_{j}"),
-                        is_type_only: false,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new((j * 20) as u32, (j * 20 + 15) as u32),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: ImportInfo::new(
+                        (*package).to_string(),
+                        ImportedName::Default,
+                        format!("import_{j}"),
+                    )
+                    .with_spans(
+                        oxc_span::Span::new((j * 20) as u32, (j * 20 + 15) as u32),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                     target: ResolveResult::NpmPackage((*package).to_string()),
                 })
                 .collect(),

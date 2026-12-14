@@ -76,8 +76,8 @@ impl<'a> WorkersImports<'a> {
             if import.info.source != CLOUDFLARE_WORKERS_SOURCE {
                 continue;
             }
-            let local = import.info.local_name.as_str();
-            match &import.info.imported_name {
+            let local = import.info.local_name();
+            match import.info.imported_name() {
                 ImportedName::Named(name) => {
                     if let Some(handlers) = runtime_handlers(name) {
                         imports.base_by_local.insert(local, handlers);
@@ -148,7 +148,7 @@ pub(super) fn build_cloudflare_runtime_subclass_handlers(
             .collect();
 
         for export in resolved.exports.iter() {
-            let Some(super_class) = export.super_class.as_deref() else {
+            let Some(super_class) = export.super_class() else {
                 continue;
             };
             let export_name = export.name.to_string();

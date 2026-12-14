@@ -12,7 +12,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 548;
+pub(super) const CACHE_VERSION: u32 = 549;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -353,8 +353,8 @@ pub struct CachedImport<S = String> {
     pub(crate) source: S,
     /// For Named imports, the imported symbol name. Empty for other kinds.
     pub(crate) imported_name: S,
-    /// The local binding name.
-    pub(crate) local_name: S,
+    /// Absent when a named import binds its own name.
+    pub(crate) local_name: Option<S>,
     /// Whether this is a type-only import.
     pub(crate) is_type_only: bool,
     /// Whether this whole-module import forwards type meanings only

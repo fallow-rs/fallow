@@ -156,9 +156,9 @@ fn forward_candidates(graph: &ModuleGraph, module: &ModuleInfo) -> Vec<ForwardCa
     let mut candidates: Vec<ForwardCandidate> = module
         .exports
         .iter()
-        .filter(|export| !export.is_type_only)
+        .filter(|export| !export.is_type_only())
         .filter_map(|export| {
-            let local = export.local_name.as_deref().or(match &export.name {
+            let local = export.local_name().or(match &export.name {
                 ExportName::Named(name) => Some(name.as_str()),
                 ExportName::Default => None,
             })?;
@@ -186,14 +186,14 @@ fn forward_candidates(graph: &ModuleGraph, module: &ModuleInfo) -> Vec<ForwardCa
         candidates.extend(
             node.re_exports
                 .iter()
-                .filter(|re_export| !re_export.is_type_only && re_export.imported_name != "*")
+                .filter(|re_export| !re_export.is_type_only && !re_export.imports_star())
                 .map(|re_export| ForwardCandidate {
                     file_id,
-                    export_name: re_export.exported_name.clone(),
+                    export_name: re_export.exported_name(graph).to_owned(),
                     origin: declaring_origin(
                         graph,
                         re_export.source_file,
-                        re_export.imported_name.clone(),
+                        re_export.imported_name(graph).to_owned(),
                     ),
                     link: Link::Forward,
                 }),

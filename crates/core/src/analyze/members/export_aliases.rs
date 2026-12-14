@@ -18,7 +18,7 @@ pub(super) struct ClassExportAliases {
 }
 
 fn has_class_members(export: &crate::extract::ExportInfo) -> bool {
-    export.members.iter().any(|member| {
+    export.members().iter().any(|member| {
         matches!(
             member.kind,
             MemberKind::ClassMethod | MemberKind::ClassProperty
@@ -34,10 +34,10 @@ impl ClassExportAliases {
             let mut by_local: FxHashMap<&str, Vec<&crate::extract::ExportInfo>> =
                 FxHashMap::default();
             for export in resolved.exports.iter() {
-                if export.is_type_only || !has_class_members(export) {
+                if export.is_type_only() || !has_class_members(export) {
                     continue;
                 }
-                if let Some(local_name) = export.local_name.as_deref() {
+                if let Some(local_name) = export.local_name() {
                     by_local.entry(local_name).or_default().push(export);
                 }
             }

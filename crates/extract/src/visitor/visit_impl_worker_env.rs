@@ -121,11 +121,11 @@ impl ModuleInfoExtractor {
     /// The name that `local` imports from `cloudflare:workers`.
     fn cloudflare_workers_import(&self, local: &str) -> Option<&str> {
         self.imports.iter().find_map(|import| {
-            if import.source != CLOUDFLARE_WORKERS || import.local_name != local {
+            if import.source != CLOUDFLARE_WORKERS || import.local_name() != local {
                 return None;
             }
-            match &import.imported_name {
-                ImportedName::Named(name) => Some(name.as_str()),
+            match import.imported_name() {
+                ImportedName::Named(name) => Some(name),
                 _ => None,
             }
         })
@@ -258,11 +258,11 @@ impl ModuleInfoExtractor {
                 .iter()
                 .filter(|import| {
                     import.source == CLOUDFLARE_WORKERS
-                        && matches!(&import.imported_name, ImportedName::Named(name) if name == "env")
-                        && !import.local_name.is_empty()
-                        && !param_names.contains(import.local_name.as_str())
+                        && matches!(import.imported_name(), ImportedName::Named(name) if name == "env")
+                        && !import.local_name().is_empty()
+                        && !param_names.contains(import.local_name())
                 })
-                .map(|import| (import.local_name.clone(), GLOBAL_ENV_TYPE.to_string())),
+                .map(|import| (import.local_name().to_owned(), GLOBAL_ENV_TYPE.to_string())),
         );
         receivers
     }

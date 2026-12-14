@@ -146,17 +146,8 @@ fn is_html_document(path: &Path) -> bool {
 fn worker_edge(url: &WorkerScriptUrlFact, target: super::ResolveResult) -> ResolvedImport {
     let span = Span::new(url.span_start, url.span_end);
     ResolvedImport {
-        info: ImportInfo {
-            source: url.source.clone(),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span,
-            source_span: span,
-            statement_span: span,
-        },
+        info: ImportInfo::new(url.source.clone(), ImportedName::SideEffect, String::new())
+            .with_spans(span, span, span),
         target,
     }
 }

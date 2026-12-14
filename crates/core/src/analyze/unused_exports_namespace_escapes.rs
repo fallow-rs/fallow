@@ -459,8 +459,9 @@ fn named_imports_from(graph: &ModuleGraph, importer: FileId, barrel: FileId) -> 
 /// Whether `importer` forwards every name of `barrel` with `export *`.
 fn forwards_star_of(graph: &ModuleGraph, importer: FileId, barrel: FileId) -> bool {
     graph.module(importer).is_some_and(|outer| {
-        outer.re_exports.iter().any(|edge| {
-            edge.source_file == barrel && edge.imported_name == "*" && edge.exported_name == "*"
-        })
+        outer
+            .re_exports
+            .iter()
+            .any(|edge| edge.source_file == barrel && edge.imports_star() && edge.exports_star())
     })
 }

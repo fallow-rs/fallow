@@ -350,7 +350,7 @@ impl ModuleInfoExtractor {
                 continue;
             };
             for export in &self.exports {
-                if export.local_name.as_deref() != Some(root_local) {
+                if export.local_name() != Some(root_local) {
                     continue;
                 }
                 let canonical_name = match &export.name {
@@ -368,18 +368,7 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn push_type_export(&mut self, name: &str, span: Span) {
-        self.exports.push(ExportInfo {
-            name: ExportName::Named(name.to_string()),
-            local_name: Some(name.to_string()),
-            is_type_only: true,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span,
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        });
+        self.exports
+            .push(ExportInfo::named(name.to_string(), true, span));
     }
 }

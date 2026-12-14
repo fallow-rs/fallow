@@ -396,32 +396,32 @@ impl Scan {
             let Ok(index) = u32::try_from(index) else {
                 break;
             };
-            let name = match &import.imported_name {
+            let name = match import.imported_name() {
                 ImportedName::SideEffect => {
                     self.file_level_site(scan, import.span.start, UsageSiteKind::SideEffectImport);
                     continue;
                 }
-                ImportedName::Named(name) => BindingName::Named(name.clone()),
+                ImportedName::Named(name) => BindingName::Named(name.to_owned()),
                 ImportedName::Default => BindingName::Named(DEFAULT_SPECIFIER.to_owned()),
                 ImportedName::Namespace => BindingName::Namespace,
             };
             match &name {
                 BindingName::Named(specifier) => {
                     let type_only = import.is_type_only
-                        || is_type_position_only(scan.module, &import.local_name);
+                        || is_type_position_only(scan.module, import.local_name());
                     self.note_binding(file_id, specifier, type_only);
                 }
                 BindingName::Namespace
                     if import.is_type_only
-                        || is_type_position_only(scan.module, &import.local_name) =>
+                        || is_type_position_only(scan.module, import.local_name()) =>
                 {
                     self.note_binding(file_id, NAMESPACE_SPECIFIER, true);
                 }
                 BindingName::Namespace => {}
             }
-            if !import.is_type_only && !import.local_name.is_empty() {
+            if !import.is_type_only && !import.local_name().is_empty() {
                 scan.bindings.insert(index, name);
-                scan.locals.insert(import.local_name.as_str(), index);
+                scan.locals.insert(import.local_name(), index);
             }
         }
     }
@@ -514,7 +514,7 @@ impl Scan {
                 SiteSpec {
                     offset: reference.span_start,
                     specifier: Some(specifier),
-                    local_name: Some(import.local_name.clone()),
+                    local_name: Some(import.local_name().to_owned()),
                     member,
                     kind,
                     via: None,
@@ -643,7 +643,7 @@ impl Scan {
             let Some(import) = scan.module.imports.get(*index as usize) else {
                 continue;
             };
-            if is_type_position_only(scan.module, &import.local_name) {
+            if is_type_position_only(scan.module, import.local_name()) {
                 continue;
             }
             let used = self
@@ -651,7 +651,7 @@ impl Scan {
                 .get(scan.first_site..)
                 .unwrap_or_default()
                 .iter()
-                .any(|raw| raw.site.local_name.as_deref() == Some(import.local_name.as_str()));
+                .any(|raw| raw.site.local_name.as_deref() == Some(import.local_name()));
             if !used {
                 self.note_binding(file_id, NAMESPACE_SPECIFIER, false);
             }
@@ -708,8 +708,8 @@ impl Scan {
                 first_site: self.sites.len(),
             };
             for re_export in &node.re_exports {
-                let names_wrapper = re_export.imported_name == wrapper.export
-                    || (re_export.imported_name == NAMESPACE_SPECIFIER && owns_star);
+                let names_wrapper = re_export.imported_name(ctx.graph) == wrapper.export
+                    || (re_export.imports_star() && owns_star);
                 // The graph adds re-exports with an empty span for `export *`
                 // chains. Only a written re-export is a site.
                 let written = !(re_export.span.start == 0 && re_export.span.end == 0);
@@ -748,7 +748,7 @@ impl Scan {
             .imports
             .iter()
             .enumerate()
-            .filter(|(_, import)| import.local_name == local_name && !import.is_type_only)
+            .filter(|(_, import)| import.local_name() == local_name && !import.is_type_only)
             .filter_map(|(index, _)| u32::try_from(index).ok())
             .collect();
         let references: Vec<(&ImportBindingReference, Option<String>)> =
@@ -1034,8 +1034,8 @@ fn wrapper_exports(module: &ModuleInfo, reference: &ImportBindingReference) -> V
         .exports
         .iter()
         .filter(|export| {
-            !export.is_type_only
-                && match &export.local_name {
+            !export.is_type_only()
+                && match export.local_name() {
                     Some(local) => local == declared,
                     None => export.name.matches_str(declared),
                 }

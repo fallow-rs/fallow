@@ -81,17 +81,11 @@ fn with_empty_ctx<F: FnOnce(&ResolveContext)>(f: F) {
 fn with_empty_ctx<F: FnOnce(&ResolveContext)>(_f: F) {}
 
 fn make_import(source: &str, imported: ImportedName, local: &str) -> ImportInfo {
-    ImportInfo {
-        source: source.to_string(),
-        imported_name: imported,
-        local_name: local.to_string(),
-        is_type_only: false,
-        is_type_only_star: false,
-        from_style: false,
-        span: dummy_span(),
-        source_span: Span::default(),
-        statement_span: oxc_span::Span::default(),
-    }
+    ImportInfo::new(source.to_string(), imported, local.to_string()).with_spans(
+        dummy_span(),
+        Span::default(),
+        oxc_span::Span::default(),
+    )
 }
 
 fn make_re_export(source: &str, imported: &str, exported: &str) -> ReExportInfo {
@@ -394,10 +388,10 @@ fn static_imports_side_effect() {
 
         assert_eq!(result.len(), 1);
         assert!(matches!(
-            result[0].info.imported_name,
+            result[0].info.imported_name(),
             ImportedName::SideEffect
         ));
-        assert_eq!(result[0].info.local_name, "");
+        assert_eq!(result[0].info.local_name(), "");
     });
 }
 
@@ -431,17 +425,11 @@ fn static_imports_multiple() {
 #[test]
 fn static_imports_preserves_type_only() {
     with_empty_ctx(|ctx| {
-        let imports = vec![ImportInfo {
-            source: "react".into(),
-            imported_name: ImportedName::Named("FC".into()),
-            local_name: "FC".into(),
-            is_type_only: true,
-            is_type_only_star: false,
-            from_style: false,
-            span: dummy_span(),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        }];
+        let imports = vec![
+            ImportInfo::named("react".into(), "FC".into())
+                .with_spans(dummy_span(), Span::default(), oxc_span::Span::default())
+                .with_type_only(true),
+        ];
         let file = Path::new("/project/src/app.ts");
         let result = resolve_static_imports(ctx, file, &imports);
 
@@ -459,15 +447,15 @@ fn dynamic_import_with_destructured_names() {
 
         assert_eq!(result.len(), 2);
         assert!(matches!(
-            result[0].info.imported_name,
-            ImportedName::Named(ref n) if n == "foo"
+            result[0].info.imported_name(),
+            ImportedName::Named(n) if n == "foo"
         ));
-        assert_eq!(result[0].info.local_name, "foo");
+        assert_eq!(result[0].info.local_name(), "foo");
         assert!(matches!(
-            result[1].info.imported_name,
-            ImportedName::Named(ref n) if n == "bar"
+            result[1].info.imported_name(),
+            ImportedName::Named(n) if n == "bar"
         ));
-        assert_eq!(result[1].info.local_name, "bar");
+        assert_eq!(result[1].info.local_name(), "bar");
         assert_eq!(result[0].info.source, "./utils");
         assert_eq!(result[1].info.source, "./utils");
         assert!(!result[0].info.is_type_only);
@@ -484,10 +472,10 @@ fn dynamic_import_namespace_with_local_name() {
 
         assert_eq!(result.len(), 1);
         assert!(matches!(
-            result[0].info.imported_name,
+            result[0].info.imported_name(),
             ImportedName::Namespace
         ));
-        assert_eq!(result[0].info.local_name, "utils");
+        assert_eq!(result[0].info.local_name(), "utils");
     });
 }
 
@@ -500,10 +488,10 @@ fn dynamic_import_side_effect() {
 
         assert_eq!(result.len(), 1);
         assert!(matches!(
-            result[0].info.imported_name,
+            result[0].info.imported_name(),
             ImportedName::SideEffect
         ));
-        assert_eq!(result[0].info.local_name, "");
+        assert_eq!(result[0].info.local_name(), "");
         assert_eq!(result[0].info.source, "./polyfill");
     });
 }
@@ -520,10 +508,10 @@ fn escaping_unbound_dynamic_import_is_whole_module_namespace() {
 
         assert_eq!(result.len(), 1);
         assert!(matches!(
-            result[0].info.imported_name,
+            result[0].info.imported_name(),
             ImportedName::Namespace
         ));
-        assert_eq!(result[0].info.local_name, "");
+        assert_eq!(result[0].info.local_name(), "");
     });
 }
 
@@ -544,8 +532,8 @@ fn dynamic_import_destructured_takes_priority_over_local_name() {
 
         assert_eq!(result.len(), 1);
         assert!(matches!(
-            result[0].info.imported_name,
-            ImportedName::Named(ref n) if n == "a"
+            result[0].info.imported_name(),
+            ImportedName::Named(n) if n == "a"
         ));
     });
 }
@@ -633,10 +621,10 @@ fn require_namespace_without_destructuring() {
 
         assert_eq!(result.len(), 1);
         assert!(matches!(
-            result[0].info.imported_name,
+            result[0].info.imported_name(),
             ImportedName::Namespace
         ));
-        assert_eq!(result[0].info.local_name, "fs");
+        assert_eq!(result[0].info.local_name(), "fs");
         assert_eq!(result[0].info.source, "fs");
     });
 }
@@ -650,10 +638,10 @@ fn require_namespace_without_local_name() {
 
         assert_eq!(result.len(), 1);
         assert!(matches!(
-            result[0].info.imported_name,
+            result[0].info.imported_name(),
             ImportedName::Namespace
         ));
-        assert_eq!(result[0].info.local_name, "");
+        assert_eq!(result[0].info.local_name(), "");
     });
 }
 
@@ -666,15 +654,15 @@ fn require_with_destructured_names() {
 
         assert_eq!(result.len(), 2);
         assert!(matches!(
-            result[0].info.imported_name,
-            ImportedName::Named(ref n) if n == "join"
+            result[0].info.imported_name(),
+            ImportedName::Named(n) if n == "join"
         ));
-        assert_eq!(result[0].info.local_name, "join");
+        assert_eq!(result[0].info.local_name(), "join");
         assert!(matches!(
-            result[1].info.imported_name,
-            ImportedName::Named(ref n) if n == "resolve"
+            result[1].info.imported_name(),
+            ImportedName::Named(n) if n == "resolve"
         ));
-        assert_eq!(result[1].info.local_name, "resolve");
+        assert_eq!(result[1].info.local_name(), "resolve");
         assert_eq!(result[0].info.source, "path");
         assert_eq!(result[1].info.source, "path");
     });
@@ -694,18 +682,18 @@ fn dynamic_import_and_require_preserve_aliased_destructured_local_names() {
         let file = Path::new("/project/src/app.ts");
         let dyn_result = resolve_single_dynamic_import(ctx, file, &dyn_imp);
         assert_eq!(dyn_result.len(), 3);
-        assert_eq!(dyn_result[0].info.imported_name, ImportedName::Default);
-        assert_eq!(dyn_result[0].info.local_name, "Greeter");
+        assert_eq!(dyn_result[0].info.imported_name(), ImportedName::Default);
+        assert_eq!(dyn_result[0].info.local_name(), "Greeter");
         assert_eq!(
-            dyn_result[1].info.imported_name,
-            ImportedName::Named("MyEl".into())
+            dyn_result[1].info.imported_name(),
+            ImportedName::Named("MyEl")
         );
-        assert_eq!(dyn_result[1].info.local_name, "FirstEl");
+        assert_eq!(dyn_result[1].info.local_name(), "FirstEl");
         assert_eq!(
-            dyn_result[2].info.imported_name,
-            ImportedName::Named("MyEl".into())
+            dyn_result[2].info.imported_name(),
+            ImportedName::Named("MyEl")
         );
-        assert_eq!(dyn_result[2].info.local_name, "SecondEl");
+        assert_eq!(dyn_result[2].info.local_name(), "SecondEl");
 
         let req = RequireCallInfo {
             destructured_locals: vec![("MyEl".into(), "LocalEl".into())],
@@ -714,10 +702,10 @@ fn dynamic_import_and_require_preserve_aliased_destructured_local_names() {
         let req_result = resolve_single_require(ctx, file, &req);
         assert_eq!(req_result.len(), 1);
         assert_eq!(
-            req_result[0].info.imported_name,
-            ImportedName::Named("MyEl".into())
+            req_result[0].info.imported_name(),
+            ImportedName::Named("MyEl")
         );
-        assert_eq!(req_result[0].info.local_name, "LocalEl");
+        assert_eq!(req_result[0].info.local_name(), "LocalEl");
 
         // A skipped non-identifier target before a repeated key must not cause
         // earlier aliases in `destructured_locals` to be skipped.
@@ -730,7 +718,7 @@ fn dynamic_import_and_require_preserve_aliased_destructured_local_names() {
         };
         let skipped_result = resolve_single_require(ctx, file, &skipped_req);
         assert_eq!(skipped_result.len(), 3);
-        assert_eq!(skipped_result[1].info.local_name, "LocalEl");
+        assert_eq!(skipped_result[1].info.local_name(), "LocalEl");
     });
 }
 
@@ -2419,17 +2407,13 @@ fn multiline_statement_spans_keep_only_multi_line_statements() {
     let import = span_of("import {\n  b,\n} from './b';");
     let re_export = span_of("export {\n  c,\n} from './c';");
     for statement_span in [one_line, import, import] {
-        module.imports.push(ImportInfo {
-            source: "./x".to_string(),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: statement_span,
-            source_span: oxc_span::Span::default(),
-            statement_span,
-        });
+        module.imports.push(
+            ImportInfo::new("./x".to_string(), ImportedName::SideEffect, String::new()).with_spans(
+                statement_span,
+                oxc_span::Span::default(),
+                statement_span,
+            ),
+        );
     }
     module.re_exports.push(fallow_types::extract::ReExportInfo {
         statement_span: re_export,

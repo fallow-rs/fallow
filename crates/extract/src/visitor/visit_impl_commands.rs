@@ -93,7 +93,7 @@ impl ModuleInfoExtractor {
                     && !self
                         .imports
                         .iter()
-                        .any(|import| import.local_name == BUN_GLOBAL)
+                        .any(|import| import.local_name() == BUN_GLOBAL)
                 {
                     return match property {
                         "spawn" | "spawnSync" => Some(CommandApi::BunSpawn),
@@ -118,10 +118,10 @@ impl ModuleInfoExtractor {
             return None;
         }
         let imported = self.imports.iter().find_map(|import| {
-            if import.local_name != name || import.is_type_only {
+            if import.local_name() != name || import.is_type_only {
                 return None;
             }
-            match &import.imported_name {
+            match import.imported_name() {
                 ImportedName::Named(imported) => command_api_export(&import.source, imported),
                 ImportedName::Default | ImportedName::Namespace => {
                     is_child_process_source(&import.source)

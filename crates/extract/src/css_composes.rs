@@ -10,8 +10,8 @@
 
 use std::sync::LazyLock;
 
+use crate::ImportInfo;
 use crate::css::{is_css_url_import, normalize_css_import_path, trimmed_match_with_span};
-use crate::{ImportInfo, ImportedName};
 
 /// A `composes` declaration that names another file, with a double-quoted or
 /// single-quoted source. The class list cannot hold quotes or block
@@ -41,17 +41,13 @@ pub fn push_composes_from_imports(stripped: &str, imports: &mut Vec<ImportInfo>)
             .split_whitespace()
             .filter(|class| CSS_COMPOSES_CLASS_RE.is_match(class))
         {
-            imports.push(ImportInfo {
-                source: source.clone(),
-                imported_name: ImportedName::Named(class.to_string()),
-                local_name: class.to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: source_span,
-                statement_span: oxc_span::Span::default(),
-                source_span,
-            });
+            imports.push(
+                ImportInfo::named(source.clone(), class.to_string()).with_spans(
+                    source_span,
+                    source_span,
+                    oxc_span::Span::default(),
+                ),
+            );
         }
     }
 }
@@ -69,8 +65,8 @@ mod tests {
         parse_css_to_module(FileId(0), Path::new(path), source, 0)
             .imports
             .into_iter()
-            .filter_map(|import| match import.imported_name {
-                ImportedName::Named(name) => Some((import.source, name)),
+            .filter_map(|import| match import.imported_name() {
+                ImportedName::Named(name) => Some((import.source.clone(), name.to_owned())),
                 _ => None,
             })
             .collect()

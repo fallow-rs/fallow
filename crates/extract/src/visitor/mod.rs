@@ -56,7 +56,7 @@ use crate::{
     ImportInfo, ImportedName, InstanceExportBindingFact, MemberAccess, MemberInfo, MemberKind,
     ModuleInfo, PlaywrightFixtureDefinitionFact, PlaywrightTestBindingFact,
     QualifiedClassMemberAccessFact, ReExportInfo, RequireCallInfo, SemanticFact,
-    TypedPropertyMemberAccessFact, VisibilityTag,
+    TypedPropertyMemberAccessFact,
 };
 use crate::{js_text::JsText, suppress::ParsedSuppressions};
 use fallow_types::extract::{

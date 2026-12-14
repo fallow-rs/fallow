@@ -128,9 +128,9 @@ impl ModuleInfoExtractor {
     pub(crate) fn is_conditional_playwright_base(&self, name: &str) -> bool {
         self.playwright_conditional_tests.contains(name)
             || self.imports.iter().any(|import| {
-                import.local_name == name
+                import.local_name() == name
                     && matches!(
-                        import.imported_name,
+                        import.imported_name(),
                         ImportedName::Named(_) | ImportedName::Default
                     )
             })

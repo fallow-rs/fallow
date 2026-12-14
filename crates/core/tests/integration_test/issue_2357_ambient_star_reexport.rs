@@ -286,7 +286,7 @@ fn ambient_star_re_exports_leave_no_surface_on_the_declaring_file() {
         let re_exports: Vec<(&str, &str)> = module
             .re_exports
             .iter()
-            .map(|e| (e.imported_name.as_str(), e.exported_name.as_str()))
+            .map(|e| (e.imported_name(graph), e.exported_name(graph)))
             .collect();
         assert!(
             re_exports.is_empty(),

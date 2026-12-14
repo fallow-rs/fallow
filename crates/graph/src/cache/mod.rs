@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 156;
+pub const GRAPH_CACHE_VERSION: u32 = 157;
 
 /// Cached form of a resolved target.
 ///
@@ -232,8 +232,8 @@ pub struct CachedImportInfo {
     source: String,
     /// Imported binding shape.
     imported_name: fallow_types::extract::ImportedName,
-    /// Local binding name.
-    local_name: String,
+    /// Absent when the imported name supplies the local name.
+    local_name: Option<String>,
     /// Whether this import is type-only.
     is_type_only: bool,
     /// Whether this whole-module import only carries the target's type meanings.
@@ -252,8 +252,8 @@ impl From<&ImportInfo> for CachedImportInfo {
     fn from(info: &ImportInfo) -> Self {
         Self {
             source: info.source.clone(),
-            imported_name: info.imported_name.clone(),
-            local_name: info.local_name.clone(),
+            imported_name: info.imported_name().into_owned(),
+            local_name: info.explicit_local_name().map(str::to_owned),
             is_type_only: info.is_type_only,
             is_type_only_star: info.is_type_only_star,
             from_style: info.from_style,
@@ -266,17 +266,20 @@ impl From<&ImportInfo> for CachedImportInfo {
 
 impl From<CachedImportInfo> for ImportInfo {
     fn from(info: CachedImportInfo) -> Self {
-        Self {
-            source: info.source,
-            imported_name: info.imported_name,
-            local_name: info.local_name,
-            is_type_only: info.is_type_only,
-            is_type_only_star: info.is_type_only_star,
-            from_style: info.from_style,
-            span: pair_to_span(info.span),
-            source_span: pair_to_span(info.source_span),
-            statement_span: pair_to_span(info.statement_span),
+        match (info.imported_name, info.local_name) {
+            (fallow_types::extract::ImportedName::Named(name), None) => {
+                Self::named(info.source, name)
+            }
+            (imported, local) => Self::new(info.source, imported, local.unwrap_or_default()),
         }
+        .with_spans(
+            pair_to_span(info.span),
+            pair_to_span(info.source_span),
+            pair_to_span(info.statement_span),
+        )
+        .with_type_only(info.is_type_only)
+        .with_type_only_star(info.is_type_only_star)
+        .with_style(info.from_style)
     }
 }
 
@@ -1162,17 +1165,12 @@ mod tests {
     }
 
     fn import_info(source: &str) -> ImportInfo {
-        ImportInfo {
-            source: source.to_string(),
-            imported_name: fallow_types::extract::ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::new(0, 0),
-            source_span: Span::new(0, 0),
-            statement_span: oxc_span::Span::default(),
-        }
+        ImportInfo::new(
+            source.to_string(),
+            fallow_types::extract::ImportedName::SideEffect,
+            String::new(),
+        )
+        .with_spans(Span::new(0, 0), Span::new(0, 0), oxc_span::Span::default())
     }
 
     #[test]
@@ -1181,17 +1179,19 @@ mod tests {
         // field the mirror drops silently changes analysis behaviour behind a
         // cache hit. Compare the debug rendering so a future field that is not
         // mirrored fails here instead of in a warm-only output diff.
-        let original = ImportInfo {
-            source: "./impl".to_string(),
-            imported_name: fallow_types::extract::ImportedName::Namespace,
-            local_name: "ns".to_string(),
-            is_type_only: true,
-            is_type_only_star: true,
-            from_style: true,
-            span: Span::new(3, 41),
-            source_span: Span::new(17, 25),
-            statement_span: oxc_span::Span::default(),
-        };
+        let original = ImportInfo::new(
+            "./impl".to_string(),
+            fallow_types::extract::ImportedName::Namespace,
+            "ns".to_string(),
+        )
+        .with_spans(
+            Span::new(3, 41),
+            Span::new(17, 25),
+            oxc_span::Span::default(),
+        )
+        .with_type_only(true)
+        .with_type_only_star(true)
+        .with_style(true);
 
         let restored = ImportInfo::from(CachedImportInfo::from(&original));
 

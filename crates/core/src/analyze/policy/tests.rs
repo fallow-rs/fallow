@@ -248,33 +248,21 @@ fn new_callee(path: &str, span_start: u32) -> CalleeUse {
 }
 
 fn export(name: ExportName, is_type_only: bool, span_start: u32) -> ExportInfo {
-    ExportInfo {
+    ExportInfo::new(
         name,
-        local_name: None,
         is_type_only,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(span_start, span_start + 1),
-        members: Vec::new(),
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
-    }
+        oxc_span::Span::new(span_start, span_start + 1),
+    )
 }
 
 fn import(source: &str, imported: ImportedName, local: &str, is_type_only: bool) -> ImportInfo {
-    ImportInfo {
-        source: source.to_string(),
-        imported_name: imported,
-        local_name: local.to_string(),
-        is_type_only,
-        is_type_only_star: false,
-        from_style: false,
-        span: oxc_span::Span::new(0, 10),
-        source_span: oxc_span::Span::new(0, 10),
-        statement_span: oxc_span::Span::default(),
-    }
+    ImportInfo::new(source.to_string(), imported, local.to_string())
+        .with_spans(
+            oxc_span::Span::new(0, 10),
+            oxc_span::Span::new(0, 10),
+            oxc_span::Span::default(),
+        )
+        .with_type_only(is_type_only)
 }
 
 fn require_call(source: &str, local: Option<&str>, destructured: &[&str]) -> RequireCallInfo {

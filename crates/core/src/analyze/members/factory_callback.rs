@@ -30,7 +30,7 @@ pub(super) fn propagate_callback_factory_accesses(
                 .resolved_imports
                 .iter()
                 .filter(|import| !import.info.is_type_only)
-                .map(move |import| ((module.file_id, import.info.local_name.as_str()), import))
+                .map(move |import| ((module.file_id, import.info.local_name()), import))
         })
         .collect();
     let vue_bindings = vue_computed_bindings(graph, modules, &imports);
@@ -127,11 +127,15 @@ fn vue_computed_bindings(
                 bindings.insert(binding);
             }
         }
-        for export in module.exports.iter().filter(|export| !export.is_type_only) {
+        for export in module
+            .exports
+            .iter()
+            .filter(|export| !export.is_type_only())
+        {
             let export_name = export.name.to_string();
-            let local = export.local_name.as_deref().unwrap_or(&export_name);
+            let local = export.local_name().unwrap_or(&export_name);
             if imports.get(&(module.file_id, local)).is_some_and(|import|
-                matches!(&import.info.imported_name, ImportedName::Named(name) if name == "computed") && vue_package(&import.info.source, &import.target))
+                matches!(import.info.imported_name(), ImportedName::Named(name) if name == "computed") && vue_package(&import.info.source, &import.target))
                 && let EffectiveExportResolution::Unique(binding) = graph.resolve_export(module.file_id, &export_name, ExportNamespace::Value)
             { bindings.insert(binding); }
         }
@@ -145,8 +149,8 @@ fn callback_producer(
     member: Option<&str>,
     vue_bindings: &FxHashSet<EffectiveExportBinding>,
 ) -> CallbackProducer {
-    let name = match (&import.info.imported_name, member) {
-        (ImportedName::Named(name), None) => name.as_str(),
+    let name = match (import.info.imported_name(), member) {
+        (ImportedName::Named(name), None) => name,
         (ImportedName::Namespace, Some(member)) => member,
         (ImportedName::Default, None) => "default",
         _ => return CallbackProducer::default(),

@@ -49,7 +49,7 @@ fn computed_member_variable_marks_whole_use() {
 fn namespace_destructuring_generates_member_accesses() {
     let info = parse_source("import * as utils from './utils';\nconst { foo, bar } = utils;");
     assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].imported_name, ImportedName::Namespace);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Namespace);
     let has_foo = info
         .member_accesses
         .iter()
@@ -130,7 +130,7 @@ fn jsx_namespace_member_tag_generates_member_access() {
         "import * as SC from './style';\nexport const RenderedStyle = () => <SC.UsedStyle />;",
     );
     assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].imported_name, ImportedName::Namespace);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Namespace);
     let has_access = info
         .member_accesses
         .iter()

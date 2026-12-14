@@ -23,7 +23,7 @@ impl<'a> ModuleInfoExtractor {
             );
         } else if let Some(export) = self.exports.last()
             && matches!(export.name, crate::ExportName::Default)
-            && export.local_name.is_none()
+            && export.local_name().is_none()
         {
             let export_index = self.exports.len() - 1;
             self.record_lit_custom_element_candidate(
@@ -67,31 +67,19 @@ impl<'a> ModuleInfoExtractor {
         meta: &crate::visitor::helpers::AngularComponentMetadata,
     ) {
         if let Some(ref template_url) = meta.template_url {
-            self.imports.push(ImportInfo {
-                source: normalize_asset_url(template_url),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            });
+            self.imports.push(ImportInfo::new(
+                normalize_asset_url(template_url),
+                ImportedName::SideEffect,
+                String::new(),
+            ));
             self.has_angular_component_template_url = true;
         }
         for style_url in &meta.style_urls {
-            self.imports.push(ImportInfo {
-                source: normalize_asset_url(style_url),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            });
+            self.imports.push(ImportInfo::new(
+                normalize_asset_url(style_url),
+                ImportedName::SideEffect,
+                String::new(),
+            ));
         }
     }
 

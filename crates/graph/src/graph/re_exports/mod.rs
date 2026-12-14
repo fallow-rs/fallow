@@ -105,8 +105,8 @@ pub struct GraphReExportCycle {
 struct ReExportTuple {
     barrel: FileId,
     source: FileId,
-    imported_name: String,
-    exported_name: String,
+    imported_name: super::symbols::SymId,
+    exported_name: super::symbols::SymId,
     /// `true` when the triggering re-export edge is `export type * from ...`
     /// or `export type { foo } from ...`. Threaded into star propagation so
     /// any synthetic stub created on the source module reflects the chain's
@@ -117,7 +117,8 @@ struct ReExportTuple {
 impl ReExportTuple {
     /// `export * as ns from './x'`, see [`is_namespace_re_export`].
     fn is_namespace(&self) -> bool {
-        self.imported_name == "*" && self.exported_name != "*"
+        self.imported_name == super::symbols::SymId::STAR
+            && self.exported_name != super::symbols::SymId::STAR
     }
 }
 
@@ -274,7 +275,7 @@ impl ExposedNamespaceTargets {
 /// `export * as ns from './x'`: the barrel exposes x's namespace object under
 /// a single name instead of forwarding x's names.
 fn is_namespace_re_export(re: &super::types::ReExportEdge) -> bool {
-    re.imported_name == "*" && re.exported_name != "*"
+    re.imports_star() && !re.exports_star()
 }
 
 /// Reverse index of the re-export edges that carry one exported name outward,
@@ -305,13 +306,13 @@ struct NameSearchScratch<'a> {
 }
 
 impl<'a> NameForwarders<'a> {
-    fn build(modules: &'a [super::types::ModuleNode]) -> Self {
+    fn build(modules: &[super::types::ModuleNode], arena: &'a super::symbols::SymbolArena) -> Self {
         let mut named: FxHashMap<(FileId, &'a str), Vec<(FileId, &'a str)>> = FxHashMap::default();
         let mut stars: FxHashMap<FileId, Vec<FileId>> = FxHashMap::default();
         for module in modules {
             for re in &module.re_exports {
-                if re.imported_name == "*" {
-                    if re.exported_name == "*" {
+                if re.imports_star() {
+                    if re.exports_star() {
                         stars
                             .entry(re.source_file)
                             .or_default()
@@ -319,9 +320,9 @@ impl<'a> NameForwarders<'a> {
                     }
                 } else {
                     named
-                        .entry((re.source_file, re.imported_name.as_str()))
+                        .entry((re.source_file, arena.get(re.imported_name)))
                         .or_default()
-                        .push((module.file_id, re.exported_name.as_str()));
+                        .push((module.file_id, arena.get(re.exported_name)));
                 }
             }
         }
@@ -388,7 +389,8 @@ struct ExposedNameSearch<'a> {
 
 impl<'a> ExposedNameSearch<'a> {
     fn build(
-        modules: &'a [super::types::ModuleNode],
+        modules: &[super::types::ModuleNode],
+        arena: &'a super::symbols::SymbolArena,
         module_by_id: &FxHashMap<FileId, &ResolvedModule>,
     ) -> Self {
         let mut whole_object_names: FxHashMap<FileId, Vec<String>> = FxHashMap::default();
@@ -400,12 +402,12 @@ impl<'a> ExposedNameSearch<'a> {
                 let Some(target) = import.target.internal_file_id() else {
                     continue;
                 };
-                let imported_name = match &import.info.imported_name {
-                    fallow_types::extract::ImportedName::Named(name) => name.as_str(),
+                let imported_name = match import.info.imported_name() {
+                    fallow_types::extract::ImportedName::Named(name) => name,
                     fallow_types::extract::ImportedName::Default => "default",
                     _ => continue,
                 };
-                let local_name = import.info.local_name.as_str();
+                let local_name = import.info.local_name();
                 if local_name.is_empty()
                     || !consumer
                         .whole_object_uses
@@ -433,7 +435,7 @@ impl<'a> ExposedNameSearch<'a> {
         );
 
         Self {
-            forwarders: NameForwarders::build(modules),
+            forwarders: NameForwarders::build(modules, arena),
             whole_object_names,
             may_reach,
             scratch: NameSearchScratch::default(),
@@ -667,8 +669,8 @@ impl ModuleGraph {
                 m.re_exports.iter().map(move |re| ReExportTuple {
                     barrel: m.file_id,
                     source: re.source_file,
-                    imported_name: re.imported_name.clone(),
-                    exported_name: re.exported_name.clone(),
+                    imported_name: re.imported_name,
+                    exported_name: re.exported_name,
                     is_type_only: re.is_type_only,
                 })
             })
@@ -792,12 +794,12 @@ impl ModuleGraph {
                 m.re_exports
                     .iter()
                     .filter(|re| is_namespace_re_export(re))
-                    .map(move |re| (m.file_id, re.exported_name.as_str(), re.source_file))
+                    .map(move |re| (m.file_id, re.exported_name(self), re.source_file))
             })
             .filter(|(_, _, source)| entry_reachable.contains(source.0 as usize))
             .collect();
-        let mut search =
-            (!pending.is_empty()).then(|| ExposedNameSearch::build(&self.modules, module_by_id));
+        let mut search = (!pending.is_empty())
+            .then(|| ExposedNameSearch::build(&self.modules, &self.edges.arena, module_by_id));
 
         loop {
             self.extend_exposure_walk(&mut closure, &mut stack);
@@ -844,12 +846,14 @@ impl ModuleGraph {
                 continue;
             };
             for re in &module.re_exports {
-                if re.imported_name != "*" {
+                if !re.imports_star() {
                     continue;
                 }
-                let next = if re.exported_name == "*" {
+                let next = if re.exports_star() {
                     Exposure::StarSurface
-                } else if exposure == Exposure::NamespaceObject || re.exported_name != "default" {
+                } else if exposure == Exposure::NamespaceObject
+                    || re.exported_name != crate::graph::symbols::SymId::DEFAULT
+                {
                     Exposure::NamespaceObject
                 } else {
                     continue;
@@ -913,7 +917,7 @@ impl ModuleGraph {
             for re in module
                 .re_exports
                 .iter()
-                .filter(|re| re.imported_name == "*" && re.exported_name == "*")
+                .filter(|re| re.imports_star() && re.exports_star())
             {
                 if targets.insert(re.source_file) {
                     stack.push(re.source_file);
@@ -1049,7 +1053,7 @@ impl ModuleGraph {
                 module
                     .re_exports
                     .iter()
-                    .any(|re_export| re_export.exported_name == "*")
+                    .any(|re_export| re_export.exports_star())
             })
             .count();
         let synthetic_exports = synthetic_export_hosts
@@ -1079,7 +1083,7 @@ impl ModuleGraph {
             return false;
         }
 
-        if entry.exported_name == "*" {
+        if entry.exported_name == super::symbols::SymId::STAR {
             propagate_star_re_export(StarReExportPropagation {
                 modules,
                 edges,
@@ -1098,14 +1102,15 @@ impl ModuleGraph {
             })
         } else {
             propagate_named_re_export(NamedReExportPropagation {
+                arena: &edges.arena,
                 modules,
                 effective_exports: context.effective_exports,
                 barrel_id: entry.barrel,
                 barrel_idx,
                 source_id: entry.source,
                 source_idx,
-                imported_name: &entry.imported_name,
-                exported_name: &entry.exported_name,
+                imported_name: edges.arena.get(entry.imported_name),
+                exported_name: edges.arena.get(entry.exported_name),
                 is_type_only: entry.is_type_only,
                 existing_refs: context.existing_refs,
                 declaration_routes: context.declaration_routes,

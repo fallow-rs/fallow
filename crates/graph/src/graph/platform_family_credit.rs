@@ -84,7 +84,7 @@ fn collect_sibling_credits(
                 continue;
             };
             for import in &module.resolved_imports {
-                if !matches!(import.info.imported_name, ImportedName::SideEffect)
+                if !matches!(import.info.imported_name(), ImportedName::SideEffect)
                     || import.info.source != re_export.info.source
                 {
                     continue;

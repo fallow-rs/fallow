@@ -215,7 +215,7 @@ pub(in crate::graph) fn propagate_star_re_export(input: StarReExportPropagation<
     let source_has_star_re_exports = modules[source_idx]
         .re_exports
         .iter()
-        .any(|re| re.exported_name == "*");
+        .any(|re| re.exports_star());
 
     let matching_exports_by_name = build_named_export_index(&modules[source_idx]);
 
@@ -1250,11 +1250,13 @@ struct EffectiveOriginPropagation<'a> {
     namespace: ExportNamespace,
     references: &'a [RoutedReference],
     existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
+    arena: &'a crate::graph::symbols::SymbolArena,
     declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     reference_paths: &'a mut ReferencePathInterner,
 }
 
 fn cached_declaration_route(
+    arena: &crate::graph::symbols::SymbolArena,
     cache: &mut EffectiveDeclarationRouteCache,
     modules: &[ModuleNode],
     effective_exports: &EffectiveExportIndex,
@@ -1270,6 +1272,7 @@ fn cached_declaration_route(
         return *cached;
     }
     let cached = super::super::effective_re_exports::effective_declaration_route(
+        arena,
         modules,
         effective_exports,
         file_id,
@@ -1297,10 +1300,12 @@ fn propagate_to_effective_origin(input: EffectiveOriginPropagation<'_>) -> bool 
         namespace,
         references,
         existing_refs,
+        arena,
         declaration_routes,
         reference_paths,
     } = input;
     let Some(cached) = cached_declaration_route(
+        arena,
         declaration_routes,
         modules,
         effective_exports,
@@ -1382,6 +1387,7 @@ pub(in crate::graph) struct NamedReExportPropagation<'a> {
     pub(in crate::graph) exported_name: &'a str,
     pub(in crate::graph) is_type_only: bool,
     pub(in crate::graph) existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
+    pub(in crate::graph) arena: &'a crate::graph::symbols::SymbolArena,
     pub(in crate::graph) declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     pub(in crate::graph) scratch: &'a mut NamedPropagationScratch,
     pub(in crate::graph) reference_paths: &'a mut ReferencePathInterner,
@@ -1417,6 +1423,7 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
         exported_name,
         is_type_only,
         existing_refs,
+        arena,
         declaration_routes,
         scratch,
         reference_paths,
@@ -1479,6 +1486,7 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
                     imported_name,
                     namespace,
                     existing_refs,
+                    arena,
                     declaration_routes,
                     buffers: SlotBuffers {
                         candidates,
@@ -1498,6 +1506,7 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
             namespace,
             refs,
             existing_refs,
+            arena,
             declaration_routes,
             buffers: SlotBuffers {
                 candidates,
@@ -1518,6 +1527,7 @@ struct NamedNamespacePropagation<'a> {
     namespace: ExportNamespace,
     refs: &'a [RoutedReference],
     existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
+    arena: &'a crate::graph::symbols::SymbolArena,
     declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     buffers: SlotBuffers<'a>,
     reference_paths: &'a mut ReferencePathInterner,
@@ -1536,6 +1546,7 @@ fn attach_named_refs_for_namespace(input: NamedNamespacePropagation<'_>) -> bool
         namespace,
         refs,
         existing_refs,
+        arena,
         declaration_routes,
         buffers,
         reference_paths,
@@ -1564,6 +1575,7 @@ fn attach_named_refs_for_namespace(input: NamedNamespacePropagation<'_>) -> bool
             namespace,
             references: refs,
             existing_refs,
+            arena,
             declaration_routes,
             reference_paths,
         });
@@ -1601,6 +1613,7 @@ struct EntryPointNamedPropagation<'a> {
     imported_name: &'a str,
     namespace: ExportNamespace,
     existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
+    arena: &'a crate::graph::symbols::SymbolArena,
     declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     buffers: SlotBuffers<'a>,
     reference_paths: &'a mut ReferencePathInterner,
@@ -1616,6 +1629,7 @@ fn propagate_entry_point_named_namespace(input: EntryPointNamedPropagation<'_>) 
         imported_name,
         namespace,
         existing_refs,
+        arena,
         declaration_routes,
         buffers,
         reference_paths,
@@ -1654,6 +1668,7 @@ fn propagate_entry_point_named_namespace(input: EntryPointNamedPropagation<'_>) 
             namespace,
             references: &synthetic_ref,
             existing_refs,
+            arena,
             declaration_routes,
             reference_paths,
         });

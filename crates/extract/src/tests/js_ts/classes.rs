@@ -27,16 +27,16 @@ fn enum_with_string_values_extracts_members() {
         info.exports[0].name,
         ExportName::Named("Status".to_string())
     );
-    assert_eq!(info.exports[0].members.len(), 3);
+    assert_eq!(info.exports[0].members().len(), 3);
     let names: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
     assert_eq!(names, vec!["Active", "Inactive", "Pending"]);
     assert!(
         info.exports[0]
-            .members
+            .members()
             .iter()
             .all(|m| m.kind == MemberKind::EnumMember)
     );
@@ -46,7 +46,7 @@ fn enum_with_string_values_extracts_members() {
 fn const_enum_not_type_only() {
     let info = parse_source("export const enum Direction { Up, Down }");
     assert_eq!(info.exports.len(), 1);
-    assert!(!info.exports[0].is_type_only);
+    assert!(!info.exports[0].is_type_only());
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn abstract_class_export_single_export() {
     let info = parse_source("export abstract class Base { abstract doWork(): void; }");
     assert_eq!(info.exports.len(), 1);
     assert_eq!(info.exports[0].name, ExportName::Named("Base".to_string()));
-    assert!(!info.exports[0].is_type_only);
+    assert!(!info.exports[0].is_type_only());
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn abstract_class_with_concrete_members() {
     );
     assert_eq!(info.exports.len(), 1);
     let members: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
@@ -89,7 +89,7 @@ fn class_private_members_excluded() {
     );
     assert_eq!(info.exports.len(), 1);
     let names: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
@@ -123,7 +123,7 @@ fn class_protected_members_excluded() {
     );
     assert_eq!(info.exports.len(), 1);
     let members: Vec<(&str, bool)> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| (m.name.as_str(), m.is_protected))
         .collect();
@@ -153,7 +153,7 @@ fn class_decorated_members_tracked() {
     );
     assert_eq!(info.exports.len(), 1);
     let get_users = info.exports[0]
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "getUsers")
         .expect("getUsers should be in members");
@@ -162,7 +162,7 @@ fn class_decorated_members_tracked() {
         "getUsers should have has_decorator = true"
     );
     let create_user = info.exports[0]
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "createUser")
         .expect("createUser should be in members");
@@ -171,7 +171,7 @@ fn class_decorated_members_tracked() {
         "createUser should have has_decorator = true"
     );
     let plain = info.exports[0]
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "plain")
         .expect("plain should be in members");
@@ -213,7 +213,7 @@ fn class_decorator_path_shapes() {
     );
     let demo = &info.exports[0];
     let by_name = |name: &str| {
-        demo.members
+        demo.members()
             .iter()
             .find(|m| m.name == name)
             .unwrap_or_else(|| panic!("{name} should be in members"))
@@ -247,14 +247,14 @@ fn class_decorated_properties_tracked() {
     );
     assert_eq!(info.exports.len(), 1);
     let name_prop = info.exports[0]
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "name")
         .expect("name should be in members");
     assert!(name_prop.has_decorator);
     assert_eq!(name_prop.kind, MemberKind::ClassProperty);
     let undecorated = info.exports[0]
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "undecorated")
         .expect("undecorated should be in members");
@@ -277,13 +277,13 @@ fn class_member_kinds_correct() {
     );
     assert_eq!(info.exports.len(), 1);
     let method = info.exports[0]
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "method")
         .unwrap();
     assert_eq!(method.kind, MemberKind::ClassMethod);
     let prop = info.exports[0]
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "prop")
         .unwrap();
@@ -345,7 +345,7 @@ fn ts_module_declaration_identifier() {
         info.exports[0].name,
         ExportName::Named("MyModule".to_string())
     );
-    assert!(info.exports[0].is_type_only);
+    assert!(info.exports[0].is_type_only());
 }
 
 #[test]
@@ -353,7 +353,7 @@ fn ts_declare_namespace_is_type_only() {
     let info = parse_source("export declare namespace Types { export type Foo = string; }");
     assert_eq!(info.exports.len(), 1);
     assert_eq!(info.exports[0].name, ExportName::Named("Types".to_string()));
-    assert!(info.exports[0].is_type_only);
+    assert!(info.exports[0].is_type_only());
 }
 
 #[test]
@@ -370,10 +370,10 @@ fn ts_namespace_multiple_members() {
         info.exports[0].name,
         ExportName::Named("BusinessHelper".to_string())
     );
-    assert!(!info.exports[0].is_type_only);
-    assert_eq!(info.exports[0].members.len(), 3);
+    assert!(!info.exports[0].is_type_only());
+    assert_eq!(info.exports[0].members().len(), 3);
     let names: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
@@ -382,7 +382,7 @@ fn ts_namespace_multiple_members() {
     assert!(names.contains(&"API_URL"));
     assert!(
         info.exports[0]
-            .members
+            .members()
             .iter()
             .all(|m| m.kind == MemberKind::NamespaceMember)
     );
@@ -395,7 +395,7 @@ fn ts_namespace_inner_exports_not_top_level() {
     );
     assert_eq!(info.exports.len(), 1);
     assert_eq!(info.exports[0].name, ExportName::Named("Ns".to_string()));
-    assert_eq!(info.exports[0].members.len(), 3);
+    assert_eq!(info.exports[0].members().len(), 3);
 }
 
 #[test]
@@ -405,9 +405,9 @@ fn ts_nested_namespace() {
     );
     assert_eq!(info.exports.len(), 1);
     assert_eq!(info.exports[0].name, ExportName::Named("Outer".to_string()));
-    assert_eq!(info.exports[0].members.len(), 2);
+    assert_eq!(info.exports[0].members().len(), 2);
     let names: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
@@ -433,7 +433,7 @@ fn export_async_function() {
         info.exports[0].name,
         ExportName::Named("fetchData".to_string())
     );
-    assert!(!info.exports[0].is_type_only);
+    assert!(!info.exports[0].is_type_only());
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn interface_extending_another_type_only() {
     let info =
         parse_source("export interface ExtendedConfig extends BaseConfig { extra: boolean; }");
     assert_eq!(info.exports.len(), 1);
-    assert!(info.exports[0].is_type_only);
+    assert!(info.exports[0].is_type_only());
     assert_eq!(
         info.exports[0].name,
         ExportName::Named("ExtendedConfig".to_string())
@@ -516,7 +516,7 @@ fn class_static_method_tracked() {
     );
     assert_eq!(info.exports.len(), 1);
     let names: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
@@ -531,15 +531,15 @@ fn class_static_method_tracked() {
 fn enum_empty() {
     let info = parse_source("export enum Empty {}");
     assert_eq!(info.exports.len(), 1);
-    assert!(info.exports[0].members.is_empty());
+    assert!(info.exports[0].members().is_empty());
 }
 
 #[test]
 fn enum_string_literal_member_name() {
     let info = parse_source("export enum Weird { 'hello-world' = 1 }");
     assert_eq!(info.exports.len(), 1);
-    assert_eq!(info.exports[0].members.len(), 1);
-    assert_eq!(info.exports[0].members[0].name, "hello-world");
+    assert_eq!(info.exports[0].members().len(), 1);
+    assert_eq!(info.exports[0].members()[0].name, "hello-world");
 }
 
 #[test]
@@ -549,15 +549,15 @@ fn mixed_value_and_type_exports() {
     );
     assert_eq!(info.exports.len(), 3);
     assert!(
-        !info.exports[0].is_type_only,
+        !info.exports[0].is_type_only(),
         "const should not be type-only"
     );
     assert!(
-        info.exports[1].is_type_only,
+        info.exports[1].is_type_only(),
         "type alias should be type-only"
     );
     assert!(
-        !info.exports[2].is_type_only,
+        !info.exports[2].is_type_only(),
         "function should not be type-only"
     );
 }
@@ -617,7 +617,7 @@ fn class_static_property_tracked() {
     );
     assert_eq!(info.exports.len(), 1);
     let names: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
@@ -646,7 +646,7 @@ fn class_getter_setter_are_class_method_kind() {
     );
     assert_eq!(info.exports.len(), 1);
     let value_members: Vec<_> = info.exports[0]
-        .members
+        .members()
         .iter()
         .filter(|m| m.name == "value")
         .collect();
@@ -661,7 +661,7 @@ fn class_getter_setter_are_class_method_kind() {
         "Getter/setter should have ClassMethod kind"
     );
     let normal = info.exports[0]
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "normal")
         .unwrap();
@@ -728,7 +728,7 @@ fn class_mixed_members_comprehensive() {
         }",
     );
     assert_eq!(info.exports.len(), 1);
-    let members = &info.exports[0].members;
+    let members = info.exports[0].members();
     let names: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
 
     assert!(
@@ -890,7 +890,7 @@ fn static_factory_method_returning_new_this_is_flagged() {
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "MyClass"))
         .expect("MyClass export should be present");
     let get_instance = class_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "getInstance")
         .expect("getInstance member should be present");
@@ -899,7 +899,7 @@ fn static_factory_method_returning_new_this_is_flagged() {
         "static getInstance() {{ return new this(); }} should be flagged as instance-returning"
     );
     let get_data = class_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "getData")
         .expect("getData member should be present");
@@ -922,7 +922,7 @@ fn static_factory_method_returning_new_same_class_name_is_flagged() {
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "Service"))
         .expect("Service export should be present");
     let create = class_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "create")
         .expect("create member should be present");
@@ -945,7 +945,7 @@ fn static_factory_method_returning_other_class_not_flagged() {
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "MyClass"))
         .expect("MyClass export should be present");
     let get_builder = class_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "getBuilder")
         .expect("getBuilder member should be present");
@@ -968,7 +968,7 @@ fn instance_method_with_new_this_return_not_flagged() {
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "MyClass"))
         .expect("MyClass export should be present");
     let clone = class_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "clone")
         .expect("clone member should be present");
@@ -1030,7 +1030,7 @@ fn static_factory_with_early_guard_return_is_flagged() {
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "MyClass"))
         .expect("MyClass export should be present");
     let get_instance = class_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "getInstance")
         .expect("getInstance member should be present");
@@ -1055,7 +1055,7 @@ fn static_method_returning_conditional_expression_is_not_flagged() {
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "MyClass"))
         .expect("MyClass export should be present");
     let maybe = class_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "maybe")
         .expect("maybe member should be present");
@@ -1087,7 +1087,7 @@ fn declare_ambient_property_excluded_from_class_members() {
     );
     assert_eq!(info.exports.len(), 1);
     let names: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();

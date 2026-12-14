@@ -338,7 +338,7 @@ fn resolve_key(
     // Not an internal import nor a local export: either an external package
     // import (abstain) or a purely-local non-exported symbol.
     let imported_external = resolved.all_resolved_imports().any(|import| {
-        import.info.local_name == key_local && import.target.internal_file_id().is_none()
+        import.info.local_name() == key_local && import.target.internal_file_id().is_none()
     });
     if imported_external {
         return KeyResolution::External;

@@ -404,19 +404,11 @@ mod tests {
             fallow_graph::resolve::ResolvedModule {
                 file_id: FileId(0),
                 path: file_a.to_path_buf(),
-                exports: vec![fallow_types::extract::ExportInfo {
-                    name: fallow_types::extract::ExportName::Named("a".to_owned()),
-                    local_name: Some("a".to_owned()),
-                    is_type_only: false,
-                    visibility: fallow_types::extract::VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 1),
-                    members: Vec::new(),
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                }]
+                exports: vec![fallow_types::extract::ExportInfo::named(
+                    "a".to_owned(),
+                    false,
+                    oxc_span::Span::new(0, 1),
+                )]
                 .into(),
                 ..Default::default()
             },

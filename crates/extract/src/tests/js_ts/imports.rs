@@ -21,10 +21,7 @@ fn extracts_default_export() {
 fn extracts_named_imports() {
     let info = parse_source("import { foo, bar } from './utils';");
     assert_eq!(info.imports.len(), 2);
-    assert_eq!(
-        info.imports[0].imported_name,
-        ImportedName::Named("foo".to_string())
-    );
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Named("foo"));
     assert_eq!(info.imports[0].source, "./utils");
 }
 
@@ -32,14 +29,14 @@ fn extracts_named_imports() {
 fn extracts_namespace_import() {
     let info = parse_source("import * as utils from './utils';");
     assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].imported_name, ImportedName::Namespace);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Namespace);
 }
 
 #[test]
 fn extracts_side_effect_import() {
     let info = parse_source("import './styles.css';");
     assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].imported_name, ImportedName::SideEffect);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::SideEffect);
 }
 
 #[test]
@@ -47,8 +44,8 @@ fn empty_specifier_list_import_is_side_effect() {
     let info = parse_source("import {} from './setup';");
     assert_eq!(info.imports.len(), 1);
     assert_eq!(info.imports[0].source, "./setup");
-    assert_eq!(info.imports[0].imported_name, ImportedName::SideEffect);
-    assert!(info.imports[0].local_name.is_empty());
+    assert_eq!(info.imports[0].imported_name(), ImportedName::SideEffect);
+    assert!(info.imports[0].local_name().is_empty());
     assert!(!info.imports[0].is_type_only);
 }
 
@@ -57,7 +54,7 @@ fn empty_specifier_list_type_import_is_type_only_side_effect() {
     let info = parse_source("import type {} from '@scope/types';");
     assert_eq!(info.imports.len(), 1);
     assert_eq!(info.imports[0].source, "@scope/types");
-    assert_eq!(info.imports[0].imported_name, ImportedName::SideEffect);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::SideEffect);
     assert!(info.imports[0].is_type_only);
 }
 
@@ -97,8 +94,8 @@ fn extracts_require_call() {
 fn extracts_type_exports() {
     let info = parse_source("export type Foo = string; export interface Bar { x: number; }");
     assert_eq!(info.exports.len(), 2);
-    assert!(info.exports[0].is_type_only);
-    assert!(info.exports[1].is_type_only);
+    assert!(info.exports[0].is_type_only());
+    assert!(info.exports[1].is_type_only());
 }
 
 #[test]
@@ -151,8 +148,8 @@ fn extracts_static_member_accesses() {
 fn extracts_default_import() {
     let info = parse_source("import React from 'react';");
     assert_eq!(info.imports.len(), 1);
-    assert_eq!(info.imports[0].imported_name, ImportedName::Default);
-    assert_eq!(info.imports[0].local_name, "React");
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Default);
+    assert_eq!(info.imports[0].local_name(), "React");
     assert_eq!(info.imports[0].source, "react");
 }
 
@@ -160,15 +157,15 @@ fn extracts_default_import() {
 fn extracts_mixed_import_default_and_named() {
     let info = parse_source("import React, { useState, useEffect } from 'react';");
     assert_eq!(info.imports.len(), 3);
-    assert_eq!(info.imports[0].imported_name, ImportedName::Default);
-    assert_eq!(info.imports[0].local_name, "React");
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Default);
+    assert_eq!(info.imports[0].local_name(), "React");
     assert_eq!(
-        info.imports[1].imported_name,
-        ImportedName::Named("useState".to_string())
+        info.imports[1].imported_name(),
+        ImportedName::Named("useState")
     );
     assert_eq!(
-        info.imports[2].imported_name,
-        ImportedName::Named("useEffect".to_string())
+        info.imports[2].imported_name(),
+        ImportedName::Named("useEffect")
     );
 }
 
@@ -176,11 +173,8 @@ fn extracts_mixed_import_default_and_named() {
 fn extracts_import_with_alias() {
     let info = parse_source("import { foo as bar } from './utils';");
     assert_eq!(info.imports.len(), 1);
-    assert_eq!(
-        info.imports[0].imported_name,
-        ImportedName::Named("foo".to_string())
-    );
-    assert_eq!(info.imports[0].local_name, "bar");
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Named("foo"));
+    assert_eq!(info.imports[0].local_name(), "bar");
 }
 
 #[test]
@@ -221,7 +215,7 @@ fn class_constructor_is_excluded() {
     let info = parse_source("export class Foo { constructor() {} greet() {} }");
     assert_eq!(info.exports.len(), 1);
     let members: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
@@ -240,15 +234,15 @@ fn extracts_ts_enum_declaration() {
         info.exports[0].name,
         ExportName::Named("Direction".to_string())
     );
-    assert_eq!(info.exports[0].members.len(), 4);
-    assert_eq!(info.exports[0].members[0].kind, MemberKind::EnumMember);
+    assert_eq!(info.exports[0].members().len(), 4);
+    assert_eq!(info.exports[0].members()[0].kind, MemberKind::EnumMember);
 }
 
 #[test]
 fn extracts_ts_module_declaration() {
     let info = parse_source("export declare module 'my-module' {}");
     assert_eq!(info.exports.len(), 1);
-    assert!(info.exports[0].is_type_only);
+    assert!(info.exports[0].is_type_only());
 }
 
 #[test]

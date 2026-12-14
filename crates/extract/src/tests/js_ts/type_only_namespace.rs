@@ -10,7 +10,7 @@ fn type_only_flags(info: &ModuleInfo, name: &str) -> Vec<bool> {
     info.exports
         .iter()
         .filter(|export| export.name == ExportName::Named(name.to_string()))
-        .map(|export| export.is_type_only)
+        .map(|export| export.is_type_only())
         .collect()
 }
 

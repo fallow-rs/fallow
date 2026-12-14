@@ -1025,9 +1025,9 @@ impl ModuleInfoExtractor {
         let exported_roots = self
             .exports
             .iter()
-            .filter(|export| !export.is_type_only)
+            .filter(|export| !export.is_type_only())
             .filter_map(|export| {
-                let local_name = match (export.local_name.as_deref(), &export.name) {
+                let local_name = match (export.local_name(), &export.name) {
                     (Some(local_name), _) => local_name,
                     (None, ExportName::Named(name)) => name.as_str(),
                     (None, ExportName::Default) => return None,

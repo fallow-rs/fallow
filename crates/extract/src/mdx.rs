@@ -1132,7 +1132,7 @@ import { Visible } from './Visible'
         let locals: Vec<&str> = info
             .imports
             .iter()
-            .map(|import| import.local_name.as_str())
+            .map(|import| import.local_name())
             .collect();
         assert_eq!(
             locals,

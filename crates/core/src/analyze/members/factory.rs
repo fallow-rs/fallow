@@ -52,7 +52,7 @@ pub(super) fn export_has_instance_factory(
     };
     module.exports.iter().any(|export| {
         export.name.matches_str(key.export_name.as_str())
-            && export.members.iter().any(|member| {
+            && export.members().iter().any(|member| {
                 member.is_instance_returning_static
                     && member.kind == MemberKind::ClassMethod
                     && member.name == method
@@ -503,7 +503,7 @@ fn static_factory_classes(
                 .is_some_and(|module| {
                     module.exports.iter().any(|export| {
                         export.name.matches_str(class.export_name.as_str())
-                            && export.members.iter().any(|member| {
+                            && export.members().iter().any(|member| {
                                 member.name == method
                                     && member.kind == MemberKind::ClassMethod
                                     && member.is_instance_returning_static
@@ -529,10 +529,10 @@ fn import_type_seed_keys(
     module
         .all_resolved_imports()
         .filter(|import| {
-            import.info.local_name.is_empty()
+            import.info.local_name().is_empty()
                 && import.info.source == source
                 && matches!(
-                    &import.info.imported_name,
+                    import.info.imported_name(),
                     crate::extract::ImportedName::Named(name) if name == export_name
                 )
         })
@@ -569,9 +569,9 @@ fn factory_return_class_origins(
         && let Some(factory_module) = indexes.module_by_id.get(&factory_origin_file_id)
     {
         class_seed_keys.extend(factory_module.all_resolved_imports().filter_map(|import| {
-            if import.info.local_name != namespace_local
+            if import.info.local_name() != namespace_local
                 || !matches!(
-                    import.info.imported_name,
+                    import.info.imported_name(),
                     crate::extract::ImportedName::Namespace
                 )
             {

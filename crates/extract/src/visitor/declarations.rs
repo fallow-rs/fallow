@@ -14,7 +14,7 @@ use oxc_ast::ast::{
 use crate::js_text::JsText;
 use crate::{
     ExportInfo, ExportName, MemberInfo, MemberKind, RequireCallInfo, SemanticFact,
-    StringEnumMemberValueFact, VisibilityTag,
+    StringEnumMemberValueFact,
 };
 use fallow_types::extract::ClassHeritageInfo;
 
@@ -162,24 +162,16 @@ impl ModuleInfoExtractor {
         span: oxc_span::Span,
         is_type_only: bool,
     ) {
-        let export_name = ExportName::Named(name.to_string());
-        if let Some(existing) = self.exports.iter_mut().find(|e| e.name == export_name) {
+        if let Some(existing) = self
+            .exports
+            .iter_mut()
+            .find(|e| matches!(&e.name, ExportName::Named(n) if n == name))
+        {
             existing.span = span;
-            existing.is_type_only = is_type_only;
+            existing.set_type_only(is_type_only);
         } else {
-            self.exports.push(ExportInfo {
-                name: export_name,
-                local_name: Some(name.to_string()),
-                is_type_only,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span,
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            });
+            self.exports
+                .push(ExportInfo::named(name.to_owned(), is_type_only, span));
         }
     }
 
@@ -218,18 +210,13 @@ impl ModuleInfoExtractor {
                 local_base_implements: Vec::new(),
             });
         }
-        self.exports.push(ExportInfo {
-            name: ExportName::Named(id.name.to_string()),
-            local_name: Some(id.name.to_string()),
-            is_type_only,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: id.span,
-            members,
-            super_class,
-            deprecated: false,
-            deprecated_reason: None,
+        self.exports.push({
+            let mut export_info = ExportInfo::named(id.name.to_string(), is_type_only, id.span);
+            export_info.set_members(members);
+            if let Some(value) = super_class {
+                export_info.set_super_class(value);
+            }
+            export_info
         });
     }
 
@@ -265,18 +252,11 @@ impl ModuleInfoExtractor {
                 })
             })
             .collect();
-        self.exports.push(ExportInfo {
-            name: ExportName::Named(enumd.id.name.to_string()),
-            local_name: Some(enumd.id.name.to_string()),
-            is_type_only,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: enumd.id.span,
-            members,
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
+        self.exports.push({
+            let mut export_info =
+                ExportInfo::named(enumd.id.name.to_string(), is_type_only, enumd.id.span);
+            export_info.set_members(members);
+            export_info
         });
     }
 
@@ -295,7 +275,7 @@ impl ModuleInfoExtractor {
             .filter(|export| spans.contains(&export.span))
             .filter(|namespace| {
                 self.exports.iter().any(|other| {
-                    !other.is_type_only
+                    !other.is_type_only()
                         && other.name == namespace.name
                         && !spans.contains(&other.span)
                 })
@@ -304,7 +284,7 @@ impl ModuleInfoExtractor {
             .collect();
         for export in &mut self.exports {
             if spans.contains(&export.span) && merged_value_names.contains(&export.name) {
-                export.is_type_only = false;
+                export.set_type_only(false);
             }
         }
     }
@@ -315,36 +295,17 @@ impl ModuleInfoExtractor {
         span: oxc_span::Span,
         ns_type_only: bool,
     ) {
-        self.exports.push(ExportInfo {
-            name: ExportName::Named(name.clone()),
-            local_name: Some(name),
-            is_type_only: ns_type_only,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span,
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        });
+        self.exports
+            .push(ExportInfo::named(name, ns_type_only, span));
     }
 
     fn extract_binding_pattern_names(&mut self, pattern: &BindingPattern<'_>, is_type_only: bool) {
         for id in pattern.get_binding_identifiers() {
-            self.exports.push(ExportInfo {
-                name: ExportName::Named(id.name.to_string()),
-                local_name: Some(id.name.to_string()),
+            self.exports.push(ExportInfo::named(
+                id.name.to_string(),
                 is_type_only,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: id.span,
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            });
+                id.span,
+            ));
         }
     }
 

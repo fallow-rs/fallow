@@ -417,18 +417,18 @@ fn is_re_exported_by_production_entry(
             }
             for edge in &barrel.re_exports {
                 let forwards = edge.source_file == source
-                    && (edge.imported_name == name
-                        || (edge.imported_name == "*" && name != "default"));
+                    && (edge.imported_name(graph) == name
+                        || (edge.imports_star() && name != "default"));
                 if !forwards {
                     continue;
                 }
                 if barrel.is_entry_point() {
                     return true;
                 }
-                let next = if edge.exported_name == "*" {
+                let next = if edge.exports_star() {
                     name.clone()
                 } else {
-                    edge.exported_name.clone()
+                    edge.exported_name(graph).to_owned()
                 };
                 pending.push((barrel.file_id, next));
             }

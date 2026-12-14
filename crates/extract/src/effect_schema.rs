@@ -98,7 +98,7 @@ const SCHEMA_METHODS: &[&str] = &[
 /// `effect` or `@effect/schema`, or a namespace import of `effect/Schema` or
 /// `@effect/schema/Schema`.
 fn is_schema_module_import(import: &ImportInfo) -> bool {
-    match &import.imported_name {
+    match import.imported_name() {
         ImportedName::Named(name) => {
             name == "Schema" && matches!(import.source.as_str(), "effect" | "@effect/schema")
         }
@@ -116,7 +116,7 @@ fn is_schema_module_import(import: &ImportInfo) -> bool {
 /// export of `effect/http-api` (effect 4) or `@effect/platform` (effect 3),
 /// or a namespace import of the module itself.
 fn is_http_api_schema_module_import(import: &ImportInfo) -> bool {
-    match &import.imported_name {
+    match import.imported_name() {
         ImportedName::Named(name) => {
             name == "HttpApiSchema"
                 && matches!(
@@ -298,13 +298,13 @@ impl<'s, 'a> SchemaShapes<'s, 'a> {
             .iter()
             .filter(|import| {
                 !import.is_type_only
-                    && import.imported_name == ImportedName::Namespace
+                    && import.imported_name() == ImportedName::Namespace
                     && !is_schema_module_import(import)
                     && !is_http_api_schema_module_import(import)
             })
             .filter_map(|import| {
                 crate::binding_references::admitted_import_symbol(semantic, import)
-                    .map(|symbol| (symbol, import.local_name.clone()))
+                    .map(|symbol| (symbol, import.local_name().to_owned()))
             })
             .collect();
         let imports = imports
@@ -312,7 +312,7 @@ impl<'s, 'a> SchemaShapes<'s, 'a> {
             .filter(|import| {
                 !import.is_type_only
                     && matches!(
-                        import.imported_name,
+                        import.imported_name(),
                         ImportedName::Named(_) | ImportedName::Default
                     )
                     && !is_schema_module_import(import)
@@ -320,7 +320,7 @@ impl<'s, 'a> SchemaShapes<'s, 'a> {
             })
             .filter_map(|import| {
                 crate::binding_references::admitted_import_symbol(semantic, import)
-                    .map(|symbol| (symbol, import.local_name.clone()))
+                    .map(|symbol| (symbol, import.local_name().to_owned()))
             })
             .collect();
         Self {

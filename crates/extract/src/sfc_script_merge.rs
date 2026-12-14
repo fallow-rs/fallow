@@ -203,10 +203,10 @@ impl SharedScopeReferences {
                 extractor
                     .imports
                     .iter()
-                    .map(|import| &import.local_name)
-                    .chain(&extractor.import_equals_bindings)
+                    .map(|import| import.local_name())
+                    .chain(extractor.import_equals_bindings.iter().map(String::as_str))
                     .filter(|name| !name.is_empty())
-                    .cloned(),
+                    .map(str::to_owned),
             );
             return;
         }

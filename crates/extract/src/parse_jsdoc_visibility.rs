@@ -126,9 +126,9 @@ fn apply_visibility_tag_to_export(
     );
     if let Some(idx) = found {
         export.visibility = tag_offsets[idx].1;
-        export
-            .expected_unused_reason
-            .clone_from(&tag_offsets[idx].2);
+        if let Some(reason) = &tag_offsets[idx].2 {
+            export.set_expected_unused_reason(reason.clone());
+        }
     }
 }
 

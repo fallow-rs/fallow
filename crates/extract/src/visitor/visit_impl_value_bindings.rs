@@ -825,8 +825,8 @@ impl ModuleInfoExtractor {
     ) -> bool {
         self.imports.iter().any(|import| {
             import.source == source
-                && import.local_name == local_name
-                && matches!(&import.imported_name, ImportedName::Named(name) if name == imported_name)
+                && import.local_name() == local_name
+                && matches!(import.imported_name(), ImportedName::Named(name) if name == imported_name)
         })
     }
 

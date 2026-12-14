@@ -34,21 +34,21 @@ pub(super) fn compute_mock_api_reference_spans(
     };
 
     for import in imports {
-        if import.is_type_only || import.local_name.is_empty() {
+        if import.is_type_only || import.local_name().is_empty() {
             continue;
         }
         let vitest = matches!(import.source.as_str(), "vitest" | "vite-plus/test");
         let is_vi_binding =
-            vitest && matches!(&import.imported_name, ImportedName::Named(name) if name == "vi");
+            vitest && matches!(import.imported_name(), ImportedName::Named(name) if name == "vi");
         let is_jest_binding = import.source == "@jest/globals"
-            && matches!(&import.imported_name, ImportedName::Named(name) if name == "jest");
+            && matches!(import.imported_name(), ImportedName::Named(name) if name == "jest");
         let is_vitest_namespace =
-            vitest && matches!(&import.imported_name, ImportedName::Namespace);
+            vitest && matches!(import.imported_name(), ImportedName::Namespace);
 
         if is_vi_binding || is_jest_binding {
-            collect_binding_spans(&import.local_name, &mut spans.mock_bindings);
+            collect_binding_spans(import.local_name(), &mut spans.mock_bindings);
         } else if is_vitest_namespace {
-            collect_binding_spans(&import.local_name, &mut spans.vitest_namespaces);
+            collect_binding_spans(import.local_name(), &mut spans.vitest_namespaces);
         }
     }
 

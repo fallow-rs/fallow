@@ -63,17 +63,13 @@ impl ModuleInfoExtractor {
             };
             let source = normalize_asset_url(&asset.value);
             self.html_template_assets.push((source.clone(), asset.kind));
-            self.imports.push(ImportInfo {
-                source,
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span,
-                source_span,
-                statement_span: oxc_span::Span::default(),
-            });
+            self.imports.push(
+                ImportInfo::new(source, ImportedName::SideEffect, String::new()).with_spans(
+                    span,
+                    source_span,
+                    oxc_span::Span::default(),
+                ),
+            );
         }
     }
 }

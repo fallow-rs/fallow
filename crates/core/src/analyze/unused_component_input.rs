@@ -197,7 +197,7 @@ pub(super) fn insert_angular_template_members<'a>(
 /// module. Conservative: any exported class with a `super_class`, or any
 /// `class_heritage` entry with a `super_class`, abstains the whole component.
 fn component_has_extends(module: &ModuleInfo) -> bool {
-    module.exports.iter().any(|e| e.super_class.is_some())
+    module.exports.iter().any(|e| e.super_class().is_some())
         || module
             .class_heritage
             .iter()

@@ -593,7 +593,7 @@ fn collect_banned_imports(input: &mut PolicyCollectionInput<'_>) {
             .map(|import| {
                 (
                     import.source.as_str(),
-                    import_binding(&import.imported_name),
+                    import_binding(import.imported_name()),
                     import.is_type_only,
                     import.span.start,
                 )
@@ -723,9 +723,9 @@ enum ImportBinding<'a> {
     SideEffect,
 }
 
-const fn import_binding(imported_name: &ImportedName) -> ImportBinding<'_> {
+const fn import_binding(imported_name: ImportedName<&str>) -> ImportBinding<'_> {
     match imported_name {
-        ImportedName::Named(name) => ImportBinding::Name(name.as_str()),
+        ImportedName::Named(name) => ImportBinding::Name(name),
         ImportedName::Default => ImportBinding::Name("default"),
         ImportedName::Namespace => ImportBinding::Star,
         ImportedName::SideEffect => ImportBinding::SideEffect,
@@ -855,7 +855,7 @@ fn collect_banned_exports(input: &mut PolicyCollectionInput<'_>) {
             continue;
         };
         for export in input.module.exports.iter() {
-            if rule.rule.ignore_type_only && export.is_type_only {
+            if rule.rule.ignore_type_only && export.is_type_only() {
                 continue;
             }
             if !rule
@@ -1065,13 +1065,13 @@ fn node_binding_callee_path(
     if let Some(import) = module
         .imports
         .iter()
-        .find(|import| import.local_name == head && !import.is_type_only)
+        .find(|import| import.local_name() == head && !import.is_type_only)
     {
         if callee.root_local() {
             return None;
         }
         let root = node_binding_module(&import.source)?;
-        return match &import.imported_name {
+        return match import.imported_name() {
             ImportedName::Named(imported) => join(root, Some(imported)),
             ImportedName::Namespace | ImportedName::Default => join(root, None),
             ImportedName::SideEffect => None,

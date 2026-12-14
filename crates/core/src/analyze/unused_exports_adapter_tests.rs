@@ -8,20 +8,20 @@ use rustc_hash::FxHashMap;
 use super::find_duplicate_exports;
 use super::tests::{build_duplicate_graph, test_config};
 use crate::discover::FileId;
-use crate::graph::{ModuleGraph, ReExportEdge};
+use crate::graph::ModuleGraph;
 use crate::results::DuplicateExport;
 use crate::suppress::SuppressionContext;
 
 /// Add a declared `export * from` edge for each `(module, source)` pair.
 fn add_star_re_exports(graph: &mut ModuleGraph, pairs: &[(usize, u32)]) {
     for &(module, source) in pairs {
-        graph.modules_mut()[module].re_exports.push(ReExportEdge {
-            source_file: FileId(source),
-            imported_name: "*".to_string(),
-            exported_name: "*".to_string(),
-            is_type_only: false,
-            span: oxc_span::Span::new(1, 30),
-        });
+        graph.add_test_re_export(
+            module,
+            FileId(source),
+            ("*", "*"),
+            false,
+            oxc_span::Span::new(1, 30),
+        );
     }
 }
 
@@ -153,13 +153,7 @@ fn duplicate_exports_synthesized_star_edge_is_not_an_overlay() {
             (1, 2, "helper", false),
         ],
     );
-    graph.modules_mut()[1].re_exports.push(ReExportEdge {
-        source_file: FileId(2),
-        imported_name: "*".to_string(),
-        exported_name: "*".to_string(),
-        is_type_only: false,
-        span: oxc_span::Span::default(),
-    });
+    graph.add_test_re_export(1, FileId(2), ("*", "*"), false, oxc_span::Span::default());
     assert_eq!(
         find(&graph).len(),
         1,
@@ -182,13 +176,13 @@ fn duplicate_exports_namespace_re_export_is_not_an_overlay() {
             (1, 2, "helper", false),
         ],
     );
-    graph.modules_mut()[1].re_exports.push(ReExportEdge {
-        source_file: FileId(2),
-        imported_name: "*".to_string(),
-        exported_name: "core".to_string(),
-        is_type_only: false,
-        span: oxc_span::Span::new(1, 30),
-    });
+    graph.add_test_re_export(
+        1,
+        FileId(2),
+        ("*", "core"),
+        false,
+        oxc_span::Span::new(1, 30),
+    );
     assert_eq!(
         find(&graph).len(),
         1,

@@ -36,7 +36,6 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::build::re_exports_class_map;
 use super::namespace_indexes::{
     NamespacePropagationIndexes, NamespaceReferenceRoutes, ReachableNamespaceExports,
 };
@@ -101,18 +100,17 @@ pub(super) fn propagate_namespace_re_exports(
     reference_paths: &mut ReferencePathInterner,
 ) {
     let modules = &graph.modules;
-    let ns_edges: Vec<(FileId, FileId, String, bool)> = modules
+    let arena = &graph.edges.arena;
+    let ns_edges: Vec<(FileId, FileId, &str, bool)> = modules
         .iter()
         .flat_map(|m| {
             let barrel_file = m.file_id;
             m.re_exports.iter().filter_map(move |re| {
-                if (re.imported_name == "*" && re.exported_name != "*")
-                    || forwards_class_map(modules, re)
-                {
+                if (re.imports_star() && !re.exports_star()) || forwards_class_map(modules, re) {
                     Some((
                         barrel_file,
                         re.source_file,
-                        re.exported_name.clone(),
+                        arena.get(re.exported_name),
                         re.is_type_only,
                     ))
                 } else {
@@ -310,13 +308,14 @@ fn exposed_star_sources(
     whole_object: bool,
 ) -> impl Iterator<Item = (FileId, bool)> + '_ {
     module.re_exports.iter().filter_map(move |re| {
-        if re.imported_name != "*" {
+        if !re.imports_star() {
             return None;
         }
-        if re.exported_name == "*" {
+        if re.exports_star() {
             return Some((re.source_file, false));
         }
-        (whole_object || re.exported_name != "default").then_some((re.source_file, true))
+        (whole_object || re.exported_name != crate::graph::symbols::SymId::DEFAULT)
+            .then_some((re.source_file, true))
     })
 }
 
@@ -328,7 +327,10 @@ fn forwards_class_map(
 ) -> bool {
     modules
         .get(re.source_file.0 as usize)
-        .is_some_and(|source| re_exports_class_map(&re.imported_name, &source.path))
+        .is_some_and(|source| {
+            re.imported_name == super::symbols::SymId::DEFAULT
+                && super::build::is_css_module_stylesheet(&source.path)
+        })
 }
 
 /// Map a `FileId` to its index in `graph.modules`. Returns `None` if the id
@@ -376,12 +378,13 @@ fn collect_consumer_credits(
         {
             let path = routes.consumer_path(export, indexed, reference_paths);
             let mut credit = credit_sink(context, indexed, path, pending);
-            for chain in chain_uses(indexed.consumer, indexed.import.info.local_name.as_str()) {
+            for chain in chain_uses(indexed.consumer, indexed.import.info.local_name()) {
                 let (head, rest) = chain.path.split_once('.').unwrap_or((chain.path, ""));
                 if head == export.exported_name {
                     let binding = format!(
                         "{}.{}",
-                        indexed.import.info.local_name, export.exported_name
+                        indexed.import.info.local_name(),
+                        export.exported_name
                     );
                     credit_chain(context, &binding, rest, chain.whole, &mut credit);
                 }
@@ -419,7 +422,7 @@ fn credit_named_consumer(
     credit: &mut impl FnMut(usize, CreditKind),
 ) {
     let consumer = indexed.consumer;
-    let local = indexed.import.info.local_name.as_str();
+    let local = indexed.import.info.local_name();
     if consumer.whole_object_uses.iter().any(|name| name == local) {
         let read_members = consumer
             .member_accesses
@@ -660,19 +663,7 @@ mod tests {
     }
 
     fn named_export(name: &str) -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Named(name.to_string()),
-            local_name: Some(name.to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 10),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportInfo::named(name.to_string(), false, oxc_span::Span::new(0, 10))
     }
 
     fn named_import_from(source: &str, name: &str, target: FileId) -> ResolvedImport {
@@ -686,17 +677,11 @@ mod tests {
         commonjs: bool,
     ) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: source.to_string(),
-                imported_name: ImportedName::Named(name.to_string()),
-                local_name: name.to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named(source.to_string(), name.to_string()).with_spans(
+                oxc_span::Span::new(0, 10),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: if commonjs {
                 ResolveResult::CommonJsInternalModule(target)
             } else {
@@ -707,17 +692,8 @@ mod tests {
 
     fn side_effect_import(source: &str, target: FileId, span: oxc_span::Span) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: source.to_string(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span,
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(source.to_string(), ImportedName::SideEffect, String::new())
+                .with_spans(span, oxc_span::Span::default(), oxc_span::Span::default()),
             target: ResolveResult::InternalModule(target),
         }
     }
@@ -1403,7 +1379,7 @@ mod tests {
         let mut import = named_import_from("./barrel", "N", FileId(1));
         import.info.is_type_only = true;
         let mut interface = named_export("Foo");
-        interface.is_type_only = true;
+        interface.set_type_only(true);
         let graph = ModuleGraph::build(
             &[
                 ResolvedModule {
@@ -1730,17 +1706,16 @@ mod tests {
             source: EntryPointSource::PackageJsonMain,
         }];
         let renamed_import = ResolvedImport {
-            info: ImportInfo {
-                source: "./barrel".to_string(),
-                imported_name: ImportedName::Named("Foo".to_string()),
-                local_name: "MyFoo".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "./barrel".to_string(),
+                ImportedName::Named("Foo".to_string()),
+                "MyFoo".to_string(),
+            )
+            .with_spans(
+                oxc_span::Span::new(0, 10),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::InternalModule(FileId(1)),
         };
         let resolved_modules = vec![
@@ -1876,9 +1851,9 @@ mod tests {
             path: PathBuf::from(paths[0]),
             source: EntryPointSource::PackageJsonMain,
         }];
-        let default_export = || ExportInfo {
-            name: ExportName::Default,
-            ..named_export("default")
+        let default_export = || {
+            ExportInfo::new(ExportName::Default, false, oxc_span::Span::new(0, 10))
+                .with_local_name(Some("default".to_owned()))
         };
         let resolved_modules = vec![
             ResolvedModule {
@@ -1895,17 +1870,17 @@ mod tests {
                 file_id: FileId(1),
                 path: PathBuf::from(paths[1]),
                 resolved_imports: vec![ResolvedImport {
-                    info: ImportInfo {
-                        source: "./barrel".to_string(),
-                        imported_name: ImportedName::Namespace,
-                        local_name: String::new(),
-                        is_type_only: true,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new(0, 10),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: ImportInfo::new(
+                        "./barrel".to_string(),
+                        ImportedName::Namespace,
+                        String::new(),
+                    )
+                    .with_spans(
+                        oxc_span::Span::new(0, 10),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                     target: ResolveResult::InternalModule(FileId(2)),
                 }],
                 ..Default::default()

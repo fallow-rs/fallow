@@ -364,7 +364,10 @@ impl ModuleInfoExtractor {
         object.split_once('.').is_some_and(|(root, _)| {
             self.nested_scope_shadows(root)
                 && (self.namespace_import_locals.contains(root)
-                    || self.imports.iter().any(|import| import.local_name == root))
+                    || self
+                        .imports
+                        .iter()
+                        .any(|import| import.local_name() == root))
         })
     }
 

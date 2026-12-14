@@ -698,8 +698,8 @@ fn collect_glimmer_template_into_extractor(
     let imported_bindings: FxHashSet<String> = extractor
         .imports
         .iter()
-        .filter(|import| !import.local_name.is_empty())
-        .map(|import| import.local_name.clone())
+        .filter(|import| !import.local_name().is_empty())
+        .map(|import| import.local_name().to_owned())
         .collect();
 
     let usage = crate::sfc_template::glimmer::collect_glimmer_template_usage(
@@ -1199,17 +1199,7 @@ fn jsdoc_type_import(
     source: &str,
     imported_name: fallow_types::extract::ImportedName,
 ) -> ImportInfo {
-    ImportInfo {
-        source: source.to_string(),
-        imported_name,
-        local_name: String::new(),
-        is_type_only: true,
-        is_type_only_star: false,
-        from_style: false,
-        span: oxc_span::Span::default(),
-        source_span: oxc_span::Span::default(),
-        statement_span: oxc_span::Span::default(),
-    }
+    ImportInfo::new(source.to_string(), imported_name, String::new()).with_type_only(true)
 }
 
 /// Returns true when byte index `pos` falls inside a JSDoc type-expression
@@ -1513,7 +1503,7 @@ fn subclass_reference_spans(
     if !candidates.is_empty() {
         let namespace_symbols: FxHashSet<_> = imports
             .iter()
-            .filter(|import| matches!(import.imported_name, ImportedName::Namespace))
+            .filter(|import| matches!(import.imported_name(), ImportedName::Namespace))
             .filter_map(|import| {
                 crate::binding_references::admitted_import_symbol(semantic, import)
             })
@@ -1612,25 +1602,25 @@ fn compute_semantic_usage_with_candidates(
     let mut type_referenced_bindings: FxHashSet<String> = FxHashSet::default();
     let mut value_referenced_bindings: FxHashSet<String> = FxHashSet::default();
     for import in imports {
-        if import.local_name.is_empty() {
+        if import.local_name().is_empty() {
             continue;
         }
         if let Some(flags) = binding_usage
-            .get(import.local_name.as_str())
+            .get(import.local_name())
             .filter(|flags| flags.found)
         {
             if !flags.has_references {
-                if !template_used.contains(&import.local_name) {
-                    unused.push(import.local_name.clone());
+                if !template_used.contains(import.local_name()) {
+                    unused.push(import.local_name().to_owned());
                 }
                 continue;
             }
 
             if flags.has_type_references {
-                type_referenced_bindings.insert(import.local_name.clone());
+                type_referenced_bindings.insert(import.local_name().to_owned());
             }
             if flags.has_value_references {
-                value_referenced_bindings.insert(import.local_name.clone());
+                value_referenced_bindings.insert(import.local_name().to_owned());
             }
         }
     }

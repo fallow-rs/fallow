@@ -167,9 +167,9 @@ fn ambient_star_observes_namespace_object(
     source_mod.is_some_and(|module| {
         module.resolved_imports.iter().any(|import| {
             import.info.span == sym.import_span
-                && import.info.local_name.is_empty()
+                && import.info.local_name().is_empty()
                 && import.info.is_type_only
-                && matches!(import.info.imported_name, ImportedName::Default)
+                && matches!(import.info.imported_name(), ImportedName::Default)
         })
     })
 }
@@ -364,7 +364,7 @@ pub(super) fn create_synthetic_exports_for_star_re_exports_at_site(
     found_members: &FxHashSet<String>,
     namespace: ExportNamespace,
 ) {
-    let has_star_re_exports = re_exports.iter().any(|re| re.exported_name == "*");
+    let has_star_re_exports = re_exports.iter().any(|re| re.exports_star());
     if !has_star_re_exports {
         return;
     }
@@ -440,7 +440,7 @@ fn narrow_namespace_references(
     let is_re_exported = source_mod.is_some_and(|m| {
         m.exports
             .iter()
-            .any(|e| e.local_name.as_deref() == Some(sym_local_name))
+            .any(|e| e.local_name() == Some(sym_local_name))
     });
     let namespaces = if is_re_exported && namespaces.1 {
         (true, true)

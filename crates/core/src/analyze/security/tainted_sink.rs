@@ -961,12 +961,12 @@ fn calls_imported_inert_function(
     let Some(import) = module
         .imports
         .iter()
-        .find(|import| import.local_name == local && !import.is_type_only)
+        .find(|import| import.local_name() == local && !import.is_type_only)
     else {
         return false;
     };
-    let export = match &import.imported_name {
-        ImportedName::Named(name) => name.as_str(),
+    let export = match import.imported_name() {
+        ImportedName::Named(name) => name,
         ImportedName::Default => "default",
         ImportedName::Namespace | ImportedName::SideEffect => return false,
     };
@@ -975,7 +975,7 @@ fn calls_imported_inert_function(
         .filter(|(_, symbols)| {
             symbols.iter().any(|symbol| {
                 symbol.local_name == local
-                    && symbol.imported_name == (&import.imported_name).into()
+                    && symbol.imported_name == (import.imported_name()).into()
                     && !symbol.is_type_only
             })
         })
@@ -1277,17 +1277,18 @@ mod tests {
 
     fn aliased_import_module(source: &str, exported: &str, local: &str) -> ModuleInfo {
         ModuleInfo {
-            imports: vec![fallow_types::extract::ImportInfo {
-                source: source.to_owned(),
-                imported_name: ImportedName::Named(exported.to_owned()),
-                local_name: local.to_owned(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::new(0, 10),
-                statement_span: oxc_span::Span::default(),
-            }],
+            imports: vec![
+                fallow_types::extract::ImportInfo::new(
+                    source.to_owned(),
+                    ImportedName::Named(exported.to_owned()),
+                    local.to_owned(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                ),
+            ],
             ..ModuleInfo::empty(FileId(0))
         }
     }

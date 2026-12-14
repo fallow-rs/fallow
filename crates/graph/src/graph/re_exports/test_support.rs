@@ -41,23 +41,16 @@ pub(super) fn module(id: u32, name: &str) -> ResolvedModule {
 }
 
 fn export_info(name: &str, is_type_only: bool) -> ExportInfo {
-    ExportInfo {
-        name: if name == "default" {
+    ExportInfo::new(
+        if name == "default" {
             ExportName::Default
         } else {
             ExportName::Named(name.to_string())
         },
-        local_name: Some(name.to_string()),
         is_type_only,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(0, 20),
-        members: vec![],
-        is_side_effect_used: false,
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
-    }
+        Span::new(0, 20),
+    )
+    .with_local_name(Some(name.to_string()))
 }
 
 /// A value export. The name `default` gives the default export.
@@ -94,17 +87,8 @@ fn import_info(
     is_type_only: bool,
 ) -> ResolvedImport {
     ResolvedImport {
-        info: ImportInfo {
-            source: source(target),
-            imported_name,
-            local_name: local_name.to_string(),
-            is_type_only,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::default(),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::new(source(target), imported_name, local_name.to_string())
+            .with_type_only(is_type_only),
         target: ResolveResult::InternalModule(target),
     }
 }

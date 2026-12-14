@@ -228,11 +228,11 @@ fn chain_origin_edges(
     let re_export_refs = node
         .re_exports
         .iter()
-        .filter(|re| re.imported_name != "*" && barrel_ids.contains(&re.source_file))
+        .filter(|re| !re.imports_star() && barrel_ids.contains(&re.source_file))
         .map(|re| {
             (
                 re.source_file,
-                re.imported_name.as_str(),
+                re.imported_name(ctx.graph),
                 re.is_type_only,
                 re.span.start,
             )
@@ -325,8 +325,8 @@ fn resolve_chain_origin(
                 .re_exports
                 .iter()
                 .any(|re| {
-                    re.exported_name == current_name
-                        && re.imported_name == "*"
+                    re.exported_name(ctx.graph) == current_name
+                        && re.imports_star()
                         && re.source_file == source
                         && re.is_type_only
                 });
@@ -374,10 +374,10 @@ fn next_chain_hop(
         .iter()
         .filter(|re| namespace == ExportNamespace::Type || !re.is_type_only)
         .find_map(|re| {
-            let source_name = if re.exported_name == "*" {
+            let source_name = if re.exports_star() {
                 (name != "default").then_some(name)?
-            } else if re.exported_name == name && re.imported_name != "*" {
-                re.imported_name.as_str()
+            } else if re.exported_name(ctx.graph) == name && !re.imports_star() {
+                re.imported_name(ctx.graph)
             } else {
                 return None;
             };
@@ -685,17 +685,17 @@ mod tests {
                             target: crate::resolve::ResolveResult::InternalModule(FileId(
                                 to as u32,
                             )),
-                            info: fallow_types::extract::ImportInfo {
-                                source: format!("./{}", file_names[to]),
-                                imported_name: fallow_types::extract::ImportedName::Default,
-                                local_name: "x".to_string(),
-                                is_type_only,
-                                is_type_only_star: false,
-                                from_style: false,
-                                span: oxc_span::Span::new(0, 10),
-                                source_span: oxc_span::Span::new(0, 10),
-                                statement_span: oxc_span::Span::default(),
-                            },
+                            info: fallow_types::extract::ImportInfo::new(
+                                format!("./{}", file_names[to]),
+                                fallow_types::extract::ImportedName::Default,
+                                "x".to_string(),
+                            )
+                            .with_spans(
+                                oxc_span::Span::new(0, 10),
+                                oxc_span::Span::new(0, 10),
+                                oxc_span::Span::default(),
+                            )
+                            .with_type_only(is_type_only),
                         });
                     }
                 }

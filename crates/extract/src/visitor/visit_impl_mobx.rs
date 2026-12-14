@@ -80,10 +80,10 @@ impl ModuleInfoExtractor {
         }
         self.imports.iter().any(|import| {
             import.source == MOBX_SOURCE
-                && import.local_name == local_name
+                && import.local_name() == local_name
                 && matches!(
-                    &import.imported_name,
-                    ImportedName::Named(name) if MOBX_ANNOTATION_FUNCTIONS.contains(&name.as_str())
+                    import.imported_name(),
+                    ImportedName::Named(name) if MOBX_ANNOTATION_FUNCTIONS.contains(&name)
                 )
         })
     }

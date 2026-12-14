@@ -152,7 +152,7 @@ impl ContractCollector<'_, '_> {
         };
         let name = scoping.symbol_name(symbol).to_string();
         if scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
-            && self.imports.iter().any(|i| i.local_name == name)
+            && self.imports.iter().any(|i| i.local_name() == name)
         {
             return ComponentReference::Import {
                 local: name,
@@ -477,15 +477,15 @@ impl ContractCollector<'_, '_> {
         let Some(import) = self
             .imports
             .iter()
-            .find(|import| import.local_name == local)
+            .find(|import| import.local_name() == local)
         else {
             return;
         };
-        let fallow_types::extract::ImportedName::Named(imported) = &import.imported_name else {
+        let fallow_types::extract::ImportedName::Named(imported) = import.imported_name() else {
             return;
         };
         let recognized = (matches!(import.source.as_str(), "react" | "preact/compat")
-            && matches!(imported.as_str(), "memo" | "forwardRef"))
+            && matches!(imported, "memo" | "forwardRef"))
             || ((import.source.starts_with("@builder.io/qwik")
                 || import.source.starts_with("@qwik.dev/"))
                 && imported == "component$");
@@ -826,9 +826,9 @@ impl ContractCollector<'_, '_> {
                         if let ComponentReference::Import { local, span_start } =
                             self.binding_reference(id, 0)
                             && self.imports.iter().any(|import| {
-                                import.local_name == local
+                                import.local_name() == local
                                     && matches!(
-                                        import.imported_name,
+                                        import.imported_name(),
                                         fallow_types::extract::ImportedName::Namespace
                                     )
                             })
@@ -1101,11 +1101,11 @@ impl ContractCollector<'_, '_> {
     fn collect_exports(&mut self, exports: &[crate::ExportInfo]) {
         let scoping = self.semantic.scoping();
         for export in exports {
-            if export.is_type_only {
+            if export.is_type_only() {
                 continue;
             }
             let export_name = export.name.to_string();
-            if export_name == "default" && export.local_name.is_none() {
+            if export_name == "default" && export.local_name().is_none() {
                 let target = self.semantic.nodes().iter().find_map(|node| {
                     let AstKind::ExportDefaultDeclaration(declaration) = node.kind() else {
                         return None;
@@ -1129,7 +1129,7 @@ impl ContractCollector<'_, '_> {
                     continue;
                 }
             }
-            let local = export.local_name.as_deref().unwrap_or(&export_name);
+            let local = export.local_name().unwrap_or(&export_name);
             let Some(symbol) = scoping.symbol_ids().find(|symbol| {
                 scoping.symbol_scope_id(*symbol) == scoping.root_scope_id()
                     && scoping.symbol_name(*symbol) == local
@@ -1139,7 +1139,11 @@ impl ContractCollector<'_, '_> {
             let span_start = scoping.symbol_span(symbol).start;
             let target = if let Some(alias) = self.aliases.get(&span_start) {
                 self.binding_reference(alias, 0)
-            } else if self.imports.iter().any(|import| import.local_name == local) {
+            } else if self
+                .imports
+                .iter()
+                .any(|import| import.local_name() == local)
+            {
                 ComponentReference::Import {
                     local: local.to_string(),
                     span_start,

@@ -106,7 +106,7 @@ pub fn value_scope(
             break;
         };
         if let Some(symbol) = crate::binding_references::admitted_import_symbol(semantic, import) {
-            let namespace = import.imported_name == ImportedName::Namespace;
+            let namespace = import.imported_name() == ImportedName::Namespace;
             scope.imports.insert(symbol, (index, namespace));
         }
     }

@@ -193,17 +193,8 @@ mod tests {
     /// Build a `ResolvedImport` with the given specifier and target.
     fn make_import(source: &str, target: ResolveResult) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: source.to_string(),
-                imported_name: ImportedName::Default,
-                local_name: "x".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 0),
-                source_span: Span::new(0, 0),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(source.to_string(), ImportedName::Default, "x".to_string())
+                .with_spans(Span::new(0, 0), Span::new(0, 0), oxc_span::Span::default()),
             target,
         }
     }

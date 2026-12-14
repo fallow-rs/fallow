@@ -155,7 +155,7 @@ fn append_invalid_client_exports_for_module(
     findings: &mut Vec<InvalidClientExport>,
 ) {
     for export in module.exports.iter() {
-        if export.is_type_only {
+        if export.is_type_only() {
             continue;
         }
         // The default export is the client component itself; always valid.

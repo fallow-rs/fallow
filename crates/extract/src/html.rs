@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use oxc_allocator::Allocator;
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
-use oxc_span::{SourceType, Span};
+use oxc_span::SourceType;
 
 use crate::asset_url::normalize_asset_url;
 use crate::sfc_template::angular;
@@ -423,17 +423,7 @@ fn collect_html_module_parts(
     let runtime_stylesheet_urls = runtime_stylesheet_urls(&asset_refs);
     let mut imports: Vec<ImportInfo> = asset_refs
         .into_iter()
-        .map(|(source, _)| ImportInfo {
-            source,
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::default(),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        })
+        .map(|(source, _)| ImportInfo::new(source, ImportedName::SideEffect, String::new()))
         .collect();
 
     imports.sort_unstable_by(|a, b| a.source.cmp(&b.source));
@@ -717,7 +707,7 @@ mod tests {
             .iter()
             .find(|import| import.source == "foo")
             .expect("the inline script import of `foo`");
-        assert!(matches!(&foo.imported_name, ImportedName::Named(name) if name == "x"));
+        assert!(matches!(foo.imported_name(), ImportedName::Named(name) if name == "x"));
         assert_eq!(
             &source[foo.source_span.start as usize..foo.source_span.end as usize],
             "'foo'"
@@ -1107,8 +1097,8 @@ mod tests {
             0,
         );
         for imp in &info.imports {
-            assert!(matches!(imp.imported_name, ImportedName::SideEffect));
-            assert!(imp.local_name.is_empty());
+            assert!(matches!(imp.imported_name(), ImportedName::SideEffect));
+            assert!(imp.local_name().is_empty());
             assert!(!imp.is_type_only);
         }
     }

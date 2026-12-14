@@ -1043,10 +1043,10 @@ fn collect_script_auto_imports(
         let default_name = derive_script_default_name(&path);
         for export in module.exports.iter() {
             match &export.name {
-                ExportName::Named(name) if !export.is_type_only => {
+                ExportName::Named(name) if !export.is_type_only() => {
                     push_auto_import_rule(rules, name.clone(), path.clone(), AutoImportKind::Named);
                 }
-                ExportName::Default if !export.is_type_only => {
+                ExportName::Default if !export.is_type_only() => {
                     if let Some(name) = &default_name {
                         push_auto_import_rule(
                             rules,

@@ -578,7 +578,7 @@ impl ModuleInfoExtractor {
 
     /// Whether a bare-identifier callee is a Pinia store factory.
     fn is_store_factory_call(&self, name: &str) -> bool {
-        self.imports.iter().any(|i| i.local_name == name)
+        self.imports.iter().any(|i| i.local_name() == name)
             || (name.starts_with("use") && name.ends_with("Store"))
     }
 
@@ -785,14 +785,14 @@ impl ModuleInfoExtractor {
             return;
         }
         for export in &mut self.exports {
-            if !export.members.is_empty() {
+            if !export.members().is_empty() {
                 continue;
             }
-            let Some(local_name) = export.local_name.as_deref() else {
+            let Some(local_name) = export.local_name() else {
                 continue;
             };
             if let Some(members) = self.store_member_decls.get(local_name) {
-                export.members = members.clone();
+                export.set_members(members.clone());
             }
         }
     }

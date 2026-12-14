@@ -97,7 +97,7 @@ impl<'a> ChildResolver<'a> {
             let mut map: FxHashMap<&'a str, FileId> = FxHashMap::default();
             for import in &resolved.resolved_imports {
                 if let Some(target) = component_import_target(&import.target) {
-                    let local = import.info.local_name.as_str();
+                    let local = import.info.local_name();
                     if !local.is_empty() {
                         map.insert(local, target);
                     }

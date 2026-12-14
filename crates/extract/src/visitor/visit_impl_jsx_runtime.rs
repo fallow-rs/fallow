@@ -92,17 +92,14 @@ impl ModuleInfoExtractor {
         let value_end = value.start + u32::try_from(value.value.len()).unwrap_or(0);
         let source_span = Span::new(value.start, value_end);
         for binding in JSX_RUNTIME_BINDINGS {
-            self.imports.push(ImportInfo {
-                source: source.clone(),
-                imported_name: ImportedName::Named(binding.to_string()),
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: comment_span,
-                source_span,
-                statement_span: oxc_span::Span::default(),
-            });
+            self.imports.push(
+                ImportInfo::new(
+                    source.clone(),
+                    ImportedName::Named(binding.to_string()),
+                    String::new(),
+                )
+                .with_spans(comment_span, source_span, oxc_span::Span::default()),
+            );
         }
     }
 }

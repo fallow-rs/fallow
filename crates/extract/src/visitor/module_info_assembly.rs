@@ -143,7 +143,7 @@ impl ModuleInfoExtractor {
                     .iter()
                     .any(|name| export.name.matches_str(name))
                 {
-                    export.is_side_effect_used = true;
+                    export.mark_side_effect_used();
                 }
             }
         }

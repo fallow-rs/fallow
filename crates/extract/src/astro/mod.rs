@@ -406,7 +406,7 @@ fn extend_template_expression_usage(
     let import_locals: FxHashSet<&str> = info
         .imports
         .iter()
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .collect();
     let mut accesses = Vec::new();
     let mut whole_object_uses = Vec::new();
@@ -918,20 +918,21 @@ fn extend_processed_script_src_imports(
                 (template_offset + open.start) as u32,
                 (template_offset + open.end) as u32,
             );
-            imports.push(ImportInfo {
-                source: normalize_asset_url(raw),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: tag_span,
-                source_span: Span::new(
-                    template_offset as u32 + source_span.start,
-                    template_offset as u32 + source_span.end,
+            imports.push(
+                ImportInfo::new(
+                    normalize_asset_url(raw),
+                    ImportedName::SideEffect,
+                    String::new(),
+                )
+                .with_spans(
+                    tag_span,
+                    Span::new(
+                        template_offset as u32 + source_span.start,
+                        template_offset as u32 + source_span.end,
+                    ),
+                    Span::default(),
                 ),
-                statement_span: Span::default(),
-            });
+            );
         }
     }
 }
@@ -1238,7 +1239,7 @@ mod tests {
         assert_eq!(info.imports.len(), 1);
         assert_eq!(info.imports[0].source, "../scripts/bar");
         assert!(matches!(
-            info.imports[0].imported_name,
+            info.imports[0].imported_name(),
             crate::ImportedName::SideEffect
         ));
     }

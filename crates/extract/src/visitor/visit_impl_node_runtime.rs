@@ -95,9 +95,9 @@ impl ModuleInfoExtractor {
     fn is_pino_factory_binding(&self, local_name: &str) -> bool {
         let imported = self.imports.iter().any(|import| {
             import.source == super::PINO_PACKAGE
-                && import.local_name == local_name
+                && import.local_name() == local_name
                 && !import.is_type_only
-                && match &import.imported_name {
+                && match import.imported_name() {
                     ImportedName::Default => true,
                     ImportedName::Named(name) => name == super::PINO_FACTORY_EXPORT,
                     ImportedName::Namespace | ImportedName::SideEffect => false,
@@ -319,7 +319,10 @@ impl ModuleInfoExtractor {
         if let Some(binding) = self.current_module_path_bindings.get(name) {
             return Some(*binding);
         }
-        let imported = self.imports.iter().any(|import| import.local_name == name)
+        let imported = self
+            .imports
+            .iter()
+            .any(|import| import.local_name() == name)
             || self
                 .require_calls
                 .iter()

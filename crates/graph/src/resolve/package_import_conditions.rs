@@ -73,17 +73,17 @@ fn re_export_edges(ctx: &ResolveContext<'_>, module: &ResolvedModule) -> Vec<Res
         for other in other_condition_targets(ctx, module, &re_export.info.source, &re_export.target)
         {
             edges.push(ResolvedImport {
-                info: ImportInfo {
-                    source: re_export.info.source.clone(),
-                    imported_name: imported_name.clone(),
-                    local_name: String::new(),
-                    is_type_only: re_export.info.is_type_only,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::default(),
-                    source_span: re_export.info.source_span,
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    re_export.info.source.clone(),
+                    imported_name.clone(),
+                    String::new(),
+                )
+                .with_spans(
+                    oxc_span::Span::default(),
+                    re_export.info.source_span,
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(re_export.info.is_type_only),
                 target: ResolveResult::InternalModule(other),
             });
         }

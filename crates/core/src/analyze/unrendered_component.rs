@@ -201,7 +201,8 @@ fn build_barrel_reexported_sfcs(graph: &ModuleGraph) -> FxHashMap<FileId, FileId
             continue;
         }
         for re in &barrel.re_exports {
-            if re.imported_name == "default" && is_sfc_extension(&graph_path(graph, re.source_file))
+            if re.imported_name(graph) == "default"
+                && is_sfc_extension(&graph_path(graph, re.source_file))
             {
                 reexported.entry(re.source_file).or_insert(barrel.file_id);
             }
@@ -297,11 +298,11 @@ fn credit_static_import(
     let is_auto_import = import.target.is_synthetic_auto_import();
     let is_referenced = referenced
         .iter()
-        .any(|name| name == &import.info.local_name);
+        .any(|name| name == import.info.local_name());
     if !is_auto_import && !is_referenced {
         return;
     }
-    match &import.info.imported_name {
+    match import.info.imported_name() {
         ImportedName::Named(name) => credit_rendered_sfc_chain(graph, target, name, used),
         ImportedName::Default => credit_rendered_sfc_chain(graph, target, "default", used),
         ImportedName::SideEffect => {
@@ -832,11 +833,11 @@ impl<'a> LitInstantiationIndex<'a> {
             .iter()
             .filter(|import| {
                 !import.info.is_type_only
-                    && import.info.local_name == local_name
+                    && import.info.local_name() == local_name
                     && !resolved.unused_import_bindings.contains(local_name)
             })
             .chain(resolved.resolved_dynamic_imports.iter().filter(|import| {
-                !import.info.is_type_only && import.info.local_name == local_name
+                !import.info.is_type_only && import.info.local_name() == local_name
             }));
         for import in matching_imports {
             if let Some(binding) = resolve_import_value_binding(graph, import)
@@ -859,7 +860,7 @@ fn index_active_value_imports(
 ) -> FxHashMap<&str, Vec<(&ResolvedImport, bool)>> {
     let mut by_local: FxHashMap<&str, Vec<(&ResolvedImport, bool)>> = FxHashMap::default();
     for import in &resolved.resolved_imports {
-        let local = import.info.local_name.as_str();
+        let local = import.info.local_name();
         if import.info.is_type_only
             || local.is_empty()
             || resolved.unused_import_bindings.contains(local)
@@ -873,7 +874,7 @@ fn index_active_value_imports(
             .push((import, is_static_esm));
     }
     for import in &resolved.resolved_dynamic_imports {
-        let local = import.info.local_name.as_str();
+        let local = import.info.local_name();
         if import.info.is_type_only || local.is_empty() {
             continue;
         }
@@ -887,8 +888,8 @@ fn resolve_import_value_binding(
     import: &ResolvedImport,
 ) -> Option<EffectiveExportBinding> {
     let target = import.target.internal_file_id()?;
-    let name = match &import.info.imported_name {
-        ImportedName::Named(name) => name.as_str(),
+    let name = match import.info.imported_name() {
+        ImportedName::Named(name) => name,
         ImportedName::Default | ImportedName::Namespace => "default",
         ImportedName::SideEffect => return None,
     };
@@ -904,7 +905,7 @@ fn resolve_member_path_value_binding(
     member_path: &str,
 ) -> Option<EffectiveExportBinding> {
     let target = import.target.internal_file_id()?;
-    let mut current_file = match &import.info.imported_name {
+    let mut current_file = match import.info.imported_name() {
         ImportedName::Namespace => target,
         ImportedName::Named(name) => resolve_namespace_source(graph, target, name)?,
         ImportedName::Default => resolve_namespace_source(graph, target, "default")?,
@@ -941,7 +942,7 @@ fn resolve_binding_to_instantiated_class<'a>(
     let origin_file = binding.origin_file();
     let origin_module = modules_by_id.get(&origin_file).copied()?;
     for export in origin_module.exports.iter() {
-        if export.is_type_only {
+        if export.is_type_only() {
             continue;
         }
         let export_name = match &export.name {
@@ -962,7 +963,7 @@ fn resolve_binding_to_instantiated_class<'a>(
 }
 
 fn export_local_name(export: &ExportInfo) -> Option<&str> {
-    match (export.local_name.as_deref(), &export.name) {
+    match (export.local_name(), &export.name) {
         (Some(local), _) => Some(local),
         (None, ExportName::Named(name)) => Some(name.as_str()),
         (None, ExportName::Default) => None,
@@ -1257,17 +1258,11 @@ mod tests {
 
     fn import_widget(target: ResolveResult) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: "virtual:auto-import:Widget".to_string(),
-                imported_name: ImportedName::Default,
-                local_name: "Widget".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::default(),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "virtual:auto-import:Widget".to_string(),
+                ImportedName::Default,
+                "Widget".to_string(),
+            ),
             target,
         }
     }

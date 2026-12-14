@@ -157,7 +157,7 @@ fn named_import_targets(module: &ResolvedModule) -> impl Iterator<Item = FileId>
         .iter()
         .filter(|import| {
             !import.target.is_commonjs_require()
-                && !matches!(import.info.imported_name, ImportedName::SideEffect)
+                && !matches!(import.info.imported_name(), ImportedName::SideEffect)
         })
         .filter_map(|import| import.target.internal_file_id());
     let re_exports = module

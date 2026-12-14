@@ -177,10 +177,7 @@ fn collect_module_provers(
 /// The exported name of `export` and the local binding that it reads.
 fn export_names(export: &fallow_types::extract::ExportInfo) -> (String, String) {
     let exported = export.name.to_string();
-    let local = export
-        .local_name
-        .clone()
-        .unwrap_or_else(|| exported.clone());
+    let local = export.local_name().unwrap_or(&exported).to_owned();
     (exported, local)
 }
 
@@ -265,7 +262,11 @@ fn prover_exports(
 ) -> Vec<(FileId, Vec<String>, Origin)> {
     let mut exports = Vec::new();
     for module in modules {
-        for export in module.exports.iter().filter(|export| !export.is_type_only) {
+        for export in module
+            .exports
+            .iter()
+            .filter(|export| !export.is_type_only())
+        {
             let (exported, local) = export_names(export);
             let origin = Origin::Local(module.file_id, vec![local]);
             if by_rule
@@ -340,7 +341,11 @@ fn file_leaks(
     let file_id = input.node.file_id;
     let mut found = Vec::new();
     if let Some(module) = origins.module(file_id) {
-        for export in module.exports.iter().filter(|export| !export.is_type_only) {
+        for export in module
+            .exports
+            .iter()
+            .filter(|export| !export.is_type_only())
+        {
             let (exported, local) = export_names(export);
             if let Some(prover) = provers.get(&Origin::Local(file_id, vec![local])) {
                 found.push(Leak {

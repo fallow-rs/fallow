@@ -387,7 +387,7 @@ fn keep_local_roots_of_hidden_imports(combined: &mut ModuleInfo) {
         .imports
         .iter()
         .filter(|import| !import.is_type_only)
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .collect();
     for callee in &mut combined.callee_uses {
         let head = callee
@@ -678,8 +678,8 @@ fn harvest_template_visible_bindings(
         extractor
             .imports
             .iter()
-            .filter(|import| !import.local_name.is_empty())
-            .map(|import| import.local_name.clone()),
+            .filter(|import| !import.local_name().is_empty())
+            .map(|import| import.local_name().to_owned()),
     );
     input.template_visible_bound_targets.extend(
         extractor
@@ -830,17 +830,14 @@ fn apply_emits_harvest(
 
 fn add_script_src_import(module: &mut ModuleInfo, source: &str, source_span: Option<Span>) {
     let span = source_span.unwrap_or_default();
-    module.imports.push(ImportInfo {
-        source: normalize_asset_url(source),
-        imported_name: ImportedName::SideEffect,
-        local_name: String::new(),
-        is_type_only: false,
-        is_type_only_star: false,
-        from_style: false,
-        span,
-        source_span: span,
-        statement_span: oxc_span::Span::default(),
-    });
+    module.imports.push(
+        ImportInfo::new(
+            normalize_asset_url(source),
+            ImportedName::SideEffect,
+            String::new(),
+        )
+        .with_spans(span, span, oxc_span::Span::default()),
+    );
 }
 
 /// `lang` attribute values whose body we know how to scan for `@import` /
@@ -859,17 +856,15 @@ fn style_lang_is_css_like(lang: Option<&str>) -> bool {
 fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
     if let Some(src) = &style.src {
         let span = style.src_span.unwrap_or_default();
-        combined.imports.push(ImportInfo {
-            source: normalize_asset_url(src),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: true,
-            span,
-            source_span: span,
-            statement_span: oxc_span::Span::default(),
-        });
+        combined.imports.push(
+            ImportInfo::new(
+                normalize_asset_url(src),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(span, span, oxc_span::Span::default())
+            .with_style(true),
+        );
     }
 
     let lang = style.lang.as_deref();
@@ -884,21 +879,19 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
             style.byte_offset as u32 + source.span.start,
             style.byte_offset as u32 + source.span.end,
         );
-        combined.imports.push(ImportInfo {
-            source: source.normalized,
-            imported_name: if source.is_plugin {
-                ImportedName::Default
-            } else {
-                ImportedName::SideEffect
-            },
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: true,
-            span: source_span,
-            statement_span: oxc_span::Span::default(),
-            source_span,
-        });
+        combined.imports.push(
+            ImportInfo::new(
+                source.normalized,
+                if source.is_plugin {
+                    ImportedName::Default
+                } else {
+                    ImportedName::SideEffect
+                },
+                String::new(),
+            )
+            .with_spans(source_span, source_span, oxc_span::Span::default())
+            .with_style(true),
+        );
     }
 }
 
@@ -1073,11 +1066,15 @@ fn merge_template_usage_into_combined(
     });
     if !template_usage.type_bindings.is_empty() {
         for import in &combined.imports {
-            let name = &import.local_name;
+            let name = import.local_name();
             if template_usage.type_bindings.contains(name) {
-                combined.type_referenced_import_bindings.push(name.clone());
+                combined
+                    .type_referenced_import_bindings
+                    .push(name.to_owned());
                 if template_usage.used_bindings.contains(name) {
-                    combined.value_referenced_import_bindings.push(name.clone());
+                    combined
+                        .value_referenced_import_bindings
+                        .push(name.to_owned());
                 }
             }
         }
@@ -1426,7 +1423,7 @@ export class Service {
             info.imports
                 .iter()
                 .any(|i| i.source == "./external-logic.ts"
-                    && matches!(i.imported_name, ImportedName::SideEffect)),
+                    && matches!(i.imported_name(), ImportedName::SideEffect)),
             "script src should generate a side-effect import"
         );
     }
@@ -1567,7 +1564,7 @@ export const foo = 1;
              enables SCSS partial fallback for the SFC importer"
         );
         assert!(matches!(
-            style_import.imported_name,
+            style_import.imported_name(),
             ImportedName::SideEffect
         ));
     }
@@ -1587,7 +1584,10 @@ export const foo = 1;
             .find(|i| i.source == "./tailwind-plugin.js")
             .expect("style @plugin should create an import");
         assert!(plugin_import.from_style);
-        assert!(matches!(plugin_import.imported_name, ImportedName::Default));
+        assert!(matches!(
+            plugin_import.imported_name(),
+            ImportedName::Default
+        ));
     }
 
     #[test]
@@ -1693,7 +1693,7 @@ export const foo = 1;
         );
         assert!(
             info.imports.iter().any(|i| i.source == "./hero.png"
-                && matches!(i.imported_name, ImportedName::SideEffect)
+                && matches!(i.imported_name(), ImportedName::SideEffect)
                 && !i.from_style),
             "template <img src> should seed a SideEffect import: {:?}",
             info.imports

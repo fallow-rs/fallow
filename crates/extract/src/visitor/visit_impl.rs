@@ -754,7 +754,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if is_namespace {
             self.namespace_depth -= 1;
             if let Some(ns_export) = self.exports.last_mut() {
-                ns_export.members = std::mem::take(&mut self.pending_namespace_members);
+                ns_export.set_members(std::mem::take(&mut self.pending_namespace_members));
             }
         }
     }
@@ -792,30 +792,26 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if self.ambient_module_depth > 0 {
             let source = &decl.source;
             if decl.specifiers.is_empty() {
-                self.imports.push(ImportInfo {
-                    source: source.value.text().into_owned(),
-                    imported_name: ImportedName::SideEffect,
-                    local_name: String::new(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: decl.span,
-                    source_span: source.span,
-                    statement_span: decl.span,
-                });
+                self.imports.push(
+                    ImportInfo::new(
+                        source.value.text().into_owned(),
+                        ImportedName::SideEffect,
+                        String::new(),
+                    )
+                    .with_spans(decl.span, source.span, decl.span)
+                    .with_type_only(true),
+                );
             } else {
                 for spec in &decl.specifiers {
-                    self.imports.push(ImportInfo {
-                        source: source.value.text().into_owned(),
-                        imported_name: ImportedName::Named(spec.local.name().to_string()),
-                        local_name: String::new(),
-                        is_type_only: true,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: spec.span,
-                        source_span: source.span,
-                        statement_span: decl.span,
-                    });
+                    self.imports.push(
+                        ImportInfo::new(
+                            source.value.text().into_owned(),
+                            ImportedName::Named(spec.local.name().to_string()),
+                            String::new(),
+                        )
+                        .with_spans(spec.span, source.span, decl.span)
+                        .with_type_only(true),
+                    );
                 }
             }
             walk::walk_export_from_declaration(self, decl);
@@ -904,18 +900,14 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             decl.declaration,
             ExportDefaultDeclarationKind::TSInterfaceDeclaration(_)
         );
-        self.exports.push(ExportInfo {
-            name: ExportName::Default,
-            local_name,
-            is_type_only,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: decl.span,
-            members,
-            super_class,
-            deprecated: false,
-            deprecated_reason: None,
+        self.exports.push({
+            let mut export_info = ExportInfo::new(ExportName::Default, is_type_only, decl.span)
+                .with_local_name(local_name);
+            export_info.set_members(members);
+            if let Some(value) = super_class {
+                export_info.set_super_class(value);
+            }
+            export_info
         });
 
         walk::walk_export_default_declaration(self, decl);
@@ -1010,29 +1002,19 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if self.ambient_module_depth > 0 {
             let source = decl.source.value.text().into_owned();
             let is_type_only_star = decl.export_kind.is_type();
-            self.imports.push(ImportInfo {
-                source: source.clone(),
-                imported_name: ImportedName::Namespace,
-                local_name: String::new(),
-                is_type_only: true,
-                is_type_only_star,
-                from_style: false,
-                span: decl.span,
-                source_span: decl.source.span,
-                statement_span: decl.span,
-            });
+            self.imports.push(
+                ImportInfo::new(source.clone(), ImportedName::Namespace, String::new())
+                    .with_spans(decl.span, decl.source.span, decl.span)
+                    .with_type_only(true)
+                    .with_type_only_star(is_type_only_star),
+            );
             if decl.exported.is_some() {
-                self.imports.push(ImportInfo {
-                    source,
-                    imported_name: ImportedName::Default,
-                    local_name: String::new(),
-                    is_type_only: true,
-                    is_type_only_star,
-                    from_style: false,
-                    span: decl.span,
-                    source_span: decl.source.span,
-                    statement_span: decl.span,
-                });
+                self.imports.push(
+                    ImportInfo::new(source, ImportedName::Default, String::new())
+                        .with_spans(decl.span, decl.source.span, decl.span)
+                        .with_type_only(true)
+                        .with_type_only_star(is_type_only_star),
+                );
             }
             walk::walk_export_all_declaration(self, decl);
             return;
@@ -1341,17 +1323,11 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             |q| ImportedName::Named(ts_import_type_qualifier_root(q).to_string()),
         );
 
-        self.imports.push(ImportInfo {
-            source,
-            imported_name,
-            local_name: String::new(),
-            is_type_only: true,
-            is_type_only_star: false,
-            from_style: false,
-            span: node.span,
-            source_span,
-            statement_span: oxc_span::Span::default(),
-        });
+        self.imports.push(
+            ImportInfo::new(source, imported_name, String::new())
+                .with_spans(node.span, source_span, oxc_span::Span::default())
+                .with_type_only(true),
+        );
 
         walk::walk_ts_import_type(self, node);
     }

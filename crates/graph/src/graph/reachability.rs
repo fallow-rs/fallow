@@ -472,9 +472,7 @@ pub(super) mod tests {
         ResolvedReplacedModuleTarget,
     };
     use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use fallow_types::extract::{
-        ExportName, ImportInfo, ImportedName, ModuleLoadMechanism, ReExportInfo, VisibilityTag,
-    };
+    use fallow_types::extract::{ImportInfo, ImportedName, ModuleLoadMechanism, ReExportInfo};
 
     std::thread_local! {
         static TRAVERSALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -561,17 +559,13 @@ pub(super) mod tests {
                     .iter()
                     .filter(|edge| edge.source == i as u32)
                     .map(|edge| ResolvedImport {
-                        info: ImportInfo {
-                            source: format!("./file{}", edge.target),
-                            imported_name: ImportedName::Named("x".to_string()),
-                            local_name: "x".to_string(),
-                            is_type_only: edge.is_type_only,
-                            is_type_only_star: false,
-                            from_style: false,
-                            span: oxc_span::Span::new(0, 10),
-                            source_span: oxc_span::Span::default(),
-                            statement_span: oxc_span::Span::default(),
-                        },
+                        info: ImportInfo::named(format!("./file{}", edge.target), "x".to_string())
+                            .with_spans(
+                                oxc_span::Span::new(0, 10),
+                                oxc_span::Span::default(),
+                                oxc_span::Span::default(),
+                            )
+                            .with_type_only(edge.is_type_only),
                         target: if edge.is_commonjs {
                             ResolveResult::CommonJsInternalModule(FileId(edge.target))
                         } else {
@@ -583,19 +577,11 @@ pub(super) mod tests {
                 ResolvedModule {
                     file_id: FileId(i as u32),
                     path: PathBuf::from(format!("/project/file{i}.ts")),
-                    exports: vec![fallow_types::extract::ExportInfo {
-                        name: ExportName::Named("x".to_string()),
-                        local_name: Some("x".to_string()),
-                        is_type_only: false,
-                        visibility: VisibilityTag::None,
-                        expected_unused_reason: None,
-                        span: oxc_span::Span::new(0, 20),
-                        members: vec![],
-                        is_side_effect_used: false,
-                        super_class: None,
-                        deprecated: false,
-                        deprecated_reason: None,
-                    }]
+                    exports: vec![fallow_types::extract::ExportInfo::named(
+                        "x".to_string(),
+                        false,
+                        oxc_span::Span::new(0, 20),
+                    )]
                     .into(),
                     resolved_imports: imports,
                     ..Default::default()
@@ -651,17 +637,16 @@ pub(super) mod tests {
         )];
         if commonjs_to_target {
             test_imports.push(ResolvedImport {
-                info: ImportInfo {
-                    source: "./target".to_string(),
-                    imported_name: ImportedName::Named("value".to_string()),
-                    local_name: "requiredValue".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(20, 30),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "./target".to_string(),
+                    ImportedName::Named("value".to_string()),
+                    "requiredValue".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(20, 30),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::CommonJsInternalModule(FileId(2)),
             });
         }
@@ -691,19 +676,11 @@ pub(super) mod tests {
             ResolvedModule {
                 file_id: FileId(2),
                 path: files[2].path.clone(),
-                exports: vec![fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("value".to_string()),
-                    local_name: Some("value".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 20),
-                    members: Vec::new(),
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                }]
+                exports: vec![fallow_types::extract::ExportInfo::named(
+                    "value".to_string(),
+                    false,
+                    oxc_span::Span::new(0, 20),
+                )]
                 .into(),
                 ..ResolvedModule::default()
             },
@@ -757,19 +734,11 @@ pub(super) mod tests {
             ResolvedModule {
                 file_id: FileId(1),
                 path: files[1].path.clone(),
-                exports: vec![fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("value".to_string()),
-                    local_name: Some("value".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 20),
-                    members: Vec::new(),
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                }]
+                exports: vec![fallow_types::extract::ExportInfo::named(
+                    "value".to_string(),
+                    false,
+                    oxc_span::Span::new(0, 20),
+                )]
                 .into(),
                 ..ResolvedModule::default()
             },
@@ -798,17 +767,12 @@ pub(super) mod tests {
         commonjs: bool,
     ) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: source.to_string(),
-                imported_name,
-                local_name: "value".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(source.to_string(), imported_name, "value".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
             target: if commonjs {
                 ResolveResult::CommonJsInternalModule(target)
             } else {
@@ -870,19 +834,11 @@ pub(super) mod tests {
             ResolvedModule {
                 file_id: FileId(2),
                 path: files[2].path.clone(),
-                exports: vec![fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("value".to_string()),
-                    local_name: Some("value".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 20),
-                    members: Vec::new(),
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                }]
+                exports: vec![fallow_types::extract::ExportInfo::named(
+                    "value".to_string(),
+                    false,
+                    oxc_span::Span::new(0, 20),
+                )]
                 .into(),
                 re_exports: target_re_exports,
                 ..ResolvedModule::default()
@@ -1853,19 +1809,11 @@ pub(super) mod tests {
         modules.push(ResolvedModule {
             file_id: FileId(CHAIN_LENGTH),
             path: files[CHAIN_LENGTH as usize].path.clone(),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("value".to_string()),
-                local_name: Some("value".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: Vec::new(),
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "value".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..ResolvedModule::default()
         });
@@ -2089,19 +2037,11 @@ pub(super) mod tests {
             })
             .collect();
         let export = || {
-            vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("value".to_string()),
-                local_name: Some("value".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: Vec::new(),
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            vec![fallow_types::extract::ExportInfo::named(
+                "value".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into()
         };
         let modules = vec![

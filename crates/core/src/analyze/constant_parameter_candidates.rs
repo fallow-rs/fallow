@@ -30,9 +30,9 @@ pub(super) struct MethodClass<'a> {
 }
 
 fn has_method(export: &ExportInfo) -> bool {
-    !export.is_type_only
+    !export.is_type_only()
         && export
-            .members
+            .members()
             .iter()
             .any(|member| member.kind == MemberKind::ClassMethod && !member.is_protected)
 }
@@ -228,7 +228,7 @@ impl Gate<'_> {
                 // Overloads and a static method of the same name give one
                 // member each; the companion reads a method name once.
                 let mut methods: Vec<String> = Vec::new();
-                for member in &class.export.members {
+                for member in class.export.members() {
                     if member.kind == MemberKind::ClassMethod
                         && !member.is_protected
                         && !member.has_decorator

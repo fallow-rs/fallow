@@ -308,19 +308,11 @@ fn module_to_cached_roundtrip_named_export() {
             ..Default::default()
         }
         .into_option(),
-        exports: vec![ExportInfo {
-            name: ExportName::Named("foo".to_string()),
-            local_name: Some("foo".to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(10, 20),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        exports: vec![ExportInfo::named(
+            "foo".to_string(),
+            false,
+            Span::new(10, 20),
+        )]
         .into(),
         content_hash: 123,
         ..ModuleInfo::empty(FileId(0))
@@ -347,7 +339,7 @@ fn module_to_cached_roundtrip_named_export() {
         restored.exports[0].name,
         ExportName::Named("foo".to_string())
     );
-    assert!(!restored.exports[0].is_type_only);
+    assert!(!restored.exports[0].is_type_only());
     assert_eq!(restored.exports[0].span.start, 10);
     assert_eq!(restored.exports[0].span.end, 20);
     assert_eq!(restored.content_hash, 123);
@@ -356,19 +348,11 @@ fn module_to_cached_roundtrip_named_export() {
 #[test]
 fn module_to_cached_roundtrip_default_export() {
     let module = ModuleInfo {
-        exports: vec![ExportInfo {
-            name: ExportName::Default,
-            local_name: None,
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 10),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        exports: vec![ExportInfo::new(
+            ExportName::Default,
+            false,
+            Span::new(0, 10),
+        )]
         .into(),
         content_hash: 456,
         ..ModuleInfo::empty(FileId(0))
@@ -385,50 +369,41 @@ fn module_to_cached_roundtrip_default_export() {
 fn module_to_cached_roundtrip_imports() {
     let module = ModuleInfo {
         imports: vec![
-            ImportInfo {
-                source: "./utils".to_string(),
-                imported_name: ImportedName::Named("foo".to_string()),
-                local_name: "foo".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 10),
-                source_span: Span::new(5, 10),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "react".to_string(),
-                imported_name: ImportedName::Default,
-                local_name: "React".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(15, 30),
-                source_span: Span::new(20, 30),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "./all".to_string(),
-                imported_name: ImportedName::Namespace,
-                local_name: "all".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(35, 50),
-                source_span: Span::new(40, 50),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "./styles.css".to_string(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(55, 70),
-                source_span: Span::new(60, 70),
-                statement_span: oxc_span::Span::default(),
-            },
+            ImportInfo::named("./utils".to_string(), "foo".to_string()).with_spans(
+                Span::new(0, 10),
+                Span::new(5, 10),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "react".to_string(),
+                ImportedName::Default,
+                "React".to_string(),
+            )
+            .with_spans(
+                Span::new(15, 30),
+                Span::new(20, 30),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "./all".to_string(),
+                ImportedName::Namespace,
+                "all".to_string(),
+            )
+            .with_spans(
+                Span::new(35, 50),
+                Span::new(40, 50),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "./styles.css".to_string(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(
+                Span::new(55, 70),
+                Span::new(60, 70),
+                oxc_span::Span::default(),
+            ),
         ],
         content_hash: 789,
         ..ModuleInfo::empty(FileId(0))
@@ -439,18 +414,21 @@ fn module_to_cached_roundtrip_imports() {
 
     assert_eq!(restored.imports.len(), 4);
     assert_eq!(
-        restored.imports[0].imported_name,
-        ImportedName::Named("foo".to_string())
+        restored.imports[0].imported_name(),
+        ImportedName::Named("foo")
     );
     assert_eq!(restored.imports[0].span.start, 0);
     assert_eq!(restored.imports[0].span.end, 10);
-    assert_eq!(restored.imports[1].imported_name, ImportedName::Default);
+    assert_eq!(restored.imports[1].imported_name(), ImportedName::Default);
     assert_eq!(restored.imports[1].span.start, 15);
     assert_eq!(restored.imports[1].span.end, 30);
-    assert_eq!(restored.imports[2].imported_name, ImportedName::Namespace);
+    assert_eq!(restored.imports[2].imported_name(), ImportedName::Namespace);
     assert_eq!(restored.imports[2].span.start, 35);
     assert_eq!(restored.imports[2].span.end, 50);
-    assert_eq!(restored.imports[3].imported_name, ImportedName::SideEffect);
+    assert_eq!(
+        restored.imports[3].imported_name(),
+        ImportedName::SideEffect
+    );
     assert_eq!(restored.imports[3].span.start, 55);
     assert_eq!(restored.imports[3].span.end, 70);
 }
@@ -695,14 +673,9 @@ fn module_to_cached_roundtrip_dynamic_imports() {
 #[test]
 fn module_to_cached_roundtrip_members() {
     let module = ModuleInfo {
-        exports: vec![ExportInfo {
-            name: ExportName::Named("Color".to_string()),
-            local_name: Some("Color".to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 50),
-            members: vec![
+        exports: vec![{
+            let mut export_info = ExportInfo::named("Color".to_string(), false, Span::new(0, 50));
+            export_info.set_members(vec![
                 MemberInfo {
                     name: "Red".to_string(),
                     kind: MemberKind::EnumMember,
@@ -742,11 +715,8 @@ fn module_to_cached_roundtrip_members() {
                     is_static: false,
                     pairs_with_symbol_dispose: false,
                 },
-            ],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
+            ]);
+            export_info
         }]
         .into(),
         ..ModuleInfo::empty(FileId(0))
@@ -755,11 +725,17 @@ fn module_to_cached_roundtrip_members() {
     let cached = module_to_cached_from_parts(&module, 0, 0);
     let restored = restore_from_disk(&cached, FileId(0));
 
-    assert_eq!(restored.exports[0].members.len(), 3);
-    assert_eq!(restored.exports[0].members[0].kind, MemberKind::EnumMember);
-    assert_eq!(restored.exports[0].members[1].kind, MemberKind::ClassMethod);
+    assert_eq!(restored.exports[0].members().len(), 3);
     assert_eq!(
-        restored.exports[0].members[2].kind,
+        restored.exports[0].members()[0].kind,
+        MemberKind::EnumMember
+    );
+    assert_eq!(
+        restored.exports[0].members()[1].kind,
+        MemberKind::ClassMethod
+    );
+    assert_eq!(
+        restored.exports[0].members()[2].kind,
         MemberKind::ClassProperty
     );
 }
@@ -1012,18 +988,11 @@ fn module_to_cached_roundtrip_visibility() {
     ];
     for (visibility, encoded) in cases {
         let module = ModuleInfo {
-            exports: vec![ExportInfo {
-                name: ExportName::Named("tagged".to_string()),
-                local_name: Some("tagged".to_string()),
-                is_type_only: false,
-                visibility,
-                expected_unused_reason: None,
-                span: Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
+            exports: vec![{
+                let mut export_info =
+                    ExportInfo::named("tagged".to_string(), false, Span::new(0, 20));
+                export_info.visibility = visibility;
+                export_info
             }]
             .into(),
             ..ModuleInfo::empty(FileId(0))
