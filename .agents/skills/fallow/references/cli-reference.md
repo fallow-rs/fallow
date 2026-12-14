@@ -94,7 +94,8 @@ Every fallow command with its purpose and key flags. The table is regenerated fr
 | `schema` | Dump CLI definition as JSON | `--cli-reference` |
 | `feedback` | Send feedback to the Fallow maintainers as a GitHub issue | `message`, `--type`, `--impact`, `--task`, `--command`, `--expected`, `--actual`, `--agent` |
 | `ci-template` | Print or vendor CI integration templates |  |
-| `migrate` | Convert knip/jscpd config | `--dry-run`, `--from PATH` |
+| `migrate` | Import a knip, jscpd, or stylelint config | `--dry-run`, `--from PATH` |
+| `migrate v4` | Preview a Fallow project upgrade | `--dry-run`, `--preserve-v3-severities`, `--write` |
 | `license` | Manage the local license JWT for continuous/cloud runtime monitoring (activate, status, refresh, deactivate) | `activate --trial --email <addr>`, `activate --from-file`, `activate --stdin`, `status`, `refresh`, `deactivate` |
 | `telemetry` | Manage opt-in, off-by-default product telemetry (never collects code, paths, or names). Agents must not enable it; only the user may | `status`, `enable`, `disable`, `inspect --example` |
 | `coverage` | Runtime coverage setup, focused analysis, and cloud inventory workflow helper | `setup`, `setup --yes`, `setup --non-interactive`, `analyze --runtime-coverage <path>`, `analyze --cloud --repo owner/repo`, `upload-inventory` |

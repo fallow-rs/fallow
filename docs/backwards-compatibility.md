@@ -1660,4 +1660,15 @@ These are documented for the rare CI script that depended on the old behavior. N
 
 ## Config format migration
 
-The `fallow migrate` command helps migrate between config formats. When breaking config changes happen in a major version, `migrate` will be updated to handle the transition.
+Use `fallow migrate v4` to preview a project upgrade. Add
+`--preserve-v3-severities` to set the implicit rule severities to their v3
+values. Review the diff before you add `--write`. The output files require v4.
+
+The JSON preview (`--format json`) has `kind: "migrate-v4"`, `dry_run`, a
+`changes` array of project-relative paths and unified diffs, and a `notes`
+array. A write returns the same changes with `dry_run: false`. Exit code 2
+indicates an input or write error. The command checks all files before it
+writes. If a baseline has no usable identities, run the recovery command
+on the source revision that produced the baseline.
+
+The existing `fallow migrate` import commands keep their v3 formats.

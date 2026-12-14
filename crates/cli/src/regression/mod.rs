@@ -36,3 +36,27 @@ pub fn regression_config_target(
         std::path::Path::to_path_buf,
     )
 }
+
+/// Convert embedded counts to the file accepted by --regression-baseline.
+pub fn external_baseline(
+    input: &fallow_config::RegressionBaseline,
+    modified: std::time::SystemTime,
+) -> Result<String, String> {
+    let file = counts::RegressionBaseline {
+        schema_version: counts::REGRESSION_SCHEMA_VERSION,
+        fallow_version: env!("CARGO_PKG_VERSION").into(),
+        timestamp: baseline::timestamp(modified),
+        git_sha: None,
+        analysis_identity: input.analysis_identity.clone(),
+        check: Some(CheckCounts::from_config_baseline(input)),
+        dupes: None,
+        entry_weight: None,
+        flags: None,
+    };
+    serde_json::to_string_pretty(&file)
+        .map(|mut text| {
+            text.push('\n');
+            text
+        })
+        .map_err(|e| e.to_string())
+}

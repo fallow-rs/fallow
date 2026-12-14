@@ -653,6 +653,10 @@
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "type-aware"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ]
       }
@@ -15087,10 +15091,10 @@
       "path": "migrate",
       "aliases": [],
       "help_group": "Setup and configuration",
-      "about": "Migrate a knip, jscpd, or stylelint config file to fallow",
+      "about": "Upgrade a Fallow config or import a knip, jscpd, or stylelint config",
       "long_about": null,
       "hidden": false,
-      "usage": "fallow migrate [OPTIONS]",
+      "usage": "fallow migrate [OPTIONS]\n       fallow migrate <COMMAND>",
       "always_json": false,
       "exit_codes": [],
       "positionals": [],
@@ -15200,7 +15204,101 @@
           "negated_by": null
         }
       ],
-      "subcommands": []
+      "subcommands": [
+        {
+          "name": "v4",
+          "path": "migrate v4",
+          "aliases": [],
+          "help_group": null,
+          "about": "Preview the v4 upgrade of the Fallow config and its baseline files",
+          "long_about": "Preview the v4 upgrade of the Fallow config and its baseline files.\n\nCheck the diff before you use --write. The new files require v4. Use --config to select a config in the project.",
+          "hidden": false,
+          "usage": "fallow migrate v4 [OPTIONS]",
+          "always_json": false,
+          "exit_codes": [],
+          "positionals": [],
+          "options": [
+            {
+              "id": "write",
+              "long": "--write",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Apply the changes to the config and baseline files",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [
+                "--dry-run"
+              ],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "dry_run",
+              "long": "--dry-run",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Show changes without writing files (default)",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            },
+            {
+              "id": "preserve_v3_severities",
+              "long": "--preserve-v3-severities",
+              "short": null,
+              "aliases": [],
+              "value_name": null,
+              "value_names": [],
+              "value_optional": false,
+              "action": "set-true",
+              "takes_value": false,
+              "multiple": false,
+              "possible_values": [],
+              "default": null,
+              "env": null,
+              "help": "Set implicit rule severities to their v3 values",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            }
+          ],
+          "subcommands": []
+        }
+      ]
     },
     {
       "name": "config",

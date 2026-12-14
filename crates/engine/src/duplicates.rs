@@ -41,6 +41,7 @@ pub use fallow_output::{CarriedCounters, CloneCoverage, CorpusTotals, IgnoredClo
 /// Engine alias for [`fallow_types::duplicates::RefactoringSuggestion`].
 pub type RefactoringSuggestion = fallow_types::duplicates::RefactoringSuggestion;
 
+pub(crate) use detector::deepdive::hash_instances as clone_instance_hash;
 pub use detector::{
     CloneFingerprintKey, CloneFingerprintSet, FINGERPRINT_PREFIX, clone_fingerprint,
     clone_fingerprints, dominant_identifier,

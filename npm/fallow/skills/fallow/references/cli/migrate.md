@@ -1,6 +1,29 @@
 # `migrate`: Config Migration
 
-Migrates configuration from knip and/or jscpd to fallow. Auto-detects config files.
+Use `fallow migrate` to import a knip, jscpd, or stylelint config.
+Use `fallow migrate v4` to upgrade a Fallow project.
+
+## Upgrade to v4
+
+Run `fallow migrate v4 --dry-run --preserve-v3-severities` on the source
+revision that produced the baselines. Use `--config <path>` to select a
+project config. Without `--write`, the command only shows a diff. Use
+`--format json` for the file paths, diffs, and notes.
+
+Review rule suggestions, duplicate settings, and each baseline path.
+A path under `baselines` also applies outside `audit`. The severity flag
+sets implicit rule severities to their v3 values and leaves explicit rules
+in place. Omit it to use the v4 defaults for implicit rules.
+
+After approval, repeat the preview command with `--write` in place of
+`--dry-run`. Read the new files with v4. For an embedded regression
+baseline, pass `--regression-baseline fallow-regression.json` with
+`--fail-on-regression`.
+
+A short clone key must match one group in the source files. A health
+baseline with counts alone needs a new v3 baseline. On the original
+revision, run `fallow health --baseline-mode identity --save-baseline <path>`
+before the upgrade.
 
 ## Flags
 

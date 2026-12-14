@@ -175,6 +175,10 @@
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "type-aware"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ]
       }
@@ -5749,7 +5753,7 @@
     },
     {
       "name": "migrate",
-      "description": "Migrate a knip, jscpd, or stylelint config file to fallow",
+      "description": "Upgrade a Fallow config or import a knip, jscpd, or stylelint config",
       "flags": [
         {
           "name": "--toml",

@@ -57,7 +57,7 @@ Setup and configuration:
   audit-cache       Maintain reusable audit base-snapshot caches
   baselines         Prune committed baselines to remove resolved findings
   recommend         Recommend a project-tailored config file
-  migrate           Migrate a knip, jscpd, or stylelint config file to fallow
+  migrate           Upgrade a Fallow config or import a knip, jscpd, or stylelint config
   config            Show the resolved config and loaded config file
   config-schema     Print the JSON Schema for fallow config files
   plugin-schema     Print the JSON Schema for external plugin files

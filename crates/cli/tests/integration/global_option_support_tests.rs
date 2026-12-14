@@ -232,6 +232,10 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
         "license" => vec!["license".into(), "status".into()],
         "audit-cache" => vec!["audit-cache".into(), "prune".into()],
         "ci-template" => vec!["ci-template".into(), "gitlab".into()],
+        "migrate v4" => {
+            std::fs::write(project.join(".fallowrc.json"), "{}").expect("write project config");
+            vec!["migrate".into(), "v4".into()]
+        }
         "migrate" => {
             std::fs::write(project.join("knip.json"), r#"{"ignore":["src/legacy/**"]}"#)
                 .expect("write knip.json");

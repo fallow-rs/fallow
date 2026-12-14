@@ -348,7 +348,7 @@
       "section": "commands",
       "row": "migrate",
       "column": "Purpose",
-      "seed": "Migrate a knip, jscpd, or stylelint config file to fallow"
+      "seed": "Upgrade a Fallow config or import a knip, jscpd, or stylelint config"
     },
     {
       "section": "commands",
