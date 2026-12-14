@@ -579,15 +579,20 @@ const depsRoot = mkdtempSync(join(tmpdir(), "fallow-node-deps-"));
 try {
   cpSync(join(napiRoot, "../../tests/fixtures/type-only-deps"), depsRoot, { recursive: true });
   const options = { root: depsRoot, production: true, noCache: true };
-  const unused = await detectDeadCode({ ...options, unusedDeps: true });
+  const unused = await detectDeadCode({ ...options, only: ["unused-deps"] });
   assert.equal(unused.total_issues, 0);
   assert.equal(unused.misplaced_dependencies_hidden, 1);
-  const misplaced = await detectDeadCode({ ...options, misplacedDeps: true });
+  const misplaced = await detectDeadCode({ ...options, only: ["misplaced-deps"] });
   assert.deepEqual(
     misplaced.findings.map((row) => row.rule),
     ["type-only-dependency"],
   );
   assert.equal(misplaced.misplaced_dependencies_hidden, undefined);
+  const skipped = await detectDeadCode({ ...options, skip: ["misplaced-deps"] });
+  assert.equal(skipped.total_issues, 0);
+  assert.equal(skipped.misplaced_dependencies_hidden, 1);
+  const empty = await detectDeadCode({ ...options, only: [] });
+  assert.equal(empty.total_issues, 0);
 } finally {
   rmSync(depsRoot, { recursive: true, force: true });
 }
@@ -596,7 +601,7 @@ try {
   const report = await detectDeadCode({
     root,
     diffFile: serviceDiff,
-    unusedExports: true,
+    only: ["unused-exports"],
     threads: 2,
   });
   assert.deepEqual(
@@ -619,7 +624,7 @@ try {
     writeFileSync(join(nestedRoot, "src", "a.ts"), "export const deadA = 1;\n");
     writeFileSync(join(nestedRoot, "src", "b.ts"), "export const deadB = 2;\n");
     execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "ignore" });
-    const options = { root: nestedRoot, noCache: true, unusedExports: true };
+    const options = { root: nestedRoot, noCache: true, only: ["unused-exports"] };
     const full = await detectDeadCode(options);
     assert.deepEqual(
       findingsFor(full, "unused-export").map((item) => item.details.export_name),
@@ -843,7 +848,7 @@ try {
     },
     {
       label: "deprecated exports filter",
-      napi: { deprecatedExportsInUse: true },
+      napi: { only: ["deprecated-exports-in-use"] },
       cli: ["--deprecated-exports-in-use"],
       deadCodeOnly: true,
     },
@@ -962,7 +967,7 @@ try {
   const enabled = await detectDeadCode({
     root: absentRoot,
     noCache: true,
-    absentComponentProps: true,
+    only: ["absent-component-props"],
   });
   assert.equal(findingsFor(enabled, "absent-component-prop").length, 1);
   const candidate = findingsFor(enabled, "absent-component-prop")[0];
@@ -981,7 +986,7 @@ try {
   const supplied = await detectDeadCode({
     root: absentRoot,
     noCache: true,
-    absentComponentProps: true,
+    only: ["absent-component-props"],
   });
   assert.equal(findingsFor(supplied, "absent-component-prop").length, 0);
   console.log("  [PASS] absent optional prop native selection and manual evidence");
@@ -1009,7 +1014,7 @@ try {
   const enabled = await detectDeadCode({
     root: constantRoot,
     noCache: true,
-    constantParameters: true,
+    only: ["constant-parameters"],
   });
   assert.equal(findingsFor(enabled, "constant-parameter").length, 1);
   const finding = findingsFor(enabled, "constant-parameter")[0];

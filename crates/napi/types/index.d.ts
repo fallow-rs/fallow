@@ -33,55 +33,10 @@ export interface DeadCodeOptions extends TypeAwareAnalysisOptions {
   noPackageBaselines?: boolean;
   /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
   noBaseline?: boolean;
-  unusedFiles?: boolean;
-  unusedExports?: boolean;
-  /** Packages that the project does not use. */
-  unusedDeps?: boolean;
-  /** Type-only and test-only dependencies and dev dependencies used in production. */
-  misplacedDeps?: boolean;
-  unusedTypes?: boolean;
-  privateTypeLeaks?: boolean;
-  deprecatedExportsInUse?: boolean;
-  unusedEnumMembers?: boolean;
-  unusedClassMembers?: boolean;
-  unusedNamespaceMembers?: boolean;
-  unusedProtectedClassMembers?: boolean;
-  namespaceEscapes?: boolean;
-  testOnlyExports?: boolean;
-  lowSignalTests?: boolean;
-  unusedStoreMembers?: boolean;
-  unprovidedInjects?: boolean;
-  unrenderedComponents?: boolean;
-  unusedComponentProps?: boolean;
-  /** Review locally read optional props absent from inspected callers. Defaults to off. */
-  absentComponentProps?: boolean;
-  /** Review parameters that each visible call passes in one way. Defaults to off. */
-  constantParameters?: boolean;
-  unusedComponentEmits?: boolean;
-  unusedComponentInputs?: boolean;
-  unusedComponentOutputs?: boolean;
-  unusedSvelteEvents?: boolean;
-  unusedEffectLayers?: boolean;
-  unusedTaggedErrors?: boolean;
-  unproducedCatchTags?: boolean;
-  unusedServerActions?: boolean;
-  unusedLoadDataKeys?: boolean;
-  unresolvedImports?: boolean;
-  unlistedDeps?: boolean;
-  unlistedBinaries?: boolean;
-  duplicateExports?: boolean;
-  duplicateExportAliases?: boolean;
-  circularDeps?: boolean;
-  reExportCycles?: boolean;
-  packageCycles?: boolean;
-  boundaryViolations?: boolean;
-  policyViolations?: boolean;
-  staleSuppressions?: boolean;
-  unusedCatalogEntries?: boolean;
-  emptyCatalogGroups?: boolean;
-  unresolvedCatalogReferences?: boolean;
-  unusedDependencyOverrides?: boolean;
-  misconfiguredDependencyOverrides?: boolean;
+  /** Report only these selectors, e.g. ["unused-files", "unused-deps"]. An empty list selects none. */
+  only?: string[];
+  /** Exclude selectors from the default report. Do not combine with only. */
+  skip?: string[];
   files?: string[];
   includeEntryExports?: boolean;
   showCascade?: boolean;
@@ -424,7 +379,7 @@ export interface DeadCodeReport {
   version: string;
   elapsed_ms: number;
   total_issues: number;
-  /** Placement findings before baselines when unusedDeps is set without misplacedDeps. */
+  /** Placement findings before baselines when the selection includes unused-deps but excludes misplaced-deps. */
   misplaced_dependencies_hidden?: number;
   summary: DeadCodeSummary;
   absent_component_props?: AbsentComponentPropFinding[];

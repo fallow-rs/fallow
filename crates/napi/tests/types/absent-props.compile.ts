@@ -5,7 +5,7 @@ import {
   type DeadCodeOptions,
 } from "../../types/index.js";
 
-const options: DeadCodeOptions = { root: ".", absentComponentProps: true };
+const options: DeadCodeOptions = { root: ".", only: ["absent-component-props"] };
 const consume = async (): Promise<void> => {
   const report = await detectDeadCode(options);
   const candidates: AbsentComponentPropFinding[] = report.absent_component_props ?? [];
@@ -20,7 +20,7 @@ const consume = async (): Promise<void> => {
 };
 void consume;
 
-const constantOptions: DeadCodeOptions = { root: ".", constantParameters: true };
+const constantOptions: DeadCodeOptions = { root: ".", only: ["constant-parameters"] };
 const consumeConstantParameters = async (): Promise<void> => {
   const report = await detectDeadCode(constantOptions);
   const candidates: ConstantParameterFinding[] = report.constant_parameters ?? [];
@@ -37,7 +37,7 @@ const consumeConstantParameters = async (): Promise<void> => {
 };
 void consumeConstantParameters;
 
-const dependencyOptions: DeadCodeOptions = { root: ".", unusedDeps: true, misplacedDeps: false };
+const dependencyOptions: DeadCodeOptions = { root: ".", only: ["unused-deps"] };
 const hiddenCount = async (): Promise<number | undefined> =>
   (await detectDeadCode(dependencyOptions)).misplaced_dependencies_hidden;
 void hiddenCount;

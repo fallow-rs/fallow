@@ -298,7 +298,11 @@ fn run_scope_reasons(
         )
         .insert_if(!options.files.is_empty(), ScopeReason::File)
         .insert_if(
-            options.selection != Selection::Default || family.narrows(),
+            match options.selection {
+                Selection::Default => false,
+                Selection::Only(_) => true,
+                Selection::AllExcept(skipped) => !skipped.is_empty(),
+            } || family.narrows(),
             ScopeReason::IssueTypeFilter,
         )
         .insert_if(session.config().production, ScopeReason::Production)

@@ -91,7 +91,7 @@ pub struct SelectorDescriptor {
 
 macro_rules! selectors {
     (
-        registered { $($variant:ident $field:ident $flag:literal $napi:literal $opt:literal $help:literal,)* }
+        registered { $($variant:ident $field:ident $flag:literal $opt:literal $help:literal,)* }
         inventory { $inventory:ident $inventory_field:ident $inventory_code:literal $inventory_help:literal }
         baseline { $($local:ident $local_field:ident $code:literal $local_help:literal,)* }
     ) => {
@@ -121,7 +121,7 @@ macro_rules! selectors {
 
             const fn node_binding(self) -> HostCapability {
                 match self {
-                    $(Self::$variant => HostCapability::Supported($napi),)*
+                    $(Self::$variant => HostCapability::Supported($flag),)*
                     Self::$inventory => HostCapability::Unavailable("architecture-inventory"),
                     $(Self::$local)|* => HostCapability::Unavailable("baseline-only"),
                 }
@@ -144,111 +144,100 @@ macro_rules! selectors {
             },)*
         ];
 
-        /// Pass the selector fields to a CLI, API or Node adapter.
-        #[macro_export]
-        macro_rules! dead_code_filter_fields {
-            ($adapter:ident) => {
-                $adapter! {
-                    registered { $($variant $field $flag,)* }
-                    inventory { $inventory $inventory_field $inventory_code }
-                    baseline { $($local $local_field $code,)* }
-                }
-            };
-        }
     };
 }
 
 selectors! {
     registered {
-        UnusedFiles unused_files "unused-files" "unusedFiles" false
+        UnusedFiles unused_files "unused-files" false
             "Only report unused files.",
-        UnusedExports unused_exports "unused-exports" "unusedExports" false
+        UnusedExports unused_exports "unused-exports" false
             "Only report unused exports.",
-        UnusedDeps unused_deps "unused-deps" "unusedDeps" false
+        UnusedDeps unused_deps "unused-deps" false
             "Report unused production, development and optional dependencies. Add --misplaced-deps for the v3 selection.",
-        MisplacedDeps misplaced_deps "misplaced-deps" "misplacedDeps" false
+        MisplacedDeps misplaced_deps "misplaced-deps" false
             "Report type-only and test-only dependencies and devDependencies used in production.",
-        UnusedTypes unused_types "unused-types" "unusedTypes" false
+        UnusedTypes unused_types "unused-types" false
             "Only report unused type exports.",
-        PrivateTypeLeaks private_type_leaks "private-type-leaks" "privateTypeLeaks" true
+        PrivateTypeLeaks private_type_leaks "private-type-leaks" true
             "Only report private type leak findings (enables this opt-in rule).",
-        DeprecatedExportsInUse deprecated_exports_in_use "deprecated-exports-in-use" "deprecatedExportsInUse" true
+        DeprecatedExportsInUse deprecated_exports_in_use "deprecated-exports-in-use" true
             "Only report `@deprecated` exports that are still in use.",
-        UnusedEnumMembers unused_enum_members "unused-enum-members" "unusedEnumMembers" false
+        UnusedEnumMembers unused_enum_members "unused-enum-members" false
             "Only report unused enum members.",
-        UnusedClassMembers unused_class_members "unused-class-members" "unusedClassMembers" false
+        UnusedClassMembers unused_class_members "unused-class-members" false
             "Only report unused class members.",
-        UnusedStoreMembers unused_store_members "unused-store-members" "unusedStoreMembers" false
+        UnusedStoreMembers unused_store_members "unused-store-members" false
             "Only report unused store members.",
-        UnusedNamespaceMembers unused_namespace_members "unused-namespace-members" "unusedNamespaceMembers" false
+        UnusedNamespaceMembers unused_namespace_members "unused-namespace-members" false
             "Only report unused namespace members.",
-        UnusedProtectedClassMembers unused_protected_class_members "unused-protected-class-members" "unusedProtectedClassMembers" true
+        UnusedProtectedClassMembers unused_protected_class_members "unused-protected-class-members" true
             "Only report unused protected class members.",
-        NamespaceEscapes namespace_escapes "namespace-escapes" "namespaceEscapes" true
+        NamespaceEscapes namespace_escapes "namespace-escapes" true
             "Only report namespace imports used as a whole value (enables this opt-in rule).",
-        TestOnlyExports test_only_exports "test-only-exports" "testOnlyExports" true
+        TestOnlyExports test_only_exports "test-only-exports" true
             "Only report exports used only by test files (enables this opt-in rule).",
-        LowSignalTests low_signal_tests "low-signal-tests" "lowSignalTests" true
+        LowSignalTests low_signal_tests "low-signal-tests" true
             "Only report low-signal tests (enables this opt-in rule).",
-        UnprovidedInjects unprovided_injects "unprovided-injects" "unprovidedInjects" false
+        UnprovidedInjects unprovided_injects "unprovided-injects" false
             "Only report unprovided injects.",
-        UnrenderedComponents unrendered_components "unrendered-components" "unrenderedComponents" false
+        UnrenderedComponents unrendered_components "unrendered-components" false
             "Only report unrendered components.",
-        UnusedComponentProps unused_component_props "unused-component-props" "unusedComponentProps" false
+        UnusedComponentProps unused_component_props "unused-component-props" false
             "Only report unused component props.",
-        AbsentComponentProps absent_component_props "absent-component-props" "absentComponentProps" true
+        AbsentComponentProps absent_component_props "absent-component-props" true
             "Only report optional props omitted by all reachable callers (enables this opt-in rule).",
-        ConstantParameters constant_parameters "constant-parameters" "constantParameters" true
+        ConstantParameters constant_parameters "constant-parameters" true
             "Only report parameters that receive the same value at every visible call site (enables this opt-in rule).",
-        UnusedComponentEmits unused_component_emits "unused-component-emits" "unusedComponentEmits" false
+        UnusedComponentEmits unused_component_emits "unused-component-emits" false
             "Only report unused component emits.",
-        UnusedComponentInputs unused_component_inputs "unused-component-inputs" "unusedComponentInputs" false
+        UnusedComponentInputs unused_component_inputs "unused-component-inputs" false
             "Only report unused component inputs.",
-        UnusedComponentOutputs unused_component_outputs "unused-component-outputs" "unusedComponentOutputs" false
+        UnusedComponentOutputs unused_component_outputs "unused-component-outputs" false
             "Only report unused component outputs.",
-        UnusedSvelteEvents unused_svelte_events "unused-svelte-events" "unusedSvelteEvents" false
+        UnusedSvelteEvents unused_svelte_events "unused-svelte-events" false
             "Only report unused Svelte dispatched events.",
-        UnusedEffectLayers unused_effect_layers "unused-effect-layers" "unusedEffectLayers" false
+        UnusedEffectLayers unused_effect_layers "unused-effect-layers" false
             "Only report Effect layers composed only into unused layers.",
-        UnusedTaggedErrors unused_tagged_errors "unused-tagged-errors" "unusedTaggedErrors" false
+        UnusedTaggedErrors unused_tagged_errors "unused-tagged-errors" false
             "Only report Effect tagged errors that no code creates.",
-        UnproducedCatchTags unproduced_catch_tags "unproduced-catch-tags" "unproducedCatchTags" false
+        UnproducedCatchTags unproduced_catch_tags "unproduced-catch-tags" false
             "Only report `catchTag` handlers for tags that no code creates.",
-        UnusedServerActions unused_server_actions "unused-server-actions" "unusedServerActions" false
+        UnusedServerActions unused_server_actions "unused-server-actions" false
             "Only report unused server actions.",
-        UnusedLoadDataKeys unused_load_data_keys "unused-load-data-keys" "unusedLoadDataKeys" false
+        UnusedLoadDataKeys unused_load_data_keys "unused-load-data-keys" false
             "Only report unused route load and loader data keys.",
-        UnresolvedImports unresolved_imports "unresolved-imports" "unresolvedImports" false
+        UnresolvedImports unresolved_imports "unresolved-imports" false
             "Only report unresolved imports.",
-        UnlistedDeps unlisted_deps "unlisted-deps" "unlistedDeps" false
+        UnlistedDeps unlisted_deps "unlisted-deps" false
             "Only report unlisted dependencies.",
-        UnlistedBinaries unlisted_binaries "unlisted-binaries" "unlistedBinaries" false
+        UnlistedBinaries unlisted_binaries "unlisted-binaries" false
             "Only report binaries not provided by any installed package.",
-        DuplicateExports duplicate_exports "duplicate-exports" "duplicateExports" false
+        DuplicateExports duplicate_exports "duplicate-exports" false
             "Only report duplicate exports.",
-        DuplicateExportAliases duplicate_export_aliases "duplicate-export-aliases" "duplicateExportAliases" false
+        DuplicateExportAliases duplicate_export_aliases "duplicate-export-aliases" false
             "Only report bindings exported under two or more names from the same file.",
-        CircularDeps circular_deps "circular-deps" "circularDeps" false
+        CircularDeps circular_deps "circular-deps" false
             "Only report import cycles: circular dependencies, re-export cycles, and package cycles.",
-        ReExportCycles re_export_cycles "re-export-cycles" "reExportCycles" false
+        ReExportCycles re_export_cycles "re-export-cycles" false
             "Only report import cycles: circular dependencies, re-export cycles, and package cycles.",
-        PackageCycles package_cycles "package-cycles" "packageCycles" false
+        PackageCycles package_cycles "package-cycles" false
             "Only report import cycles: circular dependencies, re-export cycles, and package cycles.",
-        BoundaryViolations boundary_violations "boundary-violations" "boundaryViolations" false
+        BoundaryViolations boundary_violations "boundary-violations" false
             "Only report boundary violations, boundary coverage, and forbidden calls.",
-        PolicyViolations policy_violations "policy-violations" "policyViolations" false
+        PolicyViolations policy_violations "policy-violations" false
             "Only report rule-pack policy violations.",
-        StaleSuppressions stale_suppressions "stale-suppressions" "staleSuppressions" false
+        StaleSuppressions stale_suppressions "stale-suppressions" false
             "Only report stale suppression comments.",
-        UnusedCatalogEntries unused_catalog_entries "unused-catalog-entries" "unusedCatalogEntries" false
+        UnusedCatalogEntries unused_catalog_entries "unused-catalog-entries" false
             "Only report unused pnpm or Bun catalog entries.",
-        EmptyCatalogGroups empty_catalog_groups "empty-catalog-groups" "emptyCatalogGroups" false
+        EmptyCatalogGroups empty_catalog_groups "empty-catalog-groups" false
             "Only report empty pnpm or Bun catalog groups.",
-        UnresolvedCatalogReferences unresolved_catalog_references "unresolved-catalog-references" "unresolvedCatalogReferences" false
+        UnresolvedCatalogReferences unresolved_catalog_references "unresolved-catalog-references" false
             "Only report unresolved pnpm or Bun catalog references.",
-        UnusedDependencyOverrides unused_dependency_overrides "unused-dependency-overrides" "unusedDependencyOverrides" false
+        UnusedDependencyOverrides unused_dependency_overrides "unused-dependency-overrides" false
             "Only report unused package-manager dependency overrides.",
-        MisconfiguredDependencyOverrides misconfigured_dependency_overrides "misconfigured-dependency-overrides" "misconfiguredDependencyOverrides" false
+        MisconfiguredDependencyOverrides misconfigured_dependency_overrides "misconfigured-dependency-overrides" false
             "Only report misconfigured package-manager dependency overrides.",
     }
     inventory {

@@ -34,6 +34,6 @@ pub struct HostCapabilities {
     pub mcp: HostCapability,
     /// The diagnostic code in the response to `fallow/issueTypes`.
     pub lsp: HostCapability,
-    /// The JavaScript property on the native `DeadCodeOptions` object.
+    /// The selector name in the Node `only` and `skip` lists.
     pub napi: HostCapability,
 }
