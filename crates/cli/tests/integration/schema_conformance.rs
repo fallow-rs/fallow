@@ -261,10 +261,6 @@ fn cli_json_documents_conform_to_output_schema() {
         "decision-surface",
     );
 
-    // Symbol-level call-chain trace: the CLI `fallow trace` surface IS a
-    // published `kind: "trace"` envelope (unlike the un-enveloped api
-    // programmatic trace serializers, which are guarded out of the contract by
-    // `trace_family_is_not_a_published_envelope` in the api crate).
     run_and_validate(
         &schema,
         root,

@@ -136,10 +136,13 @@ fn run_audit_default_new_only_marks_untracked_added_file_introduced() {
     let json = crate::serialize_audit_programmatic_json(output).expect("audit json");
     assert_eq!(json["schema_version"], fallow_output::AUDIT_SCHEMA_VERSION);
     assert_eq!(
-        json["dead_code"]["unused_files"][0]["path"],
+        json["dead_code"]["findings"][0]["details"]["path"],
         "src/feature.ts"
     );
-    assert_eq!(json["dead_code"]["unused_files"][0]["introduced"], true);
+    assert_eq!(
+        json["dead_code"]["findings"][0]["details"]["introduced"],
+        true
+    );
 }
 
 #[test]
@@ -237,7 +240,7 @@ fn run_audit_styling_error_matches_cli_for_new_only_and_all_gates() {
     let inherited_json =
         crate::serialize_audit_programmatic_json(inherited_only).expect("inherited audit JSON");
     assert_eq!(
-        inherited_json["complexity"]["styling_findings"][0]["introduced"],
+        inherited_json["health"]["findings"][0]["details"]["introduced"],
         false
     );
 
@@ -260,18 +263,17 @@ fn run_audit_styling_error_matches_cli_for_new_only_and_all_gates() {
     assert_eq!(introduced.verdict, AuditVerdict::Fail);
     let introduced_json =
         crate::serialize_audit_programmatic_json(introduced).expect("introduced audit JSON");
-    let styling = introduced_json["complexity"]["styling_findings"]
+    let styling = introduced_json["health"]["findings"]
         .as_array()
         .expect("styling findings");
+    assert!(styling.iter().any(
+        |finding| finding["details"]["line"] == 1 && finding["details"]["introduced"] == false
+    ));
     assert!(
         styling
             .iter()
-            .any(|finding| finding["line"] == 1 && finding["introduced"] == false)
-    );
-    assert!(
-        styling
-            .iter()
-            .any(|finding| finding["line"] == 3 && finding["introduced"] == true)
+            .any(|finding| finding["details"]["line"] == 3
+                && finding["details"]["introduced"] == true)
     );
 }
 
@@ -360,15 +362,15 @@ fn run_audit_coverage_keeps_unchanged_function_inherited() {
     assert_eq!(output.attribution.complexity_inherited, 1);
     assert_eq!(output.verdict, AuditVerdict::Pass);
     let json = crate::serialize_audit_programmatic_json(output).expect("audit json");
-    let findings = json["complexity"]["findings"]
+    let findings = json["health"]["findings"]
         .as_array()
         .expect("complexity findings");
     let branchy = findings
         .iter()
-        .find(|finding| finding["name"] == "branchy")
+        .find(|finding| finding["details"]["name"] == "branchy")
         .expect("branchy reported above the CRAP threshold with 0% measured coverage");
-    assert_eq!(branchy["introduced"], false);
-    assert_eq!(branchy["coverage_source"], "istanbul");
+    assert_eq!(branchy["details"]["introduced"], false);
+    assert_eq!(branchy["details"]["coverage_source"], "istanbul");
 }
 
 #[test]
@@ -447,8 +449,8 @@ fn assert_audit_sections_follow_modes(
         .unwrap_or_else(|error| panic!("serialize mask {mask:03b}: {error}"));
 
     let dead_code = json["dead_code"].to_string();
-    let complexity = json["complexity"].to_string();
-    let duplication = json["duplication"].to_string();
+    let complexity = json["health"].to_string();
+    let duplication = json["dupes"].to_string();
     assert_eq!(
         dead_code.contains("mode-sentinel.test.ts"),
         !modes.dead_code,
@@ -474,13 +476,9 @@ fn assert_audit_sections_follow_modes(
     // A clone group is in scope when one of its instances is, and it
     // keeps every instance, so a copy in workspace B may show next to
     // the copy in workspace A. No group may be only in workspace B.
-    for group in json["duplication"]["clone_groups"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
+    for group in json["dupes"]["findings"].as_array().into_iter().flatten() {
         assert!(
-            group["instances"]
+            group["details"]["instances"]
                 .as_array()
                 .into_iter()
                 .flatten()

@@ -138,22 +138,7 @@ pub struct TrendSummary {
     pub current_total: usize,
 }
 
-/// Wire-version discriminator for [`ImpactReport`]. Independent from the global
-/// `SchemaVersion` (the impact report versions on its own cadence) and from the
-/// on-disk `STORE_SCHEMA_VERSION` (the persisted store shape versions
-/// separately). Serializes as a string `const` so JSON consumers can switch on
-/// it, matching the other independently-versioned envelopes (e.g.
-/// `CoverageAnalyzeSchemaVersion`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum ImpactReportSchemaVersion {
-    /// First release of the `fallow impact --format json` shape.
-    #[serde(rename = "1")]
-    V1,
-    /// Expands the required semantic omission reason-code enum.
-    #[serde(rename = "2")]
-    V2,
-}
+crate::wire::report_version!(ImpactReportSchemaVersion);
 
 /// The rendered impact report, derived purely from the store.
 #[derive(Debug, Clone, Serialize)]
@@ -246,19 +231,7 @@ pub struct ImpactReport {
     pub explicit_decision: bool,
 }
 
-/// Independent wire-version for the cross-repo report, on its own cadence (it
-/// versions separately from the per-project `ImpactReportSchemaVersion` and the
-/// on-disk `STORE_SCHEMA_VERSION`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum CrossRepoImpactSchemaVersion {
-    /// First release of the `fallow impact --all --format json` shape.
-    #[serde(rename = "1")]
-    V1,
-    /// Expands the required semantic omission reason-code enum in embedded reports.
-    #[serde(rename = "2")]
-    V2,
-}
+crate::wire::report_version!(CrossRepoImpactSchemaVersion);
 
 /// Grand totals across every tracked project (including repos whose directory no
 /// longer exists on disk: their past wins still count toward lifetime impact).
@@ -357,7 +330,7 @@ mod tests {
 
     fn impact_report() -> ImpactReport {
         ImpactReport {
-            schema_version: ImpactReportSchemaVersion::V2,
+            schema_version: ImpactReportSchemaVersion::V1,
             enabled: true,
             enabled_source: EnabledSource::Project,
             record_count: 0,
@@ -386,14 +359,14 @@ mod tests {
             .expect("impact report should serialize");
 
         assert_eq!(value["kind"], "impact");
-        assert_eq!(value["schema_version"], "2");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-1");
     }
 
     #[test]
     fn cross_repo_impact_json_output_uses_named_root_contract() {
         let report = CrossRepoImpactReport {
-            schema_version: CrossRepoImpactSchemaVersion::V2,
+            schema_version: CrossRepoImpactSchemaVersion::V1,
             project_count: 1,
             tracked_count: 1,
             unreadable_count: 0,
@@ -410,7 +383,7 @@ mod tests {
             .expect("cross-repo impact report should serialize");
 
         assert_eq!(value["kind"], "impact-cross-repo");
-        assert_eq!(value["schema_version"], "2");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["project_count"], 1);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-2");
     }

@@ -575,6 +575,16 @@ pub struct DecisionSurfaceProgrammaticOutput {
 pub fn serialize_health_report_json(
     input: HealthJsonReportInput<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
+    health_report_render_model(input).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn health_report_render_model(
+    input: HealthJsonReportInput<'_>,
+) -> Result<serde_json::Value, serde_json::Error> {
     let root_prefix = format!("{}/", input.root.display());
     let meta = match (input.explain, input.type_aware) {
         (false, None) => None,

@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 
 const FORWARDER: &str = "import api from './lib';\nexport = api;\n";
 
@@ -34,7 +34,7 @@ fn write_project(root: &Path, consumer: &str) {
 }
 
 fn dead_code(root: &Path) -> serde_json::Value {
-    parse_json(&run_fallow_in_root(
+    parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &["--format", "json", "--quiet", "--no-cache"],
@@ -53,7 +53,7 @@ fn unused_export_keys(output: &serde_json::Value) -> Vec<String> {
 }
 
 fn assert_traced_from_consumer(root: &Path) {
-    let trace = parse_json(&run_fallow_in_root(
+    let trace = parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &[
@@ -94,7 +94,7 @@ fn fix_leaves_export_assignment_forwarder_intact() {
 
     let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
     assert_ne!(applied.code, 2, "{}", applied.stderr);
-    let applied = parse_json(&applied);
+    let applied = parse_analysis(&applied);
     let export_fixes: Vec<_> = applied["fixes"]
         .as_array()
         .map(|fixes| {

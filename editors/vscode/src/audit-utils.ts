@@ -119,7 +119,13 @@ interface AuditVerdictPresentation {
 }
 
 const stylingGatingCount = (audit: AuditOutput): number => {
-  const findings = audit.complexity?.styling_findings ?? [];
+  const legacy = audit as {
+    complexity?: { styling_findings?: { effective_severity: string; introduced?: boolean }[] };
+  };
+  const findings =
+    audit.health?.findings.flatMap((row) => ("sub_kind" in row.details ? [row.details] : [])) ??
+    legacy.complexity?.styling_findings ??
+    [];
   const newOnly = audit.attribution.gate === "new-only";
   return findings.filter(
     (finding) =>

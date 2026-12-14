@@ -123,6 +123,7 @@ fn derived_definitions_for_drift() -> Map<String, Value> {
         .expect("audit wire augmentation must succeed in drift checks");
     rewrite_fallow_output_definition(&mut out)
         .expect("FallowOutput postprocess must succeed in drift checks");
+    wire::project(&mut out).expect("wire projection");
     out
 }
 
@@ -180,32 +181,16 @@ fn envelope_schema_versions_are_exact_and_independent() {
         );
     }
     assert_eq!(
-        derived
-            .get("DupesSchemaVersion")
-            .and_then(|schema| schema.get("enum")),
-        Some(&serde_json::json!([
-            fallow_output::DUPES_PROGRAMMATIC_SCHEMA_VERSION,
-            fallow_output::DUPES_SCHEMA_VERSION,
-        ])),
-        "DupesSchemaVersion must cover its CLI and programmatic lineages"
+        derived["DupesSchemaVersion"]["const"],
+        fallow_output::DUPES_SCHEMA_VERSION
     );
-    let current_string_versions = [
-        ("CoverageAnalyzeSchemaVersion", "4"),
-        ("CrossRepoImpactSchemaVersion", "2"),
-        ("ImpactReportSchemaVersion", "2"),
-        ("SecuritySchemaVersion", "8"),
-    ];
-    for (name, version) in current_string_versions {
-        assert!(
-            derived
-                .get(name)
-                .and_then(|schema| schema.get("oneOf"))
-                .and_then(Value::as_array)
-                .is_some_and(|variants| variants.iter().any(|variant| {
-                    variant.get("const").and_then(Value::as_str) == Some(version)
-                })),
-            "{name} must include current version {version}"
-        );
+    for name in [
+        "CoverageAnalyzeSchemaVersion",
+        "CrossRepoImpactSchemaVersion",
+        "ImpactReportSchemaVersion",
+        "SecuritySchemaVersion",
+    ] {
+        assert_eq!(derived[name]["const"], 1);
     }
     for &(envelope, version_type) in super::version_refs::ENVELOPE_VERSION_REFS {
         let expected_ref = format!("#/definitions/{version_type}");

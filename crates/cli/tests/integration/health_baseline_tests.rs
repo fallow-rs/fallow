@@ -9,7 +9,7 @@
     reason = "tests use unwrap/expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 use std::path::Path;
 use tempfile::tempdir;
 
@@ -151,7 +151,7 @@ export function loopsAndCatch(items: number[]): number {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     json.get("findings")
         .and_then(serde_json::Value::as_array)
         .expect("health JSON must contain a findings array")

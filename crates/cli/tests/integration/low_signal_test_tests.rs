@@ -8,14 +8,14 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{commit_all, copy_fixture, git, parse_json, run_fallow_in_root};
+use crate::common::{commit_all, copy_fixture, git, parse_analysis, run_fallow_in_root};
 
 const FIXTURE: &str = "low-signal-tests";
 
 fn dead_code(root: &Path, extra: &[&str]) -> Value {
     let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
     args.extend_from_slice(extra);
-    parse_json(&run_fallow_in_root("dead-code", root, &args))
+    parse_analysis(&run_fallow_in_root("dead-code", root, &args))
 }
 
 fn write_config(root: &Path, config: &str) {
@@ -240,7 +240,7 @@ describe("auth", () => {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         output.code, 1,
         "audit must fail when a new low-signal-test finding is introduced at error severity; output: {}",

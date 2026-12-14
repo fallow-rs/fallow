@@ -43,7 +43,7 @@ pub(super) fn api_duplication_json_document(
         crate::report::suggestions::due_impact_digest(root),
     );
     let telemetry_run_id = crate::output_runtime::telemetry_analysis_run_id();
-    fallow_api::serialize_duplication_json_with_payload(
+    fallow_output::json_output::duplication_with_payload_render_model(
         DuplicationJsonOutputInput {
             package_baselines: render.package_baselines.to_vec(),
             gate_outcomes: render.gate_outcomes.clone(),
@@ -96,7 +96,9 @@ pub(super) fn print_duplication_json(
     };
 
     if matches!(json_style, JsonStyle::Lean(_)) {
-        return match fallow_api::serialize_duplication_json_with_payload(input, payload) {
+        return match fallow_output::json_output::duplication_with_payload_render_model(
+            input, payload,
+        ) {
             Ok(output) => emit_report_json(&output, "JSON", json_style),
             Err(e) => {
                 eprintln!("Error: failed to serialize duplication report: {e}");
@@ -133,7 +135,7 @@ pub(super) fn api_grouped_duplication_json_document(
         crate::report::suggestions::due_impact_digest(root),
     );
     let telemetry_run_id = crate::output_runtime::telemetry_analysis_run_id();
-    fallow_api::serialize_grouped_duplication_json_with_payload(
+    fallow_output::json_output::grouped_duplication_with_payload_render_model(
         GroupedDuplicationJsonOutputInput {
             package_baselines: render.package_baselines.to_vec(),
             gate_outcomes: render.gate_outcomes.clone(),

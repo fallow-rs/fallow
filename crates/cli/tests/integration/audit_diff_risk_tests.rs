@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 use tempfile::TempDir;
 
 /// A small project with one source file, one test file and a committed base.
@@ -44,7 +44,7 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
         args.extend_from_slice(&["--format", "json"]);
     }
     let output = run_fallow_raw(&args);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (output.code, json)
 }
 
@@ -580,7 +580,7 @@ fn review_brief_names_a_reasonless_security_suppression() {
         "--quiet",
     ]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let brief = parse_json(&output);
+    let brief = parse_analysis(&output);
     let weakening = brief["weakening"].as_array().expect("weakening array");
     assert!(
         weakening.iter().any(|signal| {

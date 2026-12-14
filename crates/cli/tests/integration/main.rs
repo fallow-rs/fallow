@@ -252,6 +252,7 @@ mod release_publish_list;
 mod report_from_levels_tests;
 mod report_mutation_tests;
 mod report_parity_tests;
+mod report_protocol_tests;
 mod request_outcome_tests;
 mod requested_rule_off_tests;
 mod rule_example_tests;

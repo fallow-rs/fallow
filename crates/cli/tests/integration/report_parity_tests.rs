@@ -1065,6 +1065,9 @@ fn truncated_current_audit_envelope_fails_closed_for_every_ci_surface() {
         serde_json::to_vec(&serde_json::json!({
             "kind": "audit",
             "schema_version": fallow_output::AUDIT_SCHEMA_VERSION,
+            "protocol_version": fallow_output::wire::REPORT_PROTOCOL_VERSION,
+            "type_aware": {"enabled":false, "version":null},
+            "summary": {"by_rule":{}},
             "verdict": "pass"
         }))
         .expect("serialize truncated audit envelope"),
@@ -1222,7 +1225,7 @@ fn malformed_current_security_report_fails_closed_for_saved_renderers() {
     assert!(matches!(json.status.code(), Some(0 | 1)));
     let mut envelope: serde_json::Value =
         serde_json::from_slice(&json.stdout).expect("security JSON envelope");
-    envelope["security_findings"] = serde_json::json!("not-an-array");
+    envelope["findings"] = serde_json::json!("not-an-array");
 
     let saved_dir = tempfile::tempdir().expect("malformed security tempdir");
     let saved_path = saved_dir.path().join("malformed-security.json");
@@ -1249,10 +1252,9 @@ fn malformed_current_security_report_fails_closed_for_saved_renderers() {
         assert_eq!(rendered.status.code(), Some(2), "{format}");
         let stderr = String::from_utf8_lossy(&rendered.stderr);
         assert!(
-            stderr.contains("saved security full payload is incompatible"),
+            stderr.contains("saved security report requires a findings array"),
             "{format}: {stderr}"
         );
-        assert!(stderr.contains("invalid type"), "{format}: {stderr}");
     }
 }
 

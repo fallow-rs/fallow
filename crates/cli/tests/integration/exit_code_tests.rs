@@ -119,7 +119,7 @@ fn combined_json_explain_includes_sectioned_meta() {
         "combined mode should not crash, got exit code {}",
         output.code
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         json.pointer("/_meta/check/rules/unused-export/description")
             .and_then(serde_json::Value::as_str)

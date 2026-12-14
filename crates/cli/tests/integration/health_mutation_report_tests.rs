@@ -77,6 +77,7 @@ fn clamp_finding(value: &serde_json::Value) -> &serde_json::Value {
         .as_array()
         .expect("findings")
         .iter()
+        .map(|row| &row["details"])
         .find(|finding| finding["name"] == "clamp")
         .unwrap_or_else(|| panic!("no clamp finding: {value}"))
 }
@@ -278,7 +279,8 @@ fn group_by_findings_get_the_same_evidence() {
         .as_array()
         .unwrap_or_else(|| panic!("no groups: {value}"))
         .iter()
-        .flat_map(|group| group["findings"].as_array().cloned().unwrap_or_default())
+        .flat_map(|group| group["findings"].as_array().expect("group findings"))
+        .map(|row| &row["details"])
         .find(|finding| finding["name"] == "clamp")
         .unwrap_or_else(|| panic!("no grouped clamp finding: {value}"));
     assert_eq!(group_finding["mutation"]["score"], 0.75, "{group_finding}");

@@ -65,11 +65,13 @@ fn run(options: &DeadCodeOptions, baseline: Option<&Path>) -> Value {
 }
 
 fn export_id(report: &Value, name: &str) -> String {
-    report["unused_exports"]
+    report["findings"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|finding| finding["export_name"] == name)
+        .find(|finding| {
+            finding["rule"] == "unused-export" && finding["details"]["export_name"] == name
+        })
         .and_then(|finding| finding["finding_id"].as_str())
         .unwrap_or_else(|| panic!("no unused export {name}: {report}"))
         .to_owned()

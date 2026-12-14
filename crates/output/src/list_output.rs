@@ -98,7 +98,7 @@ where
 {
     let output = build_list_json_output(input);
     match envelope {
-        ListJsonEnvelope::Plain => serde_json::to_value(output),
+        ListJsonEnvelope::Plain => serde_json::to_value(output).map(crate::wire::into_report),
         ListJsonEnvelope::Boundaries => crate::serialize_list_boundaries_json_output(output),
         ListJsonEnvelope::Workspaces => crate::serialize_list_workspaces_json_output(output),
     }

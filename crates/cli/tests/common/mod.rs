@@ -447,6 +447,26 @@ pub fn parse_json(output: &CommandOutput) -> serde_json::Value {
     })
 }
 
+/// Decode a report for assertions about analysis results and saved rendering.
+/// Wire contract tests use `parse_json` to inspect the serialized document.
+pub fn parse_analysis(output: &CommandOutput) -> serde_json::Value {
+    analysis(parse_json(output))
+}
+
+pub fn analysis(mut report: serde_json::Value) -> serde_json::Value {
+    if report.get("protocol_version").is_some() && report.get("findings").is_some()
+        || matches!(
+            report["kind"].as_str(),
+            Some(
+                "combined" | "audit" | "audit-brief" | "dead-code-grouped" | "architecture-grouped"
+            )
+        )
+    {
+        fallow_output::wire::read_report(&mut report).expect("valid saved analysis report");
+    }
+    report
+}
+
 /// The array at the JSON pointer `pointer` (RFC 6901, for example
 /// `/dead_code/unused_files`).
 ///

@@ -201,7 +201,7 @@ fn coverage_analyze_cloud_keeps_inventory_backfill_candidates_conservative() {
     handle.join().expect("server joins");
     let command_output = crate::common::CommandOutput::from_process(output);
     assert_eq!(command_output.code, 0, "stderr={}", command_output.stderr);
-    let json = parse_json(&command_output);
+    let json = crate::common::parse_analysis(&command_output);
     assert_eq!(
         json.pointer("/runtime_coverage/findings/0/function")
             .and_then(serde_json::Value::as_str),
@@ -374,7 +374,7 @@ fn coverage_analyze_cloud_keeps_the_cloud_context_of_each_row() {
     handle.join().expect("server joins");
     let command_output = crate::common::CommandOutput::from_process(output);
     assert_eq!(command_output.code, 0, "stderr={}", command_output.stderr);
-    let json = parse_json(&command_output);
+    let json = crate::common::parse_analysis(&command_output);
     let pointer = |path: &str| json.pointer(path).cloned();
 
     // Report level: the capabilities of the read.
@@ -513,7 +513,7 @@ fn coverage_analyze_reads_production_from_the_config() {
     handle.join().expect("server joins");
     let command_output = crate::common::CommandOutput::from_process(output);
     assert_eq!(command_output.code, 0, "stderr={}", command_output.stderr);
-    let json = parse_json(&command_output);
+    let json = crate::common::parse_analysis(&command_output);
     assert_eq!(
         json.pointer("/runtime_coverage/findings/0/evidence/test_only_reference"),
         Some(&serde_json::json!(true)),
@@ -677,7 +677,7 @@ fn coverage_analyze_cloud_applies_confidence_cap_in_json() {
     handle.join().expect("server joins");
     let command_output = crate::common::CommandOutput::from_process(output);
     assert_eq!(command_output.code, 0, "stderr={}", command_output.stderr);
-    let json = parse_json(&command_output);
+    let json = crate::common::parse_analysis(&command_output);
     assert_eq!(
         json.pointer("/runtime_coverage/findings/0/confidence")
             .and_then(serde_json::Value::as_str),

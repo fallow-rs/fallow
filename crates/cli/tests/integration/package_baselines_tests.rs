@@ -30,7 +30,7 @@ fn package_baselines_keep_complete_cycles_touching_an_eligible_import() {
             ],
         );
         assert_eq!(output.code, 0, "{}", output.stderr);
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     assert_eq!(report()["package_cycles"], serde_json::json!([]));
 
@@ -77,7 +77,7 @@ fn unused_export_paths(root: &Path, args: &[&str]) -> Vec<String> {
         "check failed: {}",
         output.stderr
     );
-    parse_json(&output)["unused_exports"]
+    crate::common::parse_analysis(&output)["unused_exports"]
         .as_array()
         .expect("unused exports")
         .iter()
@@ -361,7 +361,7 @@ fn audit_ignores_package_baselines_on_head_and_base() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["verdict"], "pass", "{json}");
     let exports = json["dead_code"]["unused_exports"]
         .as_array()
@@ -423,7 +423,7 @@ fn package_baselines_mark_the_report_change_scoped_for_the_stale_baseline_gate()
         "stdout: {}\nstderr: {}",
         mapped.stdout, mapped.stderr
     );
-    let json = parse_json(&mapped);
+    let json = crate::common::parse_analysis(&mapped);
     assert_eq!(
         json["package_baselines"],
         serde_json::json!([
@@ -486,7 +486,7 @@ fn type_aware_leaks_follow_the_package_scope() {
         args.extend_from_slice(extra);
         let output = run_fallow_raw_with_type_aware_sidecar(&args);
         assert!(output.code == 0 || output.code == 1, "{}", output.stderr);
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     let control = {
         fs::write(
@@ -541,7 +541,7 @@ fn a_run_from_a_package_directory_stands_the_map_down() {
         "{}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(
         json["request_outcomes"]["package-baselines"]["reason"],
         "unknown-workspace"
@@ -668,7 +668,7 @@ fn no_package_baselines_saves_and_gates_a_whole_project_baseline() {
         serde_json::from_str(&fs::read_to_string(baseline).expect("saved baseline"))
             .expect("baseline JSON");
     assert!(full_saved.get("scope_reasons").is_none(), "{full_saved}");
-    let full_json = parse_json(&full);
+    let full_json = crate::common::parse_analysis(&full);
     assert!(full_json.get("package_baselines").is_none());
     assert!(full_json.get("request_outcomes").is_none());
     let exports = full_json["unused_exports"]
@@ -726,11 +726,11 @@ fn package_baselines_env_false_turns_the_map_off() {
     );
     let root = temp.path().to_str().expect("root path");
     let args = ["dead-code", "--root", root, "--format", "json", "--quiet"];
-    let mapped = parse_json(&run_fallow_raw(&args));
+    let mapped = crate::common::parse_analysis(&run_fallow_raw(&args));
     assert_eq!(mapped["unused_exports"], serde_json::json!([]));
 
     let output = run_fallow_raw_with_env(&args, &[("FALLOW_PACKAGE_BASELINES", "false")]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(json.get("package_baselines").is_none(), "{json}");
     assert_eq!(
         json["unused_exports"].as_array().map(Vec::len),

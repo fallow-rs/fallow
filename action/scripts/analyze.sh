@@ -764,7 +764,17 @@ fi
 # validation, with exit 2.
 
 STALE_BASELINE_GATE_FAILED=false
-BASELINE_STALENESS_JQ='.baseline_staleness // .summary.baseline_staleness // .check.baseline_staleness // empty'
+BASELINE_STALENESS_JQ='.baseline_staleness.dead_code // .baseline_staleness // .summary.baseline_staleness // .check.baseline_staleness // empty'
+
+staleness_selector() {
+  case "$1" in
+    .dead_code) key=dead_code ;;
+    .dupes|.duplication) key=dupes ;;
+    .health.summary|.complexity.summary) key=health ;;
+    *) return 1 ;;
+  esac
+  printf '.baseline_staleness.%s // %s.baseline_staleness // empty' "$key" "$1"
+}
 
 # Read one member of the staleness object from an envelope file. Prints nothing
 # when the object or the member is absent.
@@ -777,7 +787,7 @@ read_staleness_field() {
   local file=$1 field=$2 section=${3:-}
   local selector="${BASELINE_STALENESS_JQ}"
   if [ -n "$section" ]; then
-    selector="${section}.baseline_staleness // empty"
+    selector=$(staleness_selector "$section")
   fi
   # `// empty` cannot be used here: jq treats `false` as absent, which would
   # silently blank `change_scoped: false` and `gate_trips: false`.
@@ -791,7 +801,7 @@ read_staleness_field() {
 read_staleness_scope_reasons() {
   local file=$1 section=${2:-} selector="${BASELINE_STALENESS_JQ}"
   if [ -n "$section" ]; then
-    selector="${section}.baseline_staleness // empty"
+    selector=$(staleness_selector "$section")
   fi
   jq_debug -r "(${selector}) | (.scope_reasons // []) | join(\", \")" \
     "$file" || true
@@ -805,7 +815,7 @@ read_staleness_scope_reasons() {
 read_staleness_saved_by() {
   local file=$1 section=${2:-} selector="${BASELINE_STALENESS_JQ}" value
   if [ -n "$section" ]; then
-    selector="${section}.baseline_staleness // empty"
+    selector=$(staleness_selector "$section")
   fi
   value=$(jq_debug -r "(${selector}) | .saved_by? | strings" "$file" || true)
   case "$value" in
@@ -1188,7 +1198,7 @@ fi
 # so here instead of a silent pass.
 if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ] && [ "$STALE_GATE_STOOD_DOWN" = "false" ] \
     && [ -z "$BASELINE_ENTRIES" ] && [ -n "$SECTION_STALENESS_FILE" ] \
-    && ! jq -e '[.health.summary.baseline_staleness?, .dupes.baseline_staleness?] | any(. != null)' \
+    && ! jq -e '[.baseline_staleness.health?, .baseline_staleness.dupes?, .health.summary.baseline_staleness?, .dupes.baseline_staleness?] | any(. != null)' \
       "$SECTION_STALENESS_FILE" > /dev/null 2>&1; then
   stale_baseline_stand_down "the run loaded no baseline" "Check the baseline inputs and the 'baselines' section of the config."
 fi
@@ -1341,7 +1351,7 @@ TYPE_AWARE_COMPLETENESS_FAILED=false
 if ! jq -e --arg requested "${INPUT_TYPE_AWARE_REQUIRE:-}" '
     (
       ._meta.type_aware
-      // ._meta.check.type_aware
+      // ._meta.dead_code.type_aware // ._meta.check.type_aware
       // ._meta.health.type_aware
       // .check._meta.type_aware
       // .dead_code._meta.type_aware
@@ -1459,9 +1469,9 @@ gate_detail() {
   case "$1" in
     regression)
       local baseline current delta
-      baseline=$(jq_debug -r '(.regression.baseline_total // .check.regression.baseline_total // "") | tostring' "$RESULTS_FILE" || true)
-      current=$(jq_debug -r '(.regression.current_total // .check.regression.current_total // "") | tostring' "$RESULTS_FILE" || true)
-      delta=$(jq_debug -r '(.regression.delta // .check.regression.delta // "") | tostring' "$RESULTS_FILE" || true)
+      baseline=$(jq_debug -r '(.regression.baseline_total // .dead_code.regression.baseline_total // .check.regression.baseline_total // "") | tostring' "$RESULTS_FILE" || true)
+      current=$(jq_debug -r '(.regression.current_total // .dead_code.regression.current_total // .check.regression.current_total // "") | tostring' "$RESULTS_FILE" || true)
+      delta=$(jq_debug -r '(.regression.delta // .dead_code.regression.delta // .check.regression.delta // "") | tostring' "$RESULTS_FILE" || true)
       if [ -n "$delta" ]; then
         printf 'issue count rose from %s to %s (delta %s, tolerance %s)' \
           "${baseline:-?}" "${current:-?}" "$delta" "${INPUT_TOLERANCE:-0}"
@@ -1722,7 +1732,7 @@ else
   # pinned user configuring nothing sees nothing.
   FALLBACK_UNAVAILABLE=()
   if gate_is_owned regression; then
-    if jq -e '(.regression.exceeded // .check.regression.exceeded) == true' "$RESULTS_FILE" > /dev/null 2>&1; then
+    if jq -e '(.regression.exceeded // .dead_code.regression.exceeded // .check.regression.exceeded) == true' "$RESULTS_FILE" > /dev/null 2>&1; then
       classify_gate regression fail true
     fi
   fi
@@ -2006,11 +2016,11 @@ fi
 case "$INPUT_COMMAND" in
   dead-code|check|architecture) ISSUES=$(jq -r '.total_issues' "$RESULTS_FILE") ;;
   dupes)           ISSUES=$(jq -r '.stats.clone_groups' "$RESULTS_FILE") ;;
-  health)          ISSUES=$(jq -r '((.summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
-  audit)           ISSUES=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_issues // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.complexity.styling_findings // []) | length) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' "$RESULTS_FILE") ;;
-  security)        ISSUES=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.security_findings // []) | length)) end' "$RESULTS_FILE") ;;
+  health)          ISSUES=$(jq -r '((.baseline_staleness.remaining_findings // .summary.baseline_staleness.remaining_findings // .summary.functions_above_threshold // 0) + ((.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
+  audit)           ISSUES=$(jq -r 'if (.attribution.gate // "new-only") == "all" then ((.summary.dead_code_issues // 0) + (.summary.complexity_findings // 0) + (.summary.duplication_clone_groups // 0) + ((.health.findings // [] | map(select(.rule | startswith("css-"))) | length) + ((.complexity.styling_findings // []) | length)) + (.attribution.diff_risk_introduced // 0)) else ((.attribution.dead_code_introduced // 0) + (.attribution.complexity_introduced // 0) + (if (.attribution.worsened // "warn") == "error" then (.attribution.complexity_worsened // 0) else 0 end) + (.attribution.duplication_introduced // 0) + (.attribution.styling_introduced // 0) + (.attribution.diff_risk_introduced // 0)) end' "$RESULTS_FILE") ;;
+  security)        ISSUES=$(jq -r 'if .gate then (.gate.new_count // 0) else (.summary.security_findings // ((.findings // .security_findings // []) | length)) end' "$RESULTS_FILE") ;;
   fix)             ISSUES=$(jq -r '(.fixes | length)' "$RESULTS_FILE") ;;
-  "")              ISSUES=$(jq -r '((.check.total_issues // 0) + (((.dupes.clone_groups // []) | length) + (.dupes.clone_groups_omitted // 0)) + (.health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
+  "")              ISSUES=$(jq -r '((.dead_code.total_issues // .check.total_issues // 0) + ((.dupes.summary.by_rule["code-duplication"] // ((.dupes.clone_groups // []) | length)) + (.dupes.clone_groups_omitted // 0)) + (.baseline_staleness.health.remaining_findings // .health.summary.baseline_staleness.remaining_findings // .health.summary.functions_above_threshold // 0) + ((.health.runtime_coverage.findings // []) | map(select(.verdict == "safe_to_delete" or .verdict == "review_required" or .verdict == "low_traffic")) | length))' "$RESULTS_FILE") ;;
 esac
 
 if ! [[ "$ISSUES" =~ ^[0-9]+$ ]]; then
@@ -2034,7 +2044,7 @@ case "$INPUT_COMMAND" in
     # Only the dead-code part of the bare run changes. Clone groups and
     # health findings keep their count.
     GATE_ISSUES=$(jq_debug -r --argjson issues "$ISSUES" \
-      "\$issues - (.check.total_issues // 0) + ((${ERROR_SEVERITY_OBSERVED}) // .check.total_issues // 0)" \
+      "\$issues - (.dead_code.total_issues // .check.total_issues // 0) + ((${ERROR_SEVERITY_OBSERVED}) // .dead_code.total_issues // .check.total_issues // 0)" \
       "$RESULTS_FILE") ;;
   *) GATE_ISSUES=$ISSUES ;;
 esac

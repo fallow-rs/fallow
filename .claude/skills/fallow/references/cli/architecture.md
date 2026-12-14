@@ -17,15 +17,23 @@ Without a selection flag, the command reports every architecture issue type.
 ```json
 {
   "kind": "architecture",
-  "schema_version": 4,
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.58.0",
-  "elapsed_ms": 38,
+  "elapsed_ms": 45,
   "total_issues": 1,
-  "circular_dependencies": [
-    { "files": ["src/a.ts", "src/b.ts"], "length": 2, "finding_id": "dc1:circular-dependency:...", "actions": [] }
-  ],
-  "boundary_violations": [],
-  "policy_violations": []
+  "summary": { "by_rule": { "circular-dependency": 1 } },
+  "findings": [
+    {
+      "rule": "circular-dependency",
+      "finding_id": "dc1:circular-dependency:9fd2d414a2a9e611",
+      "severity": "error",
+      "location": { "path": "src/a.ts" },
+      "actions": [],
+      "details": { "files": ["src/a.ts", "src/b.ts"], "length": 2 }
+    }
+  ]
 }
 ```
 
@@ -33,7 +41,7 @@ The MCP tool is `check_architecture` and the Node binding is `detectArchitecture
 
 With `--group-by`, each group shows its findings under one "Architecture" heading.
 
-Bare `fallow --only architecture` runs the `dead-code` analysis and reports only these findings in the `check` section. Bare `fallow --skip architecture` removes them from the `check` section. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. The regression counts follow the narrowed section.
+Bare `fallow --only architecture` runs the `dead-code` analysis and reports only these findings in the `architecture` section. Bare `fallow --skip architecture` removes them from the `architecture` section. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. The regression counts follow the narrowed section.
 
 ## Examples
 

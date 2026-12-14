@@ -4,7 +4,8 @@ expression: redact_version(&json_str)
 ---
 {
   "kind": "dead-code",
-  "schema_version": 13,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 0,
   "total_issues": 1,
@@ -58,21 +59,20 @@ expression: redact_version(&json_str)
     "mixed_client_server_barrels": 0,
     "misplaced_directives": 0,
     "route_collisions": 0,
-    "dynamic_segment_name_conflicts": 0
+    "dynamic_segment_name_conflicts": 0,
+    "by_rule": {
+      "unused-optional-dependency": 1
+    }
   },
-  "unused_files": [],
-  "unused_exports": [],
-  "unused_types": [],
-  "private_type_leaks": [],
-  "deprecated_exports_in_use": [],
-  "unused_dependencies": [],
-  "unused_dev_dependencies": [],
-  "unused_optional_dependencies": [
+  "findings": [
     {
-      "package_name": "fsevents",
-      "location": "optionalDependencies",
-      "path": "package.json",
-      "line": 5,
+      "rule": "unused-optional-dependency",
+      "finding_id": "f1:unused-optional-dependency:44cb4d695bd637d2",
+      "severity": "warn",
+      "location": {
+        "path": "package.json",
+        "line": 5
+      },
       "actions": [
         {
           "type": "remove-dependency",
@@ -87,34 +87,17 @@ expression: redact_version(&json_str)
           "value": "fsevents",
           "value_schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json#/properties/ignoreDependencies/items"
         }
-      ]
+      ],
+      "details": {
+        "package_name": "fsevents",
+        "location": "optionalDependencies",
+        "path": "package.json",
+        "line": 5
+      }
     }
   ],
-  "unused_enum_members": [],
-  "unused_class_members": [],
-  "unresolved_imports": [],
-  "unlisted_dependencies": [],
-  "unlisted_binaries": [],
-  "duplicate_exports": [],
-  "type_only_dependencies": [],
-  "test_only_dependencies": [],
-  "dev_dependencies_in_production": [],
-  "circular_dependencies": [],
-  "re_export_cycles": [],
-  "package_cycles": [],
-  "boundary_violations": [],
-  "boundary_coverage_violations": [],
-  "boundary_call_violations": [],
-  "policy_violations": [],
-  "stale_suppressions": [],
-  "unused_catalog_entries": [],
-  "empty_catalog_groups": [],
-  "unresolved_catalog_references": [],
-  "unused_dependency_overrides": [],
-  "misconfigured_dependency_overrides": [],
-  "invalid_client_exports": [],
-  "mixed_client_server_barrels": [],
-  "misplaced_directives": [],
-  "route_collisions": [],
-  "dynamic_segment_name_conflicts": []
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

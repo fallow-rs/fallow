@@ -81,7 +81,7 @@ fn slashed(text: &str) -> String {
 fn dupes_dir_scope_reports_only_scoped_clones() {
     let tmp = create_scope_fixture();
     let scoped = run_fallow_in_root("dupes", tmp.path(), &["--format", "json", "src"]);
-    let json = parse_json(&scoped);
+    let json = crate::common::parse_analysis(&scoped);
     assert!(
         has_clone_group_with_files(&json, &["src/a.ts", "src/b.ts"]),
         "scoped run should report the src clone. stdout: {}",
@@ -89,7 +89,7 @@ fn dupes_dir_scope_reports_only_scoped_clones() {
     );
 
     let empty = run_fallow_in_root("dupes", tmp.path(), &["--format", "json", "other"]);
-    let json = parse_json(&empty);
+    let json = crate::common::parse_analysis(&empty);
     assert_eq!(
         json["clone_groups"].as_array().unwrap().len(),
         0,

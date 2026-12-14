@@ -39,7 +39,7 @@ fn module_scope_cyclomatic_population_explains_aggregate_without_function_findin
         vec!["--format", "json", "--quiet"],
     ] {
         let output = run_fallow_in_root("health", dir.path(), &args);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         assert_eq!(json["summary"]["functions_analyzed"], 1);
         assert_eq!(json["vital_signs"]["avg_cyclomatic"], 16.0);
         assert_eq!(json["vital_signs"]["p90_cyclomatic"], 31);
@@ -93,7 +93,7 @@ fn module_scope_cyclomatic_population_explains_aggregate_without_function_findin
             .contains("Module-scope max cyclomatic (aggregate only) | 31")
     );
     let explained = run_fallow_in_root("health", dir.path(), &["--format", "json", "--explain"]);
-    let explained = parse_json(&explained);
+    let explained = crate::common::parse_analysis(&explained);
     assert!(
         explained["_meta"]["metrics"]["cyclomatic_population.count"]["description"]
             .as_str()
@@ -517,7 +517,7 @@ fn crap_suppression_report(root: &Path, measured: bool) -> serde_json::Value {
     }
     let output = run_fallow_in_root("health", root, &args);
     assert!(matches!(output.code, 0 | 1), "{}", output.stderr);
-    parse_json(&output)
+    crate::common::parse_analysis(&output)
 }
 
 #[test]
@@ -870,7 +870,7 @@ fn health_summary_exposes_max_unit_size_threshold() {
 #[test]
 fn health_complexity_breakdown_gates_and_reconstructs_contributions() {
     // Without the flag, no `contributions` key is emitted on any finding.
-    let without = parse_json(&run_fallow(
+    let without = crate::common::parse_analysis(&run_fallow(
         "health",
         "complexity-project",
         &[
@@ -896,7 +896,7 @@ fn health_complexity_breakdown_gates_and_reconstructs_contributions() {
 
     // With the flag, each finding carries a breakdown that reconstructs the
     // aggregate metrics exactly (sum of weights, +1 for cyclomatic).
-    let with = parse_json(&run_fallow(
+    let with = crate::common::parse_analysis(&run_fallow(
         "health",
         "complexity-project",
         &[
@@ -974,7 +974,7 @@ fn health_svelte_await_then_shorthand_counts_both_states() {
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let template = json["findings"]
         .as_array()
         .and_then(|findings| {
@@ -1028,7 +1028,7 @@ fn health_svelte_await_then_shorthand_counts_both_states() {
         ],
     );
     assert_eq!(suppressed.code, 0, "stderr: {}", suppressed.stderr);
-    let suppressed_json = parse_json(&suppressed);
+    let suppressed_json = crate::common::parse_analysis(&suppressed);
     assert!(
         suppressed_json["findings"]
             .as_array()
@@ -1057,7 +1057,7 @@ fn health_reports_angular_template_complexity() {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let template = findings
         .iter()
@@ -1106,7 +1106,7 @@ fn health_emits_component_rollup_for_angular_component() {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
 
     let class_fn = findings
@@ -1266,7 +1266,7 @@ fn health_angular_template_carries_no_crap_dimension() {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let template = findings
         .iter()
@@ -1344,7 +1344,7 @@ fn health_reports_angular_inline_template_complexity() {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let template = findings
         .iter()
@@ -1434,7 +1434,7 @@ fn health_inline_template_complexity_can_be_suppressed() {
         output.code, 0,
         "suppressed inline template should not fail health"
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array();
     assert!(
         findings.is_none_or(|arr| arr.iter().all(|f| f["name"] != "<template>")),
@@ -1473,7 +1473,7 @@ fn health_html_template_complexity_can_be_suppressed() {
         ],
     );
     assert_eq!(output.code, 0, "suppressed template should not fail health");
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         json["findings"].as_array().is_none_or(Vec::is_empty),
         "suppressed template should not emit findings: {json:#?}"
@@ -1596,7 +1596,7 @@ fn rotted_health_baseline_project(count: usize, remaining: usize) -> tempfile::T
         ],
     );
     assert_eq!(
-        parse_json(&saved)["findings"]
+        crate::common::parse_analysis(&saved)["findings"]
             .as_array()
             .map_or(0, Vec::len),
         count,
@@ -1737,7 +1737,7 @@ fn production_narrowed_health_baseline_project() -> tempfile::TempDir {
         ],
     );
     assert_eq!(
-        parse_json(&saved)["findings"]
+        crate::common::parse_analysis(&saved)["findings"]
             .as_array()
             .map_or(0, Vec::len),
         4,
@@ -1828,8 +1828,8 @@ fn health_stale_baseline_gate_leaves_json_output_unchanged() {
         "the gate moves nothing in the health envelope but its own armed-ness"
     );
     assert_eq!(
-        parse_json(&without)["summary"]["baseline_staleness"],
-        parse_json(&with)["summary"]["baseline_staleness"],
+        parse_json(&without)["baseline_staleness"],
+        parse_json(&with)["baseline_staleness"],
         "the staleness object stays flag-independent"
     );
 }
@@ -1885,7 +1885,7 @@ fn health_identity_baseline_reports_replacement_hotspot() {
             "--fail-on-issues",
         ],
     );
-    let json = parse_json(&identity_mode);
+    let json = crate::common::parse_analysis(&identity_mode);
     let findings = json["findings"].as_array().expect("findings array");
     assert_eq!(
         findings.len(),
@@ -1996,7 +1996,7 @@ fn identity_mode_names_another_commands_baseline_instead_of_the_missing_buckets(
     );
     let envelope = parse_json(&output);
     assert_eq!(
-        envelope["summary"]["baseline_staleness"]["unrecognised_format"],
+        envelope["baseline_staleness"]["unrecognised_format"],
         serde_json::Value::Bool(true),
         "{envelope}"
     );
@@ -2250,7 +2250,7 @@ fn health_exits_1_when_crap_threshold_exceeded() {
         output.code, 1,
         "health should exit 1 when any function has CRAP >= 1"
     );
-    let json: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+    let json: serde_json::Value = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     assert!(
         !findings.is_empty(),
@@ -2706,7 +2706,7 @@ fn health_complexity_reports_vue_sfc_functions() {
         "health should report Vue SFC complexity findings"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"]
         .as_array()
         .expect("health --complexity should include findings");
@@ -3108,7 +3108,7 @@ fn health_crap_estimation_ignores_type_only_test_references() {
         output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let crap_for = |path: &str, name: &str| {
         findings
@@ -3222,7 +3222,7 @@ fn health_vitest_unmock_restores_coverage_and_crap_credit() {
         coverage_output.stderr
     );
 
-    let coverage_json = parse_json(&coverage_output);
+    let coverage_json = crate::common::parse_analysis(&coverage_output);
     let coverage = coverage_json["coverage_gaps"]
         .as_object()
         .expect("coverage_gaps should be an object");
@@ -3262,7 +3262,7 @@ fn health_vitest_unmock_restores_coverage_and_crap_credit() {
         "the low CRAP threshold should surface covered findings: {}",
         crap_output.stderr
     );
-    let crap_json = parse_json(&crap_output);
+    let crap_json = crate::common::parse_analysis(&crap_output);
     let findings = crap_json["findings"].as_array().expect("findings array");
     for (path, name) in [
         ("src/dependency.ts", "renderDependency"),
@@ -4635,7 +4635,7 @@ fn health_css_flag_surfaces_css_analytics() {
         root,
         &["--max-crap", "10000", "--format", "json", "--quiet"],
     );
-    let plain_json = parse_json(&plain);
+    let plain_json = crate::common::parse_analysis(&plain);
     assert!(
         plain_json.get("css_analytics").is_none(),
         "css_analytics must be absent without --css: {}",
@@ -4655,7 +4655,7 @@ fn health_css_flag_surfaces_css_analytics() {
             "--quiet",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let css = json
         .get("css_analytics")
         .expect("css_analytics present with --css");
@@ -5713,7 +5713,7 @@ fn health_css_important_reset_findings_are_verify_first() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let findings = json["styling_findings"]
         .as_array()
         .expect("styling findings");
@@ -5764,7 +5764,7 @@ fn health_css_third_party_important_overrides_are_verify_first() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let findings = json["styling_findings"]
         .as_array()
         .expect("styling findings");
@@ -5811,7 +5811,7 @@ fn health_css_keeps_tokenless_raw_values_out_of_styling_findings() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     assert!(
         json["css_analytics"]["raw_style_values"]
             .as_array()
@@ -6379,7 +6379,7 @@ w-[13px] hover:bg-[#abc] w-[13px]">x</div>;"#,
             root,
             &["--css", "--format", "json", "--quiet", "--no-cache"],
         );
-        let json = parse_json(&out);
+        let json = crate::common::parse_analysis(&out);
         let css = &json["css_analytics"];
         let mut values: Vec<_> = css["tailwind_arbitrary_values"]
             .as_array()
@@ -6444,7 +6444,7 @@ fn health_css_emits_selector_and_dead_surface_styling_findings() {
             "--quiet",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let findings = json["styling_findings"]
         .as_array()
         .expect("styling findings array");
@@ -6825,12 +6825,12 @@ const SFC_COMPLEXITY_ARGS: [&str; 10] = [
 ];
 
 fn run_sfc_health(root: &Path) -> serde_json::Value {
-    parse_json(&run_fallow_in_root("health", root, &SFC_COMPLEXITY_ARGS))
+    crate::common::parse_analysis(&run_fallow_in_root("health", root, &SFC_COMPLEXITY_ARGS))
 }
 
 #[test]
 fn health_sfc_template_findings_recommend_a_markup_suppression_comment() {
-    let json = parse_json(&run_fallow(
+    let json = crate::common::parse_analysis(&run_fallow(
         "health",
         "issue-2163-sfc-template-complexity",
         &SFC_COMPLEXITY_ARGS,
@@ -6929,7 +6929,7 @@ fn health_override_raising_complexity_ceilings_clears_a_template_finding() {
     let dir = tempdir().expect("create temp dir");
     write_issue_2163_fixture(dir.path(), &issue_2163_override_config(None));
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
         dir.path(),
         &["--complexity", "--format", "json", "--quiet"],
@@ -6990,7 +6990,7 @@ fn health_max_crap_on_a_template_reports_a_removable_row() {
     let dir = tempdir().expect("create temp dir");
     write_issue_2163_fixture(dir.path(), &issue_2163_override_config(Some("40")));
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
         dir.path(),
         &["--complexity", "--format", "json", "--quiet"],
@@ -7088,10 +7088,11 @@ fn health_override_outstanding_survives_a_diff_filter() {
     );
 
     let args = ["--complexity", "--format", "json", "--quiet"];
-    let full = parse_json(&run_fallow_in_root("health", dir.path(), &args));
+    let full = crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &args));
     let mut diff_args = args.to_vec();
     diff_args.extend_from_slice(&["--diff-file", diff_path.to_str().expect("utf8 path")]);
-    let scoped = parse_json(&run_fallow_in_root("health", dir.path(), &diff_args));
+    let scoped =
+        crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &diff_args));
 
     let scoped_paths: Vec<&str> = scoped["findings"]
         .as_array()
@@ -7152,7 +7153,7 @@ fn health_no_match_row_names_the_dimension_the_entry_configures() {
         complex_threshold_override_source(),
     );
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
         dir.path(),
         &["--complexity", "--format", "json", "--quiet"],
@@ -7377,7 +7378,7 @@ fn finding_for<'a>(
 /// variant pays the nesting surcharge the snippet extraction removes.
 #[test]
 fn health_svelte_snippet_units_match_the_file_split() {
-    let json = parse_json(&run_fallow("health", SNIPPET_FIXTURE, &SNIPPET_ARGS));
+    let json = crate::common::parse_analysis(&run_fallow("health", SNIPPET_FIXTURE, &SNIPPET_ARGS));
 
     let snippet = finding_for(&json, "Snip.svelte", "<snippet:rowBody>")
         .unwrap_or_else(|| panic!("a <snippet:rowBody> finding: {json:#?}"));
@@ -7433,7 +7434,8 @@ fn health_svelte_snippet_suppression_hits_only_the_snippet() {
     let dir = tempdir().expect("create temp dir");
     super::common::copy_fixture_tree(&fixture_path(SNIPPET_FIXTURE), dir.path());
 
-    let before = parse_json(&run_fallow_in_root("health", dir.path(), &SNIPPET_ARGS));
+    let before =
+        crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &SNIPPET_ARGS));
     let snippet = finding_for(&before, "Snip.svelte", "<snippet:rowBody>")
         .unwrap_or_else(|| panic!("a snippet finding: {before:#?}"));
     let suppress = snippet["actions"]
@@ -7459,7 +7461,8 @@ fn health_svelte_snippet_suppression_hits_only_the_snippet() {
         anchor,
         "<!-- fallow-ignore-next-line complexity -->",
     );
-    let after = parse_json(&run_fallow_in_root("health", dir.path(), &SNIPPET_ARGS));
+    let after =
+        crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &SNIPPET_ARGS));
     assert!(
         finding_for(&after, "Snip.svelte", "<snippet:rowBody>").is_none(),
         "the recommended comment must suppress the snippet unit: {after:#?}"
@@ -7515,7 +7518,7 @@ fn health_svelte_snippet_human_output_names_the_unit() {
         human.stdout
     );
 
-    let json = parse_json(&run_fallow("health", SNIPPET_FIXTURE, &SNIPPET_ARGS));
+    let json = crate::common::parse_analysis(&run_fallow("health", SNIPPET_FIXTURE, &SNIPPET_ARGS));
     let mono = finding_for(&json, "Mono.svelte", "<template>")
         .unwrap_or_else(|| panic!("the monolithic template finding: {json:#?}"));
     let refactor = mono["actions"]
@@ -7554,7 +7557,7 @@ fn health_owned_sections_survive_file_score_selection_and_top() {
         args.extend_from_slice(sections);
         let output = run_fallow_in_root("health", &root, &args);
         assert_eq!(output.code, 0, "{}", output.stderr);
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     let full = run(&["--coverage-gaps", "--file-scores"]);
     assert!(
@@ -7600,7 +7603,12 @@ fn health_owned_sections_survive_file_score_selection_and_top() {
     let score_only = run(&["--score"]);
     assert!(score_only.get("file_scores").is_none());
     assert!(score_only.get("coverage_gaps").is_none());
-    assert!(score_only.get("prop_drilling_chains").is_none());
+    assert!(
+        score_only["prop_drilling_chains"]
+            .as_array()
+            .expect("chains")
+            .is_empty()
+    );
 }
 
 /// Base `off` with an override that enables `prop-drilling` for one source
@@ -7626,7 +7634,7 @@ fn health_prop_drilling_respects_source_override_with_base_off() {
             &["--format", "json", "--quiet", "--no-cache"],
         );
         assert_eq!(output.code, 0, "{}", output.stderr);
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     let sources = |report: &serde_json::Value| -> Vec<String> {
         report["prop_drilling_chains"]
@@ -7666,7 +7674,7 @@ fn health_prop_drilling_respects_source_override_with_base_off() {
     assert_eq!(detector["status"], "active", "{detector:#?}");
 }
 
-// --- `summary.baseline_staleness` gains the gate verdict (issue #2673) ----
+// --- `baseline_staleness` gains the gate verdict (issue #2673) ----
 //
 // Health has published the counts since 3.12.0 but never the verdict, so a
 // CI integration still could not tell a rotting baseline from a healthy one
@@ -7685,7 +7693,7 @@ fn health_baseline_staleness_carries_the_gate_verdict() {
             "identity",
         ],
     );
-    let staleness = parse_json(&output)["summary"]["baseline_staleness"].clone();
+    let staleness = parse_json(&output)["baseline_staleness"].clone();
     assert_eq!(staleness["baseline_entries"], 5);
     assert_eq!(staleness["matched_entries"], 4);
     assert_eq!(staleness["stale_entries"], 1);
@@ -7729,7 +7737,7 @@ fn the_grouped_health_envelope_carries_baseline_staleness() {
             "directory",
         ],
     );
-    let staleness = parse_json(&output)["summary"]["baseline_staleness"].clone();
+    let staleness = parse_json(&output)["baseline_staleness"].clone();
     assert_eq!(staleness["baseline_entries"], 5);
     assert_eq!(staleness["gate_trips"], true);
     assert!(staleness["moved_entries"].is_number());
@@ -7828,7 +7836,7 @@ fn health_reads_raw_v8_coverage_and_sums_dumps() {
                 "--quiet",
             ],
         );
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     let pct = |json: &serde_json::Value, name: &str| {
         json["findings"]
@@ -7976,7 +7984,7 @@ fn test_runner_directories_and_default_patterns_credit_imported_code() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let tier_of = |name: &str| -> String {
         findings
@@ -8013,7 +8021,7 @@ fn test_runner_directories_do_not_make_non_test_files_entry_points() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut unused: Vec<&str> = json["unused_files"]
         .as_array()
         .expect("unused_files array")

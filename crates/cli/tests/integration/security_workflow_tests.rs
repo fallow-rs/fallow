@@ -58,12 +58,16 @@ fn security_same_line_sinks_keep_distinct_ids_across_formats_and_verdicts() {
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let json = parse_json(&output);
-    let findings = json["security_findings"]
-        .as_array()
-        .expect("findings array");
+    let findings = json["findings"].as_array().expect("findings array");
     assert_eq!(findings.len(), 2);
-    assert_eq!(findings[0]["line"], findings[1]["line"]);
-    assert_ne!(findings[0]["col"], findings[1]["col"]);
+    assert_eq!(
+        findings[0]["location"]["line"],
+        findings[1]["location"]["line"]
+    );
+    assert_ne!(
+        findings[0]["location"]["col"],
+        findings[1]["location"]["col"]
+    );
     assert_ne!(findings[0]["finding_id"], findings[1]["finding_id"]);
 
     let scoped = run_fallow(
@@ -72,10 +76,7 @@ fn security_same_line_sinks_keep_distinct_ids_across_formats_and_verdicts() {
         &["--format", "json", "--file", "index.ts"],
     );
     assert_eq!(scoped.code, 0, "stderr: {}", scoped.stderr);
-    assert_eq!(
-        parse_json(&scoped)["security_findings"],
-        json["security_findings"]
-    );
+    assert_eq!(parse_json(&scoped)["findings"], json["findings"]);
 
     let sarif_output = run_fallow(
         "security",
@@ -638,7 +639,7 @@ fn security_findings_in(root: &std::path::Path) -> (String, Vec<serde_json::Valu
         &["--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let findings = parse_json(&output)["security_findings"]
+    let findings = crate::common::parse_analysis(&output)["security_findings"]
         .as_array()
         .expect("findings array")
         .clone();

@@ -71,9 +71,11 @@ fn analyze_typed_route_reads_max_file_size_from_the_process_environment() {
     let mut without_env = McpServer::start_with_options(false, None, false, None, None, None);
     let unlimited = without_env.analyze(project.path());
     assert!(
-        unlimited["unused_files"]
-            .as_array()
-            .is_some_and(|files| files.iter().any(|file| file["path"] == "src/huge.ts")),
+        unlimited["findings"].as_array().is_some_and(|files| {
+            files.iter().any(|file| {
+                file["rule"] == "unused-file" && file["location"]["path"] == "src/huge.ts"
+            })
+        }),
         "the same file stays analyzable under the default limit: {unlimited}"
     );
 }
@@ -119,7 +121,7 @@ fn analyze_typed_route_reads_cache_dir_from_the_process_environment() {
         McpServer::start_with_options(false, None, false, None, None, Some(&cache_dir));
     let report = server.analyze_with_cache(project.path(), true);
     assert!(
-        report["unused_files"].is_array(),
+        report["findings"].is_array(),
         "the typed analyze route must answer: {report}"
     );
     assert!(

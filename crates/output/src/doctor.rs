@@ -10,7 +10,7 @@ use serde::Serialize;
 /// three are appended after the existing five, so the previous order is
 /// unchanged, but a consumer that enumerates `checks[]` sees three new `id`
 /// values.
-pub const DOCTOR_SCHEMA_VERSION: u32 = 2;
+pub const DOCTOR_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the exact doctor envelope version.
 #[cfg(feature = "schema")]

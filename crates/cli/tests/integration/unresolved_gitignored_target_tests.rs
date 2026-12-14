@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::common::{copy_fixture, git, parse_json, run_fallow_in_root};
+use crate::common::{copy_fixture, git, run_fallow_in_root};
 
 const FIXTURE: &str = "unresolved-gitignored-target";
 
@@ -20,7 +20,7 @@ fn unresolved_imports_with(root: &Path, args: &[&str]) -> Vec<(String, String)> 
     let mut all_args = args.to_vec();
     all_args.extend(["--format", "json", "--quiet", "--unresolved-imports"]);
     let out = run_fallow_in_root("dead-code", root, &all_args);
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let mut pairs: Vec<(String, String)> = json["unresolved_imports"]
         .as_array()
         .expect("unresolved_imports array")
@@ -178,7 +178,7 @@ fn workspace_subpath_export_keeps_dependency_findings() {
         dir.path(),
         &["--no-cache", "--format", "json", "--quiet"],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     for kind in ["unused_dependencies", "unlisted_dependencies"] {
         assert_eq!(
             json[kind].as_array().map(Vec::len),

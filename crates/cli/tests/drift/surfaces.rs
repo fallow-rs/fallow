@@ -160,7 +160,7 @@ pub fn cli_envelope(output: &CommandOutput) -> Value {
         output.stdout,
         output.stderr
     );
-    crate::common::parse_json(output)
+    crate::common::parse_analysis(output)
 }
 
 /// The exit codes of a CLI run that reached a verdict: pass, a failed gate,
@@ -181,7 +181,7 @@ pub fn cli_verdict_envelope(output: &CommandOutput) -> Value {
         output.stdout,
         output.stderr
     );
-    crate::common::parse_json(output)
+    crate::common::parse_analysis(output)
 }
 
 /// Run the CLI in the human format and check that it reached a verdict.
@@ -602,6 +602,7 @@ pub fn architecture_envelopes(
         ..fallow_api::ArchitectureOptions::default()
     })
     .and_then(fallow_api::serialize_architecture_programmatic_json)
+    .map(crate::common::analysis)
     .unwrap_or_else(|err| panic!("fallow_api run_architecture failed: {err:?}"));
     let arguments = json!({"root": root.display().to_string(), "no_cache": true});
     let typed = server.call_tool("check_architecture", &arguments);
@@ -666,17 +667,20 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
             analysis: options,
             ..fallow_api::DeadCodeOptions::default()
         })
-        .and_then(fallow_api::serialize_dead_code_programmatic_json),
+        .and_then(fallow_api::serialize_dead_code_programmatic_json)
+        .map(crate::common::analysis),
         Analysis::Dupes => fallow_api::run_duplication(&fallow_api::DuplicationOptions {
             analysis: options,
             ..fallow_api::DuplicationOptions::default()
         })
-        .and_then(fallow_api::serialize_duplication_programmatic_json),
+        .and_then(fallow_api::serialize_duplication_programmatic_json)
+        .map(crate::common::analysis),
         Analysis::Health => fallow_api::run_health(&fallow_api::ComplexityOptions {
             analysis: options,
             ..fallow_api::ComplexityOptions::default()
         })
-        .and_then(fallow_api::serialize_health_programmatic_json),
+        .and_then(fallow_api::serialize_health_programmatic_json)
+        .map(crate::common::analysis),
     }
     .unwrap_or_else(|err| panic!("fallow_api {analysis:?} failed: {err:?}"))
 }
@@ -699,6 +703,7 @@ pub fn api_dead_code_envelope_with_baseline(root: &Path, baseline: &Path) -> Val
     };
     fallow_api::run_dead_code_with_baseline(&options, Some(baseline))
         .and_then(fallow_api::serialize_dead_code_programmatic_json)
+        .map(crate::common::analysis)
         .unwrap_or_else(|err| panic!("fallow_api dead-code with a baseline failed: {err:?}"))
 }
 
@@ -784,6 +789,7 @@ pub fn api_finding_id_query(root: &Path, ids: &[String]) -> Value {
     };
     fallow_api::run_dead_code(&options)
         .and_then(fallow_api::serialize_dead_code_programmatic_json)
+        .map(crate::common::analysis)
         .unwrap_or_else(|err| panic!("fallow_api finding-id query failed: {err:?}"))
 }
 
@@ -901,6 +907,7 @@ pub fn api_audit_with_health(root: &Path, health: Option<bool>) -> Value {
     };
     fallow_api::run_audit(&options)
         .and_then(fallow_api::serialize_audit_programmatic_json)
+        .map(crate::common::analysis)
         .unwrap_or_else(|err| panic!("fallow_api audit failed: {err:?}"))
 }
 
@@ -922,6 +929,7 @@ pub fn api_combined(root: &Path) -> Value {
     };
     fallow_api::run_combined(&options)
         .and_then(fallow_api::serialize_combined_programmatic_json)
+        .map(crate::common::analysis)
         .unwrap_or_else(|err| panic!("fallow_api combined failed: {err:?}"))
 }
 
@@ -1028,5 +1036,6 @@ pub fn mcp_audit_with_args(server: &mut McpServer, root: &Path, extra: &Value) -
 pub fn api_audit_with_options(options: &fallow_api::AuditOptions) -> Value {
     fallow_api::run_audit(options)
         .and_then(fallow_api::serialize_audit_programmatic_json)
+        .map(crate::common::analysis)
         .unwrap_or_else(|err| panic!("fallow_api audit failed: {err:?}"))
 }

@@ -168,14 +168,7 @@ pub struct MutationLawsInput {
     pub laws: Vec<MutationLawInput>,
 }
 
-/// Version singleton for the verdicts of a law document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationLawsSchemaVersion {
-    /// The first version.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(MutationLawsSchemaVersion);
 
 /// The kind of predicate of a law.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

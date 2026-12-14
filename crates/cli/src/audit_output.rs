@@ -1268,7 +1268,7 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
         _ => None,
     };
 
-    fallow_api::serialize_audit_json(
+    fallow_output::audit_output::audit_render_model(
         AuditJsonOutputInput {
             gate_outcomes: audit_gate_outcomes(result),
             header: audit_json_header_input(result),

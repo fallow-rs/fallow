@@ -88,6 +88,16 @@ pub struct CombinedJsonOutputInput<'a, M: CloneMetadata> {
 pub fn serialize_combined_json<M: CloneMetadata>(
     input: CombinedJsonOutputInput<'_, M>,
 ) -> Result<serde_json::Value, serde_json::Error> {
+    combined_render_model(input).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn combined_render_model<M: CloneMetadata>(
+    input: CombinedJsonOutputInput<'_, M>,
+) -> Result<serde_json::Value, serde_json::Error> {
     let mut check_results = input.check.as_ref().map(|section| section.results.clone());
     let mut health_report = input.health.cloned();
     harmonize_dead_code_health_suppress_line_actions(
@@ -245,13 +255,13 @@ mod tests {
     use fallow_types::results::{AnalysisResults, UnusedExport};
     use fallow_types::workspace::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 
-    use super::{CombinedCheckJsonSection, serialize_combined_json};
+    use super::{CombinedCheckJsonSection, combined_render_model};
     type CombinedJsonOutputInput<'a> =
         super::CombinedJsonOutputInput<'a, crate::dupes_output::TestMetadata>;
 
     #[test]
     fn combined_json_root_contains_stable_envelope_fields() {
-        let root = serialize_combined_json(CombinedJsonOutputInput {
+        let root = combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
             gate_outcomes: None,
             request_outcomes: None,
@@ -347,7 +357,7 @@ mod tests {
             ..HealthReport::default()
         };
 
-        let output = serialize_combined_json(CombinedJsonOutputInput {
+        let output = combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
             gate_outcomes: None,
             request_outcomes: None,
@@ -388,7 +398,7 @@ mod tests {
             &fallow_types::duplicates::DuplicationReport::default(),
         );
         let health = HealthReport::default();
-        let output = serialize_combined_json(CombinedJsonOutputInput {
+        let output = combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
             gate_outcomes: None,
             request_outcomes: None,
@@ -423,7 +433,7 @@ mod tests {
         workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     ) -> serde_json::Value {
         let results = AnalysisResults::default();
-        serialize_combined_json(CombinedJsonOutputInput {
+        combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
             gate_outcomes: None,
             request_outcomes: None,

@@ -857,6 +857,7 @@ fn prepare_saved_envelope(
 }
 
 fn normalize_saved_envelope(mut envelope: serde_json::Value) -> Result<SavedEnvelope, String> {
+    fallow_output::wire::read_report(&mut envelope)?;
     if let Some(root) = envelope.as_object_mut() {
         root.remove(NORMALIZED_GROUPED_DEAD_CODE_MARKER);
     }
@@ -1636,7 +1637,7 @@ mod tests {
     fn malformed_current_grouped_architecture_fails_before_flattening() {
         let error = normalize_saved_envelope(serde_json::json!({
             "kind": "architecture-grouped",
-            "schema_version": fallow_output::ARCHITECTURE_SCHEMA_VERSION,
+            "schema_version": fallow_output::wire::render_version("architecture"),
             "version": env!("CARGO_PKG_VERSION"),
             "elapsed_ms": 0,
             "grouped_by": "owner",
@@ -1656,7 +1657,7 @@ mod tests {
     fn malformed_current_grouped_dead_code_fails_before_flattening() {
         let error = normalize_saved_envelope(serde_json::json!({
             "kind": "dead-code-grouped",
-            "schema_version": fallow_output::CHECK_SCHEMA_VERSION,
+            "schema_version": fallow_output::wire::render_version("dead-code"),
             "version": env!("CARGO_PKG_VERSION"),
             "elapsed_ms": 0,
             "grouped_by": "owner",

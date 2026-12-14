@@ -108,7 +108,7 @@ fn a_frame_naming_one_definition_resolves_to_it() {
     assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
     let value = parse_json(&output);
     assert_eq!(value["kind"], "trace-error");
-    assert_eq!(value["schema_version"], "1");
+    assert_eq!(value["schema_version"], 1);
     assert_eq!(value["source"], "stdin");
     assert_eq!(value["header"], "TypeError: helper is not a function");
     assert_eq!(value["frames"][0]["origin"], "in_project");

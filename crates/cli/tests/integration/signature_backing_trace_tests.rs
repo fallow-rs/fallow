@@ -16,7 +16,7 @@ const FIXTURE: &str = "signature-backing-types";
 fn unused_type_names(root: &Path, extra: &[&str]) -> Vec<String> {
     let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
     args.extend_from_slice(extra);
-    let json = parse_json(&run_fallow_in_root("dead-code", root, &args));
+    let json = crate::common::parse_analysis(&run_fallow_in_root("dead-code", root, &args));
     let mut names: Vec<String> = json["unused_types"]
         .as_array()
         .expect("unused_types array")

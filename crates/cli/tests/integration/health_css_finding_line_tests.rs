@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::run_fallow_in_root;
 
 fn write(root: &Path, relative: &str, contents: &str) {
     let path = root.join(relative);
@@ -34,7 +34,7 @@ fn project(stylesheet: &str, path: &str, contents: &str) -> tempfile::TempDir {
 fn styling_findings(root: &Path, code: &str) -> Vec<(String, String, u64)> {
     let output = run_fallow_in_root("health", root, &["--css", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     json["styling_findings"]
         .as_array()
         .into_iter()

@@ -573,7 +573,7 @@ fn similar_code_snapshot_json(candidate_id: &str) -> serde_json::Value {
         })
     };
     serde_json::json!({
-        "schema_version": "1",
+        "schema_version": 1,
         "generation": {
             "extraction_semantics_version": 1,
             "embedding_semantics_version": 1,

@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::common::{copy_fixture_tree, fixture_path, parse_json, run_fallow_in_root};
+use crate::common::{copy_fixture_tree, fixture_path, parse_analysis, run_fallow_in_root};
 
 /// A file with one function that the coverage map matches and one branchy
 /// function that the map does not match.
@@ -68,7 +68,7 @@ fn health(root: &Path, extra: &[&str]) -> (serde_json::Value, i32) {
     args.extend_from_slice(extra);
     let output = run_fallow_in_root("health", root, &args);
     let code = output.code;
-    (parse_json(&output), code)
+    (parse_analysis(&output), code)
 }
 
 fn has_crap_finding(json: &serde_json::Value, name: &str) -> bool {
@@ -208,7 +208,7 @@ fn a_map_that_matches_no_function_keeps_every_static_estimate() {
             "--quiet",
         ];
         args.extend_from_slice(extra);
-        parse_json(&run_fallow_in_root("health", root, &args))
+        parse_analysis(&run_fallow_in_root("health", root, &args))
     };
     let without_map = run(&[]);
     let with_map = run(&["--coverage", "stale-coverage.json"]);

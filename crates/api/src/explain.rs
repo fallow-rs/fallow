@@ -1302,10 +1302,12 @@ pub fn serialize_explain_programmatic_json(
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, crate::ProgrammaticError> {
     let output = explain_issue_type(issue_type)?;
-    fallow_output::serialize_explain_json_output(output, analysis_run_id).map_err(|error| {
-        crate::ProgrammaticError::new(format!("JSON serialization error: {error}"), 2)
-            .with_code("json_serialization")
-    })
+    fallow_output::serialize_explain_json_output(output, analysis_run_id)
+        .map_err(|error| {
+            crate::ProgrammaticError::new(format!("JSON serialization error: {error}"), 2)
+                .with_code("json_serialization")
+        })
+        .map(fallow_output::wire::into_report)
 }
 
 /// Structured error for an unrecognized `fallow explain` issue type, with

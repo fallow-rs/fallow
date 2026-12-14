@@ -8,14 +8,7 @@ use serde::Serialize;
 use crate::mutation_claims::MutationClaimSide;
 use crate::root_envelopes::serialize_named_json_output;
 
-/// The version of the `mutation-verify-tests` document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationVerifyTestsSchemaVersion {
-    /// Version 1.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(MutationVerifyTestsSchemaVersion);
 
 /// The verdict of one test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]

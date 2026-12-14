@@ -500,6 +500,7 @@ pub fn mcp_result_envelope(result: &Value) -> Value {
         .as_str()
         .unwrap_or_else(|| panic!("MCP result has no text content: {result}"));
     serde_json::from_str(text)
+        .map(crate::common::analysis)
         .unwrap_or_else(|err| panic!("MCP result text is not JSON ({err}): {text}"))
 }
 

@@ -129,8 +129,8 @@ jobs:
 
           # Verify expected fields
           jq -e '.total_issues' "$RESULTS_PATH" > /dev/null
-          jq -e '.unused_files' "$RESULTS_PATH" > /dev/null
-          jq -e '.unused_exports' "$RESULTS_PATH" > /dev/null
+          jq -e '(.findings // .unused_files) | type == "array"' "$RESULTS_PATH" > /dev/null
+          jq -e '(.findings // .unused_exports) | type == "array"' "$RESULTS_PATH" > /dev/null
           echo "JSON structure validated"
 
           # Verify issues output matches JSON
@@ -396,7 +396,7 @@ jobs:
           fi
           jq empty "$RESULTS_PATH"
           jq -e '.total_issues' "$RESULTS_PATH" > /dev/null
-          jq -e '.unused_exports' "$RESULTS_PATH" > /dev/null
+          jq -e '(.findings // .unused_exports) | type == "array"' "$RESULTS_PATH" > /dev/null
           echo "dead-code alias: JSON validated, $ISSUES issues"
 
   test-bare-combined:
@@ -435,13 +435,13 @@ jobs:
           fi
           jq empty "$RESULTS_PATH"
 
-          # Combined output nests results under .check, .dupes, .health
-          jq -e '.check' "$RESULTS_PATH" > /dev/null
+          # Combined output nests results under .dead_code, .dupes, .health
+          jq -e '(.dead_code // .check)' "$RESULTS_PATH" > /dev/null
           jq -e '.dupes' "$RESULTS_PATH" > /dev/null
           jq -e '.health' "$RESULTS_PATH" > /dev/null
 
           # Verify nested structure
-          jq -e '.check.total_issues' "$RESULTS_PATH" > /dev/null
+          jq -e '(.dead_code // .check).total_issues' "$RESULTS_PATH" > /dev/null
           jq -e '.dupes.stats.clone_groups' "$RESULTS_PATH" > /dev/null
           jq -e '.health.summary.functions_above_threshold' "$RESULTS_PATH" > /dev/null
           echo "Combined JSON validated: check + dupes + health, $ISSUES total issues"

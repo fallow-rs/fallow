@@ -292,16 +292,15 @@ fn has_findings(command: &str, code: Option<i32>, json: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(json) else {
         return false;
     };
-    let non_empty = |key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty())
+    let has_rule = |rule: &str| {
+        value["findings"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|row| row["rule"] == rule))
     };
     match command {
-        "dead-code" => non_empty("unused_files"),
-        "dupes" => non_empty("clone_groups"),
-        "health" => non_empty("findings"),
+        "dead-code" => has_rule("unused-file"),
+        "dupes" => has_rule("code-duplication"),
+        "health" => has_rule("complexity"),
         "audit" => code == Some(1),
         _ => true,
     }

@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 use tempfile::TempDir;
 
 const EXCLUDE_PLUGIN: [&str; 4] = ["--workspace", "apps/web", "--workspace", "!apps/web/plugin"];
@@ -50,7 +50,7 @@ fn nested_monorepo() -> TempDir {
 fn run(root: &std::path::Path, subcommand: &str, extra: &[&str]) -> serde_json::Value {
     let mut args = vec!["--no-cache", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
-    parse_json(&run_fallow_in_root(subcommand, root, &args))
+    parse_analysis(&run_fallow_in_root(subcommand, root, &args))
 }
 
 fn paths(items: &serde_json::Value) -> Vec<String> {

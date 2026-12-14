@@ -3,7 +3,7 @@ use std::time::Instant;
 use fallow_config::{DetectionMode, DuplicatesConfig, PlannedAnalysis};
 use fallow_engine::{change_scope::ChangeScope, session::AnalysisSession};
 use fallow_output::{
-    DUPES_PROGRAMMATIC_SCHEMA_VERSION, DupesNextStepsInput, DupesOutput, DupesOutputInput,
+    DUPES_SCHEMA_VERSION, DupesNextStepsInput, DupesOutput, DupesOutputInput,
     build_dupes_next_steps, build_dupes_output, dupes_meta,
 };
 use rustc_hash::FxHashSet;
@@ -197,7 +197,7 @@ pub(super) fn run_duplication_report_with_session(
         build_dupes_output(DupesOutputInput {
             gate_outcomes: None,
             request_outcomes: resolved.request_outcomes(),
-            schema_version: DUPES_PROGRAMMATIC_SCHEMA_VERSION,
+            schema_version: DUPES_SCHEMA_VERSION,
             version: env!("CARGO_PKG_VERSION").to_string(),
             elapsed: start.elapsed(),
             report: payload,

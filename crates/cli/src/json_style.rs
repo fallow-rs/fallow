@@ -21,18 +21,24 @@ pub struct LeanStyle {
 
 impl JsonStyle {
     pub fn serialize<T: Serialize + ?Sized>(self, value: &T) -> Result<String, serde_json::Error> {
-        match self {
-            Self::Compact => serde_json::to_string(value),
-            Self::Pretty => serde_json::to_string_pretty(value),
-            Self::Lean(lean) => {
-                let mut document = serde_json::to_value(value)?;
-                fallow_output::apply_lean_profile(&mut document, lean.table_cap);
-                if lean.pretty {
-                    serde_json::to_string_pretty(&document)
-                } else {
-                    serde_json::to_string(&document)
-                }
-            }
+        let mut document = serde_json::to_value(value)?;
+        if let Self::Lean(lean) = self {
+            fallow_output::apply_lean_profile(&mut document, lean.table_cap);
+        }
+        if document.get("kind").is_some()
+            || document.get("schema_version").is_some()
+            || document.get("fixes").is_some()
+            || document.get("error") == Some(&serde_json::Value::Bool(true))
+        {
+            document = fallow_output::wire::into_report(document);
+        }
+        if matches!(
+            self,
+            Self::Pretty | Self::Lean(LeanStyle { pretty: true, .. })
+        ) {
+            serde_json::to_string_pretty(&document)
+        } else {
+            serde_json::to_string(&document)
         }
     }
 }

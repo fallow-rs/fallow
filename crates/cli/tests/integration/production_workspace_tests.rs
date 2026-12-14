@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::process::Command;
 
 use crate::common::{
-    CommandOutput, fallow_bin, git, parse_json, run_fallow, run_fallow_in_root, run_fallow_raw,
+    CommandOutput, fallow_bin, git, run_fallow, run_fallow_in_root, run_fallow_raw,
 };
 use tempfile::TempDir;
 
@@ -72,7 +72,7 @@ fn combined_config_can_enable_production_health_only() {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["health"]["findings"].as_array().unwrap();
     assert!(
         findings.is_empty(),
@@ -90,7 +90,7 @@ fn combined_config_can_enable_production_health_only() {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["health"]["findings"].as_array().unwrap();
     assert!(
         findings.is_empty(),
@@ -108,7 +108,7 @@ fn combined_config_can_enable_production_health_only() {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let paths: Vec<_> = json["health"]["findings"]
         .as_array()
         .unwrap()
@@ -139,7 +139,7 @@ fn combined_config_can_enable_production_health_only() {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["health"]["findings"].as_array().unwrap();
     assert!(
         findings.is_empty(),
@@ -165,7 +165,7 @@ fn per_analysis_env_var_beats_global_env_var() {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["health"]["findings"].as_array().unwrap();
     assert!(
         findings.is_empty(),
@@ -186,7 +186,7 @@ fn per_analysis_env_var_beats_global_env_var() {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let paths: Vec<_> = json["health"]["findings"]
         .as_array()
         .unwrap()
@@ -219,7 +219,7 @@ fn audit_accepts_production_health_flag() {
             output.stdout,
             output.stderr
         );
-        parse_json(&output)["complexity"]["findings"]
+        crate::common::parse_analysis(&output)["complexity"]["findings"]
             .as_array()
             .cloned()
             .expect("audit JSON has complexity findings")
@@ -248,7 +248,7 @@ fn workspace_scoping_limits_output_to_package() {
         output.code,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
 
     for file in json["unused_files"].as_array().unwrap_or(&Vec::new()) {
         let path = file["path"]

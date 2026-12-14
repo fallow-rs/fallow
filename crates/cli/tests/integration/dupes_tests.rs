@@ -8,7 +8,7 @@
 use crate::common::run_fallow_raw;
 use crate::common::{
     CommandOutput, canonical_report_without_gate_outcomes, fallow_bin, fixture_path, git,
-    parse_json, redact_all, run_fallow, run_fallow_combined, run_fallow_in_root,
+    parse_analysis, redact_all, run_fallow, run_fallow_combined, run_fallow_in_root,
 };
 use std::path::Path;
 use tempfile::tempdir;
@@ -103,7 +103,7 @@ fn dupes_near_reports_gapped_function_similarity() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert!(json["clone_groups"].as_array().is_some_and(|groups| {
         groups
@@ -128,7 +128,7 @@ fn dupes_config_ignored_clone_resurfaces_after_added_copy() {
         "--quiet",
         "--no-cache",
     ];
-    let initial = parse_json(&run_fallow_in_root("dupes", dir.path(), &args));
+    let initial = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &args));
     let group = initial["clone_groups"]
         .as_array()
         .and_then(|groups| groups.first())
@@ -141,7 +141,7 @@ fn dupes_config_ignored_clone_resurfaces_after_added_copy() {
     )
     .expect("write config");
 
-    let ignored = parse_json(&run_fallow_in_root("dupes", dir.path(), &args));
+    let ignored = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &args));
     assert!(
         ignored["clone_groups"]
             .as_array()
@@ -164,7 +164,7 @@ fn dupes_config_ignored_clone_resurfaces_after_added_copy() {
     assert!(human.stderr.contains("No code duplication found"));
 
     std::fs::write(dir.path().join("c.ts"), source).expect("write added copy");
-    let resurfaced = parse_json(&run_fallow_in_root("dupes", dir.path(), &args));
+    let resurfaced = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &args));
     assert!(
         resurfaced["clone_groups"]
             .as_array()
@@ -199,7 +199,7 @@ fn dupes_refuses_top_together_with_group_by() {
         "an unserviceable flag pair is invalid input. stdout:\n{}\nstderr:\n{}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["error"], true);
     assert_eq!(json["exit_code"], 2);
     let message = json["message"].as_str().unwrap();
@@ -234,12 +234,12 @@ fn dupes_refuses_top_together_with_group_by() {
 /// `clone_groups_shown` and `clone_groups_omitted` describe the display cap.
 #[test]
 fn dupes_top_keeps_corpus_stats_and_discloses_the_split() {
-    let full = parse_json(&run_fallow(
+    let full = parse_analysis(&run_fallow(
         "dupes",
         "duplicate-code",
         &["--format", "json", "--quiet"],
     ));
-    let limited = parse_json(&run_fallow(
+    let limited = parse_analysis(&run_fallow(
         "dupes",
         "duplicate-code",
         &["--top", "1", "--format", "json", "--quiet"],
@@ -294,12 +294,12 @@ fn dupes_top_keeps_corpus_stats_and_discloses_the_split() {
 /// corpus and the pair discloses the split, exactly as on the group axis.
 #[test]
 fn dupes_top_discloses_the_family_split_it_truncates() {
-    let full = parse_json(&run_fallow(
+    let full = parse_analysis(&run_fallow(
         "dupes",
         "duplicate-code",
         &["--format", "json", "--quiet"],
     ));
-    let limited = parse_json(&run_fallow(
+    let limited = parse_analysis(&run_fallow(
         "dupes",
         "duplicate-code",
         &["--top", "1", "--format", "json", "--quiet"],
@@ -349,7 +349,7 @@ fn dupes_top_discloses_the_family_split_it_truncates() {
 /// number.
 #[test]
 fn dupes_summary_discloses_both_axes_a_display_limit_withheld() {
-    let full = parse_json(&run_fallow(
+    let full = parse_analysis(&run_fallow(
         "dupes",
         "duplicate-code",
         &["--format", "json", "--quiet"],
@@ -361,7 +361,7 @@ fn dupes_summary_discloses_both_axes_a_display_limit_withheld() {
         "fixture must produce more than one clone group and family for --top to withhold any"
     );
 
-    let limited = parse_json(&run_fallow(
+    let limited = parse_analysis(&run_fallow(
         "dupes",
         "duplicate-code",
         &["--top", "1", "--format", "json", "--quiet"],
@@ -453,7 +453,7 @@ fn dupes_filters_atomic_function_call_clones() {
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let groups = json["clone_groups"].as_array().unwrap();
     assert!(
         groups.is_empty(),
@@ -508,7 +508,7 @@ fn dupes_still_reports_repeated_control_flow() {
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let groups = json["clone_groups"].as_array().unwrap();
     assert!(
         !groups.is_empty(),
@@ -562,7 +562,7 @@ fn dupes_still_reports_repeated_callback_bodies_inside_calls() {
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let groups = json["clone_groups"].as_array().unwrap();
     assert!(
         !groups.is_empty(),
@@ -621,7 +621,7 @@ export default defineComponent({
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let groups = json["clone_groups"].as_array().unwrap();
     assert_eq!(
         groups.len(),
@@ -682,7 +682,7 @@ export default defineComponent({
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let groups = json["clone_groups"].as_array().unwrap();
     assert_eq!(
         groups.len(),
@@ -798,7 +798,7 @@ const value = 42;
             "2",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert!(
         has_clone_group_with_files(&json, &["src/alpha.css", "src/beta.css"]),
         "CSS clone group should be reported. stdout: {} stderr: {}",
@@ -856,7 +856,7 @@ fn dupes_does_not_report_cross_format_clone_groups() {
             "1",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert!(
         has_clone_group_with_files(&json, &["src/alpha.ts", "src/beta.ts"]),
         "same-format JS clone should still be reported. stdout: {} stderr: {}",
@@ -909,7 +909,7 @@ fn dupes_does_not_report_clone_groups_spanning_sfc_sections() {
             "1",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let groups = json["clone_groups"].as_array().unwrap();
     assert!(
         groups.is_empty(),
@@ -968,7 +968,7 @@ fn dupes_baseline_survives_line_shift_and_reports_extra_copy() {
     save_args.extend(thresholds);
     save_args.extend(["--format", "json", "--quiet", "--no-cache"]);
     let saved = run_fallow_in_root("dupes", dir.path(), &save_args);
-    let saved_json = parse_json(&saved);
+    let saved_json = parse_analysis(&saved);
     assert!(
         has_clone_group_with_files(&saved_json, &["src/one.ts", "src/two.ts"]),
         "fixture should produce a clone group. stdout: {} stderr: {}",
@@ -986,7 +986,7 @@ fn dupes_baseline_survives_line_shift_and_reports_extra_copy() {
     compare_args.extend(thresholds);
     compare_args.extend(["--format", "json", "--quiet", "--no-cache"]);
     let shifted = run_fallow_in_root("dupes", dir.path(), &compare_args);
-    let shifted_json = parse_json(&shifted);
+    let shifted_json = parse_analysis(&shifted);
     assert!(
         shifted_json["clone_groups"].as_array().unwrap().is_empty(),
         "a line shift must not resurface a baselined clone. stdout: {} stderr: {}",
@@ -996,7 +996,7 @@ fn dupes_baseline_survives_line_shift_and_reports_extra_copy() {
 
     std::fs::write(dir.path().join("src/three.ts"), clone).unwrap();
     let copied = run_fallow_in_root("dupes", dir.path(), &compare_args);
-    let copied_json = parse_json(&copied);
+    let copied_json = parse_analysis(&copied);
     assert!(
         has_clone_group_with_files(&copied_json, &["src/three.ts"]),
         "a fresh copy in a third file must be reported. stdout: {} stderr: {}",
@@ -1073,7 +1073,7 @@ fn rotted_dupes_project(saved: usize, remaining: usize) -> tempfile::TempDir {
             &["--format", "json", "--quiet"],
         ),
     );
-    let groups = parse_json(&save)["clone_groups"]
+    let groups = parse_analysis(&save)["clone_groups"]
         .as_array()
         .map_or(0, Vec::len);
     assert_eq!(
@@ -1246,8 +1246,8 @@ fn dupes_stale_baseline_gate_leaves_json_output_unchanged() {
         "the gate moves nothing in the report but its own armed-ness"
     );
     assert_eq!(
-        parse_json(&without)["baseline_staleness"],
-        parse_json(&with)["baseline_staleness"],
+        parse_analysis(&without)["baseline_staleness"],
+        parse_analysis(&with)["baseline_staleness"],
         "the staleness object stays flag-independent"
     );
     assert_eq!(without.code, 0, "the run is green without the flag");
@@ -1257,7 +1257,7 @@ fn dupes_stale_baseline_gate_leaves_json_output_unchanged() {
 #[test]
 fn dupes_json_paths_are_relative() {
     let output = run_fallow("dupes", "duplicate-code", &["--format", "json", "--quiet"]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let groups = json["clone_groups"].as_array().unwrap();
     assert!(!groups.is_empty(), "fixture should have clone groups");
 
@@ -1346,7 +1346,7 @@ fn dupes_includes_plugin_scoped_hidden_dirs_for_react_router() {
     );
     assert_eq!(output.code, 0, "stderr was: {}", output.stderr);
 
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let total_files = json["stats"]["total_files"]
         .as_u64()
         .expect("stats.total_files is a number");
@@ -1432,7 +1432,7 @@ fn dupes_threshold_verdict_matches_between_standalone_and_combined() {
 fn dupes_json_envelope_carries_baseline_staleness() {
     let project = rotted_dupes_project(4, 1);
     let output = run_dupes_with_baseline(project.path(), &["--format", "json", "--quiet"]);
-    let staleness = parse_json(&output)["baseline_staleness"].clone();
+    let staleness = parse_analysis(&output)["baseline_staleness"].clone();
     assert_eq!(staleness["baseline_entries"], 4);
     assert_eq!(staleness["matched_entries"], 1);
     assert_eq!(staleness["stale_entries"], 3);
@@ -1456,7 +1456,7 @@ fn the_grouped_dupes_envelope_carries_baseline_staleness() {
         project.path(),
         &["--format", "json", "--quiet", "--group-by", "directory"],
     );
-    let staleness = parse_json(&output)["baseline_staleness"].clone();
+    let staleness = parse_analysis(&output)["baseline_staleness"].clone();
     assert_eq!(staleness["baseline_entries"], 4);
     assert_eq!(staleness["gate_trips"], true);
     assert_eq!(staleness["moved_entries"], 0);
@@ -1839,7 +1839,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
     ];
     let json_args = ["--format", "json", "--quiet"];
 
-    let default = parse_json(&run_fallow_in_root("dupes", dir.path(), &json_args));
+    let default = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &json_args));
     assert_eq!(
         clone_group_files(&default),
         vec![real.clone(), linked.clone()]
@@ -1897,7 +1897,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
 
     let mut ignore_args = json_args.to_vec();
     ignore_args.push("--ignore-symlinks");
-    let ignored = parse_json(&run_fallow_in_root("dupes", dir.path(), &ignore_args));
+    let ignored = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &ignore_args));
     assert_eq!(clone_group_files(&ignored), vec![real.clone()]);
     assert!(clone_family_symlink_files(&ignored).is_empty());
     assert_eq!(
@@ -1906,7 +1906,7 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
     );
 
     let root = dir.path().to_str().unwrap();
-    let combined = parse_json(&run_fallow_raw(&[
+    let combined = parse_analysis(&run_fallow_raw(&[
         "--root",
         root,
         "--only",
@@ -1923,12 +1923,12 @@ fn dupes_marks_symlinked_instances_and_ignore_symlinks_omits_them() {
         r#"{"duplicates":{"ignoreSymlinks":true}}"#,
     )
     .unwrap();
-    let from_config = parse_json(&run_fallow_in_root("dupes", dir.path(), &json_args));
+    let from_config = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &json_args));
     assert_eq!(clone_group_files(&from_config), vec![real.clone()]);
 
     let mut opt_out_args = json_args.to_vec();
     opt_out_args.push("--no-ignore-symlinks");
-    let opted_out = parse_json(&run_fallow_in_root("dupes", dir.path(), &opt_out_args));
+    let opted_out = parse_analysis(&run_fallow_in_root("dupes", dir.path(), &opt_out_args));
     assert_eq!(clone_group_files(&opted_out), vec![real, linked]);
 }
 
@@ -2007,7 +2007,7 @@ fn dupes_tag_clone_group_location() {
         &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"] }),
     );
 
-    let json = parse_json(&run_fallow_in_root("dupes", root, &location_args("json")));
+    let json = parse_analysis(&run_fallow_in_root("dupes", root, &location_args("json")));
     assert_eq!(
         clone_group_locations(&json),
         [
@@ -2017,7 +2017,7 @@ fn dupes_tag_clone_group_location() {
         ]
     );
 
-    let sarif = parse_json(&run_fallow_in_root("dupes", root, &location_args("sarif")));
+    let sarif = parse_analysis(&run_fallow_in_root("dupes", root, &location_args("sarif")));
     let sarif_locations = sarif["runs"][0]["results"]
         .as_array()
         .unwrap()
@@ -2067,13 +2067,13 @@ fn dupes_test_minimum_drops_only_test_groups() {
         root,
         &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"] }),
     );
-    let before = parse_json(&run_fallow_in_root("dupes", root, &location_args("json")));
+    let before = parse_analysis(&run_fallow_in_root("dupes", root, &location_args("json")));
 
     write_tests_config(
         root,
         &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"], "minTokens": 1000 }),
     );
-    let raised = parse_json(&run_fallow_in_root("dupes", root, &location_args("json")));
+    let raised = parse_analysis(&run_fallow_in_root("dupes", root, &location_args("json")));
     assert_eq!(
         clone_group_locations(&raised),
         [pair("src/a.ts", "source"), pair("src/c.ts", "mixed")],

@@ -13,22 +13,16 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 use serde::Serialize;
 
 use crate::GroupByMode;
-use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
+use crate::root_envelopes::{attach_telemetry_meta, render_model};
 
 /// Current schema version for `fallow dupes --format json`.
-pub const DUPES_SCHEMA_VERSION: u32 = 10;
+pub const DUPES_SCHEMA_VERSION: u32 = 1;
 
-/// Current schema version for programmatic duplication JSON.
-pub const DUPES_PROGRAMMATIC_SCHEMA_VERSION: u32 = 4;
-
-/// Schema projection for the duplication envelope's CLI and programmatic
-/// version lineages.
+/// The CLI and programmatic duplication reports share a schema.
 #[cfg(feature = "schema")]
 #[expect(dead_code, reason = "schema-only type used by the field projection")]
 #[derive(schemars::JsonSchema)]
-#[schemars(extend(
-    "enum" = [DUPES_PROGRAMMATIC_SCHEMA_VERSION, DUPES_SCHEMA_VERSION]
-))]
+#[schemars(extend("const" = DUPES_SCHEMA_VERSION))]
 struct DupesSchemaVersion(u32);
 
 /// Schema projection for the duplication section of the audit and combined
@@ -213,42 +207,16 @@ where
     Report: Serialize,
     Group: Serialize,
 {
-    let mut value = serialize_named_json_output(output, "dupes")?;
+    let mut value = render_model(output, "dupes")?;
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
 }
 
-#[derive(Serialize)]
-struct TrailingTelemetryOnly<'a> {
-    telemetry: TrailingRunId<'a>,
-}
-
-#[derive(Serialize)]
-struct TrailingRunId<'a> {
-    analysis_run_id: &'a str,
-}
-
-#[derive(Serialize)]
-struct DirectDupesJsonEnvelope<'a, Report, Group> {
-    kind: &'static str,
-    #[serde(flatten)]
-    envelope: &'a DupesOutput<Report, Group>,
-    #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
-    trailing_meta: Option<TrailingTelemetryOnly<'a>>,
-}
-
-/// Stream `fallow dupes --format json` directly to `writer` while stripping
-/// `root_prefix` in flight.
-///
-/// Intended for typed duplication report bodies (`DupesReportPayload`) that do
-/// not declare a top-level `kind` or `shared_state` field. Avoids building an
-/// intermediate `serde_json::Value` tree for the default non-`--explain` path
-/// while matching [`serialize_dupes_json_output`] plus
-/// [`crate::strip_root_prefix`] byte-for-byte on that contract.
+/// Write a duplication report with project-relative paths.
 ///
 /// # Errors
 ///
-/// Returns a serde error when serialization or writing to `writer` fails.
+/// Returns a serde error when serialization or writing to the sink fails.
 pub fn write_dupes_json_output<Report, Group, W>(
     writer: W,
     output: DupesOutput<Report, Group>,
@@ -261,31 +229,14 @@ where
     Group: Serialize,
     W: io::Write,
 {
-    if output.meta.is_none() {
-        let direct = DirectDupesJsonEnvelope {
-            kind: "dupes",
-            envelope: &output,
-            trailing_meta: analysis_run_id.map(|id| TrailingTelemetryOnly {
-                telemetry: TrailingRunId {
-                    analysis_run_id: id,
-                },
-            }),
-        };
-        return crate::json_paths_stream::serialize_json_stripping_root_prefix(
-            writer,
-            &direct,
-            root_prefix,
-            pretty,
-        );
-    }
-
-    let mut value = serialize_dupes_json_output(output, analysis_run_id)?;
-    crate::strip_root_prefix(&mut value, root_prefix);
-    if pretty {
-        serde_json::to_writer_pretty(writer, &value)
-    } else {
-        serde_json::to_writer(writer, &value)
-    }
+    let value = serialize_dupes_json_output(output, analysis_run_id)?;
+    let value = crate::wire::into_report(value);
+    crate::json_paths_stream::serialize_json_stripping_root_prefix(
+        writer,
+        &value,
+        root_prefix,
+        pretty,
+    )
 }
 
 /// Inline suppression comment emitted for code duplication findings.

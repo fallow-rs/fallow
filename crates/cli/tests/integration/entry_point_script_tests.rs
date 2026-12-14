@@ -246,7 +246,7 @@ fn workflow_shell_helper_parameter_expansion_does_not_seed_entries() {
         "unexpected invalid entry pattern warning: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_files = json["unused_files"].as_array().expect("unused_files array");
     assert!(
         unused_files

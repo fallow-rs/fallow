@@ -18,7 +18,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, run_fallow_raw};
 
 const CONFIG: &str = r#"{
   "entry": ["src/index.js"],
@@ -197,8 +197,8 @@ fn quiet_keeps_the_json_report_complete() {
     let tmp = fixture();
     let full = audit(tmp.path(), "json", false);
     let quiet = audit(tmp.path(), "json", true);
-    let full_json = parse_json(&full);
-    let quiet_json = parse_json(&quiet);
+    let full_json = crate::common::parse_analysis(&full);
+    let quiet_json = crate::common::parse_analysis(&quiet);
     for section in [
         &["dead_code", "unused_exports"][..],
         &["complexity", "findings"],

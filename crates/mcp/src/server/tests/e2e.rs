@@ -275,15 +275,9 @@ async fn e2e_analyze_with_issue_type_filter() {
     let json: serde_json::Value = serde_json::from_str(text)
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
 
-    assert!(
-        json.get("unused_files").is_some(),
-        "filtered output should have unused_files"
-    );
-    let exports = json["unused_exports"].as_array();
-    assert!(
-        exports.is_none() || exports.unwrap().is_empty(),
-        "filtered output should not have unused_exports"
-    );
+    let rows = json["findings"].as_array().expect("filtered findings");
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row["rule"] == "unused-file"));
 }
 
 #[tokio::test]
@@ -304,8 +298,8 @@ async fn e2e_security_candidates_returns_security_json() {
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
     assert_eq!(json["kind"].as_str(), Some("security"));
     assert!(
-        json["security_findings"].is_array(),
-        "security output should include security_findings"
+        json["findings"].is_array(),
+        "security output should include findings"
     );
 }
 
@@ -328,7 +322,7 @@ async fn e2e_security_candidates_paths_scope_real_cli_output() {
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
     assert_eq!(json["kind"].as_str(), Some("security"));
     assert_eq!(
-        json["security_findings"].as_array().map(Vec::len),
+        json["findings"].as_array().map(Vec::len),
         Some(0),
         "unrelated path scope should filter the fixture candidate"
     );
@@ -417,7 +411,7 @@ async fn api_backed_trace_error_tool_resolves_frames_against_the_graph() {
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text)
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
-    assert_eq!(json["schema_version"].as_str(), Some("1"));
+    assert_eq!(json["schema_version"], 1);
     assert_eq!(json["source"].as_str(), Some("mcp"));
     assert_eq!(json["frames"][0]["resolution"].as_str(), Some("resolved"));
     assert_eq!(
@@ -779,7 +773,7 @@ async fn e2e_trace_clone_returns_json() {
     assert_eq!(json["file"].as_str(), Some("src/original.ts"));
     assert_eq!(json["line"].as_u64(), Some(2));
     assert!(json["matched_instance"].is_object());
-    assert!(json["clone_groups"].is_array());
+    assert!(json["findings"].is_array());
 
     let matched_file = json["matched_instance"]["file"]
         .as_str()
@@ -790,8 +784,11 @@ async fn e2e_trace_clone_returns_json() {
             && !matched_file.contains(":/"),
         "matched_instance.file should be relative, got {matched_file}",
     );
-    for group in json["clone_groups"].as_array().expect("clone_groups array") {
-        for inst in group["instances"].as_array().expect("instances array") {
+    for group in json["findings"].as_array().expect("clone_groups array") {
+        for inst in group["details"]["instances"]
+            .as_array()
+            .expect("instances array")
+        {
             let file = inst["file"].as_str().expect("instance.file string");
             assert!(
                 !file.starts_with('/') && !file.contains(":\\") && !file.contains(":/"),
@@ -836,7 +833,7 @@ async fn api_backed_trace_clone_tool_returns_json() {
     assert_eq!(json["file"].as_str(), Some("src/original.ts"));
     assert_eq!(json["line"].as_u64(), Some(2));
     assert!(json["matched_instance"].is_object());
-    assert!(json["clone_groups"].is_array());
+    assert!(json["findings"].is_array());
 }
 
 /// Write a project whose only consumer of an export failed to parse, so the
@@ -1196,12 +1193,12 @@ async fn find_dupes_group_files(params: crate::params::FindDupesParams) -> Vec<V
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text)
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
-    let mut groups: Vec<Vec<String>> = json["clone_groups"]
+    let mut groups: Vec<Vec<String>> = json["findings"]
         .as_array()
-        .unwrap_or_else(|| panic!("clone_groups array in {json}"))
+        .unwrap_or_else(|| panic!("findings array in {json}"))
         .iter()
         .map(|group| {
-            let mut files: Vec<String> = group["instances"]
+            let mut files: Vec<String> = group["details"]["instances"]
                 .as_array()
                 .expect("instances array")
                 .iter()
@@ -1257,8 +1254,8 @@ async fn e2e_find_dupes_ignore_symlinks_reaches_the_engine() {
 }
 
 /// Run the typed `analyze` route with one set of issue types and return the
-/// length of one result array.
-async fn typed_analyze_count(fixture: &str, issue_types: &[&str], field: &str) -> usize {
+/// number of findings for one rule.
+async fn typed_analyze_count(fixture: &str, issue_types: &[&str], rule: &str) -> usize {
     let root = fixture_path(fixture);
     let params = crate::params::AnalyzeParams {
         root: Some(root.to_string_lossy().to_string()),
@@ -1271,10 +1268,12 @@ async fn typed_analyze_count(fixture: &str, issue_types: &[&str], field: &str) -
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text)
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
-    json[field]
+    json["findings"]
         .as_array()
-        .unwrap_or_else(|| panic!("{field} should be an array: {text}"))
-        .len()
+        .expect("findings")
+        .iter()
+        .filter(|row| row["rule"] == rule)
+        .count()
 }
 
 /// The fixture has one unused file with three export findings and one true
@@ -1283,7 +1282,7 @@ async fn typed_analyze_count(fixture: &str, issue_types: &[&str], field: &str) -
 #[tokio::test]
 async fn typed_analyze_hides_cascade_findings_only_with_unused_files() {
     let count = |types: &'static [&'static str]| {
-        typed_analyze_count("cascade-unused-file", types, "unused_exports")
+        typed_analyze_count("cascade-unused-file", types, "unused-export")
     };
     assert_eq!(count(&["unused-exports"]).await, 4);
     assert_eq!(count(&["unused-files", "unused-exports"]).await, 1);
@@ -1295,7 +1294,7 @@ async fn typed_analyze_keeps_cycle_findings_for_each_cycle_issue_type() {
         typed_analyze_count(
             "re-export-cycle-2-node",
             &["re-export-cycles"],
-            "re_export_cycles"
+            "re-export-cycle"
         )
         .await,
         1,
@@ -1305,7 +1304,7 @@ async fn typed_analyze_keeps_cycle_findings_for_each_cycle_issue_type() {
         typed_analyze_count(
             "package-cycle-workspace",
             &["package-cycles"],
-            "package_cycles"
+            "package-cycle"
         )
         .await,
         1,
@@ -1315,7 +1314,7 @@ async fn typed_analyze_keeps_cycle_findings_for_each_cycle_issue_type() {
         typed_analyze_count(
             "package-cycle-workspace",
             &["circular-deps", "package-cycles"],
-            "package_cycles"
+            "package-cycle"
         )
         .await,
         1,

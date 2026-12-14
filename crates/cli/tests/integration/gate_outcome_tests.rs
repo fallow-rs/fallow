@@ -158,16 +158,6 @@ fn compare_with_baseline(
     run(&args)
 }
 
-/// The staleness object each command publishes, which sits at the root
-/// everywhere but health.
-fn staleness_of(envelope: &Value, command: &str) -> Value {
-    if command == "health" {
-        envelope["summary"]["baseline_staleness"].clone()
-    } else {
-        envelope["baseline_staleness"].clone()
-    }
-}
-
 /// Every pairing of a baseline with a command that did not write it: the file
 /// says which command saved it, so each of the three reports the mismatch
 /// instead of one of them crashing and the other two going green (#2738).
@@ -189,7 +179,7 @@ fn a_baseline_another_command_saved_suppresses_nothing_on_all_three_commands() {
             }
             let output = compare_with_baseline(reads, &project, path, false);
             let envelope = parse_json(&output);
-            let staleness = staleness_of(&envelope, reads);
+            let staleness = envelope["baseline_staleness"].clone();
             assert_eq!(
                 staleness["unrecognised_format"], true,
                 "{reads} must report a {wrote} baseline as a file it cannot read: {envelope}"
@@ -246,7 +236,7 @@ fn a_baseline_with_no_known_writer_omits_saved_by() {
             std::fs::write(&path, body).expect("baseline");
             let output = compare_with_baseline(command, &project, &path, false);
             let envelope = parse_json(&output);
-            let staleness = staleness_of(&envelope, command);
+            let staleness = envelope["baseline_staleness"].clone();
             assert_eq!(
                 staleness["unrecognised_format"], true,
                 "{command} {label}: {envelope}"
@@ -292,12 +282,9 @@ fn bare_fallow_names_the_writer_of_each_foreign_baseline() {
     ]);
     let envelope = parse_json(&output);
     for (staleness, wrote) in [
-        (&envelope["check"]["baseline_staleness"], "health"),
-        (&envelope["dupes"]["baseline_staleness"], "dead-code"),
-        (
-            &envelope["health"]["summary"]["baseline_staleness"],
-            "dupes",
-        ),
+        (&envelope["baseline_staleness"]["dead_code"], "health"),
+        (&envelope["baseline_staleness"]["dupes"], "dead-code"),
+        (&envelope["baseline_staleness"]["health"], "dupes"),
     ] {
         assert_eq!(staleness["unrecognised_format"], true, "{envelope}");
         assert_eq!(staleness["saved_by"], wrote, "{envelope}");
@@ -327,7 +314,7 @@ fn a_baseline_saved_before_the_kind_member_still_loads_on_its_own_command() {
         std::fs::write(&path, body).expect("legacy baseline");
         let output = compare_with_baseline(command, &project, &path, true);
         let envelope = parse_json(&output);
-        let staleness = staleness_of(&envelope, command);
+        let staleness = envelope["baseline_staleness"].clone();
         assert!(
             staleness["unrecognised_format"].is_null(),
             "a kind-less baseline of this command's own format is not a foreign file: {envelope}"
@@ -635,7 +622,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
     let dupes_project = cloned_project();
     let dupes_baseline = dupes_project.path().join("dupes-baseline.json");
     save_baseline("dupes", &dupes_project, &dupes_baseline);
-    let without = parse_json(&run(&[
+    let without = crate::common::parse_analysis(&run(&[
         "--root",
         root_arg(&dupes_project),
         "--format",
@@ -658,7 +645,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
         "--dupes-baseline",
         dupes_baseline.to_str().expect("utf8"),
     ]);
-    let with = parse_json(&output);
+    let with = crate::common::parse_analysis(&output);
     assert_eq!(
         with["dupes"]["clone_groups"],
         Value::Array(Vec::new()),
@@ -675,7 +662,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
     let health_project = complex_project();
     let health_baseline = health_project.path().join("health-baseline.json");
     save_baseline("health", &health_project, &health_baseline);
-    let without = parse_json(&run(&[
+    let without = crate::common::parse_analysis(&run(&[
         "--root",
         root_arg(&health_project),
         "--format",
@@ -698,7 +685,7 @@ fn bare_fallow_applies_dupes_and_health_baselines() {
         "--health-baseline",
         health_baseline.to_str().expect("utf8"),
     ]);
-    let with = parse_json(&output);
+    let with = crate::common::parse_analysis(&output);
     assert_eq!(
         with["health"]["findings"],
         Value::Array(Vec::new()),
@@ -1499,7 +1486,7 @@ fn health_reports_the_coarser_channels_its_predicate_can_see() {
         "--baseline",
         baseline_arg,
     ]));
-    assert_scope_projection_agrees(&unscoped["summary"]["baseline_staleness"], &[]);
+    assert_scope_projection_agrees(&unscoped["baseline_staleness"], &[]);
 
     let narrowed = parse_json(&run(&[
         "health",
@@ -1513,7 +1500,7 @@ fn health_reports_the_coarser_channels_its_predicate_can_see() {
         baseline_arg,
         "--production",
     ]));
-    assert_scope_projection_agrees(&narrowed["summary"]["baseline_staleness"], &["production"]);
+    assert_scope_projection_agrees(&narrowed["baseline_staleness"], &["production"]);
 }
 
 /// A rotted baseline on a project with nothing left to report is the run where
@@ -1994,7 +1981,7 @@ fn a_quiet_json_health_run_names_the_failed_gate_and_counts_its_findings() {
         "--quiet",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let entry = gate(&envelope, "health-findings");
     assert_eq!(entry["status"], "fail");
     let findings = envelope["findings"].as_array().expect("findings").len();
@@ -2160,7 +2147,7 @@ fn the_error_severity_entry_counts_the_error_findings() {
         "--quiet",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let unused_files = envelope["unused_files"]
         .as_array()
         .expect("unused files")

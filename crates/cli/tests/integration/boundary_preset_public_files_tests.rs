@@ -5,8 +5,7 @@
 use std::path::Path;
 
 use crate::common::{
-    commit_all, fallow_bin, git, parse_json, run_fallow_in_root, run_fallow_raw_in_dir,
-    scrub_analysis_env,
+    commit_all, fallow_bin, git, run_fallow_in_root, run_fallow_raw_in_dir, scrub_analysis_env,
 };
 
 fn write(root: &Path, rel: &str, body: &str) {
@@ -23,7 +22,7 @@ fn violation_pairs(root: &Path) -> Vec<String> {
         &["--boundaries", "--format", "json", "--quiet"],
     );
     assert_ne!(output.code, 2, "run failed: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut pairs: Vec<String> = json["boundary_violations"]
         .as_array()
         .expect("boundary_violations array")
@@ -461,7 +460,7 @@ fn deep_modules_audit_accepts_a_base_without_the_module_folder() {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let violations = json["dead_code"]["boundary_violations"]
         .as_array()
         .expect("boundary_violations array");

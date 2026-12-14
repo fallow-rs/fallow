@@ -88,9 +88,22 @@ pub fn lookup<'a>(root: &'a Map<String, Value>, path: &[&str]) -> Option<&'a Val
 pub fn baseline_staleness_objects(
     root: &Map<String, Value>,
 ) -> impl Iterator<Item = (&Value, Option<&'static str>)> {
-    BASELINE_STALENESS_SITES
-        .iter()
-        .filter_map(move |site| Some((lookup(root, site.path)?, site.analysis)))
+    let sections = root.get("baseline_staleness").filter(|_| {
+        root.contains_key("protocol_version")
+            && matches!(
+                root.get("kind").and_then(Value::as_str),
+                Some("combined" | "audit" | "audit-brief")
+            )
+    });
+    ["dead_code", "architecture", "dupes", "health"]
+        .into_iter()
+        .filter_map(move |name| Some((sections?.get(name)?, Some(name))))
+        .chain(
+            BASELINE_STALENESS_SITES
+                .iter()
+                .filter(move |_| sections.is_none())
+                .filter_map(move |site| Some((lookup(root, site.path)?, site.analysis))),
+        )
 }
 
 #[cfg(test)]

@@ -90,6 +90,7 @@ mod markdown_output;
 mod markdown_prose;
 mod mutation;
 mod mutation_authored;
+pub mod wire;
 pub use mutation_authored::{
     AuthoredMutantCounts, AuthoredMutantMode, AuthoredMutantResult, AuthoredMutantRun,
     AuthoredMutantStatus, AuthoredNotAppliedReason, MutationAuthoredOutput, MutationAuthoredRef,
@@ -280,9 +281,8 @@ pub use doctor::{
 pub use dupes::DupesSectionSchemaVersion;
 pub use dupes::{
     CloneFamilyAction, CloneFamilyActionType, CloneGroupAction, CloneGroupActionType,
-    DUPES_PROGRAMMATIC_SCHEMA_VERSION, DUPES_SCHEMA_VERSION, DupesOutput, DupesOutputInput,
-    build_dupes_output, clone_family_actions, clone_group_actions, serialize_dupes_json_output,
-    write_dupes_json_output,
+    DUPES_SCHEMA_VERSION, DupesOutput, DupesOutputInput, build_dupes_output, clone_family_actions,
+    clone_group_actions, serialize_dupes_json_output, write_dupes_json_output,
 };
 pub use dupes_output::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,

@@ -121,6 +121,22 @@ def main():
         expected = json.load(f)
 
     errors = []
+    fields = {
+        "unused-file": "unused_files",
+        "unused-dependency": "unused_dependencies",
+        "unused-dev-dependency": "unused_dev_dependencies",
+        "unresolved-import": "unresolved_imports",
+        "unused-export": "unused_exports",
+        "unused-type": "unused_types",
+        "circular-dependency": "circular_dependencies",
+        "duplicate-export": "duplicate_exports",
+        "duplicate-export-alias": "duplicate_export_aliases",
+    }
+    if actual.get("protocol_version") == 1:
+        for finding in actual["findings"]:
+            field = fields.get(finding["rule"])
+            if field:
+                actual.setdefault(field, []).append(finding["details"])
 
     # Check total_issues count
     if "total_issues" in expected:

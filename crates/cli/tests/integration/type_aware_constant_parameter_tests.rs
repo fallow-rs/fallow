@@ -74,7 +74,7 @@ fn type_aware_mode_adds_findings_that_need_type_evidence() {
         "--quiet",
         "--no-cache",
     ];
-    let syntactic = parse_json(&run_fallow_raw(&args));
+    let syntactic = crate::common::parse_analysis(&run_fallow_raw(&args));
     assert!(
         findings(&syntactic).is_empty(),
         "the call facts alone prove no finding: {syntactic:#}"
@@ -83,7 +83,8 @@ fn type_aware_mode_adds_findings_that_need_type_evidence() {
 
     let mut type_aware = args.to_vec();
     type_aware.push("--type-aware");
-    let output = parse_json(&run_fallow_raw_with_type_aware_sidecar(&type_aware));
+    let output =
+        crate::common::parse_analysis(&run_fallow_raw_with_type_aware_sidecar(&type_aware));
     let evidence = Some("type-aware".to_string());
     assert_eq!(
         findings(&output),

@@ -13,7 +13,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::run_fallow_raw_with_type_aware_sidecar;
 
 fn write_project(root: &Path, entries: &str) {
     let files = [
@@ -59,7 +59,7 @@ fn test_only_names(root: &Path, extra: &[&str]) -> Vec<String> {
     args.extend_from_slice(extra);
     args.extend_from_slice(&["--format", "json", "--quiet", "--no-cache"]);
     let output = run_fallow_raw_with_type_aware_sidecar(&args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut names: Vec<String> = json["test_only_exports"]
         .as_array()
         .unwrap_or_else(|| panic!("test_only_exports array; stderr: {}", output.stderr))
@@ -106,7 +106,7 @@ fn trace_credits_a_runtime_reference_from_type_aware_analysis() {
         "--quiet",
         "--no-cache",
     ]);
-    let trace = parse_json(&output);
+    let trace = crate::common::parse_analysis(&output);
     assert_eq!(
         trace["semantic"]["assertion"], "references-found",
         "stderr: {}",
@@ -133,7 +133,7 @@ fn trace_credits_a_runtime_reference_from_type_aware_analysis() {
         "--quiet",
         "--no-cache",
     ]);
-    let unused_json = parse_json(&unused);
+    let unused_json = crate::common::parse_analysis(&unused);
     let unused_names: Vec<&str> = unused_json["unused_exports"]
         .as_array()
         .unwrap()

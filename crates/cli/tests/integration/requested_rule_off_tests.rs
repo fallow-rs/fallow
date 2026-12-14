@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{CommandOutput, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, parse_analysis, run_fallow_raw};
 
 fn write(root: &Path, path: &str, content: &str) {
     let path = root.join(path);
@@ -31,7 +31,7 @@ fn run(root: &Path, args: &[&str]) -> CommandOutput {
 fn json_run(root: &Path, args: &[&str]) -> Value {
     let mut all = args.to_vec();
     all.extend_from_slice(&["--format", "json", "--quiet"]);
-    parse_json(&run(root, &all))
+    parse_analysis(&run(root, &all))
 }
 
 /// `(rule, flag)` of each `requested-rule-off` entry.
@@ -111,7 +111,7 @@ fn issue_repro_reaches_the_json_envelope() {
         &["dead-code", "--unused-deps", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let envelope = parse_json(&output);
+    let envelope = parse_analysis(&output);
     assert_eq!(envelope["total_issues"], 0);
     let diagnostic = envelope["workspace_diagnostics"]
         .as_array()
@@ -549,7 +549,7 @@ fn sarif_has_a_notification_and_no_result() {
         &["dead-code", "--unused-deps", "--format", "sarif", "--quiet"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let sarif = parse_json(&output);
+    let sarif = parse_analysis(&output);
     let run_entry = &sarif["runs"][0];
     assert_eq!(run_entry["results"].as_array().map(Vec::len), Some(0));
     let notifications = run_entry["invocations"][0]["toolConfigurationNotifications"]
@@ -603,7 +603,7 @@ fn markdown_formats_have_the_section() {
         );
         assert_eq!(output.code, 0, "{format}: {}", output.stderr);
         let text = if format.starts_with("review-") {
-            parse_json(&output)["body"]
+            parse_analysis(&output)["body"]
                 .as_str()
                 .expect("review body")
                 .to_owned()

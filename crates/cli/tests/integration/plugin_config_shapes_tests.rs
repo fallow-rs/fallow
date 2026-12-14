@@ -1,6 +1,6 @@
 //! Config shape regressions through the actual discovery and analysis pipeline.
 
-use crate::common::{fixture_path, parse_json, run_fallow_in_root};
+use crate::common::{fixture_path, run_fallow_in_root};
 use std::path::Path;
 
 fn unused_files(root: &Path) -> Vec<String> {
@@ -20,7 +20,7 @@ fn unused_files(root: &Path) -> Vec<String> {
         "dead sibling must report: {}",
         output.stderr
     );
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     report["unused_files"]
         .as_array()
         .unwrap()

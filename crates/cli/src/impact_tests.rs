@@ -584,11 +584,11 @@ fn records_are_bounded() {
 #[test]
 fn report_always_carries_schema_version() {
     let empty = build_report(&ImpactStore::default());
-    assert_eq!(empty.schema_version, ImpactReportSchemaVersion::V2);
+    assert_eq!(empty.schema_version, ImpactReportSchemaVersion::V1);
     let json = render_json(&empty);
     let value: serde_json::Value = serde_json::from_str(&json).expect("impact JSON must parse");
     assert_eq!(
-        value["schema_version"], "2",
+        value["schema_version"], 1,
         "schema_version must be present even when disabled: {json}"
     );
 
@@ -606,7 +606,7 @@ fn report_always_carries_schema_version() {
     });
     assert_eq!(
         build_report(&store).schema_version,
-        ImpactReportSchemaVersion::V2
+        ImpactReportSchemaVersion::V1
     );
 }
 

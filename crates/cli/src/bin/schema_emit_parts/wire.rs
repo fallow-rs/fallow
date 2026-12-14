@@ -1,0 +1,258 @@
+//! Project the typed render model onto the public report schema.
+
+use fallow_types::issue_meta::{ISSUE_KIND_META, result_issue_metas};
+use serde_json::{Map, Value, json};
+
+type Definitions = Map<String, Value>;
+
+fn require(schema: &mut Value, name: &str, property: Value) {
+    schema["properties"][name] = property;
+    if schema.get("required").is_none() {
+        schema["required"] = json!([]);
+    }
+    if let Some(keys) = schema["required"].as_array_mut()
+        && !keys.iter().any(|key| key == name)
+    {
+        keys.push(json!(name));
+    }
+}
+
+fn remove(schema: &mut Value, name: &str) -> Option<Value> {
+    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        required.retain(|key| key != name);
+    }
+    schema
+        .get_mut("properties")?
+        .as_object_mut()?
+        .shift_remove(name)
+}
+
+fn rename(schema: &mut Value, old: &str, new: &str) {
+    if let Some(property) = remove(schema, old) {
+        schema["properties"][new] = property;
+    }
+}
+
+fn reference(name: &str) -> Value {
+    json!({"$ref":format!("#/definitions/{name}")})
+}
+
+fn variant(defs: &mut Definitions, rule: Value, item: &Value) -> Result<Value, String> {
+    let source = item["$ref"]
+        .as_str()
+        .and_then(|r| r.strip_prefix("#/definitions/"))
+        .ok_or_else(|| format!("missing details reference for {rule}"))?;
+    let mut details = defs
+        .get(source)
+        .ok_or_else(|| format!("missing {source}"))?
+        .clone();
+    let actions =
+        remove(&mut details, "actions").unwrap_or_else(|| json!({"type":"array","maxItems":0}));
+    remove(&mut details, "finding_id");
+    let name = format!("{source}Details");
+    defs.insert(name.clone(), details);
+    Ok(json!({
+        "type":"object",
+        "properties":{
+            "rule":rule,
+            "finding_id":{"type":"string","minLength":1},
+            "location":reference("FindingLocation"),
+            "severity":{"type":"string","minLength":1},
+            "actions":actions,
+            "attribution":{"type":"object"},
+            "details":reference(&name)
+        },
+        "required":["rule","finding_id","severity","location","actions","details"]
+    }))
+}
+
+fn findings(
+    defs: &mut Definitions,
+    name: &str,
+    targets: &[&str],
+    keys: &[(&str, &str)],
+) -> Result<(), String> {
+    let mut variants = Vec::new();
+    for &(key, rule) in keys {
+        let item = defs[targets[0]]["properties"][key]["items"].clone();
+        let tag = match rule {
+            "security" => json!({"enum":["security-sink","security-client-server-leak"]}),
+            "styling" => {
+                json!({"enum": ISSUE_KIND_META.iter().filter(|m|m.code.starts_with("css-")).map(|m|m.code).collect::<Vec<_>>()})
+            }
+            "complexity" => json!({"enum":["complexity","file-lines"]}),
+            "stale-suppression" => {
+                json!({"enum":["stale-suppression","missing-suppression-reason"]})
+            }
+            _ => json!({"const":rule}),
+        };
+        variants.push(variant(defs, tag, &item)?);
+    }
+    defs.insert(name.into(), json!({"oneOf":variants}));
+    for target in targets {
+        let schema = defs
+            .get_mut(*target)
+            .ok_or_else(|| format!("missing {target}"))?;
+        for &(key, _) in keys {
+            remove(schema, key);
+        }
+        remove(schema, "unused_load_data_keys_global_abstain");
+        require(
+            schema,
+            "findings",
+            json!({"type":"array","items":reference(name)}),
+        );
+    }
+    Ok(())
+}
+
+pub fn project(defs: &mut Definitions) -> Result<(), String> {
+    defs.insert(
+        "FindingLocation".into(),
+        json!({"type":"object","properties":{
+        "path":{"type":"string","minLength":1},"line":{"type":"integer"},"col":{"type":"integer"}
+    },"required":["path"]}),
+    );
+    let checks = result_issue_metas()
+        .map(|m| (m.result_key, m.code))
+        .collect::<Vec<_>>();
+    findings(
+        defs,
+        "CheckFinding",
+        &["CheckOutput", "ArchitectureOutput", "CheckGroupedEntry"],
+        &checks,
+    )?;
+    findings(
+        defs,
+        "HealthReportFinding",
+        &[
+            "HealthOutput",
+            "HealthReportSection",
+            "HealthReport",
+            "HealthGroup",
+        ],
+        &[
+            ("findings", "complexity"),
+            ("styling_findings", "styling"),
+            ("prop_drilling_chains", "prop-drilling"),
+        ],
+    )?;
+    findings(
+        defs,
+        "DuplicationFinding",
+        &["DupesOutput", "CombinedDupesSection", "DupesReportPayload"],
+        &[
+            ("clone_groups", "code-duplication"),
+            ("stale_suppressions", "stale-suppression"),
+        ],
+    )?;
+    findings(
+        defs,
+        "GroupedDuplicationFinding",
+        &["DuplicationGroup"],
+        &[("clone_groups", "code-duplication")],
+    )?;
+    findings(
+        defs,
+        "SecurityReportFinding",
+        &["SecurityOutput"],
+        &[("security_findings", "security")],
+    )?;
+    let counts = json!({"type":"object","additionalProperties":{"type":"integer","minimum":0}});
+    defs.insert(
+        "RuleSummary".into(),
+        json!({"type":"object","properties":{"by_rule":counts},"required":["by_rule"]}),
+    );
+    for key in ["CheckSummary", "HealthSummary", "AuditSummary"] {
+        require(&mut defs[key], "by_rule", counts.clone());
+    }
+    for key in [
+        "CombinedOutput",
+        "CheckGroupedOutput",
+        "ArchitectureGroupedOutput",
+        "DupesOutput",
+        "CombinedDupesSection",
+        "DupesReportPayload",
+        "SecurityOutput",
+    ] {
+        require(&mut defs[key], "summary", reference("RuleSummary"));
+        remove(&mut defs[key], "unused_load_data_keys_global_abstain");
+    }
+    defs["SecuritySummaryOutput"]["not"] = json!({"required":["findings"]});
+    defs["Meta"]["properties"]["unused_load_data_keys_global_abstain"] = json!({"type":"boolean"});
+    for key in ["CombinedOutput", "CombinedMeta"] {
+        rename(&mut defs[key], "check", "dead_code");
+    }
+    for key in ["AuditOutput", "ReviewBriefWireOutput"] {
+        rename(&mut defs[key], "duplication", "dupes");
+        rename(&mut defs[key], "complexity", "health");
+    }
+    remove(&mut defs["HealthSummary"], "baseline_staleness");
+    defs["HealthOutput"]["properties"]["baseline_staleness"] = reference("BaselineStaleness");
+    for key in ["CombinedOutput", "AuditOutput", "ReviewBriefWireOutput"] {
+        defs[key]["properties"]["baseline_staleness"] =
+            json!({"type":"object","additionalProperties":reference("BaselineStaleness")});
+    }
+    defs.insert("DeadCodeSection".into(), defs["CheckOutput"].clone());
+    for name in ["AuditOutput", "CombinedOutput", "ReviewBriefWireOutput"] {
+        defs[name]["properties"]["dead_code"]["anyOf"][0] = reference("DeadCodeSection");
+        defs[name]["properties"]["architecture"] = json!({
+            "type":"object","properties":{
+                "schema_version":{"const":1},
+                "findings":{"type":"array","items":reference("CheckFinding")},
+                "summary":reference("RuleSummary")
+            },"required":["schema_version","findings","summary"]
+        });
+    }
+    for name in [
+        "ImpactReport",
+        "SemanticSymbolTrace",
+        "SemanticSymbolImpact",
+    ] {
+        defs.insert(format!("{name}Payload"), defs[name].clone());
+    }
+    defs["CrossRepoProjectEntry"]["properties"]["report"]["$ref"] =
+        json!("#/definitions/ImpactReportPayload");
+    for name in ["ExportTrace", "ClassMemberTrace"] {
+        defs[name]["properties"]["semantic"]["anyOf"][0] = reference("SemanticSymbolTracePayload");
+    }
+    defs["TypeAwareMeta"]["properties"]["symbol_traces"]["items"] =
+        reference("SemanticSymbolTracePayload");
+    defs["TypeAwareMeta"]["properties"]["symbol_impacts"]["items"] =
+        reference("SemanticSymbolImpactPayload");
+    headers(defs);
+    Ok(())
+}
+
+fn headers(defs: &mut Definitions) {
+    let version = json!({"type":"integer","const":1});
+    let protocol = json!({"type":"integer","const":fallow_output::wire::REPORT_PROTOCOL_VERSION});
+    let semantic = json!({"type":"object","properties":{"enabled":{"type":"boolean"},"version":{"type":["string","null"]}},"required":["enabled","version"]});
+    for name in super::FALLOW_OUTPUT_VARIANTS
+        .iter()
+        .flat_map(|(_, names, _)| names.iter().copied())
+        .chain(["ErrorOutput", "LeanOutput"])
+    {
+        let Some(schema) = defs.get_mut(name) else {
+            continue;
+        };
+        let version_name = schema
+            .pointer("/properties/schema_version/$ref")
+            .and_then(Value::as_str)
+            .and_then(|s| s.strip_prefix("#/definitions/"))
+            .filter(|s| *s != "SchemaVersion")
+            .map(str::to_owned);
+        require(
+            schema,
+            "schema_version",
+            version_name
+                .as_deref()
+                .map_or_else(|| version.clone(), reference),
+        );
+        require(schema, "protocol_version", protocol.clone());
+        require(schema, "type_aware", semantic.clone());
+        if let Some(key) = version_name {
+            defs.insert(key, version.clone());
+        }
+    }
+}

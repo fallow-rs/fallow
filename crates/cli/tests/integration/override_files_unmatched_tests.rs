@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_raw};
 
 const KIND: &str = "override-files-unmatched";
 
@@ -33,7 +33,7 @@ fn run(root: &Path, args: &[&str]) -> CommandOutput {
 fn json_run(root: &Path, extra: &[&str]) -> Value {
     let mut args = vec!["dead-code", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
-    parse_json(&run(root, &args))
+    parse_analysis(&run(root, &args))
 }
 
 fn entries(envelope: &Value) -> Vec<Value> {
@@ -277,7 +277,7 @@ fn sarif_and_markdown_carry_the_entry() {
     let root = project.path();
     set_overrides(root, &issue_override());
 
-    let sarif = parse_json(&run(root, &["dead-code", "--format", "sarif", "--quiet"]));
+    let sarif = parse_analysis(&run(root, &["dead-code", "--format", "sarif", "--quiet"]));
     let notifications = sarif["runs"][0]["invocations"][0]["toolConfigurationNotifications"]
         .as_array()
         .cloned()

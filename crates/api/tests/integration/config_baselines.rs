@@ -78,6 +78,7 @@ fn dead_code(root: &Path, no_baseline: bool) -> Value {
         ..DeadCodeOptions::default()
     })
     .and_then(serialize_dead_code_programmatic_json)
+    .map(crate::common::analysis)
     .expect("run dead-code")
 }
 
@@ -87,6 +88,7 @@ fn health(root: &Path, no_baseline: bool) -> Value {
         ..ComplexityOptions::default()
     })
     .and_then(serialize_health_programmatic_json)
+    .map(crate::common::analysis)
     .expect("run health")
 }
 
@@ -96,6 +98,7 @@ fn dupes(root: &Path, no_baseline: bool) -> Value {
         ..DuplicationOptions::default()
     })
     .and_then(serialize_duplication_programmatic_json)
+    .map(crate::common::analysis)
     .expect("run dupes")
 }
 
@@ -105,6 +108,7 @@ fn combined(root: &Path) -> Value {
         ..CombinedOptions::default()
     })
     .and_then(serialize_combined_programmatic_json)
+    .map(crate::common::analysis)
     .expect("run combined")
 }
 
@@ -219,6 +223,7 @@ fn an_explicit_baseline_wins_over_the_config_key() {
     };
     let report = run_dead_code_with_baseline(&options, Some(&root.join("explicit.json")))
         .and_then(serialize_dead_code_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run dead-code");
     assert_eq!(unused_export_names(&report), ["unusedA"], "{report:#}");
     assert_eq!(report["baseline_staleness"]["source"], "flag", "{report:#}");
@@ -349,9 +354,11 @@ fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
     };
     let cycles = fallow_api::run_circular_dependencies(&options)
         .and_then(fallow_api::serialize_circular_dependencies_programmatic_json)
+        .map(crate::common::analysis)
         .expect("cycles apply the key");
     let boundaries = fallow_api::run_boundary_violations(&options)
         .and_then(fallow_api::serialize_boundary_violations_programmatic_json)
+        .map(crate::common::analysis)
         .expect("boundaries apply the key");
     // Each runner keeps one finding family, like an issue-type filter. The
     // `unused_exports` entry of the file is outside that family, so the run

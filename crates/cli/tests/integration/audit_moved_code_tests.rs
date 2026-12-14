@@ -18,7 +18,7 @@ use std::path::Path;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 /// A repository with `files` on the `main` branch, and a `head` branch
 /// checked out on top of it. `config` is the content of `.fallowrc.json`.
@@ -67,7 +67,7 @@ fn audit(dir: &Path) -> Value {
         output.stdout,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 const DEAD_CODE_CONFIG: &str = r#"{"entry": ["src/index.js"], "duplicates": {"minLines": 1000}}"#;

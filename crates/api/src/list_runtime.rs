@@ -85,6 +85,7 @@ pub fn serialize_project_info_programmatic_json(
             .with_code("FALLOW_PROJECT_INFO_SERIALIZE_FAILED")
             .with_context("project_info")
     })
+    .map(fallow_output::wire::into_report)
 }
 
 /// Typed output for `fallow list --boundaries` before JSON serialization.
@@ -123,6 +124,7 @@ pub fn serialize_list_boundaries_programmatic_json(
         .with_code("FALLOW_LIST_BOUNDARIES_SERIALIZE_FAILED")
         .with_context("list_boundaries")
     })
+    .map(fallow_output::wire::into_report)
 }
 
 /// Owned boundary listing data shared by CLI and programmatic renderers.

@@ -38,14 +38,10 @@
   ],
   "$defs": {
     "SimilarCodeSchemaVersion": {
-      "description": "Version singleton for raw similar-code output.",
-      "oneOf": [
-        {
-          "description": "Initial independent contract.",
-          "type": "string",
-          "const": "1"
-        }
-      ]
+      "description": "Integer schema version of this report.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
     },
     "SimilarCodeGeneration": {
       "description": "Complete provenance needed to reproduce candidate generation.",

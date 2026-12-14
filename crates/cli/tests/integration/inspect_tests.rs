@@ -40,7 +40,7 @@ fn inspect_file_outputs_typed_evidence_bundle() {
     );
     assert_eq!(output.code, 0, "inspect should exit 0: {}", output.stderr);
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["kind"].as_str(), Some("inspect_target"));
     assert_eq!(json["target"]["type"].as_str(), Some("file"));
     assert_eq!(json["target"]["file"].as_str(), Some("src/api.ts"));

@@ -1455,7 +1455,7 @@ pub fn run_mutation_with_progress(
         typecheck.elapsed + overlay_typecheck.elapsed,
     );
     let mut report = MutationReport {
-        schema_version: MutationSchemaVersion::V2,
+        schema_version: MutationSchemaVersion::V1,
         version: tool_version(),
         elapsed_ms: ElapsedMs(millis(started.elapsed())),
         kill_matrix: crate::mutation::kill_matrix::build(

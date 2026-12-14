@@ -295,6 +295,22 @@ where
     Duplication: Serialize,
     Complexity: Serialize,
 {
+    audit_render_model(input, analysis_run_id).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn audit_render_model<DeadCode, Duplication, Complexity>(
+    input: AuditJsonOutputInput<DeadCode, Duplication, Complexity>,
+    analysis_run_id: Option<&str>,
+) -> Result<serde_json::Value, serde_json::Error>
+where
+    DeadCode: Serialize,
+    Duplication: Serialize,
+    Complexity: Serialize,
+{
     let header = audit_header_output(input.header);
     let duplication = input
         .duplication
@@ -666,7 +682,7 @@ mod tests {
 
     #[test]
     fn audit_json_serializer_applies_root_kind_and_sections() {
-        let value = serialize_audit_json(
+        let value = audit_render_model(
             AuditJsonOutputInput {
                 gate_outcomes: None,
                 header: header_input(),
@@ -691,7 +707,7 @@ mod tests {
 
     #[test]
     fn audit_json_sections_carry_their_own_schema_version() {
-        let value = serialize_audit_json(
+        let value = audit_render_model(
             AuditJsonOutputInput {
                 gate_outcomes: None,
                 header: header_input(),

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{commit_all, copy_fixture, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, copy_fixture, git, parse_analysis, run_fallow_raw};
 
 const BASIC: &str = "finding-ids-basic";
 const SOURCES: &[&str] = &[
@@ -67,7 +67,7 @@ fn run_json(root: &Path, args: &[&str]) -> Value {
         output.code,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn save_baseline(root: &Path, baseline: &Path) {
@@ -306,7 +306,10 @@ fn a_legacy_baseline_prints_a_hint_in_human_output_and_marks_the_json() {
         root_arg(&baseline),
     ]);
     assert!(!json.stderr.contains(LEGACY_HINT), "{}", json.stderr);
-    assert_eq!(parse_json(&json)["baseline_staleness"]["format"], "legacy");
+    assert_eq!(
+        parse_analysis(&json)["baseline_staleness"]["format"],
+        "legacy"
+    );
 }
 
 #[test]

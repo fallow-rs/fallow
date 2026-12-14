@@ -38,7 +38,7 @@ fn check_degrades_to_syntactic_findings_under_best_effort() {
     ]);
 
     assert_ne!(output.code, 2, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let warnings = json["_meta"]["type_aware"]["warnings"]
         .as_array()
         .expect("degraded run records the reason in _meta.type_aware.warnings");

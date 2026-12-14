@@ -233,12 +233,14 @@ fn gave_report(output: &CommandOutput) -> bool {
 }
 
 fn parse(output: &CommandOutput, format: &str) -> Result<Value, String> {
-    serde_json::from_str(&output.stdout).map_err(|error| {
+    let mut report: Value = serde_json::from_str(&output.stdout).map_err(|error| {
         format!(
             "no {format} report (exit code {}): {error}\nstderr: {}",
             output.code, output.stderr
         )
-    })
+    })?;
+    fallow_output::wire::read_report(&mut report)?;
+    Ok(report)
 }
 
 /// The SARIF results of `rule_id` in all runs. `fallow audit` writes one

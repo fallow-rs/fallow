@@ -65,6 +65,7 @@ fn combined_sections_follow_the_production_overrides() {
         })
         .unwrap_or_else(|error| panic!("combined mask {mask:03b} failed: {error}"));
         let json = serialize_combined_programmatic_json(output)
+            .map(crate::common::analysis)
             .unwrap_or_else(|error| panic!("serialize mask {mask:03b}: {error}"));
 
         for (section, production) in [("check", dead_code), ("health", health), ("dupes", dupes)] {

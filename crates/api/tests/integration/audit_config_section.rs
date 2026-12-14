@@ -36,6 +36,7 @@ fn options(root: &Path, base: &str) -> AuditOptions {
 fn audit(options: &AuditOptions) -> Value {
     run_audit(options)
         .and_then(serialize_audit_programmatic_json)
+        .map(crate::common::analysis)
         .expect("run the programmatic audit")
 }
 

@@ -211,8 +211,13 @@ fn score_only_groups_omit_the_lists_that_the_project_omits() {
     }
     for key in ["@team/a", "@team/b"] {
         let group = group(&envelope, key);
+        assert!(
+            group["findings"]
+                .as_array()
+                .expect("group findings")
+                .is_empty()
+        );
         for list in [
-            "findings",
             "file_scores",
             "hotspots",
             "large_functions",

@@ -12,7 +12,7 @@
 //! groups. With scoping, clone groups that have no instance under the selected
 //! workspace root(s) are dropped.
 
-use crate::common::{git, parse_json, run_fallow_raw};
+use crate::common::{git, parse_analysis, run_fallow_raw};
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -96,9 +96,9 @@ fn package_baselines_scope_standalone_and_combined_dupes() {
     let root_arg = root.to_str().unwrap();
     let standalone = run_fallow_raw(&["dupes", "--root", root_arg, "--format", "json", "--quiet"]);
     assert_eq!(standalone.code, 0, "{}", standalone.stderr);
-    assert_eq!(count_clone_groups(&parse_json(&standalone)), 0);
+    assert_eq!(count_clone_groups(&parse_analysis(&standalone)), 0);
     assert_eq!(
-        parse_json(&standalone)["package_baselines"],
+        parse_analysis(&standalone)["package_baselines"],
         serde_json::json!([
             {"workspace_root":"packages/api","reference":"HEAD"},
             {"workspace_root":"packages/ui","reference":"HEAD"}
@@ -111,10 +111,10 @@ fn package_baselines_scope_standalone_and_combined_dupes() {
         "{}",
         combined.stderr
     );
-    assert_eq!(combined_dupes_clone_groups(&parse_json(&combined)), 0);
+    assert_eq!(combined_dupes_clone_groups(&parse_analysis(&combined)), 0);
     assert_eq!(
-        parse_json(&combined)["package_baselines"],
-        parse_json(&standalone)["package_baselines"]
+        parse_analysis(&combined)["package_baselines"],
+        parse_analysis(&standalone)["package_baselines"]
     );
 
     fs::write(
@@ -123,7 +123,7 @@ fn package_baselines_scope_standalone_and_combined_dupes() {
     )
     .unwrap();
     let unmapped = run_fallow_raw(&["dupes", "--root", root_arg, "--format", "json", "--quiet"]);
-    assert!(count_clone_groups(&parse_json(&unmapped)) > 0);
+    assert!(count_clone_groups(&parse_analysis(&unmapped)) > 0);
 
     fs::write(
         root.join(".fallowrc.json"),
@@ -132,7 +132,7 @@ fn package_baselines_scope_standalone_and_combined_dupes() {
     .unwrap();
     let stood_down = run_fallow_raw(&["dupes", "--root", root_arg, "--format", "json", "--quiet"]);
     assert_eq!(stood_down.code, 0, "{}", stood_down.stderr);
-    let json = parse_json(&stood_down);
+    let json = parse_analysis(&stood_down);
     assert!(
         count_clone_groups(&json) > 0,
         "an unresolved ref gives full scope"
@@ -157,7 +157,7 @@ fn clone_trace_respects_package_baselines() {
     let root = tmp.path();
     let root_arg = root.to_str().unwrap();
     let unscoped = run_fallow_raw(&["dupes", "--root", root_arg, "--format", "json", "--quiet"]);
-    let fingerprint = parse_json(&unscoped)["clone_groups"][0]["fingerprint"]
+    let fingerprint = parse_analysis(&unscoped)["clone_groups"][0]["fingerprint"]
         .as_str()
         .unwrap()
         .to_string();
@@ -209,7 +209,7 @@ fn dupes_without_scope_finds_cross_package_clone() {
         "--quiet",
     ]);
     assert_eq!(out.code, 0, "dupes should exit 0 without a threshold");
-    let json = parse_json(&out);
+    let json = parse_analysis(&out);
     assert!(
         count_clone_groups(&json) >= 1,
         "expected at least 1 clone group across ui+api without scoping, got {}",
@@ -231,7 +231,7 @@ fn dupes_workspace_scope_drops_cross_package_only_group() {
         "--quiet",
     ]);
     assert_eq!(out.code, 0);
-    let json = parse_json(&out);
+    let json = parse_analysis(&out);
     assert!(
         count_clone_groups(&json) >= 1,
         "group with an instance under ui should be retained, got {}",
@@ -256,7 +256,7 @@ fn combined_changed_workspaces_head_drops_all_dupes() {
         "no issues should yield exit 0, stderr={}",
         out.stderr
     );
-    let json = parse_json(&out);
+    let json = parse_analysis(&out);
     let dupes_count = combined_dupes_clone_groups(&json);
     assert_eq!(
         dupes_count, 0,
@@ -276,7 +276,7 @@ fn combined_workspace_scope_applies_to_dupes() {
         "json",
         "--quiet",
     ]);
-    let json = parse_json(&out_with_scope);
+    let json = parse_analysis(&out_with_scope);
     assert!(
         combined_dupes_clone_groups(&json) >= 1,
         "ui scope keeps the cross-package group (instance under ui)"

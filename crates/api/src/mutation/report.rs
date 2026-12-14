@@ -1676,7 +1676,7 @@ mod tests {
     #[test]
     fn baseline_blocked_run_allows_all_ignored_static_but_still_blocks_uncovered_mutants() {
         let make_report = |mutants: Vec<MutantResult>| MutationReport {
-            schema_version: fallow_output::MutationSchemaVersion::V2,
+            schema_version: fallow_output::MutationSchemaVersion::V1,
             version: tool_version(),
             elapsed_ms: fallow_types::envelope::ElapsedMs(1),
             completion: MutationCompletion::from_reasons(vec![

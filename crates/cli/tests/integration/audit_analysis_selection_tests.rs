@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_raw};
 
 const BASE_CONFIG: &str = r#"{
   "entry": ["src/index.js"],
@@ -122,7 +122,7 @@ fn report(output: &CommandOutput) -> Value {
         output.stdout,
         output.stderr
     );
-    parse_json(output)
+    parse_analysis(output)
 }
 
 fn count(json: &Value, section: &str, key: &str) -> usize {
@@ -279,7 +279,7 @@ fn review_brief_keeps_every_sub_analysis() {
     ]);
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert!(json.get("dead_code").is_some(), "{json:#}");
     assert!(json.get("complexity").is_some(), "{json:#}");
     assert!(json.get("duplication").is_some(), "{json:#}");

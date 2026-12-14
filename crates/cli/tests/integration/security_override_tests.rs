@@ -54,10 +54,11 @@ fn run_security(root: &Path) -> (i32, Vec<String>) {
         .expect("run fallow security");
     let json: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("security output should be valid JSON");
-    let mut paths: Vec<String> = json["security_findings"]
+    let mut paths: Vec<String> = json["findings"]
         .as_array()
-        .expect("security_findings array")
+        .expect("findings array")
         .iter()
+        .map(|row| &row["details"])
         .filter(|finding| finding["kind"] == "tainted-sink")
         .map(|finding| finding["path"].as_str().expect("path").replace('\\', "/"))
         .collect();
@@ -164,10 +165,11 @@ fn run_security_leaks(root: &Path) -> (i32, Vec<String>) {
         .expect("run fallow security");
     let json: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("security output should be valid JSON");
-    let mut paths: Vec<String> = json["security_findings"]
+    let mut paths: Vec<String> = json["findings"]
         .as_array()
-        .expect("security_findings array")
+        .expect("findings array")
         .iter()
+        .map(|row| &row["details"])
         .filter(|finding| finding["kind"] == "client-server-leak")
         .map(|finding| finding["path"].as_str().expect("path").replace('\\', "/"))
         .collect();
@@ -245,10 +247,11 @@ fn run_security_dead_code(root: &Path) -> Vec<(String, Option<String>)> {
         .expect("run fallow security");
     let json: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("security output should be valid JSON");
-    let mut rows: Vec<(String, Option<String>)> = json["security_findings"]
+    let mut rows: Vec<(String, Option<String>)> = json["findings"]
         .as_array()
-        .expect("security_findings array")
+        .expect("findings array")
         .iter()
+        .map(|row| &row["details"])
         .filter(|finding| finding["kind"] == "tainted-sink")
         .map(|finding| {
             (

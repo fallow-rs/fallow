@@ -209,7 +209,7 @@ fn file_level_suppression_stays_active_when_one_member_is_still_dead() {
         "--quiet",
         "--no-cache",
     ]);
-    let refined_json = parse_json(&refined);
+    let refined_json = crate::common::parse_analysis(&refined);
     assert!(
         refined_json["stale_suppressions"]
             .as_array()

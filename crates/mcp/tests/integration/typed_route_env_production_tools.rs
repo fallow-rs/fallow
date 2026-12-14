@@ -375,11 +375,12 @@ fn feature_flags_typed_route_reads_fallow_production() {
 use fallow_api::git_fixture::fixture_git as git;
 
 fn unused_file_paths(section: &serde_json::Value) -> Vec<String> {
-    section["unused_files"]
+    section["findings"]
         .as_array()
         .unwrap_or_else(|| panic!("unused_files: {section}"))
         .iter()
-        .filter_map(|finding| finding["path"].as_str().map(str::to_owned))
+        .filter(|finding| finding["rule"] == "unused-file")
+        .filter_map(|finding| finding["location"]["path"].as_str().map(str::to_owned))
         .collect()
 }
 
@@ -440,13 +441,13 @@ fn combined_typed_route_reads_fallow_production() {
     assert_eq!(envelope["ok"], true, "{envelope}");
     let typed = &envelope["result"];
     assert_eq!(
-        unused_file_paths(&cli["check"]),
+        unused_file_paths(&cli["dead_code"]),
         Vec::<String>::new(),
         "the CLI leaves the test file out: {cli}"
     );
     assert_eq!(
-        unused_file_paths(&typed["check"]),
-        unused_file_paths(&cli["check"])
+        unused_file_paths(&typed["dead_code"]),
+        unused_file_paths(&cli["dead_code"])
     );
     assert_eq!(
         typed["health"]["summary"]["files_analyzed"],
