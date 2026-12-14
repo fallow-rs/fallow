@@ -1763,13 +1763,6 @@ impl FallowConfig {
         Ok(None)
     }
 
-    /// Generate JSON Schema for the configuration format.
-    #[must_use]
-    #[cfg(feature = "schema")]
-    pub fn json_schema() -> serde_json::Value {
-        serde_json::to_value(schemars::schema_for!(FallowConfig)).unwrap_or_default()
-    }
-
     /// Validate boundary zone references and zone-root-prefix conflicts AFTER
     /// preset and auto-discover expansion.
     ///

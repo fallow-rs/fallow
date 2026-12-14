@@ -67,6 +67,8 @@ const cargoFallow = (subcommand, ...args) =>
     "--quiet",
     "-p",
     "fallow-cli",
+    "--features",
+    "schema",
     "--bin",
     "fallow",
     "--",
@@ -121,18 +123,22 @@ export const issueRegistry = (capabilitySchema) => {
 };
 
 const generateSchemaFiles = (stagingRoot) => {
-  const configSchema = ensureTrailingNewline(cargoFallow("config-schema", "--pretty"));
-  const pluginSchema = ensureTrailingNewline(cargoFallow("plugin-schema", "--pretty"));
-  const rulePackSchema = ensureTrailingNewline(cargoFallow("rule-pack-schema", "--pretty"));
+  // Generate both copies from the Rust types, even when the packaged files are stale.
+  for (const [command, file] of [
+    ["config-schema", "schema.json"],
+    ["plugin-schema", "plugin-schema.json"],
+    ["rule-pack-schema", "rule-pack-schema.json"],
+  ]) {
+    const schema = ensureTrailingNewline(cargoFallow(command, "--pretty"));
+    writeStaged(stagingRoot, file, schema);
+    writeStaged(stagingRoot, `crates/config/schemas/${file}`, schema);
+  }
   const capabilitySchema = ensureTrailingNewline(cargoFallow("schema", "--pretty"));
   const cliReference = ensureTrailingNewline(cargoFallow("schema", "--cli-reference", "--pretty"));
   const registry = issueRegistry(capabilitySchema);
   const output = ensureTrailingNewline(outputSchema());
   const similarCodeSnapshotSchema = ensureTrailingNewline(outputSchema("--similar-code-snapshot"));
 
-  writeStaged(stagingRoot, "schema.json", configSchema);
-  writeStaged(stagingRoot, "plugin-schema.json", pluginSchema);
-  writeStaged(stagingRoot, "rule-pack-schema.json", rulePackSchema);
   writeStaged(stagingRoot, CAPABILITY_SCHEMA_PATH, capabilitySchema);
   writeStaged(stagingRoot, ISSUE_REGISTRY_PATH, registry);
   writeStaged(stagingRoot, CLI_REFERENCE_PATH, cliReference);

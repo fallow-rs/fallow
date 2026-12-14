@@ -58,6 +58,7 @@ pub use project_read::{
     project_scope_base, scope_generation,
 };
 mod rule_pack;
+mod schemas;
 mod snapshot_checkout;
 pub use snapshot_checkout::{
     SnapshotCheckout, SnapshotLink, forget_snapshot_checkout, register_snapshot_checkout,

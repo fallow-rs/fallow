@@ -471,16 +471,6 @@ pub struct RulePackDef {
     pub rules: Vec<RulePackRule>,
 }
 
-impl RulePackDef {
-    /// Generate JSON Schema for the rule-pack format (consumed by
-    /// `fallow rule-pack-schema` for editor autocomplete).
-    #[must_use]
-    #[cfg(feature = "schema")]
-    pub fn json_schema() -> serde_json::Value {
-        serde_json::to_value(schemars::schema_for!(RulePackDef)).unwrap_or_default()
-    }
-}
-
 /// One rule-pack load or validation failure, anchored at the offending pack
 /// file.
 #[derive(Debug, Clone)]
@@ -1980,7 +1970,6 @@ mod tests {
         assert_eq!(existing[0].message, missing[0].message);
     }
 
-    #[cfg(feature = "schema")]
     #[test]
     fn schema_validates_doc_example_shape() {
         let schema = RulePackDef::json_schema();

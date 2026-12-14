@@ -622,13 +622,6 @@ impl ExternalPluginDef {
         self.detection.is_some() || !self.enablers.is_empty()
     }
 
-    /// Generate JSON Schema for the external plugin format.
-    #[must_use]
-    #[cfg(feature = "schema")]
-    pub fn json_schema() -> serde_json::Value {
-        serde_json::to_value(schemars::schema_for!(ExternalPluginDef)).unwrap_or_default()
-    }
-
     /// Validate all user-supplied glob patterns on this plugin definition,
     /// including patterns nested inside `detection` combinators (`all` / `any`).
     ///

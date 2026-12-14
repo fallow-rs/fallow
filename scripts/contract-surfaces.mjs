@@ -74,7 +74,7 @@ export const contractSurfaces = Object.freeze([
   {
     id: "config-schema",
     owner: "fallow config-schema",
-    generatedPaths: ["schema.json"],
+    generatedPaths: ["schema.json", "crates/config/schemas/schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
@@ -83,7 +83,7 @@ export const contractSurfaces = Object.freeze([
   {
     id: "plugin-schema",
     owner: "fallow plugin-schema",
-    generatedPaths: ["plugin-schema.json"],
+    generatedPaths: ["plugin-schema.json", "crates/config/schemas/plugin-schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/plugin-authoring.md"],
     publicStability: "stable",
@@ -92,7 +92,7 @@ export const contractSurfaces = Object.freeze([
   {
     id: "rule-pack-schema",
     owner: "fallow rule-pack-schema",
-    generatedPaths: ["rule-pack-schema.json"],
+    generatedPaths: ["rule-pack-schema.json", "crates/config/schemas/rule-pack-schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/fallow-compliance.md"],
     publicStability: "stable",

@@ -51,7 +51,7 @@ test-sidecar-key = ["dep:ml-dsa"]
 # base type crates so the schema-emit binary can derive one document covering
 # the complete output contract. Non-schema builds pay zero compile cost because
 # every derive is gated behind `#[cfg_attr(feature = "schema", ...)]`.
-schema = ["dep:schemars", "fallow-api/schema", "fallow-output/schema", "fallow-types/schema"]
+schema = ["dep:schemars", "fallow-config/schema", "fallow-api/schema", "fallow-output/schema", "fallow-types/schema"]
 # Build-only feature that enables the `fallow-schema-emit` binary, which
 # regenerates `docs/output-schema.json` from the Rust source of truth. Pulls in
 # schemars across the workspace via the per-crate `schema` features. Not part
@@ -67,7 +67,7 @@ fallow-api = { workspace = true }
 fallow-engine = { workspace = true }
 fallow-io = { workspace = true }
 fallow-mutation = { workspace = true }
-fallow-config = { workspace = true, features = ["schema"] }
+fallow-config = { workspace = true }
 fallow-output = { workspace = true }
 # `tokio` matches the feature that fallow-mcp enables. Without it the
 # fallow-process, fallow-api, and fallow-cli units differ between a
@@ -113,15 +113,13 @@ xxhash-rust = { workspace = true }
 sha2 = { workspace = true }
 similar = { version = "3", default-features = false, features = ["text"] }
 
-# The output schema needs a direct dependency. The CLI uses
-# `fallow-config/schema` for the config, plugin and rule pack commands.
+# The output schema generator calls schemars directly.
 schemars = { workspace = true, optional = true }
 # Feature-only deps. Other workspace members (fallow-lsp, fallow-mcp, fallow-node)
 # enable these features on shared third-party crates. Without them here,
 # `cargo build -p fallow-cli` and `cargo build --workspace` resolve different
 # feature sets, and each switch rebuilds the dependents.
 # The cargo-fallow rule `feature-unification-drift` fails when a feature is missing here.
-chrono = { version = "0.4", default-features = false, features = ["alloc", "now", "serde", "std"] }
 hashbrown = { version = "0.17", features = ["default"] }
 httparse = { version = "1", features = ["std"] }
 mimalloc = { workspace = true }
@@ -169,7 +167,6 @@ url = "2"
 
 [package.metadata.fallow.deps]
 ignored = [
-    "chrono",       # feature-only dep: unifies features with a workspace build
     "hashbrown",    # feature-only dep: unifies features with a workspace build
     "httparse",     # feature-only dep: unifies features with a workspace build
     "miette",       # feature-only dep: activates fancy rendering for fallow-config's miette::Report

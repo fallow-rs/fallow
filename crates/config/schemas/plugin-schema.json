@@ -1,0 +1,370 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExternalPluginDef",
+  "description": "A declarative plugin definition loaded from a standalone file or inline config.\n\nExternal plugins provide the same static pattern capabilities as built-in\nplugins (entry points, always-used files, used exports, tooling dependencies),\nbut are defined in standalone files or inline in the fallow config rather than\ncompiled Rust code.\n\nThey cannot do AST-based config parsing (`resolve_config()`), but cover the\nvast majority of framework integration use cases.\n\nSupports JSONC, JSON, and TOML formats. All use camelCase field names.\n\n```json\n{\n  \"$schema\": \"https://raw.githubusercontent.com/fallow-rs/fallow/main/plugin-schema.json\",\n  \"name\": \"my-framework\",\n  \"enablers\": [\"my-framework\", \"@my-framework/core\"],\n  \"entryPoints\": [\"src/routes/**/*.{ts,tsx}\"],\n  \"configPatterns\": [\"my-framework.config.{ts,js}\"],\n  \"alwaysUsed\": [\"src/setup.ts\"],\n  \"toolingDependencies\": [\"my-framework-cli\"],\n  \"usedExports\": [\n    { \"pattern\": \"src/routes/**/*.{ts,tsx}\", \"exports\": [\"default\", \"loader\", \"action\"] }\n  ]\n}\n```",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "Unique name for this plugin.",
+      "type": "string"
+    },
+    "detection": {
+      "description": "Rich detection logic (dependency checks, file existence, boolean combinators).\nTakes priority over `enablers` when set.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PluginDetection"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "enablers": {
+      "description": "Package names that activate this plugin when found in package.json.\nSupports exact matches and prefix patterns (ending with `/`).\nOnly used when `detection` is not set. A plugin with neither `detection`\nnor `enablers` never activates, and config load warns.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "entryPoints": {
+      "description": "Glob patterns for entry point files.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "entryPointRole": {
+      "description": "Coverage role for `entryPoints`.\n\nDefaults to `support`. Set to `runtime` for application entry points\nor `test` for test framework entry points. In production mode, a file\nthat only entries with an explicit `support` role match takes no part\nin dead-code analysis.",
+      "$ref": "#/$defs/EntryPointRole",
+      "default": "support"
+    },
+    "manifestEntries": {
+      "description": "Entry points derived from framework manifest files.\n\nUnlike `entryPoints` (static globs), each rule finds manifest files by a\nrecursive glob, parses them, and seeds sibling entries resolved relative\nto each manifest's directory, gated on the manifest's own fields. Seeded\nentries use this plugin's `entryPointRole`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManifestEntryRule"
+      },
+      "default": []
+    },
+    "configPatterns": {
+      "description": "Glob patterns for config files (marked as always-used when active).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "configDefaultExportOptOut": {
+      "description": "Entries of `configPatterns` whose files do not get the `default`\nexport credit under `includeEntryExports`. Use it when the tool reads\nnamed exports, or when the pattern also matches ordinary source files.\nWrite each entry exactly as in `configPatterns`. Other entries have\nno effect.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "alwaysUsed": {
+      "description": "Files that are always considered \"used\" when this plugin is active.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "toolingDependencies": {
+      "description": "Packages that the project uses through CLI commands or config files\ninstead of source imports. Fallow marks these packages as used only\nwhen the project shows evidence of use: a file that matches\n`configPatterns` or `alwaysUsed`, a top-level package.json key named\nafter the plugin, or a package.json script, CI workflow or git hook\nthat runs one of these packages or one of the exact `enablers`. Plugin\nactivation alone is not enough, because a declared package activates\nthe plugin.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "usedExports": {
+      "description": "Exports that are always considered used for matching file patterns.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExternalUsedExport"
+      },
+      "default": []
+    },
+    "usedClassMembers": {
+      "description": "Class member method/property rules the framework invokes at runtime.\nSupports plain member names for global suppression and scoped objects\nwith `extends` / `implements` constraints when the method name is too\ncommon to suppress across the whole workspace.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UsedClassMemberRule"
+      },
+      "default": []
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "$defs": {
+    "PluginDetection": {
+      "description": "How to detect if a plugin should be activated.\n\nWhen set on an `ExternalPluginDef`, this takes priority over `enablers`.\nSupports dependency checks, file existence checks, and boolean combinators.",
+      "oneOf": [
+        {
+          "description": "Plugin detected if this package is in dependencies.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "dependency"
+            },
+            "package": {
+              "description": "Exact package name looked up in the project's declared dependencies.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "package"
+          ]
+        },
+        {
+          "description": "Plugin detected if this file pattern matches.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fileExists"
+            },
+            "pattern": {
+              "description": "Project-root-relative glob; the plugin activates when any\ndiscovered file matches it. Validated at load like other user\nglobs (no absolute paths or `..` segments).\nA single `*` stays within one path segment; use `**` to match across directories.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pattern"
+          ]
+        },
+        {
+          "description": "All conditions must be true.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "all"
+            },
+            "conditions": {
+              "description": "Sub-conditions combined with logical AND.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PluginDetection"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "conditions"
+          ]
+        },
+        {
+          "description": "Any condition must be true.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "any"
+            },
+            "conditions": {
+              "description": "Sub-conditions combined with logical OR.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PluginDetection"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "conditions"
+          ]
+        }
+      ]
+    },
+    "EntryPointRole": {
+      "description": "How a plugin's discovered entry points contribute to coverage reachability.",
+      "oneOf": [
+        {
+          "description": "Runtime/application roots that should count toward runtime reachability.",
+          "type": "string",
+          "const": "runtime"
+        },
+        {
+          "description": "Test roots that should count toward test reachability.",
+          "type": "string",
+          "const": "test"
+        },
+        {
+          "description": "Support/setup/config roots that should keep files alive but not count as runtime/test.",
+          "type": "string",
+          "const": "support"
+        }
+      ]
+    },
+    "ManifestEntryRule": {
+      "description": "A rule that seeds entry points derived from framework manifest files.\n\nFor every file matching `manifests` (a recursive glob) that passes the\nmanifest-level `when` gate, each rule in `entries` is resolved relative to\nthe manifest's directory (with `${dotted.field}` interpolation) into an entry\npoint. Seeded entries use the owning plugin's `entryPointRole`.\n\n```jsonc\n{\n  \"manifests\": \"**/kibana.jsonc\",\n  \"when\": { \"type\": \"plugin\" },\n  \"entries\": [\n    { \"path\": \"public/index.{ts,tsx}\", \"when\": { \"plugin.browser\": true } },\n    { \"path\": \"server/index.{ts,tsx}\", \"when\": { \"plugin.server\": true } },\n    { \"path\": \"${plugin.extraPublicDirs}/index.{ts,tsx}\" }\n  ]\n}\n```",
+      "type": "object",
+      "properties": {
+        "manifests": {
+          "description": "Recursive glob selecting the manifest files to read (e.g. `**/kibana.jsonc`).\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "type": "string"
+        },
+        "format": {
+          "description": "Manifest format. Defaults to `jsonc` (which also parses plain JSON).",
+          "$ref": "#/$defs/ManifestFormat",
+          "default": "jsonc"
+        },
+        "when": {
+          "description": "Manifest-level gate: a map of field path to an equality expectation or\nan explicit `exists` predicate. Paths use dotted object keys and may\ntraverse arrays with `[*]`. ALL entries must match; a wildcard equality\nmatches when any yielded value equals the expectation. An empty map\nmatches every manifest.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ManifestCondition"
+          },
+          "default": {}
+        },
+        "entries": {
+          "description": "Entry rules seeded per matching manifest.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManifestSeedRule"
+          }
+        }
+      },
+      "required": [
+        "manifests",
+        "entries"
+      ]
+    },
+    "ManifestFormat": {
+      "description": "Format of the manifest files a [`ManifestEntryRule`] reads.\n\n`jsonc` (the default) also parses plain JSON, so it is the tolerant choice.",
+      "oneOf": [
+        {
+          "description": "JSONC (comments + trailing commas). Also accepts plain JSON.",
+          "type": "string",
+          "const": "jsonc"
+        },
+        {
+          "description": "Strict JSON.",
+          "type": "string",
+          "const": "json"
+        }
+      ]
+    },
+    "ManifestCondition": {
+      "description": "A typed condition used by a manifest entry gate.\n\nPlain JSON values retain strict equality semantics. The reserved\n`{ \"exists\": bool }` object tests field presence without truthiness.",
+      "anyOf": [
+        {
+          "description": "Require the field path to resolve (`true`) or not resolve (`false`).",
+          "$ref": "#/$defs/ManifestExistsPredicate"
+        },
+        {
+          "description": "Require at least one yielded value to equal this JSON value exactly."
+        }
+      ]
+    },
+    "ManifestExistsPredicate": {
+      "description": "The explicit field-presence predicate accepted by [`ManifestCondition`].",
+      "type": "object",
+      "properties": {
+        "exists": {
+          "description": "Whether the field path must resolve to at least one value.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "exists"
+      ]
+    },
+    "ManifestSeedRule": {
+      "description": "A single entry seeded by a [`ManifestEntryRule`], resolved relative to the\nmanifest's directory.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Entry glob relative to the manifest directory. May contain\n`${dotted.field}` interpolation that fans out over string / array\nmanifest field values; `[*]` traverses object arrays. A missing or empty\nfield seeds nothing. The glob must encode its own extension, such as\n`public/index.{ts,tsx}`. Glob entry patterns are matched literally\nagainst discovered files without\nsource-extension probing.",
+          "type": "string"
+        },
+        "when": {
+          "description": "Per-entry gate, using the same strict equality and `[*]` traversal as the\nmanifest-level gate. An empty map always passes.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ManifestCondition"
+          },
+          "default": {}
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "ExternalUsedExport": {
+      "description": "Exports considered used for files matching a pattern.",
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "description": "Glob pattern for files.\nA single `*` stays within one path segment; use `**` to match across directories.",
+          "type": "string"
+        },
+        "exports": {
+          "description": "Export names always considered used.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "pattern",
+        "exports"
+      ]
+    },
+    "UsedClassMemberRule": {
+      "description": "Entry in `usedClassMembers` (in the config file or an external plugin).\n\nAccepts either a plain member name or glob pattern (such as `\"agInit\"` or\n`\"enter*\"`) that applies to every class, or a scoped object that applies\nonly to classes matching `extends` or `implements`.",
+      "anyOf": [
+        {
+          "description": "Exempt this class member name or glob pattern across all classes.",
+          "type": "string"
+        },
+        {
+          "description": "Exempt the listed class member names only for classes matching\n`extends` or `implements`.",
+          "$ref": "#/$defs/ScopedUsedClassMemberRule"
+        }
+      ]
+    },
+    "ScopedUsedClassMemberRule": {
+      "description": "Scoped `usedClassMembers` rule that applies only to classes matching\n`extends`, `implements`, or both. At least one of `extends` or `implements`\nmust be set.",
+      "type": "object",
+      "properties": {
+        "extends": {
+          "description": "Match only classes that extend this parent class name, directly or\nthrough a chain of project classes. Does not match the parent class\nitself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "implements": {
+          "description": "Match only classes that implement this interface name, directly or\nthrough a project ancestor class.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "members": {
+          "description": "Member names or glob patterns to treat as used by a framework.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "members"
+      ]
+    }
+  }
+}
