@@ -599,11 +599,11 @@ test("CLI reference combined mode uses the explicit allow-list", () => {
     out.indexOf("<!-- generated:flags:fallow-combined:start -->"),
     out.indexOf("<!-- generated:flags:fallow-combined:end -->"),
   );
-  assert.match(block, /\| `--dupes-mode` \|/);
-  assert.match(block, /\| `--coverage` \|/);
-  assert.match(block, /\| `--coverage-root` \|/);
+  assert.match(block, /\| `--production-dupes` \|/);
+  assert.match(block, /\| `--production-health` \|/);
+  assert.match(block, /\| `--production-dead-code` \|/);
   assert.match(block, /\| `--only` \| `string` \| - \| --only description \|/);
-  assert.doesNotMatch(block, /--dupes-random/);
+  assert.doesNotMatch(block, /--dupes-|--coverage|--score|--trend|--save-snapshot/);
 });
 
 test("CLI reference fails loudly when an explicit global reference mapping is stale", () => {
