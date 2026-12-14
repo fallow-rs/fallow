@@ -21,10 +21,10 @@ use merge_config::{read_each_config, read_last_config, read_last_match};
 mod multi_config;
 use multi_config::find_default_export_array;
 #[path = "config_parser_string_values.rs"]
-pub(crate) mod string_values;
+mod string_values;
 pub(crate) use multi_config::{
-    extract_each_config_entries, extract_each_config_path_aliases,
-    extract_each_config_require_strings, extract_each_config_shallow_strings, find_config_objects,
+    extract_each_config_entries, extract_each_config_require_strings,
+    extract_each_config_shallow_strings, find_config_objects,
 };
 use string_values::string_or_array_in;
 #[path = "config_parser_alias_constant.rs"]
@@ -125,8 +125,8 @@ pub(crate) fn extract_config_command(
 
 /// Extract string values from top-level properties of the default export or
 /// `module.exports` object.
-#[must_use]
-pub(crate) fn extract_config_property_strings(source: &str, path: &Path, key: &str) -> Vec<String> {
+#[cfg(test)]
+fn extract_config_property_strings(source: &str, path: &Path, key: &str) -> Vec<String> {
     with_config_ast(source, path, |ast| ast.property_strings(key)).unwrap_or_default()
 }
 
@@ -491,47 +491,13 @@ pub(crate) fn extract_config_array_object_strings(
     .unwrap_or_default()
 }
 
-/// Extract Storybook-style static directory entries from an array.
-///
-/// Supports string entries and object entries with a string-like `from` plus
-/// optional string-like `to`.
-#[must_use]
-pub(crate) fn extract_config_static_dir_entries(
+#[cfg(test)]
+fn extract_config_static_dir_entries(
     source: &str,
     path: &Path,
     array_path: &[&str],
 ) -> Vec<(String, Option<String>)> {
-    extract_from_source(source, path, |program| {
-        read_each_config(program, |obj| {
-            let array_expr = get_nested_expression(obj, array_path)?;
-            let Expression::ArrayExpression(arr) = array_expr else {
-                return None;
-            };
-
-            let mut results = Vec::new();
-            for element in &arr.elements {
-                let Some(expr) = element.as_expression() else {
-                    continue;
-                };
-                match expr {
-                    Expression::ObjectExpression(item) => {
-                        if let Some(from) = property_string(item, "from") {
-                            let to = property_string(item, "to");
-                            results.push((from, to));
-                        }
-                    }
-                    _ => {
-                        if let Some(from) = expression_to_path_string(expr) {
-                            results.push((from, None));
-                        }
-                    }
-                }
-            }
-
-            (!results.is_empty()).then_some(results)
-        })
-    })
-    .unwrap_or_default()
+    with_config_ast(source, path, |ast| ast.static_dir_entries(array_path)).unwrap_or_default()
 }
 
 /// Extract paired shell command and string values from each object element of an array.
@@ -668,7 +634,7 @@ fn lazy_import_specifier(expr: &Expression<'_>) -> Option<String> {
 /// property path, such as `modules: [["@nuxt/content", { ... }]]`. Plain
 /// string entries are not returned; read them with
 /// [`extract_config_string_array`].
-#[must_use]
+#[cfg(test)]
 fn extract_config_array_tuple_heads(source: &str, path: &Path, array_path: &[&str]) -> Vec<String> {
     with_config_ast(source, path, |ast| ast.array_tuple_heads(array_path)).unwrap_or_default()
 }
@@ -814,23 +780,6 @@ fn read_vite_plugin_call(
 pub(crate) fn config_string_package_name(raw: &str) -> Option<String> {
     let specifier = raw.trim();
     is_package_specifier(specifier).then(|| crate::resolve::extract_package_name(specifier))
-}
-
-/// Extract the package names of SWC plugin tuples, such as
-/// `swcPlugins: [["@lingui/swc-plugin", {}]]`, at a property path.
-#[must_use]
-pub(crate) fn extract_config_swc_plugin_dependencies(
-    source: &str,
-    path: &Path,
-    array_path: &[&str],
-) -> Vec<String> {
-    extract_config_array_tuple_heads(source, path, array_path)
-        .iter()
-        .filter_map(|raw| config_string_package_name(raw))
-        .fold(Vec::new(), |mut deps, dep| {
-            push_unique_string(&mut deps, dep);
-            deps
-        })
 }
 
 /// How a config reader reads a path value with a leading `/`.
@@ -980,11 +929,41 @@ pub(crate) fn with_config_ast<R: Send>(
     path: &Path,
     read: impl for<'p, 'a> FnOnce(&ParsedConfigAst<'p, 'a>) -> R + Send,
 ) -> Option<R> {
-    let json = path
+    let values = if path
         .extension()
-        .is_some_and(|ext| ext == "json" || ext == "jsonc");
+        .is_some_and(|ext| ext == "json" || ext == "jsonc")
+    {
+        ConfigValues::Json
+    } else {
+        ConfigValues::Inline
+    };
+    parse_config_ast(source, path, values, read)
+}
+
+/// Read literal config fields before constant expansion.
+pub(crate) fn with_literal_config_ast<R: Send>(
+    source: &str,
+    path: &Path,
+    read: impl for<'p, 'a> FnOnce(&ParsedConfigAst<'p, 'a>) -> R + Send,
+) -> Option<R> {
+    parse_config_ast(source, path, ConfigValues::Literal, read)
+}
+
+#[derive(Clone, Copy)]
+enum ConfigValues {
+    Json,
+    Literal,
+    Inline,
+}
+
+fn parse_config_ast<R: Send>(
+    source: &str,
+    path: &Path,
+    values: ConfigValues,
+    read: impl for<'p, 'a> FnOnce(&ParsedConfigAst<'p, 'a>) -> R + Send,
+) -> Option<R> {
     let wrapped;
-    let (input, source_type) = if json {
+    let (input, source_type) = if matches!(values, ConfigValues::Json) {
         wrapped = wrap_json_as_expression(source);
         (wrapped.as_str(), SourceType::mjs())
     } else {
@@ -1004,10 +983,14 @@ pub(crate) fn with_config_ast<R: Send>(
                 program: Some(program),
             })
         };
-        if json {
-            query(&parsed.program)
-        } else {
-            const_inline::with_inlined_program(&allocator, &mut parsed.program, source.len(), query)
+        match values {
+            ConfigValues::Json | ConfigValues::Literal => query(&parsed.program),
+            ConfigValues::Inline => const_inline::with_inlined_program(
+                &allocator,
+                &mut parsed.program,
+                source.len(),
+                query,
+            ),
         }
     });
     fallow_extract::parse_bounded(input, parse)

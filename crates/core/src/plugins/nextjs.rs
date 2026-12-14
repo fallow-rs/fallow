@@ -364,85 +364,73 @@ define_plugin!(
         ("src/app/**/robots.{ts,tsx,js,jsx}", ROBOTS_EXPORTS),
     ],
     resolve_config(config_path, source, root) {
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
-
-        // A fully static list replaces the default route patterns. A list with
-        // a spread or a computed element only adds the extensions it shows,
-        // because the hidden extensions can include the defaults.
-        let static_extensions = config_parser::string_values::extract_config_static_string_array(
-            source,
-            config_path,
-            &["pageExtensions"],
-        )
-        .filter(|extensions| !extensions.is_empty());
-        let replaces_defaults = static_extensions.is_some();
-        let page_extensions = static_extensions.unwrap_or_else(|| {
-            config_parser::extract_config_string_array(source, config_path, &["pageExtensions"])
-        });
-        if !page_extensions.is_empty() {
-            // The root run also reads the next.config of a nested app. Its
-            // patterns then apply below its own directory, and they must not
-            // replace the defaults of the root app.
-            let Some(scope) = config_dir_scope(config_path, root) else {
-                return result;
-            };
-            let ext_str = page_extensions.join(",");
-            for base in PAGE_EXTENSION_BASE_PATTERNS {
-                result.push_entry_pattern(format!("{scope}{base}.{{{ext_str}}}"));
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
             }
-            result.used_exports = page_extension_used_export_rules(&scope, &ext_str);
-            let replaces_defaults = replaces_defaults && scope.is_empty();
-            result.replace_entry_patterns = replaces_defaults;
-            result.replace_used_export_rules = replaces_defaults;
-            result.accumulate_config_entry_patterns = true;
-        }
 
-        let transpile_packages =
-            config_parser::extract_config_string_array(source, config_path, &["transpilePackages"]);
-        for package in &transpile_packages {
+            // A fully static list replaces the default route patterns. A list with
+            // a spread or a computed element only adds the extensions it shows,
+            // because the hidden extensions can include the defaults.
+            let static_extensions = ast
+                .static_string_array(&["pageExtensions"])
+                .filter(|extensions| !extensions.is_empty());
+            let replaces_defaults = static_extensions.is_some();
+            let page_extensions =
+                static_extensions.unwrap_or_else(|| ast.string_array(&["pageExtensions"]));
+            if !page_extensions.is_empty() {
+                // The root run also reads the next.config of a nested app. Its
+                // patterns then apply below its own directory, and they must not
+                // replace the defaults of the root app.
+                let Some(scope) = config_dir_scope(config_path, root) else {
+                    return result;
+                };
+                let ext_str = page_extensions.join(",");
+                for base in PAGE_EXTENSION_BASE_PATTERNS {
+                    result.push_entry_pattern(format!("{scope}{base}.{{{ext_str}}}"));
+                }
+                result.used_exports = page_extension_used_export_rules(&scope, &ext_str);
+                let replaces_defaults = replaces_defaults && scope.is_empty();
+                result.replace_entry_patterns = replaces_defaults;
+                result.replace_used_export_rules = replaces_defaults;
+                result.accumulate_config_entry_patterns = true;
+            }
+
+            let transpile_packages = ast.string_array(&["transpilePackages"]);
+            for package in &transpile_packages {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(package));
+            }
+
+            // Next.js loads each SWC plugin package named in this tuple list.
             result
                 .referenced_dependencies
-                .push(crate::resolve::extract_package_name(package));
-        }
+                .extend(ast.swc_plugin_dependencies(&["experimental", "swcPlugins"]));
 
-        // Next.js loads each SWC plugin package named in this tuple list.
-        result
-            .referenced_dependencies
-            .extend(config_parser::extract_config_swc_plugin_dependencies(
-                source,
-                config_path,
-                &["experimental", "swcPlugins"],
-            ));
+            if ast.truthy_bool_or_object(&["reactCompiler"]) {
+                result
+                    .referenced_dependencies
+                    .push(REACT_COMPILER_BABEL_PLUGIN.to_string());
+            }
 
-        if config_parser::extract_config_truthy_bool_or_object(
-            source,
-            config_path,
-            &["reactCompiler"],
-        ) {
+            // `@module-federation/nextjs-mf` registers the plugin inside the
+            // `webpack(config)` hook of this same file, so the Federation reader has
+            // to run over `next.config.*` as it runs over a bundler config.
+            super::module_federation::apply_bundler_options(
+                &mut result,
+                ast,
+                root,
+                super::module_federation::FederationBase::default(),
+                "nextjs",
+            );
+
             result
-                .referenced_dependencies
-                .push(REACT_COMPILER_BABEL_PLUGIN.to_string());
-        }
-
-        // `@module-federation/nextjs-mf` registers the plugin inside the
-        // `webpack(config)` hook of this same file, so the Federation reader has
-        // to run over `next.config.*` as it runs over a bundler config.
-        super::module_federation::apply_bundler_plugin_options(
-            &mut result,
-            source,
-            config_path,
-            root,
-            super::module_federation::FederationBase::default(),
-            "nextjs",
-        );
-
-        result
+        }).unwrap_or_default()
     },
 );
 

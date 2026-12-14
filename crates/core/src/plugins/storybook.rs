@@ -119,18 +119,13 @@ fn resolve_static_dir_from(config_path: &Path, from: &str) -> PathBuf {
 
 fn add_addon_dependencies(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     property: &str,
 ) {
-    let addon_strings =
-        config_parser::extract_config_shallow_strings(source, config_path, property)
-            .into_iter()
-            .chain(config_parser::extract_config_property_strings(
-                source,
-                config_path,
-                property,
-            ));
+    let addon_strings = ast
+        .shallow_strings(property)
+        .into_iter()
+        .chain(ast.property_strings(property));
 
     for addon in addon_strings {
         let dependency = crate::resolve::extract_package_name(&addon);
@@ -157,9 +152,14 @@ const DEFAULT_SPECIFIER_FILES: &str = "**/*.@(mdx|stories.@(js|jsx|mjs|ts|tsx))"
 /// app that loads stories from a sibling workspace, is parent-relative. A glob
 /// that leaves the project matches no file. Storybook supports extglob groups,
 /// such as `*.@(js|ts)` and `!(*.dev)`, so each glob becomes an extglob rule.
-fn add_story_patterns(result: &mut PluginResult, source: &str, config_path: &Path, root: &Path) {
-    let mut globs = config_parser::extract_config_string_array(source, config_path, &["stories"]);
-    globs.extend(extract_story_specifier_globs(source, config_path));
+fn add_story_patterns(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let config_path = ast.path;
+    let mut globs = ast.string_array(&["stories"]);
+    globs.extend(extract_story_specifier_globs(ast));
     for glob in globs {
         let rule = if let Some(pattern) =
             config_parser::normalize_filesystem_config_path(&glob, config_path, root)
@@ -187,8 +187,8 @@ fn add_story_patterns(result: &mut PluginResult, source: &str, config_path: &Pat
 
 /// The globs of each `{ directory, files }` specifier object in `stories`,
 /// as `directory/files`, relative to the config file like a string entry.
-fn extract_story_specifier_globs(source: &str, config_path: &Path) -> Vec<String> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn extract_story_specifier_globs(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+    ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         let stories =
             config_parser::array_expression(config_parser::property_expr(config, "stories")?)?;
@@ -230,63 +230,55 @@ define_plugin! {
         (".rnstorybook/storybook.requires.{ts,js}", STORYBOOK_EXPORTS),
     ],
     resolve_config(config_path, source, root) {
-        let mut result = PluginResult::default();
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
+            }
 
-        add_addon_dependencies(&mut result, source, config_path, "addons");
-        if is_react_native_config(config_path) {
-            add_addon_dependencies(&mut result, source, config_path, "deviceAddons");
-        }
+            add_addon_dependencies(&mut result, ast, "addons");
+            if is_react_native_config(config_path) {
+                add_addon_dependencies(&mut result, ast, "deviceAddons");
+            }
 
-        if let Some(framework) =
-            config_parser::extract_config_string(source, config_path, &["framework"])
-        {
-            let dep = crate::resolve::extract_package_name(&framework);
-            result.referenced_dependencies.push(dep);
-        } else if let Some(framework_name) =
-            config_parser::extract_config_string(source, config_path, &["framework", "name"])
-        {
-            let dep = crate::resolve::extract_package_name(&framework_name);
-            result.referenced_dependencies.push(dep);
-        }
+            if let Some(framework) = ast
+                .string(&["framework"])
+                .or_else(|| ast.string(&["framework", "name"]))
+            {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(&framework));
+            }
 
-        add_story_patterns(&mut result, source, config_path, root);
+            add_story_patterns(&mut result, ast, root);
 
-        for (from, to) in
-            config_parser::extract_config_static_dir_entries(source, config_path, &["staticDirs"])
-        {
+            for (from, to) in ast.static_dir_entries(&["staticDirs"]) {
+                result.static_dir_mappings.push((
+                    resolve_static_dir_from(config_path, &from),
+                    normalize_mount(to.as_deref()),
+                ));
+            }
+
+            if let Some(builder) = ast
+                .string(&["core", "builder"])
+                .or_else(|| ast.string(&["core", "builder", "name"]))
+            {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(&builder));
+            }
+
+            if let Some(docgen) = ast.string(&["typescript", "reactDocgen"])
+                && !matches!(docgen.as_str(), "false" | "none")
+            {
+                result.referenced_dependencies.push(docgen);
+            }
+
             result
-                .static_dir_mappings
-                .push((resolve_static_dir_from(config_path, &from), normalize_mount(to.as_deref())));
-        }
-
-        if let Some(builder) =
-            config_parser::extract_config_string(source, config_path, &["core", "builder"])
-        {
-            let dep = crate::resolve::extract_package_name(&builder);
-            result.referenced_dependencies.push(dep);
-        } else if let Some(builder_name) =
-            config_parser::extract_config_string(source, config_path, &["core", "builder", "name"])
-        {
-            let dep = crate::resolve::extract_package_name(&builder_name);
-            result.referenced_dependencies.push(dep);
-        }
-
-        if let Some(docgen) = config_parser::extract_config_string(
-            source,
-            config_path,
-            &["typescript", "reactDocgen"],
-        ) && !matches!(docgen.as_str(), "false" | "none")
-        {
-            result.referenced_dependencies.push(docgen);
-        }
-
-        result
+        }).unwrap_or_default()
     }
 }
 

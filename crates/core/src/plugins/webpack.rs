@@ -83,60 +83,55 @@ define_plugin!(
         "html-webpack-plugin",
     ],
     resolve_config(config_path, source, root) {
-        let mut result = PluginResult::default();
-
         let package_dir = config_directory_package(config_path, root);
-        if package_dir.is_some() && !accept_directory_config(&mut result, config_path, source, root) {
-            return result;
+        let check_export = package_dir.is_some() && is_directory_config_name(config_path);
+        if !check_export && package_dir.is_some() && is_in_output_directory(config_path) {
+            return PluginResult::default();
         }
+        config_parser::with_config_ast(source, config_path, |ast| {
+            let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
-        for imp in &imports {
-            let dep = crate::resolve::extract_package_name(imp);
-            result.referenced_dependencies.push(dep);
-        }
+            if check_export && !accept_directory_config(&mut result, ast, root) {
+                return result;
+            }
 
-        let context = apply_entries(
-            &mut result,
-            source,
-            ConfigFile { path: config_path, root },
-            &["entry"],
-            "context",
-        );
+            let imports = ast.imports();
+            for imp in &imports {
+                let dep = crate::resolve::extract_package_name(imp);
+                result.referenced_dependencies.push(dep);
+            }
 
-        super::module_federation::apply_bundler_plugin_options(
-            &mut result,
-            source,
-            config_path,
-            root,
-            super::module_federation::FederationBase {
-                context: context.as_deref(),
-                package_dir: package_dir.as_deref(),
-            },
-            "webpack",
-        );
+            let context = apply_config_entries(
+                &mut result,
+                ConfigFile { path: config_path, root },
+                ast.each_config_entries(&["entry"], "context"),
+            );
 
-        push_path_aliases(&mut result, source, config_path, root);
+            super::module_federation::apply_bundler_options(
+                &mut result,
+                ast,
+                root,
+                super::module_federation::FederationBase {
+                    context: context.as_deref(),
+                    package_dir: package_dir.as_deref(),
+                },
+                "webpack",
+            );
 
-        let require_deps =
-            config_parser::extract_each_config_require_strings(source, config_path, "plugins");
-        for dep in &require_deps {
+            push_path_aliases(&mut result, ast, root);
+
+            let requires = ast.each_config_require_strings("plugins");
+            let externals = ast.each_config_shallow_strings("externals");
+            for dep in requires.into_iter().chain(externals) {
+                result
+                    .referenced_dependencies
+                    .push(crate::resolve::extract_package_name(&dep));
+            }
+
+            add_webpack_loaders(ast, &mut result);
+
             result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(dep));
-        }
-
-        let externals =
-            config_parser::extract_each_config_shallow_strings(source, config_path, "externals");
-        for ext in &externals {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(ext));
-        }
-
-        parse_webpack_loaders(source, config_path, &mut result);
-
-        result
+        }).unwrap_or_default()
     },
 );
 
@@ -149,17 +144,18 @@ define_plugin!(
 /// - `{ use: [{ loader: 'css-loader', options: {} }] }`
 /// - `{ oneOf: [...rules] }`
 pub(super) fn parse_webpack_loaders(source: &str, path: &Path, result: &mut PluginResult) {
-    let loaders = config_parser::extract_from_source(source, path, |program| {
-        let mut loaders = PluginResult::default();
+    config_parser::with_config_ast(source, path, |ast| add_webpack_loaders(ast, result));
+}
+
+fn add_webpack_loaders(ast: &config_parser::ParsedConfigAst<'_, '_>, result: &mut PluginResult) {
+    ast.read(|program| {
         for obj in config_parser::find_config_objects(program) {
             if let Some(rules) = module_rules(obj) {
-                walk_rules(rules, &mut loaders);
+                walk_rules(rules, result);
             }
         }
-        Some(loaders.referenced_dependencies)
-    })
-    .unwrap_or_default();
-    result.referenced_dependencies.extend(loaders);
+        Some(())
+    });
 }
 
 /// The `module.rules` array of one config object.
@@ -293,11 +289,19 @@ pub(super) fn apply_entries(
     entry_key: &[&str],
     base_key: &str,
 ) -> Option<PathBuf> {
+    let entries =
+        config_parser::extract_each_config_entries(source, config.path, entry_key, base_key);
+    apply_config_entries(result, config, entries)
+}
+
+fn apply_config_entries(
+    result: &mut PluginResult,
+    config: ConfigFile<'_>,
+    configs: Vec<(Vec<String>, Option<PathBuf>)>,
+) -> Option<PathBuf> {
     let ConfigFile { path, root } = config;
     let mut bases = Vec::new();
-    for (entries, raw_base) in
-        config_parser::extract_each_config_entries(source, path, entry_key, base_key)
-    {
+    for (entries, raw_base) in configs {
         let base = raw_base
             .and_then(|raw| config_parser::normalize_filesystem_config_path_buf(&raw, path, root));
         result.extend_entry_patterns_or_dependencies(entries, |entry| {
@@ -343,10 +347,13 @@ fn config_directory_package(config_path: &Path, root: &Path) -> Option<PathBuf> 
 /// made an entry point, because nothing else in the graph imports it. A
 /// trailing `$` marks an exact-match key, such as `react$`, and names the same
 /// package.
-fn push_path_aliases(result: &mut PluginResult, source: &str, config_path: &Path, root: &Path) {
-    for (find, replacement) in
-        config_parser::extract_each_config_path_aliases(source, config_path, &["resolve", "alias"])
-    {
+fn push_path_aliases(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let config_path = ast.path;
+    for (find, replacement) in ast.each_config_path_aliases(&["resolve", "alias"]) {
         if let Some(normalized) =
             config_parser::normalize_filesystem_config_path(&replacement, config_path, root)
         {
@@ -374,14 +381,11 @@ fn push_path_aliases(result: &mut PluginResult, source: &str, config_path: &Path
 /// credited here, at any depth.
 fn accept_directory_config(
     result: &mut PluginResult,
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) -> bool {
-    if !is_directory_config_name(config_path) {
-        return !is_in_output_directory(config_path);
-    }
-    if !exports_webpack_config(source, config_path) {
+    let config_path = ast.path;
+    if !exports_webpack_config(ast) {
         return false;
     }
     if let Ok(relative) = config_path.strip_prefix(root) {
@@ -421,8 +425,8 @@ fn is_directory_config_name(config_path: &Path) -> bool {
 /// one webpack config key (also from a function that returns one or an array
 /// of them), an array of configurations, or a `webpack-merge` call such as
 /// `merge(common, { ... })`.
-fn exports_webpack_config(source: &str, path: &Path) -> bool {
-    config_parser::extract_from_source(source, path, |program| {
+fn exports_webpack_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> bool {
+    ast.read(|program| {
         let declares_key = config_parser::find_config_objects(program)
             .into_iter()
             .any(|object| {
@@ -1489,6 +1493,10 @@ mod tests {
         );
     }
 
+    fn source_exports_config(source: &str, path: &Path) -> bool {
+        config_parser::with_config_ast(source, path, exports_webpack_config).unwrap_or_default()
+    }
+
     #[test]
     fn a_config_directory_file_counts_only_when_it_exports_a_webpack_config() {
         let path = std::path::Path::new("config/webpack.client.js");
@@ -1509,7 +1517,7 @@ mod tests {
             export default webpackMerge(common, prod);
             "#,
         ] {
-            assert!(exports_webpack_config(source, path), "source: {source}");
+            assert!(source_exports_config(source, path), "source: {source}");
         }
         for source in [
             r#"module.exports = { src: path.resolve(__dirname, "../src") };"#,
@@ -1519,7 +1527,7 @@ mod tests {
             r"module.exports = mergeOptions(defaults, overrides);",
             r"module.exports = helpers.merge(defaults, overrides);",
         ] {
-            assert!(!exports_webpack_config(source, path), "source: {source}");
+            assert!(!source_exports_config(source, path), "source: {source}");
         }
     }
 
@@ -1697,11 +1705,11 @@ mod tests {
                 return [{ ...shared, target: "web" }, { ...shared, target: "node" }];
             };
         "#;
-        assert!(exports_webpack_config(
+        assert!(source_exports_config(
             source,
             std::path::Path::new("config/webpack.targets.js")
         ));
-        assert!(!exports_webpack_config(
+        assert!(!source_exports_config(
             "module.exports = () => [{ src: \"a\" }];",
             std::path::Path::new("config/webpack.paths.js")
         ));

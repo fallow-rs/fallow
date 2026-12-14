@@ -260,6 +260,41 @@ impl ParsedConfigAst<'_, '_> {
         .unwrap_or_default()
     }
 
+    /// Storybook accepts a path or an object with a `from` path and an optional `to` mount.
+    pub(crate) fn static_dir_entries(&self, array_path: &[&str]) -> Vec<(String, Option<String>)> {
+        self.read(|program| {
+            read_each_config(program, |obj| {
+                let array_expr = get_nested_expression(obj, array_path)?;
+                let Expression::ArrayExpression(arr) = array_expr else {
+                    return None;
+                };
+
+                let mut results = Vec::new();
+                for element in &arr.elements {
+                    let Some(expr) = element.as_expression() else {
+                        continue;
+                    };
+                    match expr {
+                        Expression::ObjectExpression(item) => {
+                            if let Some(from) = property_string(item, "from") {
+                                let to = property_string(item, "to");
+                                results.push((from, to));
+                            }
+                        }
+                        _ => {
+                            if let Some(from) = expression_to_path_string(expr) {
+                                results.push((from, None));
+                            }
+                        }
+                    }
+                }
+
+                (!results.is_empty()).then_some(results)
+            })
+        })
+        .unwrap_or_default()
+    }
+
     pub(crate) fn array_tuple_heads(&self, array_path: &[&str]) -> Vec<String> {
         self.read(|program| {
             read_each_config(program, |obj| {
@@ -285,6 +320,17 @@ impl ParsedConfigAst<'_, '_> {
         .unwrap_or_default()
     }
 
+    /// Keep each package once, in the order of its first SWC plugin tuple.
+    pub(crate) fn swc_plugin_dependencies(&self, array_path: &[&str]) -> Vec<String> {
+        self.array_tuple_heads(array_path)
+            .iter()
+            .filter_map(|raw| config_string_package_name(raw))
+            .fold(Vec::new(), |mut deps, dep| {
+                push_unique_string(&mut deps, dep);
+                deps
+            })
+    }
+
     pub(crate) fn vite_plugin_option_dependencies(&self) -> Vec<String> {
         let readers: Vec<(&VitePluginOptionReader, &str)> = VITE_PLUGIN_OPTION_READERS
             .iter()
@@ -300,14 +346,15 @@ impl ParsedConfigAst<'_, '_> {
 mod tests {
     use super::super::PARSE_COUNT;
     use crate::plugins::{
-        Plugin, jest::JestPlugin, nuxt::NuxtPlugin, vite::VitePlugin, vitest::VitestPlugin,
+        Plugin, PluginResult, docusaurus::DocusaurusPlugin, eslint::EslintPlugin, jest::JestPlugin,
+        nextjs::NextJsPlugin, nuxt::NuxtPlugin, storybook::StorybookPlugin,
+        tanstack_router::TanstackRouterPlugin, vite::VitePlugin, vitest::VitestPlugin,
+        webpack::WebpackPlugin,
     };
     use std::sync::atomic::Ordering;
 
     #[test]
     fn each_resolver_parses_its_config_once() {
-        let project = tempfile::tempdir().unwrap();
-        let root = project.path();
         let cases: &[(&dyn Plugin, &str, &str)] = &[
             (
                 &VitePlugin,
@@ -358,12 +405,144 @@ mod tests {
                 "projects": [{"runner": "custom-runner"}] } }"#,
             ),
         ];
-        let count = PARSE_COUNT.with(std::sync::Arc::clone);
-        for (plugin, name, source) in cases {
-            count.store(0, Ordering::Relaxed);
-            let result = plugin.resolve_config(&root.join(name), source, root);
-            assert_eq!(count.load(Ordering::Relaxed), 1, "{name}");
+        for &(plugin, name, source) in cases {
+            let result = resolve_once(plugin, name, source);
             assert!(!result.referenced_dependencies.is_empty(), "{name}");
         }
+    }
+
+    fn resolve_once(plugin: &dyn Plugin, name: &str, source: &str) -> PluginResult {
+        let project = tempfile::tempdir().expect("project");
+        let root = project.path();
+        let count = PARSE_COUNT.with(std::sync::Arc::clone);
+        count.store(0, Ordering::Relaxed);
+        let result = plugin.resolve_config(&root.join(name), source, root);
+        assert_eq!(count.load(Ordering::Relaxed), 1, "{name}");
+        result
+    }
+
+    #[test]
+    fn webpack_reads_each_config_in_export_order() {
+        let result = resolve_once(
+            &WebpackPlugin,
+            "config/webpack.client.js",
+            r"
+            import tool from 'tool';
+            export default [
+                { entry: './a.js', plugins: [require('first')], externals: ['react'] },
+                { entry: './b.js', plugins: [require('first')], externals: ['vue', 'react'],
+                  module: { rules: [{ loader: 'ts-loader' }] } }
+            ];
+        ",
+        );
+        assert_eq!(result.entry_patterns, ["a.js", "b.js"]);
+        assert_eq!(
+            result.referenced_dependencies,
+            ["tool", "first", "react", "vue", "ts-loader"]
+        );
+    }
+
+    #[test]
+    fn eslint_reads_overrides_and_resolvers_after_the_root_config() {
+        let config = r#"{
+            "plugins": ["react"],
+            "overrides": [{ "parser": "custom", "plugins": ["vue"] }],
+            "settings": { "import/resolver": ["node", "typescript"] }
+        }"#;
+        for (name, source) in [
+            ("eslint.config.js", format!("export default {config};")),
+            (".eslintrc.json", format!("{config} // end")),
+            (".eslintrc.jsonc", format!("{config} // end")),
+        ] {
+            let result = resolve_once(&EslintPlugin, name, &source);
+            assert_eq!(
+                result.referenced_dependencies,
+                [
+                    "eslint-plugin-react",
+                    "custom",
+                    "eslint-plugin-vue",
+                    "eslint-import-resolver-typescript"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn router_keeps_virtual_routes_relative_to_the_route_directory() {
+        let result = resolve_once(
+            &TanstackRouterPlugin,
+            "tsr.config.json",
+            r#"{
+            "routesDirectory": "pages", "generatedRouteTree": "tree.ts",
+            "virtualRouteConfig": { "file": "home.tsx" }
+        }"#,
+        );
+        assert_eq!(
+            result.entry_patterns,
+            [
+                "pages/home.tsx",
+                "tree.ts",
+                "src/server.{ts,tsx,js,jsx}",
+                "src/client.{ts,tsx,js,jsx}",
+                "src/router.{ts,tsx,js,jsx}"
+            ]
+        );
+    }
+
+    #[test]
+    fn docusaurus_credits_imports_and_literal_plugins() {
+        let result = resolve_once(
+            &DocusaurusPlugin,
+            "docusaurus.config.ts",
+            r"
+            import theme from 'theme';
+            const extra = 'custom-plugin';
+            export default { plugins: ['content-pages', extra] };
+        ",
+        );
+        assert_eq!(
+            result.referenced_dependencies,
+            ["@docusaurus/plugin-content-pages", "theme"]
+        );
+    }
+
+    #[test]
+    fn next_preserves_partial_extensions_and_unique_swc_packages() {
+        let result = resolve_once(
+            &NextJsPlugin,
+            "next.config.mjs",
+            r"
+            import helper from 'helper';
+            export default { pageExtensions: ['mdx', ...extra], transpilePackages: ['ui'],
+                experimental: { swcPlugins: [['swc/a', {}], ['swc/b', {}], ['./local', {}]] },
+                reactCompiler: {} };
+        ",
+        );
+        assert!(!result.replace_entry_patterns);
+        assert!(!result.entry_patterns.is_empty());
+        assert_eq!(
+            result.referenced_dependencies,
+            ["helper", "ui", "swc", "babel-plugin-react-compiler"]
+        );
+    }
+
+    #[test]
+    fn storybook_reads_object_and_string_options_together() {
+        let result = resolve_once(
+            &StorybookPlugin,
+            ".rnstorybook/main.ts",
+            r"
+            export default { addons: ['addon'], deviceAddons: [{name: 'device'}],
+                framework: {name: 'framework'}, stories: [{directory: '../src', files: '*.stories.ts'}],
+                staticDirs: [{from: '../public', to: '/images'}], core: {builder: 'builder'},
+                typescript: {reactDocgen: 'react-docgen'} };
+        ",
+        );
+        assert_eq!(
+            result.referenced_dependencies,
+            ["addon", "device", "framework", "builder", "react-docgen"]
+        );
+        assert_eq!(result.entry_patterns, ["src/*.stories.ts"]);
+        assert_eq!(result.static_dir_mappings[0].1, "/images");
     }
 }
