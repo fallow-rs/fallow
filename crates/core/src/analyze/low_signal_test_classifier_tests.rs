@@ -346,6 +346,70 @@ test('calls logger', () => {
 }
 
 #[test]
+fn mock_call_mirror_vitest_only_call_matchers() {
+    let src = r"
+import { expect, test, vi } from 'vitest';
+
+test('M01 toHaveBeenCalledWith', () => {
+  const onSave = vi.fn();
+  onSave('saved');
+  expect(onSave).toHaveBeenCalledWith('saved');
+});
+
+test('M02 toHaveBeenCalledOnce', () => {
+  const onSave = vi.fn();
+  onSave('saved');
+  expect(onSave).toHaveBeenCalledOnce();
+});
+
+test('M03 toHaveBeenCalledExactlyOnceWith', () => {
+  const onSave = vi.fn();
+  onSave('saved');
+  expect(onSave).toHaveBeenCalledExactlyOnceWith('saved');
+});
+
+test('M04 toHaveBeenCalledBefore', () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  first();
+  second();
+  expect(first).toHaveBeenCalledBefore(second);
+});
+
+test('M05 toHaveBeenCalledAfter', () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  first();
+  second();
+  expect(second).toHaveBeenCalledAfter(first);
+});
+
+test('negative: callback double passed to SUT with toHaveBeenCalledOnce', () => {
+  const onSave = vi.fn();
+  saveForm({ onSave });
+  expect(onSave).toHaveBeenCalledOnce();
+});
+
+test('negative: value assertion alongside toHaveBeenCalledExactlyOnceWith', () => {
+  const onSave = vi.fn();
+  const res = onSave('saved');
+  expect(onSave).toHaveBeenCalledExactlyOnceWith('saved');
+  expect(res).toBeUndefined();
+});
+";
+    assert_eq!(
+        mirror_titles(&run(src)),
+        vec![
+            "M01 toHaveBeenCalledWith",
+            "M02 toHaveBeenCalledOnce",
+            "M03 toHaveBeenCalledExactlyOnceWith",
+            "M04 toHaveBeenCalledBefore",
+            "M05 toHaveBeenCalledAfter",
+        ]
+    );
+}
+
+#[test]
 fn mock_call_mirror_negative_with_value_or_helper_assertion() {
     let src = r"
 test('checks call and result', () => {
