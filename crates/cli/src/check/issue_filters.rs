@@ -257,8 +257,12 @@ fn dispatch_and_baseline_replay_reach_each_filter() {
     use crate::cli_args::Cli;
     use clap::Parser as _;
 
-    let mut reached = DeadCodeFilterSet::empty();
-    for &flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.iter() {
+    let mut reached =
+        crate::dispatch::architecture_issue_filters(false, false, false).to_filter_set();
+    for flag in fallow_types::issue_meta::ISSUE_KIND_META
+        .iter()
+        .filter_map(|row| row.hosts.cli.binding())
+    {
         let cli = Cli::try_parse_from(["fallow", "dead-code", flag]).expect(flag);
         let filters = crate::dispatch::check_issue_filters(&cli.command.expect(flag));
         let filter = DeadCodeFilter::from_cli_flag(flag).expect(flag);

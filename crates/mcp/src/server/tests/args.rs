@@ -1,6 +1,6 @@
 use crate::params::*;
 use crate::tools::{
-    ISSUE_TYPE_FLAGS, build_analyze_args, build_audit_args, build_check_changed_args,
+    build_analyze_args, build_audit_args, build_check_changed_args,
     build_check_runtime_coverage_args, build_explain_args, build_feature_flags_args,
     build_find_dupes_args, build_find_similar_code_args, build_fix_apply_args,
     build_fix_preview_args, build_get_blast_radius_args, build_get_cleanup_candidates_args,
@@ -207,21 +207,24 @@ fn analyze_args_invalid_issue_type_returns_error() {
 }
 
 #[test]
-fn analyze_args_all_issue_types_accepted() {
-    let all_types: Vec<String> = ISSUE_TYPE_FLAGS
+fn analyze_args_accept_all_dead_code_selectors() {
+    let selectors: Vec<_> = fallow_types::issue_meta::ISSUE_KIND_META
         .iter()
-        .map(|&(name, _)| name.to_string())
+        .filter(|row| row.hosts.cli.binding().is_some())
+        .filter_map(|row| row.mcp_pair())
         .collect();
     let params = AnalyzeParams {
-        issue_types: Some(all_types),
+        issue_types: Some(
+            selectors
+                .iter()
+                .map(|(name, _)| (*name).to_string())
+                .collect(),
+        ),
         ..Default::default()
     };
     let args = build_analyze_args(&params).unwrap();
-    for &(_, flag) in ISSUE_TYPE_FLAGS.iter() {
-        assert!(
-            args.contains(&flag.to_string()),
-            "missing flag {flag} in args"
-        );
+    for (_, flag) in selectors {
+        assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
     }
 }
 
@@ -2395,10 +2398,8 @@ fn analyze_args_boundary_violations_deduped_with_issue_types() {
         ..Default::default()
     };
     let args = build_analyze_args(&params).unwrap();
-    let count = args
-        .iter()
-        .filter(|a| *a == "--boundary-violations")
-        .count();
+    assert_eq!(args[0], "architecture");
+    let count = args.iter().filter(|a| *a == "--boundaries").count();
     assert_eq!(
         count, 1,
         "boundary_violations convenience param is skipped when issue_types already includes it"
@@ -2406,15 +2407,17 @@ fn analyze_args_boundary_violations_deduped_with_issue_types() {
 }
 
 #[test]
-fn analyze_args_boundary_violations_emitted_when_not_in_issue_types() {
+fn analyze_args_reject_mixed_cli_selectors() {
     let params = AnalyzeParams {
         boundary_violations: Some(true),
         issue_types: Some(vec!["unused-files".to_string()]),
         ..Default::default()
     };
-    let args = build_analyze_args(&params).unwrap();
-    assert!(args.contains(&"--boundary-violations".to_string()));
-    assert!(args.contains(&"--unused-files".to_string()));
+    assert!(
+        build_analyze_args(&params)
+            .unwrap_err()
+            .contains("check_architecture")
+    );
 }
 
 #[test]

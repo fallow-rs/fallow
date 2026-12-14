@@ -595,22 +595,8 @@ pub(super) fn handle_regression_and_summary(
     }
 
     if failed && !quiet {
-        // `--only architecture` reports no dead-code finding type, so the
-        // failure line names the section after the architecture findings.
-        let check_section = if opts.architecture == crate::check::ArchitectureSelection::Only {
-            "architecture"
-        } else {
-            "dead-code"
-        };
         let failed = failed_analyses(opts, check_result, dupes_result, health_result);
-        print_failure_summary(
-            opts.root,
-            check_section,
-            failed,
-            check_result,
-            dupes_result,
-            health_result,
-        );
+        print_failure_summary(opts.root, failed, check_result, dupes_result, health_result);
     }
 }
 
@@ -669,19 +655,12 @@ fn failed_analyses_from_gates(gates: &fallow_output::GateOutcomes) -> FailedAnal
 /// Print a summary line listing which analyses had failures.
 fn print_failure_summary(
     root: &Path,
-    check_section: &str,
     failed: FailedAnalyses,
     check_result: Option<&CheckResult>,
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
 ) {
-    let parts = failure_summary_parts(
-        check_section,
-        failed,
-        check_result,
-        dupes_result,
-        health_result,
-    );
+    let parts = failure_summary_parts(failed, check_result, dupes_result, health_result);
     if parts.is_empty() {
         return;
     }
@@ -696,7 +675,6 @@ fn print_failure_summary(
 }
 
 fn failure_summary_parts(
-    check_section: &str,
     failed: FailedAnalyses,
     check_result: Option<&CheckResult>,
     dupes_result: Option<&DupesResult>,
@@ -705,9 +683,21 @@ fn failure_summary_parts(
     let mut parts = Vec::new();
     if failed.dead_code
         && let Some(r) = check_result
-        && let Some(part) = check_failure_summary_part(r, check_section)
     {
-        parts.push(part);
+        let all = r.results.total_issues();
+        let architecture = report::architecture_issue_count(&r.results);
+        let dead = all - architecture;
+        let delta = r.baseline_deltas.as_ref().map(|d| d.total_delta);
+        for (section, issues) in [("dead-code", dead), ("architecture", architecture)] {
+            if issues > 0 {
+                // A shared baseline delta describes a section only when it owns all findings.
+                parts.push(check_failure_label(
+                    section,
+                    issues,
+                    delta.filter(|_| issues == all),
+                ));
+            }
+        }
     }
     if let Some(r) = dupes_result {
         // A stale marker at `error` fails the shared error-severity gate.
@@ -739,15 +729,6 @@ fn health_failure_label(blocking: usize) -> String {
     } else {
         format!("health ({blocking} above threshold)")
     }
-}
-
-fn check_failure_summary_part(result: &CheckResult, section: &str) -> Option<String> {
-    let issues = result.results.total_issues();
-    if issues == 0 {
-        return None;
-    }
-    let total_delta = result.baseline_deltas.as_ref().map(|d| d.total_delta);
-    Some(check_failure_label(section, issues, total_delta))
 }
 
 /// `<section> (<n> issue[s][, <delta> since baseline])` for the `Failed:` line.

@@ -168,31 +168,6 @@ pub enum Command {
         #[arg(long, help_heading = "Issue types")]
         duplicate_export_aliases: bool,
 
-        /// Only report circular dependencies.
-        /// Deprecated alias: use `fallow architecture --cycles`.
-        #[arg(long, help_heading = "Issue types")]
-        circular_deps: bool,
-
-        /// Only report re-export cycles.
-        /// Deprecated alias: use `fallow architecture --cycles`.
-        #[arg(long, help_heading = "Issue types")]
-        re_export_cycles: bool,
-
-        /// Only report dependency cycles between workspaces.
-        /// Deprecated alias: use `fallow architecture --cycles`.
-        #[arg(long, help_heading = "Issue types")]
-        package_cycles: bool,
-
-        /// Only report boundary violations.
-        /// Deprecated alias: use `fallow architecture --boundaries`.
-        #[arg(long, help_heading = "Issue types")]
-        boundary_violations: bool,
-
-        /// Only report rule-pack policy violations.
-        /// Deprecated alias: use `fallow architecture --policy`.
-        #[arg(long, help_heading = "Issue types")]
-        policy_violations: bool,
-
         /// Only report stale suppression comments.
         #[arg(long, help_heading = "Issue types")]
         stale_suppressions: bool,

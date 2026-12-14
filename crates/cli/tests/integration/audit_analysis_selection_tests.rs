@@ -347,7 +347,7 @@ fn a_selection_without_any_analysis_is_an_error() {
         "json",
         "--quiet",
         "--skip",
-        "dead-code,dupes,health",
+        "dead-code,architecture,dupes,health",
     ]);
     assert_eq!(output.code, 2, "bare: {}", output.stdout);
     assert!(

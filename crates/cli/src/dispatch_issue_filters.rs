@@ -19,11 +19,6 @@ pub(super) fn check_issue_filters_core(command: &Command) -> IssueFilters {
         unlisted_deps,
         duplicate_exports,
         duplicate_export_aliases,
-        circular_deps,
-        re_export_cycles,
-        package_cycles,
-        boundary_violations,
-        policy_violations,
         stale_suppressions,
         ..
     } = command
@@ -46,11 +41,6 @@ pub(super) fn check_issue_filters_core(command: &Command) -> IssueFilters {
         ("--unlisted-deps", *unlisted_deps),
         ("--duplicate-exports", *duplicate_exports),
         ("--duplicate-export-aliases", *duplicate_export_aliases),
-        ("--circular-deps", *circular_deps),
-        ("--re-export-cycles", *re_export_cycles),
-        ("--package-cycles", *package_cycles),
-        ("--boundary-violations", *boundary_violations),
-        ("--policy-violations", *policy_violations),
         ("--stale-suppressions", *stale_suppressions),
     ] {
         enable_check_filter(&mut filters, flag, active);

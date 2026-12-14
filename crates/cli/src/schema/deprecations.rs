@@ -15,47 +15,19 @@ use serde_json::{Value, json};
 pub struct Deprecation {
     /// The command path, for example `dead-code`.
     pub command: &'static str,
-    /// The long option, for example `--circular-deps`. `None` marks the
+    /// The long option, for example `--unused-files`. `None` marks the
     /// command itself.
     pub option: Option<&'static str>,
     /// The invocation that replaces it, when one exists.
     pub replacement: Option<&'static str>,
 }
 
-/// Every deprecated command and option. The next major version removes them
-/// (issue #3293 for the `dead-code` architecture options).
-pub const DEPRECATIONS: &[Deprecation] = &[
-    Deprecation {
-        command: "dead-code",
-        option: Some("--circular-deps"),
-        replacement: Some("fallow architecture --cycles"),
-    },
-    Deprecation {
-        command: "dead-code",
-        option: Some("--re-export-cycles"),
-        replacement: Some("fallow architecture --cycles"),
-    },
-    Deprecation {
-        command: "dead-code",
-        option: Some("--package-cycles"),
-        replacement: Some("fallow architecture --cycles"),
-    },
-    Deprecation {
-        command: "dead-code",
-        option: Some("--boundary-violations"),
-        replacement: Some("fallow architecture --boundaries"),
-    },
-    Deprecation {
-        command: "dead-code",
-        option: Some("--policy-violations"),
-        replacement: Some("fallow architecture --policy"),
-    },
-    Deprecation {
-        command: "setup-hooks",
-        option: None,
-        replacement: Some("fallow agent install"),
-    },
-];
+/// Deprecated commands and options.
+pub const DEPRECATIONS: &[Deprecation] = &[Deprecation {
+    command: "setup-hooks",
+    option: None,
+    replacement: Some("fallow agent install"),
+}];
 
 /// The deprecation of a command (`option` is `None`) or of one of its options.
 #[must_use]
@@ -148,32 +120,9 @@ mod tests {
     }
 
     #[test]
-    fn a_deprecated_option_on_the_command_line_is_reported_once() {
-        let found = used(&["fallow", "dead-code", "--circular-deps", "--unused-files"]);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].option, Some("--circular-deps"));
-    }
-
-    #[test]
-    fn the_legacy_check_alias_reports_the_deprecated_option() {
-        let found = used(&["fallow", "check", "--policy-violations"]);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].option, Some("--policy-violations"));
-    }
-
-    #[test]
     fn current_options_report_nothing() {
         assert!(used(&["fallow", "dead-code", "--unused-files"]).is_empty());
         assert!(used(&["fallow", "architecture", "--cycles"]).is_empty());
         assert!(used(&["fallow"]).is_empty());
-    }
-
-    #[test]
-    fn the_warning_names_the_replacement() {
-        let entry = deprecation("dead-code", Some("--boundary-violations")).expect("entry");
-        assert_eq!(
-            option_warning(entry),
-            "warning: `fallow dead-code --boundary-violations` is deprecated and will be removed in the next major; use `fallow architecture --boundaries`."
-        );
     }
 }

@@ -1082,8 +1082,8 @@ fn run_combined_scoped(
     let scoped_run = scope.is_some();
     let production = run.production_modes();
     let architecture = combined::resolve_architecture_selection(&cli.only, &cli.skip);
-    // A narrowed dead-code section saves narrowed regression counts.
-    let narrowed_report = architecture != check::ArchitectureSelection::All;
+    // A dead-code run can compare the dead-code portion of a mixed baseline.
+    let narrowed_report = architecture == check::ArchitectureSelection::Only;
     combined::run_combined(&combined::CombinedOptions {
         root: dispatch.root,
         config_path: &cli.config,
@@ -1151,9 +1151,7 @@ mod tests {
 
     use super::*;
     use crate::cli_args::TOP_LEVEL_AFTER_LONG_HELP;
-    use crate::dispatch::{
-        architecture_issue_filters, check_issue_filters, type_aware_status_output,
-    };
+    use crate::dispatch::type_aware_status_output;
     use crate::{cli_format::Format, exit_codes::exit_gate_failed};
 
     /// Validates that the CLI definition has no flag name collisions, missing
@@ -1304,60 +1302,6 @@ mod tests {
                 "`{command}` is listed in command_surfaces.rs but is not a visible subcommand"
             );
         }
-    }
-
-    /// `fallow architecture` selects the same issue types as the deprecated
-    /// `dead-code` structure flags, so the two produce the same report.
-    #[test]
-    fn architecture_flags_map_to_the_dead_code_structure_filters() {
-        use clap::Parser;
-
-        let structure = |argv: &[&str]| {
-            let cli = Cli::try_parse_from(argv).expect("argv parses");
-            check_issue_filters(&cli.command.expect("subcommand"))
-        };
-        let architecture =
-            |cycles, boundaries, policy| architecture_issue_filters(cycles, boundaries, policy);
-        assert_eq!(
-            architecture(false, false, false),
-            structure(&[
-                "fallow",
-                "dead-code",
-                "--circular-deps",
-                "--re-export-cycles",
-                "--package-cycles",
-                "--boundary-violations",
-                "--policy-violations",
-            ])
-        );
-        assert_eq!(
-            architecture(true, false, false),
-            structure(&[
-                "fallow",
-                "dead-code",
-                "--circular-deps",
-                "--re-export-cycles",
-                "--package-cycles",
-            ])
-        );
-        assert_eq!(
-            architecture(false, true, false),
-            structure(&["fallow", "dead-code", "--boundary-violations"])
-        );
-        assert_eq!(
-            architecture(false, false, true),
-            structure(&["fallow", "dead-code", "--policy-violations"])
-        );
-        assert!(
-            Cli::try_parse_from([
-                "fallow",
-                "architecture",
-                "--cycles",
-                "--boundaries",
-                "--policy"
-            ])
-            .is_ok()
-        );
     }
 
     /// The high-value and coarse admin commands each get a distinct telemetry
@@ -1683,9 +1627,12 @@ mod tests {
             .filter_map(|arg| arg.get_long().map(|long| format!("--{long}")))
             .collect();
 
-        for flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.iter() {
+        for flag in fallow_types::issue_meta::ISSUE_KIND_META
+            .iter()
+            .filter_map(|row| row.hosts.cli.binding())
+        {
             assert!(
-                cli_flags.contains(*flag),
+                cli_flags.contains(flag),
                 "registry filter flag {flag} is missing from dead-code clap args"
             );
         }

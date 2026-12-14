@@ -190,6 +190,11 @@ pub(super) fn run_dead_code_in_context(
             baseline,
             unscoped_keys: _,
         } = finished;
+        // Combined runs and explicit host selectors can request architecture.
+        // Match the shared baseline before narrowing the default report.
+        if run.command() == fallow_config::CommandKind::DeadCode && !options.filters.any_active() {
+            results.exclude_architecture();
+        }
         let finding_id_query = finding_id_trace.map(|mut trace| {
             trace.end_stage(&mut results);
             trace.finish(

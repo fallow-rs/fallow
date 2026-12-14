@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use crate::host_capabilities::HostCapability::{LegacyAlias, Supported, Unavailable};
+use crate::host_capabilities::HostCapability::{Supported, Unavailable};
 pub use crate::host_capabilities::{HostCapabilities, HostCapability};
 pub use crate::rule_id::{ALL_RULES, RuleId};
 use crate::suppress::IssueKind;
@@ -40,10 +40,8 @@ pub struct IssueKindMeta {
     pub label: &'static str,
     /// Canonical `[rules]` key when the issue is configurable.
     pub config_key: Option<&'static str>,
-    /// Dead-code CLI filter flag, when one exists. For an architecture issue
-    /// type this is the deprecated `fallow dead-code` alias that MCP
-    /// `issue_types` and the dead-code filters still accept; see
-    /// [`IssueKindMeta::architecture_flag`] for the current form.
+    /// Internal filter key for the CLI, API and MCP. For architecture
+    /// selectors, use [`IssueKindMeta::architecture_flag`] on the CLI.
     pub filter_flag: Option<&'static str>,
     /// MCP `issue_types` selector, when this issue can be selected there.
     pub mcp_issue_type: Option<&'static str>,
@@ -588,7 +586,7 @@ pub const ISSUE_KIND_META: &[IssueKindMeta] = &[
     IssueKindMeta {
         rule_id: RuleId::CircularDependency,
         hosts: HostCapabilities {
-            cli: LegacyAlias("--circular-deps"),
+            cli: Unavailable("architecture"),
             api: Supported("circular_deps"),
             mcp: Supported("circular-deps"),
             lsp: Supported("circular-dependency"),
@@ -609,7 +607,7 @@ pub const ISSUE_KIND_META: &[IssueKindMeta] = &[
     IssueKindMeta {
         rule_id: RuleId::ReExportCycle,
         hosts: HostCapabilities {
-            cli: LegacyAlias("--re-export-cycles"),
+            cli: Unavailable("architecture"),
             api: Supported("re_export_cycles"),
             mcp: Supported("re-export-cycles"),
             lsp: Supported("re-export-cycle"),
@@ -630,7 +628,7 @@ pub const ISSUE_KIND_META: &[IssueKindMeta] = &[
     IssueKindMeta {
         rule_id: RuleId::PackageCycle,
         hosts: HostCapabilities {
-            cli: LegacyAlias("--package-cycles"),
+            cli: Unavailable("architecture"),
             api: Supported("package_cycles"),
             mcp: Supported("package-cycles"),
             lsp: Supported("package-cycle"),
@@ -651,7 +649,7 @@ pub const ISSUE_KIND_META: &[IssueKindMeta] = &[
     IssueKindMeta {
         rule_id: RuleId::BoundaryViolation,
         hosts: HostCapabilities {
-            cli: LegacyAlias("--boundary-violations"),
+            cli: Unavailable("architecture"),
             api: Supported("boundary_violations"),
             mcp: Supported("boundary-violations"),
             lsp: Supported("boundary-violation"),
@@ -672,7 +670,7 @@ pub const ISSUE_KIND_META: &[IssueKindMeta] = &[
     IssueKindMeta {
         rule_id: RuleId::BoundaryCoverage,
         hosts: HostCapabilities {
-            cli: LegacyAlias("--boundary-violations"),
+            cli: Unavailable("architecture"),
             api: Supported("boundary_violations"),
             mcp: Unavailable("shared-filter"),
             lsp: Unavailable("no-diagnostic"),
@@ -693,7 +691,7 @@ pub const ISSUE_KIND_META: &[IssueKindMeta] = &[
     IssueKindMeta {
         rule_id: RuleId::BoundaryCallViolation,
         hosts: HostCapabilities {
-            cli: LegacyAlias("--boundary-violations"),
+            cli: Unavailable("architecture"),
             api: Supported("boundary_violations"),
             mcp: Unavailable("shared-filter"),
             lsp: Unavailable("no-diagnostic"),
@@ -714,7 +712,7 @@ pub const ISSUE_KIND_META: &[IssueKindMeta] = &[
     IssueKindMeta {
         rule_id: RuleId::PolicyViolation,
         hosts: HostCapabilities {
-            cli: LegacyAlias("--policy-violations"),
+            cli: Unavailable("architecture"),
             api: Supported("policy_violations"),
             mcp: Supported("policy-violations"),
             lsp: Supported("policy-violation"),
@@ -1741,11 +1739,11 @@ pub use results::ISSUE_RESULT_META;
 pub static KNOWN_ISSUE_KIND_NAMES: LazyLock<Vec<&'static str>> =
     LazyLock::new(known_issue_kind_names_from_meta);
 
-/// CLI filter flags on `fallow dead-code` that scope output to one issue family.
+/// Internal filter keys for the shared analysis, including architecture.
 pub static DEAD_CODE_FILTER_FLAGS: LazyLock<Vec<&'static str>> =
     LazyLock::new(dead_code_filter_flags_from_meta);
 
-/// MCP issue selector names mapped to dead-code CLI flags.
+/// MCP issue selector names mapped to shared analysis filter keys.
 pub static MCP_ISSUE_TYPE_FLAGS: LazyLock<Vec<(&'static str, &'static str)>> =
     LazyLock::new(mcp_issue_type_flags_from_meta);
 

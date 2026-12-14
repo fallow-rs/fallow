@@ -134,10 +134,21 @@ mod precision {
     }
 
     fn check_precision(ledger: &Ledger, command: &str, rule: &str, args: &[&str]) {
-        let row = ledger
-            .rows
-            .iter()
-            .find(|row| row.command == command && row.rule == rule && row.args == args)
+        let measurement = |source: &str| {
+            ledger
+                .rows
+                .iter()
+                .find(|row| row.command == source && row.rule == rule && row.args == args)
+        };
+        // The v3 ledger records architecture rules under the command that measured them.
+        let row = measurement(command)
+            .or_else(|| {
+                if command == "architecture" {
+                    measurement("dead-code")
+                } else {
+                    None
+                }
+            })
             .unwrap_or_else(|| panic!("No measurement for {command} {args:?} {rule}"));
         let mut judged = 0;
         let mut findings = 0;

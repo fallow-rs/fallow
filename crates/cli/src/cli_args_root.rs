@@ -579,16 +579,14 @@ pub struct Cli {
     /// Run only the specified analyses in bare combined mode (comma-separated).
     ///
     /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
-    /// `--only architecture` runs the dead-code analysis and reports only
-    /// import cycles, boundary violations and policy violations.
+    /// Use `--only architecture` for cycles, boundaries and policy rules.
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub only: Vec<AnalysisKind>,
 
     /// Skip the specified analyses in bare combined mode (comma-separated).
     ///
     /// Values: `dead-code` (alias `check`), `dupes`, `health`, `architecture`.
-    /// `--skip architecture` removes import cycles, boundary violations and
-    /// policy violations from the dead-code section.
+    /// Use `--skip architecture` to omit cycles, boundaries and policy rules.
     #[arg(long, value_delimiter = ',', help_heading = "Scope")]
     pub skip: Vec<AnalysisKind>,
 

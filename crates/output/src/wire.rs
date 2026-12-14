@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use fallow_types::identity::fnv1a64_parts;
-use fallow_types::issue_meta::{issue_meta_by_code, result_issue_metas};
+use fallow_types::issue_meta::result_issue_metas;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -272,14 +272,47 @@ fn split_architecture(root: &mut Object) {
         return;
     };
     let mut section = Object::new();
-    for meta in result_issue_metas().filter(|m| {
-        issue_meta_by_code(m.code)
-            .and_then(|kind| kind.architecture_flag())
-            .is_some()
-    }) {
-        if let Some(rows) = check.shift_remove(meta.result_key) {
-            section.insert(meta.result_key.into(), rows);
+    let mut summary = Object::new();
+    let mut total = 0;
+    for &key in crate::ARCHITECTURE_RESULT_KEYS {
+        if let Some(rows) = check.shift_remove(key) {
+            total += rows.as_array().map_or(0, Vec::len);
+            section.insert(key.into(), rows);
         }
+        if let Some(count) = check
+            .get_mut("summary")
+            .and_then(|s| s.as_object_mut())
+            .and_then(|s| s.shift_remove(key))
+        {
+            summary.insert(key.into(), count);
+        }
+    }
+    if let Some(count) = check.get_mut("total_issues") {
+        *count = json!(
+            count
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_sub(total as u64)
+        );
+        section.insert("total_issues".into(), json!(total));
+        summary.insert("total_issues".into(), json!(total));
+        let remaining = count.clone();
+        if let Some(summary) = check.get_mut("summary") {
+            summary["total_issues"] = remaining;
+        }
+    }
+    section.insert("summary".into(), Value::Object(summary));
+    if let Some(meta) = root.get_mut("_meta").and_then(Value::as_object_mut)
+        && let Some(rules) = meta
+            .get_mut("dead_code")
+            .and_then(|m| m.get_mut("rules"))
+            .and_then(Value::as_object_mut)
+    {
+        let mut architecture = crate::architecture_meta();
+        architecture
+            .rules
+            .retain(|rule, _| rules.remove(rule).is_some());
+        meta.insert("architecture".into(), json!(architecture));
     }
     root.insert("architecture".into(), Value::Object(section));
 }
@@ -526,19 +559,54 @@ fn restore_sections(root: &mut Object) -> Result<(), String> {
             .get_mut("dead_code")
             .and_then(Value::as_object_mut)
             .ok_or("architecture section without analysis")?;
-        for meta in result_issue_metas() {
-            if let Some(Value::Array(rows)) = architecture.get(meta.result_key)
-                && !rows.is_empty()
+        restore_architecture(check, architecture)?;
+    }
+    Ok(())
+}
+
+// Saved renderers validate the total of the shared analysis. Validate the
+// architecture count first so errors in the two sections cannot cancel.
+fn restore_architecture(check: &mut Object, mut architecture: Object) -> Result<(), String> {
+    let mut actual = 0;
+    for meta in result_issue_metas() {
+        let key = meta.result_key;
+        if !crate::ARCHITECTURE_RESULT_KEYS.contains(&key) {
+            if architecture
+                .get(key)
+                .and_then(Value::as_array)
+                .is_some_and(|rows| !rows.is_empty())
             {
-                if issue_meta_by_code(meta.code)
-                    .and_then(|kind| kind.architecture_flag())
-                    .is_none()
-                {
-                    return Err(format!("unexpected architecture rule {}", meta.code));
-                }
-                check.insert(meta.result_key.into(), Value::Array(rows.clone()));
+                return Err(format!("unexpected architecture rule {}", meta.code));
             }
+            continue;
         }
+        if check
+            .get(key)
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
+        {
+            return Err(format!("unexpected dead-code rule {}", meta.code));
+        }
+        if let Some(Value::Array(rows)) = architecture.shift_remove(key) {
+            actual += rows.len();
+            check.insert(key.into(), Value::Array(rows));
+        }
+        if let Some(count) = architecture.get("summary").and_then(|s| s.get(key)) {
+            check.entry("summary").or_insert_with(|| json!({}))[key] = count.clone();
+        }
+    }
+    // Earlier v4 reports carry the aggregate total in dead_code.
+    if let Some(total) = architecture.get("total_issues") {
+        if total.as_u64() != Some(actual as u64) {
+            return Err("saved architecture total_issues does not match the findings".into());
+        }
+        let combined = check
+            .get("total_issues")
+            .and_then(Value::as_u64)
+            .and_then(|n| n.checked_add(actual as u64))
+            .ok_or("invalid dead_code total_issues")?;
+        check.insert("total_issues".into(), json!(combined));
+        check.entry("summary").or_insert_with(|| json!({}))["total_issues"] = json!(combined);
     }
     Ok(())
 }

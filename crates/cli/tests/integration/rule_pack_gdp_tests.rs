@@ -171,15 +171,9 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
     )
     .expect("write scoped suppression");
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
-        &[
-            "--policy-violations",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-cache",
-        ],
+        &["--policy", "--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 1, "error rule must fail CI: {}", output.stderr);
     let report = crate::common::parse_analysis(&output);
@@ -220,10 +214,10 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
     assert_eq!(retained["severity"], "warn");
     let id = retained["finding_id"].as_str().expect("finding ID");
     let filtered = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &[
-            "--policy-violations",
+            "--policy",
             "--format",
             "json",
             "--quiet",
@@ -245,15 +239,9 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
     let dir = tempfile::tempdir().expect("create fixture");
     write_gdp_project(dir.path());
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
-        &[
-            "--policy-violations",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-cache",
-        ],
+        &["--policy", "--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     let report = crate::common::parse_analysis(&output);
@@ -295,7 +283,7 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
             .expect("description")
             .contains("src/auth/project.ts")
     );
-    let human = run_fallow_in_root("dead-code", dir.path(), &["--policy-violations", "--quiet"]);
+    let human = run_fallow_in_root("architecture", dir.path(), &["--policy", "--quiet"]);
     assert_eq!(human.code, 1, "stderr: {}", human.stderr);
     assert!(human.stdout.contains("gdp/delete-owner"));
     assert!(human.stdout.contains("CanDeleteProject"));

@@ -1,65 +1,27 @@
-//! The stderr warning of a deprecated option.
-//!
-//! The `fallow dead-code` options for the architecture issue types are
-//! deprecated. They still select the findings, and each one prints one
-//! warning that names the replacement. `--quiet` removes the warning.
+//! Migration errors for architecture selectors removed from dead code.
 
-use std::path::Path;
-
-use crate::common::{CommandOutput, run_fallow_in_root};
-
-/// A project with one import cycle between two files.
-fn cycle_project() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    let write = |rel: &str, body: &str| {
-        let path = root.join(rel);
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
-        std::fs::write(path, body).expect("write file");
-    };
-    write(
-        "package.json",
-        r#"{ "name": "cycle-project", "private": true, "main": "src/index.ts" }"#,
-    );
-    write(
-        "src/index.ts",
-        "import { a } from './a';\nconsole.log(a);\n",
-    );
-    write(
-        "src/a.ts",
-        "import { b } from './b';\nexport const a = b + 1;\n",
-    );
-    write(
-        "src/b.ts",
-        "import { a } from './a';\nexport const b = 1;\nexport const c = () => a;\n",
-    );
-    dir
-}
-
-fn run(command: &str, root: &Path, args: &[&str]) -> CommandOutput {
-    let mut full = vec!["--no-cache", "--format", "json"];
-    full.extend_from_slice(args);
-    run_fallow_in_root(command, root, &full)
-}
-
-const CIRCULAR_WARNING: &str = "warning: `fallow dead-code --circular-deps` is deprecated and will be removed in the next major; use `fallow architecture --cycles`.";
+use crate::common::{parse_json, run_fallow_raw};
 
 #[test]
-fn a_deprecated_option_prints_one_warning_and_still_selects_its_findings() {
-    let dir = cycle_project();
-    let output = run("dead-code", dir.path(), &["--circular-deps"]);
-    assert_eq!(
-        output.stderr.matches(CIRCULAR_WARNING).count(),
-        1,
-        "stderr: {}",
-        output.stderr
-    );
-    let json: serde_json::Value = serde_json::from_str(&output.stdout).expect("json stdout");
-    assert!(
-        json["findings"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["rule"] == "circular-dependency")),
-        "{}",
-        output.stdout
-    );
+fn removed_architecture_flags_name_the_replacement() {
+    for (flag, replacement) in [
+        ("--circular-deps", "--cycles"),
+        ("--re-export-cycles", "--cycles"),
+        ("--package-cycles", "--cycles"),
+        ("--boundary-violations", "--boundaries"),
+        ("--policy-violations", "--policy"),
+    ] {
+        let expected = format!("fallow architecture {replacement}");
+        let human = run_fallow_raw(&["dead-code", flag]);
+        assert_eq!(human.code, 2);
+        assert!(human.stderr.contains(&expected), "{}", human.stderr);
+        let machine = run_fallow_raw(&["--format", "json", "dead-code", "--quiet", flag]);
+        assert_eq!(machine.code, 2);
+        let error = parse_json(&machine);
+        assert_eq!(error["exit_code"], 2);
+        assert!(
+            error["message"].as_str().unwrap().contains(&expected),
+            "{error}"
+        );
+    }
 }

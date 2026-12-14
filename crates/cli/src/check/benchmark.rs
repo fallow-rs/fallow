@@ -10,7 +10,10 @@ pub fn benchmark_dead_code_json(
     let run =
         crate::cli_production::benchmark_run(root, fallow_config::CommandKind::DeadCode, threads)?;
     let dead_code = crate::cli_production::dead_code_runnable(&run, OutputFormat::Json)?;
-    let filters = IssueFilters::default();
+    let filters = IssueFilters {
+        architecture_selection: ArchitectureSelection::Exclude,
+        ..IssueFilters::default()
+    };
     let trace_opts = TraceOptions {
         trace_export: None,
         trace_file: None,

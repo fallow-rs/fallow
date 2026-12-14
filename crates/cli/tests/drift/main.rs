@@ -412,7 +412,7 @@ fn i1_check_output_equals_dead_code_output() {
 
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
-fn i14_architecture_findings_equal_dead_code_structure_filters() {
+fn i14_architecture_and_dead_code_have_distinct_rules() {
     run_invariant("I14", |model| {
         let project = Project::new_without_git(model, true);
         for grouped in [false, true] {
@@ -424,22 +424,13 @@ fn i14_architecture_findings_equal_dead_code_structure_filters() {
             let mut architecture_args = vec!["architecture".to_string()];
             architecture_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
             let architecture = run_cli(&project.root, &architecture_args);
-            let mut structure_args: Vec<String> = [
-                "dead-code",
-                "--circular-deps",
-                "--re-export-cycles",
-                "--package-cycles",
-                "--boundary-violations",
-                "--policy-violations",
-            ]
-            .map(str::to_string)
-            .to_vec();
-            structure_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
-            let structure_flags = run_cli(&project.root, &structure_args);
-            cli_envelope(&structure_flags);
-            project.explain(invariants::i14_architecture_identical(
+            let mut dead_args = vec!["dead-code".to_owned()];
+            dead_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
+            let dead_code = run_cli(&project.root, &dead_args);
+            cli_envelope(&dead_code);
+            project.explain(invariants::i14_separate_reports(
                 &architecture,
-                &structure_flags,
+                &dead_code,
                 grouped,
             ))?;
         }
@@ -2188,7 +2179,12 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
     let rows: Vec<(String, KeySet, KeySet)> = Analysis::ALL
         .into_iter()
         .zip([
-            sections.dead_code.clone(),
+            sections
+                .dead_code
+                .iter()
+                .filter(|key| !fallow_output::ARCHITECTURE_RESULT_KEYS.contains(&key.kind.as_str()))
+                .cloned()
+                .collect(),
             sections.dupes.clone(),
             sections.health.clone(),
         ])

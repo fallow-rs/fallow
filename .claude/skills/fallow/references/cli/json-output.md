@@ -215,7 +215,7 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
 
 Each section (`dead_code`, `architecture`, `dupes`, `health`) carries the `schema_version` of its standalone envelope. The root `schema_version` changes only when a root field changes.
 
-Use `--only` or `--skip` to control which analyses are included in the combined output. The `architecture` value selects the import cycles, boundary violations and policy violations of the dead-code analysis: `--only architecture` reports only them, and `--skip architecture` removes them. Human output shows them in an "Architecture" category after the other dead-code categories, with and without `--quiet`, and also with `--group-by` and `--summary`. Use `--coverage` and `--coverage-root` to feed Istanbul coverage data to the embedded health analysis for exact CRAP scoring.
+Use `--only` or `--skip` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only architecture` to select cycles, boundaries and policy violations. Use `--skip architecture` to omit them. Use `--coverage` and `--coverage-root` to feed Istanbul coverage data to the embedded health analysis for exact CRAP scoring.
 
 With `--score`, the combined output's `health` section includes a `health_score` object (same schema as `health --score`). With `--trend`, it includes a `health_trend` object comparing against the most recent saved snapshot. With `--save-snapshot`, a vital signs snapshot is persisted for future trend comparisons.
 

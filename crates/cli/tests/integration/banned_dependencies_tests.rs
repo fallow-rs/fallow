@@ -20,16 +20,9 @@ fn write(root: &Path, rel: &str, content: &str) {
     std::fs::write(path, content).expect("write fixture file");
 }
 
-fn run_policy_json(root: &Path, extra: &[&str]) -> (CommandOutput, Value) {
-    let mut args = vec![
-        "--policy-violations",
-        "--format",
-        "json",
-        "--quiet",
-        "--no-cache",
-    ];
-    args.extend_from_slice(extra);
-    let out = run_fallow_in_root("dead-code", root, &args);
+fn run_policy_json(root: &Path) -> (CommandOutput, Value) {
+    let args = ["--policy", "--format", "json", "--quiet", "--no-cache"];
+    let out = run_fallow_in_root("architecture", root, &args);
     let json = parse_analysis(&out);
     (out, json)
 }
@@ -99,7 +92,7 @@ fn detects_manifest_sections_aliases_and_all_source_import_forms() {
     let root = dir.path();
     write_manifest_and_source_fixture(root);
 
-    let (out, json) = run_policy_json(root, &[]);
+    let (out, json) = run_policy_json(root);
     assert_eq!(out.code, 1, "bannedDependencies default severity is error");
 
     // No rule-packs-not-configured diagnostic when bannedDependencies is active.
@@ -312,7 +305,7 @@ export const x = [_, fp];
 "#,
     );
 
-    let (out, json) = run_policy_json(root, &[]);
+    let (out, json) = run_policy_json(root);
     assert_eq!(out.code, 1);
 
     let items: Vec<(&str, &str, &str)> = json["policy_violations"]
@@ -396,7 +389,7 @@ export const keep = [utc, S3];
 ",
     );
 
-    let (out, json) = run_policy_json(root, &["--stale-suppressions"]);
+    let (out, json) = run_policy_json(root);
     assert_eq!(out.code, 1);
 
     let violations = json["policy_violations"].as_array().unwrap();
@@ -406,6 +399,19 @@ export const keep = [utc, S3];
     assert_eq!(violations[0]["matched"], "moment");
 
     // Neither the consumed suppressions nor the dormant `disabled-pkg` suppression is stale.
+    let dead = run_fallow_in_root(
+        "dead-code",
+        root,
+        &[
+            "--stale-suppressions",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ],
+    );
+    assert_eq!(dead.code, 0, "{}", dead.stderr);
+    let json = parse_analysis(&dead);
     let stale = json["stale_suppressions"].as_array().unwrap();
     assert!(
         stale.is_empty(),
@@ -468,7 +474,7 @@ reason = "Dotted key in TOML."
     );
     write(root, "src/index.ts", "export const ok = 1;\n");
 
-    let (out, json) = run_policy_json(root, &[]);
+    let (out, json) = run_policy_json(root);
     assert_eq!(out.code, 1);
 
     let violations = json["policy_violations"].as_array().unwrap();
@@ -650,7 +656,7 @@ fn rejects_invalid_banned_dependencies_configs() {
         let root = dir.path();
         write(root, ".fallowrc.json", config_json);
         write(root, "package.json", r#"{"name": "app", "private": true}"#);
-        let out = run_fallow_in_root("dead-code", root, &["--format", "json", "--no-cache"]);
+        let out = run_fallow_in_root("architecture", root, &["--format", "json", "--no-cache"]);
         assert_eq!(
             out.code, 2,
             "expected exit 2 for {config_json}, got code {} stdout={} stderr={}",
@@ -714,7 +720,7 @@ fn detects_resolve_subpaths_options_alias_severity_and_guard_non_workspace_manif
     let root = dir.path();
     write_resolve_and_alias_fixture(root);
 
-    let (out, json) = run_policy_json(root, &[]);
+    let (out, json) = run_policy_json(root);
     assert_eq!(out.code, 1);
     let violations = json["policy_violations"].as_array().unwrap();
 

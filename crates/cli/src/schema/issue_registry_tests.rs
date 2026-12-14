@@ -1,7 +1,7 @@
 //! Tests that the issue registry rows agree with what the commands do.
 
 use clap::CommandFactory;
-use fallow_types::suppress::DEAD_CODE_FILTER_FLAGS;
+use fallow_types::issue_meta::ISSUE_KIND_META;
 use rustc_hash::FxHashSet;
 
 use super::build_cli_schema;
@@ -45,29 +45,6 @@ fn unused_catalog_entry_row_gives_the_yaml_suppression_comment() {
     );
 }
 
-/// `fallow dead-code` still reports the import-cycle, boundary and policy
-/// findings until the next major version, so their rows say so next to
-/// `command: architecture`.
-#[test]
-fn architecture_rows_name_the_deprecated_dead_code_form() {
-    for id in [
-        "circular-dependency",
-        "re-export-cycle",
-        "package-cycle",
-        "boundary-violation",
-        "boundary-coverage",
-        "boundary-call-violation",
-        "policy-violation",
-    ] {
-        let row = issue_row(id);
-        let note = row["note"].as_str().unwrap_or_default();
-        assert!(
-            note.contains("`fallow dead-code`"),
-            "{id} note must name the deprecated `fallow dead-code` form: {row}"
-        );
-    }
-}
-
 /// Filter flags in the manifest must exist on the live clap command,
 /// and the shared dead-code filter-flag list must be fully represented.
 #[test]
@@ -78,12 +55,15 @@ fn filter_flags_exist_on_live_clap_commands() {
     let health_flags = subcommand_flags("health");
     let architecture_flags = subcommand_flags("architecture");
 
+    let registered: FxHashSet<_> = ISSUE_KIND_META
+        .iter()
+        .filter_map(|row| row.hosts.cli.binding())
+        .collect();
     let mut seen_dead_code_filters: FxHashSet<&str> = FxHashSet::default();
     for row in rows {
         let Some(flag) = row["filter_flag"].as_str() else {
             continue;
         };
-        let dead_code_flag = row["deprecated_filter_flag"].as_str().unwrap_or(flag);
         match row["command"].as_str().unwrap() {
             "architecture" => {
                 assert!(
@@ -91,21 +71,10 @@ fn filter_flags_exist_on_live_clap_commands() {
                     "row {} filter_flag {flag} does not exist on the architecture subcommand",
                     row["id"]
                 );
-                assert!(
-                    dead_code_flags.contains(dead_code_flag),
-                    "row {} deprecated_filter_flag {dead_code_flag} does not exist on the dead-code subcommand",
-                    row["id"]
-                );
-                seen_dead_code_filters.insert(
-                    DEAD_CODE_FILTER_FLAGS
-                        .iter()
-                        .find(|f| **f == dead_code_flag)
-                        .unwrap(),
-                );
             }
             "dead-code" => {
                 assert!(
-                    DEAD_CODE_FILTER_FLAGS.contains(&flag),
+                    registered.contains(flag),
                     "row {} filter_flag {flag} is not in the shared DEAD_CODE_FILTER_FLAGS list",
                     row["id"]
                 );
@@ -114,8 +83,7 @@ fn filter_flags_exist_on_live_clap_commands() {
                     "row {} filter_flag {flag} does not exist on the dead-code subcommand",
                     row["id"]
                 );
-                seen_dead_code_filters
-                    .insert(DEAD_CODE_FILTER_FLAGS.iter().find(|f| **f == flag).unwrap());
+                seen_dead_code_filters.insert(flag);
             }
             "health" => {
                 assert!(
@@ -127,7 +95,7 @@ fn filter_flags_exist_on_live_clap_commands() {
             other => panic!("unexpected filter_flag on command {other}"),
         }
     }
-    for flag in DEAD_CODE_FILTER_FLAGS.iter() {
+    for flag in &registered {
         assert!(
             seen_dead_code_filters.contains(flag),
             "shared filter flag {flag} is not represented by any issue_types row"
@@ -137,8 +105,6 @@ fn filter_flags_exist_on_live_clap_commands() {
 
 #[test]
 fn dead_code_selectors_match_the_host_matrix() {
-    use fallow_types::issue_meta::ISSUE_KIND_META;
-
     let declared: FxHashSet<_> = ISSUE_KIND_META
         .iter()
         .filter_map(|row| row.hosts.cli.binding())

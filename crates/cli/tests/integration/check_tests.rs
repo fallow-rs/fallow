@@ -120,7 +120,7 @@ fn boundary_violation_project(with_unrelated_override: bool) -> tempfile::TempDi
 }
 
 const BOUNDARY_FAIL_ARGS: &[&str] = &[
-    "--boundary-violations",
+    "--boundaries",
     "--fail-on-issues",
     "--no-cache",
     "--format",
@@ -131,7 +131,7 @@ const BOUNDARY_FAIL_ARGS: &[&str] = &[
 #[test]
 fn boundary_violation_fails_on_issues_with_unrelated_override() {
     let dir = boundary_violation_project(true);
-    let output = run_fallow_in_root("dead-code", dir.path(), BOUNDARY_FAIL_ARGS);
+    let output = run_fallow_in_root("architecture", dir.path(), BOUNDARY_FAIL_ARGS);
     let json = crate::common::parse_analysis(&output);
     assert_eq!(
         json["boundary_violations"].as_array().map(Vec::len),
@@ -2656,13 +2656,13 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
 }
 
 /// Issue #2366: the carrier is unconditional, so a combined run that drops the
-/// `check` section still reports what its analyses recorded. `--skip check`
+/// `check` section still reports what its analyses recorded. `--skip check,architecture`
 /// and `--only health` both still run a dead-code analyze pass, which is what
 /// records the analysis-stage kinds and warns on stderr.
 #[test]
 fn combined_json_carries_workspace_diagnostics_without_a_check_section() {
     for section_flags in [
-        ["--skip", "check"].as_slice(),
+        ["--skip", "check,architecture"].as_slice(),
         ["--only", "health"].as_slice(),
     ] {
         let mut args = vec!["--format", "json", "--quiet", "--no-cache"];

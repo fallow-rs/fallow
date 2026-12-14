@@ -1,14 +1,14 @@
 # `architecture`: Cycles, Boundaries and Policy Rules
 
-Reports circular dependencies, re-export cycles, package cycles, boundary violations (with boundary coverage and forbidden calls) and rule-pack policy violations. The command runs the `dead-code` analysis with these issue types selected. The JSON output has `kind: "architecture"` (with `--group-by`: `architecture-grouped`) and its own `schema_version`. The arrays, finding ids, actions, exit codes, gate outcomes and baselines are the same as on `dead-code`. A saved baseline keeps `kind: "dead-code"`. `fallow report --from` renders a saved architecture envelope in every format. The global scope and output flags (`--format`, `--changed-since`, `--workspace`, `--baseline`, `--save-baseline`) work as on `dead-code`.
+Run `fallow architecture` for import cycles, boundaries and rule packs. Its JSON report has `kind: "architecture"` or `"architecture-grouped"`. Use `fallow report --from` to render a saved report.
 
-`fallow dead-code` still reports these findings by default until the next major version. Its `--circular-deps`, `--re-export-cycles`, `--package-cycles`, `--boundary-violations` and `--policy-violations` flags are deprecated aliases. `fallow architecture` reports only part of the issue types, so `--fail-on-stale-baseline` does not gate on it, with any baseline. A baseline that `fallow architecture --save-baseline` writes lists only the architecture findings, and `fallow dead-code` warns when it reads such a baseline.
+The `dead-code` command excludes these findings. To check both sets of rules, run bare `fallow` or run both commands. Both commands read the `deadCode` baseline section. An unfiltered `dead-code --save-baseline` saves both sets of keys. The `architecture` command saves only the selected keys and does not enforce the stale baseline gate.
 
 | Flag | Selects |
 |---|---|
-| `--cycles` | Circular dependencies, re-export cycles and package cycles (`dead-code --circular-deps --re-export-cycles --package-cycles`) |
-| `--boundaries` | Boundary violations, boundary coverage and forbidden calls (`dead-code --boundary-violations`) |
-| `--policy` | Rule-pack policy violations (`dead-code --policy-violations`) |
+| `--cycles` | Circular dependencies, re-export cycles and package cycles |
+| `--boundaries` | Boundary violations, boundary coverage and forbidden calls |
+| `--policy` | Rule-pack policy violations |
 | `--file <PATH>` | Only report findings in these files |
 | `--finding-id <ID>` | Only report the findings with these ids |
 

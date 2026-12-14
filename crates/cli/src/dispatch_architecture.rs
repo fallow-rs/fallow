@@ -1,9 +1,7 @@
 //! Architecture selector composition and inventory format validation.
 use super::*;
 
-/// Destructure the `Command::Architecture` arm and forward to `dispatch_check`
-/// with the architecture issue types selected. The analysis, the JSON envelope
-/// and the finding ids are the ones `dead-code` produces for the same filters.
+/// Run the shared analysis with the requested architecture filters.
 pub(super) fn dispatch_architecture_command(
     command: Command,
     dispatch: &DispatchContext<'_>,
@@ -84,8 +82,7 @@ pub(super) fn dispatch_architecture_command(
     )
 }
 
-/// Map the `fallow architecture` filter flags onto the `dead-code` filter flags
-/// they stand for. No flag selects every architecture issue type.
+/// With no selector, report every architecture finding.
 #[cfg(test)]
 pub fn architecture_issue_filters(cycles: bool, boundaries: bool, policy: bool) -> IssueFilters {
     architecture_inventory_filters(cycles, boundaries, policy, false)

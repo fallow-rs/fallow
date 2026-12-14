@@ -840,25 +840,25 @@
       "section": "issue-types",
       "row": "boundary-call-violation",
       "column": "Description",
-      "seed": "Zoned file calls a callee its zone forbids; Requires boundaries.calls.forbidden patterns. `fallow dead-code` also reports this finding until the next major version."
+      "seed": "Zoned file calls a callee its zone forbids; Requires boundaries.calls.forbidden patterns."
     },
     {
       "section": "issue-types",
       "row": "boundary-coverage",
       "column": "Description",
-      "seed": "Source file matches no configured architecture boundary zone; Requires boundaries.coverage.requireAllFiles. `fallow dead-code` also reports this finding until the next major version."
+      "seed": "Source file matches no configured architecture boundary zone; Requires boundaries.coverage.requireAllFiles."
     },
     {
       "section": "issue-types",
       "row": "boundary-violation",
       "column": "Description",
-      "seed": "Import crosses a configured architecture boundary; Requires configured boundary zones (boundaries config). `fallow dead-code` also reports this finding until the next major version."
+      "seed": "Import crosses a configured architecture boundary; Requires configured boundary zones (boundaries config)."
     },
     {
       "section": "issue-types",
       "row": "circular-dependency",
       "column": "Description",
-      "seed": "Circular dependency chain detected; `fallow dead-code` also reports this finding until the next major version."
+      "seed": "Circular dependency chain detected"
     },
     {
       "section": "issue-types",
@@ -1056,13 +1056,13 @@
       "section": "issue-types",
       "row": "package-cycle",
       "column": "Description",
-      "seed": "Two or more workspace packages import each other in a loop; Requires a workspace with two or more packages. `fallow dead-code` also reports this finding until the next major version."
+      "seed": "Two or more workspace packages import each other in a loop; Requires a workspace with two or more packages."
     },
     {
       "section": "issue-types",
       "row": "policy-violation",
       "column": "Description",
-      "seed": "Usage violates a configured rule-pack or bannedDependencies policy; Requires a configured rule pack (rulePacks config). `fallow dead-code` also reports this finding until the next major version."
+      "seed": "Usage violates a configured rule-pack or bannedDependencies policy; Requires a configured rule pack (rulePacks config)."
     },
     {
       "section": "issue-types",
@@ -1080,7 +1080,7 @@
       "section": "issue-types",
       "row": "re-export-cycle",
       "column": "Description",
-      "seed": "Two or more barrel files re-export from each other in a loop; `fallow dead-code` also reports this finding until the next major version."
+      "seed": "Two or more barrel files re-export from each other in a loop"
     },
     {
       "section": "issue-types",

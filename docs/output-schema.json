@@ -142,6 +142,10 @@
             "schema_version": {
               "const": 1
             },
+            "total_issues": {
+              "type": "integer",
+              "minimum": 0
+            },
             "findings": {
               "type": "array",
               "items": {
@@ -154,6 +158,7 @@
           },
           "required": [
             "schema_version",
+            "total_issues",
             "findings",
             "summary"
           ]
@@ -380,6 +385,10 @@
             "schema_version": {
               "const": 1
             },
+            "total_issues": {
+              "type": "integer",
+              "minimum": 0
+            },
             "findings": {
               "type": "array",
               "items": {
@@ -392,6 +401,7 @@
           },
           "required": [
             "schema_version",
+            "total_issues",
             "findings",
             "summary"
           ]
@@ -10129,7 +10139,7 @@
           ]
         },
         {
-          "description": "`fallow architecture --format json --group-by <mode>`. The grouped\ndead-code body with its own `schema_version`.",
+          "description": "`fallow architecture --format json --group-by <mode>`. Each group lists its architecture findings.",
           "allOf": [
             {
               "$ref": "#/definitions/ArchitectureGroupedOutput"
@@ -10288,7 +10298,7 @@
           ]
         },
         {
-          "description": "`fallow architecture --format json`. The dead-code body with its own\n`schema_version`: import cycles, boundary violations and rule-pack policy\nviolations.",
+          "description": "`fallow architecture --format json`. Reports import cycles, boundary violations and rule pack violations.",
           "allOf": [
             {
               "$ref": "#/definitions/ArchitectureOutput"
@@ -10308,7 +10318,7 @@
           ]
         },
         {
-          "description": "Bare `fallow --format json` (combined dead-code + dupes + health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `dupes`, and `health` subreports.",
+          "description": "Bare `fallow --format json` (combined dead code, architecture, duplication and health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `architecture`, `dupes` and `health` subreports.",
           "allOf": [
             {
               "$ref": "#/definitions/CombinedOutput"
@@ -14660,6 +14670,9 @@
             }
           ],
           "description": "`_meta` block for the dead-code section."
+        },
+        "architecture": {
+          "$ref": "#/definitions/Meta"
         }
       },
       "description": "Optional `_meta` block for [`CombinedOutput`]."
@@ -24552,6 +24565,10 @@
             "schema_version": {
               "const": 1
             },
+            "total_issues": {
+              "type": "integer",
+              "minimum": 0
+            },
             "findings": {
               "type": "array",
               "items": {
@@ -24564,6 +24581,7 @@
           },
           "required": [
             "schema_version",
+            "total_issues",
             "findings",
             "summary"
           ]
@@ -32983,7 +33001,7 @@
         "type_aware"
       ],
       "title": "fallow architecture --group-by <owner|directory|package|section> --format json",
-      "description": "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nThe body is the `CheckGroupedOutput` body of `fallow dead-code`: issues are partitioned into resolver buckets (CODEOWNERS team, directory prefix, workspace package, or GitLab CODEOWNERS section), and each bucket carries the same issue-array shape as `ArchitectureOutput`, plus per-group `key` / `owners` / `total_issues`."
+      "description": "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nEach group has a `key`, a `total_issues` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections."
     },
     "ArchitectureOutput": {
       "type": "object",
@@ -33193,7 +33211,7 @@
         "protocol_version",
         "type_aware"
       ],
-      "description": "Envelope emitted by `fallow architecture --format json`.\n\nThe body is the `CheckOutput` body of `fallow dead-code`: the same issue arrays, `summary`, `entry_points`, actions and `gate_outcomes`. The architecture arrays (`circular_dependencies`, `re_export_cycles`, `package_cycles`, `boundary_violations`, `boundary_coverage_violations`, `boundary_call_violations`, `policy_violations`) carry the findings. The combined and audit envelopes do not use this envelope; their `check` block stays `CheckOutput`.",
+      "description": "Envelope emitted by `fallow architecture --format json`.\n\nThe `findings` array contains cycles, boundary violations and rule pack violations. Combined and audit reports list these findings in `architecture`.",
       "title": "fallow architecture --format json"
     },
     "DependencyUsage": {
@@ -52983,6 +53001,247 @@
         "by_rule"
       ]
     },
+    "DeadCodeSectionSummary": {
+      "type": "object",
+      "properties": {
+        "total_issues": {
+          "type": "integer",
+          "description": "Total number of issues across all categories."
+        },
+        "prop_drilling_chains": {
+          "type": "integer",
+          "description": "Prop chains whose saved effective severity explicitly enforces error policy."
+        },
+        "thin_wrappers": {
+          "type": "integer",
+          "description": "Thin wrappers whose saved effective severity explicitly enforces error policy."
+        },
+        "duplicate_prop_shapes": {
+          "type": "integer",
+          "description": "Duplicate prop shapes whose saved effective severity explicitly enforces error policy."
+        },
+        "unused_files": {
+          "type": "integer",
+          "description": "Unused source files."
+        },
+        "unused_exports": {
+          "type": "integer",
+          "description": "Unused value exports."
+        },
+        "unused_types": {
+          "type": "integer",
+          "description": "Unused type exports."
+        },
+        "private_type_leaks": {
+          "type": "integer",
+          "description": "Public exports whose signature references same-file private types."
+        },
+        "deprecated_exports_in_use": {
+          "type": "integer",
+          "description": "Exports marked `@deprecated` that are still referenced."
+        },
+        "unused_dependencies": {
+          "type": "integer",
+          "description": "Combined count of unused entries across `dependencies`,\n`devDependencies`, and `optionalDependencies`. The per-section\nbreakdown lives in the individual issue arrays on `CheckOutput`."
+        },
+        "unused_enum_members": {
+          "type": "integer",
+          "description": "Unused enum members."
+        },
+        "unused_class_members": {
+          "type": "integer",
+          "description": "Unused class members."
+        },
+        "unused_namespace_members": {
+          "type": "integer",
+          "description": "Unused namespace members."
+        },
+        "unused_protected_class_members": {
+          "type": "integer",
+          "description": "Unused protected class members. Omitted when zero, because the rule\nis `off` by default."
+        },
+        "namespace_escapes": {
+          "type": "integer",
+          "description": "Namespace bindings that the code uses as a whole value. Omitted when\nzero, because the rule is `off` by default."
+        },
+        "test_only_exports": {
+          "type": "integer",
+          "description": "Exported values that only test-side files use. Omitted when zero,\nbecause the rule is `off` by default."
+        },
+        "low_signal_tests": {
+          "type": "integer",
+          "description": "Low-signal test findings. Omitted when zero, because the rule is `off`\nby default."
+        },
+        "unused_store_members": {
+          "type": "integer",
+          "description": "Unused store members."
+        },
+        "unprovided_injects": {
+          "type": "integer",
+          "description": "Vue/Svelte injects whose key is provided nowhere in the project."
+        },
+        "unrendered_components": {
+          "type": "integer",
+          "description": "Vue/Svelte components reachable but rendered nowhere in the project."
+        },
+        "unused_component_props": {
+          "type": "integer",
+          "description": "Vue, Svelte, or React props referenced nowhere inside their own component."
+        },
+        "absent_component_props": {
+          "type": "integer",
+          "description": "Optional consumed props omitted by known reachable callers, for manual review."
+        },
+        "constant_parameters": {
+          "type": "integer",
+          "description": "Parameters that each visible call passes in one way, for manual review.\nAbsent while zero, so a run with the opt-in rule off keeps its shape."
+        },
+        "unused_component_emits": {
+          "type": "integer",
+          "description": "Vue `<script setup>` emits emitted nowhere inside their own SFC."
+        },
+        "unused_component_inputs": {
+          "type": "integer",
+          "description": "Angular `@Input()` bindings referenced nowhere inside their own component."
+        },
+        "unused_component_outputs": {
+          "type": "integer",
+          "description": "Angular `@Output()` bindings emitted nowhere inside their own component."
+        },
+        "unused_svelte_events": {
+          "type": "integer",
+          "description": "Svelte components dispatching a custom event via `createEventDispatcher`\nwhose name is listened to nowhere in the project."
+        },
+        "unused_effect_layers": {
+          "type": "integer",
+          "description": "Effect layers composed only into layers that nothing uses."
+        },
+        "unused_tagged_errors": {
+          "type": "integer",
+          "description": "Effect tagged error classes that no code constructs or fails with."
+        },
+        "unproduced_catch_tags": {
+          "type": "integer",
+          "description": "`catchTag` handlers for a project tag that no code produces."
+        },
+        "unused_server_actions": {
+          "type": "integer",
+          "description": "Next.js Server Actions (exports of `\"use server\"` files) referenced by no\ncode in the project."
+        },
+        "unused_load_data_keys": {
+          "type": "integer",
+          "description": "SvelteKit `load()` and React Router / Remix `loader` return-object keys\nread by no consumer."
+        },
+        "unresolved_imports": {
+          "type": "integer",
+          "description": "Imports that could not be resolved against the project's module graph."
+        },
+        "unlisted_dependencies": {
+          "type": "integer",
+          "description": "Dependencies imported but absent from `package.json`."
+        },
+        "unlisted_binaries": {
+          "type": "integer",
+          "description": "Binaries that scripts or process calls run, but that no installed or\nlisted package provides."
+        },
+        "duplicate_exports": {
+          "type": "integer",
+          "description": "Same-named exports declared in more than one module."
+        },
+        "duplicate_export_aliases": {
+          "type": "integer",
+          "description": "Bindings that one module exports under two or more names."
+        },
+        "type_only_dependencies": {
+          "type": "integer",
+          "description": "Production dependencies only used via type-only imports (could be\ndevDependencies). Only populated in production mode."
+        },
+        "test_only_dependencies": {
+          "type": "integer",
+          "description": "Production dependencies only imported by test files (could be\ndevDependencies)."
+        },
+        "dev_dependencies_in_production": {
+          "type": "integer",
+          "description": "devDependencies imported by production source code with a runtime/value\nimport (should be promoted to dependencies)."
+        },
+        "stale_suppressions": {
+          "type": "integer",
+          "description": "Suppression comments that no longer match a finding."
+        },
+        "unused_catalog_entries": {
+          "type": "integer",
+          "description": "Unused pnpm-workspace catalog entries."
+        },
+        "empty_catalog_groups": {
+          "type": "integer",
+          "description": "Empty named catalog groups."
+        },
+        "unresolved_catalog_references": {
+          "type": "integer",
+          "description": "Workspace package.json catalog references the workspace catalogs\ndo not declare."
+        },
+        "unused_dependency_overrides": {
+          "type": "integer",
+          "description": "Package-manager overrides whose target package is not declared by any\nworkspace package and not present in the active readable lockfile."
+        },
+        "misconfigured_dependency_overrides": {
+          "type": "integer",
+          "description": "Package-manager overrides whose key or value cannot be parsed."
+        },
+        "invalid_client_exports": {
+          "type": "integer",
+          "description": "`\"use client\"` files that export a Next.js server-only / route-config name."
+        },
+        "mixed_client_server_barrels": {
+          "type": "integer",
+          "description": "Barrel files that re-export both a `\"use client\"` origin and a\nserver-only origin."
+        },
+        "misplaced_directives": {
+          "type": "integer",
+          "description": "Misplaced `\"use client\"` / `\"use server\"` directives written as\nexpression statements after a non-directive statement."
+        },
+        "route_collisions": {
+          "type": "integer",
+          "description": "Next.js App Router route files that resolve to the same URL within one\napp-root."
+        },
+        "dynamic_segment_name_conflicts": {
+          "type": "integer",
+          "description": "Sibling Next.js dynamic route segments at one position using different\nparam spellings."
+        },
+        "by_rule": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "total_issues",
+        "unused_files",
+        "unused_exports",
+        "unused_types",
+        "private_type_leaks",
+        "deprecated_exports_in_use",
+        "unused_dependencies",
+        "unused_enum_members",
+        "unused_class_members",
+        "unresolved_imports",
+        "unlisted_dependencies",
+        "duplicate_exports",
+        "type_only_dependencies",
+        "test_only_dependencies",
+        "dev_dependencies_in_production",
+        "stale_suppressions",
+        "unused_catalog_entries",
+        "empty_catalog_groups",
+        "unresolved_catalog_references",
+        "unused_dependency_overrides",
+        "misconfigured_dependency_overrides",
+        "by_rule"
+      ],
+      "description": "Per-category issue counts for dead-code analysis. Always present in\n`CheckOutput`; when `--summary` is used the individual issue arrays are\nomitted but this object stays populated."
+    },
     "DeadCodeSection": {
       "type": "object",
       "properties": {
@@ -53014,8 +53273,7 @@
           "description": "Entry-point totals per source, when the analysis recorded them."
         },
         "summary": {
-          "description": "Per-category finding counts.",
-          "$ref": "#/definitions/CheckSummary"
+          "$ref": "#/definitions/DeadCodeSectionSummary"
         },
         "shared_state": {
           "anyOf": [

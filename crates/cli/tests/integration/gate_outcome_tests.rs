@@ -1953,7 +1953,7 @@ fn a_comment_whose_findings_the_diff_filter_drops_still_says_the_gate_failed() {
     let (project, diff) = cycle_project_with_diff_of("src/index.ts");
     let root = project.path();
     let produced = run(&[
-        "dead-code",
+        "architecture",
         "--root",
         root.to_str().expect("utf8"),
         "--format",
@@ -2023,7 +2023,7 @@ fn a_comment_shows_the_cycle_whose_member_file_the_diff_touches() {
     let (project, diff) = cycle_project_with_diff_of("src/a.ts");
     let root = project.path();
     let produced = run(&[
-        "dead-code",
+        "architecture",
         "--root",
         root.to_str().expect("utf8"),
         "--format",

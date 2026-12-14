@@ -168,7 +168,9 @@ Environment: Apple M5 (10 cores), 32 GB RAM, macOS 26.4, Node v22.22.1, rustc 1.
 | vue/core | 522 | 109ms | 149.1 MB |
 | zod | 174 | 54ms | 62.5 MB |
 
-### Circular dependencies: `fallow dead-code --circular-deps`
+### Circular dependencies
+
+Use `fallow architecture --cycles` in v4. The table counts only circular dependencies.
 
 The time covers the full pipeline: discovery, parsing, graph building, and cycle detection.
 

@@ -109,7 +109,7 @@ pub struct CombinedOptions<'a> {
 /// `architecture` reports a part of the dead-code analysis, so `--only
 /// architecture` runs that analysis. See [`resolve_architecture_selection`].
 pub fn resolve_analyses(only: &[AnalysisKind], skip: &[AnalysisKind]) -> (bool, bool, bool) {
-    let (only, skip) = planned_lists(only, skip);
+    let (only, skip) = planned_lists(fallow_config::CommandKind::Combined, only, skip);
     let request = RunRequest::from_lists(RunCommand::Combined, &only, &skip);
     (
         request.requested(PlannedAnalysis::DeadCode),
@@ -118,10 +118,10 @@ pub fn resolve_analyses(only: &[AnalysisKind], skip: &[AnalysisKind]) -> (bool, 
     )
 }
 
-/// The analyses of the `--only` and `--skip` lists. `architecture` is a part
-/// of the dead-code analysis: in `--only` it names that analysis, and in
-/// `--skip` it keeps that analysis and narrows only its findings.
+/// Dead code and architecture share one graph pass. Bare runs skip the
+/// pass only when both reports are disabled. Audit has one shared gate.
 pub fn planned_lists(
+    command: fallow_config::CommandKind,
     only: &[AnalysisKind],
     skip: &[AnalysisKind],
 ) -> (Vec<PlannedAnalysis>, Vec<PlannedAnalysis>) {
@@ -135,7 +135,14 @@ pub fn planned_lists(
         only.iter()
             .filter_map(|kind| planned(kind, Some(PlannedAnalysis::DeadCode)))
             .collect(),
-        skip.iter().filter_map(|kind| planned(kind, None)).collect(),
+        skip.iter()
+            .filter(|kind| {
+                command == fallow_config::CommandKind::Audit
+                    || **kind != AnalysisKind::DeadCode
+                    || skip.contains(&AnalysisKind::Architecture)
+            })
+            .filter_map(|kind| planned(kind, None))
+            .collect(),
     )
 }
 
@@ -220,25 +227,25 @@ pub fn begin_bare_run(
     Ok((pending, analyses))
 }
 
-/// Resolve which dead-code findings the bare run reports from `--only` and
-/// `--skip`.
-///
-/// `architecture` without `dead-code` narrows the dead-code section:
-/// `--only architecture` keeps only the architecture findings and `--skip
-/// architecture` drops them. With `dead-code` in the same list, the value has
-/// no extra effect.
+/// Select the requested report from the shared analysis.
 pub fn resolve_architecture_selection(
     only: &[AnalysisKind],
     skip: &[AnalysisKind],
 ) -> ArchitectureSelection {
-    let list = if only.is_empty() { skip } else { only };
-    if !list.contains(&AnalysisKind::Architecture) || list.contains(&AnalysisKind::DeadCode) {
-        return ArchitectureSelection::All;
-    }
-    if only.is_empty() {
-        ArchitectureSelection::Exclude
-    } else {
-        ArchitectureSelection::Only
+    let selected = |kind| {
+        if only.is_empty() {
+            !skip.contains(&kind)
+        } else {
+            only.contains(&kind)
+        }
+    };
+    match (
+        selected(AnalysisKind::DeadCode),
+        selected(AnalysisKind::Architecture),
+    ) {
+        (true, false) => ArchitectureSelection::Exclude,
+        (false, true) => ArchitectureSelection::Only,
+        _ => ArchitectureSelection::All,
     }
 }
 
@@ -993,7 +1000,7 @@ mod tests {
         assert_eq!(select(&[], &[]), ArchitectureSelection::All);
         assert_eq!(
             select(&[AnalysisKind::DeadCode], &[]),
-            ArchitectureSelection::All
+            ArchitectureSelection::Exclude
         );
         assert_eq!(
             select(&[AnalysisKind::Architecture], &[]),
@@ -1041,17 +1048,17 @@ mod tests {
             (&[D, H, A], &[], (true, false, true)),
             (&[U, H, A], &[], (true, true, true)),
             (&[D, U, H, A], &[], (true, true, true)),
-            (&[], &[D], (false, true, true)),
+            (&[], &[D], (true, true, true)),
             (&[], &[U], (true, false, true)),
             (&[], &[H], (true, true, false)),
             (&[], &[A], (true, true, true)),
-            (&[], &[D, U], (false, false, true)),
-            (&[], &[D, H], (false, true, false)),
+            (&[], &[D, U], (true, false, true)),
+            (&[], &[D, H], (true, true, false)),
             (&[], &[D, A], (false, true, true)),
             (&[], &[U, H], (true, false, false)),
             (&[], &[U, A], (true, false, true)),
             (&[], &[H, A], (true, true, false)),
-            (&[], &[D, U, H], (false, false, false)),
+            (&[], &[D, U, H], (true, false, false)),
             (&[], &[D, U, A], (false, false, true)),
             (&[], &[D, H, A], (false, true, false)),
             (&[], &[U, H, A], (true, false, false)),
