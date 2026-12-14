@@ -13,7 +13,24 @@ mod direct_load;
 mod loader;
 #[cfg(any(test, feature = "testing"))]
 mod production_flags;
+#[cfg(feature = "remote-extends")]
 mod remote_extends;
+
+#[cfg(not(feature = "remote-extends"))]
+mod remote_extends {
+    #[derive(Debug)]
+    pub(super) struct HttpRemoteExtendsFetcher;
+
+    impl fallow_config::RemoteExtendsFetcher for HttpRemoteExtendsFetcher {
+        fn fetch(
+            &self,
+            _url: &str,
+            _timeout: std::time::Duration,
+        ) -> Result<serde_json::Value, String> {
+            Err("Remote `extends` requires the `remote-extends` feature of `fallow-engine`.".into())
+        }
+    }
+}
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use direct_load::default_project_config;

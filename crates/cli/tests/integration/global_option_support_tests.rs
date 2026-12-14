@@ -47,6 +47,8 @@ const NOT_RUNNABLE: &[(&str, &str)] = &[
         "similar-code",
         "needs the similar-code companion binary, which the test build does not have",
     ),
+    #[cfg(not(feature = "viz"))]
+    ("viz", "the CLI lacks the `viz` feature"),
     #[cfg(not(unix))]
     ("watch", "the test stops `watch` with SIGTERM"),
 ];

@@ -30,6 +30,8 @@ use fallow_types::semantic::SemanticAnalysisIdentity;
 
 mod payload;
 
+use crate::DispatchContext;
+use crate::cli_production::DeadCodeRun;
 use crate::dispatch::resolve_coverage_inputs;
 use crate::error::emit_input_error;
 
@@ -45,16 +47,8 @@ const SHELL_ROOT_PLACEHOLDER: &str = "__FALLOW_ROOT__";
 
 // ── CLI types ───────────────────────────────────────────────────
 
-/// Output format for the `viz` command (`--viz-format`).
-#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum VizFormat {
-    /// Interactive HTML map (default)
-    Html,
-    /// Graphviz DOT format
-    Dot,
-    /// Mermaid diagram format
-    Mermaid,
-}
+mod format;
+pub use format::VizFormat;
 
 /// Options threaded from the CLI dispatch into [`run_viz`].
 pub struct VizOptions<'a> {
@@ -73,6 +67,36 @@ pub struct VizOptions<'a> {
 }
 
 // ── Entry point ─────────────────────────────────────────────────
+
+pub fn dispatch(
+    dispatch: &DispatchContext<'_>,
+    output_path: Option<&Path>,
+    no_open: bool,
+    format: VizFormat,
+) -> ExitCode {
+    let cli = dispatch.cli;
+    let pending = match dispatch.begin_run() {
+        Ok(pending) => pending,
+        Err(code) => return code,
+    };
+    // `fallow viz` prints a config error as text in each output format.
+    let human = DispatchContext {
+        output: OutputFormat::Human,
+        ..*dispatch
+    };
+    run_viz(&VizOptions {
+        root: dispatch.root,
+        config_path: &cli.config,
+        no_cache: cli.no_cache,
+        threads: dispatch.threads,
+        quiet: dispatch.quiet,
+        run: DeadCodeRun::new(&human, &pending),
+        allow_remote_extends: cli.allow_remote_extends,
+        output_path,
+        no_open,
+        format,
+    })
+}
 
 /// Run the `viz` command: analyze, build the payload, and emit HTML/DOT/Mermaid.
 pub fn run_viz(opts: &VizOptions<'_>) -> ExitCode {

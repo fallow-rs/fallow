@@ -1321,6 +1321,7 @@ fn list_workspaces_reports_nested_projects_and_missing_pattern_dirs() {
     );
 }
 
+#[cfg(feature = "viz")]
 #[test]
 fn list_files_omits_the_default_viz_map_after_viz() {
     let dir = tempfile::tempdir().expect("create temp dir");

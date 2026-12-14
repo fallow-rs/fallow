@@ -446,6 +446,23 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "remote-extends"))]
+    #[test]
+    fn remote_extends_with_opt_in_requires_the_transport_feature() {
+        let (_dir, root) = project(UNREACHABLE_REMOTE_EXTENDS);
+        let options = ConfigFileOptions::new(true, &EnvSnapshot::none());
+        for config_path in [None, Some(root.join(".fallowrc.json"))] {
+            let ConfigLoadError::Parse { path, chain, .. } =
+                load_config_file(&root, config_path.as_deref(), options).expect_err("no transport");
+            assert_eq!(path, config_path);
+            assert!(
+                chain.contains("requires the `remote-extends` feature"),
+                "{chain}"
+            );
+        }
+    }
+
+    #[cfg(feature = "remote-extends")]
     #[test]
     fn remote_extends_is_fetched_with_the_opt_in() {
         let (_dir, root) = project(UNREACHABLE_REMOTE_EXTENDS);

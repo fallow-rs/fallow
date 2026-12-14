@@ -199,15 +199,19 @@ fn direct_load_keeps_the_host_fetcher() {
 }
 
 #[test]
-fn remote_extends_is_fetched_with_the_opt_in() {
+fn remote_extends_with_opt_in_reports_the_transport_error() {
+    let expected = if cfg!(feature = "remote-extends") {
+        "Failed to fetch remote config"
+    } else {
+        "requires the `remote-extends` feature"
+    };
     let (_dir, root) = project(Some(UNREACHABLE_REMOTE_EXTENDS));
     let path = root.join(CONFIG_NAME);
     for wrapper in OPT_IN_WRAPPERS {
         for config_path in [Some(path.as_path()), None] {
             let err = load_with_trust(wrapper, &root, config_path, true).expect_err("fetch fails");
             assert!(
-                err.starts_with("invalid config: ")
-                    && err.contains("Failed to fetch remote config"),
+                err.starts_with("invalid config: ") && err.contains(expected),
                 "{wrapper:?} with {config_path:?}: {err}"
             );
         }

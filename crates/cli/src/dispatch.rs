@@ -30,7 +30,7 @@ use crate::{
     baseline_gate, baseline_growth, baselines, check, ci, ci_template, cli_report, combined,
     config, coverage, dupes, explain, fix, flags, guard, health, init, json_style, license, list,
     migrate, onboarding, plugin_check, regression, report, resolve_audit_baseline_path, rule_pack,
-    security, suppressions, trace_chain, trace_dependency, trace_error, trace_path, viz, watch,
+    security, suppressions, trace_chain, trace_dependency, trace_error, trace_path, watch,
 };
 use crate::{error::emit_input_error, exit_codes::exit_invalid_input};
 use fallow_config::PlannedAnalysis;
@@ -221,11 +221,19 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             ImpactCrossRepoOpts { all, sort, limit },
         ),
         security @ Command::Security { .. } => dispatch_security_command(security, dispatch),
+        #[cfg(not(feature = "viz"))]
+        Command::Viz { .. } => crate::error::emit_error_with_hint(
+            "Minimal builds do not include interactive visualization.",
+            "Rebuild `fallow-cli` with `--features viz`.",
+            crate::exit_codes::INVALID_INPUT,
+            output,
+        ),
+        #[cfg(feature = "viz")]
         Command::Viz {
             output: viz_output,
             no_open,
             viz_format,
-        } => dispatch_viz(dispatch, viz_output.as_deref(), no_open, viz_format),
+        } => crate::viz::dispatch(dispatch, viz_output.as_deref(), no_open, viz_format),
         Command::Report {
             from,
             mutation_report,
@@ -1214,36 +1222,6 @@ struct CheckDispatchArgs {
     scope: Option<std::path::PathBuf>,
     finding_ids: Option<fallow_engine::dead_code::FindingIdFilter>,
     surface: check::CheckSurface,
-}
-
-fn dispatch_viz(
-    dispatch: &DispatchContext<'_>,
-    output_path: Option<&std::path::Path>,
-    no_open: bool,
-    format: viz::VizFormat,
-) -> ExitCode {
-    let cli = dispatch.cli;
-    let pending = match dispatch.begin_run() {
-        Ok(pending) => pending,
-        Err(code) => return code,
-    };
-    // `fallow viz` prints a config error as text in each output format.
-    let human = DispatchContext {
-        output: fallow_config::OutputFormat::Human,
-        ..*dispatch
-    };
-    viz::run_viz(&viz::VizOptions {
-        root: dispatch.root,
-        config_path: &cli.config,
-        no_cache: cli.no_cache,
-        threads: dispatch.threads,
-        quiet: dispatch.quiet,
-        run: DeadCodeRun::new(&human, &pending),
-        allow_remote_extends: cli.allow_remote_extends,
-        output_path,
-        no_open,
-        format,
-    })
 }
 
 fn dispatch_watch(dispatch: &DispatchContext<'_>, no_clear: bool) -> ExitCode {

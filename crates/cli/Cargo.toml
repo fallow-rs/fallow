@@ -40,7 +40,8 @@ path = "tests/audit_brief_runtime_focus_tests.rs"
 required-features = ["test-sidecar-key"]
 
 [features]
-default = []
+default = ["viz"]
+viz = ["dep:open"]
 # Test-only feature that swaps the sidecar binary-signing verify key and the
 # license JWT verify key for deterministic keypairs derived from fixed seeds.
 # Used by the end-to-end runtime-coverage integration tests. MUST NOT be
@@ -102,7 +103,7 @@ rayon = { workspace = true }
 tempfile = { workspace = true }
 miette = { workspace = true, features = ["fancy"] }
 rustc-hash = { workspace = true }
-open = { workspace = true }
+open = { workspace = true, optional = true }
 oxc_coverage_instrument = { workspace = true }
 srcmap-sourcemap = "0.6.0"
 httpdate = { workspace = true }
