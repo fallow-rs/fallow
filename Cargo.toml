@@ -353,7 +353,6 @@ allow = [
     { path = "crates/engine/src/search_visibility.rs", max = 2, require = ["parse_bounded("] },
     { path = "crates/engine/src/post_edit.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/engine/src/source_edits.rs", max = 1, require = ["parse_bounded("] },
-    { path = "crates/extract/src/alchemy.rs", max = 1 },
     { path = "crates/extract/src/astro/mod.rs", max = 3 },
     { path = "crates/extract/src/css_in_js/object.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/extract/src/css_metrics.rs", max = 1 },

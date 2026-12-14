@@ -3,6 +3,7 @@
 //! extractor into it.
 
 use super::*;
+use crate::parse::AdditionalModuleFacts;
 
 impl ModuleInfoExtractor {
     /// Run every finalize/resolve pass shared by `into_module_info` and
@@ -115,12 +116,67 @@ impl ModuleInfoExtractor {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "one field per module fact")]
     pub(crate) fn into_module_info(
+        self,
+        file_id: fallow_types::discover::FileId,
+        content_hash: u64,
+        parsed: ParsedSuppressions,
+    ) -> ModuleInfo {
+        self.into_module_info_with_facts(
+            file_id,
+            content_hash,
+            parsed,
+            AdditionalModuleFacts::default(),
+        )
+    }
+
+    /// The platform reads the exports of a self-target. Each other target
+    /// runs as a separate program and uses every value export.
+    fn apply_alchemy_mains(&mut self, mains: crate::alchemy::AlchemyMains) {
+        if mains.is_empty() {
+            return;
+        }
+        if !mains.own_exports.is_empty() {
+            for export in &mut self.exports {
+                if mains
+                    .own_exports
+                    .iter()
+                    .any(|name| export.name.matches_str(name))
+                {
+                    export.is_side_effect_used = true;
+                }
+            }
+        }
+        for (index, (source, span)) in mains.targets.into_iter().enumerate() {
+            // A JavaScript identifier cannot start with a hash.
+            let local_name = format!("#alchemy-main-{index}");
+            self.whole_object_uses.push(local_name.clone());
+            self.semantic_facts
+                .push(SemanticFact::ImportLoadKindOverride(
+                    ImportLoadKindOverrideFact {
+                        span_start: span.start,
+                        kind: ImportLoadKind::OutOfThread,
+                    },
+                ));
+            self.dynamic_imports.push(DynamicImportInfo {
+                source,
+                span,
+                destructured_names: Vec::new(),
+                destructured_locals: Vec::new(),
+                local_name: Some(local_name),
+                is_speculative: true,
+                value_escapes: false,
+            });
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one field per module fact")]
+    pub(crate) fn into_module_info_with_facts(
         mut self,
         file_id: fallow_types::discover::FileId,
         content_hash: u64,
         parsed: ParsedSuppressions,
+        additional: AdditionalModuleFacts,
     ) -> ModuleInfo {
         self.finalize_cjs_provenance();
         self.finalize_worker_script_urls();
@@ -133,6 +189,14 @@ impl ModuleInfoExtractor {
         Self::deduplicate_local_type_declarations(&mut self.local_type_declarations);
         self.keep_value_merged_namespaces_as_values();
         let runtime_stylesheet_urls = self.html_template_runtime_stylesheet_urls();
+        self.semantic_facts.extend(
+            additional
+                .declaration_merges
+                .into_iter()
+                .map(SemanticFact::DeclarationMerge),
+        );
+        self.semantic_facts.extend(additional.federation);
+        self.apply_alchemy_mains(additional.alchemy);
         ModuleInfo {
             file_id,
             exports: self.exports.into(),

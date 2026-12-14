@@ -12,9 +12,8 @@ use oxc_span::SourceType;
 
 use fallow_types::extract::FunctionComplexity;
 
-use super::{HTML_COMMENT_RE, SCRIPT_CLOSE_RE, SCRIPT_PREFIX_RE, SRC_ATTR_RE, blocks};
+use super::SRC_ATTR_RE;
 use crate::sfc::SfcScript;
-use crate::template_expression_scan::pos_in_ranges;
 
 /// Regex capturing the value of a `type` attribute on a script tag.
 static TYPE_ATTR_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -36,51 +35,41 @@ const JS_SCRIPT_TYPES: &[&str] = &[
     "text/partytown",
 ];
 
-/// Score the functions of every inline `<script>` block in the Astro
-/// `template`. `template_offset` is the byte offset of the template in the
-/// full source, and `line_offsets` are the line offsets of the full source, so
-/// each line and column is relative to the full `.astro` file.
-pub(super) fn compute_script_block_complexity(
-    template: &str,
-    template_offset: usize,
-    line_offsets: &[u32],
-) -> Vec<FunctionComplexity> {
-    let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
-        .find_iter(template)
-        .map(|m| (m.start(), m.end()))
-        .collect();
+pub(super) struct ScriptComplexity<'a> {
+    pub line_offsets: &'a [u32],
+    pub functions: &'a mut Vec<FunctionComplexity>,
+}
 
-    let mut complexity = Vec::new();
-    for block in blocks::scan(template, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE)) {
-        if pos_in_ranges(&comment_ranges, block.start)
-            || !holds_inline_code(&template[block.attrs.clone()])
-        {
-            continue;
+impl ScriptComplexity<'_> {
+    /// Astro skips import extraction for scripts with attributes. Only the
+    /// complexity pass needs their syntax, so a nesting refusal skips just the score.
+    pub fn score_unprocessed(&mut self, attrs: &str, body: &str, offset: usize) {
+        if holds_inline_code(attrs) {
+            crate::nesting::parse_bounded_or_default(body, SourceType::ts(), |parsed| {
+                self.score(&parsed.program, offset);
+            });
         }
-        let body = &template[block.body.clone()];
-        if body.trim().is_empty() {
-            continue;
-        }
+    }
+
+    pub fn score(&mut self, program: &oxc_ast::ast::Program<'_>, offset: usize) {
         let script = SfcScript {
-            body: body.to_string(),
+            body: program.source_text.to_owned(),
             is_typescript: true,
             is_jsx: false,
-            byte_offset: template_offset + block.body.start,
+            byte_offset: offset,
             src: None,
             src_span: None,
             is_setup: false,
             is_context_module: false,
             generic_attr: None,
         };
-        complexity.extend(crate::nesting::parse_bounded_or_default(
-            &script.body,
-            SourceType::ts(),
-            |parsed| {
-                crate::sfc::translate_script_complexity(&script, &parsed.program, line_offsets)
-            },
-        ));
+        self.functions
+            .extend(crate::sfc::translate_script_complexity(
+                &script,
+                program,
+                self.line_offsets,
+            ));
     }
-    complexity
 }
 
 /// Return `true` when a script tag with these attributes runs its own body as
