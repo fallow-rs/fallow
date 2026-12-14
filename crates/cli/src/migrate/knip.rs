@@ -140,15 +140,8 @@ mod tests {
     /// severity, so the migration wrote nothing from the fields of the config.
     fn assert_only_default_severity(config: &serde_json::Map<String, serde_json::Value>) {
         assert_eq!(config.keys().collect::<Vec<_>>(), ["rules"], "{config:?}");
-        assert_eq!(
-            config["rules"],
-            serde_json::json!({
-                "unused-dev-dependencies": "error",
-                "unused-namespace-members": "error",
-                "unlisted-binaries": "error",
-                "duplicate-export-aliases": "error",
-                "unused-catalog-entries": "error"
-            })
+        super::super::knip_severity_tests::assert_default_severities(
+            config["rules"].as_object().unwrap(),
         );
     }
 

@@ -1,6 +1,6 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
-assertion_line: 1624
+assertion_line: 1357
 expression: json_str
 ---
 [
@@ -139,7 +139,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "090d4d65832bf868",
     "location": {
       "path": "src/enums.ts",
@@ -155,7 +155,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "25579ea7b6940453",
     "location": {
       "path": "src/service.ts",
@@ -187,7 +187,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "231a7ed9e16a19a6",
     "location": {
       "path": "src/app.ts",
@@ -219,7 +219,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "da73cab5c65b029d",
     "location": {
       "path": "src/config.ts",
@@ -235,7 +235,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "cc6a09c8dc227321",
     "location": {
       "path": "src/types.ts",
@@ -435,7 +435,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "3b583c29be84724a",
     "location": {
       "path": "packages/app/package.json",
@@ -467,7 +467,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "21be520b86ce0207",
     "location": {
       "path": "package.json",

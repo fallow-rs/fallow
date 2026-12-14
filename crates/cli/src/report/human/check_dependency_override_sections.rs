@@ -62,8 +62,7 @@ pub(super) fn push_unused_dependency_overrides_section(
 
 /// Render misconfigured dependency overrides as a two-tier block: a
 /// headline row shows `raw_key  source  path:line`, then an indented detail
-/// row shows the parsed reason. Package managers reject or ignore these shapes, so the
-/// rule defaults to error.
+/// row shows the parsed reason.
 pub(super) fn push_misconfigured_dependency_overrides_section(
     lines: &mut Vec<String>,
     findings: &[fallow_types::output_dead_code::MisconfiguredDependencyOverrideFinding],

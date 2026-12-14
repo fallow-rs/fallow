@@ -95,9 +95,8 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
             "rules.unused-optional-dependencies",
             "rules.stale-suppressions",
         ],
-        default_summary: "These rules default to warn: reported, never failing CI. The \
-                          structural rules (unused files/exports/deps, circular deps, \
-                          unresolved imports, boundary violations) already default to error.",
+        default_summary: "These rules default to warn. Unused files, exports, types and dependencies, \
+                          unlisted dependencies and circular dependencies default to error.",
         options: &[
             TasteOption {
                 label: "Advisory",

@@ -651,8 +651,8 @@ pub struct FallowConfig {
 
     /// Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ "unused-files": "error", "unused-exports": "warn", "private-type-leaks": "off" }`).
     ///
-    /// Most issue types default to `error`. Dev and optional dependency, component, store, inject, CSS, and catalog issue types default to `warn`. Opt-in issue types (such as `private-type-leaks`, `deprecated-exports-in-use`, `security-*`, `prop-drilling`, `thin-wrapper`, `duplicate-prop-shape`, `absent-component-props`, `constant-parameters`, `coverage-gaps`, `feature-flags`, `require-suppression-reason`, `diverged-clone-sibling`, and `added-dependency`) default to `off`. Singular aliases (such as `unused-file`) and the severity aliases `warning` and `none` are also accepted.
-    #[serde(default)]
+    /// Most rules default to `warn`. The rule descriptions give the defaults. Singular aliases (such as `unused-file`) and the severity aliases `warning` and `none` are also accepted.
+    #[serde(default, deserialize_with = "rules::deserialize_project_rules")]
     pub rules: RulesConfig,
 
     #[serde(
@@ -685,7 +685,7 @@ pub struct FallowConfig {
     /// Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
     pub low_signal_tests: LowSignalTestsConfig,
 
-    /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `error`).
+    /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `warn`).
     ///
     /// Supports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).
     #[serde(default)]

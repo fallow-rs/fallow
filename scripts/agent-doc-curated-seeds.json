@@ -906,7 +906,7 @@
       "section": "issue-types",
       "row": "deprecated-export-in-use",
       "column": "Description",
-      "seed": "Export marked @deprecated is still referenced; Opt-in migration sweep; the rule defaults to off"
+      "seed": "Export marked @deprecated is still referenced"
     },
     {
       "section": "issue-types",
@@ -1200,7 +1200,7 @@
       "section": "issue-types",
       "row": "unused-class-member",
       "column": "Description",
-      "seed": "Class member is never referenced"
+      "seed": "Class member is never referenced; The default is error when type-aware analysis confirms no static references with complete reachability evidence."
     },
     {
       "section": "issue-types",

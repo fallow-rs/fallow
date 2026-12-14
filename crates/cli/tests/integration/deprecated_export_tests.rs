@@ -201,13 +201,13 @@ fn ci_formats_carry_the_rule_and_a_plain_text_message() {
 }
 
 #[test]
-fn filter_flag_opts_in_and_reports_only_this_issue_type() {
+fn default_warns_and_filter_reports_only_deprecated_exports() {
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"deprecated-opt-in","private":true,"main":"src/index.ts"}"#,
+        r#"{"name":"deprecated-default","private":true,"main":"src/index.ts"}"#,
     )
     .unwrap();
     std::fs::write(
@@ -227,12 +227,8 @@ fn filter_flag_opts_in_and_reports_only_this_issue_type() {
         &["--format", "json", "--quiet", "--no-cache"],
     ));
     assert_eq!(
-        default_run["deprecated_exports_in_use"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0,
-        "the rule defaults to off"
+        finding(&default_run, "old").unwrap()["effective_severity"],
+        "warn"
     );
     assert_eq!(default_run["unused_exports"].as_array().unwrap().len(), 1);
 
@@ -247,7 +243,7 @@ fn filter_flag_opts_in_and_reports_only_this_issue_type() {
             "--no-cache",
         ],
     );
-    assert_eq!(output.code, 0, "the opt-in severity is warn");
+    assert_eq!(output.code, 0, "the default severity is warn");
     let json = parse_analysis(&output);
     assert_eq!(
         json["deprecated_exports_in_use"].as_array().unwrap().len(),

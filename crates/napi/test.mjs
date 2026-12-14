@@ -491,45 +491,37 @@ function runCli(binary, root, args) {
   return JSON.parse(child.stdout);
 }
 
-// Top-level arrays in the dead-code report that are not findings.
-const DEAD_CODE_NON_FINDING_KEYS = new Set(["workspace_diagnostics", "next_steps"]);
-
-// Identity key per finding: (issue kind, root-relative path, symbol or package
-// name, line). Presentation fields such as `actions` stay out of the key.
-function deadCodeKeys(report) {
-  const keys = [];
-  for (const [kind, value] of Object.entries(report)) {
-    if (!Array.isArray(value) || DEAD_CODE_NON_FINDING_KEYS.has(kind)) continue;
-    for (const item of value) {
-      const name = item.export_name ?? item.package_name ?? item.member_name ?? item.name ?? "";
-      keys.push(`${kind}|${item.path ?? ""}|${name}|${item.line ?? ""}`);
-    }
-  }
-  return keys.toSorted();
+function findingsFor(report, rule) {
+  return report.findings.filter((item) => item.rule === rule);
 }
 
-// Each dead-code finding with its `finding_id`. Every finding must carry an
-// id, and no two findings may share one, so a missing or a duplicate id fails
-// before the comparison with the CLI.
+function deadCodeKey({ rule, location, details }) {
+  const name =
+    details.export_name ?? details.package_name ?? details.member_name ?? details.name ?? "";
+  return `${rule}|${location.path ?? ""}|${name}`;
+}
+
+function deadCodeKeys(report) {
+  return report.findings
+    .map((item) => `${deadCodeKey(item)}|${item.location.line ?? ""}`)
+    .toSorted();
+}
+
+// Compare both the identity and the severity of each finding with the CLI.
 function deadCodeFindingIds(report) {
-  const ids = [];
-  for (const [kind, value] of Object.entries(report)) {
-    if (!Array.isArray(value) || DEAD_CODE_NON_FINDING_KEYS.has(kind)) continue;
-    for (const item of value) {
-      const name = item.export_name ?? item.package_name ?? item.member_name ?? item.name ?? "";
-      assert.match(item.finding_id ?? "", /^dc1:/, `no finding_id on ${kind} ${item.path} ${name}`);
-      ids.push(`${kind}|${item.path ?? ""}|${name}|${item.finding_id}`);
-    }
-  }
+  const ids = report.findings.map((item) => {
+    assert.match(item.finding_id ?? "", /^dc1:/, `no finding_id on ${deadCodeKey(item)}`);
+    return `${deadCodeKey(item)}|${item.severity}|${item.finding_id}`;
+  });
   const unique = new Set(ids.map((entry) => entry.slice(entry.lastIndexOf("|") + 1)));
   assert.equal(unique.size, ids.length, `duplicate finding_id in ${JSON.stringify(ids)}`);
   return ids.toSorted();
 }
 
 function cloneGroupKeys(report) {
-  return report.clone_groups
+  return findingsFor(report, "code-duplication")
     .map((group) =>
-      group.instances
+      group.details.instances
         .map((instance) => `${instance.file}:${instance.start_line}-${instance.end_line}`)
         .toSorted()
         .join(" + "),
@@ -538,7 +530,9 @@ function cloneGroupKeys(report) {
 }
 
 function healthKeys(report) {
-  return report.findings.map((item) => `${item.path}|${item.name}|${item.line}`).toSorted();
+  return report.findings
+    .map((item) => `${item.location.path}|${item.details.name}|${item.location.line}`)
+    .toSorted();
 }
 
 console.log("Testing @fallow-cli/fallow-node...\n");
@@ -564,9 +558,12 @@ writeFileSync(
 {
   const report = await detectDeadCode({ root, explain: true });
   assert.equal(report.kind, "dead-code");
-  assert.equal(report.schema_version, 13);
+  assert.equal(report.schema_version, 1);
+  assert.equal(report.protocol_version, 1);
   assert.ok(report._meta);
-  assert.ok(report.unused_exports.some((item) => item.export_name === "unusedThing"));
+  assert.ok(
+    findingsFor(report, "unused-export").some((item) => item.details.export_name === "unusedThing"),
+  );
   console.log("  [PASS] detectDeadCode");
 }
 
@@ -578,7 +575,7 @@ writeFileSync(
     threads: 2,
   });
   assert.deepEqual(
-    report.unused_exports.map((item) => item.export_name),
+    findingsFor(report, "unused-export").map((item) => item.details.export_name),
     ["unusedThing"],
   );
   console.log("  [PASS] detectDeadCode diffFile");
@@ -600,7 +597,7 @@ writeFileSync(
     const options = { root: nestedRoot, noCache: true, unusedExports: true };
     const full = await detectDeadCode(options);
     assert.deepEqual(
-      full.unused_exports.map((item) => item.export_name),
+      findingsFor(full, "unused-export").map((item) => item.details.export_name),
       ["deadA", "deadB"],
     );
     assert.equal(full.request_outcomes?.["diff-filter"], undefined);
@@ -617,7 +614,10 @@ writeFileSync(
     );
     const scoped = await detectDeadCode({ ...options, diffFile: "input.diff" });
     assert.deepEqual(
-      scoped.unused_exports.map((item) => [item.path, item.export_name]),
+      findingsFor(scoped, "unused-export").map((item) => [
+        item.location.path,
+        item.details.export_name,
+      ]),
       [["src/a.ts", "deadA"]],
     );
     assert.equal(scoped.request_outcomes["diff-filter"].status, "applied");
@@ -633,7 +633,7 @@ writeFileSync(
   const report = await detectCircularDependencies({ root });
   assert.equal(report.summary.circular_dependencies, 1);
   assert.equal(report.summary.total_issues, 1);
-  assert.equal(report.boundary_violations.length, 0);
+  assert.equal(findingsFor(report, "boundary-violation").length, 0);
   console.log("  [PASS] detectCircularDependencies");
 }
 
@@ -641,30 +641,30 @@ writeFileSync(
   const report = await detectBoundaryViolations({ root });
   assert.equal(report.summary.boundary_violations, 1);
   assert.equal(report.summary.total_issues, 1);
-  assert.equal(report.circular_dependencies.length, 0);
+  assert.equal(findingsFor(report, "circular-dependency").length, 0);
   console.log("  [PASS] detectBoundaryViolations");
 }
 
 {
   const report = await detectArchitecture({ root });
   assert.equal(report.kind, "architecture");
-  assert.equal(report.schema_version, 4);
-  assert.equal(report.circular_dependencies.length, 1);
-  assert.equal(report.boundary_violations.length, 1);
-  assert.equal(report.unused_exports.length, 0);
+  assert.equal(report.schema_version, 1);
+  assert.equal(findingsFor(report, "circular-dependency").length, 1);
+  assert.equal(findingsFor(report, "boundary-violation").length, 1);
+  assert.equal(findingsFor(report, "unused-export").length, 0);
   const cycles = await detectCircularDependencies({ root });
   const boundaries = await detectBoundaryViolations({ root });
   assert.deepEqual(
-    report.circular_dependencies.map((item) => item.finding_id),
-    cycles.circular_dependencies.map((item) => item.finding_id),
+    findingsFor(report, "circular-dependency").map((item) => item.finding_id),
+    findingsFor(cycles, "circular-dependency").map((item) => item.finding_id),
   );
   assert.deepEqual(
-    report.boundary_violations.map((item) => item.finding_id),
-    boundaries.boundary_violations.map((item) => item.finding_id),
+    findingsFor(report, "boundary-violation").map((item) => item.finding_id),
+    findingsFor(boundaries, "boundary-violation").map((item) => item.finding_id),
   );
   const onlyCycles = await detectArchitecture({ root, cycles: true });
-  assert.equal(onlyCycles.boundary_violations.length, 0);
-  assert.equal(onlyCycles.circular_dependencies.length, 1);
+  assert.equal(findingsFor(onlyCycles, "boundary-violation").length, 0);
+  assert.equal(findingsFor(onlyCycles, "circular-dependency").length, 1);
   console.log("  [PASS] detectArchitecture");
 }
 
@@ -675,7 +675,7 @@ writeFileSync(
     minTokens: 10,
     minLines: 3,
   });
-  assert.ok(report.clone_groups.length >= 1);
+  assert.ok(findingsFor(report, "code-duplication").length >= 1);
   console.log("  [PASS] detectDuplication");
 }
 
@@ -817,7 +817,7 @@ writeFileSync(
       cli: ["--workspace", "@parity/a"],
     },
     {
-      label: "deprecated exports opt-in",
+      label: "deprecated exports filter",
       napi: { deprecatedExportsInUse: true },
       cli: ["--deprecated-exports-in-use"],
       deadCodeOnly: true,
@@ -826,23 +826,25 @@ writeFileSync(
   const expected = {
     "no scope": {
       deadCode: [
-        "unused_dependencies|packages/a/package.json|left-pad|",
-        "unused_exports|packages/a/src/util.ts|unusedHelper|",
-        "unused_exports|packages/b/src/complex.ts|unusedInB|",
-        "unused_files|packages/a/src/orphan.ts||",
+        "deprecated-export-in-use|packages/a/src/util.ts|helper|",
+        "unused-dependency|packages/a/package.json|left-pad|",
+        "unused-export|packages/a/src/util.ts|unusedHelper|",
+        "unused-export|packages/b/src/complex.ts|unusedInB|",
+        "unused-file|packages/a/src/orphan.ts||",
       ],
       health: ["packages/b/src/complex.ts|classify|"],
     },
     "workspace @parity/a": {
       deadCode: [
-        "unused_dependencies|packages/a/package.json|left-pad|",
-        "unused_exports|packages/a/src/util.ts|unusedHelper|",
-        "unused_files|packages/a/src/orphan.ts||",
+        "deprecated-export-in-use|packages/a/src/util.ts|helper|",
+        "unused-dependency|packages/a/package.json|left-pad|",
+        "unused-export|packages/a/src/util.ts|unusedHelper|",
+        "unused-file|packages/a/src/orphan.ts||",
       ],
       health: [],
     },
-    "deprecated exports opt-in": {
-      deadCode: ["deprecated_exports_in_use|packages/a/src/util.ts|helper|"],
+    "deprecated exports filter": {
+      deadCode: ["deprecated-export-in-use|packages/a/src/util.ts|helper|"],
     },
   };
   const wholeCloneGroup = ["packages/a/src/sum.ts:1-12 + packages/b/src/sum.ts:1-12"];
@@ -853,6 +855,12 @@ writeFileSync(
       await detectDeadCode(options),
       runCli(binary, parityRoot, ["dead-code", ...scope.cli]),
     ];
+    for (const report of deadCodeReports) {
+      assert.deepEqual(
+        findingsFor(report, "deprecated-export-in-use").map((item) => item.severity),
+        ["warn"],
+      );
+    }
     const deadCode = deadCodeReports.map(deadCodeKeys);
     assert.deepEqual(
       deadCodeFindingIds(deadCodeReports[0]),
@@ -923,18 +931,18 @@ try {
     "import {Card} from './Card'; export const App = () => <Card />;\n",
   );
   const defaults = await detectDeadCode({ root: absentRoot, noCache: true });
-  assert.equal(defaults.absent_component_props?.length ?? 0, 0);
+  assert.equal(findingsFor(defaults, "absent-component-prop").length, 0);
   const enabled = await detectDeadCode({
     root: absentRoot,
     noCache: true,
     absentComponentProps: true,
   });
-  assert.equal(enabled.absent_component_props.length, 1);
-  const candidate = enabled.absent_component_props[0];
-  assert.equal(candidate.prop_name, "highlight");
-  assert.equal(candidate.has_default, true);
-  assert.equal(candidate.path, "Card.tsx");
-  assert.equal(candidate.inspected_call_sites[0].path, "App.tsx");
+  assert.equal(findingsFor(enabled, "absent-component-prop").length, 1);
+  const candidate = findingsFor(enabled, "absent-component-prop")[0];
+  assert.equal(candidate.details.prop_name, "highlight");
+  assert.equal(candidate.details.has_default, true);
+  assert.equal(candidate.location.path, "Card.tsx");
+  assert.equal(candidate.details.inspected_call_sites[0].path, "App.tsx");
   assert.ok(candidate.finding_id.includes("absent-component-prop"));
   assert.ok(candidate.actions.length > 0);
   assert.ok(candidate.actions.every((action) => action.auto_fixable === false));
@@ -948,7 +956,7 @@ try {
     noCache: true,
     absentComponentProps: true,
   });
-  assert.equal(supplied.absent_component_props?.length ?? 0, 0);
+  assert.equal(findingsFor(supplied, "absent-component-prop").length, 0);
   console.log("  [PASS] absent optional prop native selection and manual evidence");
 } finally {
   rmSync(absentRoot, { recursive: true, force: true });
@@ -970,19 +978,19 @@ try {
     "import { format } from './format';\nformat(1, true);\nformat(2, true);\nformat(3, true);\n",
   );
   const defaults = await detectDeadCode({ root: constantRoot, noCache: true });
-  assert.equal(defaults.constant_parameters?.length ?? 0, 0);
+  assert.equal(findingsFor(defaults, "constant-parameter").length, 0);
   const enabled = await detectDeadCode({
     root: constantRoot,
     noCache: true,
     constantParameters: true,
   });
-  assert.equal(enabled.constant_parameters.length, 1);
-  const finding = enabled.constant_parameters[0];
-  assert.equal(finding.parameter_name, "compact");
-  assert.equal(finding.reason, "identical-argument");
-  assert.equal(finding.value.text, "true");
-  assert.equal(finding.call_site_count, 3);
-  assert.equal(finding.path, "format.ts");
+  assert.equal(findingsFor(enabled, "constant-parameter").length, 1);
+  const finding = findingsFor(enabled, "constant-parameter")[0];
+  assert.equal(finding.details.parameter_name, "compact");
+  assert.equal(finding.details.reason, "identical-argument");
+  assert.equal(finding.details.value.text, "true");
+  assert.equal(finding.details.call_site_count, 3);
+  assert.equal(finding.location.path, "format.ts");
   assert.ok(finding.finding_id.includes("constant-parameter"));
   assert.ok(finding.actions.every((action) => action.auto_fixable === false));
   assert.equal(enabled.summary.constant_parameters, 1);

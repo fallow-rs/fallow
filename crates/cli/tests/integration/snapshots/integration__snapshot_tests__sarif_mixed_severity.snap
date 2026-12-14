@@ -71,7 +71,7 @@ expression: redact_sarif_version(&json_str)
                 "text": "Export marked @deprecated is still referenced"
               },
               "fullDescription": {
-                "text": "Exports with a leading `@deprecated` JSDoc tag that are still referenced by at least one reachable file. Each finding reports the reference count, up to 10 sample call sites sorted by path and line, and the deprecation message. A deprecated export with zero references is reported as an unused export instead, flagged as deprecated. References from unreachable files do not count. `public_api` is true if the export is declared in an entry point or re-exported from one, because external callers are not visible and fallow cannot guarantee safe removal. This rule is opt-in and defaults to `off`. Per-path overrides match the file declaring the export, not the importing file."
+                "text": "Exports with a leading `@deprecated` JSDoc tag that are still referenced by at least one reachable file. Each finding reports the reference count, up to 10 sample call sites sorted by path and line, and the deprecation message. A deprecated export with zero references is reported as an unused export instead, flagged as deprecated. References from unreachable files do not count. `public_api` is true if the export is declared in an entry point or re-exported from one, because external callers are not visible and fallow cannot guarantee safe removal. This rule defaults to `warn`. Per-path overrides match the file that declares the export."
               },
               "helpUri": "https://fallow.tools/docs/rules/deprecated-export-in-use/",
               "defaultConfiguration": {

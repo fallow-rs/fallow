@@ -4,12 +4,17 @@ use super::knip::migrate_knip;
 use super::knip_fields::error_rules_with_warn_default;
 
 /// The fallow rules that a knip issue type maps to and that default to `warn`.
-const WARN_DEFAULT_RULES: [&str; 5] = [
+const WARN_DEFAULT_RULES: [&str; 10] = [
     "unused-dev-dependencies",
+    "unused-enum-members",
+    "unused-class-members",
     "unused-namespace-members",
     "unlisted-binaries",
+    "unresolved-imports",
+    "duplicate-exports",
     "duplicate-export-aliases",
     "unused-catalog-entries",
+    "unresolved-catalog-references",
 ];
 
 fn migrated_rules(knip: &str) -> Map<String, Value> {
@@ -54,6 +59,10 @@ fn exclude_dependencies_turns_dev_dependencies_off() {
 fn config_without_rules_keeps_error_severity() {
     let rules = migrated_rules(r#"{"entry": ["index.ts"]}"#);
 
+    assert_default_severities(&rules);
+}
+
+pub(super) fn assert_default_severities(rules: &Map<String, Value>) {
     for rule in WARN_DEFAULT_RULES {
         assert_eq!(rules.get(rule).unwrap(), "error", "{rule}");
     }

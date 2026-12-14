@@ -2381,7 +2381,7 @@ export function beta(items: number[]): string {
     );
     let combined = redact_all(&format!("{}\n{}", load.stdout, load.stderr), dir.path());
     assert_eq!(
-        load.code, 1,
+        load.code, 0,
         "baseline load should still report the overflowing findings: {combined}"
     );
     assert!(
@@ -2472,7 +2472,7 @@ fn health_complexity_reports_vue_sfc_functions() {
         ],
     );
     assert_eq!(
-        output.code, 1,
+        output.code, 0,
         "health should report Vue SFC complexity findings"
     );
 
@@ -2873,7 +2873,7 @@ fn health_crap_estimation_ignores_type_only_test_references() {
         ],
     );
     assert_eq!(
-        output.code, 1,
+        output.code, 0,
         "the low CRAP threshold should surface findings: {}",
         output.stderr
     );
@@ -3028,7 +3028,7 @@ fn health_vitest_unmock_restores_coverage_and_crap_credit() {
         ],
     );
     assert_eq!(
-        crap_output.code, 1,
+        crap_output.code, 0,
         "the low CRAP threshold should surface covered findings: {}",
         crap_output.stderr
     );

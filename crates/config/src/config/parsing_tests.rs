@@ -236,6 +236,17 @@ fn load_json_config_file() {
 }
 
 #[test]
+fn explicit_class_member_warning_survives_project_deserialization() {
+    for name in ["unused-class-member", "unused-class-members"] {
+        let config: FallowConfig =
+            serde_json::from_value(serde_json::json!({"rules": {name: "warn"}})).unwrap();
+        assert!(config.rules.unused_class_members_configured);
+    }
+    let config: FallowConfig = serde_json::from_str(r#"{"rules": {}}"#).unwrap();
+    assert!(!config.rules.unused_class_members_configured);
+}
+
+#[test]
 fn load_records_explicit_private_type_leaks_setting() {
     let dir = test_dir("explicit-private-type-leaks");
     let config_path = dir.path().join(".fallowrc.json");

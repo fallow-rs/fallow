@@ -2,14 +2,14 @@
 
 use super::*;
 
-#[test]
-fn promote_warns_to_errors_promotes_all_warns() {
-    let mut rules = RulesConfig {
+fn all_warning_rules() -> RulesConfig {
+    RulesConfig {
         unused_files: Severity::Warn,
         unused_exports: Severity::Warn,
         unused_types: Severity::Warn,
         private_type_leaks: Severity::Warn,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: Severity::Warn,
         unused_dependencies: Severity::Warn,
         unused_dev_dependencies: Severity::Warn,
@@ -83,7 +83,12 @@ fn promote_warns_to_errors_promotes_all_warns() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
-    };
+    }
+}
+
+#[test]
+fn promote_warns_to_errors_promotes_all_warns() {
+    let mut rules = all_warning_rules();
     promote_warns_to_errors(&mut rules);
 
     assert_eq!(rules.unused_files, Severity::Error);
@@ -115,6 +120,7 @@ fn promote_warns_to_errors_preserves_off() {
         unused_types: Severity::Off,
         private_type_leaks: Severity::Off,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: Severity::Off,
         unused_dependencies: Severity::Off,
         unused_dev_dependencies: Severity::Off,

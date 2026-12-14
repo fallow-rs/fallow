@@ -60,6 +60,7 @@ const CRAP_WARN: &str = r#"{
 "#;
 
 const LEGACY_WARN: &str = r#"{
+  "rules": { "complexity-cyclomatic": "error" },
   "entry": ["src/**/*.ts"],
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 1000 },
   "overrides": [
@@ -217,27 +218,27 @@ fn health_finding<'a>(findings: &'a Value, path: &str) -> &'a Value {
 }
 
 #[test]
-fn default_rules_give_a_blocking_moderate_finding_an_error_annotation() {
+fn default_rules_give_a_moderate_finding_a_warning_annotation() {
     let dir = audit_project(DEFAULT_RULES, &[(CORE, BRANCHY)]);
     let root = dir.path();
 
     let json = run("audit", root, "json", &[]);
     let envelope = crate::common::parse_analysis(&json);
-    assert_eq!(json.code, 1, "a default complexity rule fails the audit");
-    assert_eq!(envelope["verdict"], "fail");
+    assert_eq!(json.code, 0, "a default complexity rule warns");
+    assert_eq!(envelope["verdict"], "warn");
     let finding = health_finding(&envelope["complexity"]["findings"], CORE);
     assert_eq!(finding["severity"], "moderate");
-    assert_eq!(finding["effective_severity"], "error");
+    assert_eq!(finding["effective_severity"], "warn");
 
     let annotations = run("audit", root, "github-annotations", &[]).stdout;
     assert_eq!(
         annotation_level(&annotations, CORE, "High cyclomatic complexity (moderate)"),
-        "error"
+        "warning"
     );
     let sarif = crate::common::parse_analysis(&run("audit", root, "sarif", &[]));
     assert_eq!(
         sarif_level(&sarif, "fallow/high-cyclomatic-complexity", CORE),
-        "error"
+        "warning"
     );
 }
 

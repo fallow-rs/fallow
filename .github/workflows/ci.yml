@@ -119,6 +119,7 @@ jobs:
               - 'scripts/select-miri-runner.test.mjs'
               - 'scripts/workflow-policy.test.mjs'
               - 'scripts/hostile-host.sh'
+              - 'benchmarks/rule-precision.json'
               - 'crates/**'
               - 'tests/**'
               - 'docs/output-schema.json'

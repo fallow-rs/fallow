@@ -216,12 +216,11 @@ fn private_type_leaks_filter_opts_in_off_by_default_rule() {
 }
 
 #[test]
-fn deprecated_exports_filter_opts_in_off_by_default_rule() {
-    let mut rules = fallow_config::RulesConfig::default();
-    assert_eq!(
-        rules.deprecated_exports_in_use,
-        fallow_config::Severity::Off
-    );
+fn deprecated_exports_filter_enables_a_disabled_rule() {
+    let mut rules = fallow_config::RulesConfig {
+        deprecated_exports_in_use: fallow_config::Severity::Off,
+        ..Default::default()
+    };
 
     let mut filters = no_filters();
     filters.deprecated_exports_in_use = true;

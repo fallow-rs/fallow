@@ -486,7 +486,7 @@ fn unused_file_produces_warning_at_zero_range() {
     clippy::cast_possible_truncation,
     reason = "test string lengths are trivially small"
 )]
-fn unresolved_import_produces_error_diagnostic() {
+fn unresolved_import_produces_warning_diagnostic() {
     let root = test_root();
     let mut results = AnalysisResults::default();
     results
@@ -507,7 +507,7 @@ fn unresolved_import_produces_error_diagnostic() {
     assert_eq!(file_diags.len(), 1);
 
     let d = &file_diags[0];
-    assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
     assert_eq!(d.message, "Cannot find module './missing-module'");
     assert_eq!(d.range.start.line, 2); // 1-based -> 0-based
     assert_eq!(d.range.start.character, 20);
@@ -515,6 +515,11 @@ fn unresolved_import_produces_error_diagnostic() {
         d.range.end.character,
         20 + "./missing-module".len() as u32 + 2
     );
+
+    results.unresolved_imports[0].effective_severity =
+        Some(fallow_types::output_dead_code::EffectiveSeverity::Error);
+    let diags = build_diagnostics_for_test(&results, &duplication, &root);
+    assert_eq!(diags[&uri][0].severity, Some(DiagnosticSeverity::ERROR));
 }
 
 #[test]
@@ -936,7 +941,7 @@ fn empty_catalog_group_produces_warning_diagnostic() {
 }
 
 #[test]
-fn unresolved_catalog_reference_produces_error_diagnostic_with_absolute_uri() {
+fn unresolved_catalog_reference_produces_warning_diagnostic_with_absolute_uri() {
     let root = test_root();
     let abs_path = root.join("packages/app/package.json");
     let mut results = AnalysisResults::default();
@@ -961,7 +966,7 @@ fn unresolved_catalog_reference_produces_error_diagnostic_with_absolute_uri() {
         .expect("unresolved-catalog-reference diagnostic must be keyed by absolute URI");
     assert_eq!(file_diags.len(), 1);
     let d = &file_diags[0];
-    assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
     assert_eq!(
         d.code,
         Some(NumberOrString::String(
@@ -1059,7 +1064,7 @@ fn unused_dependency_override_produces_warning_diagnostic_with_absolute_uri() {
 }
 
 #[test]
-fn misconfigured_dependency_override_produces_error_diagnostic() {
+fn misconfigured_dependency_override_produces_warning_diagnostic() {
     use fallow_api::editor_results::{
         DependencyOverrideMisconfigReason, DependencyOverrideSource,
         MisconfiguredDependencyOverride, MisconfiguredDependencyOverrideFinding,
@@ -1085,7 +1090,7 @@ fn misconfigured_dependency_override_produces_error_diagnostic() {
 
     let uri = Uri::from_file_path(&json_path).unwrap();
     let d = &diags[&uri][0];
-    assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
     assert_eq!(
         d.code,
         Some(NumberOrString::String(

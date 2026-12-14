@@ -30,7 +30,13 @@ fn write_project(root: &Path, config: &str, source: &str) {
         r#"{"name":"inline-threshold","main":"src/index.ts"}"#,
     )
     .unwrap();
-    std::fs::write(root.join(".fallowrc.json"), config).unwrap();
+    let mut config: serde_json::Value = serde_json::from_str(config).unwrap();
+    config["rules"] = serde_json::json!({
+        "complexity-cyclomatic": "error",
+        "complexity-cognitive": "error",
+        "complexity-crap": "error"
+    });
+    std::fs::write(root.join(".fallowrc.json"), config.to_string()).unwrap();
     std::fs::write(root.join("src/index.ts"), source).unwrap();
 }
 

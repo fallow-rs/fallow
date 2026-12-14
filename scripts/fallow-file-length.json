@@ -5,7 +5,8 @@
   "rules": {
     "complexity-cyclomatic": "off",
     "complexity-cognitive": "off",
-    "complexity-crap": "off"
+    "complexity-crap": "off",
+    "complexity-file-lines": "error"
   },
   "audit": {
     "worsened": "error",

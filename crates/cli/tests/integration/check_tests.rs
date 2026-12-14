@@ -1470,8 +1470,8 @@ fn duplicate_export_add_to_config_is_auto_fixable_with_explicit_config() {
         ],
     );
     assert_eq!(
-        output.code, 1,
-        "duplicate export should be reported: stdout={}, stderr={}",
+        output.code, 0,
+        "duplicate export should warn: stdout={}, stderr={}",
         output.stdout, output.stderr
     );
 

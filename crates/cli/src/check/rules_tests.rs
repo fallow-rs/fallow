@@ -188,7 +188,7 @@ fn config_with_rules(rules: RulesConfig) -> ResolvedConfig {
 }
 
 #[test]
-fn apply_rules_default_error_preserves_all() {
+fn apply_rules_preserves_enabled_findings() {
     let mut results = make_results();
     let config = config_with_rules(RulesConfig::default());
     let original_total = results.total_issues();
@@ -217,6 +217,7 @@ fn apply_rules_all_off_clears_everything() {
         unused_types: Severity::Off,
         private_type_leaks: Severity::Off,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: Severity::Off,
         unused_dependencies: Severity::Off,
         unused_dev_dependencies: Severity::Off,
@@ -369,7 +370,7 @@ fn apply_rules_off_each_type_individually() {
 #[test]
 fn error_severity_with_issues_returns_true() {
     let results = make_results();
-    let rules = RulesConfig::default(); // all Error
+    let rules = RulesConfig::default();
     assert!(has_error_severity_issues(&results, &rules, None, false));
 }
 
@@ -382,6 +383,7 @@ fn warn_severity_with_issues_returns_false() {
         unused_types: Severity::Warn,
         private_type_leaks: Severity::Warn,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: Severity::Warn,
         unused_dependencies: Severity::Warn,
         unused_dev_dependencies: Severity::Warn,
@@ -473,6 +475,7 @@ fn mixed_severity_returns_true_for_error_with_issues() {
         unused_types: Severity::Warn,
         private_type_leaks: Severity::Warn,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: Severity::Warn,
         unused_dependencies: Severity::Warn,
         unused_dev_dependencies: Severity::Warn,
@@ -600,7 +603,7 @@ fn config_with_test_override() -> ResolvedConfig {
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
         type_aware: fallow_config::TypeAwareConfig::default(),
-        rules: RulesConfig::default(), // all Error
+        rules: RulesConfig::default(),
         boundaries: fallow_config::BoundaryConfig::default(),
         production: false.into(),
         plugins: vec![],
@@ -707,51 +710,10 @@ fn config_with_circular_override(pattern: &str, severity: Severity) -> ResolvedC
 
 fn config_with_boundary_override(pattern: &str, severity: Severity) -> ResolvedConfig {
     fallow_config::FallowConfig {
-        schema: None,
-        minimum_version: None,
-        extends: vec![],
-        entry: vec![],
-        ignore_patterns: vec![],
-        ignore_findings: vec![],
-        framework: vec![],
-        workspaces: None,
-        ignore_dependencies: vec![],
-        ignore_command_entries: vec![],
-        ignore_unresolved_imports: vec![],
-        ignore_exports: vec![],
-        ignore_catalog_references: vec![],
-        ignore_dependency_overrides: vec![],
-        ignore_exports_used_in_file: fallow_config::IgnoreExportsUsedInFileConfig::default(),
-        keep_export_tags: fallow_config::KeepExportTags::default(),
-        used_class_members: vec![],
-        ignore_decorators: vec![],
-        unused_component_props: fallow_config::UnusedComponentPropsConfig::default(),
-        circular_dependencies: fallow_config::CircularDependenciesConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
-        similar_code: fallow_config::SimilarCodeConfig::default(),
-        mutation: fallow_config::MutationConfig::default(),
-        health: fallow_config::HealthConfig::default(),
-        type_aware: fallow_config::TypeAwareConfig::default(),
-        rules: RulesConfig::default(),
-        boundaries: fallow_config::BoundaryConfig::default(),
-        production: false.into(),
-        plugins: vec![],
-        rule_packs: vec![],
-        banned_dependencies: fallow_config::BannedDependenciesConfig::default(),
-        audit: fallow_config::AuditConfig::default(),
-        baselines: fallow_config::BaselinesConfig::default(),
-        codeowners: None,
-        public_packages: vec![],
-        flags: fallow_config::FlagsConfig::default(),
-        security: fallow_config::SecurityConfig::default(),
-        fix: fallow_config::FixConfig::default(),
-        resolve: fallow_config::ResolveConfig::default(),
-        sealed: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        auto_imports: false,
-        fail_on_parse_error: false,
-        cache: fallow_config::CacheConfig::default(),
+        rules: RulesConfig {
+            boundary_violation: Severity::Error,
+            ..RulesConfig::default()
+        },
         overrides: vec![fallow_config::ConfigOverride {
             files: vec![pattern.to_string()],
             rules: fallow_config::PartialRulesConfig {
@@ -2045,6 +2007,7 @@ fn default_file_scoped_stale_suppression_missing_reason_warn_not_error() {
         unused_types: Severity::Warn,
         private_type_leaks: Severity::Warn,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: Severity::Warn,
         unused_dependencies: Severity::Warn,
         unused_dev_dependencies: Severity::Warn,

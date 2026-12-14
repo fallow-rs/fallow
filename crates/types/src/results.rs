@@ -144,8 +144,7 @@ pub struct AnalysisResults {
     /// typed `actions` array natively.
     pub private_type_leaks: Vec<PrivateTypeLeakFinding>,
     /// Exports marked `@deprecated` that still have at least one consumer in
-    /// a reachable file. Wrapped in [`DeprecatedExportInUseFinding`]. Opt-in: the
-    /// `deprecated-exports-in-use` rule defaults to `off`.
+    /// a reachable file. Wrapped in [`DeprecatedExportInUseFinding`].
     #[serde(default)]
     pub deprecated_exports_in_use: Vec<DeprecatedExportInUseFinding>,
     /// Dependencies listed in package.json but never imported. Wrapped in

@@ -54,7 +54,7 @@ fn fixture_with_audit_config(audit_config: &str) -> TempDir {
     fs::write(
         dir.join(".fallowrc.json"),
         format!(
-            r#"{{"entry": ["src/**/*.js"], "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}, "audit": {audit_config}}}"#
+            r#"{{"entry": ["src/**/*.js"], "rules": {{"complexity-cyclomatic": "error", "complexity-cognitive": "error"}}, "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}, "audit": {audit_config}}}"#
         ),
     )
     .unwrap();
