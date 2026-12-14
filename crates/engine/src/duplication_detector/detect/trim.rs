@@ -4,45 +4,27 @@
 //! differs between the instances, a clone that starts on the `;` reports the
 //! line of the different statement as its first line.
 
+use super::ExactKind;
 use super::FileData;
-use super::extraction::RawGroup;
-use crate::duplicates::tokenize::{PunctuationType, TokenKindRef};
+use super::candidates::Candidates;
+use super::concatenation::SuffixIndex;
 
 /// Drop the leading `;` tokens of each group, and each group that then has
 /// fewer than `min_tokens` tokens.
-pub(super) fn trim_leading_semicolons(
-    mut raw_groups: Vec<RawGroup>,
+pub(super) fn trim_leading_semicolons<I: SuffixIndex>(
+    mut raw_groups: Candidates<I>,
     files: &[FileData],
     min_tokens: usize,
-) -> Vec<RawGroup> {
-    raw_groups.retain_mut(|group| {
-        let Some(&(file_id, offset)) = group.instances.first() else {
-            return true;
-        };
-        let leading = (0..group.length)
-            .take_while(|&index| is_semicolon(&files[file_id], offset + index))
-            .count();
-        if leading == 0 {
-            return true;
-        }
-        group.length -= leading;
-        for instance in &mut group.instances {
-            instance.1 += leading;
-        }
-        group.length >= min_tokens
+) -> Candidates<I> {
+    raw_groups.trim(min_tokens, |file, offset, length| {
+        (0..length)
+            .take_while(|&index| is_semicolon(&files[file], offset + index))
+            .count()
     });
     raw_groups
 }
 
 /// Whether the hashed token at `index` of `file` is a `;`.
 fn is_semicolon(file: &FileData, index: usize) -> bool {
-    (index < file.hashed_tokens.len())
-        .then(|| file.file_tokens.tokens.get(index))
-        .flatten()
-        .is_some_and(|token| {
-            matches!(
-                token.kind,
-                TokenKindRef::Punctuation(PunctuationType::Semicolon)
-            )
-        })
+    file.kind(index) == Some(ExactKind::Semicolon)
 }

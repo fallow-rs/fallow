@@ -1,68 +1,38 @@
-use super::concatenation::{ConcatSymbol, SuffixIndex};
+use super::concatenation::SuffixIndex;
 
-/// Build a typed suffix array for the concatenated token stream.
-///
-/// Returns `sa` where `sa[i]` is the starting position of the i-th
-/// lexicographically smallest suffix in `text`. Suffixes that are a prefix of
-/// a longer suffix sort first (equivalent to appending a unique smallest
-/// terminator), matching the convention used by the downstream LCP and clone
-/// extraction passes.
-///
-/// Implemented with the linear-time SA-IS (suffix array by induced sorting)
-/// algorithm over generic indices (`u32` for compact corpora, `usize` for
-/// wide fallback) and half-size LMS name tables.
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "shifted symbols are non-negative and bounded by alphabet size"
-)]
-pub(super) fn build_suffix_array_typed<S: ConcatSymbol, I: SuffixIndex>(text: &[S]) -> Vec<I> {
-    let n = text.len();
-    if n == 0 {
-        return Vec::new();
-    }
-
-    let min_val = text.iter().copied().min().unwrap_or(S::ZERO).as_i128();
-    let max_val = text.iter().copied().max().unwrap_or(S::ZERO).as_i128();
-    debug_assert!(max_val >= min_val);
-    let alphabet = (max_val - min_val) as usize + 2;
-
-    let mut s: Vec<I> = Vec::with_capacity(n + 1);
-    s.extend(
-        text.iter()
-            .map(|&v| I::from_usize((v.as_i128() - min_val + 1) as usize)),
-    );
-    s.push(I::ZERO); // unique smallest terminator
-
-    let mut sa = sais::<I>(&s, alphabet);
-    drop(s);
-    debug_assert_eq!(sa[0].as_usize(), n, "terminator must sort first");
-
-    // Drop the terminator in place without allocating a second suffix array.
-    sa.copy_within(1.., 0);
-    sa.pop();
+/// The unique terminal zero sorts first. The caller skips that suffix.
+pub(super) fn build_suffix_array_typed<I: SuffixIndex>(text: &[I], alphabet: usize) -> Vec<I> {
+    let sa = sais(text, alphabet);
+    debug_assert_eq!(sa[0].as_usize(), text.len() - 1);
     sa
 }
 
-/// Test-only `i64` wrapper delegating directly to the production
-/// [`build_suffix_array_typed`] implementation (using compact `(i32, u32)`
-/// whenever all symbols fit in `i32`, and wide `(i64, usize)` otherwise).
+/// Test inputs use signed ranks with negative separators.
+#[cfg(test)]
+pub(super) fn test_symbols<I: SuffixIndex>(text: &[i64]) -> (Vec<I>, usize) {
+    let min = i128::from(text.iter().copied().min().unwrap_or_default());
+    let mut symbols: Vec<_> = text
+        .iter()
+        .map(|&v| I::from_usize(usize::try_from(i128::from(v) - min + 1).expect("test rank fits")))
+        .collect();
+    symbols.push(I::ZERO);
+    let alphabet = symbols
+        .iter()
+        .copied()
+        .max()
+        .expect("at least the terminator")
+        .as_usize()
+        + 1;
+    (symbols, alphabet)
+}
+
 #[cfg(test)]
 pub(super) fn build_suffix_array(text: &[i64]) -> Vec<usize> {
-    if text.len() < u32::MAX as usize && text.iter().all(|&v| i32::try_from(v).is_ok()) {
-        let min_val = text.iter().copied().min().unwrap_or(0);
-        let max_val = text.iter().copied().max().unwrap_or(0);
-        if u32::try_from((i128::from(max_val) - i128::from(min_val)) + 2).is_ok() {
-            let compact: Vec<i32> = text
-                .iter()
-                .map(|&v| i32::try_from(v).unwrap_or_default())
-                .collect();
-            return build_suffix_array_typed::<i32, u32>(&compact)
-                .into_iter()
-                .map(SuffixIndex::as_usize)
-                .collect();
-        }
-    }
-    build_suffix_array_typed::<i64, usize>(text)
+    let (symbols, alphabet) = test_symbols::<u32>(text);
+    build_suffix_array_typed(&symbols, alphabet)[1..]
+        .iter()
+        .map(|&v| v.as_usize())
+        .collect()
 }
 
 /// Linear-time suffix array construction via induced sorting (SA-IS) over

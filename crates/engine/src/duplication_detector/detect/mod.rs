@@ -5,6 +5,7 @@
 //! and naturally finds all maximal clones in a single linear pass.
 
 mod boundary;
+mod candidates;
 mod concatenation;
 mod consistency;
 mod extraction;
@@ -23,23 +24,59 @@ pub use consistency::ConsistencyScope;
 
 use std::path::PathBuf;
 
-use oxc_span::Span;
 use rustc_hash::FxHashSet;
 
 use super::normalize::HashedToken;
-use super::tokenize::{FileTokens, TokenKindRef};
+use super::token_stream::{ExactKind, ExactTokens};
+use super::tokenize::FileTokens;
 use super::types::{DuplicationReport, DuplicationStats};
+use super::{TokenDetail, TokenizedFile};
 use crate::duplicates::CorpusTotals;
 
 const ROLLING_DETECTOR_ENV: &str = "FALLOW_DUPES_ROLLING";
 const ROLLING_BOUNDARY_FALLBACK_FILE_RATIO: f64 = 0.20;
 
 /// Data for a single file being analyzed.
+#[cfg_attr(test, derive(Clone))]
 struct FileData {
     path: PathBuf,
     hashed_tokens: Vec<HashedToken>,
     file_tokens: FileTokens,
-    atomic_invocation_spans: Vec<Span>,
+    exact: Option<ExactTokens>,
+}
+
+impl FileData {
+    fn token_count(&self) -> usize {
+        self.exact.as_ref().map_or_else(
+            || self.file_tokens.tokens.len(),
+            |tokens| tokens.spans.len(),
+        )
+    }
+
+    fn kind(&self, index: usize) -> Option<ExactKind> {
+        match &self.exact {
+            Some(tokens) => tokens.kinds.get(index).copied(),
+            None => self.file_tokens.tokens.exact_kind(index),
+        }
+    }
+
+    fn span(&self, index: usize) -> Option<oxc_span::Span> {
+        match &self.exact {
+            Some(tokens) => tokens.spans.get(index).copied(),
+            None => self.file_tokens.tokens.span_at(index),
+        }
+    }
+}
+
+impl From<(PathBuf, Vec<HashedToken>, FileTokens)> for FileData {
+    fn from((path, hashed_tokens, file_tokens): (PathBuf, Vec<HashedToken>, FileTokens)) -> Self {
+        Self {
+            path,
+            hashed_tokens,
+            file_tokens,
+            exact: None,
+        }
+    }
 }
 
 /// Suffix Array + LCP based clone detection engine.
@@ -85,15 +122,11 @@ impl CloneDetector {
         &self,
         file_data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)>,
     ) -> DuplicationReport {
-        self.detect_inner(file_data, None, None)
-    }
-
-    pub(super) fn detect_with_totals(
-        &self,
-        file_data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)>,
-        totals: CorpusTotals,
-    ) -> DuplicationReport {
-        self.detect_inner(file_data, None, Some(totals))
+        self.detect_inner(
+            file_data.into_iter().map(FileData::from).collect(),
+            None,
+            None,
+        )
     }
 
     /// Run clone detection while only materializing groups that touch one of the
@@ -103,37 +136,59 @@ impl CloneDetector {
     /// as duplicated against unchanged files. Groups that only involve
     /// non-focused files are dropped before expensive result building.
     ///
-    /// The statistics count only the passed files. The pipeline calls
-    /// `detect_touching_files_with_totals` to report against the corpus
-    /// before a prefilter.
+    /// The statistics count only the supplied files. The pipeline passes
+    /// the totals before the shingle filter to `detect_tokenized`.
     pub fn detect_touching_files(
         &self,
         file_data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)>,
         focus_files: &FxHashSet<PathBuf>,
     ) -> DuplicationReport {
-        self.detect_inner(file_data, Some(focus_files), None)
+        self.detect_inner(
+            file_data.into_iter().map(FileData::from).collect(),
+            Some(focus_files),
+            None,
+        )
     }
 
-    /// Run [`Self::detect_touching_files`] and report the statistics against
-    /// `totals`, the totals of the corpus before a prefilter.
-    pub(super) fn detect_touching_files_with_totals(
+    pub(super) fn detect_tokenized(
         &self,
-        file_data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)>,
-        focus_files: &FxHashSet<PathBuf>,
-        totals: CorpusTotals,
+        file_data: Vec<TokenizedFile>,
+        focus_files: Option<&FxHashSet<PathBuf>>,
+        corpus_totals: Option<CorpusTotals>,
     ) -> DuplicationReport {
-        self.detect_inner(file_data, Some(focus_files), Some(totals))
+        let files = file_data
+            .into_iter()
+            .map(|file| {
+                let exact = match file.detail {
+                    TokenDetail::Exact(tokens) => {
+                        debug_assert_eq!(self.consistency_scope, ConsistencyScope::Disabled);
+                        Some(tokens)
+                    }
+                    TokenDetail::Full => None,
+                    TokenDetail::Deferred => {
+                        unreachable!("hydrate deferred files before detection")
+                    }
+                };
+                FileData {
+                    path: file.path,
+                    hashed_tokens: file.hashed_tokens,
+                    file_tokens: file.file_tokens,
+                    exact,
+                }
+            })
+            .collect();
+        self.detect_inner(files, focus_files, corpus_totals)
     }
 
     fn detect_inner(
         &self,
-        file_data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)>,
+        mut files: Vec<FileData>,
         focus_files: Option<&FxHashSet<PathBuf>>,
         corpus_totals: Option<CorpusTotals>,
     ) -> DuplicationReport {
         let _span = tracing::info_span!("clone_detect").entered();
 
-        if file_data.is_empty() || self.min_tokens == 0 {
+        if files.is_empty() || self.min_tokens == 0 {
             return empty_report(corpus_totals.unwrap_or(CorpusTotals {
                 files: 0,
                 lines: 0,
@@ -141,16 +196,32 @@ impl CloneDetector {
             }));
         }
 
-        let (files, totals, focus_file_ids) =
-            build_detection_inputs(file_data, focus_files, corpus_totals);
-        self.run_clone_pipeline(&files, totals, focus_file_ids.as_deref())
+        debug_assert!(
+            files
+                .iter()
+                .all(|file| file.hashed_tokens.len() == file.token_count()),
+            "each token needs exactly one hash"
+        );
+        let totals = corpus_totals.unwrap_or_else(|| CorpusTotals {
+            files: files.len(),
+            lines: files.iter().map(|f| f.file_tokens.line_count).sum(),
+            tokens: files.iter().map(|f| f.hashed_tokens.len()).sum(),
+        });
+        let focus_file_ids = focus_files.map(|focus| build_focus_file_ids(&files, focus));
+        trace_clone_detection_input(
+            totals.files,
+            totals.tokens,
+            totals.lines,
+            focus_file_ids.as_deref(),
+        );
+        self.run_clone_pipeline(&mut files, totals, focus_file_ids.as_deref())
     }
 
     /// Run the timed clone-detection pipeline (rank, concatenate, suffix array,
     /// LCP, extract, build, stats) over prepared inputs and assemble the report.
     fn run_clone_pipeline(
         &self,
-        files: &[FileData],
+        files: &mut [FileData],
         totals: CorpusTotals,
         focus_file_ids: Option<&[bool]>,
     ) -> DuplicationReport {
@@ -169,12 +240,21 @@ impl CloneDetector {
             }
         }
 
+        if concatenation::can_use_compact_indices(files) {
+            self.run_suffix_pipeline::<u32>(files, totals, focus_file_ids)
+        } else {
+            self.run_suffix_pipeline::<usize>(files, totals, focus_file_ids)
+        }
+    }
+
+    fn run_suffix_pipeline<I: concatenation::SuffixIndex>(
+        &self,
+        files: &mut [FileData],
+        totals: CorpusTotals,
+        focus_file_ids: Option<&[bool]>,
+    ) -> DuplicationReport {
         let Some((raw_groups, rank_time, concat_time, sa_time, lcp_time, extract_time)) =
-            (if concatenation::can_use_compact_indices(files) {
-                self.extract_raw_groups_typed::<i32, u32>(files, focus_file_ids)
-            } else {
-                self.extract_raw_groups_typed::<i64, usize>(files, focus_file_ids)
-            })
+            self.extract_raw_groups_typed::<I>(files, focus_file_ids)
         else {
             return empty_report(totals);
         };
@@ -230,51 +310,70 @@ impl CloneDetector {
     }
 
     /// Run steps 1-5 (rank-reduce, concatenate, suffix array, LCP, extract)
-    /// using the selected `(Symbol, Index)` width, dropping large detection
+    /// with the selected index width, dropping large detection
     /// buffers before group building and serialization.
-    fn extract_raw_groups_typed<S: concatenation::ConcatSymbol, I: concatenation::SuffixIndex>(
+    fn extract_raw_groups_typed<I: concatenation::SuffixIndex>(
         &self,
-        files: &[FileData],
+        files: &mut [FileData],
         focus_file_ids: Option<&[bool]>,
     ) -> Option<(
-        Vec<extraction::RawGroup>,
+        candidates::Candidates<I>,
         std::time::Duration,
         std::time::Duration,
         std::time::Duration,
         std::time::Duration,
         std::time::Duration,
     )> {
-        let (text, file_of, file_offsets, rank_time, concat_time) =
-            rank_and_concatenate::<S, I>(files);
-        if text.is_empty() {
-            return None;
-        }
+        let t0 = std::time::Instant::now();
+        let boundaries = if files_may_have_boundaries(files) {
+            boundary::positions(files)
+        } else {
+            Vec::new()
+        };
+        let concat_time = t0.elapsed();
 
         let t0 = std::time::Instant::now();
-        let sa = suffix_array::build_suffix_array_typed::<S, I>(&text);
-        let sa_time = t0.elapsed();
+        let (text, index, alphabet) =
+            concatenation::rank_and_concatenate_typed::<I>(files, &boundaries);
+        let rank_time = t0.elapsed();
+        let n = text.len() - 1;
+        if n == 0 {
+            return None;
+        }
+        let unique_ranks = alphabet - files.len() - boundaries.len();
+        let has_boundaries = !boundaries.is_empty();
+        drop(boundaries);
         tracing::debug!(
-            elapsed_us = sa_time.as_micros(),
-            n = text.len(),
-            "step3_suffix_array"
+            elapsed_us = rank_time.as_micros(),
+            unique_ranks,
+            "step1_rank_reduce"
+        );
+        tracing::debug!(
+            elapsed_us = concat_time.as_micros(),
+            concat_len = n,
+            "step2_concatenate"
         );
 
         let t0 = std::time::Instant::now();
-        let lcp_arr = lcp::build_lcp_typed::<S, I>(&text, &sa);
-        drop(text);
+        let suffixes = suffix_array::build_suffix_array_typed(&text, alphabet);
+        let sa = &suffixes[1..];
+        let sa_time = t0.elapsed();
+        tracing::debug!(elapsed_us = sa_time.as_micros(), n, "step3_suffix_array");
+
+        let t0 = std::time::Instant::now();
+        let lcp_arr = lcp::build_lcp_typed(text, sa);
         let lcp_time = t0.elapsed();
         tracing::debug!(elapsed_us = lcp_time.as_micros(), "step4_lcp_array");
 
         let t0 = std::time::Instant::now();
         let raw_groups = extraction::extract_clone_groups(&extraction::CloneGroupExtractionInput {
-            sa: &sa,
+            sa,
             lcp: &lcp_arr,
-            file_of: &file_of,
-            file_offsets: &file_offsets,
+            index: &index,
             min_tokens: self.min_tokens,
             files,
             focus_file_ids,
-            may_have_boundaries: files_may_have_boundaries(files),
+            may_have_boundaries: has_boundaries,
         });
         let extract_time = t0.elapsed();
         tracing::debug!(
@@ -292,81 +391,6 @@ impl CloneDetector {
             extract_time,
         ))
     }
-}
-
-/// Build the prepared clone-detection inputs (`FileData` vec, corpus totals,
-/// optional focus-file id mask) from raw file data and emit the input trace.
-fn build_detection_inputs(
-    file_data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)>,
-    focus_files: Option<&FxHashSet<PathBuf>>,
-    corpus_totals: Option<CorpusTotals>,
-) -> (Vec<FileData>, CorpusTotals, Option<Vec<bool>>) {
-    let files: Vec<FileData> = file_data
-        .into_iter()
-        .map(|(path, hashed_tokens, file_tokens)| {
-            debug_assert_eq!(
-                hashed_tokens.len(),
-                file_tokens.tokens.len(),
-                "one hash per token: the readers take the token at the index of its hash"
-            );
-            FileData {
-                atomic_invocation_spans: file_tokens.atomic_invocation_spans.clone(),
-                path,
-                hashed_tokens,
-                file_tokens,
-            }
-        })
-        .collect();
-
-    let totals = corpus_totals.unwrap_or_else(|| CorpusTotals {
-        files: files.len(),
-        lines: files.iter().map(|f| f.file_tokens.line_count).sum(),
-        tokens: files.iter().map(|f| f.hashed_tokens.len()).sum(),
-    });
-    let focus_file_ids = focus_files.map(|focus| build_focus_file_ids(&files, focus));
-    trace_clone_detection_input(
-        totals.files,
-        totals.tokens,
-        totals.lines,
-        focus_file_ids.as_deref(),
-    );
-    (files, totals, focus_file_ids)
-}
-
-/// Run the clone-detection front half (fused rank-reduction and sentinel
-/// concatenation), returning the compact 32-bit text, file index maps, and
-/// elapsed durations for the completion trace.
-fn rank_and_concatenate<S: concatenation::ConcatSymbol, I: concatenation::SuffixIndex>(
-    files: &[FileData],
-) -> (
-    Vec<S>,
-    Vec<I>,
-    Vec<usize>,
-    std::time::Duration,
-    std::time::Duration,
-) {
-    let t0 = std::time::Instant::now();
-    let (mut text, file_of, file_offsets, unique_ranks) =
-        concatenation::rank_and_concatenate_typed::<S, I>(files);
-    let rank_time = t0.elapsed();
-    tracing::debug!(
-        elapsed_us = rank_time.as_micros(),
-        unique_ranks,
-        "step1_rank_reduce"
-    );
-
-    let t0 = std::time::Instant::now();
-    if files_may_have_boundaries(files) {
-        boundary::isolate_boundaries(&mut text, files, &file_offsets);
-    }
-    let concat_time = t0.elapsed();
-    tracing::debug!(
-        elapsed_us = concat_time.as_micros(),
-        concat_len = text.len(),
-        "step2_concatenate"
-    );
-
-    (text, file_of, file_offsets, rank_time, concat_time)
 }
 
 struct CloneDetectionTimings {
@@ -420,12 +444,7 @@ fn summarize_boundaries(files: &[FileData]) -> BoundarySummary {
 }
 
 fn file_has_boundary(file: &FileData) -> bool {
-    (0..file.hashed_tokens.len()).any(|index| {
-        file.file_tokens
-            .tokens
-            .get(index)
-            .is_some_and(|source| matches!(source.kind, TokenKindRef::Boundary(_)))
-    })
+    (0..file.token_count()).any(|index| file.kind(index) == Some(ExactKind::Boundary))
 }
 
 fn files_may_have_boundaries(files: &[FileData]) -> bool {

@@ -233,7 +233,7 @@ fn tokenize_in_memory_file(
         suppressions,
         range_problems,
         file_suppressed,
-        deferred_tokens: false,
+        detail: super::TokenDetail::Full,
     })))
 }
 

@@ -30,6 +30,8 @@ use rustc_hash::FxHashMap;
 use xxhash_rust::xxh3::Xxh3;
 
 use super::FileData;
+use super::candidates::Candidates;
+use super::concatenation::SuffixIndex;
 use super::extraction::RawGroup;
 use super::filtering::IntervalIndex;
 use crate::duplicates::tokenize::{PunctuationType, TokenKindRef};
@@ -59,25 +61,19 @@ pub enum ConsistencyScope {
 /// that do not start with a trimmed semicolon, then restores original input
 /// order so downstream equal-length tie-breaking stays identical to unpruned
 /// refinement.
-pub(super) fn refine_groups(
-    raw_groups: Vec<RawGroup>,
+pub(super) fn refine_groups<I: SuffixIndex>(
+    mut raw_groups: Candidates<I>,
     files: &[FileData],
     min_tokens: usize,
     scope: ConsistencyScope,
-) -> Vec<RawGroup> {
-    if scope == ConsistencyScope::Disabled {
-        return raw_groups;
-    }
-    let mut order: Vec<usize> = (0..raw_groups.len()).collect();
-    order.sort_by_key(|&idx| std::cmp::Reverse(raw_groups[idx].length));
-
+) -> Candidates<I> {
+    raw_groups.sort_by_length();
     let mut covered = IntervalIndex::new(files.len());
     let mut pending_cover: Vec<(usize, usize, usize)> = Vec::new();
     let mut current_len = usize::MAX;
-    let mut refined: Vec<(usize, RawGroup)> = Vec::with_capacity(raw_groups.len());
+    let mut refined = Vec::new();
 
-    for orig_idx in order {
-        let group = &raw_groups[orig_idx];
+    for group in raw_groups.iter() {
         if group.length < current_len {
             for &(file_id, start, end) in &pending_cover {
                 covered.insert(file_id, start, end);
@@ -86,14 +82,20 @@ pub(super) fn refine_groups(
             current_len = group.length;
         }
         if group
-            .instances
-            .iter()
-            .all(|&(file_id, offset)| covered.is_covered(file_id, offset, group.length))
+            .instances()
+            .all(|(file_id, offset)| covered.is_covered(file_id, offset, group.length))
         {
             continue;
         }
         let before = refined.len();
-        refine_group(group, files, min_tokens, scope, orig_idx, &mut refined);
+        refine_group(
+            &group.materialize(),
+            files,
+            min_tokens,
+            scope,
+            group.start,
+            &mut refined,
+        );
         for (_, emitted) in &refined[before..] {
             // Queue full-length, non-trimmed emitted groups to be flushed once
             // `group.length` strictly decreases. Every queued group has length
@@ -110,7 +112,12 @@ pub(super) fn refine_groups(
     // within each raw group) so equal-length subset tie-breaking matches
     // unpruned refinement verbatim.
     refined.sort_by_key(|&(orig_idx, _)| orig_idx);
-    refined.into_iter().map(|(_, group)| group).collect()
+    drop(raw_groups);
+    let mut result = Candidates::new();
+    for (_, group) in refined {
+        result.push(group.length, &group.instances);
+    }
+    result
 }
 
 /// Number of leading semicolon tokens shared by every instance of `group`,
@@ -515,10 +522,10 @@ mod tests {
         };
         let hashed_tokens: Vec<HashedToken> = normalize_and_hash_plan(&file_tokens.tokens, plan);
         FileData {
+            exact: None,
             path: PathBuf::from(path),
             file_tokens,
             hashed_tokens,
-            atomic_invocation_spans: Vec::new(),
         }
     }
 
@@ -723,7 +730,13 @@ mod tests {
                 length: 3,
             },
         ];
-        let refined = refine_groups(raw_groups, &[file], 3, ConsistencyScope::LocalsOnly);
+        let refined = refine_groups(
+            Candidates::<u32>::from(raw_groups),
+            &[file],
+            3,
+            ConsistencyScope::LocalsOnly,
+        )
+        .to_groups();
         assert!(
             refined
                 .iter()
@@ -914,7 +927,13 @@ mod tests {
             },
         ];
 
-        let refined = refine_groups(raw_groups, &files, 4, ConsistencyScope::LocalsOnly);
+        let refined = refine_groups(
+            Candidates::<u32>::from(raw_groups),
+            &files,
+            4,
+            ConsistencyScope::LocalsOnly,
+        )
+        .to_groups();
         assert!(
             refined
                 .iter()
@@ -928,7 +947,12 @@ mod tests {
         files: &[FileData],
         min_tokens: usize,
     ) -> Vec<(usize, Vec<(usize, usize)>)> {
-        let mut groups = super::super::trim::trim_leading_semicolons(groups, files, min_tokens);
+        let mut groups = super::super::trim::trim_leading_semicolons(
+            Candidates::<u32>::from(groups),
+            files,
+            min_tokens,
+        )
+        .to_groups();
         groups.sort_by_key(|g| std::cmp::Reverse(g.length));
         let mut covered = IntervalIndex::new(files.len());
         let mut surviving = Vec::new();
@@ -1030,7 +1054,8 @@ mod tests {
                 }
                 let unpruned: Vec<RawGroup> = unpruned.into_iter().map(|(_, g)| g).collect();
                 let got = normalize_refined_groups(
-                    refine_groups(raw, &files, min_tokens, scope),
+                    refine_groups(Candidates::<u32>::from(raw), &files, min_tokens, scope)
+                        .to_groups(),
                     &files,
                     min_tokens,
                 );

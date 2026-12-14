@@ -28,12 +28,33 @@ const ZERO_TOTALS: crate::duplicates::CorpusTotals = crate::duplicates::CorpusTo
 /// Tokenize the files, and keep the `code-duplication` markers of the files
 /// too small to hold a clone.
 pub(super) fn tokenize_duplication_files(
-    files: &[DiscoveredFile],
+    input: &super::TokenizeCorpusInput<'_>,
     ctx: &DuplicationTokenizeContext<'_>,
 ) -> (Vec<TokenizedFile>, Vec<(PathBuf, Vec<Suppression>)>) {
-    let outcomes: Vec<TokenizeOutcome> = files
+    // Drop unused token data on the worker that allocated it. The next
+    // file can reuse that memory before the corpus reaches the shingle filter.
+    let compact = ctx.token_cache.is_none()
+        && ctx.shared_parse.is_none()
+        && input.focus_files.is_none()
+        && !input.retain_full_corpus
+        && !ctx.config.near
+        && super::consistency_scope_for_plan(ctx.normalization)
+            == super::ConsistencyScope::Disabled;
+    let outcomes: Vec<TokenizeOutcome> = input
+        .files
         .par_iter()
         .filter_map(|file| tokenize_duplication_file(file, ctx))
+        .map(|mut outcome| {
+            if compact
+                && let TokenizeOutcome::Tokenized(file) = &mut outcome
+                && file.suppressions.is_empty()
+            {
+                let tokens = std::mem::take(&mut file.file_tokens.tokens);
+                file.detail = super::TokenDetail::Exact(tokens.into_exact());
+                file.file_tokens.function_spans = Vec::new();
+            }
+            outcome
+        })
         .collect();
     let mut tokenized = Vec::with_capacity(outcomes.len());
     let mut small = Vec::new();

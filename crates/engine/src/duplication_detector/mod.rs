@@ -97,9 +97,16 @@ pub(super) struct TokenizedFile {
     /// A `fallow-ignore-file` marker hides the file from clone detection.
     /// The file stays in the token data for the stale-marker check.
     file_suppressed: bool,
-    /// True when full tokens and source text were deferred until shingle
-    /// prefiltering selects this file as a clone candidate.
-    deferred_tokens: bool,
+    detail: TokenDetail,
+}
+
+#[derive(Clone)]
+enum TokenDetail {
+    Full,
+    /// The focused shared parse keeps hashes until the shingle filter runs.
+    Deferred,
+    /// The worker kept the source and only the token data for exact detection.
+    Exact(token_stream::ExactTokens),
 }
 
 /// The result of tokenizing one file for clone detection.
@@ -292,7 +299,7 @@ fn tokenize_corpus_for_duplicates_with_plan(
         return corpus;
     }
 
-    let (file_data, small_files) = focused_stream::tokenize_duplication_files(files, &ctx);
+    let (file_data, small_files) = focused_stream::tokenize_duplication_files(&input, &ctx);
 
     if let (Some(cache_root), Some(cache)) = (cache_root, token_cache) {
         save_duplication_token_cache(
@@ -444,16 +451,15 @@ fn detect_and_postprocess_prepared(
         }
     }
 
-    let detector_data = shared_parse::into_detector_data(file_data, config, normalization);
-
-    let consistency_scope = consistency_scope_for_plan(normalization);
+    shared_parse::hydrate_deferred_files(
+        &mut file_data,
+        TypeStripping::from_cross_language(config.cross_language),
+        config.ignore_imports,
+        normalization,
+    );
     let detector = CloneDetector::new(config.min_tokens, config.min_lines, config.skip_local)
-        .with_identifier_consistency(consistency_scope);
-    let mut report = if let Some(focus_files) = focus_files {
-        detector.detect_touching_files_with_totals(detector_data, focus_files, corpus_totals)
-    } else {
-        detector.detect_with_totals(detector_data, corpus_totals)
-    };
+        .with_identifier_consistency(consistency_scope_for_plan(normalization));
+    let mut report = detector.detect_tokenized(file_data, focus_files, Some(corpus_totals));
 
     if let Some(result) = near_result.as_mut() {
         near::suppress_exact_covered_near_groups(&mut result.clone_groups, &report.clone_groups);

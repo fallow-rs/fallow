@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::FileData;
+use super::candidates::Candidates;
+use super::concatenation::SuffixIndex;
 use super::extraction::RawGroup;
 use super::utils::SourcePosition;
 use crate::duplicates::types::{CloneGroup, CloneInstance};
@@ -65,50 +67,27 @@ impl IntervalIndex {
 /// group's spans. Groups are ordered by length descending, then instance count
 /// descending, with a file-index/offset tie-break that stays independent of
 /// suffix rank assignment order.
-fn remove_token_subsets(raw_groups: Vec<RawGroup>, num_files: usize) -> Vec<RawGroup> {
+fn remove_token_subsets<I: SuffixIndex>(
+    mut raw_groups: Candidates<I>,
+    num_files: usize,
+) -> Vec<RawGroup> {
     let raw_count = raw_groups.len();
-    let mut order: Vec<_> = raw_groups
-        .iter()
-        .enumerate()
-        .map(|(idx, rg)| {
-            let first_anchor = rg
-                .instances
-                .iter()
-                .copied()
-                .min()
-                .unwrap_or((usize::MAX, usize::MAX));
-            (
-                std::cmp::Reverse(rg.length),
-                std::cmp::Reverse(rg.instances.len()),
-                first_anchor,
-                idx,
-            )
-        })
-        .collect();
-    order.sort_unstable();
-
+    raw_groups.sort_for_coverage();
     let mut covered = IntervalIndex::new(num_files);
-    let mut slots: Vec<Option<RawGroup>> = raw_groups.into_iter().map(Some).collect();
     let mut surviving = Vec::new();
 
-    for (_, _, _, idx) in order {
-        let Some(rg) = slots[idx].take() else {
-            continue;
-        };
-        let len = rg.length;
-        let all_covered = rg
-            .instances
-            .iter()
-            .all(|&(fid, offset)| covered.is_covered(fid, offset, len));
-
-        if all_covered {
+    for group in raw_groups.iter() {
+        let len = group.length;
+        if group
+            .instances()
+            .all(|(file, offset)| covered.is_covered(file, offset, len))
+        {
             continue;
         }
-
-        for &(fid, offset) in &rg.instances {
-            covered.insert(fid, offset, offset + len);
+        for (file, offset) in group.instances() {
+            covered.insert(file, offset, offset + len);
         }
-        surviving.push(rg);
+        surviving.push(group.materialize());
     }
 
     tracing::trace!(
@@ -148,17 +127,14 @@ fn token_span_for_raw_instance(
     offset: usize,
     length: usize,
 ) -> Option<(u32, u32)> {
-    if offset + length > file.hashed_tokens.len() {
-        return None;
-    }
-    let first_source = file.file_tokens.tokens.get(offset)?;
-    let last_source = file.file_tokens.tokens.get(offset + length - 1)?;
-    (first_source.span.start <= last_source.span.end)
-        .then_some((first_source.span.start, last_source.span.end))
+    let first = file.span(offset)?;
+    let last = file.span(offset + length - 1)?;
+    (first.start <= last.end).then_some((first.start, last.end))
 }
 
 fn span_is_atomic_invocation(file: &FileData, start: u32, end: u32) -> bool {
-    file.atomic_invocation_spans
+    file.file_tokens
+        .atomic_invocation_spans
         .iter()
         .any(|span| span.start <= start && end <= span.end)
         && !file
@@ -381,13 +357,13 @@ fn compare_clone_group_tie_break(a: &CloneGroup, b: &CloneGroup) -> std::cmp::Or
 
 /// Convert raw groups into `CloneGroup` structs, applying `min_lines` and
 /// `skip_local` filters, deduplication, and subset removal.
-pub(super) fn build_groups(
-    raw_groups: Vec<RawGroup>,
+pub(super) fn build_groups<I: SuffixIndex>(
+    raw_groups: Candidates<I>,
     files: &[FileData],
     min_lines: usize,
     skip_local: bool,
 ) -> Vec<CloneGroup> {
-    if raw_groups.is_empty() {
+    if raw_groups.len() == 0 {
         return Vec::new();
     }
 
@@ -569,7 +545,7 @@ mod tests {
 
     #[test]
     fn remove_token_subsets_empty_input() {
-        let result = remove_token_subsets(vec![], 0);
+        let result = remove_token_subsets(Candidates::<u32>::new(), 0);
         assert!(result.is_empty());
     }
 
@@ -579,7 +555,7 @@ mod tests {
             instances: vec![(0, 0), (1, 0)],
             length: 10,
         }];
-        let result = remove_token_subsets(groups, 2);
+        let result = remove_token_subsets(Candidates::<u32>::from(groups), 2);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].length, 10);
     }
@@ -596,7 +572,7 @@ mod tests {
                 length: 5,
             },
         ];
-        let result = remove_token_subsets(groups, 2);
+        let result = remove_token_subsets(Candidates::<u32>::from(groups), 2);
         assert_eq!(result.len(), 2);
     }
 
@@ -612,7 +588,7 @@ mod tests {
                 length: 3,
             },
         ];
-        let result = remove_token_subsets(groups, 2);
+        let result = remove_token_subsets(Candidates::<u32>::from(groups), 2);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].length, 10);
     }
@@ -629,7 +605,7 @@ mod tests {
                 length: 7,
             },
         ];
-        let result = remove_token_subsets(groups, 2);
+        let result = remove_token_subsets(Candidates::<u32>::from(groups), 2);
         assert_eq!(result.len(), 2);
     }
 
@@ -645,13 +621,14 @@ mod tests {
                 length: 3,
             },
         ];
-        let result = remove_token_subsets(groups, 2);
+        let result = remove_token_subsets(Candidates::<u32>::from(groups), 2);
         assert_eq!(result.len(), 2);
     }
 
     fn make_file_data(source: &str) -> FileData {
         use crate::duplicates::tokenize::FileTokens;
         FileData {
+            exact: None,
             path: PathBuf::from("test.ts"),
             hashed_tokens: vec![],
             file_tokens: FileTokens {
@@ -662,7 +639,6 @@ mod tests {
                 source: source.to_string(),
                 line_count: source.lines().count().max(1),
             },
-            atomic_invocation_spans: Vec::new(),
         }
     }
 
@@ -734,6 +710,7 @@ mod tests {
             .collect();
 
         FileData {
+            exact: None,
             path: PathBuf::from(path),
             hashed_tokens: hashed,
             file_tokens: FileTokens {
@@ -744,7 +721,6 @@ mod tests {
                 source: source.to_string(),
                 line_count: source.lines().count().max(1),
             },
-            atomic_invocation_spans: Vec::new(),
         }
     }
 

@@ -1,7 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use super::boundary::{build_boundary_prefixes, range_contains_boundary};
-use super::extraction::RawGroup;
+use super::candidates::Candidates;
 use super::{CorpusTotals, FileData, consistency, filtering, ranking};
 use crate::duplicates::types::DuplicationReport;
 
@@ -283,8 +283,8 @@ fn build_raw_groups(
     has_boundaries: bool,
     seed_buckets: FxHashMap<u64, SeedBucket>,
     min_tokens: usize,
-) -> (Vec<RawGroup>, usize) {
-    let mut groups = Vec::new();
+) -> (Candidates<usize>, usize) {
+    let mut groups = Candidates::new();
     let mut seed_class_count = 0_usize;
 
     {
@@ -320,14 +320,14 @@ struct SeedClassContext<'a, 'b> {
     has_boundaries: bool,
     min_tokens: usize,
     seed_class_count: &'b mut usize,
-    groups: &'b mut Vec<RawGroup>,
+    groups: &'b mut Candidates<usize>,
 }
 
 struct GroupCollectionContext<'a, 'b> {
     ranked_files: &'a [Vec<u32>],
     boundary_prefixes: &'a [Option<Vec<u32>>],
     has_boundaries: bool,
-    groups: &'b mut Vec<RawGroup>,
+    groups: &'b mut Candidates<usize>,
 }
 
 fn process_seed_class(ctx: &mut SeedClassContext<'_, '_>, class: SeedClass) {
@@ -741,7 +741,7 @@ fn pair_extends_to_adjacency(input: AdjacentPairInput<'_>) -> bool {
     extended == distance
 }
 
-fn push_raw_group(occurrences: &[Occurrence], length: usize, groups: &mut Vec<RawGroup>) {
+fn push_raw_group(occurrences: &[Occurrence], length: usize, groups: &mut Candidates<usize>) {
     debug_assert_occurrences_sorted(occurrences);
 
     let mut deduped = Vec::with_capacity(occurrences.len());
@@ -758,10 +758,7 @@ fn push_raw_group(occurrences: &[Occurrence], length: usize, groups: &mut Vec<Ra
     }
 
     if deduped.len() >= 2 {
-        groups.push(RawGroup {
-            instances: deduped,
-            length,
-        });
+        groups.push(length, &deduped);
     }
 }
 
@@ -813,6 +810,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         FileData {
+            exact: None,
             path: PathBuf::from(path),
             hashed_tokens: hashes.iter().map(|&hash| HashedToken { hash }).collect(),
             file_tokens: FileTokens {
@@ -831,7 +829,6 @@ mod tests {
                 source,
                 line_count: hashes.len(),
             },
-            atomic_invocation_spans: Vec::new(),
         }
     }
 
@@ -944,7 +941,7 @@ mod tests {
                 offset: 0,
             },
         ];
-        let mut groups = Vec::new();
+        let mut groups = Candidates::new();
         let boundary_prefixes = vec![None, None, None];
         let mut ctx = GroupCollectionContext {
             ranked_files: &ranked_files,
@@ -955,6 +952,7 @@ mod tests {
 
         collect_extended_groups(&mut ctx, &occurrences, 3);
 
+        let groups = groups.to_groups();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].length, 20_000);
         assert_eq!(groups[0].instances, vec![(0, 0), (1, 0), (2, 0)]);
