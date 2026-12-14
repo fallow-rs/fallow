@@ -3,6 +3,7 @@
 //! `map_common_options`, then [`api::run::resolve_programmatic_run`] with the
 //! entry of the Rust API runner that the function calls.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use fallow_api::run::parity::{Case, RowFailure, RowResult, assert_rows, load_cases};
@@ -120,6 +121,79 @@ fn failed_keys(failures: &[RowFailure]) -> Vec<(&str, &str)> {
         .iter()
         .map(|failure| (failure.case.as_str(), failure.key.as_str()))
         .collect()
+}
+
+/// Follow the same base interfaces that TypeScript includes in the public options.
+fn declared_options(interface: &str) -> BTreeSet<String> {
+    let source = include_str!("../types/index.d.ts");
+    let header = format!("export interface {interface} ");
+    let (base, rest) = source
+        .split_once(&header)
+        .unwrap_or_else(|| panic!("missing interface {interface}"))
+        .1
+        .split_once('{')
+        .unwrap();
+    let mut fields = match base.trim() {
+        "" => BTreeSet::new(),
+        parent => declared_options(parent.strip_prefix("extends ").unwrap()),
+    };
+    let (mut body, _) = rest.split_once("\n}").unwrap();
+    while !body.trim().is_empty() {
+        body = body.trim_start();
+        if let Some(comment) = body.strip_prefix("/*") {
+            body = comment.split_once("*/").unwrap().1;
+            continue;
+        }
+        let (property, rest) = body.split_once(';').expect("option declaration");
+        let (name, ty) = property.split_once(':').expect("option type");
+        assert!(
+            fields.insert(format!("{}: {}", name.trim(), ty.trim())),
+            "duplicate declaration for {name}"
+        );
+        body = rest;
+    }
+    fields
+}
+
+#[test]
+fn dead_code_options_match_typescript() {
+    let (_, rest) = include_str!("lib.rs")
+        .split_once("pub struct DeadCodeOptions {")
+        .unwrap();
+    let (body, _) = rest.split_once("\n}").unwrap();
+    let mut native = BTreeSet::new();
+    for line in body.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let (field, ty) = line.strip_prefix("pub ").unwrap().split_once(':').unwrap();
+        let mut words = field.split('_');
+        let mut name = words.next().unwrap().to_owned();
+        for word in words {
+            let mut chars = word.chars();
+            name.push(chars.next().unwrap().to_ascii_uppercase());
+            name.push_str(chars.as_str());
+        }
+        let js_type = match ty.trim().trim_end_matches(',') {
+            "Option<bool>" => "boolean",
+            "Option<String>" => "string",
+            "Option<Vec<String>>" => "string[]",
+            "Option<u32>" => "number",
+            "Option<TypeAwareOptions>" => "TypeAwareOptions",
+            other => panic!("unknown native option type for {name}: {other}"),
+        };
+        assert!(
+            native.insert(format!("{name}?: {js_type}")),
+            "duplicate native property {name}"
+        );
+    }
+    let declared = declared_options("DeadCodeOptions");
+    assert!(
+        native == declared,
+        "missing from TypeScript: {:?}, missing from Rust: {:?}",
+        &native - &declared,
+        &declared - &native,
+    );
 }
 
 #[test]

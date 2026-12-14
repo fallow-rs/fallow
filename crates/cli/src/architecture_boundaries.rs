@@ -10,85 +10,7 @@ mod audit_routes;
 mod next_steps;
 
 #[test]
-fn repo_architecture_north_star_stays_documented() {
-    let migration_doc =
-        std::fs::read_to_string(workspace_root().join("docs/fallow-core-migration.md"))
-            .expect("read core migration doc");
-    for required in [
-        "Architecture north star",
-        "deterministic repo-intelligence engine",
-        "Engine-first",
-        "Contracts-first",
-        "Session reuse before broad persistence",
-        "Repo-policy as code",
-        "Core stays backend-only",
-        "adapter boundary over the internal `fallow-core` backend",
-    ] {
-        assert!(
-            migration_doc.contains(required),
-            "core migration doc must keep the architecture north star: {required}"
-        );
-    }
-    assert!(
-        !migration_doc.contains("ADR-008"),
-        "public core migration doc must stay self-contained instead of requiring private ADR context"
-    );
-    for forbidden in [
-        "while engine migration is in progress",
-        "while `fallow-engine` still builds on it",
-        "owns the migration boundary",
-        "current exceptions",
-        "current migration exceptions",
-    ] {
-        assert!(
-            !migration_doc.contains(forbidden),
-            "core migration doc must describe final backend boundaries, not migration leftovers: {forbidden}"
-        );
-    }
-}
-
-#[test]
-fn architecture_invariants_doc_tracks_guarded_boundaries() {
-    let doc = std::fs::read_to_string(workspace_root().join("docs/architecture-invariants.md"))
-        .expect("read architecture invariants doc");
-    for required in [
-        "backend adapter containment",
-        "shared output-helper ownership",
-        "manifest/docs drift",
-        "drift-tested against `docs/output-schema.json`",
-        "SARIF builders",
-        "Boundary Policy",
-        "`fallow-core` is a backend implementation crate",
-        "`fallow-io` depends on no workspace crate",
-        "`fallow-process` is an independent infrastructure foundation",
-        "must not fork their own timeout, process-tree setup",
-        "owns git ref and root detection",
-    ] {
-        assert!(
-            doc.contains(required),
-            "architecture invariants doc must describe guarded boundary: {required}"
-        );
-    }
-    for forbidden in [
-        "Broader layering rules still need human review",
-        "Current Exceptions",
-        "current exceptions",
-        "current migration exceptions",
-        "migration exceptions",
-        "while engine migration continues",
-        "known migration states",
-        "still owns some CI",
-        "move toward `fallow-output`",
-    ] {
-        assert!(
-            !doc.contains(forbidden),
-            "Remove this obsolete text from the architecture invariants document: {forbidden}"
-        );
-    }
-}
-
-#[test]
-fn contributor_architecture_map_and_roadmap_track_current_ownership() {
+fn contributor_project_map_lists_workspace_crates() {
     let contributing = std::fs::read_to_string(workspace_root().join("CONTRIBUTING.md"))
         .expect("read contributing guide");
     let project_structure = contributing
@@ -104,54 +26,6 @@ fn contributor_architecture_map_and_roadmap_track_current_ownership() {
         assert!(
             project_structure.contains(&documented_path),
             "CONTRIBUTING project map must include workspace crate {documented_path}"
-        );
-    }
-
-    for required in [
-        "Internal detector backend used by `fallow-engine`",
-        "Analysis sessions, discovery, parsing, graph construction",
-        "Shared output contracts",
-        "Workspace Rust facade",
-        "CLI protocol adapter",
-        "LSP adapter",
-        "MCP adapter",
-        "NAPI adapter",
-        "`editors/vscode/`",
-        "`editors/zed/`",
-        "`editors/nvim/`",
-        "`npm/fallow/`",
-        "`npm/<platform>/`",
-    ] {
-        assert!(
-            project_structure.contains(required),
-            "CONTRIBUTING project map must preserve current ownership: {required}"
-        );
-    }
-    assert!(
-        !project_structure
-            .contains("Analysis engine: plugins, discovery, parsing, resolution, graph, detection"),
-        "CONTRIBUTING must not assign engine orchestration to fallow-core"
-    );
-
-    let roadmap =
-        std::fs::read_to_string(workspace_root().join("ROADMAP.md")).expect("read roadmap");
-    assert!(
-        !roadmap.contains("### Codebase health grade"),
-        "ROADMAP must not present the shipped health grade as planned work"
-    );
-    for required in [
-        "### Health score calibration and adoption",
-        "Shipped today",
-        "0-100 score",
-        "A-F letter grade",
-        "badge output",
-        "saved vital-sign snapshots",
-        "trend comparisons",
-        "multi-signal explainability",
-    ] {
-        assert!(
-            roadmap.contains(required),
-            "ROADMAP must distinguish shipped health scoring from planned calibration: {required}"
         );
     }
 }

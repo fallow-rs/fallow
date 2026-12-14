@@ -111,6 +111,7 @@ jobs:
             # bundle now, covering output schema, capability metadata, TS
             # contracts, NAPI types, and agent docs in one place.
             rust:
+              - 'scripts/check-dep-closures.mjs'
               - 'scripts/select-heavy-runner.mjs'
               - 'scripts/select-heavy-runner.test.mjs'
               - '.github/workflows/ci.yml'
@@ -717,6 +718,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26'
+
+      - name: Check normal dependency closures
+        run: npm run check:dep-closures
 
       - name: Install contract bundle dependencies
         run: cd editors/vscode && pnpm install --frozen-lockfile --ignore-scripts
