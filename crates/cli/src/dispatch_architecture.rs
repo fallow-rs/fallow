@@ -99,8 +99,8 @@ fn architecture_inventory_filters(
         shared_state,
         ..IssueFilters::default()
     };
-    for meta in fallow_types::issue_meta::ISSUE_KIND_META {
-        let (Some(architecture_flag), Some(flag)) = (meta.architecture_flag(), meta.filter_flag)
+    for meta in &fallow_types::rules::RULES {
+        let (Some(architecture_flag), Some(flag)) = (meta.architecture_flag(), meta.filter_flag())
         else {
             continue;
         };

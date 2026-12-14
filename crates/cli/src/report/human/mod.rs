@@ -359,7 +359,7 @@ fn section_component_footer_text(title: &str) -> Option<(&'static str, &'static 
 ///
 /// This title-to-kind map is the only hand-maintained association; every
 /// suppression token and file-level flag is then derived from the registry in
-/// [`fallow_types::issue_meta::ISSUE_KIND_META`], so the printed hint can never
+/// [`fallow_types::rules::RULES`], so the printed hint can never
 /// drift from what [`fallow_types::suppress::parse_suppression_target`] accepts.
 fn section_issue_kind(title: &str) -> Option<IssueKind> {
     Some(match title {
@@ -427,7 +427,7 @@ fn section_suppress_rule(title: &str) -> Option<&'static str> {
     let kind = section_issue_kind(title)?;
     let meta = issue_meta_by_kind(kind)?;
     let token = issue_kind_to_kebab(kind);
-    if meta.suppress_token.is_none()
+    if meta.suppress_token().is_none()
         && !is_yaml_comment_only(token)
         && !is_config_only_suppression(token)
     {
@@ -440,7 +440,7 @@ fn section_suppress_rule(title: &str) -> Option<&'static str> {
 /// the issue registry's `suppress_file_level` flag so the printed hint form
 /// matches how each kind's detector actually consumes suppressions.
 fn is_file_level_only(rule: &str) -> bool {
-    issue_meta_for_contract_token(rule).is_some_and(|meta| meta.suppress_file_level)
+    issue_meta_for_contract_token(rule).is_some_and(|meta| meta.suppress_file_level())
 }
 
 /// Rules whose findings live in YAML files (so the suppression comment must
@@ -979,7 +979,7 @@ mod tests {
                 .expect("a section with a suppress rule has a mapped issue kind");
             let registry_file_level = issue_meta_by_kind(kind)
                 .expect("mapped issue kind has a registry row")
-                .suppress_file_level;
+                .suppress_file_level();
             assert_eq!(
                 is_file_level_only(rule),
                 registry_file_level,

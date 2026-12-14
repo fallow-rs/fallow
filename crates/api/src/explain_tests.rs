@@ -164,7 +164,7 @@ fn result_sarif_rule_ids_have_explain_metadata() {
 
 #[test]
 fn registry_dead_code_tokens_resolve_to_explain_rules() {
-    for meta in fallow_types::issue_meta::ISSUE_KIND_META {
+    for meta in &fallow_types::rules::RULES {
         let Some(expected) = CHECK_RULES
             .iter()
             .find(|rule| rule.id.strip_prefix("fallow/") == Some(meta.code))
@@ -178,13 +178,13 @@ fn registry_dead_code_tokens_resolve_to_explain_rules() {
         if let Some(token) = meta.config_key {
             assert_registry_token(expected, token);
         }
-        if let Some(token) = meta.mcp_issue_type {
+        if let Some(token) = meta.hosts.mcp.binding() {
             assert_registry_token(expected, token);
         }
-        if let Some(token) = meta.filter_flag {
+        if let Some(token) = meta.filter_flag() {
             assert_registry_token(expected, token);
         }
-        if let Some(token) = meta.suppress_token {
+        if let Some(token) = meta.suppress_token() {
             assert_registry_token(expected, token);
         }
     }
@@ -203,7 +203,7 @@ fn assert_registry_token(expected: &RuleDef, token: &str) {
 }
 
 fn registry_token_is_unique(token: &str) -> bool {
-    fallow_types::issue_meta::ISSUE_KIND_META
+    fallow_types::rules::RULES
         .iter()
         .filter(|meta| {
             CHECK_RULES

@@ -2208,8 +2208,7 @@ fn programmatic_architecture_reads_the_selectors_not_the_filters() {
 
 #[test]
 fn dead_code_fields_match_the_host_matrix() {
-    use fallow_types::issue_filter_set::DeadCodeFilter;
-    use fallow_types::issue_meta::ISSUE_KIND_META;
+    use fallow_types::rules::{RULES, Selector};
     use std::collections::BTreeMap;
 
     macro_rules! fields {
@@ -2227,12 +2226,12 @@ fn dead_code_fields_match_the_host_matrix() {
 
     let fields = fallow_types::dead_code_filter_fields!(fields);
     let mut declared = std::collections::BTreeSet::new();
-    for row in ISSUE_KIND_META {
+    for row in &RULES {
         if let Some(field) = row.hosts.api.binding() {
             declared.insert(field);
-            let expected = match row.filter_flag {
-                Some(flag) => DeadCodeFilter::from_cli_flag(flag).expect(flag),
-                None => DeadCodeFilter::SharedState,
+            let expected = match row.filter_flag() {
+                Some(flag) => Selector::from_cli_flag(flag).expect(flag),
+                None => Selector::SharedState,
             };
             assert!(
                 fields[field].to_filter_set().iter().eq([expected]),

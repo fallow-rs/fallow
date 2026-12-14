@@ -254,8 +254,7 @@ fn js_property(field: &str) -> String {
 
 #[test]
 fn native_dead_code_properties_match_the_host_matrix() {
-    use fallow_types::issue_filter_set::DeadCodeFilter;
-    use fallow_types::issue_meta::ISSUE_KIND_META;
+    use fallow_types::rules::{RULES, Selector};
     use std::collections::{BTreeMap, BTreeSet};
 
     macro_rules! fields {
@@ -283,11 +282,11 @@ fn native_dead_code_properties_match_the_host_matrix() {
 
     let fields = api::dead_code_filter_fields!(fields);
     let mut declared = BTreeSet::new();
-    for row in ISSUE_KIND_META {
+    for row in &RULES {
         if let Some(property) = row.hosts.napi.binding() {
             declared.insert(property);
-            let flag = row.filter_flag.expect(row.code);
-            let expected = DeadCodeFilter::from_cli_flag(flag).expect(flag);
+            let flag = row.filter_flag().expect(row.code);
+            let expected = Selector::from_cli_flag(flag).expect(flag);
             assert!(fields[property].iter().eq([expected]), "{}", row.code);
         }
     }

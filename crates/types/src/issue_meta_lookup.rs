@@ -1,8 +1,8 @@
 //! Lookups over the issue metadata tables.
 
 use super::{
-    CODECLIMATE_RESULT_CODES, ISSUE_KIND_META, ISSUE_RESULT_META, IssueKind, IssueKindMeta,
-    IssueResultMeta,
+    CODECLIMATE_RESULT_CODES, ISSUE_RESULT_META, IssueKind, IssueResultMeta, RULES, Rule,
+    RuleDescriptor,
 };
 
 /// SARIF rule ids used by CI formatters for a canonical issue code.
@@ -32,8 +32,10 @@ pub fn issue_docs_anchor(code: &str) -> Option<&'static str> {
 }
 
 /// Rows exposed by the LSP issue-type capability.
-pub fn diagnostic_issue_metas() -> impl Iterator<Item = &'static IssueKindMeta> {
-    ISSUE_KIND_META.iter().filter(|meta| meta.lsp)
+pub fn diagnostic_issue_metas() -> impl Iterator<Item = &'static RuleDescriptor> {
+    RULES
+        .iter()
+        .filter(|meta| meta.hosts.lsp.binding().is_some())
 }
 
 /// Rows that map to a serialized `AnalysisResults` array.
@@ -48,38 +50,36 @@ pub fn counted_result_issue_metas() -> impl Iterator<Item = &'static IssueResult
 
 /// Lookup metadata by canonical code or alias.
 #[must_use]
-pub fn issue_meta_for_token(token: &str) -> Option<&'static IssueKindMeta> {
-    ISSUE_KIND_META
-        .iter()
-        .find(|meta| meta.code == token || meta.aliases.contains(&token))
+pub fn issue_meta_for_token(token: &str) -> Option<&'static RuleDescriptor> {
+    Rule::from_token(token).map(Rule::descriptor)
 }
 
 /// Lookup metadata by any shared contract token: canonical code, alias,
 /// config key, MCP selector, suppression token, or CLI filter flag.
 #[must_use]
-pub fn issue_meta_for_contract_token(token: &str) -> Option<&'static IssueKindMeta> {
+pub fn issue_meta_for_contract_token(token: &str) -> Option<&'static RuleDescriptor> {
     let normalized = token.trim().trim_start_matches("--").replace('_', "-");
-    ISSUE_KIND_META
+    RULES
         .iter()
         .find(|meta| issue_meta_matches_contract_token(meta, &normalized))
 }
 
 /// Whether a metadata row owns the provided shared contract token.
 #[must_use]
-pub fn issue_meta_matches_contract_token(meta: &IssueKindMeta, token: &str) -> bool {
+pub fn issue_meta_matches_contract_token(meta: &RuleDescriptor, token: &str) -> bool {
     let normalized = token.trim().trim_start_matches("--").replace('_', "-");
     meta.code == normalized
         || meta.aliases.contains(&normalized.as_str())
         || meta.config_key == Some(normalized.as_str())
-        || meta.mcp_issue_type == Some(normalized.as_str())
-        || meta.suppress_token == Some(normalized.as_str())
-        || meta.filter_flag.map(|flag| flag.trim_start_matches("--")) == Some(normalized.as_str())
+        || meta.hosts.mcp.binding() == Some(normalized.as_str())
+        || meta.suppress_token() == Some(normalized.as_str())
+        || meta.filter_flag().map(|flag| flag.trim_start_matches("--")) == Some(normalized.as_str())
 }
 
 /// Lookup metadata by backing issue kind.
 #[must_use]
-pub fn issue_meta_by_kind(kind: IssueKind) -> Option<&'static IssueKindMeta> {
-    ISSUE_KIND_META.iter().find(|meta| meta.kind == Some(kind))
+pub fn issue_meta_by_kind(kind: IssueKind) -> Option<&'static RuleDescriptor> {
+    Some(Rule::from(kind).descriptor())
 }
 
 /// Lookup serialized result metadata by canonical issue code.

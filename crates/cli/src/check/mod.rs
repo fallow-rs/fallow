@@ -74,10 +74,10 @@ impl ArchitectureSelection {
             Self::All => {}
             Self::Only => {
                 let mut only = IssueFilters::default();
-                for flag in fallow_types::issue_meta::ISSUE_KIND_META
+                for flag in fallow_types::rules::RULES
                     .iter()
                     .filter(|meta| meta.architecture_flag().is_some())
-                    .filter_map(|meta| meta.filter_flag)
+                    .filter_map(|meta| meta.filter_flag())
                 {
                     only.enable_cli_filter_flag(flag);
                 }

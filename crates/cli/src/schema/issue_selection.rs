@@ -1,6 +1,6 @@
 //! The command and the option that an issue type row of the manifests names.
 
-use fallow_types::issue_meta::IssueKindMeta;
+use fallow_types::rules::RuleDescriptor;
 
 /// The command and the option that select one issue type.
 pub(super) struct IssueTypeSelection<'a> {
@@ -12,7 +12,7 @@ pub(super) struct IssueTypeSelection<'a> {
 pub(super) fn issue_type_selection<'a>(
     command: &'a str,
     filter_flag: Option<&'static str>,
-    shared: Option<&IssueKindMeta>,
+    shared: Option<&RuleDescriptor>,
 ) -> IssueTypeSelection<'a> {
     match shared.and_then(|meta| meta.architecture_flag()) {
         Some(architecture_flag) if command == "dead-code" => IssueTypeSelection {

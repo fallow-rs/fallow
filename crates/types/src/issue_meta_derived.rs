@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn known_issue_kind_names_from_meta() -> Vec<&'static str> {
     let mut names = Vec::new();
-    for meta in ISSUE_KIND_META.iter().filter(|meta| meta.kind.is_some()) {
+    for meta in RULES.iter().filter(|meta| meta.rule.issue_kind().is_some()) {
         push_unique(&mut names, meta.code);
         for alias in meta.aliases {
             push_unique(&mut names, *alias);
@@ -15,8 +15,8 @@ pub(super) fn known_issue_kind_names_from_meta() -> Vec<&'static str> {
 
 pub(super) fn dead_code_filter_flags_from_meta() -> Vec<&'static str> {
     let mut flags = Vec::new();
-    for meta in ISSUE_KIND_META {
-        if let Some(flag) = meta.filter_flag {
+    for meta in &RULES {
+        if let Some(flag) = meta.filter_flag() {
             push_unique(&mut flags, flag);
         }
     }
@@ -24,10 +24,7 @@ pub(super) fn dead_code_filter_flags_from_meta() -> Vec<&'static str> {
 }
 
 pub(super) fn mcp_issue_type_flags_from_meta() -> Vec<(&'static str, &'static str)> {
-    ISSUE_KIND_META
-        .iter()
-        .filter_map(|meta| meta.mcp_pair())
-        .collect()
+    RULES.iter().filter_map(|meta| meta.mcp_pair()).collect()
 }
 
 pub(super) fn codeclimate_result_codes_from_meta() -> Vec<&'static str> {

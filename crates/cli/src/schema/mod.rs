@@ -14,8 +14,9 @@ use std::process::ExitCode;
 use clap::{CommandFactory, ValueEnum};
 use environment::ENVIRONMENT_VARIABLES;
 use fallow_output::issue_output_contract_by_code;
-use fallow_types::issue_meta::{ISSUE_KIND_META, issue_is_fixable, issue_meta_by_code};
+use fallow_types::issue_meta::{issue_is_fixable, issue_meta_by_code};
 use fallow_types::mcp_manifest::{MCP_RESOURCES, MCP_TOOLS, RUNTIME_COVERAGE_LICENSE_NOTE};
+use fallow_types::rules::RULES;
 use fallow_types::suppress::IssueKind;
 
 use crate::Cli;
@@ -222,14 +223,12 @@ impl IssueTypeMeta {
         if let Some(shared) = issue_meta_by_code(bare_id) {
             meta.label = Some(shared.label);
             meta.config_key = shared.config_key;
-            meta.registry_index = ISSUE_KIND_META
-                .iter()
-                .position(|candidate| candidate.code == shared.code);
+            meta.registry_index = Some(shared.rule as usize);
             meta.aliases = shared.aliases;
-            meta.lsp = shared.lsp;
-            meta.filter_flag = shared.filter_flag;
-            if let Some(token) = shared.suppress_token {
-                meta.suppress = Some((token, shared.suppress_file_level));
+            meta.lsp = shared.hosts.lsp.binding().is_some();
+            meta.filter_flag = shared.filter_flag();
+            if let Some(token) = shared.suppress_token() {
+                meta.suppress = Some((token, shared.suppress_file_level()));
             }
         }
         if let Some(contract) = issue_output_contract_by_code(bare_id) {
@@ -330,8 +329,8 @@ fn issue_type_row(
 ) -> serde_json::Value {
     let bare_id = rule.id.split_once('/').map_or(rule.id, |(_, bare)| bare);
     let meta = issue_type_meta(bare_id, command);
-    let shared = meta.registry_index.and_then(|i| ISSUE_KIND_META.get(i));
-    let kind = shared.and_then(|m| m.kind);
+    let shared = meta.registry_index.and_then(|i| RULES.get(i));
+    let kind = shared.and_then(|m| m.rule.issue_kind());
     let selection = issue_selection::issue_type_selection(command, meta.filter_flag, shared);
     // Default severity comes from the rule that GATES this finding (see
     // `fallow_api::rule_severity_key`, shared with the MCP issue-type resource).
@@ -1099,28 +1098,28 @@ mod tests {
 
             let id = row["id"].as_str().unwrap();
             let shared = issue_meta_by_code(id)
-                .unwrap_or_else(|| panic!("dead-code row {id} has no IssueKindMeta"));
+                .unwrap_or_else(|| panic!("dead-code row {id} has no RuleDescriptor"));
 
-            let filter_flag = shared.architecture_flag().or(shared.filter_flag);
+            let filter_flag = shared.architecture_flag().or_else(|| shared.filter_flag());
             assert_eq!(
                 row["filter_flag"].as_str(),
                 filter_flag,
-                "dead-code row {id} must derive filter_flag from IssueKindMeta"
+                "dead-code row {id} must derive filter_flag from RuleDescriptor"
             );
             assert!(row.get("deprecated_filter_flag").is_none());
 
             let expected_comment = shared
-                .suppress_token
-                .map(|token| suppress_comment(id, token, shared.suppress_file_level));
+                .suppress_token()
+                .map(|token| suppress_comment(id, token, shared.suppress_file_level()));
             assert_eq!(
                 row["suppressible"].as_bool().unwrap(),
                 expected_comment.is_some(),
-                "dead-code row {id} must derive suppressible from IssueKindMeta"
+                "dead-code row {id} must derive suppressible from RuleDescriptor"
             );
             assert_eq!(
                 row["suppress_comment"].as_str(),
                 expected_comment.as_deref(),
-                "dead-code row {id} must derive suppress_comment from IssueKindMeta"
+                "dead-code row {id} must derive suppress_comment from RuleDescriptor"
             );
         }
     }
@@ -1161,16 +1160,16 @@ mod tests {
             assert_eq!(
                 row["label"].as_str(),
                 Some(shared.label),
-                "row {id} must derive label from IssueKindMeta"
+                "row {id} must derive label from RuleDescriptor"
             );
             assert_eq!(
                 row["config_key"].as_str(),
                 shared.config_key,
-                "row {id} must derive config_key from IssueKindMeta"
+                "row {id} must derive config_key from RuleDescriptor"
             );
             assert!(
                 row["registry_index"].as_u64().is_some(),
-                "row {id} must derive registry_index from IssueKindMeta"
+                "row {id} must derive registry_index from RuleDescriptor"
             );
             let aliases: Vec<&str> = row["aliases"]
                 .as_array()
@@ -1180,12 +1179,12 @@ mod tests {
                 .collect();
             assert_eq!(
                 aliases, shared.aliases,
-                "row {id} must derive aliases from IssueKindMeta"
+                "row {id} must derive aliases from RuleDescriptor"
             );
             assert_eq!(
                 row["lsp"].as_bool(),
-                Some(shared.lsp),
-                "row {id} must derive lsp from IssueKindMeta"
+                Some(shared.hosts.lsp.binding().is_some()),
+                "row {id} must derive lsp from RuleDescriptor"
             );
         }
     }

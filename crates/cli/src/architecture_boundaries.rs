@@ -984,7 +984,7 @@ fn explain_dead_code_aliases_route_through_issue_registry() {
         .expect("read explain source");
     assert!(
         source.contains("issue_meta_for_contract_token"),
-        "fallow explain must resolve dead-code tokens through IssueKindMeta"
+        "fallow explain must resolve dead-code tokens through RuleDescriptor"
     );
     assert!(
         source.contains("rule_result_meta(rule).map_or(rule.name, |meta| meta.meta_name)")
@@ -998,7 +998,7 @@ fn explain_dead_code_aliases_route_through_issue_registry() {
     );
     assert!(
         !source.contains("dead_code_alias_id(") && !source.contains("catalog_alias_id("),
-        "dead-code and catalog explain aliases must not be mirrored outside IssueKindMeta"
+        "dead-code and catalog explain aliases must not be mirrored outside RuleDescriptor"
     );
 }
 
@@ -1028,7 +1028,7 @@ fn vscode_tree_labels_route_through_generated_issue_registry() {
         .expect("read vscode labels");
     assert!(
         source.contains("DIAGNOSTIC_CATEGORIES"),
-        "VS Code tree labels must read labels from the generated IssueKindMeta surface"
+        "VS Code tree labels must read labels from the generated RuleDescriptor surface"
     );
     assert!(
         !source.contains("\"Unused Files\"")

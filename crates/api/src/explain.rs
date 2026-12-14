@@ -610,7 +610,8 @@ pub fn rule_severity_key(rule: &RuleDef) -> Option<&'static str> {
     let bare = bare_rule_id(rule);
     let candidate = rule_config_key(rule)
         .or_else(|| {
-            fallow_types::issue_meta::issue_meta_by_code(bare).and_then(|meta| meta.suppress_token)
+            fallow_types::issue_meta::issue_meta_by_code(bare)
+                .and_then(|meta| meta.suppress_token())
         })
         .or_else(|| match rule_command(rule) {
             "security" => Some(if bare == "client-server-leak" {

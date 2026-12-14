@@ -905,7 +905,7 @@ async fn fallow_issue_types_request_is_served() {
         .expect("issue type response should be ok")
         .as_array()
         .expect("issue type response should be an array");
-    let declared: Vec<_> = fallow_types::issue_meta::ISSUE_KIND_META
+    let declared: Vec<_> = fallow_types::rules::RULES
         .iter()
         .filter_map(|row| row.hosts.lsp.binding())
         .collect();

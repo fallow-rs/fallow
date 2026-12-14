@@ -1030,13 +1030,13 @@ mod tests {
     }
 
     fn assert_every_filter_on(filters: &api::DeadCodeFilters) {
-        use fallow_types::issue_filter_set::{DeadCodeFilter, DeadCodeFilterSurface};
+        use fallow_types::rules::{Selector, SelectorSurface};
 
         let selected = filters.to_filter_set();
-        for &filter in DeadCodeFilter::ALL {
+        for &filter in Selector::ALL {
             assert_eq!(
                 selected.contains(filter),
-                filter.surface() == DeadCodeFilterSurface::Registered,
+                filter.surface() == SelectorSurface::Registered,
                 "{filter:?}"
             );
         }

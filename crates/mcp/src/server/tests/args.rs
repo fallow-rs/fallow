@@ -208,7 +208,7 @@ fn analyze_args_invalid_issue_type_returns_error() {
 
 #[test]
 fn analyze_args_accept_all_dead_code_selectors() {
-    let selectors: Vec<_> = fallow_types::issue_meta::ISSUE_KIND_META
+    let selectors: Vec<_> = fallow_types::rules::RULES
         .iter()
         .filter(|row| row.hosts.cli.binding().is_some())
         .filter_map(|row| row.mcp_pair())

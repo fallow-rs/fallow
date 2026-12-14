@@ -1,7 +1,7 @@
 //! Tests that the issue registry rows agree with what the commands do.
 
 use clap::CommandFactory;
-use fallow_types::issue_meta::ISSUE_KIND_META;
+use fallow_types::rules::RULES;
 use rustc_hash::FxHashSet;
 
 use super::build_cli_schema;
@@ -55,7 +55,7 @@ fn filter_flags_exist_on_live_clap_commands() {
     let health_flags = subcommand_flags("health");
     let architecture_flags = subcommand_flags("architecture");
 
-    let registered: FxHashSet<_> = ISSUE_KIND_META
+    let registered: FxHashSet<_> = RULES
         .iter()
         .filter_map(|row| row.hosts.cli.binding())
         .collect();
@@ -105,7 +105,7 @@ fn filter_flags_exist_on_live_clap_commands() {
 
 #[test]
 fn dead_code_selectors_match_the_host_matrix() {
-    let declared: FxHashSet<_> = ISSUE_KIND_META
+    let declared: FxHashSet<_> = RULES
         .iter()
         .filter_map(|row| row.hosts.cli.binding())
         .map(str::to_owned)

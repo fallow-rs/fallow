@@ -699,9 +699,9 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
             .as_deref(),
             Some("dead-code")
         )
-        && let Some(replacement) = fallow_types::issue_meta::ISSUE_KIND_META
+        && let Some(replacement) = fallow_types::rules::RULES
             .iter()
-            .find(|row| row.filter_flag == Some(flag.as_str()))
+            .find(|row| row.filter_flag() == Some(flag.as_str()))
             .and_then(|row| row.architecture_flag())
     {
         return crate::error::emit_programmatic_error(
