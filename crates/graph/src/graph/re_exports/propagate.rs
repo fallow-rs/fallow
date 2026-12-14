@@ -20,7 +20,7 @@ use crate::graph::types::{
     ExportSymbol, ModuleNode, ReferenceKind, ReferencePathInterner, RoutedReference,
     RoutedReferenceKey, SymbolReference,
 };
-use crate::graph::{Edge, ImportedName};
+use crate::graph::{EdgeRef, EdgeTable, ImportedName};
 use crate::resolve::ResolvedModule;
 
 #[cfg(test)]
@@ -76,7 +76,7 @@ pub(super) fn count_star_reference_set_rebuilds<T>(run: impl FnOnce() -> T) -> (
 /// Returns `true` if any new references were added.
 pub(in crate::graph) struct StarReExportPropagation<'a> {
     pub(in crate::graph) modules: &'a mut [ModuleNode],
-    pub(in crate::graph) edges: &'a [Edge],
+    pub(in crate::graph) edges: &'a EdgeTable,
     pub(in crate::graph) edges_by_target: &'a FxHashMap<FileId, Vec<usize>>,
     pub(in crate::graph) binding_usage: &'a ImportBindingUsageIndex,
     pub(in crate::graph) effective_exports: &'a EffectiveExportIndex,
@@ -334,7 +334,7 @@ fn star_refs_for_source(
 }
 
 fn named_star_refs_for_barrel(
-    edges: &[Edge],
+    edges: &EdgeTable,
     edges_by_target: &FxHashMap<FileId, Vec<usize>>,
     binding_usage: &ImportBindingUsageIndex,
     effective_exports: &EffectiveExportIndex,
@@ -348,7 +348,7 @@ fn named_star_refs_for_barrel(
                 .iter()
                 .flat_map(|&idx| {
                     named_refs_for_edge(
-                        &edges[idx],
+                        &edges.at(idx),
                         binding_usage,
                         effective_exports,
                         reference_paths,
@@ -360,13 +360,13 @@ fn named_star_refs_for_barrel(
 }
 
 fn named_refs_for_edge(
-    edge: &Edge,
+    edge: &EdgeRef<'_>,
     binding_usage: &ImportBindingUsageIndex,
     effective_exports: &EffectiveExportIndex,
     reference_paths: &mut ReferencePathInterner,
 ) -> Vec<(String, RoutedReference)> {
     let mut references = Vec::new();
-    for symbol in &edge.symbols {
+    for symbol in edge.symbols {
         let ImportedName::Named(name) = &symbol.imported_name else {
             continue;
         };

@@ -8,6 +8,7 @@ mod build;
 mod cache_check;
 mod cycle_edge_span;
 mod cycles;
+mod edges;
 mod effective_exports;
 mod effective_re_exports;
 mod entry_load;
@@ -56,6 +57,8 @@ pub(super) fn relativize(path: &Path, root: &Path) -> String {
 
 pub use ambiguity::{AmbiguityParticipants, AmbiguousStarExport};
 pub use cycles::{CycleOptions, CycleSearch, MAX_CYCLE_LENGTH, MAX_CYCLES_PER_SCC};
+pub use edges::Edge;
+use edges::{EdgeRef, EdgeTable};
 pub use effective_exports::{EffectiveExportBinding, EffectiveExportResolution, ExportNamespace};
 pub use effective_re_exports::EffectiveReExportRoute;
 pub use entry_load::{DominatingImport, EntryLoadClosure};
@@ -175,7 +178,8 @@ pub struct ModuleGraph {
     /// The field is private so that only this crate can break the invariant.
     modules: Vec<ModuleNode>,
     /// Flat edge storage for cache-friendly iteration.
-    edges: Vec<Edge>,
+    #[serde(deserialize_with = "EdgeTable::deserialize_checked")]
+    edges: EdgeTable,
     /// Maps npm package names to the `FileId`s that import them, with one
     /// entry per import. A file with two imports of a package appears twice.
     pub package_usage: FxHashMap<String, Vec<FileId>>,
@@ -248,23 +252,7 @@ pub struct ModuleGraph {
     decorator_metadata_elision: FxHashMap<FileId, ImportElision>,
 }
 
-/// An edge in the module graph.
-///
-/// Public consumers inspect relationships through summary methods such as
-/// [`ModuleGraph::direct_importer_summaries`] and
-/// [`ModuleGraph::outgoing_edge_summaries`]. Keeping the raw storage private
-/// preserves graph invariants and the `Edge == 32` size assertion below.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct Edge {
-    /// Source module of this import edge.
-    source: FileId,
-    /// Target module imported by `source`.
-    target: FileId,
-    /// Symbols imported across this edge.
-    symbols: Vec<ImportedSymbol>,
-}
-
-impl Edge {
+impl EdgeRef<'_> {
     /// Whether the target can run as code through this edge (see
     /// [`ImportLoadKind::runs_target_code`]). An edge whose every symbol is an
     /// asset reference keeps the target in use, but reachability does not
@@ -725,8 +713,6 @@ pub struct ImportedSymbolSummary {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<Edge>() == 32);
-#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ImportedSymbol>() == 64);
 
 #[cold]
@@ -1120,28 +1106,12 @@ impl ModuleGraph {
 
     /// Rebuild the `namespace_imported` bitset from the edge set.
     ///
-    /// `namespace_imported` is `#[serde(skip)]`, so a graph loaded from the
-    /// persisted cache (`crate::cache`) arrives with an empty default bitset.
-    /// This restores it by replicating the EXACT insertion rule from
-    /// `build.rs`: a target `FileId` is namespace-imported iff some edge to it
-    /// carries an `ImportedName::Namespace` symbol. Both build-time insertion
-    /// sites (static / dynamic `import * as ns` in `collect_import_edge`, and
-    /// glob dynamic-import patterns in `collect_edges_for_module`) push a
-    /// `Namespace` symbol onto the target's edge, so iterating the persisted
-    /// edges and checking for a `Namespace` symbol reproduces the original
-    /// bitset bit-for-bit. The capacity matches `build.rs`'s
-    /// `max_file_id.max(module_count)`, which equals `modules.len()` under the
-    /// dense path-sorted FileId invariant.
+    /// The cache omits this bitset. Only targets with a namespace symbol need a bit.
+    /// Use the module count because the cache can supply an invalid target before validation.
     pub(crate) fn reconstruct_namespace_imported(&mut self) {
-        let capacity = self
-            .edges
-            .iter()
-            .map(|edge| edge.target.0 as usize + 1)
-            .max()
-            .unwrap_or(0)
-            .max(self.modules.len());
+        let capacity = self.modules.len();
         let mut bitset = FixedBitSet::with_capacity(capacity);
-        for edge in &self.edges {
+        for edge in self.edges.iter() {
             if edge
                 .symbols
                 .iter()
@@ -1415,8 +1385,9 @@ impl ModuleGraph {
             .iter()
             .filter(|re_export| re_export.source_file == source)
             .count();
-        if self.edges[importer_module.edge_range.clone()]
-            .iter()
+        if self
+            .edges
+            .range(importer_module.edge_range.clone())
             .any(|edge| edge.target == source && edge.symbols.len() > re_export_count)
         {
             return true;
@@ -1473,7 +1444,10 @@ impl ModuleGraph {
             return Vec::new();
         }
         let range = &self.modules[idx].edge_range;
-        self.edges[range.clone()].iter().map(|e| e.target).collect()
+        self.edges.headers[range.clone()]
+            .iter()
+            .map(|e| e.target)
+            .collect()
     }
 
     /// The target `FileId`s of the outgoing edges of a module that run target
@@ -1486,8 +1460,8 @@ impl ModuleGraph {
             return Vec::new();
         }
         let range = &self.modules[idx].edge_range;
-        self.edges[range.clone()]
-            .iter()
+        self.edges
+            .range(range.clone())
             .filter(|edge| edge.runs_target_code_in_tests())
             .map(|edge| edge.target)
             .collect()
@@ -1508,9 +1482,9 @@ impl ModuleGraph {
         } else {
             0..0
         };
-        self.edges[range]
-            .iter()
-            .map(|edge| (edge.target, edge.symbols.as_slice()))
+        self.edges
+            .range(range)
+            .map(|edge| (edge.target, edge.symbols))
     }
 
     /// The importer `FileId`s that directly import `target` (reverse-dep view).
@@ -1530,8 +1504,8 @@ impl ModuleGraph {
             .copied()
             .filter(move |&source| {
                 self.modules.get(source.0 as usize).is_some_and(|node| {
-                    self.edges[node.edge_range.clone()]
-                        .iter()
+                    self.edges
+                        .range(node.edge_range.clone())
                         .any(|edge| edge.target == target && edge.runs_target_code_in_tests())
                 })
             })
@@ -1550,7 +1524,7 @@ impl ModuleGraph {
                 continue;
             };
             let mut symbols = Vec::new();
-            for edge in &self.edges[source_node.edge_range.clone()] {
+            for edge in self.edges.range(source_node.edge_range.clone()) {
                 if edge.target != target {
                     continue;
                 }
@@ -1657,15 +1631,7 @@ impl ModuleGraph {
         &self,
         file_id: FileId,
     ) -> impl Iterator<Item = (FileId, &[ImportedSymbol])> + '_ {
-        let idx = file_id.0 as usize;
-        let range = if idx < self.modules.len() {
-            self.modules[idx].edge_range.clone()
-        } else {
-            0..0
-        };
-        self.edges[range]
-            .iter()
-            .map(|edge| (edge.target, edge.symbols.as_slice()))
+        self.outgoing_symbol_edges(file_id)
     }
 
     /// Like [`Self::outgoing_edge_summaries`] (only edges that run their
@@ -1701,7 +1667,7 @@ impl ModuleGraph {
         } else {
             0..0
         };
-        self.edges[range].iter().filter_map(move |edge| {
+        self.edges.range(range).filter_map(move |edge| {
             let loading = || edge.symbols.iter().filter(|s| s.loads_target());
             let first = loading().next()?;
             let erased = |s: &&ImportedSymbol| {
@@ -1734,8 +1700,8 @@ impl ModuleGraph {
             .modules
             .get(file_id.0 as usize)
             .map_or(0..0, |node| node.edge_range.clone());
-        self.edges[range]
-            .iter()
+        self.edges
+            .range(range)
             .filter(move |edge| edge.target == target)
             .flat_map(|edge| edge.symbols.iter())
             .filter(move |symbol| {
@@ -1774,11 +1740,10 @@ impl ModuleGraph {
     /// only in the bundler, so without one the runtime pass over the overall
     /// entry points equals the overall pass.
     fn has_build_time_edge(&self) -> bool {
-        self.edges.iter().any(|edge| {
-            edge.symbols
-                .iter()
-                .any(|symbol| symbol.load_kind == ImportLoadKind::BuildTime)
-        })
+        self.edges
+            .edge_symbols
+            .iter()
+            .any(|symbol| symbol.load_kind == ImportLoadKind::BuildTime)
     }
 
     /// BFS from `entry_points` over the edges that run their target in the
@@ -1791,7 +1756,7 @@ impl ModuleGraph {
         self.collect_reachable_along(
             entry_points,
             total_capacity,
-            Edge::runs_target_code_at_runtime,
+            EdgeRef::runs_target_code_at_runtime,
         )
     }
 }
