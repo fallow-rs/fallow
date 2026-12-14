@@ -226,55 +226,45 @@ impl Plugin for TanstackRouterPlugin {
             return resolve_bundler_config(config_path, source, root).unwrap_or_default();
         }
 
-        resolve_tsr_config(config_path, source, root)
+        config_parser::with_config_or_empty(source, config_path, |ast| {
+            resolve_tsr_config(ast, root)
+        })
     }
 }
 
-fn resolve_tsr_config(config_path: &Path, source: &str, root: &Path) -> PluginResult {
-    let route_dir = config_parser::extract_config_string(source, config_path, &["routesDirectory"])
+fn resolve_tsr_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+    let config_path = ast.path;
+    let route_dir = ast
+        .string(&["routesDirectory"])
         .as_deref()
         .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
         .unwrap_or_else(|| "src/routes".to_string());
 
     resolve_route_options(RouteOptions {
         route_dir: route_dir.clone(),
-        route_file_prefix: config_parser::extract_config_string(
-            source,
-            config_path,
-            &["routeFilePrefix"],
-        )
-        .unwrap_or_default(),
-        route_file_ignore_prefix: config_parser::extract_config_string(
-            source,
-            config_path,
-            &["routeFileIgnorePrefix"],
-        )
-        .unwrap_or_else(|| DEFAULT_ROUTE_FILE_IGNORE_PREFIX.to_string()),
-        route_file_ignore_pattern: config_parser::extract_config_string(
-            source,
-            config_path,
-            &["routeFileIgnorePattern"],
-        ),
-        generated_route_tree: config_parser::extract_config_string(
-            source,
-            config_path,
-            &["generatedRouteTree"],
-        )
-        .as_deref()
-        .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root)),
-        virtual_route_config: resolve_virtual_route_config(config_path, source, root, &route_dir),
+        route_file_prefix: ast.string(&["routeFilePrefix"]).unwrap_or_default(),
+        route_file_ignore_prefix: ast
+            .string(&["routeFileIgnorePrefix"])
+            .unwrap_or_else(|| DEFAULT_ROUTE_FILE_IGNORE_PREFIX.to_string()),
+        route_file_ignore_pattern: ast.string(&["routeFileIgnorePattern"]),
+        generated_route_tree: ast
+            .string(&["generatedRouteTree"])
+            .as_deref()
+            .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root)),
+        virtual_route_config: resolve_virtual_route_config(ast, root, &route_dir),
     })
 }
 
 fn resolve_bundler_config(config_path: &Path, source: &str, root: &Path) -> Option<PluginResult> {
-    let source_type = SourceType::from_path(config_path).unwrap_or_default();
-    fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
-        let options = collect_router_plugin_route_options(&parsed.program, config_path, root)
-            .into_iter()
-            .next()?;
-
-        Some(resolve_route_options(options))
+    config_parser::with_literal_config_ast(source, config_path, |ast| {
+        ast.read(|program| {
+            collect_router_plugin_route_options(program, config_path, root)
+                .into_iter()
+                .next()
+                .map(resolve_route_options)
+        })
     })
+    .flatten()
 }
 
 #[derive(Debug, Default)]
@@ -341,22 +331,22 @@ impl VirtualRouteConfig {
 }
 
 fn resolve_virtual_route_config(
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     route_dir: &str,
 ) -> VirtualRouteConfig {
+    let config_path = ast.path;
     let mut config = VirtualRouteConfig::default();
 
-    if let Some(config_file) =
-        config_parser::extract_config_string(source, config_path, &["virtualRouteConfig"])
-            .as_deref()
-            .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
+    if let Some(config_file) = ast
+        .string(&["virtualRouteConfig"])
+        .as_deref()
+        .and_then(|raw| config_parser::normalize_config_path(raw, config_path, root))
     {
         add_virtual_route_config_file(&mut config, root, &config_file);
     }
 
-    for file in collect_inline_virtual_route_files(source) {
+    for file in collect_inline_virtual_route_files(ast.source) {
         if let Some(path) = normalize_project_relative(route_dir, &file) {
             push_unique(&mut config.route_files, path);
         }

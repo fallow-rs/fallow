@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 
 use oxc_ast::ast::{Expression, ObjectExpression};
-use oxc_span::SourceType;
 use rustc_hash::FxHashSet;
 
 use super::{Plugin, PluginResult, UsedExportRule, config_parser};
@@ -142,11 +141,18 @@ impl Plugin for DocusaurusPlugin {
         let mut result = PluginResult::default();
         let mut referenced_dependencies = FxHashSet::default();
 
-        for import in config_parser::extract_imports(source, config_path) {
+        let Some((imports, parsed)) =
+            config_parser::with_literal_config_ast(source, config_path, |ast| {
+                (ast.imports(), parse_docusaurus_config(ast, root))
+            })
+        else {
+            return result;
+        };
+        for import in imports {
             referenced_dependencies.insert(crate::resolve::extract_package_name(&import));
         }
 
-        let Some(parsed) = parse_docusaurus_config(source, config_path, root) else {
+        let Some(parsed) = parsed else {
             result.referenced_dependencies = sort_strings(referenced_dependencies);
             return result;
         };
@@ -273,13 +279,12 @@ impl Default for PagesInstance {
 }
 
 fn parse_docusaurus_config(
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) -> Option<ParsedDocusaurusConfig> {
-    let source_type = SourceType::from_path(config_path).unwrap_or_default();
-    fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
-        let config = config_parser::find_config_object(&parsed.program)?;
+    let config_path = ast.path;
+    ast.read(|program| {
+        let config = config_parser::find_config_object(program)?;
 
         let mut result = ParsedDocusaurusConfig {
             i18n_path: parse_i18n_path(config, config_path, root),

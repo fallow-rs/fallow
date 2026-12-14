@@ -4,10 +4,8 @@
 use fallow_extract::JsText;
 use oxc_ast::ast::{Expression, ObjectPropertyKind};
 
-use std::path::Path;
-
 use super::{
-    PathScope, expression_to_string, extract_from_source, find_property, find_stable_binding_init,
+    ParsedConfigAst, PathScope, expression_to_string, find_property, find_stable_binding_init,
     get_nested_expression, path_string_in, read_last_config,
 };
 use crate::plugins::config_parser_array_pushes::collect_added_entries;
@@ -111,21 +109,15 @@ fn array_binding_values(name: &str, scope: PathScope<'_>) -> Option<Vec<String>>
     Some(values)
 }
 
-/// Extract a string array from a property at a nested path only when every
-/// element is a static string. A spread, an identifier, or a template with an
-/// expression gives `None`, because the full list is not known. The last
-/// config object that sets the property wins.
-#[must_use]
-pub fn extract_config_static_string_array(
-    source: &str,
-    path: &Path,
-    prop_path: &[&str],
-) -> Option<Vec<String>> {
-    extract_from_source(source, path, |program| {
-        read_last_config(program, prop_path, |obj, key_path| {
-            static_string_array(get_nested_expression(obj, key_path)?)
+impl ParsedConfigAst<'_, '_> {
+    /// Return the last list only if every element is a static string.
+    pub(crate) fn static_string_array(&self, prop_path: &[&str]) -> Option<Vec<String>> {
+        self.read(|program| {
+            read_last_config(program, prop_path, |obj, key_path| {
+                static_string_array(get_nested_expression(obj, key_path)?)
+            })
         })
-    })
+    }
 }
 
 fn static_string_array(expr: &Expression) -> Option<Vec<String>> {

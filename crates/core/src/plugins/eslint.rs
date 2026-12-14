@@ -142,53 +142,43 @@ fn extract_eslint_config(
         return;
     }
 
-    let (parse_source, parse_path_buf) = match legacy_data_format(config_path) {
-        Some(LegacyDataFormat::Json) => (
-            config_parser::wrap_json_as_expression(source),
-            config_path.with_extension("js"),
-        ),
-        Some(format @ (LegacyDataFormat::Yaml | LegacyDataFormat::CommentedYaml)) => {
-            let source = match format {
-                LegacyDataFormat::CommentedYaml => strip_js_comments(source),
-                _ => source.to_owned(),
-            };
-            let Some(json) = yaml_config_as_json(&source) else {
-                return;
-            };
-            (
-                config_parser::wrap_json_as_expression(&json),
-                config_path.with_extension("js"),
-            )
-        }
-        None => (source.to_string(), config_path.to_path_buf()),
+    let json;
+    let json_path;
+    let (source, path) = if let Some(format) = legacy_data_format(config_path) {
+        let converted = match format {
+            LegacyDataFormat::CommentedYaml => yaml_config_as_json(&strip_js_comments(source)),
+            LegacyDataFormat::Yaml => yaml_config_as_json(source),
+        };
+        let Some(converted) = converted else {
+            return;
+        };
+        json = converted;
+        json_path = config_path.with_extension("json");
+        (json.as_str(), json_path.as_path())
+    } else {
+        (source, config_path)
     };
-    let parse_path: &Path = &parse_path_buf;
 
-    add_eslint_import_dependencies(root, walk.project_root(), result, &parse_source, parse_path);
-    add_eslint_top_level_config(&mut EslintConfigInput {
-        result,
-        parse_source: &parse_source,
-        parse_path,
-        config_path,
-        root,
-        walk,
-        depth,
-    });
-    add_eslint_override_config(&mut EslintConfigInput {
-        result,
-        parse_source: &parse_source,
-        parse_path,
-        config_path,
-        root,
-        walk,
-        depth,
-    });
-    add_eslint_resolver_dependencies(result, &parse_source, parse_path);
+    // Release the syntax tree before the walk follows another config file.
+    let Some(fields) = config_parser::with_config_ast(source, path, read_eslint_config) else {
+        return;
+    };
+    add_eslint_import_dependencies(root, walk.project_root(), result, &fields.imports);
+    result.referenced_dependencies.extend(fields.plugins);
+    for ext in &fields.extends {
+        process_extends_entry(ext, config_path, root, result, walk, depth);
+    }
+    result
+        .referenced_dependencies
+        .extend(fields.parsers_and_plugins);
+    for ext in &fields.override_extends {
+        process_extends_entry(ext, config_path, root, result, walk, depth);
+    }
+    result.referenced_dependencies.extend(fields.resolvers);
 }
 
 /// The data format of a legacy `.eslintrc` config.
 enum LegacyDataFormat {
-    Json,
     Yaml,
     /// YAML after the removal of `//` and `/* */` comments. ESLint reads a
     /// `.eslintrc` file without an extension in this format, so the file can
@@ -196,10 +186,9 @@ enum LegacyDataFormat {
     CommentedYaml,
 }
 
-/// The data format of `config_path`, or `None` for a script config.
+/// The YAML format of a config that needs conversion to JSON.
 fn legacy_data_format(config_path: &Path) -> Option<LegacyDataFormat> {
     match config_path.extension().and_then(|ext| ext.to_str()) {
-        Some("json") => Some(LegacyDataFormat::Json),
         Some("yml" | "yaml") => Some(LegacyDataFormat::Yaml),
         None if config_path
             .file_name()
@@ -282,16 +271,14 @@ fn add_eslint_import_dependencies(
     root: &Path,
     project_root: &Path,
     result: &mut PluginResult,
-    parse_source: &str,
-    parse_path: &Path,
+    imports: &[String],
 ) {
-    let imports = config_parser::extract_imports(parse_source, parse_path);
-    for imp in &imports {
+    for imp in imports {
         let dep = crate::resolve::extract_package_name(imp);
         result.referenced_dependencies.push(dep);
     }
 
-    for imp in &imports {
+    for imp in imports {
         let pkg_name = crate::resolve::extract_package_name(imp);
         if let Some((entry_source, entry_path)) =
             read_package_entry_for_specifier(root, project_root, imp, &pkg_name)
@@ -310,133 +297,55 @@ fn add_eslint_import_dependencies(
     }
 }
 
-struct EslintConfigInput<'a, 'w> {
-    result: &'a mut PluginResult,
-    parse_source: &'a str,
-    parse_path: &'a Path,
-    config_path: &'a Path,
-    root: &'a Path,
-    walk: &'a mut ExtendsWalk<'w>,
-    depth: usize,
+struct EslintConfig {
+    imports: Vec<String>,
+    plugins: Vec<String>,
+    extends: Vec<String>,
+    parsers_and_plugins: Vec<String>,
+    override_extends: Vec<String>,
+    resolvers: Vec<String>,
 }
 
-fn add_eslint_top_level_config(input: &mut EslintConfigInput<'_, '_>) {
-    let plugins = config_parser::extract_config_shallow_strings(
-        input.parse_source,
-        input.parse_path,
-        "plugins",
-    );
-    for plugin in &plugins {
-        input
-            .result
-            .referenced_dependencies
-            .push(resolve_eslint_plugin_name(plugin));
-    }
-
-    let extends = config_parser::extract_config_shallow_strings(
-        input.parse_source,
-        input.parse_path,
-        "extends",
-    );
-    for ext in &extends {
-        process_extends_entry(
-            ext,
-            input.config_path,
-            input.root,
-            input.result,
-            input.walk,
-            input.depth,
-        );
-    }
-
-    if let Some(parser) =
-        config_parser::extract_config_string(input.parse_source, input.parse_path, &["parser"])
-    {
-        let dep = crate::resolve::extract_package_name(&parser);
-        input.result.referenced_dependencies.push(dep);
-    }
-
-    let plugin_keys = config_parser::extract_config_object_keys(
-        input.parse_source,
-        input.parse_path,
-        &["plugins"],
-    );
-    for key in &plugin_keys {
-        input
-            .result
-            .referenced_dependencies
-            .push(resolve_eslint_plugin_name(key));
-    }
-}
-
-fn add_eslint_override_config(input: &mut EslintConfigInput<'_, '_>) {
-    let override_parsers = config_parser::extract_config_array_nested_string_or_array(
-        input.parse_source,
-        input.parse_path,
-        &["overrides"],
-        &["parser"],
-    );
-    for parser in &override_parsers {
-        input
-            .result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(parser));
-    }
-    let override_plugins = config_parser::extract_config_array_nested_string_or_array(
-        input.parse_source,
-        input.parse_path,
-        &["overrides"],
-        &["plugins"],
-    );
-    for plugin in &override_plugins {
-        input
-            .result
-            .referenced_dependencies
-            .push(resolve_eslint_plugin_name(plugin));
-    }
-    let override_extends = config_parser::extract_config_array_nested_string_or_array(
-        input.parse_source,
-        input.parse_path,
-        &["overrides"],
-        &["extends"],
-    );
-    for ext in &override_extends {
-        process_extends_entry(
-            ext,
-            input.config_path,
-            input.root,
-            input.result,
-            input.walk,
-            input.depth,
-        );
-    }
-}
-
-fn add_eslint_resolver_dependencies(
-    result: &mut PluginResult,
-    parse_source: &str,
-    parse_path: &Path,
-) {
+fn read_eslint_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> EslintConfig {
+    let overrides = |key| ast.array_nested_string_or_array(&["overrides"], &[key]);
     let resolver_path = &["settings", "import/resolver"];
-    let resolver_keys =
-        config_parser::extract_config_object_keys(parse_source, parse_path, resolver_path);
-    for key in &resolver_keys {
-        if let Some(dep) = resolve_eslint_resolver_name(key) {
-            result.referenced_dependencies.push(dep);
-        }
+    let mut parsers_and_plugins = Vec::new();
+    if let Some(parser) = ast.string(&["parser"]) {
+        parsers_and_plugins.push(crate::resolve::extract_package_name(&parser));
     }
-    if let Some(resolver) =
-        config_parser::extract_config_string(parse_source, parse_path, resolver_path)
-        && let Some(dep) = resolve_eslint_resolver_name(&resolver)
-    {
-        result.referenced_dependencies.push(dep);
-    }
-    let resolver_strings =
-        config_parser::extract_config_string_array(parse_source, parse_path, resolver_path);
-    for resolver in &resolver_strings {
-        if let Some(dep) = resolve_eslint_resolver_name(resolver) {
-            result.referenced_dependencies.push(dep);
-        }
+    parsers_and_plugins.extend(
+        ast.object_keys(&["plugins"])
+            .iter()
+            .map(|name| resolve_eslint_plugin_name(name)),
+    );
+    parsers_and_plugins.extend(
+        overrides("parser")
+            .iter()
+            .map(|name| crate::resolve::extract_package_name(name)),
+    );
+    parsers_and_plugins.extend(
+        overrides("plugins")
+            .iter()
+            .map(|name| resolve_eslint_plugin_name(name)),
+    );
+
+    EslintConfig {
+        imports: ast.imports(),
+        plugins: ast
+            .shallow_strings("plugins")
+            .iter()
+            .map(|name| resolve_eslint_plugin_name(name))
+            .collect(),
+        extends: ast.shallow_strings("extends"),
+        parsers_and_plugins,
+        override_extends: overrides("extends"),
+        resolvers: ast
+            .object_keys(resolver_path)
+            .into_iter()
+            .chain(ast.string(resolver_path))
+            .chain(ast.string_array(resolver_path))
+            .filter_map(|name| resolve_eslint_resolver_name(&name))
+            .collect(),
     }
 }
 
