@@ -713,6 +713,86 @@ mod tests {
     }
 
     #[test]
+    fn find_cycles_two_file_cycle_orders_paths_canonically() {
+        for (paths, expected_ids) in [
+            (["/project/a.ts", "/project/z.ts"], [FileId(0), FileId(1)]),
+            (["/project/z.ts", "/project/a.ts"], [FileId(1), FileId(0)]),
+        ] {
+            let files: Vec<DiscoveredFile> = paths
+                .iter()
+                .enumerate()
+                .map(|(i, path)| DiscoveredFile {
+                    id: FileId(u32::try_from(i).unwrap()),
+                    path: PathBuf::from(path),
+                    size_bytes: 100,
+                })
+                .collect();
+
+            let resolved_modules: Vec<ResolvedModule> = paths
+                .iter()
+                .enumerate()
+                .map(|(i, path)| {
+                    let target_id = FileId(u32::try_from(1 - i).unwrap());
+                    ResolvedModule {
+                        file_id: FileId(u32::try_from(i).unwrap()),
+                        path: PathBuf::from(path),
+                        exports: vec![fallow_types::extract::ExportInfo {
+                            name: ExportName::Named("x".to_string()),
+                            local_name: Some("x".to_string()),
+                            is_type_only: false,
+                            visibility: VisibilityTag::None,
+                            expected_unused_reason: None,
+                            span: oxc_span::Span::new(0, 20),
+                            members: vec![],
+                            is_side_effect_used: false,
+                            super_class: None,
+                            deprecated: false,
+                            deprecated_reason: None,
+                        }]
+                        .into(),
+                        resolved_imports: vec![ResolvedImport {
+                            info: ImportInfo {
+                                source: paths[1 - i].to_string(),
+                                imported_name: ImportedName::Named("x".to_string()),
+                                local_name: "x".to_string(),
+                                is_type_only: false,
+                                is_type_only_star: false,
+                                from_style: false,
+                                span: oxc_span::Span::new(0, 10),
+                                source_span: oxc_span::Span::default(),
+                                statement_span: oxc_span::Span::default(),
+                            },
+                            target: ResolveResult::InternalModule(target_id),
+                        }],
+                        ..ResolvedModule::default()
+                    }
+                })
+                .collect();
+
+            let entry_points = vec![EntryPoint {
+                path: PathBuf::from(paths[0]),
+                source: EntryPointSource::PackageJsonMain,
+            }];
+
+            let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
+            let cycles = graph.find_cycles();
+
+            assert_eq!(cycles, vec![expected_ids.to_vec()]);
+            let returned_paths: Vec<PathBuf> = cycles[0]
+                .iter()
+                .map(|id| graph.modules[id.0 as usize].path.clone())
+                .collect();
+            assert_eq!(
+                returned_paths,
+                vec![
+                    PathBuf::from("/project/a.ts"),
+                    PathBuf::from("/project/z.ts")
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn find_cycles_three_node_cycle() {
         let graph = build_cycle_graph(3, &[(0, 1), (1, 2), (2, 0)]);
         let cycles = graph.find_cycles();

@@ -1752,14 +1752,53 @@ mod tests {
     }
 
     #[test]
+    fn manifest_matches_equal_inputs() {
+        let files_a = vec![file(0, "/project/src/z.ts"), file(1, "/project/src/a.ts")];
+        let files_b = vec![file(1, "/project/src/a.ts"), file(0, "/project/src/z.ts")];
+        let map = content_hashes(&[("/project/src/a.ts", 10), ("/project/src/z.ts", 20)]);
+
+        let cached = manifest(&files_a, mode(), &map);
+        let current = manifest(&files_b, mode(), &map);
+
+        assert_eq!(cached.version, GRAPH_CACHE_VERSION);
+        assert_eq!(current.version, GRAPH_CACHE_VERSION);
+        assert!(cached.matches_inputs(&current));
+    }
+
+    #[test]
+    fn manifest_misses_on_root_change() {
+        let cached_files = vec![file(0, "/project-a/src/a.ts")];
+        let current_files = vec![file(0, "/project-b/src/a.ts")];
+
+        let cached = GraphCacheManifest::from_discovered_files(
+            Path::new("/project-a"),
+            &cached_files,
+            mode(),
+            |_| GraphCacheFileHashes::content_only(10),
+        );
+        let current = GraphCacheManifest::from_discovered_files(
+            Path::new("/project-b"),
+            &current_files,
+            mode(),
+            |_| GraphCacheFileHashes::content_only(10),
+        );
+
+        assert_eq!(cached.files, current.files);
+        assert!(!cached.matches_inputs(&current));
+    }
+
+    #[test]
     fn manifest_misses_on_version_change() {
         let files = vec![file(0, "/project/src/a.ts")];
         let map = content_hashes(&[("/project/src/a.ts", 10)]);
-        let mut cached = manifest(&files, mode(), &map);
-        let current = manifest(&files, mode(), &map);
+        let mut stale_cached = manifest(&files, mode(), &map);
+        let mut stale_current = manifest(&files, mode(), &map);
+        let valid = manifest(&files, mode(), &map);
 
-        cached.version = GRAPH_CACHE_VERSION + 1;
+        stale_cached.version = GRAPH_CACHE_VERSION + 1;
+        stale_current.version = GRAPH_CACHE_VERSION + 1;
 
-        assert!(!cached.matches_inputs(&current));
+        assert!(!stale_cached.matches_inputs(&valid));
+        assert!(!valid.matches_inputs(&stale_current));
     }
 }
