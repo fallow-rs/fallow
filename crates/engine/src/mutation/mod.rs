@@ -45,9 +45,9 @@ pub use authored::{
     instrument_authored, unique_match,
 };
 pub use fallow_mutation::{
-    FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutationError, MutationOptions,
-    Operator, OperatorTier, Outline, OutlineBody, RESERVED_PREFIX, RevertSkipReason, SourceKind,
-    function_probe, module_probe, outline, probe_key,
+    FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutantPolicy, MutationError,
+    MutationOptions, Operator, OperatorTier, Outline, OutlineBody, RESERVED_PREFIX,
+    RevertSkipReason, SourceKind, function_probe, module_probe, outline, probe_key,
 };
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};

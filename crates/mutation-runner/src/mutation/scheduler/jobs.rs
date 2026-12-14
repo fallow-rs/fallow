@@ -21,15 +21,10 @@ use super::{Job, JobContext, MutantOutcome, ScheduleOutcome, SchedulePlan, Sched
 pub(super) struct UnrunFlags {
     pub(super) static_mutant: bool,
     pub(super) map_miss: bool,
-    pub(super) limit_exempt: bool,
 }
 
-/// Records a mutant that gets no job and returns true for it: a mutant with
-/// no covering test is `no_coverage`; target mode prunes each mutant that no
-/// target test covers with `no-target-coverage`; a remaining covered static
-/// mutant under `ignore_static` (except authored mutants in `limit_exempt`)
-/// is `pruned` with `ignored-static`. None of these uses a place inside
-/// `--max-mutants`.
+/// Records a result without a job if no test covers the mutant, no target
+/// covers it, or `--ignore-static` applies. Each case leaves the limit intact.
 pub(super) fn record_unrun(
     context: &JobContext<'_>,
     mutant: &ScheduledMutant,
@@ -53,7 +48,7 @@ pub(super) fn record_unrun(
             static_mutant: flags.static_mutant,
             ..MutantOutcome::no_coverage()
         }
-    } else if context.ignore_static && flags.static_mutant && !flags.limit_exempt {
+    } else if context.ignore_static && flags.static_mutant && mutant.policy.honors_ignore_static {
         if flags.map_miss {
             outcome.issues.push(static_map_miss_issue(mutant));
         }
@@ -74,10 +69,9 @@ pub(super) fn record_unrun(
 /// Where a mutant of [`build_jobs`] comes from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum JobSource {
-    /// Inside the `--max-mutants` limit.
+    /// The planner selected this mutant for execution.
     Planned,
-    /// After the limit. It runs only to fill the place of an uncovered
-    /// planned mutant.
+    /// This mutant can fill a place that a counted mutant leaves unused.
     Pending,
     /// Statically `no_coverage`. It runs only on a dry-run hit, outside the
     /// limit.
@@ -85,9 +79,9 @@ enum JobSource {
 }
 
 /// Builds the job of each covered mutant. A mutant with a cached result gets
-/// that result and no job. The `--max-mutants` limit counts the covered
-/// mutants only: an uncovered planned mutant leaves its place to the next
-/// covered pending mutant in rank order. The regular jobs run by diff
+/// that result and no job. Only mutants with `counts_toward_limit` use a
+/// place under `--max-mutants`. If no test covers one of these mutants, the
+/// next covered pending mutant takes its place. The regular jobs run by diff
 /// membership and operator priority tier first, then cheapest covering tests
 /// first within each priority group so a time budget settles behavioral gaps
 /// before literal and logger noise while still running cheaper tests first
@@ -103,8 +97,6 @@ pub(super) fn build_jobs(
     let caps = ready.capabilities;
     let mut regular = Vec::new();
     let mut statics = Vec::new();
-    // Without pending mutants the limit cut nothing, so each planned mutant
-    // is inside it. With pending mutants the limit is the planned count.
     let limit = plan.limited_count();
     let mut covered = 0;
     let planned = plan
@@ -133,22 +125,18 @@ pub(super) fn build_jobs(
         if !caps.test_filter {
             tests = whole_files(facts, &tests);
         }
-        let limit_exempt = plan.limit_exempt.contains(&mutant.id);
         let flags = UnrunFlags {
             static_mutant,
             map_miss,
-            limit_exempt,
         };
         if record_unrun(context, mutant, &tests, flags, outcome) {
             continue;
         }
-        match source {
-            JobSource::Planned => covered += usize::from(!limit_exempt),
-            JobSource::Pending => {
-                covered += 1;
-                outcome.promoted.push(mutant.id.clone());
-            }
-            JobSource::Unreached => {}
+        if !map_miss && mutant.policy.counts_toward_limit {
+            covered += 1;
+        }
+        if source == JobSource::Pending {
+            outcome.promoted.push(mutant.id.clone());
         }
         if map_miss {
             outcome.issues.push(static_map_miss_issue(mutant));
