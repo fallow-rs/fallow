@@ -869,6 +869,7 @@ mod tests {
                 base: None,
             });
         }
+        #[cfg(unix)]
         fn stage_existing_within(
             &mut self,
             path: PathBuf,
