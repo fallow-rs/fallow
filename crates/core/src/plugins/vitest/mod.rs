@@ -227,57 +227,47 @@ fn resolve_followed_config(
     project_root: &Path,
     read: &ConfigRead<'_>,
 ) -> PluginResult {
-    if !is_shadowed_vite_config(config_path, project_root)
-        && let Some((target, target_source)) =
-            reexport::follow_default_reexport(config_path, source, project_root)
-    {
-        return resolve_vitest_config(&target, &target_source, root, project_root, read);
+    let resolve = |ast: &config_parser::ParsedConfigAst<'_, '_>| {
+        resolve_vitest_config(ast, root, project_root, read)
+    };
+    if is_shadowed_vite_config(config_path, project_root) {
+        return config_parser::with_config_or_empty(source, config_path, resolve);
     }
-    resolve_vitest_config(config_path, source, root, project_root, read)
+    reexport::read_config(config_path, source, project_root, resolve)
 }
 
 /// Read a Vitest config.
 fn resolve_vitest_config(
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     project_root: &Path,
     read: &ConfigRead<'_>,
 ) -> PluginResult {
+    let config_path = ast.path;
     let run_dir = read.run_dir;
     let mut result = PluginResult::default();
 
-    let imports = config_parser::extract_imports(source, config_path);
+    let imports = ast.imports();
     add_import_dependencies(&mut result, &imports);
     result
         .referenced_dependencies
-        .extend(config_parser::extract_vite_plugin_option_dependencies(
-            source,
-            config_path,
-        ));
+        .extend(ast.vite_plugin_option_dependencies());
 
-    apply_vitest_aliases(&mut result, source, config_path, root);
-    let dirs = VitestDirs::read(source, config_path, run_dir);
+    apply_vitest_aliases(&mut result, ast, root);
+    let dirs = VitestDirs::read(ast, run_dir);
     // Vitest does not load a vite config that a vitest config shadows, so
     // the includes and the JSX settings of that vite config apply to no file.
     if !is_shadowed_vite_config(config_path, project_root) {
         // The Vitest version matters only for inline projects, so the
         // disk reads run only for a config that names `projects`.
         let jsx = JsxContext {
-            inherit_by_default: !source.contains("projects")
+            inherit_by_default: !ast.source.contains("projects")
                 || vitest_inherits_by_default(config_path, root),
         };
-        let includes = apply_vitest_includes(
-            &mut result,
-            source,
-            config_path,
-            root,
-            (&dirs, &read.typecheck),
-        );
+        let includes = apply_vitest_includes(&mut result, ast, root, (&dirs, &read.typecheck));
         let projects_cover_run = add_inline_project_includes(
             &mut result,
-            source,
-            config_path,
+            ast,
             (root, project_root),
             (run_dir, &dirs.root),
             jsx,
@@ -295,22 +285,16 @@ fn resolve_vitest_config(
                 replace_static_entries(&mut result, read, root, includes.bench, bench_prefix);
             }
         }
-        add_vitest_jsx_import_sources(&mut result, source, config_path, project_root, jsx);
-        add_vitest_project_config_files(
-            &mut result,
-            source,
-            config_path,
-            (root, project_root),
-            jsx,
-        );
+        add_vitest_jsx_import_sources(&mut result, ast, project_root, jsx);
+        add_vitest_project_config_files(&mut result, ast, (root, project_root), jsx);
     }
-    add_vitest_setup_files(&mut result, source, config_path, &dirs.root);
+    add_vitest_setup_files(&mut result, ast, &dirs.root);
 
-    add_vitest_environment_dependency(&mut result, source, config_path);
-    add_vitest_reporter_dependencies(&mut result, source, config_path, root, &dirs.root);
-    add_vitest_coverage_dependency(&mut result, source, config_path);
-    add_vitest_typecheck_dependency(&mut result, source, config_path);
-    add_vitest_browser_dependency(&mut result, source, config_path);
+    add_vitest_environment_dependency(&mut result, ast);
+    add_vitest_reporter_dependencies(&mut result, ast, root, &dirs.root);
+    add_vitest_coverage_dependency(&mut result, ast);
+    add_vitest_typecheck_dependency(&mut result, ast);
+    add_vitest_browser_dependency(&mut result, ast);
 
     result
 }
@@ -322,18 +306,21 @@ fn add_import_dependencies(result: &mut PluginResult, imports: &[String]) {
     }
 }
 
-fn apply_vitest_aliases(result: &mut PluginResult, source: &str, config_path: &Path, root: &Path) {
-    if source.contains("alias") {
-        test_alias::apply_test_block_aliases(result, source, config_path, root);
-        for (find, replacement, is_bare) in
-            config_parser::extract_config_aliases_kinded(source, config_path, &["resolve", "alias"])
-        {
+fn apply_vitest_aliases(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let config_path = ast.path;
+    if ast.source.contains("alias") {
+        test_alias::apply_test_block_aliases(result, ast, root);
+        for (find, replacement, is_bare) in ast.aliases_kinded(&["resolve", "alias"]) {
             test_alias::process_test_alias(result, &find, &replacement, is_bare, config_path, root);
         }
-        test_alias::credit_regex_alias_packages(result, source, config_path, &["resolve", "alias"]);
-        test_alias::apply_workspace_array_aliases(result, source, config_path, root);
+        test_alias::credit_regex_alias_packages(result, ast, &["resolve", "alias"]);
+        test_alias::apply_workspace_aliases(result, ast, root);
     }
-    test_alias::debug_unreachable_config(source, config_path);
+    test_alias::debug_unreachable_config(ast);
 }
 
 /// Register the `test.include` and `test.benchmark.include` globs of a
@@ -345,15 +332,14 @@ fn apply_vitest_aliases(result: &mut PluginResult, source: &str, config_path: &P
 /// whether the config replaces the default patterns.
 fn apply_vitest_includes(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     (dirs, typecheck): (&VitestDirs, &typecheck::TypecheckSwitch),
 ) -> Option<ConfigIncludes> {
     // Every result accumulates, so a replacing config keeps the patterns of
     // the configs below `root` that the registry merged before it.
     result.accumulate_config_entry_patterns = true;
-    push_config_includes(result, source, config_path, root, (dirs, typecheck))
+    push_config_includes(result, ast, root, (dirs, typecheck))
 }
 
 /// Replace the static entry patterns of the plugin when the config runs in
@@ -390,15 +376,15 @@ struct VitestDirs {
 }
 
 impl VitestDirs {
-    fn read(source: &str, config_path: &Path, run_dir: &Path) -> Self {
-        let value = |path: &[&str]| config_parser::extract_config_string(source, config_path, path);
-        let root = if source.contains("root") {
+    fn read(ast: &config_parser::ParsedConfigAst<'_, '_>, run_dir: &Path) -> Self {
+        let value = |path: &[&str]| ast.string(path);
+        let root = if ast.source.contains("root") {
             value(&["test", "root"]).or_else(|| value(&["root"]))
         } else {
             None
         }
         .map_or_else(|| run_dir.to_path_buf(), |dir| lexical_join(run_dir, &dir));
-        let include = if source.contains("dir") {
+        let include = if ast.source.contains("dir") {
             value(&["test", "dir"])
         } else {
             None
@@ -429,30 +415,25 @@ impl ConfigIncludes {
 /// outside `root`, because no entry pattern can reach those files.
 fn push_config_includes(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     (dirs, typecheck): (&VitestDirs, &typecheck::TypecheckSwitch),
 ) -> Option<ConfigIncludes> {
     let prefix = dir_prefix(&dirs.include, root)?;
-    let has_test_include = source.contains("include") && source.contains("test");
+    let has_test_include = ast.source.contains("include") && ast.source.contains("test");
     let test_includes = if has_test_include {
-        config_parser::extract_config_string_array(source, config_path, &["test", "include"])
+        ast.string_array(&["test", "include"])
     } else {
         Vec::new()
     };
-    let bench_includes = if has_test_include && source.contains("benchmark") {
-        config_parser::extract_config_string_array(
-            source,
-            config_path,
-            &["test", "benchmark", "include"],
-        )
+    let bench_includes = if has_test_include && ast.source.contains("benchmark") {
+        ast.string_array(&["test", "benchmark", "include"])
     } else {
         Vec::new()
     };
     push_vitest_include_entries(result, &test_includes, &prefix, root);
     push_vitest_include_entries(result, &bench_includes, &prefix, root);
-    let typecheck_includes = typecheck::typecheck_includes(source, config_path, typecheck);
+    let typecheck_includes = typecheck::typecheck_includes(ast, typecheck);
     push_vitest_include_entries(result, &typecheck_includes, &prefix, root);
     Some(ConfigIncludes {
         prefix,
@@ -493,32 +474,30 @@ fn prefixed_glob(prefix: &str, glob: &str) -> String {
 /// plugin does not read here, so the static defaults then stay.
 fn add_inline_project_includes(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     (root, project_root): (&Path, &Path),
     (run_dir, vitest_root): (&Path, &Path),
     jsx: JsxContext,
 ) -> bool {
-    if !source.contains("projects") {
+    let config_path = ast.path;
+    if !ast.source.contains("projects") {
         return false;
     }
-    let Some((scopes, base_root, all_inline)) =
-        config_parser::extract_from_source(source, config_path, |program| {
-            let config = config_parser::find_config_object(program)?;
-            let projects = config_parser::property_object(config, "test")
-                .and_then(|test| config_parser::property_expr(test, "projects"))
-                .and_then(config_parser::array_expression)?;
-            let all_inline = !projects.elements.is_empty()
-                && projects.elements.iter().all(|element| {
-                    element
-                        .as_expression()
-                        .and_then(config_parser::object_expression)
-                        .is_some()
-                });
-            let scopes = collect_project_scopes(config, config_path, project_root, jsx).0;
-            Some((scopes, ProjectScope::read(config).root, all_inline))
-        })
-    else {
+    let Some((scopes, base_root, all_inline)) = ast.read(|program| {
+        let config = config_parser::find_config_object(program)?;
+        let projects = config_parser::property_object(config, "test")
+            .and_then(|test| config_parser::property_expr(test, "projects"))
+            .and_then(config_parser::array_expression)?;
+        let all_inline = !projects.elements.is_empty()
+            && projects.elements.iter().all(|element| {
+                element
+                    .as_expression()
+                    .and_then(config_parser::object_expression)
+                    .is_some()
+            });
+        let scopes = collect_project_scopes(config, config_path, project_root, jsx).0;
+        Some((scopes, ProjectScope::read(config).root, all_inline))
+    }) else {
         return false;
     };
     let mut covers_run = all_inline;
@@ -1186,20 +1165,18 @@ fn read_config_scope(project_root: &Path, path: &Path) -> Option<ProjectScope> {
 /// JSX.
 fn add_vitest_jsx_import_sources(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     project_root: &Path,
     jsx: JsxContext,
 ) {
+    let config_path = ast.path;
     let Some(config_dir) = config_path.parent() else {
         return;
     };
-    let Some((scopes, extended_files)) =
-        config_parser::extract_from_source(source, config_path, |program| {
-            config_parser::find_config_object(program)
-                .map(|config| collect_project_scopes(config, config_path, project_root, jsx))
-        })
-    else {
+    let Some((scopes, extended_files)) = ast.read(|program| {
+        config_parser::find_config_object(program)
+            .map(|config| collect_project_scopes(config, config_path, project_root, jsx))
+    }) else {
         return;
     };
     for path in extended_files {
@@ -1260,19 +1237,18 @@ fn add_vitest_jsx_import_sources(
 /// read.
 fn add_vitest_project_config_files(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     (root, project_root): (&Path, &Path),
     jsx: JsxContext,
 ) {
-    if !source.contains("projects") {
+    let config_path = ast.path;
+    if !ast.source.contains("projects") {
         return;
     }
     let Some(config_dir) = config_path.parent() else {
         return;
     };
-    let entries =
-        config_parser::extract_config_string_or_array(source, config_path, &["test", "projects"]);
+    let entries = ast.string_or_array(&["test", "projects"]);
     for entry in entries {
         for path in project_config_paths(&entry, config_dir, project_root) {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -1289,8 +1265,10 @@ fn add_vitest_project_config_files(
             else {
                 continue;
             };
-            add_vitest_jsx_import_sources(result, &project_source, &path, project_root, jsx);
-            add_project_file_includes(result, &project_source, &path, root);
+            config_parser::with_config_or_empty(&project_source, &path, |project| {
+                add_vitest_jsx_import_sources(result, project, project_root, jsx);
+                add_project_file_includes(result, project, root);
+            });
             if !result.setup_files.contains(&path) {
                 result.setup_files.push(path);
             }
@@ -1301,22 +1279,26 @@ fn add_vitest_project_config_files(
 /// Register the include globs and the setup files of a project config file.
 /// Vitest uses the directory of the file as the project root. A project
 /// without `test.include` runs the default include below its directory.
-fn add_project_file_includes(result: &mut PluginResult, source: &str, path: &Path, root: &Path) {
+fn add_project_file_includes(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let path = ast.path;
     let Some(project_dir) = path.parent() else {
         return;
     };
-    let dirs = VitestDirs::read(source, path, project_dir);
+    let dirs = VitestDirs::read(ast, project_dir);
     if let Some(includes) = push_config_includes(
         result,
-        source,
-        path,
+        ast,
         root,
         (&dirs, &typecheck::TypecheckSwitch::Config),
     ) && includes.is_empty()
     {
         push_vitest_include_entries(result, &[VITEST_DEFAULT_INCLUDE], &includes.prefix, root);
     }
-    add_vitest_setup_files(result, source, path, &dirs.root);
+    add_vitest_setup_files(result, ast, &dirs.root);
 }
 
 /// The files that one `test.projects` string entry names. A plain path gives
@@ -1418,51 +1400,46 @@ fn inline_project_root(project: &ObjectExpression<'_>, vitest_root: &Path) -> Pa
 /// Extract `test.<key>` and inline `test.projects[*].test.<key>` paths,
 /// resolving each inline project against its own `root` or `test.root`.
 fn extract_root_and_project_entries(
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     vitest_root: &Path,
     key: &str,
 ) -> Vec<PathBuf> {
-    if !source.contains(key) {
+    if !ast.source.contains(key) {
         return Vec::new();
     }
-    let mut entries: Vec<PathBuf> =
-        config_parser::extract_config_string_or_array(source, config_path, &["test", key])
-            .iter()
-            .map(|f| lexical_join(vitest_root, f))
-            .collect();
-    if source.contains("projects") {
-        config_parser::visit_config_array_objects(
-            source,
-            config_path,
-            &["test", "projects"],
-            |project, program| {
-                let project_root = inline_project_root(project, vitest_root);
-                for f in
-                    config_parser::object_nested_string_or_array(project, &["test", key], program)
-                {
-                    entries.push(lexical_join(&project_root, &f));
-                }
-            },
-        );
+    let mut entries: Vec<PathBuf> = ast
+        .string_or_array(&["test", key])
+        .iter()
+        .map(|f| lexical_join(vitest_root, f))
+        .collect();
+    if ast.source.contains("projects") {
+        ast.visit_config_array_objects(&["test", "projects"], |project, program| {
+            let project_root = inline_project_root(project, vitest_root);
+            for f in config_parser::object_nested_string_or_array(project, &["test", key], program)
+            {
+                entries.push(lexical_join(&project_root, &f));
+            }
+        });
     }
     entries
 }
 
 /// Extract `test.setupFiles` and inline `test.projects[*].test.setupFiles`
 /// resolved against each project's Vitest root.
-fn extract_setup_entries(source: &str, config_path: &Path, vitest_root: &Path) -> Vec<PathBuf> {
-    extract_root_and_project_entries(source, config_path, vitest_root, "setupFiles")
+fn extract_setup_entries(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    vitest_root: &Path,
+) -> Vec<PathBuf> {
+    extract_root_and_project_entries(ast, vitest_root, "setupFiles")
 }
 
 /// Extract `test.globalSetup` and inline `test.projects[*].test.globalSetup`
 /// resolved against each project's Vitest root.
 fn extract_global_setup_entries(
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     vitest_root: &Path,
 ) -> Vec<PathBuf> {
-    extract_root_and_project_entries(source, config_path, vitest_root, "globalSetup")
+    extract_root_and_project_entries(ast, vitest_root, "globalSetup")
 }
 
 /// Emit the Vite env file paths for one config or inline project object when
@@ -1507,8 +1484,11 @@ pub fn extract_vitest_setup_files(
     if !source.contains("setupFiles") {
         return Vec::new();
     }
-    let dirs = VitestDirs::read(source, config_path, run_dir);
-    extract_setup_entries(source, config_path, &dirs.root)
+    config_parser::with_config_ast(source, config_path, |ast| {
+        let dirs = VitestDirs::read(ast, run_dir);
+        extract_setup_entries(ast, &dirs.root)
+    })
+    .unwrap_or_default()
 }
 
 /// Extract `test.globalSetup` paths from a Vitest or Vite config file, resolved
@@ -1522,8 +1502,11 @@ pub fn extract_vitest_global_setup_files(
     if !source.contains("globalSetup") {
         return Vec::new();
     }
-    let dirs = VitestDirs::read(source, config_path, run_dir);
-    extract_global_setup_entries(source, config_path, &dirs.root)
+    config_parser::with_config_ast(source, config_path, |ast| {
+        let dirs = VitestDirs::read(ast, run_dir);
+        extract_global_setup_entries(ast, &dirs.root)
+    })
+    .unwrap_or_default()
 }
 
 /// Extract non-default Vite `.env*` file paths configured by `envDir`, `root`,
@@ -1535,50 +1518,46 @@ pub fn extract_vitest_env_files(source: &str, config_path: &Path, run_dir: &Path
     if !source.contains("envDir") && !source.contains("root") && !source.contains("mode") {
         return Vec::new();
     }
-    let dirs = VitestDirs::read(source, config_path, run_dir);
-    let mut files = Vec::new();
-    config_parser::visit_config_objects(source, config_path, |obj, _| {
-        collect_object_env_files(obj, &dirs.root, run_dir, &mut files);
-    });
-    if source.contains("projects") {
-        config_parser::visit_config_array_objects(
-            source,
-            config_path,
-            &["test", "projects"],
-            |project, _| {
+    config_parser::with_config_ast(source, config_path, |ast| {
+        let dirs = VitestDirs::read(ast, run_dir);
+        let mut files = Vec::new();
+        ast.visit_config_objects(|obj, _| {
+            collect_object_env_files(obj, &dirs.root, run_dir, &mut files);
+        });
+        if ast.source.contains("projects") {
+            ast.visit_config_array_objects(&["test", "projects"], |project, _| {
                 let project_root = inline_project_root(project, &dirs.root);
                 collect_object_env_files(project, &project_root, run_dir, &mut files);
-            },
-        );
-    }
-    files
+            });
+        }
+        files
+    })
+    .unwrap_or_default()
 }
 
 /// Register `setupFiles` and `globalSetup` relative to the Vitest root of
 /// the config.
 fn add_vitest_setup_files(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     vitest_root: &Path,
 ) {
     result
         .setup_files
-        .extend(extract_setup_entries(source, config_path, vitest_root));
-    result.setup_files.extend(extract_global_setup_entries(
-        source,
-        config_path,
-        vitest_root,
-    ));
+        .extend(extract_setup_entries(ast, vitest_root));
+    result
+        .setup_files
+        .extend(extract_global_setup_entries(ast, vitest_root));
 }
 
-fn add_vitest_environment_dependency(result: &mut PluginResult, source: &str, config_path: &Path) {
-    if !source.contains("environment") || !source.contains("test") {
+fn add_vitest_environment_dependency(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+) {
+    if !ast.source.contains("environment") || !ast.source.contains("test") {
         return;
     }
-    let Some(env) =
-        config_parser::extract_config_string(source, config_path, &["test", "environment"])
-    else {
+    let Some(env) = ast.string(&["test", "environment"]) else {
         return;
     };
 
@@ -1611,20 +1590,14 @@ fn add_vitest_environment_dependency(result: &mut PluginResult, source: &str, co
 
 fn add_vitest_reporter_dependencies(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     vitest_root: &Path,
 ) {
-    if !source.contains("reporters") || !source.contains("test") {
+    if !ast.source.contains("reporters") || !ast.source.contains("test") {
         return;
     }
-    let reporters = config_parser::extract_config_nested_shallow_strings(
-        source,
-        config_path,
-        &["test"],
-        "reporters",
-    );
+    let reporters = ast.nested_shallow_strings(&["test"], "reporters");
     for reporter in &reporters {
         if BUILTIN_REPORTERS.contains(&reporter.as_str()) {
             continue;
@@ -1642,12 +1615,14 @@ fn add_vitest_reporter_dependencies(
     }
 }
 
-fn add_vitest_coverage_dependency(result: &mut PluginResult, source: &str, config_path: &Path) {
-    if !source.contains("coverage") || !source.contains("provider") {
+fn add_vitest_coverage_dependency(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+) {
+    if !ast.source.contains("coverage") || !ast.source.contains("provider") {
         return;
     }
-    if let Some(provider) =
-        config_parser::extract_config_string(source, config_path, &["test", "coverage", "provider"])
+    if let Some(provider) = ast.string(&["test", "coverage", "provider"])
         && !matches!(provider.as_str(), "v8" | "istanbul")
     {
         result
@@ -1657,24 +1632,28 @@ fn add_vitest_coverage_dependency(result: &mut PluginResult, source: &str, confi
     }
 }
 
-fn add_vitest_typecheck_dependency(result: &mut PluginResult, source: &str, config_path: &Path) {
-    if !source.contains("typecheck") || !source.contains("checker") {
+fn add_vitest_typecheck_dependency(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+) {
+    if !ast.source.contains("typecheck") || !ast.source.contains("checker") {
         return;
     }
-    if let Some(checker) =
-        config_parser::extract_config_string(source, config_path, &["test", "typecheck", "checker"])
+    if let Some(checker) = ast.string(&["test", "typecheck", "checker"])
         && !matches!(checker.as_str(), "tsc")
     {
         result.referenced_dependencies.push(checker);
     }
 }
 
-fn add_vitest_browser_dependency(result: &mut PluginResult, source: &str, config_path: &Path) {
-    if !source.contains("browser") || !source.contains("provider") {
+fn add_vitest_browser_dependency(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+) {
+    if !ast.source.contains("browser") || !ast.source.contains("provider") {
         return;
     }
-    if let Some(provider) =
-        config_parser::extract_config_string(source, config_path, &["test", "browser", "provider"])
+    if let Some(provider) = ast.string(&["test", "browser", "provider"])
         && !matches!(provider.as_str(), "preview")
     {
         result

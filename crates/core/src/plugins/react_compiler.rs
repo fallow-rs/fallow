@@ -36,7 +36,15 @@ pub(super) fn extract_dependencies(
     path: &std::path::Path,
     plugin_array_paths: &[&[&str]],
 ) -> Vec<String> {
-    config_parser::extract_from_source(source, path, |program| {
+    config_parser::with_config_ast(source, path, |ast| dependencies(ast, plugin_array_paths))
+        .unwrap_or_default()
+}
+
+pub(super) fn dependencies(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    plugin_array_paths: &[&[&str]],
+) -> Vec<String> {
+    ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         let locals = collect_locals(program);
         let lazy_bindings = config_parser::vite_plugin_call::collect_lazy_plugins_bindings(program);

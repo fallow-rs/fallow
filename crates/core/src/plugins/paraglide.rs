@@ -10,7 +10,7 @@
 //! modules by path. A path into `node_modules` names an installed package.
 //!
 //! The Vite plugin reads the `project` option through
-//! [`credit_vite_project`], so a Vite config alone never counts as evidence
+//! [`credit_project`], so a Vite config alone never counts as evidence
 //! that the project runs Paraglide JS.
 
 use std::path::Path;
@@ -83,13 +83,17 @@ impl Plugin for ParaglidePlugin {
 /// Keep the config file of the project directory that a static `project`
 /// option of `paraglideVitePlugin` names, and credit the packages that its
 /// settings load. The Vite plugin calls this for each Vite config.
-pub(super) fn credit_vite_project(
+#[cfg(test)]
+fn credit_vite_project(result: &mut PluginResult, source: &str, config_path: &Path, root: &Path) {
+    config_parser::with_config_ast(source, config_path, |ast| credit_project(result, ast, root));
+}
+
+pub(super) fn credit_project(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) {
-    let Some(project_dir) = vite_project_dir(source, config_path, root) else {
+    let Some(project_dir) = vite_project_dir(ast, root) else {
         return;
     };
     credit_settings_modules(result, root, &root.join(&project_dir));
@@ -178,15 +182,10 @@ fn credit_package_imports(result: &mut PluginResult, source: &str, config_path: 
 /// `paraglideVitePlugin` names. Paraglide JS resolves the option against the
 /// Vite root: the `root` option when the config sets it, otherwise the
 /// directory of the config file.
-fn vite_project_dir(source: &str, config_path: &Path, root: &Path) -> Option<String> {
-    let raw = config_parser::extract_vite_plugin_named_call_option_path(
-        source,
-        config_path,
-        PACKAGE,
-        VITE_PLUGIN_EXPORT,
-        &["project"],
-    )?;
-    let base = super::vite::vite_root(source, config_path, root).map_or_else(
+fn vite_project_dir(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> Option<String> {
+    let config_path = ast.path;
+    let raw = ast.vite_plugin_option_path(PACKAGE, VITE_PLUGIN_EXPORT, &["project"])?;
+    let base = super::vite::vite_root(ast, root).map_or_else(
         || config_path.to_path_buf(),
         |dir| root.join(dir).join("vite.config"),
     );

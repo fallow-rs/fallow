@@ -7,8 +7,8 @@ use fallow_extract::JsText;
 use oxc_ast::ast::*;
 
 use super::{
-    MAX_VITE_PLUGIN_WRAPPER_DEPTH, expression_to_path_string, expression_to_string,
-    extract_from_source, find_property, get_nested_expression, push_unique_string,
+    MAX_VITE_PLUGIN_WRAPPER_DEPTH, expression_to_path_string, expression_to_string, find_property,
+    get_nested_expression, push_unique_string,
 };
 
 const VITE_PLUS_PACKAGE: &str = "vite-plus";
@@ -566,18 +566,17 @@ fn merge_scoped_plugin_import_bindings(
 /// Extract option dependencies across every Vite config object in `source`,
 /// applying `read_call` to each plugin call site with its scoped bindings.
 pub(super) fn extract_vite_plugin_option_deps<R: Copy + Sync>(
-    source: &str,
-    path: &Path,
+    ast: &super::ParsedConfigAst<'_, '_>,
     readers: &[(R, &str)],
     read_call: impl Fn(&CallExpression<'_>, &[(PluginImportBindings, R)], &mut Vec<String>) + Sync,
 ) -> Vec<String> {
-    if !readers.iter().any(|(_, pkg)| source.contains(*pkg)) {
+    if !readers.iter().any(|(_, pkg)| ast.source.contains(*pkg)) {
         return Vec::new();
     }
-    extract_from_source(source, path, |program| {
+    ast.read(|program| {
         let top_bindings: Vec<(PluginImportBindings, R, &str)> = readers
             .iter()
-            .filter(|(_, pkg)| source.contains(*pkg))
+            .filter(|(_, pkg)| ast.source.contains(*pkg))
             .map(|(reader, pkg)| {
                 (
                     collect_plugin_import_bindings(program, pkg, "default"),
@@ -643,13 +642,17 @@ pub(super) fn extract_vite_plugin_option_deps<R: Copy + Sync>(
 /// The call must use a binding that an `import` of `package` declares, so an
 /// unrelated local function with the same name never matches.
 #[must_use]
-pub fn extract_vite_plugin_call_option_path(
+#[cfg(test)]
+fn extract_vite_plugin_call_option_path(
     source: &str,
     path: &Path,
     package: &str,
     option_path: &[&str],
 ) -> Option<String> {
-    extract_vite_plugin_named_call_option_path(source, path, package, "default", option_path)
+    super::with_config_ast(source, path, |ast| {
+        ast.vite_plugin_option_path(package, "default", option_path)
+    })
+    .flatten()
 }
 
 /// Extract a path string at `option_path` in the options object of a call to
@@ -658,17 +661,21 @@ pub fn extract_vite_plugin_call_option_path(
 ///
 /// The call must use a binding that an `import` of `package` declares for
 /// that export, or a namespace import followed by `.export`.
-#[must_use]
-pub fn extract_vite_plugin_named_call_option_path(
-    source: &str,
-    path: &Path,
-    package: &str,
-    export: &'static str,
-    option_path: &[&str],
-) -> Option<String> {
-    read_vite_plugin_call_options(source, path, package, export, |options| {
-        expression_to_path_string(get_nested_expression(options?, option_path)?)
-    })
+impl super::ParsedConfigAst<'_, '_> {
+    pub(crate) fn vite_plugin_option_path(
+        &self,
+        package: &str,
+        export: &'static str,
+        option_path: &[&str],
+    ) -> Option<String> {
+        if !self.source.contains(package) {
+            return None;
+        }
+        read_calls(self, package, export, |_, options| {
+            expression_to_path_string(get_nested_expression(options?, option_path)?)
+        })?
+        .pop()
+    }
 }
 
 /// One string-list option of a plugin call.
@@ -763,7 +770,16 @@ pub fn read_each_vite_plugin_call<T: Send>(
     if !source.contains(package) {
         return None;
     }
-    extract_from_source(source, path, |program| {
+    super::with_config_ast(source, path, |ast| read_calls(ast, package, export, read)).flatten()
+}
+
+fn read_calls<T>(
+    ast: &super::ParsedConfigAst<'_, '_>,
+    package: &str,
+    export: &'static str,
+    read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
+) -> Option<Vec<T>> {
+    ast.read(|program| {
         let top_imports = collect_plugin_import_bindings(program, package, export);
         let lazy_bindings = collect_lazy_plugins_bindings(program);
         super::read_last_match(program, |obj| {

@@ -26,7 +26,8 @@ use oxc_ast::ast::{
 };
 use oxc_ast_visit::{Visit, walk};
 
-use super::{Plugin, PluginResult, ProvidedDependencyRule, config_parser};
+use super::config_parser::{self, ParsedConfigAst};
+use super::{Plugin, PluginResult, ProvidedDependencyRule};
 
 #[path = "module_federation_options.rs"]
 mod options;
@@ -280,21 +281,15 @@ impl UnreadReason {
     }
 }
 
-/// Read every statically available Federation options object in `source`,
-/// recording one advisory per `exposes` or `remotes` declaration that is present
-/// but not fully readable.
-///
-/// The plugin records the fact and never prints it: one renderer owns the
-/// sentence, and one registry owns the deduplication, so a combined run states
-/// it once and a consumer reading the envelope sees it at all (issue #2736).
-fn extract(
+/// Register Federation options and report each unread declaration once (#2736).
+fn apply_ast(
     result: &mut PluginResult,
-    source: &str,
+    ast: &ParsedConfigAst<'_, '_>,
     location: &ConfigLocation<'_>,
     plugin_label: &str,
     sites: &FederationSites,
-) -> FederationRead {
-    let read = read_declarations(source, location.source_path, sites);
+) -> bool {
+    let read = read_declarations(ast, sites);
     for declaration in &read.unread {
         result
             .config_diagnostics
@@ -305,11 +300,11 @@ fn extract(
                 declaration.reason.token(),
             ));
     }
-    read
+    apply(result, &read.config, location, plugin_label);
+    read.declares_key
 }
 
-/// Read and register the Federation options of one config file. Returns
-/// whether the options declare a Federation key.
+/// Return whether the config declares a Federation key.
 fn apply_from_source(
     result: &mut PluginResult,
     source: &str,
@@ -317,25 +312,30 @@ fn apply_from_source(
     plugin_label: &str,
     sites: &FederationSites,
 ) -> bool {
-    let read = extract(result, source, location, plugin_label, sites);
-    apply(result, &read.config, location, plugin_label);
-    read.declares_key
+    config_parser::with_config_ast(source, location.source_path, |ast| {
+        apply_ast(result, ast, location, plugin_label, sites)
+    })
+    .unwrap_or_default()
 }
 
-/// Read the Federation options of every Federation plugin call in a bundler
-/// config and register what they declare.
-///
-/// `base` names the directories that replace the config directory when
-/// resolving a relative `exposes` target and scoping a remote alias.
-///
-/// A plugin call in a helper module that the config imports with a relative
-/// specifier is read too, one import deep, as if the call sat in the config.
-/// A project often creates its Federation plugins in a module such as
-/// `config/module-federation.js` and imports it from each bundler config.
+/// Read Federation plugin calls in a bundler config and its direct imports.
+/// The `base` directories override the config directory for exposed paths and remote aliases.
 pub(super) fn apply_bundler_plugin_options(
     result: &mut PluginResult,
     source: &str,
     config_path: &Path,
+    root: &Path,
+    base: FederationBase<'_>,
+    plugin_label: &str,
+) {
+    config_parser::with_config_ast(source, config_path, |ast| {
+        apply_bundler_options(result, ast, root, base, plugin_label);
+    });
+}
+
+pub(super) fn apply_bundler_options(
+    result: &mut PluginResult,
+    ast: &ParsedConfigAst<'_, '_>,
     root: &Path,
     base: FederationBase<'_>,
     plugin_label: &str,
@@ -345,14 +345,14 @@ pub(super) fn apply_bundler_plugin_options(
         read_config_object: false,
     };
     let location = ConfigLocation {
-        config_path,
-        source_path: config_path,
+        config_path: ast.path,
+        source_path: ast.path,
         root,
         context: base.context,
         package_dir: base.package_dir,
     };
-    apply_from_source(result, source, &location, plugin_label, &sites);
-    for (helper_path, helper_source) in imported_helper_modules(source, config_path, root) {
+    apply_ast(result, ast, &location, plugin_label, &sites);
+    for (helper_path, helper_source) in imported_helper_modules(ast, root) {
         let helper = ConfigLocation {
             source_path: &helper_path,
             ..location
@@ -361,23 +361,16 @@ pub(super) fn apply_bundler_plugin_options(
     }
 }
 
-/// The project modules that `source` imports with a relative specifier and
-/// that name a Federation plugin callee, with their source text. A static
-/// `import` and a `require` call at any position count. A module outside the
-/// project root, and the config itself, are skipped.
-fn imported_helper_modules(
-    source: &str,
-    config_path: &Path,
-    root: &Path,
-) -> Vec<(PathBuf, String)> {
-    let specifiers = config_parser::extract_from_source(source, config_path, |program| {
-        let mut collector = RelativeSpecifierCollector::default();
+/// Find relative imports and calls to `require` that name local Federation helpers.
+fn imported_helper_modules(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> Vec<(PathBuf, String)> {
+    let config_path = ast.path;
+    let mut collector = RelativeSpecifierCollector::default();
+    ast.read(|program| {
         collector.visit_program(program);
-        Some(collector.specifiers)
-    })
-    .unwrap_or_default();
+        Some(())
+    });
     let mut helpers: Vec<(PathBuf, String)> = Vec::new();
-    for specifier in specifiers {
+    for specifier in collector.specifiers {
         let Some((path, helper_source)) =
             config_parser::resolve_sibling_module(config_path, &specifier)
         else {
@@ -566,12 +559,15 @@ fn read(
     config_path: &Path,
     sites: &FederationSites,
 ) -> (FederationConfig, Vec<UnreadDeclaration>) {
-    let read = read_declarations(source, config_path, sites);
+    let read =
+        config_parser::with_config_ast(source, config_path, |ast| read_declarations(ast, sites))
+            .unwrap_or_default();
     (read.config, read.unread)
 }
 
-fn read_declarations(source: &str, config_path: &Path, sites: &FederationSites) -> FederationRead {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn read_declarations(ast: &ParsedConfigAst<'_, '_>, sites: &FederationSites) -> FederationRead {
+    let config_path = ast.path;
+    ast.read(|program| {
         let mut collector = FederationCallCollector::new(program, config_path);
 
         if sites.read_config_object {

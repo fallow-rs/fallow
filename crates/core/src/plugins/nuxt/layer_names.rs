@@ -6,8 +6,12 @@ use super::{LAYER_CONFIG_FILES, PluginResult, config_parser};
 
 /// Nuxt treats the project root as a layer too: when the root `nuxt.config`
 /// sets `$meta.name`, `#layers/<name>/` resolves to the project root.
-pub(super) fn add_root_layer_alias(result: &mut PluginResult, source: &str, config_path: &Path) {
-    let Some(name) = config_parser::extract_config_string(source, config_path, &["$meta", "name"])
+pub(super) fn add_root_layer_alias(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+) {
+    let Some(name) = ast
+        .string(&["$meta", "name"])
         .filter(|name| is_valid_layer_name(name))
     else {
         return;

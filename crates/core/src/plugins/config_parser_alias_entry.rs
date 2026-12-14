@@ -16,8 +16,6 @@
 //! `lodash` from `/^lodash$/` also matches `lodash/fp`, which Vite does not
 //! alias. A capture key also matches `<prefix>` without a rest.
 
-use std::path::Path;
-
 use oxc_ast::ast::{
     ArrayExpressionElement, Expression, ObjectExpression, Program, RegExpFlags, RegExpLiteral,
     TemplateLiteral,
@@ -25,8 +23,8 @@ use oxc_ast::ast::{
 
 use super::{
     MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_replacement_kinded, expression_to_string,
-    extract_from_source, find_property, find_variable_init_expression, get_nested_expression,
-    is_package_specifier, path_string_in, read_each_config,
+    find_property, find_variable_init_expression, get_nested_expression, is_package_specifier,
+    path_string_in, read_each_config,
 };
 
 /// The capture group text that matches the rest of the specifier.
@@ -75,11 +73,10 @@ pub(super) fn object_alias_pair(
 /// local bindings. It does not read imported alias modules.
 #[must_use]
 pub fn extract_config_regex_alias_packages(
-    source: &str,
-    path: &Path,
+    ast: &super::ParsedConfigAst<'_, '_>,
     prop_path: &[&str],
 ) -> Vec<String> {
-    extract_from_source(source, path, |program| {
+    ast.read(|program| {
         read_each_config(program, |obj| {
             let expr = get_nested_expression(obj, prop_path)?;
             let mut packages = Vec::new();
