@@ -1,51 +1,24 @@
-//! CSS-in-JS design-token DEFINITION walker for the design-token blast-radius
-//! (CSS program Phase 3d).
+//! CSS-in-JS token definitions and consumer queries for health reports.
 //!
-//! The zero-runtime CSS-in-JS libraries declare design tokens as a JS OBJECT
-//! passed to a library call, binding the token surface to an exported identifier
-//! that consumers read via member access (`import { vars } from './tokens';
-//! vars.color.primary`). This module is the DEFINITION half of the token
-//! blast-radius: it parses JS/TS with oxc, gates recognition on import-binding
-//! provenance (reusing the sibling `object::module_library`), and for each
-//! recognized token-definition call emits the access BINDING plus the flattened
-//! dotted LEAF token paths (with each leaf's source line). The CONSUMER half (who
-//! reads `vars.color.primary` across modules) is resolved in the analyze layer
-//! against the module graph; this walker only produces the defined-token side.
-//!
-//! Health-time-only, like the 3b/3c CSS-in-JS lifters: it runs over file SOURCE
-//! and persists nothing to the extraction cache (no `CACHE_VERSION` bump).
+//! The definition scan records each access binding and its leaf paths.
+//! The engine resolves imports and sends the queries for each consumer file
+//! to a single parse. Neither scan writes to the extraction cache.
 //!
 //! # Recognized definition shapes
 //!
-//! Recognition is gated on the callee binding being imported from a recognized
-//! token library in THIS file (a local `defineVars` helper or an unrelated
-//! `createTheme` never fires):
+//! Library calls require an import from the corresponding token library.
+//! Theme objects require no import in the definition file.
 //!
-//! - StyleX `stylex.defineVars({...})` (namespace member call) or
-//!   `defineVars({...})` (named import). Binding = the assigned identifier and
-//!   every top-level key is one token, including conditional object values.
-//! - StyleX `unstable_defineVarsNested({...})`: binding = the assigned identifier;
-//!   namespace objects recurse while conditional objects and calls remain leaves.
-//! - vanilla-extract `createThemeContract({...})`: binding = the assigned
-//!   identifier (the contract IS the vars surface consumers read).
-//! - vanilla-extract `createTheme({...})` (1-arg): returns `[themeClass, vars]`;
-//!   binding = the SECOND array-destructure element (`vars`); `themeClass` is a
-//!   class string, not a token surface.
-//! - vanilla-extract `createGlobalTheme(selector, {...})` (2-arg): returns the
-//!   vars object; binding = the assigned identifier.
-//! - PandaCSS `defineTokens({...})`: binding = the assigned identifier; token
-//!   objects with a `value` field collapse to the token path (`colors.brand`),
-//!   matching `token('colors.brand')` consumers.
-//! - PandaCSS `defineConfig({ theme: { tokens, semanticTokens } })`: binding =
-//!   `pandaConfig`; only static token object literals are read.
-//!
-//! The two CONTRACT-IMPLEMENTATION forms are deliberately NOT definition sites
-//! here, because the contract they fill was already declared by
-//! `createThemeContract` (captured above) and that is the binding consumers read:
-//! - `createTheme(contract, {...})` (2-arg) returns a class string; tokens fill
-//!   the existing `contract`.
-//! - `createGlobalTheme(selector, contract, {...})` (3-arg) returns void.
-//!
+//! - StyleX `defineVars` uses each top-level key, even for conditional values.
+//!   `unstable_defineVarsNested` descends into namespaces and keeps conditions and calls as leaves.
+//! - Vanilla Extract `createThemeContract` and `createGlobalTheme(selector, tokens)`
+//!   use the assigned identifier. `createTheme(tokens)` uses the second element
+//!   of the returned tuple. Calls that fill an existing contract define no new tokens.
+//! - PandaCSS `defineTokens` uses the assigned identifier. Objects with a `value`
+//!   field produce one token at the parent path, such as `colors.brand`.
+//!   `defineConfig` uses `pandaConfig` for static `theme.tokens` and `theme.semanticTokens`.
+//! - Theme objects use the variable name and expose scalar leaves as dotted paths.
+
 use std::path::Path;
 
 use oxc_ast::{
@@ -114,26 +87,38 @@ pub enum CssInJsTokenOrigin {
     Theme,
 }
 
-/// Walk a JS/TS source for CSS-in-JS design-token DEFINITIONS, returning each
-/// access binding and its flattened leaf token paths. Empty when the source has
-/// no recognized token-library import (provenance gate closed).
+/// Extract token definitions from calls to imported CSS-in-JS libraries.
 #[must_use]
 pub fn css_in_js_token_defs(source: &str, path: &Path) -> Vec<CssInJsTokenDef> {
     let source_type = SourceType::from_path(path).unwrap_or_default();
     crate::parse_bounded_or_default(source, source_type, |ret| {
-        let mut collector = TokenDefCollector::new(source);
-        collector.build_import_map(&ret.program);
-        if collector.imports.is_empty() {
-            return Vec::new();
-        }
-        let semantic_return = SemanticBuilder::new().build(&ret.program);
-        collector.build_const_object_map(&ret.program, semantic_return.semantic.scoping());
-        collector.collecting_mutations = true;
-        collector.visit_program(&ret.program);
-        collector.collecting_mutations = false;
-        collector.visit_program(&ret.program);
-        collector.defs
+        library_defs(source, &ret.program)
     })
+}
+
+/// Extract library definitions, then styled-components and Emotion themes, in one parse.
+#[must_use]
+pub fn css_in_js_all_token_defs(source: &str, path: &Path) -> Vec<CssInJsTokenDef> {
+    let source_type = SourceType::from_path(path).unwrap_or_default();
+    crate::parse_bounded_or_default(source, source_type, |ret| {
+        let defs = library_defs(source, &ret.program);
+        append_theme_defs(source, &ret.program, defs)
+    })
+}
+
+fn library_defs<'a>(source: &'a str, program: &'a Program<'a>) -> Vec<CssInJsTokenDef> {
+    let mut collector = TokenDefCollector::new(source);
+    collector.build_import_map(program);
+    if collector.imports.is_empty() {
+        return Vec::new();
+    }
+    let semantic_return = SemanticBuilder::new().build(program);
+    collector.build_const_object_map(program, semantic_return.semantic.scoping());
+    collector.collecting_mutations = true;
+    collector.visit_program(program);
+    collector.collecting_mutations = false;
+    collector.visit_program(program);
+    collector.defs
 }
 
 /// One located consumer of a CSS-in-JS token: the defined LEAF token path it
@@ -148,21 +133,26 @@ pub struct TokenConsumerHit {
     pub line: u32,
 }
 
-/// Walk a JS/TS source for statically-authored theme object definitions used by
-/// styled-components and Emotion. A `theme` or `*Theme` variable with an object
-/// literal initializer becomes a token surface, with nested scalar leaves exposed
-/// as dotted paths.
+/// Extract scalar leaves from theme object literals for styled-components and Emotion.
 #[must_use]
 pub fn css_in_js_theme_token_defs(source: &str, path: &Path) -> Vec<CssInJsTokenDef> {
     let source_type = SourceType::from_path(path).unwrap_or_default();
     crate::parse_bounded_or_default(source, source_type, |ret| {
-        let mut collector = ThemeDefCollector {
-            lines: LineCounter::new(source),
-            defs: Vec::new(),
-        };
-        collector.visit_program(&ret.program);
-        collector.defs
+        append_theme_defs(source, &ret.program, Vec::new())
     })
+}
+
+fn append_theme_defs<'a>(
+    source: &'a str,
+    program: &Program<'a>,
+    defs: Vec<CssInJsTokenDef>,
+) -> Vec<CssInJsTokenDef> {
+    let mut collector = ThemeDefCollector {
+        lines: LineCounter::new(source),
+        defs,
+    };
+    collector.visit_program(program);
+    collector.defs
 }
 
 /// One attribution query to run against a single parsed consumer source. A scan
