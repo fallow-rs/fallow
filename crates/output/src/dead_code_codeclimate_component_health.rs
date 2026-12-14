@@ -1,4 +1,4 @@
-use fallow_output::{CodeClimateIssueInput, CodeClimateSeverity, codeclimate_fingerprint_hash};
+use crate::{CodeClimateIssueInput, CodeClimateSeverity, codeclimate_fingerprint_hash};
 use fallow_types::output_dead_code::EffectiveSeverity;
 
 use super::{CodeClimateBuilder, cc_path, dead_code_issue};

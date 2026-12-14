@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use fallow_output::issue_output_contracts;
+use crate::issue_output_contracts;
 
 fn codeclimate_check_name_literals() -> BTreeSet<String> {
     let source = [
@@ -57,7 +57,7 @@ mod caveats {
         UnusedMember,
     };
 
-    use crate::dead_code_codeclimate::build_codeclimate;
+    use crate::build_dead_code_codeclimate as build_codeclimate;
 
     /// One finding of each caveated kind, caveated or not.
     fn results_with(root: &Path, caveated: bool) -> AnalysisResults {
@@ -192,7 +192,7 @@ mod caveats {
         let caveated =
             build_codeclimate(&results_with(&root, true), &root, &RulesConfig::default());
 
-        let fingerprints = |issues: &[fallow_output::CodeClimateIssue]| {
+        let fingerprints = |issues: &[crate::CodeClimateIssue]| {
             issues
                 .iter()
                 .map(|issue| issue.fingerprint.clone())
@@ -209,8 +209,8 @@ mod caveats {
 mod stable_fingerprints {
     use std::path::{Path, PathBuf};
 
+    use crate::{CodeClimateIssue, codeclimate_fingerprint_hash};
     use fallow_config::RulesConfig;
-    use fallow_output::{CodeClimateIssue, codeclimate_fingerprint_hash};
     use fallow_types::identity::stamp_dead_code_finding_ids;
     use fallow_types::output_dead_code::{
         DuplicateExportFinding, UnlistedDependencyFinding, UnusedDependencyFinding,
@@ -221,7 +221,7 @@ mod stable_fingerprints {
         UnlistedDependency, UnusedDependency, UnusedExport,
     };
 
-    use crate::dead_code_codeclimate::build_codeclimate;
+    use crate::build_dead_code_codeclimate as build_codeclimate;
 
     fn export(root: &Path, name: &str, line: u32) -> UnusedExportFinding {
         UnusedExportFinding::with_actions(UnusedExport {
@@ -516,15 +516,15 @@ mod stable_fingerprints {
 mod cycle_member_locations {
     use std::path::{Path, PathBuf};
 
+    use crate::CodeClimateIssue;
     use fallow_config::RulesConfig;
-    use fallow_output::CodeClimateIssue;
     use fallow_types::output_dead_code::{CircularDependencyFinding, ReExportCycleFinding};
     use fallow_types::results::{
         AnalysisResults, CircularDependency, CircularDependencyEdge, ReExportCycle,
         ReExportCycleKind,
     };
 
-    use crate::dead_code_codeclimate::build_codeclimate;
+    use crate::build_dead_code_codeclimate as build_codeclimate;
 
     fn locations(issue: &CodeClimateIssue) -> Vec<(String, u32)> {
         issue
