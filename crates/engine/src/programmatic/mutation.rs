@@ -399,6 +399,9 @@ pub struct Request<T> {
     pub min_score: Option<f64>,
     /// Minimum coverage in percent.
     pub min_coverage: Option<f64>,
+    /// Keep gate verdicts in the saved report without enforcing them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report_only: bool,
 }
 
 /// A completed operation. The host owns the final output stream.

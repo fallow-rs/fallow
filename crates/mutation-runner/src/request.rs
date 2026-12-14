@@ -60,6 +60,7 @@ pub fn execute(payload: Value) -> Result<Response, ProgrammaticError> {
                 request.verdicts.as_deref(),
                 request.min_score,
                 request.min_coverage,
+                request.report_only,
             );
         }
         Operation::Claims(path) => {
@@ -96,7 +97,7 @@ pub fn execute(payload: Value) -> Result<Response, ProgrammaticError> {
                 runner_projects: options.runner_projects,
                 runner_timeout: options.runner_timeout,
             })?;
-            exit_code = u8::from(!result.summary.passed);
+            exit_code = u8::from(!result.summary.passed && !request.report_only);
             serialize_mutation_verify_tests_json_output(result)
         }
         Operation::PrepareTestRun => {
@@ -115,6 +116,7 @@ fn run(
     verdicts: Option<&Path>,
     min_score: Option<f64>,
     min_coverage: Option<f64>,
+    report_only: bool,
 ) -> Result<Response, ProgrammaticError> {
     let verdicts = verdicts
         .map(|path| read(path, runner::mutation::MAX_VERDICT_INPUT_BYTES))
@@ -136,6 +138,9 @@ fn run(
         report.summary.coverage,
         min_coverage,
     );
+    if report_only && let Some(gates) = &mut report.gate_outcomes {
+        gates.make_advisory();
+    }
     let exit_code = run_exit_code(&report);
     let document = serialize_mutation_json_output(report.clone()).map_err(invalid)?;
     if runner::mutation::save_last_mutation_report(&options.analysis, &document).is_ok() {

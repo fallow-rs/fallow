@@ -25,10 +25,8 @@ pub enum GateStatus {
     Warn,
     /// The gate ran and its condition held.
     Fail,
-    /// The gate could not judge this run and stood down on purpose. For
-    /// example, the run was told never to fail, or a different gate decides
-    /// the run. This is not `pass`: `pass` says that the gate evaluated the
-    /// condition and the condition did not hold.
+    /// The gate did not evaluate its condition. A required comparison
+    /// that cannot run can produce this status and exit code 2.
     Skipped,
 }
 
@@ -51,8 +49,7 @@ pub struct GateOutcome {
     pub status: GateStatus,
     /// True when a `fail` from this gate makes the run exit non-zero. False
     /// when the tool publishes the verdict for information only: no flag or
-    /// config armed the gate, the run was told never to fail, or the output
-    /// format exits 0 for the gate.
+    /// config armed the gate, or the caller requested `--report-only`.
     pub enforced: bool,
     /// The measured value that the gate compared, when there is one: for
     /// example a percentage, a score, a number of findings, or the number of
@@ -230,6 +227,13 @@ impl<K: Ord> GateOutcomes<K> {
         Q: Ord + ?Sized,
     {
         self.0.get(name)
+    }
+
+    /// Preserve the verdicts and measurements for a report-only run.
+    pub fn make_advisory(&mut self) {
+        for outcome in self.0.values_mut() {
+            outcome.enforced = false;
+        }
     }
 
     /// Whether a gate of the set fails the run: its status is `fail` and it

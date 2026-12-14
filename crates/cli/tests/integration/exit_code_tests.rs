@@ -348,11 +348,8 @@ fn combined_mode_fails_on_coverage_gaps_at_error() {
     let json = parse_json(&json_run);
     let gate = &json["gate_outcomes"]["health-coverage-gaps"];
     assert_eq!(gate["status"], "fail", "the gate entry states the verdict");
-    assert_eq!(
-        gate["enforced"], false,
-        "the combined machine formats do not exit on findings without --fail-on-issues"
-    );
-    assert_eq!(json_run.code, 0);
+    assert_eq!(gate["enforced"], true);
+    assert_eq!(json_run.code, 1);
 
     let enforced = run_combined_with_coverage_gaps_rule(
         "error",

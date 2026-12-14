@@ -668,7 +668,8 @@ fn exit_code(outcomes: &[FileOutcome], check: bool) -> ExitCode {
     {
         return exit_invalid_input();
     }
-    if check
+    if !crate::gates::report_only()
+        && check
         && outcomes
             .iter()
             .any(|outcome| outcome.status == Status::WouldPrune)

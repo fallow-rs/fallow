@@ -166,7 +166,9 @@ fn an_unresolvable_changed_since_reports_not_applied_on_every_carrying_command()
             "json",
             "--quiet",
         ]);
-        let envelope = parse_json(&run(&args));
+        let output = run(&args);
+        assert_eq!(output.code, 2, "{command:?}: {}", output.stderr);
+        let envelope = parse_json(&output);
         let entry = request(&envelope, "changed-since");
         assert_eq!(
             entry["status"], "not-applied",
@@ -964,11 +966,9 @@ fn the_object_is_identical_with_and_without_quiet() {
     );
 }
 
-/// Both channels at once, with the exit code unchanged: this object reports a
-/// scope, never a verdict, so nothing here may turn a passing run into a
-/// failing one.
+/// Keep both reasons when the requested scopes cannot be applied.
 #[test]
-fn both_channels_report_together_without_changing_the_exit_code() {
+fn both_channels_report_together_on_a_comparison_error() {
     let project = project();
     let root_path = project.path();
     let root = root_arg(&project);
@@ -987,10 +987,8 @@ fn both_channels_report_together_without_changing_the_exit_code() {
         "json",
         "--quiet",
     ]);
-    assert_eq!(
-        baseline.code, both.code,
-        "an unapplied request must not change the exit code"
-    );
+    assert_eq!(baseline.code, 1);
+    assert_eq!(both.code, 2);
     let envelope = parse_json(&both);
     assert_eq!(request(&envelope, "changed-since")["status"], "not-applied");
     assert_eq!(request(&envelope, "diff-filter")["status"], "not-applied");

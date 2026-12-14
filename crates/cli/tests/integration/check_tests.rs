@@ -3578,8 +3578,8 @@ fn fail_on_stale_baseline_says_why_it_stood_down_on_a_scoped_run() {
         output.stderr
     );
     assert_eq!(
-        output.code, 0,
-        "the gate must stay usable in changed-file CI jobs: {}",
+        output.code, 2,
+        "a required comparison cannot pass on a partial run: {}",
         output.stderr
     );
 }
@@ -3704,10 +3704,7 @@ fn fail_on_stale_baseline_still_prints_behind_the_regression_gate() {
     assert_eq!(output.code, 1, "the run fails: {}", output.stderr);
 }
 
-/// Run the bare combined command against a prepared fixture. The bare run is
-/// the shape a repository gets from `fallow` with no subcommand, and its
-/// machine renderers without `--fail-on-issues` collapse the findings gates to
-/// exit 0, so the opt-in gate needs its own coverage there.
+/// Run the bare combined command against a prepared fixture.
 fn run_bare_with_baseline(root: &std::path::Path, extra: &[&str]) -> crate::common::CommandOutput {
     let baseline = root.join("baseline.json");
     let mut args = vec![

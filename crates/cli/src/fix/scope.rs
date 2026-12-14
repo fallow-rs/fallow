@@ -84,6 +84,12 @@ pub(super) fn narrow_to_report(
         crate::error::emit_input_error(&format!("Workspace baseline error: {err}"), opts.output)
     })?;
     crate::requests::warn_if_package_baselines_stood_down(&change_scope);
+    if crate::requests::comparison_failed() {
+        return Err(crate::error::emit_input_error(
+            "Cannot limit fixes to the requested files. Fetch the base ref or correct the workspace baselines.",
+            opts.output,
+        ));
+    }
     let diff = crate::report::ci::diff_filter::shared_diff_index();
     let scope = DeadCodeScope {
         workspace_roots: roots.as_ref(),

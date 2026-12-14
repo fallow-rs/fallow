@@ -129,9 +129,8 @@ const fn audit_verdict_status(verdict: AuditVerdict) -> fallow_output::GateStatu
 
 /// The audit run's rule-severity verdict, for the envelope's `gate_outcomes`.
 fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output::GateOutcomes> {
-    // A shallow clone without a base compares HEAD with itself, so the
-    // verdict judged nothing. The run still exits 0, but the gate stands
-    // down, so a CI reader does not take the pass as a check.
+    // A shallow clone can leave no base to compare. The command returns 2
+    // after it writes the report with a skipped verdict.
     let verdict = if result.shallow_clone_without_base {
         fallow_output::GateStatus::Skipped
     } else {

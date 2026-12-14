@@ -136,7 +136,7 @@ pub fn run_inspect(opts: &InspectOptions<'_>) -> ExitCode {
 
     let completeness_failed = inspect_type_aware_completeness_failed(&bundle);
     let emitted = emit_inspect_bundle(bundle, opts);
-    if emitted == ExitCode::SUCCESS && completeness_failed {
+    if !crate::gates::report_only() && emitted == ExitCode::SUCCESS && completeness_failed {
         exit_gate_failed()
     } else {
         emitted

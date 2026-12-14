@@ -120,7 +120,7 @@ fn combined_json(root: &Path, extra: &[&str]) -> Value {
     args.extend(extra.iter().map(ToString::to_string));
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let output = run_fallow_raw(&refs);
-    assert_eq!(output.code, 0, "combined JSON exits 0: {}", output.stderr);
+    assert_eq!(output.code, 1, "the fixture has errors: {}", output.stderr);
     parse(&output.stdout)
 }
 

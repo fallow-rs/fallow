@@ -3399,8 +3399,7 @@ status: GateStatus
 /**
  * True when a `fail` from this gate makes the run exit non-zero. False
  * when the tool publishes the verdict for information only: no flag or
- * config armed the gate, the run was told never to fail, or the output
- * format exits 0 for the gate.
+ * config armed the gate, or the caller requested `--report-only`.
  */
 enforced: boolean
 /**
@@ -5239,12 +5238,9 @@ warning: BaselineStalenessAdvisory
  * which command wrote a file does not depend on how much of the project
  * the run looked at.
  *
- * It describes the baseline, not the run's exit code: `health
- * --report-only` is an explicit request never to fail, so that run exits 0
- * and says so on stderr while still reporting `gate_trips: true` here, and
- * `fallow audit` never judges a baseline at all, so its
- * `gate_outcomes["stale-baseline"]` stands down beside a section that
- * reports `true`.
+ * A report can show `gate_trips: true` even with `--report-only`.
+ * A change-scoped audit cannot check a whole-project baseline.
+ * If the caller requires that check, the command exits 2.
  */
 gate_trips: boolean
 /**
@@ -18304,7 +18300,8 @@ effective: Severity
 }
 /**
  * The `gate` block on `SecurityOutput`, present only when `--gate <mode>` ran.
- * Invariant: `verdict == Fail  IFF  exit code 8  IFF  new_count > 0`.
+ * A positive `new_count` gives a `fail` verdict. An enforced failure
+ * exits 8. With `--report-only`, the verdict is advisory.
  */
 export interface SecurityGate {
 mode: SecurityGateMode
@@ -19669,20 +19666,11 @@ elapsed_ms: ElapsedMs
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the default exit rule of each section that ran
  * (`error-severity-findings`, `health-findings`). A `coverage-gaps` rule
- * at `error` adds `health-coverage-gaps`. Without
- * `--fail-on-issues` or `--ci`, the machine formats of the combined run
- * exit 0 for findings, so most entries have `enforced: false`. With one of
- * these flags, the findings rules, `health-coverage-gaps` and
- * `duplication-threshold` are
- * `enforced`, the dupes section adds an enforced `duplication-findings`
- * entry, and every format exits 1 when one fails. For the default
- * exit rules (`error-severity-findings`,
- * `health-findings`), `status` gives the verdict of the human run. An
- * advisory entry can report `fail` without a failure of the human run: an
- * example is a `stale-baseline` entry that `--fail-on-stale-baseline` did
- * not arm. A gate fails the build when `status` is `fail` and `enforced`
- * is true. The typed
- * programmatic API leaves it absent. See [`crate::GateOutcomes`].
+ * at `error` adds `health-coverage-gaps`. Every format exits 1 if any
+ * enforced gate fails. `--fail-on-issues` and `--ci` promote warnings
+ * and add `duplication-findings` for clone groups. `--report-only`
+ * keeps the verdicts and sets `enforced` to false for every gate.
+ * The typed programmatic API leaves this field absent. See [`crate::GateOutcomes`].
  */
 gate_outcomes?: (GateOutcomes | null)
 /**

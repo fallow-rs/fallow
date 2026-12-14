@@ -173,7 +173,7 @@ pub struct Cli {
     /// for this run. On `fallow list --entry-weight`, compares the eager
     /// closure of each runtime entry with this ref instead. On
     /// `fallow list --affected-tests`, selects the tests for the files changed
-    /// since this ref.
+    /// since this ref. An unresolved comparison exits with code 2.
     #[arg(long, visible_alias = "base", global = true, help_heading = "Scope")]
     pub changed_since: Option<String>,
 
@@ -412,11 +412,15 @@ pub struct Cli {
     #[arg(long, global = true, help_heading = "Gates")]
     pub ci: bool,
 
-    /// Exit with code 1 if findings are reported, including commands that
-    /// normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate,
-    /// GitHub, comment, and review formats).
+    /// Promote warnings to errors and fail on any clone group or security candidate.
+    /// Error findings and configured thresholds already fail in every format.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_issues: bool,
+
+    /// Print findings and gate verdicts without failing the analysis on them.
+    /// Invalid input, execution errors and incomplete required comparisons still fail.
+    #[arg(long, global = true, help_heading = "Gates")]
+    pub report_only: bool,
 
     /// Write SARIF output to a file in addition to the primary `--format`
     /// output. Supported by bare `fallow`, `dead-code`, `architecture`, and
@@ -495,8 +499,8 @@ pub struct Cli {
     /// Applies in every output format. JSON output always includes
     /// `gate_outcomes["stale-baseline"]`; this flag marks it `enforced`, sets
     /// the exit code to 1, and prints a line to stderr. Inactive if no baseline
-    /// is loaded, on partial-project runs, under `health --report-only`, or
-    /// on `fallow audit`. Fallow reports why the gate was skipped.
+    /// is loaded. A required comparison that cannot run over the whole project
+    /// exits with code 2.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_stale_baseline: bool,
 
@@ -535,8 +539,7 @@ pub struct Cli {
     /// because valid syntax newer than the parser can trigger parse errors.
     /// Applies to `dead-code`, `architecture`, `health`, `audit`, and bare
     /// `fallow`, in every output format. Also configurable via
-    /// `failOnParseError` in the config file. `health --report-only` never
-    /// fails a run.
+    /// `failOnParseError` in the config file.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_parse_error: bool,
 

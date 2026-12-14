@@ -390,10 +390,11 @@ pub fn compare_check_regression_with_identity(
     }
 
     if opts.scoped {
+        crate::requests::incomplete_comparison();
         let reason = "--changed-since or --workspace is active; regression check skipped \
                       (counts not comparable to full-project baseline)";
         if !opts.quiet {
-            eprintln!("Warning: {reason}");
+            eprintln!("Error: {reason}");
         }
         return Ok(Some(RegressionOutcome::Skipped { reason }));
     }

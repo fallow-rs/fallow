@@ -283,7 +283,7 @@ fn a_missing_base_pack_is_unknown() {
     let tmp = fixture(r#"{"rulePacks": ["policy.json"]}"#, CONSOLE);
     write(tmp.path(), "policy.json", &pack("warn"));
     let (code, json) = audit_json(tmp.path());
-    assert_eq!(code, 1, "{json}");
+    assert_eq!(code, 2, "{json}");
     let change = records(&json, "rulePacks")[0];
     assert_eq!(change["classification"], "unknown", "{json}");
 }

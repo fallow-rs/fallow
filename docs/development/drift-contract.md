@@ -236,25 +236,15 @@ tests are in `crates/engine/src/changed_files.rs`,
   - `dead-code` and bare `fallow` with `--fail-on-regression` against a
     regression baseline. The baseline holds the counts of the head commit,
     or zero counts, so the gate passes in some cases and fails in others.
-  - bare `fallow --fail-on-issues`, which enforces every failing entry.
-- **Comparison**: the stated verdict of `gate_outcomes` and the exit codes.
-  A run fails when an entry has `status: "fail"`. The machine run fails when
-  such an entry is also `enforced`. A failed gate exits 1, except
-  `security --gate`, which exits 8.
-  - Standalone commands: the JSON exit code, the grouped JSON exit code and
-    the human exit code all equal the code of the enforced entries that fail.
-  - Bare `fallow`: the JSON runs exit with the code of the enforced entries
-    that fail, and the human run exits 1 exactly when an entry has
-    `status: "fail"`.
-  - Bare `fallow --fail-on-issues`: every failing entry is enforced. The
-    JSON exit code, the grouped JSON exit code and the human exit code all
-    equal the code of the enforced entries that fail.
+  - bare `fallow` with `--fail-on-issues` and with `--report-only`.
+- **Comparison**: JSON, grouped JSON and human output must return the same
+  exit code. An entry with `status: "fail"` and `enforced: true` contributes
+  exit 1, or 8 for `security --gate`. A run with no enforced failure exits 0.
   - MCP: the CLI-fallback result states the same verdict as the CLI run.
 - **Positive control**:
-  - On the fixed project, bare `fallow --format json` states a failing
-    verdict and exits 0, and the human run exits 1. With
-    `--fail-on-issues`, the same JSON run states an enforced failure and
-    exits 1.
+  - On the fixed project, bare `fallow` exits 1 for both JSON and human
+    output. With `--report-only`, the verdict stays `fail`, enforcement is
+    false and the exit code is 0.
   - Each armed gate fails on a fixed project, and the exit code follows:
     `--fail-on-regression` against zero counts and `--fail-on-stale-baseline`
     against a baseline with stale entries exit 1 on `dead-code` and on bare
@@ -268,19 +258,6 @@ tests are in `crates/engine/src/changed_files.rs`,
     `--changed-since`, and every surface hides it (I8). The generator writes no
     config file, so only this project reaches per-file severity.
 - **Designed exceptions**:
-  - Bare `fallow` in a machine format exits 0 when it has findings, unless
-    `--fail-on-issues` or `--ci` is set. Without these flags, its entries
-    report `enforced: false`, except `regression`, `stale-baseline`,
-    `baseline-growth`, `type-aware-require` and `parse-error`. With one of
-    these flags, `error-severity-findings`, `health-findings`,
-    `duplication-threshold` and `duplication-findings` are also enforced,
-    and every output format exits 1 when one of them fails.
-    Without the flags, the difference between the machine formats and the
-    human, `compact` and `markdown` runs is a compatibility rule. The bare
-    run printed its machine formats without an exit rule from its first
-    release. #2642 and #2810 kept that rule and moved the verdict into
-    `gate_outcomes`, where the GitHub Action and the GitLab template read it
-    and fail the job themselves.
   - `dupes` has no default exit rule. Its envelope carries `gate_outcomes`
     only when a gate armed, and an absent object means that the run passed.
     `--fail-on-issues` and `--ci` arm `duplication-findings`.

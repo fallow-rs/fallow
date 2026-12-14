@@ -279,6 +279,15 @@ fn min_coverage_fails_on_unreached_mutants_via_flag_and_config() {
     assert_eq!(gate["observed"], 0.0, "{value}");
     assert_eq!(gate["threshold"], 50.0, "{value}");
 
+    let (advisory, report) = json_mutation(
+        project.path(),
+        &["--all", "--min-coverage", "50", "--report-only"],
+    );
+    assert_eq!(advisory.code, 0, "{report}");
+    let gate = &report["gate_outcomes"]["mutation-min-coverage"];
+    assert_eq!(gate["status"], "fail", "{report}");
+    assert_eq!(gate["enforced"], false, "{report}");
+
     let (passed, pass_value) = json_mutation(project.path(), &["--all", "--min-coverage", "0"]);
     assert_eq!(passed.code, 0, "{pass_value}");
     assert_eq!(

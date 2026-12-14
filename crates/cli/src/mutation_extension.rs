@@ -195,6 +195,7 @@ fn execute(
         verdicts: input.args.verdicts.as_deref().map(absolute_output_path),
         min_score: min_score(input)?,
         min_coverage: min_coverage(input)?,
+        report_only: crate::gates::report_only(),
     };
     invoke(extension, request).map_err(|error| diff::contextualize(error, patch.as_ref()))
 }

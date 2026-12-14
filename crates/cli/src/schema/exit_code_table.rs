@@ -24,17 +24,17 @@ pub(super) const EXIT_CODES: &[ExitCodeDef] = &[
     ExitCodeDef {
         code: 0,
         name: "success",
-        description: "Success; no enforced gate failed. In machine-readable formats (json, sarif, codeclimate, GitHub, comment, and review formats), bare fallow exits 0 even when findings are present unless `--fail-on-issues` is passed. Check `gate_outcomes` for unenforced failures (status \"fail\" with `enforced: false`).",
+        description: "Success. No enforced gate failed. In every format, --report-only keeps gate verdicts in gate_outcomes with enforced: false and exits 0 on findings.",
     },
     ExitCodeDef {
         code: 1,
         name: "gate-failed",
-        description: "An enforced gate failed, such as error-severity findings from the rules configuration (or warnings promoted by --fail-on-issues). Exit code 1 means the analysis succeeded and a gate failed; tool errors use exit code 2.",
+        description: "An enforced gate failed in any output format, such as error-severity findings from the rules configuration (or warnings promoted by --fail-on-issues). Exit code 1 means the analysis succeeded and a gate failed. Tool errors use exit code 2.",
     },
     ExitCodeDef {
         code: 2,
         name: "invalid-input",
-        description: "Invalid input or an execution error, such as an invalid config file. With `--format json`, fallow writes a JSON object to stdout containing `error: true`, `message`, and `exit_code`.",
+        description: "Invalid input, execution error or incomplete required comparison, even with --report-only. JSON errors contain `error: true`, `message` and `exit_code`. An incomplete comparison can return a report with a skipped gate or an unapplied request.",
     },
     ExitCodeDef {
         code: RESOURCE_UNAVAILABLE_EXIT_CODE,

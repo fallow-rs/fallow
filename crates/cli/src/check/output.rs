@@ -222,7 +222,8 @@ fn semantic_completeness_exit(
     require: fallow_config::TypeAwareRequire,
     status: fallow_types::semantic::SemanticCompleteness,
 ) -> ExitCode {
-    if require == fallow_config::TypeAwareRequire::Complete
+    if !crate::gates::report_only()
+        && require == fallow_config::TypeAwareRequire::Complete
         && status != fallow_types::semantic::SemanticCompleteness::Complete
     {
         exit_gate_failed()

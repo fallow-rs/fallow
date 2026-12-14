@@ -315,6 +315,9 @@ pub(crate) fn init_shared_diff(
                 if !quiet {
                     eprintln!("fallow: warning [diff-file]: {}", stand_down.message());
                 }
+                if !matches!(src, DiffSource::EnvVar(_)) {
+                    crate::requests::incomplete_comparison();
+                }
                 request = Some(fallow_output::RequestOutcome::not_applied(
                     fallow_output::RequestName::DiffFilter,
                     label,

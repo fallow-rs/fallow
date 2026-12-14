@@ -295,20 +295,11 @@ pub struct CombinedOutput<Check, Dupes, Health> {
     /// The verdict of every gate this run evaluated, keyed by name. The CLI
     /// always emits it, with the default exit rule of each section that ran
     /// (`error-severity-findings`, `health-findings`). A `coverage-gaps` rule
-    /// at `error` adds `health-coverage-gaps`. Without
-    /// `--fail-on-issues` or `--ci`, the machine formats of the combined run
-    /// exit 0 for findings, so most entries have `enforced: false`. With one of
-    /// these flags, the findings rules, `health-coverage-gaps` and
-    /// `duplication-threshold` are
-    /// `enforced`, the dupes section adds an enforced `duplication-findings`
-    /// entry, and every format exits 1 when one fails. For the default
-    /// exit rules (`error-severity-findings`,
-    /// `health-findings`), `status` gives the verdict of the human run. An
-    /// advisory entry can report `fail` without a failure of the human run: an
-    /// example is a `stale-baseline` entry that `--fail-on-stale-baseline` did
-    /// not arm. A gate fails the build when `status` is `fail` and `enforced`
-    /// is true. The typed
-    /// programmatic API leaves it absent. See [`crate::GateOutcomes`].
+    /// at `error` adds `health-coverage-gaps`. Every format exits 1 if any
+    /// enforced gate fails. `--fail-on-issues` and `--ci` promote warnings
+    /// and add `duplication-findings` for clone groups. `--report-only`
+    /// keeps the verdicts and sets `enforced` to false for every gate.
+    /// The typed programmatic API leaves this field absent. See [`crate::GateOutcomes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_outcomes: Option<crate::GateOutcomes>,
     /// Every narrowing or shaping request this run received, keyed by name,

@@ -77,7 +77,11 @@ fn unused_export_paths(root: &Path, args: &[&str]) -> Vec<String> {
         "check failed: {}",
         output.stderr
     );
-    crate::common::parse_analysis(&output)["unused_exports"]
+    export_paths(&output)
+}
+
+fn export_paths(output: &CommandOutput) -> Vec<String> {
+    crate::common::parse_analysis(output)["unused_exports"]
         .as_array()
         .expect("unused exports")
         .iter()
@@ -256,7 +260,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
         "json",
         "--quiet",
     ]);
-    assert_eq!(stood_down.code, 1, "{}", stood_down.stderr);
+    assert_eq!(stood_down.code, 2, "{}", stood_down.stderr);
     assert!(
         stood_down
             .stderr
@@ -271,7 +275,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     assert_eq!(outcome["affects"], "scope");
     assert_eq!(outcome["requested"], "workspaces.changedSince");
     assert_eq!(outcome["reason"], "git-failed");
-    let full_scope_paths = unused_export_paths(root, &[]);
+    let full_scope_paths = export_paths(&stood_down);
     for package in ["web", "legacy"] {
         assert!(
             full_scope_paths
@@ -405,7 +409,7 @@ fn package_baselines_mark_the_report_change_scoped_for_the_stale_baseline_gate()
             "json",
         ],
     );
-    assert_eq!(global.code, 0, "control: {}", global.stderr);
+    assert_eq!(global.code, 2, "control: {}", global.stderr);
 
     let mapped = run_in(
         root,
@@ -419,7 +423,7 @@ fn package_baselines_mark_the_report_change_scoped_for_the_stale_baseline_gate()
         ],
     );
     assert_eq!(
-        mapped.code, 0,
+        mapped.code, 2,
         "stdout: {}\nstderr: {}",
         mapped.stdout, mapped.stderr
     );
@@ -530,7 +534,7 @@ fn a_run_from_a_package_directory_stands_the_map_down() {
     let package = temp.path().join("packages/b");
     let output = run_in(&package, &["dead-code", "--format", "json"]);
     assert_eq!(
-        output.code, 1,
+        output.code, 2,
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );

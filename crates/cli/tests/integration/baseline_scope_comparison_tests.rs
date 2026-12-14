@@ -298,7 +298,7 @@ fn a_filter_that_does_not_cover_the_file_stays_skipped() {
 
     let (output, json) = gate(&dir, &["--production", "--unused-files"]);
 
-    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert_eq!(scope_reasons(&json), ["issue-type-filter"], "{json}");
     assert!(
         output.stderr.contains(
@@ -343,7 +343,7 @@ fn a_diff_scoped_production_run_stays_skipped_and_its_recheck_keeps_the_mode() {
         &["--production", "--diff-file", diff.to_str().unwrap()],
     );
 
-    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert_eq!(scope_reasons(&json), ["diff"], "{json}");
     assert_eq!(json["gate_outcomes"]["stale-baseline"]["status"], "skipped");
     assert!(

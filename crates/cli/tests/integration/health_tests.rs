@@ -237,7 +237,7 @@ fn health_report_only_never_fails() {
 }
 
 #[test]
-fn health_report_only_rejects_gate_flags() {
+fn health_report_only_keeps_the_score_verdict() {
     let output = run_fallow(
         "health",
         "complexity-project",
@@ -250,18 +250,9 @@ fn health_report_only_rejects_gate_flags() {
             "--quiet",
         ],
     );
-    assert_eq!(
-        output.code, 2,
-        "--report-only with --min-score should be rejected. stderr: {}",
-        output.stderr
-    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_json(&output);
-    assert_eq!(json["error"], serde_json::json!(true));
-    let message = json["message"].as_str().expect("message should be present");
-    assert!(
-        message.contains("--report-only cannot be combined with"),
-        "unexpected error message: {message}"
-    );
+    assert_eq!(json["gate_outcomes"]["health-min-score"]["enforced"], false);
 }
 
 #[test]

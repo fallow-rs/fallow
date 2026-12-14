@@ -59,7 +59,7 @@ fn telemetry_inspect_preserves_command_stdout_json() {
         .env("NO_COLOR", "1")
         .arg("--parent-run")
         .arg("../repo/main")
-        .args(["--format", "json", "--quiet"]);
+        .args(["--format", "json", "--quiet", "--report-only"]);
     let raw = cmd.output().expect("failed to run fallow binary");
     let output = crate::common::CommandOutput::from_process(raw);
 

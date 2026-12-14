@@ -188,7 +188,7 @@ fn a_changed_npm_config_package_fails_the_gate_as_unknown() {
     )
     .unwrap();
     let (code, json) = audit_json(dir, &["--fail-on-weakening=policy-relaxed"]);
-    assert_eq!(code, 1, "{json}");
+    assert_eq!(code, 2, "{json}");
     let gate = &json["gate_outcomes"]["guardrail-weakening"];
     assert_eq!(gate["observed"], 0.0, "{json}");
     let changes = json["policy_changes"].as_array().expect("policy_changes");

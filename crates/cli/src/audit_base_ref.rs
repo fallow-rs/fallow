@@ -61,15 +61,19 @@ pub(super) fn audit_changed_files(
 /// and `base_ref` names the HEAD commit. A CI checkout with `fetch-depth: 1`
 /// has this shape: the only commit that the clone has is HEAD, so every
 /// detected base is HEAD.
-pub(super) fn shallow_clone_base_is_head(opts: &AuditOptions<'_>, base_ref: &str) -> bool {
-    if opts.changed_since.is_some() || audit_base_override().is_some() {
+pub fn shallow_clone_base_is_head(
+    root: &std::path::Path,
+    explicit: Option<&str>,
+    base_ref: &str,
+) -> bool {
+    if explicit.is_some() || audit_base_override().is_some() {
         return false;
     }
-    if git_rev_parse(opts.root, "--is-shallow-repository").as_deref() != Some("true") {
+    if git_rev_parse(root, "--is-shallow-repository").as_deref() != Some("true") {
         return false;
     }
-    let base_commit = git_rev_parse(opts.root, &format!("{base_ref}^{{commit}}"));
-    base_commit.is_some() && base_commit == git_rev_parse(opts.root, "HEAD")
+    let base_commit = git_rev_parse(root, &format!("{base_ref}^{{commit}}"));
+    base_commit.is_some() && base_commit == git_rev_parse(root, "HEAD")
 }
 
 pub fn format_explicit_null_oid_error(value: &str, reason: &str) -> String {

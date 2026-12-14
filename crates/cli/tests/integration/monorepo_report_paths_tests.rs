@@ -329,7 +329,11 @@ fn deprecated_annotations_path_prefix_alias_still_parses() {
         ],
     );
 
-    assert_eq!(out.code, 0, "alias should be accepted: {}", out.stderr);
+    assert_eq!(
+        out.code, 1,
+        "the alias must preserve the fixture findings: {}",
+        out.stderr
+    );
     for path in codeclimate_paths(&out) {
         assert!(path.starts_with("custom/base/"), "got {path}");
     }

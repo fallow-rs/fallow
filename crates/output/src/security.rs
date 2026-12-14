@@ -30,7 +30,8 @@ pub enum SecurityGateVerdict {
 }
 
 /// The `gate` block on `SecurityOutput`, present only when `--gate <mode>` ran.
-/// Invariant: `verdict == Fail  IFF  exit code 8  IFF  new_count > 0`.
+/// A positive `new_count` gives a `fail` verdict. An enforced failure
+/// exits 8. With `--report-only`, the verdict is advisory.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SecurityGate<Mode> {

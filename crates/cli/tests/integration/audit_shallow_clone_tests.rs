@@ -75,8 +75,8 @@ fn shallow_clone_without_base_warns_and_marks_the_verdict_skipped() {
     let output = audit(&clone, &[]);
 
     assert_eq!(
-        output.code, 0,
-        "an auto-detected base keeps exit 0: {}",
+        output.code, 2,
+        "an unavailable base fails the comparison: {}",
         output.stderr
     );
     assert!(
@@ -94,6 +94,7 @@ fn shallow_clone_without_base_warns_and_marks_the_verdict_skipped() {
         output.stderr
     );
     assert_eq!(audit_verdict_status(&output), "skipped");
+    assert_eq!(audit(&clone, &["--report-only"]).code, 2);
     assert_eq!(parse_json(&output)["verdict"].as_str(), Some("pass"));
 }
 
@@ -110,6 +111,22 @@ fn shallow_clone_with_an_explicit_base_keeps_the_verdict() {
         output.stderr
     );
     assert_eq!(audit_verdict_status(&output), "pass");
+}
+
+#[test]
+fn empty_diff_still_checks_the_requested_baseline() {
+    let (_tmp, clone) = cloned_project(None);
+    let output = audit(
+        &clone,
+        &[
+            "--base",
+            "HEAD",
+            "--dead-code-baseline",
+            "missing.json",
+            "--report-only",
+        ],
+    );
+    assert_eq!(output.code, 2, "stderr: {}", output.stderr);
 }
 
 #[test]

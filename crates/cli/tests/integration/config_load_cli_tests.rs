@@ -744,7 +744,7 @@ fn a_flag_usage_error_prints_before_the_config_loads() {
     let root = canonical_root(&dir);
     std::fs::write(root.join(".fallowrc.json"), "{}").unwrap();
     let growth = "Error: --baseline-base needs --fail-on-baseline-growth.";
-    let cases: [(&[&str], &str); 6] = [
+    let cases: [(&[&str], &str); 5] = [
         (
             &[
                 "dead-code",
@@ -767,10 +767,6 @@ fn a_flag_usage_error_prints_before_the_config_loads() {
                 "cov.json",
             ],
             "Error: ",
-        ),
-        (
-            &["health", "--report-only", "--min-score", "50"],
-            "Error: --report-only cannot be combined",
         ),
     ];
     let assert_usage_errors = |cases: &[(&[&str], &str)]| {

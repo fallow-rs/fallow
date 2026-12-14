@@ -448,12 +448,9 @@ pub struct BaselineStaleness {
     /// which command wrote a file does not depend on how much of the project
     /// the run looked at.
     ///
-    /// It describes the baseline, not the run's exit code: `health
-    /// --report-only` is an explicit request never to fail, so that run exits 0
-    /// and says so on stderr while still reporting `gate_trips: true` here, and
-    /// `fallow audit` never judges a baseline at all, so its
-    /// `gate_outcomes["stale-baseline"]` stands down beside a section that
-    /// reports `true`.
+    /// A report can show `gate_trips: true` even with `--report-only`.
+    /// A change-scoped audit cannot check a whole-project baseline.
+    /// If the caller requires that check, the command exits 2.
     pub gate_trips: bool,
     /// Entries that matched only by following a file move. Only `health` can
     /// follow one, in its identity baseline mode; `dead-code` and `dupes` match

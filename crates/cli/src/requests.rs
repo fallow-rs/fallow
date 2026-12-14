@@ -37,6 +37,21 @@ use rustc_hash::FxHashSet;
 /// original value, which is the same value they would have computed.
 static CHANGED_SINCE_OUTCOME: OnceLock<RequestOutcome> = OnceLock::new();
 
+/// A required comparison could not run. Keep the report
+/// and give the caller the comparison error after rendering.
+static INCOMPLETE_COMPARISON: OnceLock<()> = OnceLock::new();
+
+pub fn incomplete_comparison() {
+    let _ = INCOMPLETE_COMPARISON.set(());
+}
+
+pub fn comparison_failed() -> bool {
+    INCOMPLETE_COMPARISON.get().is_some()
+        || PACKAGE_BASELINES
+            .request_outcome()
+            .is_some_and(|entry| entry.status == RequestStatus::NotApplied)
+}
+
 /// The changed files of an applied `--changed-since` request, normalized the
 /// way the result filter normalizes them, so the scope count and the filter
 /// agree on which file is "changed".
@@ -106,6 +121,7 @@ pub fn record_changed_since_result(
             Some(files)
         }
         Err(err) => {
+            incomplete_comparison();
             let message = err.changed_since_message(git_ref);
             eprintln!("Warning: {message}");
             record_changed_since(RequestOutcome::not_applied(

@@ -460,19 +460,7 @@ if [ -n "${INPUT_MIN_SEVERITY:-}" ] && [ "$INPUT_COMMAND" != "health" ]; then
   exit 2
 fi
 
-# `--report-only` is mutually exclusive with both health gate flags, and a user
-# reaching for it through args: would otherwise get a bare CLI usage error.
-if [ -n "${INPUT_MIN_SCORE:-}${INPUT_MIN_SEVERITY:-}" ] \
-  && printf '%s' "${INPUT_ARGS:-}" | grep -q -- '--report-only'; then
-  echo "::error::--report-only in args: cannot be combined with the min-score or min-severity inputs; the CLI rejects the pair. Drop one."
-  exit 2
-fi
-
-# `fallow audit` cannot judge a whole-project baseline, and the `baseline` input
-# is already rejected for it above, so the pair is unreachable through the
-# inputs. It is still reachable through `args`, where it buys a green run plus a
-# note this script replays as `::debug::`. Grep for it the way the
-# `--report-only` check above does.
+# Audit cannot check a whole-project baseline. Check the extra arguments too.
 if [ "$INPUT_COMMAND" = "audit" ] && printf '%s' "${INPUT_ARGS:-}" | grep -q -- '--fail-on-stale-baseline'; then
   echo "::error::--fail-on-stale-baseline in args: cannot apply to command: audit, which analyzes only the files that changed against its base and cannot judge a whole-project baseline. Run the gate on dead-code, dupes or health."
   exit 2
@@ -719,7 +707,7 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     "FALLOW_ANALYSIS_ARGS_JSON=${ANALYSIS_ARGS_JSON}" >> "$GITHUB_ENV"
 fi
 
-# Run analysis — no --fail-on-issues so subsequent steps always run.
+# Keep the CLI status until the reports and step outputs are available.
 # Bare invocations may emit an error JSON (e.g., health on a non-git repo)
 # followed by the actual combined results. Use jq -s 'last' to extract only
 # the final JSON object so downstream parsing sees a single valid result.
@@ -729,7 +717,9 @@ fi
   printf ')\n'
 } > "$ANALYSIS_ARGS_FILE"
 
-if ! fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" > "$RESULTS_RAW_FILE" 2> "$STDERR_FILE"; then
+ANALYSIS_EXIT=0
+fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" > "$RESULTS_RAW_FILE" 2> "$STDERR_FILE" || ANALYSIS_EXIT=$?
+if [ "$ANALYSIS_EXIT" -ne 0 ]; then
   if [ ! -s "$RESULTS_RAW_FILE" ] || ! jq -e '.' "$RESULTS_RAW_FILE" > /dev/null 2>&1; then
     echo "::error::Fallow failed to run"
     replay_without_commands "$STDERR_FILE" "$RESULTS_RAW_FILE"
@@ -752,17 +742,8 @@ fi
 # `baseline_staleness` whenever a baseline was loaded, and `gate_trips` is the
 # same boolean `--fail-on-stale-baseline` exits on, so the rule stays in Rust.
 #
-# Reading the advisory is independent of the gate. A pull-request run is scoped
-# and a scoped run cannot judge a whole-project baseline, so the unscoped
-# re-read below happens for any run that loaded one; the gate input only decides
-# whether a stale baseline fails the job.
-#
-# Every branch that cannot read an answer fails OPEN. A pinned older binary, or
-# a command that reports no staleness, produces a warning and a green run: a
-# gate that fires because it could not read its input is worse than no gate.
-# Combinations that cannot work at all are rejected earlier, at input
-# validation, with exit 2.
-
+# A scoped run checks the baseline again over the whole project.
+# A required comparison that cannot run exits 2 after report publication.
 STALE_BASELINE_GATE_FAILED=false
 BASELINE_STALENESS_JQ='.baseline_staleness.dead_code // .baseline_staleness // .summary.baseline_staleness // .check.baseline_staleness // empty'
 
@@ -985,11 +966,9 @@ run_stale_gate_analysis() {
   local started ended
   started=$SECONDS
   echo "fallow: re-reading the baseline over the whole project, which a scoped run cannot judge" >&2
-  # This run exits 1 on findings, which is not an error here, so its status is
-  # discarded and the file is validated instead. FALLOW_DIFF_FILE is cleared
-  # because diff scoping reaches the CLI through the environment, not argv.
+  local status=0
   env -u FALLOW_DIFF_FILE fallow "${GATE_ARGS[@]}" \
-    > "$GATE_RESULTS_RAW_FILE" 2> "$GATE_STDERR_FILE" || true
+    > "$GATE_RESULTS_RAW_FILE" 2> "$GATE_STDERR_FILE" || status=$?
   ended=$SECONDS
   echo "fallow: unscoped baseline re-read finished in $((ended - started))s" >&2
   if [ -s "$GATE_STDERR_FILE" ]; then
@@ -997,6 +976,7 @@ run_stale_gate_analysis() {
       echo "::debug::baseline re-read: $(escape_command_data "$line")"
     done < "$GATE_STDERR_FILE"
   fi
+  case "$status" in 0|1|8) ;; *) return 1 ;; esac
   if [ ! -s "$GATE_RESULTS_RAW_FILE" ] || ! jq -e '.' "$GATE_RESULTS_RAW_FILE" > /dev/null 2>&1; then
     return 1
   fi
@@ -1371,9 +1351,8 @@ fi
 # --- Gate verdicts (issues #2680, #2681, #2683, #2685) ---
 #
 # Every gate the run armed publishes `status` and `enforced` in
-# `gate_outcomes` at the envelope root, computed by the same Rust rule that
-# decides the exit code. The action reads that instead of the process status,
-# which it deliberately discards whenever stdout parses as JSON.
+# `gate_outcomes` at the envelope root. The inputs decide which verdicts
+# fail the job. Execution errors still fail after the reports are available.
 #
 # A gate fails the job only when all three hold: the input that owns it asked
 # for it, its status is `fail`, and the CLI marked it `enforced`. The first
@@ -1626,10 +1605,7 @@ record_gate_failure() {
   fi
 }
 
-# On the bare combined run, the CLI enforces `duplication-threshold` only
-# through `--fail-on-issues`, and that flag can arrive through `args:`. The
-# `fail-on-issues` input stays authoritative for it, so such a verdict fails
-# the job only when that input is true.
+# The fail-on-issues setting controls the combined threshold in this job.
 combined_gate_needs_fail_on_issues() {
   [ -z "${INPUT_COMMAND:-}" ] \
     && [ "$1" = "duplication-threshold" ] \
@@ -1662,22 +1638,15 @@ classify_gate() {
         # All four are reported in the outputs and never in the log.
         :
       elif gate_is_owned "$gate" && [ "$enforced" = "true" ]; then
-        # Only the combined `duplication-threshold` entry reaches this branch:
-        # `--fail-on-issues` in `args:` enforced it, and the `fail-on-issues`
-        # input is not true (see `combined_gate_needs_fail_on_issues`).
+        # The CLI enforces this threshold. The integration can opt out.
         local detail
         detail=$(gate_detail "$gate")
-        echo "::warning::Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this job: the combined run enforces that gate through fail-on-issues, and that input is not true."
+        echo "::warning::Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this job: fail-on-issues is off for the combined run."
       elif gate_is_owned "$gate"; then
-        # The input asked for the gate, and the CLI still reports the verdict
-        # as unenforced. That is the CLI saying this run could not have exited
-        # on it: `health --report-only` clamps every gate, and combined mode
-        # without `--fail-on-issues` collapses every gate but the baseline,
-        # regression, type-aware and parse-error ones. Honour it,
-        # and say which it was rather than blaming the input.
+        # Keep advisory verdicts from --report-only and older clients.
         local detail
         detail=$(gate_detail "$gate")
-        echo "::warning::Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this job: this run does not enforce that gate (combined mode and --report-only both report without enforcing). Run the dedicated command to gate on it."
+        echo "::warning::Fallow ${gate} gate reports a failure${detail:+: ${detail}}. It does not fail this job: this run does not enforce that gate."
       else
         local detail
         detail=$(gate_detail "$gate")
@@ -2140,6 +2109,19 @@ if [ "$ISSUES" -gt 0 ] && [ ${#GATE_FAILURES[@]} -eq "$COUNT_FAILURES_BEFORE" ];
     fix)             echo "::warning::Fallow proposed $(count_noun "$ISSUES" fix fixes)" ;;
     "")              echo "::warning::Fallow found $(count_noun "$ISSUES" issue issues)" ;;
   esac
+fi
+
+# Exit 1 and 8 describe findings. The Action inputs control those gates.
+case "$ANALYSIS_EXIT" in
+  0|1|8) ;;
+  *)
+    echo "::error::Fallow could not complete the analysis (exit $ANALYSIS_EXIT). Check the base ref and the analysis log."
+    exit "$ANALYSIS_EXIT"
+    ;;
+esac
+if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = "true" ] && [ "$STALE_GATE_STOOD_DOWN" = "true" ]; then
+  echo "::error::Fallow could not complete the required baseline comparison."
+  exit 2
 fi
 
 if [ ${#GATE_FAILURES[@]} -gt 0 ]; then

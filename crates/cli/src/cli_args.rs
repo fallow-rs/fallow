@@ -1031,11 +1031,6 @@ pub enum Command {
         #[arg(long, value_name = "LEVEL", value_enum, help_heading = "Gates")]
         min_severity: Option<HealthSeverityCli>,
 
-        /// Print the health score and findings without failing the run (always
-        /// exits 0). Conflicts with `--min-score` and `--min-severity`.
-        #[arg(long, help_heading = "Gates")]
-        report_only: bool,
-
         /// Fail when a `health.thresholdOverrides` entry is out of date.
         ///
         /// `no-match` (the default value) fails on an entry that matches no

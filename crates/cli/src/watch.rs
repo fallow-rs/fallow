@@ -568,7 +568,8 @@ fn watch_type_aware_exit_code(
     config: &fallow_config::ResolvedConfig,
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
 ) -> ExitCode {
-    if config.type_aware.require == fallow_config::TypeAwareRequire::Complete
+    if !crate::gates::report_only()
+        && config.type_aware.require == fallow_config::TypeAwareRequire::Complete
         && type_aware
             .and_then(|meta| meta.identity.as_ref())
             .is_some_and(|identity| {

@@ -802,15 +802,13 @@ pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_
         return report_code;
     }
 
-    // `--report-only` keeps every gate advisory except type-aware completeness,
-    // which the envelope always states as enforced.
     let type_aware_code = crate::exit_codes::gate_failed_exit_code(
         fallow_output::GateName::TypeAwareRequire,
         type_aware_completeness_incomplete(result),
     );
     let code = if options.gates.report_only {
         note_stale_baseline_gate_stood_down(result, options);
-        type_aware_code
+        0
     } else {
         health_exit_code(result, options).max(type_aware_code)
     };
@@ -1212,6 +1210,10 @@ fn note_stale_baseline_gate_stood_down(result: &HealthResult, options: HealthPri
     // zero, and there the gate rule holds. `--report-only` then suppresses a real
     // verdict, and it must say so.
     if staleness.baseline_entries == 0 && !staleness.unrecognised_format {
+        return;
+    }
+    if staleness.change_scoped && options.gates.fail_on_stale_baseline {
+        crate::baseline_gate::health_gate_failed(result, options.baseline_path, true);
         return;
     }
     crate::baseline_gate::note_stood_down(
@@ -1712,14 +1714,13 @@ mod tests {
     }
 
     /// The type-aware completeness gate is part of the health exit path, so
-    /// the exit-reason line names it when it is the only failed gate. It also
-    /// fails a `--report-only` run, which keeps every other gate advisory.
+    /// the exit-reason line names it when it is the only failed gate.
     #[test]
     fn a_failed_type_aware_completeness_gate_fails_the_health_print() {
         let mut result = fx_gate_result(vec![], Some(fx_health_score(100.0, "A")));
         result.type_aware_meta = Some(incomplete_required_type_aware_meta());
         assert_eq!(gate_exit(&result, None, None, false), exit_gate_failed());
-        assert_eq!(gate_exit(&result, None, None, true), exit_gate_failed());
+        assert_eq!(gate_exit(&result, None, None, true), ExitCode::SUCCESS);
 
         let options = HealthPrintOptions {
             quiet: true,

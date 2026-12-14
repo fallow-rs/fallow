@@ -21,15 +21,15 @@ use super::orientation::{
     is_non_production_path, print_entry_point_summary, print_orientation_header,
 };
 
-/// Build ownership resolver, dispatch to format-specific printer, and return
-/// the accumulated max exit code. Returns `Err(ExitCode)` for fatal output errors.
+/// Render the sections and return the gates that determine the exit code.
+/// A report error takes priority over any gate verdict.
 pub(super) fn print_combined_report(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
     total_elapsed: std::time::Duration,
-) -> Result<u8, ExitCode> {
+) -> Result<Option<fallow_output::GateOutcomes>, ExitCode> {
     let config = check_result
         .map(|r| &r.config)
         .or_else(|| health_result.map(|r| &r.config))
@@ -50,41 +50,28 @@ pub(super) fn print_combined_report(
             dupes: dupes_result,
             health: health_result,
         };
-        let human = !combined_machine_format(opts.output);
-        print_combined_json(
-            combined_json_input(opts, sections, total_elapsed, human),
-            style,
-        )
+        print_combined_json(combined_json_input(opts, sections, total_elapsed), style)
     });
 
-    if let Some(code) = print_machine_combined_report(
+    if print_machine_combined_report(
         opts,
         check_result,
         dupes_result,
         health_result,
         total_elapsed,
     )? {
-        let code = machine_combined_code_with_stale_baseline_gate(
-            opts,
-            check_result,
-            dupes_result,
-            health_result,
-            code,
-        );
-        return Ok(code.max(machine_combined_fail_on_issues_code(
-            opts,
-            check_result,
-            dupes_result,
-            health_result,
-        )));
+        print_machine_baseline_notes(opts, check_result, dupes_result, health_result);
+    } else {
+        print_human_sections(opts, check_result, dupes_result, health_result, resolver)?;
     }
-
-    Ok(print_human_sections(
-        opts,
+    Ok(combined_gate_outcomes(
         check_result,
         dupes_result,
         health_result,
-        resolver,
+        CombinedGateFlags {
+            fail_on_stale_baseline: opts.fail_on_stale_baseline,
+            fail_on_issues: opts.fail_on_issues,
+        },
     ))
 }
 
@@ -114,79 +101,32 @@ fn print_section_ignore_list_notes(
     report::config_pattern_text::print_section_stderr_notes(&sections, opts.output, opts.quiet);
 }
 
-/// Apply the opt-in stale-baseline gate to a machine-rendered combined run.
-///
-/// Without `--fail-on-issues`, the machine renderers collapse the findings
-/// gates to zero: the bare run exits 0 for issues in `--format json`, `sarif`,
-/// `codeclimate`, the GitHub formats and the comment and review formats.
-/// `--fail-on-stale-baseline` is opt-in, so it fails the run in every format:
-/// a CI job that asked for the gate and renders JSON, which is the documented
-/// machine-readable shape, would otherwise be green forever. The gate prints
-/// its line on stderr, so stdout is byte-identical with and without the flag.
-///
-/// The human path reaches the same gate through each section's own print
-/// function, so only one of the two evaluates it on any given run. Every
-/// sub-pass baseline is judged, and each tripped one prints its own line.
-fn machine_combined_code_with_stale_baseline_gate(
+/// Human section printers already emit these baseline diagnostics.
+fn print_machine_baseline_notes(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
-    code: u8,
-) -> u8 {
-    let dead_code = crate::baseline_gate::gate_failed(
+) {
+    crate::baseline_gate::gate_failed(
         check_result.and_then(|result| result.baseline_staleness.as_ref()),
         opts.fail_on_stale_baseline,
         fallow_engine::baseline::BaselineKind::DeadCode,
         opts.root,
     );
-    let dupes = crate::baseline_gate::gate_failed(
+    crate::baseline_gate::gate_failed(
         dupes_result.and_then(|result| result.baseline_staleness.as_ref()),
         opts.fail_on_stale_baseline,
         fallow_engine::baseline::BaselineKind::Dupes,
         opts.root,
     );
-    let health = health_result.is_some_and(|result| {
+    if let Some(result) = health_result {
         crate::baseline_gate::health_gate_failed(
             result,
             opts.health_baseline,
             opts.fail_on_stale_baseline,
-        )
-    });
-    code.max(crate::exit_codes::gate_failed_exit_code(
-        fallow_output::GateName::StaleBaseline,
-        dead_code || dupes || health,
-    ))
-}
-
-/// Apply `--fail-on-issues` (or `--ci`) to a machine-rendered combined run.
-///
-/// Without the flag, the machine renderers exit 0 for findings. With it, the
-/// findings rules and the duplication threshold are enforced in
-/// `gate_outcomes`, and the exit code follows the entries that fail. The code
-/// reads the same object that `--format json` prints, so the published verdict
-/// and the process status cannot disagree.
-fn machine_combined_fail_on_issues_code(
-    opts: &CombinedOptions<'_>,
-    check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
-    health_result: Option<&HealthResult>,
-) -> u8 {
-    if !opts.fail_on_issues {
-        return 0;
+        );
     }
-    crate::gates::fail_on_issues_exit_code(
-        combined_gate_outcomes(
-            check_result,
-            dupes_result,
-            health_result,
-            CombinedGateFlags {
-                fail_on_stale_baseline: opts.fail_on_stale_baseline,
-                fail_on_issues: true,
-            },
-        )
-        .as_ref(),
-    )
 }
 
 fn print_machine_combined_report(
@@ -195,7 +135,7 @@ fn print_machine_combined_report(
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
     total_elapsed: std::time::Duration,
-) -> Result<Option<u8>, ExitCode> {
+) -> Result<bool, ExitCode> {
     // A closure, so the config-file probe runs only for the formats that
     // serialize the envelope.
     let json_input = || {
@@ -207,7 +147,6 @@ fn print_machine_combined_report(
                 health: health_result,
             },
             total_elapsed,
-            false,
         )
     };
     if let Some(check) = check_result
@@ -249,7 +188,7 @@ fn print_machine_combined_report(
             );
             combined_machine_success(code)
         }
-        _ => Ok(None),
+        _ => Ok(false),
     }
 }
 
@@ -295,11 +234,11 @@ fn print_combined_github_format(input: CombinedJsonPrintInput<'_>, summary: bool
     }
 }
 
-fn combined_machine_success(code: ExitCode) -> Result<Option<u8>, ExitCode> {
+fn combined_machine_success(code: ExitCode) -> Result<bool, ExitCode> {
     if code != ExitCode::SUCCESS {
         return Err(code);
     }
-    Ok(Some(0))
+    Ok(true)
 }
 
 fn combined_provider(github: bool) -> report::ci::pr_comment::Provider {
@@ -340,7 +279,7 @@ fn print_combined_pr_comment(
     opts: &CombinedOptions<'_>,
     input: CombinedJsonPrintInput<'_>,
     github: bool,
-) -> Result<Option<u8>, ExitCode> {
+) -> Result<bool, ExitCode> {
     let envelope = build_combined_json_output(input)?;
     combined_machine_success(crate::cli_report::render_live_combined_pr_comment(
         combined_provider(github),
@@ -366,7 +305,7 @@ fn print_combined_review(
     opts: &CombinedOptions<'_>,
     input: CombinedJsonPrintInput<'_>,
     github: bool,
-) -> Result<Option<u8>, ExitCode> {
+) -> Result<bool, ExitCode> {
     let CombinedJsonPrintInput {
         check_result,
         dupes_result,
@@ -396,8 +335,7 @@ fn print_human_sections(
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
     resolver: Option<report::OwnershipResolver>,
-) -> u8 {
-    let mut max_exit: u8 = 0;
+) -> Result<(), ExitCode> {
     let show_headers = matches!(opts.output, OutputFormat::Human) && !opts.quiet;
 
     if show_headers {
@@ -440,16 +378,18 @@ fn print_human_sections(
         has_any_findings,
     );
 
-    max_exit = max_exit.max(print_check_section(
-        opts,
-        check_result,
-        resolver,
-        show_headers,
-    ));
-    max_exit = max_exit.max(print_dupes_section(opts, dupes_result, show_headers));
-    max_exit = max_exit.max(print_health_section(opts, health_result, show_headers));
-
-    max_exit
+    // A section can return its standalone gate verdict. The combined
+    // envelope owns those gates, so propagate only errors from the printer.
+    for code in [
+        print_check_section(opts, check_result, resolver, show_headers),
+        print_dupes_section(opts, dupes_result, show_headers),
+        print_health_section(opts, health_result, show_headers),
+    ] {
+        if code != ExitCode::SUCCESS && code != crate::exit_codes::exit_gate_failed() {
+            return Err(code);
+        }
+    }
+    Ok(())
 }
 
 fn print_combined_hints(
@@ -495,9 +435,9 @@ fn print_check_section(
     check_result: Option<&CheckResult>,
     resolver: Option<report::OwnershipResolver>,
     show_headers: bool,
-) -> u8 {
+) -> ExitCode {
     let Some(result) = check_result else {
-        return 0;
+        return ExitCode::SUCCESS;
     };
     // `--only architecture` reports no dead-code finding type, so the section
     // has no "Dead Code" heading and starts at the "Architecture" category.
@@ -506,7 +446,7 @@ fn print_check_section(
         eprintln!();
         eprintln!("── Dead Code ──────────────────────────────────────");
     }
-    let code = crate::check::print_check_result(
+    crate::check::print_check_result(
         result,
         crate::check::PrintCheckOptions {
             quiet: opts.quiet,
@@ -528,23 +468,22 @@ fn print_check_section(
                 report::ArchitectureLayout::Split
             },
         },
-    );
-    exit_code_to_u8(code)
+    )
 }
 
 fn print_dupes_section(
     opts: &CombinedOptions<'_>,
     dupes_result: Option<&DupesResult>,
     show_headers: bool,
-) -> u8 {
+) -> ExitCode {
     let Some(result) = dupes_result else {
-        return 0;
+        return ExitCode::SUCCESS;
     };
     if show_headers {
         eprintln!();
         eprintln!("── Duplication ────────────────────────────────────");
     }
-    let code = crate::dupes::print_dupes_result(
+    crate::dupes::print_dupes_result(
         result,
         opts.quiet,
         opts.explain,
@@ -552,17 +491,16 @@ fn print_dupes_section(
         !show_headers,
         false,
         opts.json_style,
-    );
-    exit_code_to_u8(code)
+    )
 }
 
 fn print_health_section(
     opts: &CombinedOptions<'_>,
     health_result: Option<&HealthResult>,
     show_headers: bool,
-) -> u8 {
+) -> ExitCode {
     let Some(result) = health_result else {
-        return 0;
+        return ExitCode::SUCCESS;
     };
     if show_headers {
         eprintln!();
@@ -571,12 +509,13 @@ fn print_health_section(
     if let Some(ref timings) = result.timings {
         report::print_health_performance(timings, opts.output, opts.json_style);
     }
-    let code = crate::health::print_health_result(
+    crate::health::print_health_result(
         result,
         crate::health::HealthPrintOptions {
             quiet: opts.quiet,
             explain: opts.explain,
             gates: fallow_engine::health::HealthGateOptions {
+                report_only: crate::gates::report_only(),
                 fail_on_stale_baseline: opts.fail_on_stale_baseline,
                 // The analysis already promoted `warn` findings, so the print
                 // has no use for the flag.
@@ -592,105 +531,25 @@ fn print_health_section(
             json_style: opts.json_style,
             exit_reason: false,
         },
-    );
-    exit_code_to_u8(code)
+    )
 }
 
-/// Print one exit-reason line for the whole bare run, after every gate of the
-/// run has set `code`.
-///
-/// The sections print no line of their own, so a run with a failed dead-code
-/// section and a failed health section gets one line that names both gates,
-/// in every output format.
+/// Print one exit reason for all failed sections.
 pub(super) fn print_combined_exit_reason(
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
-    health_result: Option<&HealthResult>,
-    code: u8,
+    gates: &fallow_output::GateOutcomes,
 ) {
     let machine = combined_machine_format(opts.output);
-    if code == 0 {
-        if machine && !opts.fail_on_issues {
-            print_unenforced_gates_line(opts, check_result, dupes_result, health_result);
-        }
-        return;
-    }
-    let mut gates = combined_gate_outcomes(
-        check_result,
-        dupes_result,
-        health_result,
-        CombinedGateFlags {
-            fail_on_stale_baseline: opts.fail_on_stale_baseline,
-            fail_on_issues: opts.fail_on_issues,
-        },
-    );
-    if !machine && let Some(gates) = gates.as_mut() {
-        enforce_human_section_rules(gates);
-    }
     let own_lines = combined_own_lines(machine, opts.quiet, check_result);
     crate::gates::print_exit_reason(&crate::gates::ExitReason {
-        gates: gates.as_ref(),
-        code,
+        gates: Some(gates),
+        code: fallow_output::exit_code::EXIT_GATE_FAILED,
         fail_on_issues: opts.fail_on_issues,
         quiet: opts.quiet,
         output: opts.output,
         own_lines: &own_lines,
     });
-}
-
-/// Print the line that names the failing findings gates a bare machine run
-/// exits 0 on. Printed also under `--quiet`, like the exit-reason line: an
-/// agent that runs `--format json --quiet` is the reader who sees only the
-/// exit code.
-fn print_unenforced_gates_line(
-    opts: &CombinedOptions<'_>,
-    check_result: Option<&CheckResult>,
-    dupes_result: Option<&DupesResult>,
-    health_result: Option<&HealthResult>,
-) {
-    let gates = combined_gate_outcomes(
-        check_result,
-        dupes_result,
-        health_result,
-        CombinedGateFlags {
-            fail_on_stale_baseline: opts.fail_on_stale_baseline,
-            fail_on_issues: false,
-        },
-    );
-    if let Some(line) = crate::report::gate_outcome_text::unenforced_gates_line(
-        gates.as_ref(),
-        opts.output.flag_label(),
-    ) {
-        eprintln!(
-            "{}",
-            crate::report::human_status_line(crate::report::HumanStatus::Warning, line)
-        );
-    }
-}
-
-/// The section prints of the human path fail the run on the findings rules
-/// and on the duplication threshold also without `--fail-on-issues`. The
-/// envelope of the machine path keeps `enforced: false` for them, so the
-/// exit-reason line of the human path marks them enforced here.
-fn enforce_human_section_rules(gates: &mut fallow_output::GateOutcomes) {
-    use fallow_output::GateName;
-    for name in [
-        GateName::ErrorSeverityFindings,
-        GateName::HealthFindings,
-        GateName::HealthCoverageGaps,
-        GateName::DuplicationThreshold,
-    ] {
-        if let Some(outcome) = gates.get(&name).cloned() {
-            gates.insert(
-                name,
-                fallow_output::GateOutcome {
-                    enforced: true,
-                    ..outcome
-                },
-            );
-        }
-    }
 }
 
 /// The gates of a bare run that already printed their own failure line.
@@ -720,27 +579,22 @@ fn combined_own_lines(
 
 /// Handle regression outcome and print failure summary.
 pub(super) fn handle_regression_and_summary(
-    max_exit: &mut u8,
+    failed: bool,
     opts: &CombinedOptions<'_>,
     check_result: Option<&CheckResult>,
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
 ) {
     let quiet = opts.quiet;
-    if let Some(result) = check_result
-        && let Some(ref outcome) = result.regression
+    // The human dead-code section prints the regression verdict itself.
+    if !quiet
+        && combined_machine_format(opts.output)
+        && let Some(outcome) = check_result.and_then(|result| result.regression.as_ref())
     {
-        // The dead-code section of the human path already printed the outcome.
-        if !quiet && combined_machine_format(opts.output) {
-            regression::print_regression_outcome(outcome);
-        }
-        *max_exit = (*max_exit).max(crate::exit_codes::gate_failed_exit_code(
-            fallow_output::GateName::Regression,
-            outcome.is_failure(),
-        ));
+        regression::print_regression_outcome(outcome);
     }
 
-    if *max_exit > 0 && !quiet {
+    if failed && !quiet {
         // `--only architecture` reports no dead-code finding type, so the
         // failure line names the section after the architecture findings.
         let check_section = if opts.architecture == crate::check::ArchitectureSelection::Only {
@@ -779,7 +633,7 @@ fn failed_analyses(
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
 ) -> FailedAnalyses {
-    let mut gates = combined_gate_outcomes(
+    let gates = combined_gate_outcomes(
         check_result,
         dupes_result,
         health_result,
@@ -788,11 +642,6 @@ fn failed_analyses(
             fail_on_issues: opts.fail_on_issues,
         },
     );
-    if !combined_machine_format(opts.output)
-        && let Some(gates) = gates.as_mut()
-    {
-        enforce_human_section_rules(gates);
-    }
     gates
         .as_ref()
         .map_or_else(FailedAnalyses::default, failed_analyses_from_gates)
@@ -986,11 +835,6 @@ struct CombinedJsonPrintInput<'a> {
     explain: bool,
     config_fixable: bool,
     gate_flags: CombinedGateFlags,
-    /// The run prints the human sections, which fail it on the findings rules
-    /// also without `--fail-on-issues`. `gate_outcomes` then marks those
-    /// rules enforced, as the exit-reason line does. Only the `--json-file`
-    /// report of a run with human output sets it.
-    human_section_rules: bool,
 }
 
 /// The analysis results of a bare run. `None` for an analysis that did not
@@ -1006,7 +850,6 @@ fn combined_json_input<'a>(
     opts: &CombinedOptions<'a>,
     sections: CombinedSections<'a>,
     elapsed: std::time::Duration,
-    human_section_rules: bool,
 ) -> CombinedJsonPrintInput<'a> {
     CombinedJsonPrintInput {
         check_result: sections.check,
@@ -1021,7 +864,6 @@ fn combined_json_input<'a>(
             fail_on_stale_baseline: opts.fail_on_stale_baseline,
             fail_on_issues: opts.fail_on_issues,
         },
-        human_section_rules,
     }
 }
 
@@ -1108,13 +950,7 @@ fn build_combined_json_output(
             input.dupes_result,
             input.health_result,
             input.gate_flags,
-        )
-        .map(|mut gates| {
-            if input.human_section_rules {
-                enforce_human_section_rules(&mut gates);
-            }
-            gates
-        }),
+        ),
         request_outcomes: crate::requests::request_outcomes(),
         check: input.check_result.map(|result| CombinedCheckJsonSection {
             results: &result.results,
@@ -1269,17 +1105,6 @@ fn combined_identity_incomplete(
 /// `health-findings` for health. Dupes has no default rule. With these rules
 /// in it, the `status` members say whether the human run of the same flags
 /// fails.
-///
-/// Without `--fail-on-issues`, `enforced` is not the standalone commands'
-/// answer. The combined machine renderers then collapse every gate to exit 0
-/// except the stale-baseline gate
-/// ([`machine_combined_code_with_stale_baseline_gate`]), the baseline-growth
-/// gate, the regression gate, the type-aware completeness gate and the
-/// parse-error gate. Every other gate here then publishes its verdict with
-/// `enforced: false` rather than claiming an exit it cannot produce. With
-/// `--fail-on-issues` (or `--ci`), the findings rules and the duplication
-/// threshold are enforced, and
-/// [`machine_combined_fail_on_issues_code`] exits on them in every format.
 ///
 /// Combined mode accepts none of the health gate flags (`--min-score`,
 /// `--min-severity`, `--threshold`), so the health sub-analysis arms only its
@@ -1542,25 +1367,19 @@ fn build_combined_codeclimate_issues(
     all_issues
 }
 
-/// Convert an ExitCode to u8 for comparison.
-/// ExitCode doesn't implement Ord, so we use this workaround.
-fn exit_code_to_u8(code: ExitCode) -> u8 {
-    u8::from(code != ExitCode::SUCCESS)
-}
-
 #[cfg(test)]
 mod tests {
     use std::process::ExitCode;
 
     use super::{
         build_combined_codeclimate, combined_machine_success, emit_combined_json_output,
-        exit_code_to_u8, print_combined_codeclimate, print_combined_sarif,
+        print_combined_codeclimate, print_combined_sarif,
     };
     use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 
     #[test]
-    fn combined_machine_success_maps_success_to_zero_exit() {
-        assert_eq!(combined_machine_success(ExitCode::SUCCESS), Ok(Some(0)));
+    fn combined_machine_success_marks_the_report_as_rendered() {
+        assert_eq!(combined_machine_success(ExitCode::SUCCESS), Ok(true));
     }
 
     #[test]
@@ -1568,13 +1387,6 @@ mod tests {
         let code = exit_invalid_input();
 
         assert_eq!(combined_machine_success(code), Err(code));
-    }
-
-    #[test]
-    fn exit_code_to_u8_collapses_non_success_codes() {
-        assert_eq!(exit_code_to_u8(ExitCode::SUCCESS), 0);
-        assert_eq!(exit_code_to_u8(exit_gate_failed()), 1);
-        assert_eq!(exit_code_to_u8(exit_invalid_input()), 1);
     }
 
     #[test]

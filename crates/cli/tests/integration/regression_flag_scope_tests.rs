@@ -469,7 +469,10 @@ fn combined_recovery_saves_dead_code_identity_without_type_coupling() {
         "{baseline}"
     );
     let checked = run(&gate);
-    assert_eq!(checked.code, 0, "{}", checked.stdout);
+    let gates = &parse_json(&checked)["gate_outcomes"];
+    assert_eq!(gates["regression"]["status"], "pass");
+    assert_eq!(gates["error-severity-findings"]["status"], "fail");
+    assert_eq!(checked.code, 1, "{}", checked.stdout);
 }
 
 #[test]
