@@ -473,6 +473,9 @@ deny = [
     "line_edit(",
     "plan_export_keyword_removals(",
     "CatalogPlan::new(",
+    "plan_catalog_edits(",
+    "apply_line_edits(",
+    "CatalogEditPlan",
     "ExportCandidates::collect(",
 ]
 owner = "fallow-engine"
@@ -481,7 +484,7 @@ owner = "fallow-engine"
 rule = "fix-plan-no-direct-fs-read"
 paths = ["crates/engine/src/fix_plan"]
 scope = "production"
-deny = ["std::fs::read"]
+deny = ["std::fs::", "fs::read", "File::open"]
 message = "{path} reads the file system directly. Read the host snapshot through SourceReader."
 
 [[workspace.metadata.fallow.boundaries.sources]]

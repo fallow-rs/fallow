@@ -58,7 +58,7 @@ impl<'a> CatalogTarget<'a> {
 }
 
 /// A batch of edits and the outcome of each request.
-pub struct CatalogPlan {
+pub(crate) struct CatalogPlan {
     edits: Result<CatalogEditPlan, CatalogEditRefusal>,
     slots: Vec<Result<usize, CatalogSkip>>,
 }

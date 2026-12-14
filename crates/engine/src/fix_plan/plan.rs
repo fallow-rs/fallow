@@ -256,7 +256,14 @@ impl<'r> FixPlan<'r> {
     }
 
     pub(super) fn finish(mut self) -> EditPlan {
-        self.files.extend(self.sources.into_files());
+        for file in std::mem::take(&mut self.sources).into_files() {
+            debug_assert!(
+                self.staged_content(&file.path).is_none(),
+                "Both staged and queued edits target {}",
+                file.path.display()
+            );
+            self.files.push(file);
+        }
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
         EditPlan {
             files: self.files,

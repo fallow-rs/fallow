@@ -1413,6 +1413,20 @@ mod tests {
     }
 
     #[test]
+    fn catalog_action_keeps_the_comment_above_an_unused_entry() {
+        let lines = ["catalog:", "  # note", "  react: ^18", "  vue: ^3"];
+        let actions = catalog_action_edits(&entry_results("react", "default", 3), &lines, 2);
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].len(), 1);
+        let edit = &actions[0][0];
+        assert_eq!(
+            edit.range,
+            Range::new(Position::new(2, 0), Position::new(3, 0))
+        );
+        assert!(edit.new_text.is_empty());
+    }
+
+    #[test]
     fn catalog_action_deletes_object_entry_with_blank_line() {
         let lines = [
             "catalog:",

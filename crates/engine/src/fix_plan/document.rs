@@ -59,9 +59,10 @@ pub fn plan_at(request: &PlanRequest<'_>, path: &Path, range: Range<u32>) -> Edi
             exports::document_edits(request, path, &source, range, &mut fixes)
         }
         FixSelection::Catalog(target) => {
-            let policy = request.config.map_or_else(Default::default, |config| {
-                config.fix.catalog.delete_preceding_comments
-            });
+            let policy = request.config.map_or(
+                fallow_config::CatalogPrecedingCommentPolicy::Never,
+                |config| config.fix.catalog.delete_preceding_comments,
+            );
             let Some(edits) = catalog_edits(target, &source, encoding.line_ending, policy) else {
                 return plan;
             };
