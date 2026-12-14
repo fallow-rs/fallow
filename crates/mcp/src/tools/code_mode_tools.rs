@@ -31,6 +31,7 @@ use super::super::{
     build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
     build_trace_export_args, build_trace_file_args,
     check_changed::run_check_changed_api_value,
+    duplication_mode_from_param,
     flags::run_feature_flags_api_value,
     list_boundaries::run_list_boundaries_api_value,
     project_info::run_project_info_api_value,
@@ -40,6 +41,7 @@ use super::super::{
         run_trace_clone_api_value, run_trace_dependency_api_value, run_trace_export_api_value,
         run_trace_file_api_value,
     },
+    warn_duplication_mode,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -634,17 +636,13 @@ fn combined_options_from_params(
 }
 
 fn combined_duplication_mode(value: Option<&str>) -> Result<Option<DuplicationMode>, String> {
-    match value {
-        None | Some("") => Ok(None),
-        Some("strict") => Ok(Some(DuplicationMode::Strict)),
-        Some("mild") => Ok(Some(DuplicationMode::Mild)),
-        Some("weak") => Ok(Some(DuplicationMode::Weak)),
-        Some("semantic") => Ok(Some(DuplicationMode::Semantic)),
-        Some(value) => Err(format!(
-            "Invalid dupes_mode '{value}'. Valid values: {}",
+    duplication_mode_from_param(value).map_err(|_| {
+        format!(
+            "Invalid dupes_mode '{}'. Valid values: {}",
+            value.unwrap_or_default(),
             VALID_DUPES_MODES.join(", ")
-        )),
-    }
+        )
+    })
 }
 
 fn build_combined_args(params: &CombinedParams) -> Vec<String> {
@@ -686,6 +684,7 @@ fn build_combined_args(params: &CombinedParams) -> Vec<String> {
 }
 
 fn push_combined_duplication_args(args: &mut Vec<String>, params: &CombinedParams) {
+    warn_duplication_mode(params.dupes_mode.as_deref());
     push_opt_arg(args, "--dupes-mode", params.dupes_mode.as_deref());
     if params.dupes_near == Some(true) {
         args.push("--dupes-near".to_string());

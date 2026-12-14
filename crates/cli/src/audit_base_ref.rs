@@ -27,7 +27,7 @@ pub fn resolve_base_ref(
 pub(super) fn diff_error(
     opts: &AuditOptions<'_>,
     base_ref: &str,
-    err: fallow_engine::changed_files::ChangedFilesError,
+    err: &fallow_engine::changed_files::ChangedFilesError,
 ) -> ExitCode {
     let cause = err
         .describe()

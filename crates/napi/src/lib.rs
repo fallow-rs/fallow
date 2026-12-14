@@ -359,20 +359,28 @@ fn normalize_enum_literal(value: &str) -> String {
 }
 
 fn parse_duplication_mode(value: Option<String>) -> napi::Result<Option<api::DuplicationMode>> {
+    static NOTICE: std::sync::Once = std::sync::Once::new();
     let Some(value) = value else {
         return Ok(None);
     };
-    match normalize_enum_literal(&value).as_str() {
-        "strict" => Ok(Some(api::DuplicationMode::Strict)),
-        "mild" => Ok(Some(api::DuplicationMode::Mild)),
-        "weak" => Ok(Some(api::DuplicationMode::Weak)),
-        "semantic" => Ok(Some(api::DuplicationMode::Semantic)),
-        _ => Err(invalid_enum_value(
-            "mode",
-            &value,
-            &["strict", "mild", "weak", "semantic"],
-        )),
-    }
+    let mode = match normalize_enum_literal(&value).as_str() {
+        "strict" => api::DuplicationMode::Strict,
+        "mild" => api::DuplicationMode::Mild,
+        "weak" => api::DuplicationMode::Weak,
+        "semantic" => api::DuplicationMode::Semantic,
+        _ => {
+            return Err(invalid_enum_value(
+                "mode",
+                &value,
+                &["strict", "mild", "weak", "semantic"],
+            ));
+        }
+    };
+    NOTICE.call_once(|| {
+        use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "warning: The v3 duplication mode names become deprecated aliases in v4. Review duplicates.mode before you upgrade.");
+    });
+    Ok(Some(mode))
 }
 
 fn parse_complexity_sort(value: Option<String>) -> napi::Result<api::ComplexitySort> {

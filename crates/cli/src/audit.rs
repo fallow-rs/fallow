@@ -937,7 +937,7 @@ fn execute_audit_for_host(
                 base_run: OnceLock::new(),
             })
         },
-        |err| base_ref::diff_error(opts, base_ref, err),
+        |err| base_ref::diff_error(opts, base_ref, &err),
     )?;
     let base_ref = base.git_ref;
     let base_description = base.description;

@@ -5,6 +5,7 @@ mod baselines_config;
 mod boundaries;
 mod config_regex;
 mod dependency_ignore;
+mod deprecations;
 mod duplicates_config;
 mod entry_effect;
 mod entry_span;

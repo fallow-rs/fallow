@@ -432,6 +432,7 @@ fn push_trace_clone_mode(args: &mut Vec<String>, params: &TraceCloneParams) -> R
             VALID_DUPES_MODES.join(", ")
         )));
     }
+    super::warn_duplication_mode(Some(mode));
     args.extend(["--mode".to_string(), mode.clone()]);
     Ok(())
 }

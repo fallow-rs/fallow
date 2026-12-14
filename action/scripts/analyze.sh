@@ -442,6 +442,14 @@ case "$INPUT_COMMAND" in
   ""|dead-code|check|architecture|dupes|health|audit|security|fix) ;;
   *) echo "::error::Invalid command: ${INPUT_COMMAND}. Must be dead-code, architecture, dupes, health, audit, security, fix, or empty (the combined run of dead-code, dupes and health)."; exit 2 ;;
 esac
+if [ "$INPUT_COMMAND" = "check" ]; then
+  echo "::warning::The check command is deprecated. Use command dead-code." >&2
+fi
+if [[ "$INPUT_COMMAND" = "dead-code" || "$INPUT_COMMAND" = "check" ]]; then
+  if [[ ",${INPUT_ISSUE_TYPES:-}," =~ ,[[:space:]]*circular-deps[[:space:]]*, ]]; then
+    echo "::warning::The circular-deps selector is deprecated. Use command architecture with issue-types cycles." >&2
+  fi
+fi
 
 if [ "$INPUT_COMMAND" = "audit" ] && { [ -n "${INPUT_BASELINE:-}" ] || [ -n "${INPUT_SAVE_BASELINE:-}" ]; }; then
   echo "::error::The audit command does not support the generic baseline/save-baseline inputs. Use dead-code-baseline, health-baseline, or dupes-baseline instead."

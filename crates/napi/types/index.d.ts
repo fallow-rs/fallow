@@ -825,11 +825,14 @@ export interface FallowNodeErrorShape {
 export type FallowNodeError = Error & FallowNodeErrorShape;
 
 export function detectDeadCode(options?: DeadCodeOptions): Promise<DeadCodeReport>;
+/** @deprecated Use detectArchitecture in v4. */
 export function detectCircularDependencies(options?: DeadCodeOptions): Promise<DeadCodeReport>;
+/** @deprecated Use detectArchitecture in v4. */
 export function detectBoundaryViolations(options?: DeadCodeOptions): Promise<DeadCodeReport>;
 export function detectArchitecture(options?: ArchitectureOptions): Promise<ArchitectureReport>;
 export function detectDuplication(options?: DuplicationOptions): Promise<DuplicationReport>;
 export function detectSimilarCode(options?: SimilarCodeOptions): Promise<SimilarCodeReport>;
 export function detectFeatureFlags(options?: FeatureFlagsOptions): Promise<FeatureFlagsReport>;
+/** @deprecated Use computeHealth in v4. */
 export function computeComplexity(options?: ComplexityOptions): Promise<HealthReport>;
 export function computeHealth(options?: ComplexityOptions): Promise<HealthReport>;
